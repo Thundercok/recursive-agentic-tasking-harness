@@ -1,0 +1,6 @@
+agent_class: SequentialAgent
+name: gemma4_e4b_v29_seq2_v27_edit_recovery
+description: "2-stage SequentialAgent on exact v27 (28c/5m): v27 + edit-failure recovery rule (check git diff before retrying a failed edit_file, re-read exact lines, never re-apply an applied edit) -> Stage 2 verify-patch v6.3 & submitter."
+sub_agents:
+  - config_path: sub_agents/solver.yaml
+  - config_path: sub_agents/repro_submitter.yaml
