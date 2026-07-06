@@ -12,27 +12,28 @@ import pathlib, subprocess
 subprocess.run(["git", "checkout", "--", "tests/"], check=False, stderr=subprocess.DEVNULL)
 d2 = subprocess.check_output(["git", "diff", "HEAD"]).decode("utf-8", "replace")
 pathlib.Path("/tmp/cand_2.diff").write_text(d2)
-files2 = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]
+files2 = [x for x in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if x.endswith(".py")]
 c2_ok = True
 i2_ok = True
 e2 = []
-for f in files2:
-    r = subprocess.run(["python3", "-m", "py_compile", f], capture_output=True, text=True)
+for fn in files2:
+    r = subprocess.run(["python3", "-m", "py_compile", fn], capture_output=True, text=True)
     if r.returncode != 0:
         c2_ok = False
-        e2.append(f"compile:{f}:{r.stderr.strip()[:200]}")
-    mod = f[:-3]
+        e2.append("compile:" + fn + ":" + r.stderr.strip()[:200])
+    mod = fn[:-3]
     if mod.startswith("src/"):
         mod = mod[4:]
     mod = mod.replace("/", ".")
     if mod.endswith(".__init__"):
         mod = mod[:-9]
     if not mod.startswith(("tests.", "docs_src.", "scripts.")):
-        r2 = subprocess.run(["python3", "-c", f"import {mod}"], capture_output=True, text=True)
+        r2 = subprocess.run(["python3", "-c", "import " + mod], capture_output=True, text=True)
         if r2.returncode != 0:
             i2_ok = False
-            e2.append(f"import:{mod}:{r2.stderr.strip().splitlines()[-1][:200]}")
-m2 = f"len={len(d2)} compile_ok={c2_ok} import_ok={i2_ok} files={files2}\n" + "\n".join(e2)
+            tail = r2.stderr.strip().splitlines()[-1][:200] if r2.stderr.strip() else "err"
+            e2.append("import:" + mod + ":" + tail)
+m2 = "len=%d compile_ok=%s import_ok=%s files=%s\n" % (len(d2), c2_ok, i2_ok, files2) + "\n".join(e2)
 m1 = pathlib.Path("/tmp/cand_1.meta").read_text() if pathlib.Path("/tmp/cand_1.meta").exists() else "MISSING"
 d1 = pathlib.Path("/tmp/cand_1.diff").read_text() if pathlib.Path("/tmp/cand_1.diff").exists() else ""
 
@@ -47,7 +48,7 @@ elif d1 == d2:
 else:
     status = "COMPARE_BOTH"
 
-print(f"STATUS={status}")
+print("STATUS=" + status)
 print("=== CAND_1 META ===")
 print(m1)
 print("=== CAND_2 META ===")

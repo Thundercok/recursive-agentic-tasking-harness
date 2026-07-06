@@ -25,7 +25,7 @@ The README covers v13 and v14 and the harness itself. For the short version, sor
 | 58896800 | v18d | v14 + SUBMIT GATE prompt paragraph | 0.03 |
 | 59002868 | v25 | 2-stage SequentialAgent on exact v14 (Stage 1 no submit_patch → Stage 2 shared-context live repro & submit) | 0.03 |
 | 59065298 | v25 | Second v25 upload, after 59002868 had already completed at 0.03 | 0.03 |
-| 59165751 | v36 | exact v14 with only `max_time_minutes` 5 → 8 (prompt still paces for 5 min) | pending (submitted 2026-11-30) |
+| 59165751 | v36 | exact v14 with only `max_time_minutes` 5 → 8 (prompt still paces for 5 min) | 0.03 |
 
 ## Current candidate
 
