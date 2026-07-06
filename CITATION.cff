@@ -1,10 +1,10 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
-title: "Bounded Reasoning Harness"
-abstract: "Budget-aware verification and bounded private reasoning for small open-weight SWE agents (Gemma 4 E4B)."
+title: "Generalist Gaming Agent"
+abstract: "Offline real-time browser gaming agent research for the Kaggle Generalist Gaming Agent (GGA) competition, combining fast vision-language actors with state-centric background coaching."
 authors:
   - family-names: "Huynh"
     given-names: "Nhat Huy"
-repository-code: "https://github.com/Thundercok/bounded-reasoning-harness"
+repository-code: "https://github.com/Thundercok/generalist-gaming-agent"
 license: MIT
