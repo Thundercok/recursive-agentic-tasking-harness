@@ -4,11 +4,11 @@ A research workspace for agent harnesses, evaluation workflows, and competition 
 
 ## Current tracks
 
-### Physical Engineering's Last Exam — active
+### Physical Engineering's Last Exam — frozen
 
-The active work is in `pe_last_exam/`, built around the Google Research PLE benchmark. It began from the PLE materials and a `custom-openai` harness scaffold in `my_harness/`.
+The preserved work is in `pe_last_exam/`, built around the Google Research PLE benchmark. It began from the PLE materials and a `custom-openai` harness scaffold in `my_harness/`.
 
-Current engineering work concerns provider integration, reliable task execution, evaluation fidelity, and keeping the harness contract separate from model-specific configuration. Keep credentials in local environment files; never commit API keys or local secrets.
+The work explored provider integration, reliable task execution, evaluation fidelity, and separating the harness contract from model-specific configuration. The repository retains this work as an experiment record, not an active or validated competition submission.
 
 ### Generalist Gaming Agent — paused
 
@@ -26,7 +26,7 @@ SLSC / SCCR research moved to [structured-multi-step-reasoning](https://github.c
 
 ```text
 wip-agent-harness/
-├── pe_last_exam/          # Active PLE harness work
+├── pe_last_exam/          # Frozen PLE harness work
 ├── docs/                  # GGA research brief
 └── phase1_swe_harness/    # Archived SWE experiments
 ```
