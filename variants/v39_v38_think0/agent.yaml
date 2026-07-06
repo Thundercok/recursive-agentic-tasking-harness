@@ -1,0 +1,12 @@
+name: gemma4_e4b_v39_v38_think0
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: v38 (v14, 8-minute cap, 40 calls) with thinking off (thinking_budget 0), to test the 114-task screen that favoured zero thinking.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml

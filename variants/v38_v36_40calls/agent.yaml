@@ -1,0 +1,12 @@
+name: gemma4_e4b_v38_v36_40calls
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: v36 (v14 with an 8-minute cap) with the tool-call cap raised from 28 to 40. On Kaggle L4s tasks finish in about 3 minutes and a quarter of them stop at 28 calls, so calls, not time, are the binding limit; the worst case stays 8 minutes per task.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml
