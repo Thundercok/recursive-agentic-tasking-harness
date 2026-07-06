@@ -1,4 +1,4 @@
-# Experiment log (v16 → v28)
+# Experiment log (v16 → v29)
 
 Start here when you look back. This page records what each variant changed, how it scored and what we concluded.
 The README covers v13 and v14 and the harness itself.
@@ -38,7 +38,8 @@ v14 (0-skill Budget-Fit, 28c/5m, think=1024, max_out=2560)
 │   ├── v26   3-stage SequentialAgent on exact v25 (Stage 2 repro verifier without submit_patch -> Stage 3 blind think=0 submitter)
 │   ├── v26b  v26 + diff-guarded Stage 3 (never calls submit_patch on empty diff) + Stage 2 heredoc fallback
 │   └── v27   v25 + verify-patch v6.3 skill in Stage 2 (AST + symtable undefined-name diff + import diff + baseline-diff pytest)
-│       └── v28   v27 + locate-code skill in Stage 1 (IDF + AST span & matching test locator)
+│       ├── v28   v27 + locate-code skill in Stage 1 (IDF + AST span & matching test locator)
+│       └── v29   v27 + edit_file failure recovery rule in both stages (git diff first, re-read exact lines, max 2 edit_file then heredoc)
 └── v18d  + SUBMIT GATE paragraph            ← submitted (LB 0.03)
     ├── v19a  + on-policy LoRA adapter
     ├── v19b  + code-intel tools
@@ -75,6 +76,8 @@ v17a  surgical Budget-Fit prompt rewrite     v17b  2-stage sequential agent with
 | W8b | **v26b seq3 diff-guarded** | **11** | **2** | **4** | 12 | 218 | v25 10/40 | diff-guard fixed the blind-submit bug (+4 pass over v26, halved empty 8 → 4, dev 9/16 vs 8/16), edging v25 by +1 (inside noise; slower 218s vs 191s) |
 | W9 | v27 seq2 + verify-patch v6.3 | **10** | 1 | **3** | 13 | 240 | v25 7/40 | +3 over a weak control (v25 scored 7 here vs 10–11 before), fewest empty; but slowest (240s), most TO, and `import_broken` went **up** 3 → 6 (model kept patches after `STATIC_OK_CHECK_TESTS`) |
 | W9 | v28 v27 + locate-code | 8 | **2** | 5 | 12 | 205 | v25 7/40 | `wrong_file` 13 → **8** (locator works), `import_broken` 2; but extra wrong-logic patches on the right file, so only +1 pass |
+| W10 | v29 v27 + edit recovery | 10 | 2 | 4 | 14 | 208 | v25 11/40 | Stage 1 edit loops halved (tasks with >=3 failed `edit_file`: 6 vs 12; S1 fail rate 29% vs 48%), +3 over v27 (6 vs 3 paired) but -1 vs v25 |
+| W10 | v27 repeat | 7 | 1 | 3 | 14 | 172 | v25 11/40 | **the W9 +3 was noise**: v27 fell 10 → 7 on unchanged code; pooled W9+W10 v27 17/80 vs v25 18/80 |
 
 v16 and v20a/b/c were built but have no 40-task result. Their wave was lost to Colab VM failures.
 
@@ -99,6 +102,12 @@ Wave 9 (same VM, `tools/analyze_failures.py`):
 | empty patch | 6 | **3** | 5 |
 | edited the wrong file | 13 | 13 | **8** |
 | existing test fails | 3 | 7 | 3 |
+
+Why `edit_file` fails (W9, all three arms, ~200 `old_string not found` errors): 118 `old_string` partly or mostly invented,
+31 re-applying an edit that was already applied, 13 editing a region already changed (stale read), 48 lines that exist but
+not contiguously or escaped. About half of all Stage 1 `edit_file` calls fail, and the rate swings 41 → 77 per 40 tasks
+on an identical Stage 1, which is a large part of the panel noise. v29's recovery rule cut it to 19 failures, but the model
+almost never ran the `git diff --` step (1 call in 40 tasks): the gain came from re-reading exact lines.
 
 In the crashing cases the traces show the agent ran **only `py_compile`** and then submitted. It skipped the
 repro step that the SUBMIT GATE asks for. E4B reliably runs the exact commands a prompt spells out, and

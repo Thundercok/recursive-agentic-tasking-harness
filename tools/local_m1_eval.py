@@ -179,7 +179,11 @@ def grade_patch(repo_cache: Path, venv_dir: Path, task: dict, agent_patch: str) 
         cmd = [py, "-m", "pytest", *test_files, "-q", "--tb=short", "--no-header", "-W", "default", "-o", f"cache_dir={td}/pcache"]
         if test_names:
             cmd.extend(["-k", " or ".join(test_names)])
-        res = _run(cmd, cwd=ws, timeout=120, env=env)
+        try:
+            res = _run(cmd, cwd=ws, timeout=120, env=env)
+        except subprocess.TimeoutExpired:
+            # a patch that hangs the tests (infinite loop/recursion) is a failed task, not a grader crash
+            return False, -9, "test_timeout: pytest exceeded 120s"
         out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
         return res.returncode == 0, res.returncode, out[-1200:]
 
