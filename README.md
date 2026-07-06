@@ -1,5 +1,8 @@
 # `bounded-reasoning-harness`: Budget-Aware Verification & Bounded Thinking for Small SWE Agents
 
+> **Final Status (2026-12-02 — Frozen after Kaggle `gemma-4-developer-agent`):**
+> Across 40 variants (`v1 → v40`) on `Gemma 4 E4B` (INT4 W4A16-CT), strict whole-file regrading on 24 held-out tasks and four Kaggle LB submissions (`v14 = 0.06`; `v18d`, `v25`, `v36 = 0.03`) showed that **single-trajectory harness, prompt, budget, verification-skill, and LoRA interventions do not break past the 1–3/24 held-out band (~4–12%)**. Earlier `9–10/16` scores reflected a near-saturated 16-task dev split and lenient `-k` grading (39 regressions hidden). Full evidence and failure-funnel analysis live in [`docs/EXPERIMENT_LOG.md`](docs/EXPERIMENT_LOG.md) and [`docs/WHAT_WORKS.md`](docs/WHAT_WORKS.md).
+
 Research and engineering repository studying **bounded private reasoning (`thinking_budget`)**, **deterministic pre-submit verification (`verify-patch`)**, and **strict execution budgeting** for small open-weight software engineering agents (`Gemma 4 E4B` W4A16-CT, ~4B active parameters) under tight sequential runtime and tool-call limits.
 
 ---
@@ -46,7 +49,7 @@ Controlled head-to-head ablations on real NVIDIA L4 (`24 GB`, `vLLM 0.19.1`, `Ge
 - **Deterministic baseline-diff verification (`verify-patch v6.2`):** Adding `verify-patch` on top of identical Budget-Fit + `think=1024` (`v14 → v13`) improves resolution (`9/16 → 10/16`, including `4/4` on `requests`), eliminates empty patches (`2 → 0`), cuts 5-minute timeouts (`5 → 2`), and reduces mean latency by **20%** (`191.4s → 153.7s`).
 - **Union diversity (`v13 ∪ v14`):** `11/16 (68.8%)` unique tasks solved across the two top Budget-Fit variants.
 
-> **Later experiments (v16 → v23):** the 40-task Colab panel, Kaggle LB scores, failure analysis and lessons are in [`docs/EXPERIMENT_LOG.md`](docs/EXPERIMENT_LOG.md).
+> **Full experiment history (`v16 → v40`), strict held-out regrading, Kaggle LB scores, and failure-funnel lessons:** see [`docs/EXPERIMENT_LOG.md`](docs/EXPERIMENT_LOG.md) and [`docs/WHAT_WORKS.md`](docs/WHAT_WORKS.md).
 
 ---
 
