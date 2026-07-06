@@ -1,4 +1,4 @@
-# What works and what doesn't (v1 → v36)
+# What works and what doesn't (v1 → v40)
 
 A taxonomy of every intervention tried on the E4B agent, graded by how strong the evidence is.
 Raw numbers are in [`EXPERIMENT_LOG.md`](EXPERIMENT_LOG.md) (v16 on) and the README (v1–v15).
@@ -46,7 +46,9 @@ These are real mechanism-level wins. Keep them in mind as building blocks, but n
 
 | Intervention | Variant | What moved | Why passes didn't follow |
 |---|---|---|---|
-| 8-minute time cap | v22 (v36 on LB, pending) | Timeouts 16 → 6 | The extra patches were wrong. Public top bundles use 8–10 min, so v36 tests whether the LB hardware is slower |
+| 8-minute time cap | v22, v36 (LB 0.03) | Timeouts 16 → 6 (Colab); 2–4/24 on Kaggle L4x4 | **LB 0.03**: Kaggle L4x4 is fast (med ~3 min), so time cap was not the bottleneck |
+| 40 tool calls | v38 (W12 on Kaggle L4x4) | Empty 6 → 1 | Extra patches became `import_broken` (5 → 7) and `wrong_file` (6 → 9); stayed at 2/24 strict HO |
+| Zero thinking (`think=0`, 40 calls) | v39 (W12 on Kaggle L4x4) | 2.3× faster (med 86s), TO 4 → 1, `import_broken` 7 → 4 | Localization worsened (`wrong_file` 12 vs 6); tied at 2/24 strict HO |
 | 2-stage agent (edit → live repro + submit) | v25 | Empty 4 → 1, TO 13 → 8, +2 paired | **LB 0.03 twice**: the local win did not transfer. Pooled over W9+W10 it ties v27 (18 vs 17/80) |
 | SUBMIT GATE prompt paragraph | v18d | Fewest empty in W2 | LB 0.03 |
 | Diff guard on the final submitter | v26b | Fixed the blind empty-submit bug (empty 8 → 4) | Only ties the 2-stage parent |
@@ -90,8 +92,7 @@ These are real mechanism-level wins. Keep them in mind as building blocks, but n
 
 ## What this implies
 
-1. On E4B, **adding things to v14 has not paid off on LB yet.** Under strict scoring, the three submitted variants (v14, v18d, v25)
-   tie locally at 8.2–8.5/40, and their LB gap (0.06 vs 0.03) is about 1 SD, so neither benchmark separates them.
-   The single-variable LB test still open is time (v36). Only a jump to ≥ 0.10 would be a real signal.
+1. On E4B, **adding things to v14 did not pay off on LB.** Under strict scoring, every single-trajectory E4B variant (v14, v18d, v25, v36, v37, v38, v39)
+   lands in the same 1–3/24 held-out band (~4–12%), and all four LB submissions (v14 = 0.06; v18d, v25, v36 = 0.03) sit within ~1 SD of that same ceiling.
 2. Agent structure, skills and gates can only reach the top of the funnel. The bottom, wrong logic on underspecified issues, is a model-capability limit.
 3. The one lever with a large effect is the model size, which is outside the small-model track.
