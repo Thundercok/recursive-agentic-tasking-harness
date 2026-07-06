@@ -1,10 +1,10 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
-title: "Generalist Gaming Agent"
-abstract: "Offline real-time browser gaming agent research for the Kaggle Generalist Gaming Agent (GGA) competition, combining fast vision-language actors with state-centric background coaching."
+title: "WIP Agent Harness"
+abstract: "Multi-competition autonomous agent harness workspace (Physical-Engineering's Last Exam, Generalist Gaming Agent, and archived Phase 1 SWE harness)."
 authors:
   - family-names: "Huynh"
     given-names: "Nhat Huy"
-repository-code: "https://github.com/Thundercok/generalist-gaming-agent"
+repository-code: "https://github.com/Thundercok/wip-agent-harness"
 license: MIT
