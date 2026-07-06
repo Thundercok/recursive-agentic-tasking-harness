@@ -1,7 +1,7 @@
 # Experiment log (v16 → v35)
 
 Start here when you look back. This page records what each variant changed, how it scored and what we concluded.
-The README covers v13 and v14 and the harness itself.
+The README covers v13 and v14 and the harness itself. For the short version, sorted into what works and what doesn't, see [`WHAT_WORKS.md`](WHAT_WORKS.md).
 
 ## How to read the numbers
 
