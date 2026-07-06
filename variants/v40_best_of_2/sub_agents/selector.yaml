@@ -1,0 +1,11 @@
+name: selector
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: Side-by-side compile/import-checked Judge that compares Candidate 1 and Candidate 2 against the issue, applies the winner, and calls submit_patch.
+instruction: !include ../prompts/selector.md
+include_contents: none
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - run_command
+  - submit_patch
+generate_content_config: !include ../configs/sampling_judge.yaml

@@ -1,0 +1,10 @@
+name: stash1
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: Deterministic stashing agent that saves Attempt 1 diff, checks py_compile and import, and resets /workspace to HEAD.
+instruction: !include ../prompts/stash1.md
+include_contents: none
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - run_command
+generate_content_config: !include ../configs/sampling_stash.yaml

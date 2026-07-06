@@ -264,3 +264,18 @@ tasks, concurrency 2, 44 minutes of wall time per arm.
   waves timed out 13–16 of 40 at 5 minutes. So the Kaggle machines are not slower, and a timeout is a model loop, not
   slow hardware.
 - Both arms sit at the same 1–3/24 band as every other E4B arm under strict grading.
+
+### Wave 12 on Kaggle L4x4: v36 vs v38 (40 calls) vs v39 (40 calls, think=0) (2026-12-01)
+
+Second wave on Kaggle L4x4 (`notebooks/kaggle/w12`, 24 held-out tasks, concurrency 2). Tests whether raising `max_calls` (28 → 40) or turning off thinking (`think=0`, 40 calls) breaks out of the 1–3/24 E4B band.
+
+| Arm | Strict held-out | Harness resolved | Empty | 8-min timeouts | Median agent s | Mean calls | `import_broken` | `wrong_file` | `same_region` |
+|---|---|---|---|---|---|---|---|---|---|
+| v36 (control: 28c, think=1024) | **1/24** (`fastapi_9753`) | 1 | 6 | 4 | 194.6 | 17.5 | 5 | 6 | 9 |
+| v38 (v36 + 40 calls) | **2/24** (`fastapi_9753`, `requests_7315`) | 1 | **1** | 4 | 268.7 | 19.1 | 7 | 9 | **11** |
+| v39 (v38 + think=0) | **2/24** (`fastapi_9753`, `requests_7315`) | 1 | 3 | **1** | **86.1** | 18.3 | **4** | 12 | 7 |
+
+- **No new task solved**: both `v38` and `v39` only pass the exact same two tasks `v36` passed in W11 (`fastapi_9753`, `requests_7315`), and all three arms score **0/14** on short held-out issues.
+- **40 calls (`v38`) reduces empty patches (`6 → 1`), not errors**: the extra patches turned into `import_broken` (`5 → 7`), `wrong_file` (`6 → 9`), and `wrong_logic` (`11 → 12`), while slowing median time (`195s → 269s`).
+- **`think=0` (`v39`) is 2.3× faster with fewer timeouts (`4 → 1`) and fewer broken imports (`7 → 4`)**, tying `v38` at `2/24`, but localization worsens (`wrong_file` `12`, `same_region` `7`).
+- Neither `v38` nor `v39` separates from `v14`/`v36` on the strict held-out panel. Results in `results/kaggle_w12/w12/`.

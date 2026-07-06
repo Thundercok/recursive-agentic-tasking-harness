@@ -1,0 +1,13 @@
+name: attempt1_fast
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: Attempt 1 fast think=0 Budget-Fit solver (no submit_patch). Produces first candidate patch quickly and hands off to stash1.
+instruction: !include ../prompts/attempt1.md
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+generate_content_config: !include ../configs/sampling_fast.yaml

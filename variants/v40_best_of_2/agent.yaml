@@ -1,0 +1,8 @@
+agent_class: SequentialAgent
+name: gemma4_e4b_v40_best_of_2
+description: "Best-of-2 fresh-context E4B solver (56c/8m): Attempt 1 fast think=0 -> deterministic stash & reset -> Attempt 2 fresh-context think=1024 -> side-by-side compile/import-checked Judge & submitter."
+sub_agents:
+  - config_path: sub_agents/attempt1_fast.yaml
+  - config_path: sub_agents/stash1.yaml
+  - config_path: sub_agents/attempt2_think.yaml
+  - config_path: sub_agents/selector.yaml
