@@ -229,3 +229,22 @@ Guards that each fixed a real failure:
 
 `tools/regrade_results.py <results_dir>` regrades the patches with the gold tests and compares them with v14.
 `tools/gold_sanity.py` checks that the gold patches pass in the local grader.
+
+### Strict regrade of every saved run (2026-12-01)
+
+`tools/strict_regrade_all.py` regraded all 961 unique saved patches (1,464 task-runs, 0 grader errors) with the strict grader.
+Means are per run on the 24 held-out tasks; the 31B rows are single runs.
+
+| Arm (E4B unless noted) | Runs | Held-out /24 | Strict /40 |
+|---|---|---|---|
+| 31B v31–v34 | 1 each | 6–9 | 21–24 |
+| v23b (v18d + pinned issue) | 1 | 3 | 11 |
+| v18d (LB 0.03) | 3 | 2.33 | 8.3 |
+| v14 (LB 0.06) | 5 | 2.20 | 7.4 |
+| v29, v28, v27, v18a/b/c, v19a, v21a, v23a | 1–2 | 2 | 7.5–10 |
+| v25 (LB 0.03 ×2) | 4 | 1.75 | 8.75 |
+| v24, v26b, v22 (8 min), v17a | 1 | 1 | 6–9 |
+
+Every E4B arm lands at 1–3 held-out passes (~4–12%). That is one or two tasks apart, inside run-to-run noise (v14 alone
+spans 7–13/40 combined). No E4B variant separates from v14 on the strict panel, so the local benchmark cannot pick the
+last two submissions; only the LB can.
