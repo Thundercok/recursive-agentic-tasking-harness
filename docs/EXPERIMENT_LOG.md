@@ -248,3 +248,19 @@ Means are per run on the 24 held-out tasks; the 31B rows are single runs.
 Every E4B arm lands at 1–3 held-out passes (~4–12%). That is one or two tasks apart, inside run-to-run noise (v14 alone
 spans 7–13/40 combined). No E4B variant separates from v14 on the strict panel, so the local benchmark cannot pick the
 last two submissions; only the LB can.
+
+### Wave 11 on Kaggle L4x4: v36 vs v37 (2026-12-01)
+
+First wave on Kaggle's own image and GPUs (`notebooks/kaggle/w11`, built by `tools/make_kaggle_wave.py`), 24 held-out
+tasks, concurrency 2, 44 minutes of wall time per arm.
+
+| Arm | Strict held-out | Harness resolved | Empty | 8-min timeouts | Median agent s | Mean calls |
+|---|---|---|---|---|---|---|
+| v36 (v14, 8-min cap) | **2/24** (`fastapi_9753`, `requests_7315`) | 1 | 2 | 2 | 195 | 16.2 |
+| v37 (v36 + pinned issue + one-word exit) | **1/24** (`requests_7315`) | 0 | 2 | 2 | 181 | 16.6 |
+
+- v37 is not better. The one-task gap is noise, but it gives no reason to spend a slot on v37.
+- On the LB hardware tasks are fast: median about 3 minutes, and only 2 of 24 reach even the 8-minute cap. The Colab
+  waves timed out 13–16 of 40 at 5 minutes. So the Kaggle machines are not slower, and a timeout is a model loop, not
+  slow hardware.
+- Both arms sit at the same 1–3/24 band as every other E4B arm under strict grading.
