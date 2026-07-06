@@ -1,4 +1,4 @@
-# state-centric-reasoning
+# state-level-self-consistency
 
 **Status: active design (spec-first).** Current design draft: [`docs/superpowers/specs/2026-12-01-state-level-self-consistency-design.md`](docs/superpowers/specs/2026-12-01-state-level-self-consistency-design.md) (State-Level Self-Consistency — SLSC — for Theory of Mind).
 

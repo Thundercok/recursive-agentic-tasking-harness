@@ -92,12 +92,8 @@ hướng tới khả năng suy luận nhiều bước có cấu trúc"*; LLM b�
   PDDL-Mind nếu được công bố (bản tóm tắt nhắc tên `tom_general`, chưa kiểm), nếu không thì tự viết. Lý do giữ domain cố định:
   ablation của chính PDDL-Mind cho thấy bỏ domain định nghĩa trước còn tệ hơn bỏ bước kiểm; và tập vị từ đóng là thứ làm việc
   ghép mục khả thi.
-- **Thông tin dạng hội thoại (FANToM)** (quyết định của Claude): niềm tin trong FANToM xoay quanh *nội dung* được nói ra
-  (ví dụ giống chó của ai đó), không chỉ vị trí vật. Mỗi mẩu thông tin là một nguyên tử `info(id)` có nội dung văn bản neo vào
-  một lượt nói; `heard(agent, id)` suy tất định từ việc người đó có mặt lúc lượt nói diễn ra. Nội dung không được bỏ phiếu bằng
-  so khớp chuỗi mà ghép qua đoạn trích neo. Câu hỏi "ai biết X" và "X tin gì về Y" nhờ đó nằm trong schema.
-- Trạng thái = tập nguyên tử nền theo thời gian (`W_t`) cộng kho niềm tin (`B_t`). Mỗi mục mang đủ trường của quyết định 4:
-  giá trị, trạng thái nhận thức, nguồn gốc (các lần dịch nào ủng hộ, đoạn trích nào), trạng thái kiểm, phiên bản.
+- **Thông tin dạng hội thoại (FANToM)** (đã cập nhật 2026-12-02): niềm tin trong FANToM xoay quanh cả *ai biết* (awareness) lẫn *nội dung bị cập nhật lúc vắng mặt* (false belief content). Biểu diễn phát ngôn chứa thông tin bằng bộ ba `inform(speaker, topic, value)` neo vào lượt nói $t$: `topic` chuẩn hoá thành khoá chủ đề, `value` là đoạn trích nội dung. Khi lượt sau cập nhật cùng `topic`, bộ replay chỉ ghi đè niềm tin của người đang có mặt; người vắng mặt giữ nguyên `value` cũ. Nhờ đó cả câu hỏi *Answerability / Information-Access* lẫn *BeliefQ* đều nằm trong schema.
+- **Tầng bỏ phiếu và tầng suy diễn (đã chốt 2026-12-02):** SLSC bỏ phiếu ở **tầng sự kiện đầu vào** (`enter`, `exit`, `move`, `inform`, ...), KHÔNG bỏ phiếu độc lập trên tầng niềm tin $B_t$. Toàn bộ trạng thái thế giới $W_t$ và kho niềm tin $B_t$ được sinh ra bằng **deterministic replay** từ chuỗi sự kiện đã lắp, bảo đảm nhất quán nhân quả tuyệt đối. Mỗi mục mang đủ trường của quyết định 4: giá trị, trạng thái nhận thức, nguồn gốc (các lần dịch ủng hộ, đoạn trích neo), trạng thái kiểm, phiên bản.
 
 ### 6.2 Sinh k bản dịch
 
@@ -122,13 +118,14 @@ kiện neo vào một câu và một đoạn trích của câu chuyện.
 - `s < τ_thấp` → không đưa vào trạng thái, nhưng ghi vào lịch sử để truy vết.
 - Ngưỡng chọn trên tập dev, cố định trước khi chạy tập test.
 
-### 6.5 Lắp trạng thái theo giao dịch
+### 6.5 Lắp chuỗi sự kiện theo giao dịch & Deterministic Replay (đã chốt 2026-12-02)
 
-- Thêm mục vào trạng thái tạm theo thứ tự độ ủng hộ giảm dần; mỗi lần thêm kiểm invariant (một vật ở một chỗ; người vắng mặt
-  không quan sát được; niềm tin chỉ đổi qua quan sát hoặc lời nói). Mục gây vi phạm bị loại và ghi xung đột. Lắp xong thì commit
-  nguyên tử (quyết định 3).
-- v0 là tham lam. Phương án chính xác hơn để Formal Spec cân nhắc: chọn tập con nhất quán có tổng độ ủng hộ lớn nhất (bài toán
-  MaxSAT có trọng số).
+- Lắp các sự kiện vào chuỗi tạm theo thứ tự độ ủng hộ `s(e)` giảm dần, rồi chạy **deterministic replay** theo thứ tự thời gian câu neo để kiểm precondition và invariant (một vật ở một chỗ; người vắng mặt không quan sát được; niềm tin chỉ đổi qua quan sát hoặc `inform` khi có mặt).
+- **Tách rạch ròi 2 loại vi phạm precondition:**
+  1. **Thiếu tiền điều kiện ngầm** (ví dụ sự kiện `5/5: exit(Bob, kitchen)` nhưng truyện chưa từng nêu `enter(Bob, kitchen)`): chèn tối thiểu tiền điều kiện còn thiếu với nhãn **`assumption`** (abductive repair), cho sự kiện chạy tiếp, và lan truyền nhãn `assumption` xuống mọi niềm tin phụ thuộc vào nó.
+  2. **Mâu thuẫn trực tiếp (hard conflict)** với sự kiện có phiếu cao hơn đã commit (ví dụ `5/5` đặt vật ở `A`, `2/5` đòi `move` từ `B`): **bác bỏ sự kiện** và ghi xung đột vào lịch sử.
+- Lắp xong thì commit nguyên tử (quyết định 3). Nhãn nhận thức của mỗi niềm tin trong $B_T$ được lan truyền theo nguyên tắc mắt xích yếu nhất (`min` nhãn trên chuỗi sự kiện nhân quả tạo ra niềm tin đó).
+- v0 là tham lam. Phương án chính xác hơn để Formal Spec cân nhắc: chọn tập con sự kiện nhất quán có tổng độ ủng hộ lớn nhất (MaxSAT có trọng số).
 
 ### 6.6 Trả lời
 
