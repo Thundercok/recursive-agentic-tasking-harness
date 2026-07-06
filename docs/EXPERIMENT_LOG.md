@@ -1,11 +1,11 @@
-# Experiment log (v16 → v29)
+# Experiment log (v16 → v35)
 
 Start here when you look back. This page records what each variant changed, how it scored and what we concluded.
 The README covers v13 and v14 and the harness itself.
 
 ## How to read the numbers
 
-- **40-task panel**: 16 dev tasks plus 24 held-out tasks from fastapi, requests and rich, run on one Colab L4.
+- **40-task panel**: 16 dev tasks plus 24 held-out tasks from fastapi, requests and rich. The 31B reruns below used separate Colab A100 runs.
   Each patch is regraded locally with the gold tests by `tools/regrade_results.py`.
 - **The panel is noisy.** The same v14 zip scored 7/40 on one VM and 13/40 on another.
   Treat any gap under about 5 tasks as noise. Only compare arms that ran **on the same VM in the same wave** (the "control" column).
@@ -20,7 +20,33 @@ The README covers v13 and v14 and the harness itself.
 | 58746557 | v8a | think=1024 + verify-patch skill | 0.03 |
 | 58817076 | v14 | pure 0-skill Budget-Fit, 28 calls / 5 min, think=1024 | **0.06** |
 | 58896800 | v18d | v14 + SUBMIT GATE prompt paragraph | 0.03 |
-| 59002868 | v25 | 2-stage SequentialAgent on exact v14 (Stage 1 no submit_patch → Stage 2 shared-context live repro & submit) | pending (submitted 2026-11-27) |
+| 59002868 | v25 | 2-stage SequentialAgent on exact v14 (Stage 1 no submit_patch → Stage 2 shared-context live repro & submit) | 0.03 |
+| 59065298 | v25 | Second v25 upload, after 59002868 had already completed at 0.03 | 0.03 |
+| 59165751 | v36 | exact v14 with only `max_time_minutes` 5 → 8 (prompt still paces for 5 min) | pending (submitted 2026-11-30) |
+
+## Current candidate
+
+`v32_31b_selective_locate` is the current local panel leader at 23/40 (8/24 held-out; 15/16 dev), but remains a single unpaired run and did not actually invoke its locator skill. v34 scored 21/40 and did not beat v32. No new submission is recommended until a repeat or a paired follow-up confirms a gain.
+
+`v31_31b_budget_fit_reference` reproduces the public Budget-Fit single-agent configuration whose observed public score was 0.18 (the 31B model, 28 calls, 8-minute per-task cap, and 4,096-token thinking budget). The 0.18 is an external historical result, not a score from this repo's account; identical runs varied, so it is a strong reference to evaluate rather than a guaranteed score. The four agent files were copied byte-for-byte from the cited public notebook, with an added attribution notice. Bundle: `dist/v31_31b_budget_fit_reference.zip`.
+
+`v32_31b_selective_locate` is a single-factor follow-up to v31: it keeps the same model, sampling, tools, budget, and core prompt, and adds the v28 `locate-code` skill with a conditional invocation rule. Its first Colab A100 panel scored 23/40 on clean gold regrade (heldout 8/24; dev 15/16), versus v31's separate run at 20/40 (6/24; 14/16). This is an unpaired single-run difference; gaps under about five tasks are within this panel's observed noise. The run log shows `run_skill_script` was never called, so this run did not test the locator feature. Bundle: `dist/v32_31b_selective_locate.zip`.
+
+`v33_31b_short_issue_locate` is v31 plus a required first-action locator call for short issues with no actionable filepath or symbol. It invoked `run_skill_script` on two short Rich issues, confirming that the stricter rule executes. Clean gold regrade was 20/40 (heldout 5/24; dev 15/16), equal to v31 and below the one v32 run. Both locator-triggered tasks failed gold regrade; `rich_3506` passed in the separate v32 run, so this is not evidence that locator hurts either. The feature was exercised, but it produced no demonstrated score gain. Bundle: `dist/v33_31b_short_issue_locate.zip`.
+
+`v35_31b_required_locate` starts from v32 and changes only its conditional locator guidance to require one first-action locator call for short, underspecified issues. This directly tests whether enforcing the skill invocation (which happened zero times in the v32 run) improves its result. Bundle: `dist/v35_31b_required_locate.zip`.
+
+`v30_e4b_zero_think_broad_screen` remains an E4B ablation candidate. The later 114-task screen recorded 16 resolved at zero thinking versus 10 at 4,096, but had no 1,024 arm; that result does not establish an improvement over v14. Bundle: `dist/v30_e4b_zero_think_broad_screen.zip`.
+
+## GPU evaluation (2026-11-29)
+
+Ran v31 on a Colab A100 40 GB against the fixed 40-task panel (24 held-out + 16 dev), using the public 31B QAT model. The raw harness recorded 13 resolved, 2 empty patches, and 5 eight-minute timeouts. After regrading every produced patch against the gold `test_patch` in clean local checkouts, v31 passed **20/40**: **6/24 held-out and 14/16 dev**. The fixed v14 reference set is 14/40 (5/24 held-out, 9/16 dev); v31 gained 8 tasks and lost 2. This is encouraging but is one seed and a local panel, not a Kaggle score; the raw harness and clean-checkout regrade disagree on 9 task outcomes (20 vs 13 passes overall). Mean agent time was 259.2s, median 242.5s, with 5 timeouts under the 8-minute cap. Results are in `results/gpu_v31/v31_gpu_40task/`.
+
+Ran v32 on a fresh Colab A100 40 GB against the fixed 40-task panel. The raw harness recorded **15 resolved**, 3 empty patches, 0 errors, mean 260.9s, median 247.1s, and 0 eight-minute timeouts. Clean gold regrade passed **23/40**: **8/24 held-out and 15/16 dev**. Against v31's separate run, this is +3 total: v32 gained `fastapi_14361`, `fastapi_9753`, `rich_3064`, and `rich_3506`, and lost `fastapi_14605` (19 common passes). Because the locator was never invoked (`run_skill_script` count 0), this result is an unreplicated run-to-run comparison and does not validate the skill change. Results are in `results/gpu_v32/v32_gpu_40task/`.
+
+Ran v33 on another fresh Colab A100 40 GB against the same panel. The raw harness recorded **14 resolved**, 2 empty patches, 3 errors/timeouts, mean 240.3s and median 219.9s. Clean gold regrade passed **20/40**: **5/24 held-out and 15/16 dev**. It tied v31's total, with one fewer held-out pass and one more dev pass. Against the v32 run it gained `fastapi_14485` and `requests_7427`, and lost `fastapi_12942`, `fastapi_14459`, `requests_7205`, `rich_3064`, and `rich_3506` (18 common passes). The locator ran on two short Rich issues (`rich_3506`, `rich_3935`); both failed gold regrade. These are separate A100 runs, not same-wave paired arms, so the score differences do not establish a causal effect. Kaggle submission 59065298 remained pending at the final check; v33 was not submitted. Results are in `results/gpu_v33/v33_gpu_40task/`.
+
+Ran v34 on a fresh Colab A100 40 GB against the same panel. Raw harness: **14 resolved**, 4 empty patches, 3 errors/timeouts; mean 230.8s, median 216.8s. Clean gold regrade passed **21/40** (**6/24 held-out, 15/16 dev**). This is +1 over v31/v33 but below v32 by 2 overall and 2 held-out; unpaired run differences under five remain within observed panel noise. Against v32, v34 gained `fastapi_14485` and `fastapi_14605`, but lost `fastapi_12942`, `fastapi_14459`, `fastapi_9753`, and `rich_3064` (19 common passes). The result does not justify a submission. Kaggle submission 59065298 remained pending; v34 was not submitted. Results are in `results/gpu_v34/v34_gpu_40task/`.
 
 The small-model LB on 2026-11-26 had 0.12 ×2, 0.10 ×34, 0.08 ×196 and 0.06 ×414.
 
