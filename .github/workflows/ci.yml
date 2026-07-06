@@ -20,6 +20,8 @@ jobs:
         # Notebooks are records of past Kaggle and Colab runs and are left as they ran.
         run: ruff check --isolated --select E9,F63,F7,F82 tools colab variants
       - name: Validate every agent variant against the harness rules
+        # shell: bash turns on pipefail, so a failing validator fails the step despite | head -1.
+        shell: bash
         run: |
           for v in variants/v*/; do
             python tools/pack_and_validate.py "$v" | head -1
