@@ -20,7 +20,7 @@ The Kaggle GGA work is retained as a research brief and backlog in [docs/GGA_RES
 
 ### State-centric reasoning — moved
 
-SLSC / SCCR research moved to [structured-multi-step-reasoning](https://github.com/Thundercok/structured-multi-step-reasoning). Continue that work there rather than maintaining a second copy.
+SLSC / SCCR research moved to [State-Centric Reasoning](https://github.com/Thundercok/state-centric-reasoning). Continue that work there rather than maintaining a second copy.
 
 ## Repository map
 
@@ -42,6 +42,6 @@ The exact contents evolve. For historical variants, use the version-specific REA
 
 ## Related repositories
 
-- [Structured Multi-Step Reasoning](https://github.com/Thundercok/structured-multi-step-reasoning) — SLSC / SCCR research.
-- [RAT — Recursive Agentic Tasking](https://github.com/Thundercok/recursive-agentic-tasking) — the separate agent harness.
-- [Agent-P](https://github.com/Thundercok/agent-p) — the separate native macOS assistant.
+- [State-Centric Reasoning](https://github.com/Thundercok/state-centric-reasoning) — SLSC / SCCR research.
+- [RAT — Recursive Agentic Tasking](https://github.com/Thundercok/rat-harness) — the separate agent harness.
+- [Agent-P](https://github.com/Thundercok/agent-p) — a browser-based PDF reader and local document workbench.
