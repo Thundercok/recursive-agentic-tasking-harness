@@ -8,7 +8,7 @@ A research workspace for agent harnesses, evaluation workflows, and competition 
 
 The preserved work is in `pe_last_exam/`, built around the Google Research PLE benchmark. It began from the PLE materials and a `custom-openai` harness scaffold in `my_harness/`.
 
-The work explored provider integration, reliable task execution, evaluation fidelity, and separating the harness contract from model-specific configuration. The repository retains this work as an experiment record, not an active or validated competition submission.
+The work explored provider integration, reliable task execution, evaluation fidelity, and separating the harness contract from model-specific configuration. This is an experiment record, not an active or validated competition submission.
 
 ### Generalist Gaming Agent — paused
 
@@ -43,5 +43,5 @@ The exact contents evolve. For historical variants, use the version-specific REA
 ## Related repositories
 
 - [State-Centric Reasoning](https://github.com/Thundercok/state-centric-reasoning) — SLSC / SCCR research.
-- [RAT — Recursive Agentic Tasking](https://github.com/Thundercok/rat-harness) — the separate agent harness.
+- [RAT — Recursive Agentic Tasking](https://github.com/Thundercok/recursive-agentic-tasking-harness) — the separate agent harness.
 - [Agent-P](https://github.com/Thundercok/agent-p) — a browser-based PDF reader and local document workbench.
