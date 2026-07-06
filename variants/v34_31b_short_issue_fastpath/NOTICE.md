@@ -1,0 +1,1 @@
+This candidate reproduces the public Budget-Fit Single Agent configuration by verracodeguacas, attributed as Apache-2.0 in the source study. Source notebook: https://www.kaggle.com/code/verracodeguacas/gemma-4-agent-budget-fit-single-agent. The extra NOTICE file is added for attribution; the agent member files are copied verbatim.

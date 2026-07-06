@@ -1,0 +1,12 @@
+name: gemma4_e4b_v30_zero_think_broad_screen
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: "v14 pure Budget-Fit control with only thinking_budget changed from 1024 to 0, motivated by the 114-task E4B screen (16 resolved at 0 vs 10 at 4096); 28 calls / 5 minutes."
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml
