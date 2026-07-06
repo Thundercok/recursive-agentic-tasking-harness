@@ -10,6 +10,9 @@ The README covers v13 and v14 and the harness itself. For the short version, sor
 - **The panel is noisy.** The same v14 zip scored 7/40 on one VM and 13/40 on another.
   Treat any gap under about 5 tasks as noise. Only compare arms that ran **on the same VM in the same wave** (the "control" column).
 - **The public LB** has about 58 hidden tasks, so 1 task ≈ 0.017. A LB score is roughly a quarter to a third of the local pass rate.
+- **Results before 2026-12-01 were graded leniently** (only the new tests, via `-k`), which adds 1–3 passes per E4B run.
+  Read **held-out** first: it sits on the LB scale, while dev runs about 40% and holds about 3/4 of all passes.
+  See [Why the local panel disagrees with the LB](#why-the-local-panel-disagrees-with-the-lb-2026-12-01).
 - Columns: `pass` = true passes out of 40, `HO` = held-out passes out of 24, `empty` = no patch at all,
   `TO` = hit the time cap, `med` = median agent seconds per task.
 
@@ -149,6 +152,54 @@ it skips vague asks like "write a repro". v23a tests whether swapping in a stron
 - **Only the import-breaking failures (4–5 per arm) fail tests that already exist.** Every runtime-exception and
   wrong-logic failure fails only the *new* hidden tests, so running more of the existing tests before submitting cannot catch them.
   The import gate (v23a) is the only cheap pre-submit check with something to catch.
+
+## Why the local panel disagrees with the LB (2026-12-01)
+
+Across every graded run, our local grader and the real `swegemma` harness on Colab (`colab_resolved`) disagreed on
+134 task outcomes: 107 that only our grader passed and 27 that only the harness passed. To break down the 107,
+each patch was regraded the way Kaggle's verifier does it:
+protected test/config hunks stripped, **every test file the `test_patch` touches run in full**, and no failures allowed.
+The gold patch was graded the same way, to tell broken local environments apart from agent bugs.
+
+| Of the 107 "only our grader passed" | Count | Meaning |
+|---|---|---|
+| Real regression | 39 (30 dev, 9 held-out) | The patch fixes the issue but breaks another test in the same file. Our `-k` filter hid it; Kaggle fails it |
+| Strict pass | 59 | Passes the whole file locally; the Colab harness `resolved=False` was an environment false negative |
+| Still ambiguous | 9 | Tests that need the network (`requests_7328`) or a matching pygments version (`rich_3064`, `rich_3296`) |
+
+Pooled over every run with strict scoring (fake passes removed):
+
+| Variant | Runs | Lenient /40 | Strict /40 | Strict HO /24 | Strict dev /16 | LB |
+|---|---|---|---|---|---|---|
+| v14 | 4 | 9.8 | 8.2 | 1.75 (7.3%) | 6.5 (41%) | 0.06 |
+| v18d | 3 | 9.7 | 8.3 | 2.33 (9.7%) | 6.0 (38%) | 0.03 |
+| v25 | 4 | 9.8 | 8.5 | 1.50 (6.3%) | 7.0 (44%) | 0.03 |
+
+What this means:
+
+1. **The three submitted variants are the same agent as far as either benchmark can tell.** Locally they tie at 8.2–8.5.
+   On the LB, 0.06 vs 0.03 is about 2 tasks out of 58, about 1 SD (√(0.05·0.95/58) ≈ 0.029).
+   The earlier "won locally, lost on LB" readings were single-wave noise on one side and LB noise on the other.
+2. **Held-out is the LB proxy; dev is not.** The held-out strict pass rate (6–10%) is on the LB scale. Dev (about 40%) is near-saturated by
+   tasks the variants were tuned on, and it holds about 3/4 of all passes, so it dominates the combined count.
+3. **The lenient grader rewarded regressions.** For example, `rich_3894` "passed" in most waves while it broke
+   `test_can_handle_special_characters_in_docstrings` in the same file.
+4. **Resolution needs far more tasks than we have.** Telling a 1-task LB difference apart would need hundreds of held-out task-runs.
+   Treat any single LB move of ±0.03 (including v36's) as noise unless it reaches ≥ 0.10.
+
+Fix (`tools/local_m1_eval.py`): `grade_patch` is now strict by default. It strips protected hunks, runs whole test files with
+`-W default` (Kaggle's own `pytest.ini` overrides fastapi's `filterwarnings=error`), and forgives only the tests that
+also fail with the gold patch locally (`gold_env_failures`, cached per task). The requests venv gained `pytest-httpbin`
+and `trustme`, and every venv gained `pytest-timeout`; without them, whole requests and fastapi files errored.
+`strict=False` keeps the old `-k` grader for comparisons. `regrade_results.py` now ranks by held-out first.
+
+Checks of the new grader:
+
+- **Gold sanity**: 40/40 gold patches pass on the 40-task panel. Four tasks have environment-only failures that are forgiven: `requests_7328` and `requests_7505` (4 network timeout tests each), `rich_3064` (2) and `rich_3296` (8, pygments).
+  `rich_4075` (`tests/test_console.py`) failed once while the venvs were rebuilding, then passed 3/3, so treat it as flaky.
+- **Wave 10 strict regrade** (`results/colab_v29/w10_40task_results/true_graded_strict.json`): v29 10/40, v25 **9/40** (was 11), v27 7/40.
+  All three arms tie on held-out at 2/24. v25 lost `fastapi_14605` and `rich_3894` (real regressions), and two arms gained `requests_7328`
+  (the old grader failed it on network-only tests), as the study predicted.
 
 ## Lessons so far
 

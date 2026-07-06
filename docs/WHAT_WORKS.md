@@ -84,9 +84,14 @@ These are real mechanism-level wins. Keep them in mind as building blocks, but n
 | Regrading every patch with gold tests (the raw harness disagreed on 9 of 40 in one 31B run) | The harness's own `resolved` count |
 | Counting failure classes to see *what* moved | Pass count alone |
 | Treating the LB as the only decisive eval | Treating the local panel as an LB proxy. v18d and v25 won locally and lost on LB |
+| Grading whole test files, as Kaggle does (strict `grade_patch`) | The old `-k` grader, which ran only the new tests and passed 39 patches that broke other tests in the same file |
+| Ranking on held-out (6–10%, on the LB scale) | Ranking on the combined 40, where dev (about 40%, near-saturated) holds about 3/4 of the passes |
+| Grading the gold patch the same way, to tell a broken venv from an agent bug | Trusting the Colab harness `resolved`: 59 of its fails pass the whole file locally |
 
 ## What this implies
 
-1. On E4B, **adding things to v14 has not paid off on LB yet.** The single-variable LB test still open is time (v36).
+1. On E4B, **adding things to v14 has not paid off on LB yet.** Under strict scoring, the three submitted variants (v14, v18d, v25)
+   tie locally at 8.2–8.5/40, and their LB gap (0.06 vs 0.03) is about 1 SD, so neither benchmark separates them.
+   The single-variable LB test still open is time (v36). Only a jump to ≥ 0.10 would be a real signal.
 2. Agent structure, skills and gates can only reach the top of the funnel. The bottom, wrong logic on underspecified issues, is a model-capability limit.
 3. The one lever with a large effect is the model size, which is outside the small-model track.

@@ -85,10 +85,12 @@ def main() -> int:
     names = a.variants or sorted(p.name for p in a.results_dir.iterdir() if (p / "per_task.jsonl").is_file())
     per_task = {n: grade_variant(a.results_dir / n, tasks) for n in names}
     board = [leaderboard_row(n, per_task[n]) for n in names]
+    # held-out first: it sits on the LB's scale, while dev runs ~40% and dominates the combined count
+    board.sort(key=lambda r: (-int(r["heldout_24"].split("/")[0]), -int(r["combined_40"].split("/")[0])))
     out = a.out or (a.results_dir / "true_graded.json")
     out.write_text(json.dumps({"leaderboard": board, "per_task": per_task}, indent=1))
     print(json.dumps(board, indent=1))
-    print(f"v14 reference: 14/40 (35.0%) | heldout 5/24 | dev 9/16  -> wrote {out}")
+    print(f"v14 reference (old -k grader, single run): 14/40 | heldout 5/24 | dev 9/16  -> wrote {out}")
     return 0
 
 

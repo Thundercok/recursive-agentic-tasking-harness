@@ -77,17 +77,17 @@ def ensure_repo_venv(repo: str, sample_ws: Path) -> Path:
     slug = repo.replace("/", "__")
     vdir = VENVS_CACHE / slug
     py = vdir / "bin" / "python"
-    probe = "import pytest" + (", pydantic, starlette, httpx" if repo == "fastapi/fastapi" else "")
+    probe = "import pytest, pytest_timeout" + {"fastapi/fastapi": ", pydantic, starlette, httpx", "psf/requests": ", pytest_httpbin, trustme"}.get(repo, "")
     if vdir.exists() and (not py.is_file() or _run([str(py), "-c", probe], timeout=15).returncode != 0):
         shutil.rmtree(vdir, ignore_errors=True)
     if not py.is_file():
         print(f"[cache] Creating venv for {repo} at {vdir} ...", flush=True)
         subprocess.run(["uv", "venv", str(vdir), "--python", "3.12"], check=True, capture_output=True)
-        base_deps = ["pytest"]
+        base_deps = ["pytest", "pytest-timeout"]
         if repo == "fastapi/fastapi":
             base_deps += ["pydantic>=2.7,<2.12", "starlette<0.50", "httpx", "typing-extensions", "python-multipart", "email-validator", "anyio", "annotated-doc", "dirty-equals", "inline-snapshot", "pydantic-settings"]
         elif repo == "psf/requests":
-            base_deps += ["charset-normalizer", "idna", "urllib3", "certifi"]
+            base_deps += ["charset-normalizer", "idna", "urllib3", "certifi", "pytest-httpbin", "pytest-mock", "trustme", "PySocks"]
         elif repo == "Textualize/rich":
             base_deps += ["markdown-it-py", "pygments", "typing-extensions"]
         subprocess.run(["uv", "pip", "install", "--python", str(py), *base_deps], check=True)
@@ -114,7 +114,11 @@ def extract_clean_patch(ws: Path) -> str:
     diff = _run(["git", "diff", "_swegemma_baseline"], cwd=ws).stdout
     if not diff.strip():
         return ""
-    # Strip protected files hunk by hunk
+    return strip_protected_sections(diff)
+
+
+def strip_protected_sections(diff: str) -> str:
+    """Drop every per-file section that touches a test or runner-config file, as the Kaggle verifier does."""
     kept: list[str] = []
     for section in re.split(r"(?=^diff --git )", diff, flags=re.M):
         if not section.strip():
@@ -142,50 +146,83 @@ def parse_test_patch_targets(test_patch: str) -> tuple[list[str], list[str]]:
     return files, test_names
 
 
-def grade_patch(repo_cache: Path, venv_dir: Path, task: dict, agent_patch: str) -> tuple[bool, int, str]:
-    if not agent_patch.strip():
-        return False, -1, "empty_patch"
+GOLD_ENV_CACHE = CACHE_ROOT / "gold_env_failures"
+
+
+def _apply_patch(ws: Path, patch_text: str, p_file: Path) -> subprocess.CompletedProcess:
+    p_file.write_text(patch_text.rstrip("\n") + "\n", encoding="utf-8")
+    for extra in ([], ["-3"], ["--recount", "--ignore-whitespace"]):
+        ap = _run(["git", "apply", "--unsafe-paths", *extra, str(p_file)], cwd=ws)
+        if ap.returncode == 0:
+            break
+    return ap
+
+
+def _run_task_tests(repo_cache: Path, venv_dir: Path, task: dict, patch: str, pytest_args: list[str]) -> tuple[int, str]:
+    """Fresh checkout -> patch -> test_patch -> pytest. Returns (rc, output); rc < 0 is a harness-side failure."""
     with tempfile.TemporaryDirectory(prefix="swegemma_grade_") as td:
         ws = Path(td) / "workspace"
         checkout_task_workspace(repo_cache, task["base_commit"], ws)
-        # Apply agent patch
-        p_file = Path(td) / "agent.patch"
-        p_file.write_text(agent_patch.rstrip("\n") + "\n", encoding="utf-8")
-        ap = _run(["git", "apply", "--unsafe-paths", str(p_file)], cwd=ws)
+        ap = _apply_patch(ws, patch, Path(td) / "agent.patch")
         if ap.returncode != 0:
-            ap = _run(["git", "apply", "--unsafe-paths", "-3", str(p_file)], cwd=ws)
-        if ap.returncode != 0:
-            ap = _run(["git", "apply", "--unsafe-paths", "--recount", "--ignore-whitespace", str(p_file)], cwd=ws)
-        if ap.returncode != 0:
-            return False, -2, f"patch_apply_failed: {ap.stderr[-300:]}"
-        # Apply test_patch
-        t_file = Path(td) / "test.patch"
-        t_file.write_text(task["test_patch"].rstrip("\n") + "\n", encoding="utf-8")
-        tp = _run(["git", "apply", "--unsafe-paths", str(t_file)], cwd=ws)
+            return -2, f"patch_apply_failed: {ap.stderr[-300:]}"
+        tp = _apply_patch(ws, task["test_patch"], Path(td) / "test.patch")
         if tp.returncode != 0:
-            tp = _run(["git", "apply", "--unsafe-paths", "--recount", str(t_file)], cwd=ws)
-        if tp.returncode != 0:
-            return False, -3, f"test_patch_apply_failed: {tp.stderr[-300:]}"
-
-        test_files, test_names = parse_test_patch_targets(task["test_patch"])
-        py = str(venv_dir / "bin" / "python")
-        env = dict(os.environ)
-        py_paths = [str(ws)]
-        if (ws / "src").is_dir():
-            py_paths.insert(0, str(ws / "src"))
-        env["PYTHONPATH"] = os.pathsep.join(py_paths)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-
-        cmd = [py, "-m", "pytest", *test_files, "-q", "--tb=short", "--no-header", "-W", "default", "-o", f"cache_dir={td}/pcache"]
-        if test_names:
-            cmd.extend(["-k", " or ".join(test_names)])
+            return -3, f"test_patch_apply_failed: {tp.stderr[-300:]}"
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        env["PYTHONPATH"] = os.pathsep.join([str(ws / "src"), str(ws)] if (ws / "src").is_dir() else [str(ws)])
+        # -W default mirrors the verifier's own pytest.ini, which overrides the repo's filterwarnings=error
+        # (newer anyio deprecation warnings otherwise break fastapi collection).
+        cmd = [str(venv_dir / "bin" / "python"), "-m", "pytest", *pytest_args, "-q", "--tb=short", "--no-header",
+               "-rfE", "-W", "default", "-o", f"cache_dir={td}/pcache"]
         try:
-            res = _run(cmd, cwd=ws, timeout=120, env=env)
+            res = _run(cmd, cwd=ws, timeout=300, env=env)
         except subprocess.TimeoutExpired:
             # a patch that hangs the tests (infinite loop/recursion) is a failed task, not a grader crash
-            return False, -9, "test_timeout: pytest exceeded 120s"
-        out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
-        return res.returncode == 0, res.returncode, out[-1200:]
+            return -9, "test_timeout: pytest exceeded 300s"
+        return res.returncode, ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+
+
+def gold_env_failures(repo_cache: Path, venv_dir: Path, task: dict) -> list[str]:
+    """Test node ids that fail even with the gold patch in this local venv (network, dependency drift).
+    They pass on Kaggle's verifier, so the strict grader forgives them instead of blaming the agent. Cached."""
+    cache = GOLD_ENV_CACHE / f"{task['instance_id']}.json"
+    if cache.is_file():
+        return json.loads(cache.read_text())
+    files, _ = parse_test_patch_targets(task["test_patch"])
+    rc, out = _run_task_tests(repo_cache, venv_dir, task, task["patch"], files)
+    bad = [] if rc == 0 else _failed_nodes(out)
+    GOLD_ENV_CACHE.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(bad))
+    return bad
+
+
+def _failed_nodes(out: str) -> list[str]:
+    return sorted(set(re.findall(r"^(?:FAILED|ERROR) (\S+)", out, re.M)))
+
+
+def grade_patch(repo_cache: Path, venv_dir: Path, task: dict, agent_patch: str, strict: bool = True) -> tuple[bool, int, str]:
+    """Grade like the Kaggle verifier (strict=True): protected test/config hunks dropped, every test file the
+    test_patch touches run in full, and any failure fails the task. strict=False keeps the old grader that ran
+    only the new tests via -k; it counted 1-3 extra passes per E4B run (regressions elsewhere in the file)."""
+    if strict:
+        agent_patch = strip_protected_sections(agent_patch)
+    if not agent_patch.strip():
+        return False, -1, "empty_patch"
+    test_files, test_names = parse_test_patch_targets(task["test_patch"])
+    if not strict:
+        rc, out = _run_task_tests(repo_cache, venv_dir, task, agent_patch,
+                                  list(test_files) + (["-k", " or ".join(test_names)] if test_names else []))
+        return rc == 0, rc, out[-1200:]
+    rc, out = _run_task_tests(repo_cache, venv_dir, task, agent_patch, list(test_files))
+    if rc == 0:
+        return True, rc, out[-1200:]
+    # Tests that also fail with the gold patch are broken in this local venv, not by the agent.
+    # (--deselect is unreliable for these node ids, so compare failure sets instead.)
+    failed = set(_failed_nodes(out))
+    env_bad = set(gold_env_failures(repo_cache, venv_dir, task))
+    ok = rc in (1, 2) and bool(failed) and failed <= env_bad and re.search(r"\b\d+ passed\b", out) is not None
+    return ok, rc, out[-1200:]
 
 
 def build_tool_schemas(tool_names: list[str], has_skills: bool) -> list[dict]:
