@@ -1,6 +1,7 @@
 """One-shot detached setup + launch for Colab L4 (setup only, heartbeat every 25s)."""
 import glob
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -26,13 +27,16 @@ for k in _kenv:
 
 def run(cmd):
     print(f'>>> {cmd[:140]}', flush=True)
-    tries = 4 if cmd.startswith('kaggle ') else 1
+    # Colab's Ubuntu mirrors occasionally time out during apt update; retry the
+    # whole update/install command just like the Kaggle artifact downloads.
+    tries = 4 if cmd.startswith(('kaggle ', 'apt-get update')) else 1
     for i in range(tries):
         if subprocess.run(cmd, shell=True).returncode == 0:
             return
         if i + 1 < tries:
-            print(f'retry {i + 1}/{tries - 1} in 60s', flush=True)
-            time.sleep(60)
+            delay = 30 if cmd.startswith('apt-get update') else 60
+            print(f'retry {i + 1}/{tries - 1} in {delay}s', flush=True)
+            time.sleep(delay)
     raise SystemExit(f'FAILED: {cmd[:140]}')
 
 # 1. System python3.12-venv + kaggle + uv
@@ -52,7 +56,10 @@ if not list(wh_dir.glob('*.whl')):
 model_dir = Path('/content/model')
 model_dir.mkdir(parents=True, exist_ok=True)
 if not (model_dir / 'config.json').is_file():
-    run('kaggle models instances versions download google/gemma-4/other/gemma-4-e4b-it-qat-w4a16-ct/2 -p /content/model --untar')
+    model_instance = Path('/content/model_instance.txt').read_text().strip() if Path('/content/model_instance.txt').is_file() else 'google/gemma-4/other/gemma-4-e4b-it-qat-w4a16-ct/2'
+    if not re.fullmatch(r'[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){4}', model_instance):
+        raise SystemExit(f'Invalid Kaggle model instance: {model_instance!r}')
+    run(f'kaggle models instances versions download {model_instance} -p /content/model --untar')
     for arc in list(model_dir.glob('*.tar.gz')) + list(model_dir.glob('*.tgz')):
         with tarfile.open(arc, 'r:*') as tf:
             tf.extractall(model_dir)
@@ -112,6 +119,6 @@ chk = subprocess.run(['/content/py312/bin/python', '-c', 'import torch, vllm, vl
 print(chk.stdout.strip(), chk.stderr[-2000:], flush=True)
 if chk.returncode != 0:
     raise SystemExit(chk.returncode)
-print(f'SETUP COMPLETE in {time.time() - t0:.1f}s! Starting /content/run_colab_v17_40tasks.py...', flush=True)
+print(f'SETUP COMPLETE in {time.time() - t0:.1f}s! Ready for /content/run_colab_40tasks.py.', flush=True)
 _stop_hb.set()
 print('READY_FOR_EVAL', flush=True)

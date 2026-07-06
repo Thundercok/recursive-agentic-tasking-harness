@@ -1,14 +1,15 @@
-"""Generic 40-task runner (24 held-out first, then 16 dev) on Colab L4.
+"""Generic 40-task runner (24 held-out first, then 16 dev) on a Colab GPU.
 
 Usage: python run_colab_40tasks.py <out_name> <variant> [<variant> ...]
 Variants are read verbatim from /content/agents/<variant>/ (uploaded tarball).
-One vLLM boot per adapter group: base-only variants run on a server with
-enable_lora=False (same as LB when no adapter is declared).
+The base model is discovered from the agent YAML; tensor parallel size follows
+the visible GPU count. One vLLM boot is used per adapter group.
 """
 import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -64,8 +65,6 @@ assert RUN_NAMES, 'pass variant names'
 AGENTS_SRC = Path('/content/agents')
 WORKING_DIR = Path(f'/content/{OUT_NAME}')
 WORKING_DIR.mkdir(parents=True, exist_ok=True)
-DECLARED_MODEL = 'gemma-4-e4b-it-qat-w4a16-ct'
-
 HELDOUT24_IDS = ["fastapi_12942", "fastapi_14360", "fastapi_14430", "fastapi_14459", "fastapi_14482", "fastapi_14485", "fastapi_14487", "fastapi_14605", "fastapi_14609", "fastapi_14616", "fastapi_15785", "fastapi_9753", "requests_7315", "requests_7328", "requests_7505", "rich_3064", "rich_3105", "rich_3468", "rich_3471", "rich_3506", "rich_3935", "rich_3944", "rich_4075", "rich_4077"]
 DEV16_IDS = ["fastapi_14297", "fastapi_14301", "fastapi_14361", "fastapi_14372", "fastapi_14458", "fastapi_14463", "fastapi_14786", "requests_6644", "requests_7205", "requests_7309", "requests_7427", "rich_3006", "rich_3296", "rich_3518", "rich_3894", "rich_3905"]
 ORDERED_40_IDS = ["fastapi_12942", "fastapi_14360", "fastapi_14430", "fastapi_14459", "fastapi_14482", "fastapi_14485", "fastapi_14487", "fastapi_14605", "fastapi_14609", "fastapi_14616", "fastapi_15785", "fastapi_9753", "requests_7315", "requests_7328", "requests_7505", "rich_3064", "rich_3105", "rich_3468", "rich_3471", "rich_3506", "rich_3935", "rich_3944", "rich_4075", "rich_4077", "fastapi_14297", "fastapi_14301", "fastapi_14361", "fastapi_14372", "fastapi_14458", "fastapi_14463", "fastapi_14786", "requests_6644", "requests_7205", "requests_7309", "requests_7427", "rich_3006", "rich_3296", "rich_3518", "rich_3894", "rich_3905"]
@@ -79,6 +78,14 @@ for vname in RUN_NAMES:
         shutil.rmtree(adir)
     shutil.copytree(src_dir, adir)
     AGENT_DIRS[vname] = adir
+
+declared_models = set()
+for agent_dir in AGENT_DIRS.values():
+    for config_path in agent_dir.rglob('*.yaml'):
+        for match in re.finditer(r'^\s*model:\s*[\"\']?([^\s\"\']+)', config_path.read_text(encoding='utf-8'), re.MULTILINE):
+            declared_models.add(match.group(1).split('/')[-1])
+assert len(declared_models) == 1, f'Expected exactly one declared model, found {sorted(declared_models)}'
+DECLARED_MODEL = next(iter(declared_models))
 
 tasks_by_id = {t.instance_id: t for t in load_tasks(DATA_DIR / 'tasks.jsonl')}
 subset = [tasks_by_id[tid] for tid in ORDERED_40_IDS]
@@ -112,7 +119,7 @@ for adapter_keys, group in GROUPS.items():
         max_loras=max(1, len(adapter_keys)),
         max_lora_rank=16,
         scheduler_reserve_full_isl=False,
-        tensor_parallel_size=1,
+        tensor_parallel_size=min(4, max(1, torch.cuda.device_count())),
         startup_timeout=60 * 20,
         extra_args=(),
     )
