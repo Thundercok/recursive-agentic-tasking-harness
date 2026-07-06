@@ -1,0 +1,12 @@
+name: gemma4_e4b_v37_v14_t8min_pin_fastexit
+model: gemma-4-e4b-it-qat-w4a16-ct
+description: v36 (exact v14 with an 8-minute cap) plus the two public top-bundle prompt tricks - the issue pinned at the end of the instruction so it survives history compaction, and a one-word exit right after submit_patch.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml
