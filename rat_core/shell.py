@@ -149,11 +149,16 @@ def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str
         bar_lane = pinned_agent if pinned_agent in ("agy-claude", "agy-gemini", "claude") else "agy-claude"
         rt = runtimes.get(bar_lane)
         if rt and rt.d7_rem is not None:
-            q_col = "31" if rt.d7_rem < 15 else ("33" if rt.d7_rem < 40 else "32")
-            t = "~" if rt.quota_source == "estimated" else ""
-            bar_str = f"7d {t}{rt.d7_rem:.0f}% \033[{q_col}m{smooth_bar(rt.d7_rem, 10)}\033[0m"
-            if rt.h5_rem is not None:
-                bar_str += f" \033[2m5h {t}{rt.h5_rem:.0f}%\033[0m"
+            if rt.d7_rem <= 0.0:
+                cred = engine.store.read_credits()
+                c_tag = f"~{cred} cr" if cred is not None else "credits"
+                bar_str = f"\033[31m0% · {c_tag}\033[0m"
+            else:
+                q_col = "31" if rt.d7_rem < 15 else ("33" if rt.d7_rem < 40 else "32")
+                t = "~" if rt.quota_source == "estimated" else ""
+                bar_str = f"7d {t}{rt.d7_rem:.0f}% \033[{q_col}m{smooth_bar(rt.d7_rem, 10)}\033[0m"
+                if rt.h5_rem is not None:
+                    bar_str += f" \033[2m5h {t}{rt.h5_rem:.0f}%\033[0m"
         else:
             bar_str = "\033[2m7d n/a\033[0m"
         ct = "" if health.tokens_exact else "~"
@@ -504,7 +509,14 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
         if line.startswith("/quota "):
             parts = line.split()
-            if len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini"):
+            if len(parts) >= 3 and parts[1] == "credits":
+                try:
+                    c_val = int(parts[2])
+                    store.write_credits(c_val)
+                    print(f"\033[36m  saved AI credits: {c_val}\033[0m")
+                except ValueError:
+                    print("\033[31m  invalid credit number\033[0m")
+            elif len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini"):
                 try:
                     d7 = int(parts[2].rstrip("%"))
                     h5 = int(parts[3].rstrip("%")) if len(parts) >= 4 else None
@@ -513,7 +525,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 except ValueError:
                     print("\033[31m  invalid percentage\033[0m")
             else:
-                print("\033[33m  usage: /quota <agy-claude|agy-gemini> <7d%> [5h%]\033[0m")
+                print("\033[33m  usage: /quota <agy-claude|agy-gemini> <7d%> [5h%]  or  /quota credits <amount>\033[0m")
             continue
 
         if line.startswith("/agent") or line.startswith("/a "):

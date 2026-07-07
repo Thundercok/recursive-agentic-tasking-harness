@@ -461,6 +461,20 @@ class WorkspaceStore:
         data[lane] = entry  # type: ignore[assignment]
         _atomic_write_json(self.cfg.agy_limits_file, data)
 
+    def read_credits(self) -> int | None:
+        data = self.read_agy_limits()
+        c = data.get("_credits")
+        if isinstance(c, dict) and isinstance(c.get("remaining"), (int, float)):
+            spent = int(c.get("spent_tokens") or 0)
+            # Conservative rough decay: ~1 credit per 50k overflow tokens (self-calibratable)
+            return max(0, int(c["remaining"]) - (spent // 50_000))
+        return None
+
+    def write_credits(self, remaining: int) -> None:
+        data = self.read_agy_limits()
+        data["_credits"] = {"remaining": max(0, int(remaining)), "spent_tokens": 0, "updated_at": int(time.time())}  # type: ignore[assignment]
+        _atomic_write_json(self.cfg.agy_limits_file, data)
+
     def record_agy_usage(self, lane: str, tokens: int | None) -> None:
         if not tokens or tokens <= 0 or lane not in ("agy-claude", "agy-gemini"):
             return
@@ -468,8 +482,12 @@ class WorkspaceStore:
         entry = data.get(lane)
         if not isinstance(entry, dict):
             return
+        d7_before, _ = self.effective_agy_quota(lane)
         entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
         data[lane] = entry
+        # If lane is already at 0% included quota, overflow burns AI Credits
+        if d7_before is not None and d7_before <= 0.0 and isinstance(data.get("_credits"), dict):
+            data["_credits"]["spent_tokens"] = int(data["_credits"].get("spent_tokens") or 0) + int(tokens)
         _atomic_write_json(self.cfg.agy_limits_file, data)
 
     def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:

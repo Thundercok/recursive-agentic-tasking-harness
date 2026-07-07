@@ -45,17 +45,24 @@ def cmd_status(engine: WakeupEngine) -> int:
         if r.available and r.healthy:
             glyph, state = _c("●", "32"), ("local" if r.name == "ollama" else "ready")
         elif r.available:
-            glyph, state = _c("◐", "33"), ("no key" if r.name == "gemini" else "quota low")
+            if r.d7_rem is not None and r.d7_rem <= 0.0:
+                glyph, state = _c("✕", "31"), "credits"
+            else:
+                glyph, state = _c("◐", "33"), ("no key" if r.name == "gemini" else "quota low")
         else:
             glyph, state = _c("○", "2"), "off"
 
         detail = ""
-        if r.d7_rem is not None:
+        if r.d7_rem is not None and r.d7_rem <= 0.0:
+            detail = _c(r.note, "31")
+        elif r.d7_rem is not None:
             bc = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
-            t = "~" if r.quota_source == "estimated" else " "
-            detail = f"7d {t}{r.d7_rem:>3.0f}% {_c(smooth_bar(r.d7_rem, 10), bc)}"
+            t = "~" if r.quota_source == "estimated" else ""
+            d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
+            detail = f"7d {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
             if r.h5_rem is not None:
-                detail += _c(f"  5h {t}{r.h5_rem:.0f}%", "2")
+                h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
+                detail += _c(f"  5h {h5_col}", "2")
             detail += _c(f"  ({r.quota_source})", "2")
         elif r.available:
             detail = _c(r.note, "2")
@@ -161,8 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     p_hist = sub.add_parser("history", help="Show recent verified runs")
     p_hist.add_argument("--limit", type=int, default=10)
 
-    p_quota = sub.add_parser("quota", help="Calibrate Antigravity lane quota")
-    p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini"))
+    p_quota = sub.add_parser("quota", help="Calibrate Antigravity lane quota or AI credits")
+    p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "credits"))
     p_quota.add_argument("seven_day", type=int)
     p_quota.add_argument("five_hour", type=int, nargs="?", default=None)
 
@@ -206,8 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "history":
         return cmd_history(engine, args.limit)
     if args.cmd == "quota":
-        engine.store.write_agy_limit(args.lane, args.seven_day, args.five_hour)
-        print(f"saved {args.lane}: 7d {args.seven_day}%" + (f" · 5h {args.five_hour}%" if args.five_hour is not None else ""))
+        if args.lane == "credits":
+            engine.store.write_credits(args.seven_day)
+            print(f"saved AI credits: {args.seven_day}")
+        else:
+            engine.store.write_agy_limit(args.lane, args.seven_day, args.five_hour)
+            print(f"saved {args.lane}: 7d {args.seven_day}%" + (f" · 5h {args.five_hour}%" if args.five_hour is not None else ""))
         return 0
     if args.cmd == "evolve":
         from rat_core.evolve import analyze_runs, draft_proposal_with_ollama

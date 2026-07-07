@@ -320,6 +320,12 @@ def test_store_multi_chat_and_adaptive_quota(tmp_path: Path) -> None:
     assert learned["tokens_per_pct_7d"] == 150_000
     assert learned["tokens_per_pct_5h"] == 60_000
 
+    # When a lane hits 0% included quota, overflow decrements AI credits
+    store.write_agy_limit("agy-gemini", 0, 0)
+    store.write_credits(100)
+    store.record_agy_usage("agy-gemini", 100_000)
+    assert store.read_credits() == 98
+
 
 def test_chat_health_300k_cap_and_handoff(tmp_path: Path) -> None:
     from rat_core.config import WakeupConfig

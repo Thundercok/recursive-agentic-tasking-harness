@@ -296,16 +296,21 @@ class WakeupEngine:
                     if isinstance(upd, (int, float)):
                         q_age = max(0, now - int(upd))
                 low: list[str] = []
-                if d7_rem is not None and d7_rem < floor:
+                if d7_rem is not None and d7_rem <= 0.0:
                     healthy = False
-                    low.append(f"7d ~{d7_rem:.0f}%")
-                if h5_rem is not None and h5_rem < floor:
-                    healthy = False
-                    low.append(f"5h ~{h5_rem:.0f}%")
-                if low:
-                    note = "quota low (" + ", ".join(low) + ")"
-                elif d7_rem is not None:
-                    note = f"7d ~{d7_rem:.0f}%" + (f" · 5h ~{h5_rem:.0f}%" if h5_rem is not None else "")
+                    cred = self.store.read_credits()
+                    note = f"on credits (~{cred} left)" if cred is not None else "0% included -> burning credits"
+                else:
+                    if d7_rem is not None and d7_rem < floor:
+                        healthy = False
+                        low.append(f"7d ~{d7_rem:.0f}%")
+                    if h5_rem is not None and h5_rem < floor:
+                        healthy = False
+                        low.append(f"5h ~{h5_rem:.0f}%")
+                    if low:
+                        note = "quota low (" + ", ".join(low) + ")"
+                    elif d7_rem is not None:
+                        note = f"7d ~{d7_rem:.0f}%" + (f" · 5h ~{h5_rem:.0f}%" if h5_rem is not None else "")
             elif name == "claude":
                 d7_rem, h5_rem = d7_c, h5_c
                 if d7_rem is not None or h5_rem is not None:
