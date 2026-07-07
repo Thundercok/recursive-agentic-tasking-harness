@@ -12,7 +12,22 @@ export type MarkdownBlock =
   | { type: 'ol'; items: InlineToken[][] }
   | { type: 'blockquote'; tokens: InlineToken[] }
   | { type: 'code'; language: string; content: string }
+  | { type: 'table'; headers: InlineToken[][]; rows: InlineToken[][][] }
   | { type: 'hr' };
+
+export type SyntaxTokenKind =
+  | 'plain'
+  | 'keyword'
+  | 'string'
+  | 'number'
+  | 'comment'
+  | 'function'
+  | 'type';
+
+export interface SyntaxToken {
+  kind: SyntaxTokenKind;
+  text: string;
+}
 
 export function sanitizeMarkdownHref(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -78,6 +93,16 @@ export function parseInlineMarkdown(text: string): InlineToken[] {
   return tokens;
 }
 
+function splitTableRow(line: string): string[] {
+  const stripped = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return stripped.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
@@ -93,7 +118,7 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     }
 
     // Fenced code block
-    const fenceMatch = trimmed.match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    const fenceMatch = trimmed.match(/^```([a-zA-Z0-9_+-]*)\s*$/);
     if (fenceMatch) {
       const language = fenceMatch[1] || '';
       const codeLines: string[] = [];
@@ -120,6 +145,24 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       const level = headingMatch[1].length as 1 | 2 | 3;
       blocks.push({ type: 'heading', level, tokens: parseInlineMarkdown(headingMatch[2].trim()) });
       i += 1;
+      continue;
+    }
+
+    // Markdown table
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes('|') &&
+      isTableSeparator(lines[i + 1])
+    ) {
+      const headers = splitTableRow(trimmed).map((cell) => parseInlineMarkdown(cell));
+      i += 2;
+      const rows: InlineToken[][][] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && !lines[i].trim().startsWith('```')) {
+        rows.push(splitTableRow(lines[i]).map((cell) => parseInlineMarkdown(cell)));
+        i += 1;
+      }
+      blocks.push({ type: 'table', headers, rows });
       continue;
     }
 
@@ -167,7 +210,8 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
         /^#{1,3}\s+/.test(cur) ||
         cur.startsWith('>') ||
         /^[-*+]\s+/.test(cur) ||
-        /^\d+\.\s+/.test(cur)
+        /^\d+\.\s+/.test(cur) ||
+        (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
       ) {
         break;
       }
@@ -180,4 +224,55 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   }
 
   return blocks;
+}
+
+const KEYWORDS = new Set([
+  'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'switch', 'case',
+  'break', 'continue', 'import', 'export', 'from', 'default', 'async', 'await', 'try', 'catch',
+  'finally', 'throw', 'new', 'class', 'extends', 'implements', 'interface', 'type', 'enum',
+  'readonly', 'public', 'private', 'protected', 'true', 'false', 'null', 'undefined', 'void',
+  'def', 'elif', 'pass', 'with', 'as', 'lambda', 'yield', 'raise', 'None', 'True', 'False',
+  'in', 'not', 'and', 'or', 'is', 'struct', 'fn', 'pub', 'mut', 'match', 'impl', 'use', 'mod',
+  'select', 'where', 'limit', 'order', 'group', 'echo', 'fi', 'then', 'done', 'do',
+]);
+
+const CODE_TOKEN_RE =
+  /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Z][A-Za-z0-9_]*\b|\b[a-zA-Z_][a-zA-Z0-9_]*(?=\s*\()|\b[a-zA-Z_][a-zA-Z0-9_]*\b)/gm;
+
+export function tokenizeCodeLine(line: string, language: string): SyntaxToken[] {
+  const lang = language.toLowerCase();
+  if (!line) return [{ kind: 'plain', text: '' }];
+
+  const tokens: SyntaxToken[] = [];
+  let last = 0;
+
+  for (const match of line.matchAll(CODE_TOKEN_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > last) {
+      tokens.push({ kind: 'plain', text: line.slice(last, idx) });
+    }
+    const raw = match[0];
+
+    if (raw.startsWith('//') || (raw.startsWith('#') && !['css', 'html'].includes(lang))) {
+      tokens.push({ kind: 'comment', text: raw });
+    } else if (raw.startsWith('"') || raw.startsWith("'") || raw.startsWith('`')) {
+      tokens.push({ kind: 'string', text: raw });
+    } else if (/^\d/.test(raw)) {
+      tokens.push({ kind: 'number', text: raw });
+    } else if (KEYWORDS.has(raw)) {
+      tokens.push({ kind: 'keyword', text: raw });
+    } else if (/^[A-Z]/.test(raw)) {
+      tokens.push({ kind: 'type', text: raw });
+    } else if (line[idx + raw.length] === '(' || /^\s*\(/.test(line.slice(idx + raw.length, idx + raw.length + 4))) {
+      tokens.push({ kind: 'function', text: raw });
+    } else {
+      tokens.push({ kind: 'plain', text: raw });
+    }
+    last = idx + raw.length;
+  }
+
+  if (last < line.length) {
+    tokens.push({ kind: 'plain', text: line.slice(last) });
+  }
+  return tokens;
 }

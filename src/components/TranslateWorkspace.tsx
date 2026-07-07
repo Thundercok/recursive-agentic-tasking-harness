@@ -31,9 +31,9 @@ const SAMPLE_SNIPPETS: Array<{ label: string; direction: 'en-vi' | 'vi-en'; text
     text: 'Reciprocal Rank Fusion combines lexical BM25 scores with dense semantic embeddings without requiring score normalization across heterogeneous retrieval pipelines.',
   },
   {
-    label: 'Quy chế tín chỉ (Vi → En)',
+    label: 'Technical Spec (Vi → En)',
     direction: 'vi-en',
-    text: 'Học phần đã tích lũy phải đạt từ điểm C trở lên và khối lượng kiến thức đạt tối thiểu 80% độ tương đồng để được xét công nhận tín chỉ tương đương.',
+    text: 'Mọi tác vụ chạy agent đều được cô lập trong git worktree riêng biệt và kiểm chứng lại các khẳng định trước khi hợp nhất thay đổi.',
   },
 ];
 
@@ -54,7 +54,7 @@ export function TranslateWorkspace({
   const [savedId, setSavedId] = useState<string | null>(null);
   const [showOriginalDrawer, setShowOriginalDrawer] = useState(false);
 
-  const dirLabel = direction === 'en-vi' ? 'Anh → Việt' : 'Việt → Anh';
+  const dirLabel = direction === 'en-vi' ? 'English → Vietnamese' : 'Vietnamese → English';
 
   function handleSwap() {
     const nextDir = direction === 'en-vi' ? 'vi-en' : 'en-vi';
@@ -72,13 +72,13 @@ export function TranslateWorkspace({
 
   function handleCopy() {
     if (!activeRecord?.translatedText) return;
-    navigator.clipboard?.writeText(activeRecord.translatedText);
+    navigator.clipboard?.writeText(activeRecord.translatedText).catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Direction Swap + Sample Triggers */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -90,7 +90,7 @@ export function TranslateWorkspace({
                 onChangeDirection(sample.direction);
                 onChangeSource(sample.text);
               }}
-              className="rat-sticker whitespace-nowrap px-2.5 py-1 text-xs text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+              className="rat-soft-chip px-3 py-1 text-[12px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--sticker)] hover:text-[var(--ink)] cursor-pointer"
             >
               {sample.label}
             </button>
@@ -100,8 +100,8 @@ export function TranslateWorkspace({
         <button
           type="button"
           onClick={handleSwap}
-          aria-label="Đổi chiều dịch Anh và Việt"
-          className="rat-hand-btn font-hand whitespace-nowrap px-3 py-1 text-[15px]"
+          aria-label="Swap translation direction"
+          className="rat-hand-btn px-3 py-1 text-[12px] font-medium"
         >
           <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>{dirLabel}</span>
@@ -111,38 +111,41 @@ export function TranslateWorkspace({
       {/* Input Form */}
       <form onSubmit={handleSubmit} className="space-y-2.5">
         <label htmlFor="rat-translate-source" className="sr-only">
-          Đoạn văn cần dịch
+          Source text to translate
         </label>
         <textarea
           id="rat-translate-source"
-          rows={3}
+          rows={4}
           value={sourceText}
           onChange={(e) => onChangeSource(e.target.value)}
           placeholder={
             direction === 'en-vi'
-              ? 'Dán đoạn văn tiếng Anh từ giáo trình, bài báo hoặc tài liệu…'
-              : 'Nhập đoạn văn tiếng Việt cần dịch sang tiếng Anh học thuật…'
+              ? 'Paste English technical documentation, papers, or excerpts…'
+              : 'Enter Vietnamese text to translate into technical English…'
           }
-          className="w-full resize-y rounded-[14px] border-[1.75px] border-[color-mix(in_srgb,var(--line)_35%,transparent)] bg-[var(--sticker)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)]"
+          className="w-full resize-y rounded-2xl border border-[var(--border-ink)] bg-[var(--sticker)] p-3.5 text-[13.5px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
         />
 
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono-tabular text-xs text-[var(--muted)]">
-            {sourceText.trim() ? `${sourceText.trim().split(/\s+/).length} từ` : 'Chưa nhập văn bản'}
+          <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+            {sourceText.trim() ? `${sourceText.trim().split(/\s+/).length} words` : 'Empty input'}
           </span>
           <button
             type="submit"
             disabled={loading || !sourceText.trim()}
-            className="die-cut die-cut-active inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 font-hand text-[16px] disabled:cursor-not-allowed disabled:opacity-45"
+            className="rat-hand-btn rat-hand-btn-primary px-4 py-1.5 font-hand text-[15.5px] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{loading ? 'đang dịch…' : 'dịch ngay'}</span>
+            <span>{loading ? 'Translating…' : 'Translate'}</span>
           </button>
         </div>
       </form>
 
       {error && (
-        <div className="rounded-xl border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,var(--sticker))] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+        <div
+          role="alert"
+          className="rounded-lg border border-[var(--danger)]/35 bg-[var(--danger-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--ink)]"
+        >
           {error}
         </div>
       )}
@@ -150,22 +153,19 @@ export function TranslateWorkspace({
       {/* Active Translation Output */}
       {activeRecord && (
         <section
-          aria-label="Kết quả bản dịch"
+          aria-label="Translation output"
           data-testid="translation-result-card"
-          className="border-t border-[var(--hairline)] pt-4"
+          className="space-y-3 border-t border-[var(--border)] pt-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-              <span className="font-hand text-[15.5px] text-[var(--accent)]">
-                {activeRecord.direction === 'en-vi' ? 'Anh → Việt' : 'Việt → Anh'}
+            <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11.5px] text-[var(--muted)]">
+              <span className="font-medium text-[var(--ink)]">
+                {activeRecord.direction === 'en-vi' ? 'EN → VI' : 'VI → EN'}
               </span>
+              <span aria-hidden="true">·</span>
               <span
                 data-testid="translation-source-pill"
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
-                  activeRecord.source === 'local'
-                    ? 'border-[color-mix(in_srgb,var(--ok)_45%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,var(--sticker))] text-[var(--ok)]'
-                    : 'border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] text-[var(--muted)]'
-                }`}
+                className={activeRecord.source === 'local' ? 'text-[var(--ok)]' : 'text-[var(--accent)]'}
               >
                 {activeRecord.source === 'local' ? 'local model' : 'gemini'}
               </span>
@@ -174,20 +174,20 @@ export function TranslateWorkspace({
                   <span aria-hidden="true">·</span>
                   <span className="truncate">
                     {activeRecord.sourceDocName}
-                    {activeRecord.sourcePage ? ` (tr.${activeRecord.sourcePage})` : ''}
+                    {activeRecord.sourcePage ? ` (p.${activeRecord.sourcePage})` : ''}
                   </span>
                 </>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 font-hand">
+            <div className="flex items-center gap-1.5 text-[12px]">
               <button
                 type="button"
                 onClick={handleCopy}
-                className="rat-hand-btn px-3 py-0.5 text-[14px]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? 'đã chép' : 'sao chép'}</span>
+                <span>{copied ? 'Copied' : 'Copy'}</span>
               </button>
               <button
                 type="button"
@@ -195,59 +195,61 @@ export function TranslateWorkspace({
                   onSaveToNotes(activeRecord);
                   setSavedId(activeRecord.id);
                 }}
-                className="rat-hand-btn px-3 py-0.5 text-[14px]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {savedId === activeRecord.id ? (
                   <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
                 ) : (
                   <BookmarkPlus className="h-3.5 w-3.5" />
                 )}
-                <span>{savedId === activeRecord.id ? 'đã lưu' : 'lưu sổ tay'}</span>
+                <span>{savedId === activeRecord.id ? 'Saved' : 'Save note'}</span>
               </button>
             </div>
           </div>
 
-          <p className="mt-3 whitespace-pre-wrap rounded-[14px] border border-[var(--hairline)] bg-[var(--sticker)] p-3.5 text-[14.5px] leading-[1.68] text-[var(--ink)]">
+          <p className="whitespace-pre-wrap rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-4 text-[14px] leading-[1.7] text-[var(--ink)]">
             {activeRecord.translatedText}
           </p>
 
           {activeRecord.glossary.length > 0 && (
-            <div className="mt-3.5">
-              <h3 className="text-xs font-semibold text-[var(--muted)]">Thuật ngữ nổi bật</h3>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="space-y-2">
+              <h3 className="text-[11.5px] font-medium text-[var(--muted)]">Key terminology</h3>
+              <div className="grid gap-2 sm:grid-cols-2">
                 {activeRecord.glossary.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_84%,transparent)] px-3 py-2 text-xs"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--sticker)] px-3 py-2 text-[12px]"
                   >
                     <div className="font-medium text-[var(--ink)]">
                       <span>{item.source}</span>
-                      <span className="mx-1.5 text-[var(--accent)]">→</span>
+                      <span className="mx-1.5 text-[var(--muted)]">→</span>
                       <span className="text-[var(--accent)]">{item.target}</span>
                     </div>
-                    {item.note && <div className="mt-0.5 text-[11px] text-[var(--muted)]">{item.note}</div>}
+                    {item.note && (
+                      <div className="mt-0.5 text-[11.5px] text-[var(--muted)]">{item.note}</div>
+                    )}
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="mt-3">
+          <div>
             <button
               type="button"
               onClick={() => setShowOriginalDrawer((o) => !o)}
               aria-expanded={showOriginalDrawer}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]"
+              className="inline-flex items-center gap-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
             >
               {showOriginalDrawer ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
                 <ChevronDown className="h-3.5 w-3.5" />
               )}
-              <span>Đoạn gốc</span>
+              <span>Source excerpt</span>
             </button>
             {showOriginalDrawer && (
-              <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[color-mix(in_srgb,var(--sticker)_75%,transparent)] p-3 text-xs leading-relaxed text-[var(--muted)]">
+              <p className="mt-2 whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--bg-code)] p-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
                 {activeRecord.sourceText}
               </p>
             )}
@@ -256,15 +258,15 @@ export function TranslateWorkspace({
       )}
 
       {history.length > 1 && (
-        <section className="border-t border-[var(--hairline)] pt-3">
-          <h3 className="text-xs font-semibold text-[var(--muted)]">Lịch sử dịch gần đây</h3>
-          <div className="mt-1.5 divide-y divide-[var(--hairline)]">
-            {history.slice(0, 4).map((rec) => (
+        <section className="space-y-2 border-t border-[var(--border)] pt-4">
+          <h3 className="text-[11.5px] font-medium text-[var(--muted)]">Recent translations</h3>
+          <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-surface)]">
+            {history.slice(0, 5).map((rec) => (
               <button
                 key={rec.id}
                 type="button"
                 onClick={() => onSelectHistory(rec)}
-                className="flex w-full items-center justify-between gap-3 py-1.5 text-left text-xs transition-colors hover:text-[var(--accent)]"
+                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[12.5px] transition-colors hover:bg-[var(--bg-elevated)] cursor-pointer"
               >
                 <span className="truncate text-[var(--ink)]">{rec.sourceText}</span>
                 <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)]">

@@ -146,7 +146,7 @@ function validateExternalHarnessUrl(rawUrl: string): URL | null {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   const pythonRunner = detectPythonRunner();
   const hasRatCore = fs.existsSync(path.join(__dirname, 'rat_core', 'cli.py'));
@@ -1606,6 +1606,124 @@ async function startServer() {
     } catch (err) {
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Streaming Multimodal Conversational Chat (SSE via @google/genai, honest 503 when unconfigured)
+  const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+  app.post('/api/chat/stream', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      messages?: Array<{ role?: string; content?: string }>;
+      attachments?: Array<{ name?: string; mimeType?: string; data?: string; textExcerpt?: string }>;
+      projectContext?: {
+        projectName?: string;
+        docNames?: string[];
+        activeLane?: string;
+      };
+    };
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const cleanedMessages = rawMessages
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+      .slice(-16)
+      .map((m) => ({
+        role: m.role === 'assistant' || m.role === 'model' ? 'model' : 'user',
+        content: (m.content ?? '').trim().slice(0, 8000),
+      }));
+
+    if (cleanedMessages.length === 0) {
+      res.status(400).json({ error: 'At least one message is required.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server. Local deterministic commands, search, and rat_core remain available.',
+      });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      const ai = getAiClient();
+      const rawAttachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 4) : [];
+      const docSummary =
+        Array.isArray(body.projectContext?.docNames) && body.projectContext.docNames.length > 0
+          ? body.projectContext.docNames.slice(0, 8).join(', ')
+          : 'none';
+      const projectName = body.projectContext?.projectName?.trim() || 'Local Workspace';
+
+      const contents = cleanedMessages.map((msg, idx) => {
+        const isLastUser = idx === cleanedMessages.length - 1 && msg.role === 'user';
+        const parts: Array<
+          { text: string } | { inlineData: { mimeType: string; data: string } }
+        > = [];
+
+        if (isLastUser && rawAttachments.length > 0) {
+          for (const att of rawAttachments) {
+            if (
+              att.mimeType &&
+              ALLOWED_IMAGE_MIMES.has(att.mimeType) &&
+              typeof att.data === 'string' &&
+              att.data.length > 0 &&
+              att.data.length < 8_000_000
+            ) {
+              parts.push({
+                inlineData: {
+                  mimeType: att.mimeType,
+                  data: att.data,
+                },
+              });
+            } else if (typeof att.textExcerpt === 'string' && att.textExcerpt.trim()) {
+              parts.push({
+                text: `[Attached file: ${att.name || 'document'}]\n${att.textExcerpt.slice(0, 6000)}`,
+              });
+            }
+          }
+        }
+
+        parts.push({ text: msg.content });
+        return { role: msg.role, parts };
+      });
+
+      const stream = await ai.models.generateContentStream({
+        model: MODEL,
+        contents,
+        config: {
+          systemInstruction:
+            `You are RAT, a deterministic local-first AI engineering assistant operating in project "${projectName}". ` +
+            `Attached project documents: ${docSummary}. ` +
+            'Answer directly, clearly, and accurately in the same language as the user (Vietnamese or English). ' +
+            'Use crisp Markdown and fenced language-tagged code blocks when sharing code or commands. ' +
+            'Never fabricate file contents, command results, or verification verdicts. If asked to run repo commands or isolated agent tasks, mention that the user can invoke /rat commands or Agent Workbench directly. No emojis.',
+        },
+      });
+
+      for await (const chunk of stream) {
+        if (res.writableEnded) break;
+        const delta = chunk.text;
+        if (delta) {
+          writeEvent({ type: 'delta', text: delta });
+        }
+      }
+
+      writeEvent({ type: 'done', model: MODEL });
+      res.end();
+    } catch (err) {
+      const formatted = formatApiError(err);
+      writeEvent({ type: 'error', message: formatted.message, status: formatted.status });
+      res.end();
     }
   });
 

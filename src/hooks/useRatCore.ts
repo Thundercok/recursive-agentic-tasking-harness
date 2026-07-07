@@ -16,6 +16,7 @@ import {
   type RatCoreVitals,
   type RawLogPreview,
 } from '../engine/ratCoreBridge';
+import { buildActiveCoreTask, type ActiveCoreTask } from '../engine/raceProgress';
 
 export interface UseRatCoreReturn {
   pinnedLane: RatCoreLaneSelection;
@@ -32,6 +33,7 @@ export interface UseRatCoreReturn {
   loadingHistory: boolean;
   loadingEvolve: boolean;
   runningTask: boolean;
+  activeTask: ActiveCoreTask | null;
   runningHandoff: boolean;
   draftingProposal: boolean;
 
@@ -70,6 +72,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingEvolve, setLoadingEvolve] = useState(false);
   const [runningTask, setRunningTask] = useState(false);
+  const [activeTask, setActiveTask] = useState<ActiveCoreTask | null>(null);
   const [runningHandoff, setRunningHandoff] = useState(false);
   const [draftingProposal, setDraftingProposal] = useState(false);
 
@@ -82,6 +85,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const [loadingRaw, setLoadingRaw] = useState(false);
 
   const hasLoadedInitialRef = useRef(false);
+  const phaseTimersRef = useRef<number[]>([]);
 
   const refreshStatusAndVitals = useCallback(async () => {
     setLoadingStatus(true);
@@ -149,13 +153,38 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     setRawPreview(null);
   }, []);
 
+  const clearPhaseTimers = useCallback(() => {
+    for (const timerId of phaseTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    phaseTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPhaseTimers();
+    };
+  }, [clearPhaseTimers]);
+
   const runCoreTask = useCallback(
     async (opts: {
       prompt: string;
       agent?: RatCoreLaneSelection;
       raceAgents?: string[];
     }): Promise<RatCoreRunResponse> => {
+      clearPhaseTimers();
       setRunningTask(true);
+      setActiveTask(buildActiveCoreTask(opts));
+
+      // Advance phase indicators honestly while the real /api/rat-core/run request is in flight
+      const toRunning = window.setTimeout(() => {
+        setActiveTask((prev) => (prev ? { ...prev, phase: 'running' } : null));
+      }, 450);
+      const toVerifying = window.setTimeout(() => {
+        setActiveTask((prev) => (prev ? { ...prev, phase: 'verifying' } : null));
+      }, 1500);
+      phaseTimersRef.current = [toRunning, toVerifying];
+
       try {
         const resp = await fetch('/api/rat-core/run', {
           method: 'POST',
@@ -179,15 +208,17 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
           ok: false,
           available: false,
           mode: 'unavailable',
-          reason: err instanceof Error ? err.message : 'Không kết nối được rat_core.',
+          reason: err instanceof Error ? err.message : 'Could not connect to rat_core.',
         };
         setLastRun(failed);
         return failed;
       } finally {
+        clearPhaseTimers();
+        setActiveTask(null);
         setRunningTask(false);
       }
     },
-    [refreshHistory, refreshStatusAndVitals]
+    [clearPhaseTimers, refreshHistory, refreshStatusAndVitals]
   );
 
   const runHandoff = useCallback(async (): Promise<RatCoreHandoffResponse> => {
@@ -266,6 +297,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     loadingHistory,
     loadingEvolve,
     runningTask,
+    activeTask,
     runningHandoff,
     draftingProposal,
     lastRun,

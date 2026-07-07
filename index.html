@@ -1,24 +1,36 @@
 <!doctype html>
-<html lang="vi" data-mood="linen">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RAT — Local Assistant &amp; Agent Harness</title>
     <meta
       name="description"
-      content="Unified local desktop companion (Chuột) paired with the deterministic rat_core multi-agent harness, hybrid search, translation, and smart notes."
+      content="Deterministic local AI development workspace with multi-agent routing, isolated worktree execution, verification, and local document search."
     />
     <meta property="og:title" content="RAT — Local Assistant &amp; Agent Harness" />
     <meta
       property="og:description"
-      content="Unified local desktop companion (Chuột) paired with the deterministic rat_core multi-agent harness, hybrid search, translation, and smart notes."
+      content="Deterministic local AI development workspace with multi-agent routing, isolated worktree execution, verification, and local document search."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Patrick+Hand&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('rat_theme_v3');
+          if (saved === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="antialiased">
     <div id="root"></div>

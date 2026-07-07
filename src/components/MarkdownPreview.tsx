@@ -1,12 +1,27 @@
-import { Fragment, useMemo } from 'react';
-import { parseMarkdownBlocks } from '../engine/markdownPreview';
-import type { InlineToken } from '../engine/markdownPreview';
+import { Fragment, useMemo, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import {
+  parseMarkdownBlocks,
+  tokenizeCodeLine,
+  type InlineToken,
+  type SyntaxTokenKind,
+} from '../engine/markdownPreview';
 
 interface MarkdownPreviewProps {
   content: string;
   emptyPlaceholder?: string;
   className?: string;
 }
+
+const SYNTAX_COLOR: Record<SyntaxTokenKind, string> = {
+  plain: 'text-[var(--ink)]',
+  keyword: 'text-[var(--syn-kw)]',
+  string: 'text-[var(--syn-str)]',
+  number: 'text-[var(--syn-num)]',
+  comment: 'text-[var(--syn-cmt)] italic',
+  function: 'text-[var(--syn-fn)]',
+  type: 'text-[var(--syn-type)]',
+};
 
 function renderInlineTokens(tokens: InlineToken[]) {
   return tokens.map((tok, idx) => {
@@ -19,7 +34,7 @@ function renderInlineTokens(tokens: InlineToken[]) {
         );
       case 'italic':
         return (
-          <em key={idx} className="italic text-[var(--ink)]">
+          <em key={idx} className="italic text-[var(--ink-secondary)]">
             {tok.text}
           </em>
         );
@@ -27,7 +42,7 @@ function renderInlineTokens(tokens: InlineToken[]) {
         return (
           <code
             key={idx}
-            className="rounded-md border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_80%,transparent)] px-1 py-0.5 font-mono-tabular text-[11px] text-[var(--accent)]"
+            className="rounded bg-[var(--bg-elevated)] border border-[var(--border)] px-1.5 py-0.5 font-mono-tabular text-[12px] text-[var(--accent)]"
           >
             {tok.text}
           </code>
@@ -39,7 +54,7 @@ function renderInlineTokens(tokens: InlineToken[]) {
             href={tok.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-medium text-[var(--accent)] underline decoration-[color-mix(in_srgb,var(--accent)_45%,transparent)] underline-offset-2 hover:decoration-[var(--accent)]"
+            className="font-medium text-[var(--accent)] underline decoration-[color-mix(in_srgb,var(--accent)_40%,transparent)] underline-offset-2 hover:decoration-[var(--accent)]"
           >
             {tok.text}
           </a>
@@ -50,61 +65,147 @@ function renderInlineTokens(tokens: InlineToken[]) {
   });
 }
 
+function CodeBlock({ language, content }: { language: string; content: string }) {
+  const [copied, setCopied] = useState(false);
+  const lines = useMemo(() => content.split('\n'), [content]);
+  const isDiff = language.toLowerCase() === 'diff' || language.toLowerCase() === 'patch';
+
+  function handleCopy() {
+    navigator.clipboard?.writeText(content).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
+
+  return (
+    <div className="my-2.5 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-code)]">
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
+        <span className="font-mono-tabular">{language || 'text'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-[var(--ok)]" />
+              <span className="text-[var(--ok)]">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <div className="max-h-[420px] overflow-auto px-3 py-2.5 font-mono-tabular text-[12px] leading-[1.6]">
+        <pre className="m-0">
+          <code>
+            {lines.map((line, lineIdx) => {
+              if (isDiff) {
+                const isAdd = line.startsWith('+') && !line.startsWith('+++');
+                const isDel = line.startsWith('-') && !line.startsWith('---');
+                const isHunk = line.startsWith('@@');
+                return (
+                  <div
+                    key={lineIdx}
+                    className={`-mx-3 px-3 ${
+                      isAdd
+                        ? 'bg-[var(--syn-diff-add-bg)] text-[var(--syn-diff-add-fg)]'
+                        : isDel
+                          ? 'bg-[var(--syn-diff-del-bg)] text-[var(--syn-diff-del-fg)]'
+                          : isHunk
+                            ? 'text-[var(--syn-diff-hunk)]'
+                            : 'text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {line || ' '}
+                  </div>
+                );
+              }
+
+              const syntaxTokens = tokenizeCodeLine(line, language);
+              return (
+                <div key={lineIdx} className="whitespace-pre">
+                  {syntaxTokens.map((st, stIdx) => (
+                    <span key={stIdx} className={SYNTAX_COLOR[st.kind]}>
+                      {st.text}
+                    </span>
+                  ))}
+                  {line.length === 0 ? ' ' : null}
+                </div>
+              );
+            })}
+          </code>
+        </pre>
+      </div>
+    </div>
+  );
+}
+
 export function MarkdownPreview({
   content,
-  emptyPlaceholder = 'Bắt đầu gõ Markdown bên trái để xem trước trực tiếp…',
+  emptyPlaceholder = 'Nothing to preview yet.',
   className = '',
 }: MarkdownPreviewProps) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   if (blocks.length === 0) {
     return (
-      <p className={`text-xs italic text-[var(--muted)] ${className}`}>{emptyPlaceholder}</p>
+      <p className={`text-xs text-[var(--muted)] ${className}`}>{emptyPlaceholder}</p>
     );
   }
 
   return (
-    <div className={`space-y-2 text-[12.5px] leading-[1.6] text-[var(--ink)] ${className}`}>
+    <div className={`space-y-2.5 text-[14px] leading-[1.65] text-[var(--ink)] ${className}`}>
       {blocks.map((block, idx) => {
         switch (block.type) {
           case 'heading':
             if (block.level === 1) {
               return (
-                <h1 key={idx} className="font-hand text-[20px] font-normal leading-snug text-[var(--ink)]">
+                <h1 key={idx} className="pt-1 text-[18px] font-semibold tracking-tight text-[var(--ink)]">
                   {renderInlineTokens(block.tokens)}
                 </h1>
               );
             }
             if (block.level === 2) {
               return (
-                <h2 key={idx} className="font-hand text-[17.5px] font-normal leading-snug text-[var(--accent)]">
+                <h2 key={idx} className="pt-1 text-[15.5px] font-semibold tracking-tight text-[var(--ink)]">
                   {renderInlineTokens(block.tokens)}
                 </h2>
               );
             }
             return (
-              <h3 key={idx} className="text-[13px] font-semibold leading-snug text-[var(--ink)]">
+              <h3 key={idx} className="text-[14px] font-semibold text-[var(--ink)]">
                 {renderInlineTokens(block.tokens)}
               </h3>
             );
 
           case 'paragraph':
-            return <p key={idx}>{renderInlineTokens(block.tokens)}</p>;
+            return (
+              <p key={idx} className="text-[var(--ink)] break-words">
+                {renderInlineTokens(block.tokens)}
+              </p>
+            );
 
           case 'ul':
             return (
-              <ul key={idx} className="list-disc space-y-1 pl-4 marker:text-[var(--accent)]">
+              <ul key={idx} className="list-disc space-y-1 pl-5 marker:text-[var(--muted)]">
                 {block.items.map((item, i) => (
-                  <li key={i}>{renderInlineTokens(item)}</li>
+                  <li key={i} className="break-words">
+                    {renderInlineTokens(item)}
+                  </li>
                 ))}
               </ul>
             );
 
           case 'ol':
             return (
-              <ol key={idx} className="list-decimal space-y-1 pl-4 marker:font-mono-tabular marker:text-[var(--accent)]">
+              <ol key={idx} className="list-decimal space-y-1 pl-5 marker:font-mono-tabular marker:text-[var(--muted)]">
                 {block.items.map((item, i) => (
-                  <li key={i}>{renderInlineTokens(item)}</li>
+                  <li key={i} className="break-words">
+                    {renderInlineTokens(item)}
+                  </li>
                 ))}
               </ol>
             );
@@ -113,24 +214,45 @@ export function MarkdownPreview({
             return (
               <blockquote
                 key={idx}
-                className="border-l-2 border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] py-1 pl-2.5 pr-2 text-[12px] italic text-[var(--muted)]"
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[13px] text-[var(--ink-secondary)]"
               >
                 {renderInlineTokens(block.tokens)}
               </blockquote>
             );
 
           case 'code':
+            return <CodeBlock key={idx} language={block.language} content={block.content} />;
+
+          case 'table':
             return (
-              <pre
-                key={idx}
-                className="overflow-x-auto rounded-lg border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_85%,transparent)] p-2.5 font-mono-tabular text-[11px] leading-relaxed text-[var(--ink)]"
-              >
-                <code>{block.content}</code>
-              </pre>
+              <div key={idx} className="my-2 overflow-x-auto rounded-lg border border-[var(--border)]">
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--muted)]">
+                      {block.headers.map((header, hIdx) => (
+                        <th key={hIdx} className="px-3 py-2 font-medium whitespace-nowrap">
+                          {renderInlineTokens(header)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx} className="hover:bg-[var(--bg-elevated)]/50">
+                        {row.map((cell, cIdx) => (
+                          <td key={cIdx} className="px-3 py-2 text-[var(--ink)]">
+                            {renderInlineTokens(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
 
           case 'hr':
-            return <hr key={idx} className="border-0 border-t border-[var(--hairline)] my-2" />;
+            return <hr key={idx} className="my-3 border-0 border-t border-[var(--border)]" />;
         }
       })}
     </div>

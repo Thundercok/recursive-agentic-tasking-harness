@@ -39,7 +39,7 @@ function renderHighlightedText(text: string, terms: string[]) {
     return (
       <mark
         key={idx}
-        className="rounded px-0.5 bg-[color-mix(in_srgb,var(--mint)_65%,transparent)] text-[var(--ink)]"
+        className="rounded-xs bg-[var(--accent-subtle)] px-0.5 text-[var(--ink)] ring-1 ring-[var(--accent)]/35"
       >
         {token}
       </mark>
@@ -68,65 +68,70 @@ export function PageReaderPane({
   if (!currentPage) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label="Trình đọc trang tài liệu">
+    <div
+      className="fixed inset-0 z-50 flex justify-end p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Document page reader"
+    >
       <button
         type="button"
-        aria-label="Đóng trình đọc trang"
+        aria-label="Close page reader"
         onClick={onClose}
-        className="fixed inset-0 bg-[color-mix(in_srgb,var(--ink)_26%,transparent)] backdrop-blur-[2px]"
+        className="fixed inset-0 bg-[rgba(34,27,20,0.28)] backdrop-blur-[2px]"
       />
 
       <aside
         data-testid="page-reader-pane"
-        className="panel-reveal relative z-10 flex h-full w-full max-w-[440px] flex-col border-l-[2px] border-[var(--line)] bg-[var(--paper)] shadow-2xl"
+        className="rat-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[460px] flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-2 border-b border-[var(--hairline)] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
           <div className="min-w-0">
-            <div className="truncate font-hand text-[22px] leading-tight text-[var(--ink)]">
+            <h2 className="truncate font-hand text-[22px] text-[var(--ink)]">
               {doc.name}
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-xs text-[var(--muted)]">
-              <span>Trang {currentPage.pageNumber}</span>
+            </h2>
+            <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-[11.5px] text-[var(--muted)]">
+              <span>Page {currentPage.pageNumber}</span>
               <span aria-hidden="true">·</span>
               <span>
-                {pageIdx + 1}/{doc.pages.length} trang đã trích
+                {pageIdx + 1} / {doc.pages.length} indexed
               </span>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng trình đọc trang"
-            className="rat-hand-btn h-8 w-8 shrink-0"
+            aria-label="Close page reader"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Page Navigation */}
-        <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-sidebar)] px-4 py-2">
           <button
             type="button"
             disabled={!prevPage}
             onClick={() => prevPage && onChangePage(prevPage.pageNumber)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
-            <span>Trước</span>
+            <span>Prev</span>
           </button>
 
-          <div className="flex items-center gap-1">
-            {doc.pages.map((p) => (
+          <div className="flex max-w-[260px] items-center gap-1 overflow-x-auto">
+            {doc.pages.slice(0, 12).map((p) => (
               <button
                 key={p.pageNumber}
                 type="button"
                 onClick={() => onChangePage(p.pageNumber)}
-                aria-label={`Chuyển đến trang ${p.pageNumber}`}
-                className={`h-6 min-w-6 rounded-md px-1.5 font-mono-tabular text-[11px] transition-colors ${
+                aria-label={`Jump to page ${p.pageNumber}`}
+                className={`h-6 min-w-6 shrink-0 rounded-md px-1.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
                   p.pageNumber === currentPage.pageNumber
-                    ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)]'
-                    : 'text-[var(--muted)] hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] hover:text-[var(--ink)]'
+                    ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
                 }`}
               >
                 {p.pageNumber}
@@ -138,42 +143,42 @@ export function PageReaderPane({
             type="button"
             disabled={!nextPage}
             onClick={() => nextPage && onChangePage(nextPage.pageNumber)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span>Sau</span>
+            <span>Next</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {/* Page Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {currentPage.heading && (
-            <h3 className="mb-3 font-hand text-[20px] leading-snug text-[var(--accent)]">
+            <h3 className="mb-3 text-[14px] font-semibold text-[var(--ink)]">
               {currentPage.heading}
             </h3>
           )}
-          <div className="whitespace-pre-wrap text-[14px] leading-[1.72] text-[var(--ink)]">
+          <div className="whitespace-pre-wrap text-[13.5px] leading-[1.7] text-[var(--ink-secondary)]">
             {renderHighlightedText(currentPage.text, highlightTerms)}
           </div>
         </div>
 
         {/* Direct Page Actions */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--hairline)] px-4 py-3 font-hand">
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-sidebar)]/70 px-4 py-3 text-[12px]">
           <button
             type="button"
             onClick={() => onAskAboutPage(doc, currentPage.pageNumber)}
-            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+            className="rat-hand-btn rat-hand-btn-primary px-3 py-1 font-hand text-[15px]"
           >
-            <MessageSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>hỏi trang này</span>
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>Ask about page</span>
           </button>
           <button
             type="button"
             onClick={() => onTranslatePage(currentPage.text, doc.name, currentPage.pageNumber)}
-            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+            className="rat-hand-btn px-3 py-1 font-hand text-[15px]"
           >
-            <Languages className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>dịch</span>
+            <Languages className="h-3.5 w-3.5" />
+            <span>Translate</span>
           </button>
           <button
             type="button"
@@ -181,14 +186,14 @@ export function PageReaderPane({
               onSaveExcerpt(
                 doc.name,
                 currentPage.pageNumber,
-                currentPage.heading || `${doc.name} · trang ${currentPage.pageNumber}`,
+                currentPage.heading || `${doc.name} · p.${currentPage.pageNumber}`,
                 currentPage.text
               )
             }
-            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+            className="rat-hand-btn px-3 py-1 font-hand text-[15px]"
           >
-            <BookmarkPlus className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>lưu trích đoạn</span>
+            <BookmarkPlus className="h-3.5 w-3.5" />
+            <span>Save excerpt</span>
           </button>
         </div>
       </aside>

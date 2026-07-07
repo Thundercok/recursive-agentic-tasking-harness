@@ -30,20 +30,20 @@ const EDITOR_MODES: Array<{
 }> = [
   {
     id: 'write',
-    label: 'viết',
-    title: 'Chỉ hiển thị khung soạn thảo',
+    label: 'Write',
+    title: 'Editor only',
     renderIcon: () => <PencilLine className="h-3 w-3" />,
   },
   {
     id: 'split',
-    label: 'song song',
-    title: 'Chia đôi soạn thảo & xem trước Markdown trực tiếp',
+    label: 'Split',
+    title: 'Side-by-side Markdown editor and live preview',
     renderIcon: () => <Columns2 className="h-3 w-3" />,
   },
   {
     id: 'preview',
-    label: 'xem',
-    title: 'Chỉ xem trước Markdown',
+    label: 'Preview',
+    title: 'Rendered Markdown only',
     renderIcon: () => <Eye className="h-3 w-3" />,
   },
 ];
@@ -58,6 +58,7 @@ export function NotesWorkspace({
   const [sortBy, setSortBy] = useState<NoteSortOption>('updatedAt');
   const [activeId, setActiveId] = useState<string | null>(notes[0]?.id ?? null);
   const [creating, setCreating] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<NoteEditorMode>('split');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
@@ -85,7 +86,7 @@ export function NotesWorkspace({
   function handleExportMarkdown(note: SmartNote) {
     const header = `# ${note.title}\n\n${
       note.sourceDocName
-        ? `> Nguồn: ${note.sourceDocName}${note.sourcePage ? ` · trang ${note.sourcePage}` : ''}\n\n`
+        ? `> Source: ${note.sourceDocName}${note.sourcePage ? ` · p.${note.sourcePage}` : ''}\n\n`
         : ''
     }`;
     const blob = new Blob([header + note.content], { type: 'text/markdown;charset=utf-8' });
@@ -104,7 +105,7 @@ export function NotesWorkspace({
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
-    onCreateNote(draftTitle.trim(), draftContent.trim(), tags.length ? tags : ['Sổ tay']);
+    onCreateNote(draftTitle.trim(), draftContent.trim(), tags.length ? tags : ['Notes']);
     setDraftTitle('');
     setDraftContent('');
     setDraftTags('');
@@ -114,9 +115,9 @@ export function NotesWorkspace({
   const modeSwitcher = (
     <div
       role="group"
-      aria-label="Chế độ xem sổ tay Markdown"
+      aria-label="Markdown view mode"
       data-testid="notes-mode-switcher"
-      className="inline-flex items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] p-0.5 font-sans text-[11px]"
+      className="rat-nav-track inline-flex items-center gap-0.5 p-0.5 text-[11.5px]"
     >
       {EDITOR_MODES.map((m) => {
         const active = editorMode === m.id;
@@ -128,9 +129,9 @@ export function NotesWorkspace({
             aria-pressed={active}
             data-testid={`notes-mode-${m.id}`}
             onClick={() => setEditorMode(m.id)}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 transition-colors ${
               active
-                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                ? 'bg-[var(--sticker)] font-medium text-[var(--ink)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
@@ -143,55 +144,55 @@ export function NotesWorkspace({
   );
 
   return (
-    <div className="grid gap-3.5 sm:grid-cols-[184px_minmax(0,1fr)]">
-      {/* Compact Pocket Note List */}
-      <div className="flex flex-col gap-2.5 border-b border-[var(--hairline)] pb-3 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3">
+    <div className="grid gap-5 md:grid-cols-[232px_minmax(0,1fr)]">
+      {/* Note List Column */}
+      <div className="flex flex-col gap-2.5 border-b border-[var(--border)] pb-4 md:border-b-0 md:border-r md:pb-0 md:pr-4">
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm ghi chú…"
-              aria-label="Tìm trong ghi chú"
-              className="w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] py-1.5 pl-7 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)]"
+              placeholder="Filter notes…"
+              aria-label="Filter notes"
+              className="w-full rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)]/55 py-1.5 pl-8 pr-3 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] focus:bg-[var(--sticker)]"
             />
           </div>
           <button
             type="button"
             onClick={() => setCreating(true)}
-            aria-label="Tạo ghi chú mới"
-            title="Tạo ghi chú mới"
-            className="die-cut die-cut-active inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl"
+            aria-label="Create new note"
+            title="New note"
+            className="rat-hand-btn rat-hand-btn-primary h-8 w-8 shrink-0 p-0"
           >
-            <FilePlus2 className="h-4 w-4" />
+            <FilePlus2 className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {/* Sort Order Dropdown: Last Updated vs Date Created */}
         <div className="flex items-center gap-1.5">
-          <ArrowUpDown className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
           <label htmlFor="notes-sort-select" className="sr-only">
-            Sắp xếp ghi chú theo
+            Sort notes by
           </label>
           <select
             id="notes-sort-select"
             data-testid="notes-sort-select"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as NoteSortOption)}
-            aria-label="Sắp xếp ghi chú theo"
-            className="w-full cursor-pointer rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-2 py-1 font-sans text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            aria-label="Sort notes by"
+            className="w-full cursor-pointer rounded-full border border-[var(--border)] bg-[var(--sticker)] px-3 py-1 text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
           >
             <option value="updatedAt">Last Updated</option>
             <option value="createdAt">Date Created</option>
           </select>
         </div>
 
-        <div className="max-h-[260px] space-y-1 overflow-y-auto pr-0.5" data-testid="notes-list">
+        <div className="max-h-[420px] space-y-1 overflow-y-auto pr-0.5" data-testid="notes-list">
           {filtered.length === 0 ? (
-            <p className="py-4 text-center text-xs text-[var(--muted)]">
-              Chưa có ghi chú nào khớp.
+            <p className="py-6 text-center text-[12px] text-[var(--muted)]">
+              No matching notes.
             </p>
           ) : (
             filtered.map((note) => {
@@ -202,20 +203,21 @@ export function NotesWorkspace({
                   type="button"
                   onClick={() => {
                     setCreating(false);
+                    setConfirmDeleteId(null);
                     setActiveId(note.id);
                   }}
-                  className={`w-full rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                  className={`w-full rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                     selected
-                      ? 'border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--accent)_14%,var(--sticker))]'
-                      : 'border-transparent hover:bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)]'
+                      ? 'border-[var(--border-ink)] bg-[var(--accent-subtle)]/75'
+                      : 'border-transparent hover:bg-[var(--bg-elevated)]/65'
                   }`}
                 >
-                  <div className="truncate text-xs font-semibold text-[var(--ink)]">
+                  <div className="truncate text-[12.5px] font-medium text-[var(--ink)]">
                     {note.title}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                  <div className="mt-0.5 truncate font-mono-tabular text-[11px] text-[var(--muted)]">
                     {note.sourceDocName
-                      ? `${note.sourceDocName}${note.sourcePage ? ` · tr.${note.sourcePage}` : ''}`
+                      ? `${note.sourceDocName}${note.sourcePage ? ` · p.${note.sourcePage}` : ''}`
                       : note.tags.join(' · ')}
                   </div>
                 </button>
@@ -225,19 +227,17 @@ export function NotesWorkspace({
         </div>
       </div>
 
-      {/* Notebook Page Editor + Live Split-Pane Markdown Preview */}
+      {/* Editor + Live Split-Pane Markdown Preview */}
       <div className="min-w-0">
         {creating ? (
-          <form onSubmit={handleSaveNew} className="space-y-2.5">
+          <form onSubmit={handleSaveNew} className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-hand text-[22px] font-normal text-[var(--ink)]">
-                Trang ghi chú mới
-              </h2>
+              <h2 className="font-hand text-[20px] text-[var(--ink)]">New Note</h2>
               {modeSwitcher}
             </div>
             <div>
               <label htmlFor="new-note-title" className="block text-[11.5px] font-medium text-[var(--muted)]">
-                Tiêu đề
+                Title
               </label>
               <input
                 id="new-note-title"
@@ -245,34 +245,34 @@ export function NotesWorkspace({
                 required
                 value={draftTitle}
                 onChange={(e) => setDraftTitle(e.target.value)}
-                placeholder="Ví dụ: Tóm tắt quy định thi cuối kỳ"
-                className="mt-1 w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-3 py-1.5 text-xs text-[var(--ink)]"
+                placeholder="e.g. Architecture notes or verification checklist"
+                className="mt-1 w-full rounded-xl border border-[var(--border-ink)] bg-[var(--sticker)] px-3.5 py-1.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div>
               <label htmlFor="new-note-content" className="block text-[11.5px] font-medium text-[var(--muted)]">
-                Nội dung (Markdown)
+                Content (Markdown)
               </label>
               <div
                 data-testid={editorMode === 'split' ? 'notes-split-pane' : undefined}
-                className={`mt-1 grid gap-2.5 ${editorMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+                className={`mt-1 grid gap-3 ${editorMode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
               >
                 {editorMode !== 'preview' && (
                   <textarea
                     id="new-note-content"
-                    rows={7}
+                    rows={8}
                     required
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
-                    placeholder="# Ý chính&#10;- Điểm **quan trọng**&#10;- Công thức `O(E log V)`"
-                    className="min-h-[168px] w-full resize-y rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] p-2.5 font-mono-tabular text-xs leading-relaxed text-[var(--ink)]"
+                    placeholder="# Summary&#10;- Key **decision**&#10;- Command `/rat status`"
+                    className="min-h-[200px] w-full resize-y rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-code)] p-3 font-mono-tabular text-[12.5px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 )}
                 {editorMode !== 'write' && (
                   <div
                     data-testid="notes-markdown-preview"
-                    aria-label="Xem trước Markdown trực tiếp"
-                    className="min-h-[168px] max-h-[260px] overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_48%,var(--sticker))] p-3"
+                    aria-label="Live Markdown preview"
+                    className="min-h-[200px] max-h-[340px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3.5"
                   >
                     <MarkdownPreview content={draftContent} />
                   </div>
@@ -281,55 +281,55 @@ export function NotesWorkspace({
             </div>
             <div>
               <label htmlFor="new-note-tags" className="block text-[11.5px] font-medium text-[var(--muted)]">
-                Thẻ phân loại
+                Tags
               </label>
               <input
                 id="new-note-tags"
                 type="text"
                 value={draftTags}
                 onChange={(e) => setDraftTags(e.target.value)}
-                placeholder="Học vụ, Ôn thi"
-                className="mt-1 w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-3 py-1.5 text-xs text-[var(--ink)]"
+                placeholder="Architecture, Research"
+                className="mt-1 w-full rounded-xl border border-[var(--border-ink)] bg-[var(--sticker)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
-            <div className="flex items-center justify-end gap-2 pt-1 font-hand">
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="rat-hand-btn px-3 py-0.5 text-[14.5px]"
+                className="rat-hand-btn px-3.5 py-1 font-hand text-[14.5px]"
               >
-                hủy
+                Cancel
               </button>
               <button
                 type="submit"
-                className="die-cut die-cut-active cursor-pointer rounded-full px-4 py-1 text-[15px]"
+                className="rat-hand-btn rat-hand-btn-primary px-4 py-1 font-hand text-[15px]"
               >
-                lưu ghi chú
+                Save Note
               </button>
             </div>
           </form>
         ) : activeNote ? (
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border)] pb-3">
               <div className="min-w-0 flex-1">
                 <label htmlFor="edit-note-title" className="sr-only">
-                  Tiêu đề ghi chú
+                  Note title
                 </label>
                 <input
                   id="edit-note-title"
                   type="text"
                   value={activeNote.title}
                   onChange={(e) => onUpdateNote(activeNote.id, e.target.value, activeNote.content)}
-                  className="font-hand w-full border-0 bg-transparent text-[22px] leading-tight text-[var(--ink)] outline-none"
+                  className="w-full border-0 bg-transparent text-[16px] font-semibold leading-tight text-[var(--ink)] outline-none"
                 />
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--muted)]">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--muted)]">
                   {activeNote.sourceDocName && (
                     <>
                       <span>{activeNote.sourceDocName}</span>
                       {activeNote.sourcePage && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>tr.{activeNote.sourcePage}</span>
+                          <span>p.{activeNote.sourcePage}</span>
                         </>
                       )}
                       <span aria-hidden="true">·</span>
@@ -337,65 +337,85 @@ export function NotesWorkspace({
                   )}
                   <span>
                     {sortBy === 'createdAt' && activeNote.createdAt
-                      ? `Tạo: ${formatNoteDateLabel(activeNote.createdAt)}`
-                      : `Cập nhật: ${formatNoteDateLabel(activeNote.updatedAt)}`}
+                      ? `Created ${formatNoteDateLabel(activeNote.createdAt)}`
+                      : `Updated ${formatNoteDateLabel(activeNote.updatedAt)}`}
                   </span>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5 font-hand">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleExportMarkdown(activeNote)}
-                  aria-label={`Tải xuống ${activeNote.title} dạng Markdown`}
-                  title="Tải xuống .md"
-                  className="rat-hand-btn h-7 px-2.5 text-[14px]"
+                  aria-label={`Export ${activeNote.title} as Markdown`}
+                  title="Download .md"
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 font-mono-tabular text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>.md</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteNote(activeNote.id)}
-                  aria-label={`Xóa ghi chú ${activeNote.title}`}
-                  title="Xóa ghi chú"
-                  className="rat-hand-btn h-7 w-7 text-[var(--muted)] hover:text-[var(--danger)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {confirmDeleteId === activeNote.id ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-2.5 py-1 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteNote(activeNote.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="font-medium text-[var(--danger)] hover:underline cursor-pointer"
+                    >
+                      Confirm delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(activeNote.id)}
+                    aria-label={`Delete note ${activeNote.title}`}
+                    title="Delete note"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:text-[var(--danger)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-tabular text-[10.5px] uppercase tracking-[0.06em] text-[var(--muted)]">
-                markdown
-              </span>
+              <span className="font-mono-tabular text-[11px] text-[var(--muted)]">markdown</span>
               {modeSwitcher}
             </div>
 
             <label htmlFor="edit-note-body" className="sr-only">
-              Nội dung ghi chú
+              Note body
             </label>
             <div
               data-testid={editorMode === 'split' ? 'notes-split-pane' : undefined}
-              className={`grid gap-2.5 ${editorMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+              className={`grid gap-3 ${editorMode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
             >
               {editorMode !== 'preview' && (
                 <textarea
                   id="edit-note-body"
-                  rows={8}
+                  rows={10}
                   value={activeNote.content}
                   onChange={(e) => onUpdateNote(activeNote.id, activeNote.title, e.target.value)}
-                  placeholder="Viết Markdown tại đây (**đậm**, *nghiêng*, `mã`, - danh sách…)"
-                  className="min-h-[188px] w-full resize-y rounded-[14px] border border-[var(--hairline)] bg-[var(--sticker)] p-3 font-mono-tabular text-[12px] leading-relaxed text-[var(--ink)]"
+                  placeholder="Write Markdown here (**bold**, *italic*, `code`, - lists…)"
+                  className="min-h-[240px] w-full resize-y rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-code)] p-3.5 font-mono-tabular text-[12.5px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               )}
 
               {editorMode !== 'write' && (
                 <div
                   data-testid="notes-markdown-preview"
-                  aria-label="Xem trước Markdown trực tiếp"
-                  className="min-h-[188px] max-h-[280px] overflow-y-auto rounded-[14px] border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_48%,var(--sticker))] p-3"
+                  aria-label="Live Markdown preview"
+                  className="min-h-[240px] max-h-[400px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3.5"
                 >
                   <MarkdownPreview content={activeNote.content} />
                 </div>
@@ -403,16 +423,16 @@ export function NotesWorkspace({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center py-10 text-center">
-            <p className="text-xs text-[var(--muted)]">
-              Chưa có ghi chú nào. Bạn có thể lưu câu trả lời của Chuột hoặc viết mới.
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-ink)] bg-[var(--sticker)]/65 px-5 py-10 text-center">
+            <p className="max-w-sm text-[13px] text-[var(--muted)]">
+              No notes saved yet. Save any workspace response or create a Markdown note here.
             </p>
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="die-cut die-cut-active mt-3 cursor-pointer rounded-full px-4 py-1.5 font-hand text-[15.5px]"
+              className="rat-hand-btn rat-hand-btn-primary mt-3.5 px-4 py-1.5 font-hand text-[15.5px]"
             >
-              tạo ghi chú đầu tiên
+              Create first note
             </button>
           </div>
         )}

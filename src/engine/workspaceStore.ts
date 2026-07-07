@@ -1,0 +1,366 @@
+import type { CitationSource, SearchHit, ViewSpec } from '../types';
+
+export type WorkspaceSection = 'workspace' | 'agent' | 'knowledge' | 'diagnostics';
+export type KnowledgeSubTab = 'documents' | 'notes' | 'translate';
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  kind: 'image' | 'document';
+  mimeType: string;
+  sizeBytes: number;
+  previewDataUrl?: string;
+  base64Data?: string;
+  textExcerpt?: string;
+  pageCount?: number;
+}
+
+export interface ExecutionStep {
+  id: string;
+  label: string;
+  detail?: string;
+  status: 'running' | 'done' | 'missed';
+}
+
+export interface ExecutedCommandRecord {
+  command: string;
+  exitCode?: number;
+  latencyMs?: number;
+  transport?: string;
+}
+
+export interface ExecutionTrace {
+  agent: string;
+  routeKind: string;
+  routeReason?: string;
+  escalated: boolean;
+  escalationNote?: string;
+  stage: 'routing' | 'executing' | 'verifying' | 'completed' | 'failed';
+  processStatus: 'ok' | 'error' | 'refused' | 'running' | 'n/a';
+  exitCode?: number;
+  verification: {
+    status: 'verified' | 'low' | 'rejected' | 'unverified';
+    label: string;
+    unsupportedClaims?: string[];
+  };
+  commands?: ExecutedCommandRecord[];
+  diff?: string;
+  stdout?: string;
+  stderr?: string;
+  taskId?: string;
+  tokens?: number | null;
+  seconds?: number | null;
+  steps: ExecutionStep[];
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  streaming?: boolean;
+  error?: string;
+  attachments?: MessageAttachment[];
+  citations?: CitationSource[];
+  searchHits?: SearchHit[];
+  commandSpec?: ViewSpec;
+  execution?: ExecutionTrace;
+}
+
+export interface WorkspaceConversation {
+  id: string;
+  projectId: string;
+  title: string;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  messages: ConversationMessage[];
+}
+
+export interface WorkspaceProject {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceSnapshot {
+  projects: WorkspaceProject[];
+  conversations: WorkspaceConversation[];
+  activeProjectId: string;
+  activeConversationId: string;
+}
+
+export const WORKSPACE_STORAGE_KEY = 'rat_workspace_state_v2';
+export const DEFAULT_PROJECT_ID = 'proj-local-workspace';
+
+export function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function deriveConversationTitle(prompt: string): string {
+  const cleaned = prompt
+    .replace(/\s+/g, ' ')
+    .replace(/^(agent:|@[\w-]+|dịch:|translate:|tìm:|search:|ghi chú:|note:)\s*/i, '')
+    .trim();
+  if (!cleaned) return 'Untitled thread';
+  return cleaned.length > 52 ? `${cleaned.slice(0, 52).trim()}…` : cleaned;
+}
+
+export function createDefaultSnapshot(nowIso = new Date().toISOString()): WorkspaceSnapshot {
+  const project: WorkspaceProject = {
+    id: DEFAULT_PROJECT_ID,
+    name: 'Local Workspace',
+    description: 'Default local repository and research environment',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const conv: WorkspaceConversation = {
+    id: makeId('conv'),
+    projectId: project.id,
+    title: 'New session',
+    archived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    messages: [],
+  };
+  return {
+    projects: [project],
+    conversations: [conv],
+    activeProjectId: project.id,
+    activeConversationId: conv.id,
+  };
+}
+
+export function createProject(
+  snapshot: WorkspaceSnapshot,
+  name: string,
+  description = ''
+): WorkspaceSnapshot {
+  const trimmed = name.trim();
+  if (!trimmed) return snapshot;
+  const now = new Date().toISOString();
+  const project: WorkspaceProject = {
+    id: makeId('proj'),
+    name: trimmed.slice(0, 64),
+    description: description.trim().slice(0, 160),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const conv: WorkspaceConversation = {
+    id: makeId('conv'),
+    projectId: project.id,
+    title: 'New session',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  return {
+    projects: [project, ...snapshot.projects],
+    conversations: [conv, ...snapshot.conversations],
+    activeProjectId: project.id,
+    activeConversationId: conv.id,
+  };
+}
+
+export function switchProject(snapshot: WorkspaceSnapshot, projectId: string): WorkspaceSnapshot {
+  if (!snapshot.projects.some((p) => p.id === projectId)) return snapshot;
+  const existing = snapshot.conversations.find((c) => c.projectId === projectId && !c.archived);
+  if (existing) {
+    return {
+      ...snapshot,
+      activeProjectId: projectId,
+      activeConversationId: existing.id,
+    };
+  }
+  const now = new Date().toISOString();
+  const fresh: WorkspaceConversation = {
+    id: makeId('conv'),
+    projectId,
+    title: 'New session',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  return {
+    ...snapshot,
+    conversations: [fresh, ...snapshot.conversations],
+    activeProjectId: projectId,
+    activeConversationId: fresh.id,
+  };
+}
+
+export function createConversation(
+  snapshot: WorkspaceSnapshot,
+  projectId = snapshot.activeProjectId
+): WorkspaceSnapshot {
+  const now = new Date().toISOString();
+  const conv: WorkspaceConversation = {
+    id: makeId('conv'),
+    projectId,
+    title: 'New session',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  return {
+    ...snapshot,
+    conversations: [conv, ...snapshot.conversations],
+    activeProjectId: projectId,
+    activeConversationId: conv.id,
+  };
+}
+
+export function renameConversation(
+  snapshot: WorkspaceSnapshot,
+  conversationId: string,
+  nextTitle: string
+): WorkspaceSnapshot {
+  const cleaned = nextTitle.trim().slice(0, 80);
+  if (!cleaned) return snapshot;
+  const now = new Date().toISOString();
+  return {
+    ...snapshot,
+    conversations: snapshot.conversations.map((c) =>
+      c.id === conversationId ? { ...c, title: cleaned, updatedAt: now } : c
+    ),
+  };
+}
+
+export function setConversationArchived(
+  snapshot: WorkspaceSnapshot,
+  conversationId: string,
+  archived: boolean
+): WorkspaceSnapshot {
+  const now = new Date().toISOString();
+  const updated = snapshot.conversations.map((c) =>
+    c.id === conversationId ? { ...c, archived, updatedAt: now } : c
+  );
+
+  let nextActiveId = snapshot.activeConversationId;
+  if (archived && snapshot.activeConversationId === conversationId) {
+    const fallback = updated.find(
+      (c) => c.projectId === snapshot.activeProjectId && !c.archived
+    );
+    if (fallback) {
+      nextActiveId = fallback.id;
+    } else {
+      const fresh: WorkspaceConversation = {
+        id: makeId('conv'),
+        projectId: snapshot.activeProjectId,
+        title: 'New session',
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      return {
+        ...snapshot,
+        conversations: [fresh, ...updated],
+        activeConversationId: fresh.id,
+      };
+    }
+  }
+
+  return {
+    ...snapshot,
+    conversations: updated,
+    activeConversationId: nextActiveId,
+  };
+}
+
+export function deleteConversation(
+  snapshot: WorkspaceSnapshot,
+  conversationId: string
+): WorkspaceSnapshot {
+  const remaining = snapshot.conversations.filter((c) => c.id !== conversationId);
+  if (snapshot.activeConversationId !== conversationId) {
+    return { ...snapshot, conversations: remaining };
+  }
+  const fallback = remaining.find(
+    (c) => c.projectId === snapshot.activeProjectId && !c.archived
+  );
+  if (fallback) {
+    return {
+      ...snapshot,
+      conversations: remaining,
+      activeConversationId: fallback.id,
+    };
+  }
+  const now = new Date().toISOString();
+  const fresh: WorkspaceConversation = {
+    id: makeId('conv'),
+    projectId: snapshot.activeProjectId,
+    title: 'New session',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  return {
+    ...snapshot,
+    conversations: [fresh, ...remaining],
+    activeConversationId: fresh.id,
+  };
+}
+
+export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!raw) return createDefaultSnapshot();
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshot>;
+    if (!Array.isArray(parsed.projects) || parsed.projects.length === 0) {
+      return createDefaultSnapshot();
+    }
+    if (!Array.isArray(parsed.conversations) || parsed.conversations.length === 0) {
+      return createDefaultSnapshot();
+    }
+    const activeProjectId = parsed.projects.some((p) => p.id === parsed.activeProjectId)
+      ? (parsed.activeProjectId as string)
+      : parsed.projects[0].id;
+    const activeConversationId = parsed.conversations.some(
+      (c) => c.id === parsed.activeConversationId
+    )
+      ? (parsed.activeConversationId as string)
+      : parsed.conversations.find((c) => c.projectId === activeProjectId && !c.archived)?.id ??
+        parsed.conversations[0].id;
+
+    return {
+      projects: parsed.projects,
+      conversations: parsed.conversations,
+      activeProjectId,
+      activeConversationId,
+    };
+  } catch {
+    return createDefaultSnapshot();
+  }
+}
+
+export function saveWorkspaceSnapshot(snapshot: WorkspaceSnapshot): boolean {
+  try {
+    // Strip heavy base64 image blobs before persisting to localStorage to stay well below quota
+    const compact: WorkspaceSnapshot = {
+      ...snapshot,
+      conversations: snapshot.conversations.slice(0, 40).map((c) => ({
+        ...c,
+        messages: c.messages.slice(-40).map((m) => ({
+          ...m,
+          streaming: false,
+          attachments: m.attachments?.map((att) => ({
+            ...att,
+            base64Data: undefined,
+            previewDataUrl: undefined,
+          })),
+        })),
+      })),
+    };
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(compact));
+    return true;
+  } catch {
+    return false;
+  }
+}
