@@ -1,0 +1,517 @@
+"""Concurrent per-session execution manager and Option A paragraph stream buffer."""
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Union
+
+from rat_core.engine import TurnOutcome, WakeupEngine, expand_file_attachments
+from rat_core.session import QueuedMessage, SessionConfig, SessionManager, session_key
+
+
+class ParagraphBuffer:
+    """Split streaming Markdown deltas into completed paragraphs without breaking code fences."""
+
+    def __init__(self) -> None:
+        self._buf: str = ""
+        self._in_fence: bool = False
+
+    def feed(self, chunk: str) -> list[str]:
+        if not chunk:
+            return []
+        self._buf += chunk
+        emitted: list[str] = []
+
+        while "\n" in self._buf:
+            if self._in_fence:
+                # Wait for closing ``` line
+                lines = self._buf.splitlines(keepends=True)
+                close_idx: int | None = None
+                for idx, ln in enumerate(lines):
+                    if idx > 0 and ln.lstrip().startswith("```") and ln.endswith("\n"):
+                        close_idx = idx
+                        break
+                if close_idx is None:
+                    break
+                block = "".join(lines[: close_idx + 1]).strip()
+                self._buf = "".join(lines[close_idx + 1 :])
+                self._in_fence = False
+                if block:
+                    emitted.append(block)
+                continue
+
+            # Outside fence: check if a fence opens before the next blank-line boundary
+            nl2 = self._buf.find("\n\n")
+            fence_pos = self._find_fence_start(self._buf)
+            if fence_pos is not None and (nl2 == -1 or fence_pos < nl2):
+                # Flush prose before the fence if any
+                pre = self._buf[:fence_pos].strip()
+                if pre:
+                    emitted.append(pre)
+                self._buf = self._buf[fence_pos:]
+                self._in_fence = True
+                continue
+
+            if nl2 == -1:
+                break
+            para = self._buf[:nl2].strip()
+            self._buf = self._buf[nl2 + 2 :]
+            if para:
+                emitted.append(para)
+
+        return emitted
+
+    @staticmethod
+    def _find_fence_start(text: str) -> int | None:
+        pos = 0
+        for ln in text.splitlines(keepends=True):
+            if ln.lstrip().startswith("```") and ln.endswith("\n"):
+                return pos
+            pos += len(ln)
+        return None
+
+    def preview_line(self, max_chars: int = 64) -> str:
+        for ln in reversed(self._buf.splitlines()):
+            s = ln.strip().lstrip("#*-`> ").strip()
+            if s:
+                return (s[: max_chars - 1] + "…") if len(s) > max_chars else s
+        return ""
+
+    def flush(self) -> str | None:
+        txt = self._buf.strip()
+        self._buf = ""
+        if not txt:
+            self._in_fence = False
+            return None
+        if self._in_fence:
+            txt = f"{txt}\n```"
+            self._in_fence = False
+        return txt
+
+
+@dataclass(frozen=True)
+class TurnStartedEvent:
+    session_key: str
+    project_dir: Path
+    chat_id: str
+    title: str
+    prompt: str
+    agent: str
+    mode: str
+    from_queue: bool = False
+
+
+@dataclass(frozen=True)
+class ToolEvent:
+    session_key: str
+    step: int
+    verb: str
+    detail: str
+    tokens: int
+    exact: bool
+    elapsed: float
+
+
+@dataclass(frozen=True)
+class ParagraphEvent:
+    session_key: str
+    markdown_text: str
+
+
+@dataclass(frozen=True)
+class TurnFinishedEvent:
+    session_key: str
+    project_dir: Path
+    chat_id: str
+    title: str
+    outcome: TurnOutcome | None
+    cancelled: bool
+    error: str | None
+    had_streamed_output: bool
+
+
+RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, TurnFinishedEvent]
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    step_id: int
+    verb: str
+    summary: str
+    raw_detail: str
+    status: Literal["running", "done"]
+    elapsed: float
+
+
+def format_step_phrase(verb: str, summary: str, running: bool) -> str:
+    s = summary.strip()
+    if s:
+        s = s[0].lower() + s[1:] if len(s) > 1 and s[1].islower() else s
+    if verb == "run":
+        return f"Running {s}" if running else f"Ran {s}"
+    if verb == "read":
+        return f"Reading {s}" if running else f"Read {s}"
+    if verb in ("edit", "write"):
+        return f"Editing {s}" if running else f"Edited {s}"
+    if verb == "search":
+        return f"Searching {s}" if running else f"Searched {s}"
+    return (f"Running {verb} {s}" if running else f"Ran {verb} {s}").strip()
+
+
+@dataclass(frozen=True)
+class ActiveRunSnapshot:
+    session_key: str
+    agent: str
+    mode: str
+    started_at: float
+    tokens: int
+    tokens_exact: bool
+    step: int
+    preview: str
+    focus: str = ""
+    steps: tuple[StepRecord, ...] = ()
+
+
+@dataclass
+class _ActiveRun:
+    session_key: str
+    project_dir: Path
+    chat_id: str
+    title: str
+    agent: str
+    mode: str
+    cancel_event: threading.Event
+    started_at: float = field(default_factory=time.monotonic)
+    tokens: int = 0
+    tokens_exact: bool = False
+    step: int = 0
+    preview: str = "thinking…"
+    focus: str = ""
+    steps: list[StepRecord] = field(default_factory=list)
+    thread: threading.Thread | None = None
+
+
+class ExecutionManager:
+    """Manages concurrent background agent turns across independent sessions."""
+
+    def __init__(self, engine: WakeupEngine, sessions: SessionManager) -> None:
+        self.engine = engine
+        self.sessions = sessions
+        self.event_queue: queue.Queue[RuntimeEvent] = queue.Queue()
+        self._lock = threading.RLock()
+        self._runs: dict[str, _ActiveRun] = {}
+        self._last_errors: dict[str, str] = {}
+
+    def is_running(self, skey: str) -> bool:
+        with self._lock:
+            return skey in self._runs
+
+    def working_count(self) -> int:
+        with self._lock:
+            return len(self._runs)
+
+    def get_snapshot(self, skey: str) -> ActiveRunSnapshot | None:
+        with self._lock:
+            r = self._runs.get(skey)
+            if r is None:
+                return None
+            return ActiveRunSnapshot(
+                session_key=r.session_key,
+                agent=r.agent,
+                mode=r.mode,
+                started_at=r.started_at,
+                tokens=r.tokens,
+                tokens_exact=r.tokens_exact,
+                step=r.step,
+                preview=r.preview,
+                focus=r.focus,
+                steps=tuple(r.steps),
+            )
+
+    def active_statuses(self) -> dict[str, tuple[str, str]]:
+        with self._lock:
+            out: dict[str, tuple[str, str]] = {
+                k: ("error", msg) for k, msg in self._last_errors.items()
+            }
+            for k, r in self._runs.items():
+                out[k] = ("running", r.preview)
+            return out
+
+    def submit(
+        self,
+        project_dir: Path,
+        chat_id: str,
+        prompt: str,
+        config: SessionConfig | None = None,
+        use_worktree: bool = False,
+    ) -> tuple[Literal["started", "queued"], QueuedMessage | None, list[tuple[Path, int, bool]]]:
+        proj = project_dir.resolve()
+        skey = session_key(proj, chat_id)
+        cfg = config or self.sessions.get_config(proj, chat_id)
+
+        with self._lock:
+            if skey in self._runs and not use_worktree:
+                qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg)
+                return "queued", qmsg, []
+            if not use_worktree and cfg.mode == "build" and (proj / ".git").exists():
+                for other_k, other_r in self._runs.items():
+                    if other_k != skey and other_r.project_dir == proj and other_r.mode == "build":
+                        use_worktree = True
+                        break
+
+        expanded, attached = expand_file_attachments(prompt, proj)
+        self._start_turn(proj, chat_id, prompt, expanded, cfg, use_worktree=use_worktree, from_queue=False)
+        return "started", None, attached
+
+    def drain_next_queued(self, project_dir: Path, chat_id: str) -> bool:
+        proj = project_dir.resolve()
+        skey = session_key(proj, chat_id)
+        with self._lock:
+            if skey in self._runs:
+                return False
+            qmsg = self.sessions.pop_next_queued(proj, chat_id)
+            if qmsg is None:
+                return False
+        cfg = SessionConfig(agent=qmsg.agent, model=qmsg.model, mode=qmsg.mode, effort=qmsg.effort)
+        expanded, _ = expand_file_attachments(qmsg.prompt, proj)
+        self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=False, from_queue=True)
+        return True
+
+    def _start_turn(
+        self,
+        project_dir: Path,
+        chat_id: str,
+        raw_prompt: str,
+        expanded_prompt: str,
+        cfg: SessionConfig,
+        *,
+        use_worktree: bool,
+        from_queue: bool,
+    ) -> None:
+        skey = session_key(project_dir, chat_id)
+        recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
+        has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
+        dec = self.engine.choose_agent(
+            prompt=expanded_prompt,
+            preferred=cfg.agent,
+            allow_local_triage=not has_cloud_t,
+        )
+        title = self.engine.store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
+        cancel_ev = threading.Event()
+        run = _ActiveRun(
+            session_key=skey,
+            project_dir=project_dir,
+            chat_id=chat_id,
+            title=title,
+            agent=dec.agent,
+            mode=cfg.mode,
+            cancel_event=cancel_ev,
+        )
+        with self._lock:
+            self._last_errors.pop(skey, None)
+            self._runs[skey] = run
+
+        self.event_queue.put(
+            TurnStartedEvent(
+                session_key=skey,
+                project_dir=project_dir,
+                chat_id=chat_id,
+                title=title,
+                prompt=raw_prompt,
+                agent=dec.agent,
+                mode=cfg.mode,
+                from_queue=from_queue,
+            )
+        )
+
+        def _worker() -> None:
+            pbuf = ParagraphBuffer()
+            had_streamed = False
+            outcome: TurnOutcome | None = None
+            err_msg: str | None = None
+
+            def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
+                with self._lock:
+                    run.tokens = tok_n
+                    run.tokens_exact = exact
+                    run.step = step_i
+
+            def _on_tool(step_i: int, verb: str, detail: str, tok_n: int, exact: bool, el: float) -> None:
+                nonlocal had_streamed
+                if cancel_ev.is_set():
+                    return
+                flushed = pbuf.flush()
+                if flushed:
+                    had_streamed = True
+                    self.event_queue.put(ParagraphEvent(skey, flushed))
+                with self._lock:
+                    run.tokens = tok_n
+                    run.tokens_exact = exact
+                    run.step = step_i
+                    run.preview = f"{verb} {detail}".strip() or verb
+                self.event_queue.put(ToolEvent(skey, step_i, verb, detail, tok_n, exact, el))
+
+            def _on_delta(chunk: str) -> None:
+                nonlocal had_streamed
+                if cancel_ev.is_set() or not chunk:
+                    return
+                completed = pbuf.feed(chunk)
+                prev = pbuf.preview_line()
+                if prev:
+                    with self._lock:
+                        run.preview = prev
+                for para in completed:
+                    had_streamed = True
+                    self.event_queue.put(ParagraphEvent(skey, para))
+
+            def _on_step(step_id: int, verb: str, h_sum: str, r_det: str, st_state: str, tok_n: int, exact: bool, el: float) -> None:
+                if cancel_ev.is_set():
+                    return
+                with self._lock:
+                    run.tokens = tok_n
+                    run.tokens_exact = exact
+                    run.step = step_id
+                    if verb == "focus" and h_sum:
+                        run.focus = h_sum
+                        return
+                    status: Literal["running", "done"] = "done" if st_state == "DONE" else "running"
+                    for idx_s, existing in enumerate(run.steps):
+                        if existing.step_id == step_id:
+                            run.steps[idx_s] = StepRecord(
+                                step_id=step_id,
+                                verb=verb or existing.verb,
+                                summary=h_sum or existing.summary,
+                                raw_detail=r_det or existing.raw_detail,
+                                status=status,
+                                elapsed=el,
+                            )
+                            break
+                    else:
+                        if verb:
+                            run.steps.append(StepRecord(step_id, verb, h_sum, r_det, status, el))
+
+            try:
+                outcome = self.engine.execute_chat_turn(
+                    expanded_prompt,
+                    project_dir,
+                    chat_id,
+                    self.sessions.state,
+                    pinned_agent=cfg.agent,
+                    model=cfg.model,
+                    effort=cfg.effort,
+                    mode=cfg.mode,
+                    on_delta=_on_delta,
+                    on_progress=_on_progress,
+                    on_tool=_on_tool,
+                    on_step=_on_step,
+                    use_worktree=use_worktree,
+                    cancel_event=cancel_ev,
+                )
+                if outcome.worktree_path is not None and outcome.result.diff.strip():
+                    self.sessions.set_last_worktree(
+                        project_dir, chat_id, outcome.worktree_path, outcome.worktree_branch or "", outcome.result.diff
+                    )
+            except Exception as exc:
+                err_msg = str(exc)
+            finally:
+                tail = pbuf.flush()
+                if tail and not cancel_ev.is_set():
+                    had_streamed = True
+                    self.event_queue.put(ParagraphEvent(skey, tail))
+
+                cancelled = cancel_ev.is_set()
+                with self._lock:
+                    self._runs.pop(skey, None)
+                    if err_msg:
+                        self._last_errors[skey] = err_msg[:80]
+
+                self.event_queue.put(
+                    TurnFinishedEvent(
+                        session_key=skey,
+                        project_dir=project_dir,
+                        chat_id=chat_id,
+                        title=title,
+                        outcome=outcome,
+                        cancelled=cancelled,
+                        error=err_msg,
+                        had_streamed_output=had_streamed,
+                    )
+                )
+
+                # Auto-drain next queued message ONLY on clean completion
+                if (
+                    not cancelled
+                    and err_msg is None
+                    and not use_worktree
+                    and outcome is not None
+                    and outcome.result.exit_code == 0
+                ):
+                    self.drain_next_queued(project_dir, chat_id)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        run.thread = t
+        t.start()
+
+    def cancel_session(self, skey: str, join_timeout: float = 1.5) -> bool:
+        with self._lock:
+            run = self._runs.get(skey)
+            if run is None:
+                return False
+            run.cancel_event.set()
+            t = run.thread
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+        return True
+
+    def submit_race(self, project_dir: Path, chat_id: str, agents: list[str], prompt: str) -> None:
+        proj = project_dir.resolve()
+        skey = session_key(proj, chat_id)
+        title = self.engine.store.get_chat_title(proj, chat_id) or chat_id[:8]
+        cancel_ev = threading.Event()
+        run = _ActiveRun(
+            session_key=skey,
+            project_dir=proj,
+            chat_id=chat_id,
+            title=title,
+            agent=",".join(agents),
+            mode="race",
+            cancel_event=cancel_ev,
+            focus=f"racing {', '.join(agents)}",
+        )
+        with self._lock:
+            self._runs[skey] = run
+        self.event_queue.put(TurnStartedEvent(skey, proj, chat_id, title, prompt, run.agent, "race", False))
+
+        def _race_worker() -> None:
+            winner: TurnOutcome | None = None
+            err_msg: str | None = None
+            try:
+                _outcomes, winner = self.engine.execute_race(agents, prompt, proj)
+            except Exception as exc:
+                err_msg = str(exc)
+            finally:
+                with self._lock:
+                    self._runs.pop(skey, None)
+                self.event_queue.put(
+                    TurnFinishedEvent(skey, proj, chat_id, title, winner, cancel_ev.is_set(), err_msg, False)
+                )
+
+        t = threading.Thread(target=_race_worker, daemon=True)
+        run.thread = t
+        t.start()
+
+    def cancel_all(self, join_timeout: float = 1.5) -> None:
+        with self._lock:
+            runs = list(self._runs.values())
+        for r in runs:
+            r.cancel_event.set()
+        for r in runs:
+            if r.thread is not None and r.thread.is_alive():
+                r.thread.join(timeout=join_timeout)
+        try:
+            self.engine.warm_pool.close_all()
+        except Exception:
+            pass

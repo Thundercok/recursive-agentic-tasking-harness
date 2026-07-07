@@ -15,6 +15,8 @@ from typing import Literal
 from rat_core.adapters import get_adapter
 from rat_core.adapters.base import AgentResult, Budget
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
+from rat_core.token_diet import expand_surgical_attachments
+from rat_core.warm_pool import WarmProcessPool
 from rat_core.ledger import (
     SessionState,
     StateEvent,
@@ -119,56 +121,9 @@ def expand_file_attachments(
     max_bytes_per_file: int = 24_000,
     max_files: int = 4,
 ) -> tuple[str, list[tuple[Path, int, bool]]]:
-    """Resolve `@rel/path` or dragged `/abs/path` tokens and attach bounded file contents.
-
-    Returns (expanded_prompt, [(path, line_count, truncated), ...]).
-    """
-    candidates: list[str] = []
-    for m in _AT_FILE_RE.finditer(prompt):
-        candidates.append(m.group(1))
-    for m in _ABS_PATH_RE.finditer(prompt):
-        candidates.append(m.group(1))
-
-    if not candidates:
-        return prompt, []
-
-    attached: list[tuple[Path, int, bool]] = []
-    blocks: list[str] = []
-    seen: set[Path] = set()
-
-    for raw in candidates:
-        if len(attached) >= max_files:
-            break
-        cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
-        p = Path(cleaned).expanduser()
-        if not p.is_absolute():
-            p = (workdir / p).resolve()
-        else:
-            p = p.resolve()
-        if p in seen or not p.is_file():
-            continue
-        seen.add(p)
-        if p.suffix.lower() in _IMAGE_EXTS:
-            blocks.append(f"[IMAGE: {p}]")
-            attached.append((p, 0, False))
-            continue
-        try:
-            raw_bytes = p.read_bytes()
-            if b"\x00" in raw_bytes[:1024]:
-                continue  # skip binary files
-            truncated = len(raw_bytes) > max_bytes_per_file
-            text = raw_bytes[:max_bytes_per_file].decode("utf-8", errors="replace")
-            lines = text.splitlines()
-            rel = str(p.relative_to(workdir)) if p.is_relative_to(workdir) else str(p)
-            note = " (truncated)" if truncated else ""
-            blocks.append(f"--- File: {rel}{note} ---\n{text}")
-            attached.append((p, len(lines), truncated))
-        except Exception:
-            continue
-
-    if not blocks:
-        return prompt, []
-    return f"{prompt}\n\nAttached files:\n" + "\n\n".join(blocks), attached
+    """Resolve `@rel/path[:start-end][#symbol]` or dragged `/abs/path` tokens."""
+    res = expand_surgical_attachments(prompt, workdir, max_bytes_per_file=max_bytes_per_file, max_files=max_files)
+    return res.expanded_prompt, res.attached
 
 
 @dataclass(frozen=True)
@@ -345,6 +300,7 @@ class WakeupEngine:
     def __init__(self, cfg: WakeupConfig | None = None, store: WorkspaceStore | None = None) -> None:
         self.cfg = cfg or load_config()
         self.store = store or WorkspaceStore(self.cfg)
+        self.warm_pool = WarmProcessPool()
 
     # ── Runtime probing & routing ───────────────────────────────────────────
 
@@ -379,11 +335,12 @@ class WakeupEngine:
             q_src: Literal["exact", "estimated", "unlimited", "none"] = "none"
             q_age: int | None = None
 
-            if name in ("agy-claude", "agy-gemini"):
-                d7_rem, h5_rem = self.store.effective_agy_quota(name)
+            if name in ("agy-claude", "agy-gemini", "agy-orch"):
+                q_lane = "agy-gemini" if name == "agy-orch" else name
+                d7_rem, h5_rem = self.store.effective_agy_quota(q_lane)
                 if d7_rem is not None:
                     q_src = "estimated"
-                    upd = (agy_raw.get(name) or {}).get("updated_at")
+                    upd = (agy_raw.get(q_lane) or {}).get("updated_at")
                     if isinstance(upd, (int, float)):
                         q_age = max(0, now - int(upd))
                 low: list[str] = []
@@ -445,6 +402,8 @@ class WakeupEngine:
             aliases = {
                 "agy": "agy-claude",
                 "antigravity": "agy-claude",
+                "orch": "agy-orch",
+                "orchestrator": "agy-orch",
                 "cheap": "agy-cheap",
                 "claude_code": "claude",
                 "local": "ollama",
@@ -658,7 +617,10 @@ class WakeupEngine:
         effort: str | None = None,
         mode: str = "build",
         on_tool=None,
+        on_step=None,
         cancel_event=None,
+        lean_mode: bool = True,
+        warm_key: str | None = None,
     ) -> TurnOutcome:
         b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
         task_id = f"heyrat-{agent}-{uuid.uuid4().hex[:6]}"
@@ -673,14 +635,47 @@ class WakeupEngine:
             eff_model = model or (
                 self.cfg.local_model if agent == "ollama" else (self._cheap_agy_model() if agent == "agy-cheap" else None)
             )
+            persist_claude = conversation_id == "__NEW__" or bool(conversation_id)
+            eff_conv_id = None if conversation_id == "__NEW__" else conversation_id
             adp = get_adapter(
                 agent,
                 model=eff_model,
-                conversation_id=conversation_id,
+                conversation_id=eff_conv_id,
                 effort=effort,
                 mode=mode,
             )
-            if (on_delta is not None or on_tool is not None) and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap"):
+            if agent in ("claude", "claude_code") and hasattr(adp, "persist_session"):
+                adp.persist_session = persist_claude  # type: ignore[attr-defined]
+            if hasattr(adp, "lean_mode"):
+                adp.lean_mode = lean_mode  # type: ignore[attr-defined]
+
+            if (
+                warm_key
+                and agent in ("agy", "agy-claude", "agy-gemini", "agy-orch", "agy-cheap")
+                and getattr(adp, "binary", None) == "agy"
+            ):
+                res, cache_read_tok = self.warm_pool.run_turn(
+                    skey=warm_key,
+                    binary="agy",
+                    agent_name=agent,
+                    workdir=run_dir,
+                    model=eff_model,
+                    effort=effort,
+                    mode=mode,
+                    lean_mode=lean_mode,
+                    conversation_id=eff_conv_id,
+                    prompt=prompt,
+                    budget=b,
+                    on_delta=on_delta,
+                    base_ctx_tokens=base_ctx_tokens,
+                    on_progress=on_progress,
+                    on_tool=on_tool,
+                    on_step=on_step,
+                    cancel_event=cancel_event,
+                )
+                if cache_read_tok > 0:
+                    self.store.record_diet_savings(self.store.load_state(), "cache_read_tokens", cache_read_tok)
+            elif (on_delta is not None or on_tool is not None or on_step is not None) and agent in ("agy", "agy-claude", "agy-gemini", "agy-orch", "agy-cheap", "claude", "claude_code"):
                 res = adp.run(
                     prompt,
                     run_dir,
@@ -689,6 +684,7 @@ class WakeupEngine:
                     base_ctx_tokens=base_ctx_tokens,
                     on_progress=on_progress,
                     on_tool=on_tool,
+                    on_step=on_step,
                     cancel_event=cancel_event,
                 )  # type: ignore[call-arg]
             elif on_delta is not None and agent == "ollama":
@@ -739,6 +735,8 @@ class WakeupEngine:
             )
             if agent in ("agy-claude", "agy-gemini") and res.tokens:
                 self.store.record_agy_usage(agent, res.tokens)
+            elif agent == "agy-orch" and res.tokens:
+                self.store.record_agy_usage("agy-gemini", res.tokens)
             elif agent == "agy-cheap" and res.tokens:
                 lane_key = "agy-claude" if (eff_model or "").startswith("claude") else "agy-gemini"
                 self.store.record_agy_usage(lane_key, res.tokens)
@@ -777,9 +775,11 @@ class WakeupEngine:
         extract_state: bool = True,
         use_worktree: bool = False,
         on_tool=None,
+        on_step=None,
         cancel_event=None,
     ) -> TurnOutcome:
-        recent_turns = self.store.load_turns(workdir, chat_id=chat_id, limit=5)
+        all_turns = self.store.load_turns(workdir, chat_id=chat_id)
+        recent_turns = all_turns[-5:]
         has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
         decision = self.choose_agent(
             prompt=prompt,
@@ -787,25 +787,43 @@ class WakeupEngine:
             allow_local_triage=not has_cloud_thread,
         )
         agent = decision.agent
-        conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if agent.startswith("agy") else None
+        is_stateful = agent.startswith("agy") or agent in ("claude", "claude_code")
+        conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
-        full_prompt = prompt if conv_id else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
+        if conv_id:
+            synced_n = self.store.get_synced_turn_count(workdir, agent, state, chat_id=chat_id)
+            if synced_n < len(all_turns):
+                missed = all_turns[synced_n:]
+                m_blocks: list[str] = []
+                used_c = 0
+                for mt in missed[-4:]:
+                    snip = mt.response.strip()
+                    if len(snip) > 360:
+                        snip = snip[:360] + "..."
+                    chunk = f"User: {mt.prompt.strip()}\nAssistant ({mt.agent}): {snip}"
+                    if used_c + len(chunk) > 1600 and m_blocks:
+                        break
+                    m_blocks.append(chunk)
+                    used_c += len(chunk)
+                full_prompt = (
+                    "[MISSED TURNS FROM OTHER AGENTS]\n"
+                    + "\n\n".join(m_blocks)
+                    + f"\n[/MISSED TURNS]\n\nCurrent user request:\n{prompt}"
+                )
+            else:
+                full_prompt = prompt
+        else:
+            full_prompt = build_contextual_prompt(prompt, recent_turns, state_block=state_block)
         if mode == "plan":
             full_prompt = f"[MODE: PLAN — Read-only planning mode. Analyze and propose a concrete step-by-step plan. Do NOT modify files.]\n\n{full_prompt}"
         elif mode == "ask":
             full_prompt = f"[MODE: ASK — Read-only Q&A mode. Answer concisely with file references. Do NOT modify files.]\n\n{full_prompt}"
         elif mode == "architect":
             full_prompt = f"[MODE: ARCHITECT — Read-only architecture mode. Focus on system design, interfaces, and trade-offs. Switch to build mode when ready to edit.]\n\n{full_prompt}"
-        if effort and effort != "medium":
-            full_prompt = f"[EFFORT: {effort.upper()}]\n\n{full_prompt}"
-        full_prompt = (
-            "[STYLE: BITE-SIZED — Keep responses short, concise, and scannable. No walls of text.]\n"
-            "[EXECUTION: Execute immediately when the request is clear and actionable; only ask for context when critical details are genuinely missing or ambiguous.]\n\n"
-            f"{full_prompt}"
-        )
 
+        eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
         snapshot_before = snapshot_tree(workdir)
         outcome = self.execute_once(
             agent=agent,
@@ -813,7 +831,7 @@ class WakeupEngine:
             workdir=workdir,
             model=model,
             use_worktree=use_worktree,
-            conversation_id=conv_id,
+            conversation_id=eff_conv_arg,
             triaged_local=decision.triaged_local,
             on_delta=on_delta,
             base_ctx_tokens=base_ctx,
@@ -821,7 +839,9 @@ class WakeupEngine:
             effort=effort,
             mode=mode,
             on_tool=on_tool,
+            on_step=on_step,
             cancel_event=cancel_event,
+            lean_mode=getattr(state, "lean_mode", True),
         )
 
         cancelled = bool(cancel_event is not None and cancel_event.is_set())
@@ -876,8 +896,12 @@ class WakeupEngine:
             turn_diff = diff_between(workdir, snapshot_before, snapshot_after)
             outcome = replace(outcome, result=replace(outcome.result, diff=turn_diff))
 
-        if outcome.result.conversation_id and agent.startswith("agy"):
+        if outcome.result.conversation_id and (agent.startswith("agy") or agent in ("claude", "claude_code")):
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
+        if not cancelled and is_stateful:
+            self.store.set_synced_turn_count(workdir, agent, len(all_turns) + 1, state, chat_id=chat_id)
+        if not cancelled and getattr(state, "lean_mode", True) and not conv_id and is_stateful:
+            self.store.record_diet_savings(state, "lean_saved_tokens", 12_000)
 
         if cancelled:
             if outcome.result.diff.strip():

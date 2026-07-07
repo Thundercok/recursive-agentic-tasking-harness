@@ -74,6 +74,8 @@ class AgentResult:
     diff: str
     reported_claims: list[str] = field(default_factory=list)
     tokens: int | None = None
+    uncached_tokens: int | None = None
+    cache_read_tokens: int = 0
     wall_seconds: float = 0.0
     agent_name: str = ""
     agent_version: str = ""

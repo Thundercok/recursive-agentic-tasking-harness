@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass
@@ -28,6 +29,12 @@ class WakeupState:
     mode: str = "build"
     recent_models: dict[str, list[str]] | None = None
     queued_messages: list[dict[str, str | None]] | None = None
+    session_configs: dict[str, dict[str, str | None]] | None = None
+    unread_sessions: list[str] | None = None
+    conversation_turn_counts: dict[str, int] | None = None
+    lean_mode: bool = True
+    assist_mode: bool = True
+    diet_stats: dict[str, int] | None = None
     recent_projects: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
@@ -73,11 +80,15 @@ class SessionTurn:
         )
 
 
+_WRITE_LOCK = threading.RLock()
+
+
 def _atomic_write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
+    with _WRITE_LOCK:
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def project_slug(project_dir: Path) -> str:
@@ -91,6 +102,7 @@ class WorkspaceStore:
 
     def __init__(self, cfg: WakeupConfig | None = None) -> None:
         self.cfg = cfg or load_config()
+        self._lock = threading.RLock()
 
     # ── Global workspace state ──────────────────────────────────────────────
 
@@ -113,6 +125,12 @@ class WorkspaceStore:
                 mode=str(data.get("mode") or "build"),
                 recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
                 queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
+                session_configs=data.get("session_configs") if isinstance(data.get("session_configs"), dict) else {},
+                unread_sessions=[str(x) for x in data.get("unread_sessions")] if isinstance(data.get("unread_sessions"), list) else [],
+                conversation_turn_counts={str(k): int(v) for k, v in data.get("conversation_turn_counts", {}).items()} if isinstance(data.get("conversation_turn_counts"), dict) else {},
+                lean_mode=bool(data.get("lean_mode", True)),
+                assist_mode=bool(data.get("assist_mode", True)),
+                diet_stats={str(k): int(v) for k, v in data.get("diet_stats", {}).items()} if isinstance(data.get("diet_stats"), dict) else {},
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
@@ -120,22 +138,51 @@ class WorkspaceStore:
         except Exception:
             return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
 
+    def get_chat_config(self, state: WakeupState, chat_id: str) -> dict[str, str | None]:
+        cfgs = state.session_configs or {}
+        c = cfgs.get(chat_id)
+        if isinstance(c, dict):
+            return {
+                "agent": c.get("agent"),
+                "model": c.get("model"),
+                "effort": c.get("effort") or "medium",
+                "mode": c.get("mode") or "build",
+            }
+        return {
+            "agent": state.pinned_agent,
+            "model": state.pinned_model,
+            "effort": state.effort or "medium",
+            "mode": state.mode or "build",
+        }
+
+    def set_chat_config(self, state: WakeupState, chat_id: str, agent: str | None, model: str | None, effort: str, mode: str) -> None:
+        cfgs = dict(state.session_configs or {})
+        cfgs[chat_id] = {"agent": agent, "model": model, "effort": effort, "mode": mode}
+        state.session_configs = cfgs
+
     def save_state(self, state: WakeupState) -> None:
-        _atomic_write_json(
-            self.cfg.state_file,
-            {
-                "last_project": state.last_project,
-                "pinned_agent": state.pinned_agent,
-                "pinned_model": state.pinned_model,
-                "effort": state.effort,
-                "mode": state.mode,
-                "recent_models": state.recent_models or {},
-                "queued_messages": state.queued_messages or [],
-                "recent_projects": (state.recent_projects or [])[:12],
-                "active_chats": state.active_chats or {},
-                "conversation_ids": state.conversation_ids or {},
-            },
-        )
+        with self._lock:
+            _atomic_write_json(
+                self.cfg.state_file,
+                {
+                    "last_project": state.last_project,
+                    "pinned_agent": state.pinned_agent,
+                    "pinned_model": state.pinned_model,
+                    "effort": state.effort,
+                    "mode": state.mode,
+                    "recent_models": state.recent_models or {},
+                    "queued_messages": state.queued_messages or [],
+                    "session_configs": state.session_configs or {},
+                    "unread_sessions": state.unread_sessions or [],
+                    "conversation_turn_counts": state.conversation_turn_counts or {},
+                    "lean_mode": state.lean_mode,
+                    "assist_mode": state.assist_mode,
+                    "diet_stats": state.diet_stats or {},
+                    "recent_projects": (state.recent_projects or [])[:12],
+                    "active_chats": state.active_chats or {},
+                    "conversation_ids": state.conversation_ids or {},
+                },
+            )
 
     def record_project_visit(self, project_dir: Path, state: WakeupState) -> WakeupState:
         resolved = str(project_dir.resolve())
@@ -337,13 +384,13 @@ class WorkspaceStore:
         state.active_chats[project_slug(project_dir)] = chat_id
         self.save_state(state)
 
-    def get_chat_title(self, project_dir: Path, chat_id: str) -> str:
+    def get_chat_title(self, project_dir: Path, chat_id: str, turns: list[SessionTurn] | None = None) -> str:
         titles = self._load_titles(project_dir)
         if chat_id in titles:
             return titles[chat_id]
-        turns = self.load_turns(project_dir, chat_id=chat_id, limit=0)
-        if turns:
-            return turns[0].prompt.strip().splitlines()[0][:40]
+        t_list = turns if turns is not None else self.load_turns(project_dir, chat_id=chat_id, limit=0)
+        if t_list:
+            return t_list[0].prompt.strip().splitlines()[0][:40]
         return "new chat" if chat_id.startswith("c-") else chat_id
 
     # ── Turns & Conversation IDs ────────────────────────────────────────────
@@ -374,11 +421,12 @@ class WorkspaceStore:
         return turns[-limit:] if limit > 0 else turns
 
     def append_turn(self, project_dir: Path, turn: SessionTurn, chat_id: str = "default") -> Path:
-        fp = self._chat_file(project_dir, chat_id)
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        with fp.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
-        return fp
+        with self._lock:
+            fp = self._chat_file(project_dir, chat_id)
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            with fp.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
+            return fp
 
     def get_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> str | None:
         key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
@@ -392,10 +440,38 @@ class WorkspaceStore:
         state: WakeupState,
         chat_id: str = "default",
     ) -> None:
-        if state.conversation_ids is None:
-            state.conversation_ids = {}
-        state.conversation_ids[f"{project_slug(project_dir)}:{chat_id}:{agent}"] = conversation_id
-        self.save_state(state)
+        with self._lock:
+            if state.conversation_ids is None:
+                state.conversation_ids = {}
+            state.conversation_ids[f"{project_slug(project_dir)}:{chat_id}:{agent}"] = conversation_id
+            self.save_state(state)
+
+    def get_synced_turn_count(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> int:
+        key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
+        return int((state.conversation_turn_counts or {}).get(key, 0))
+
+    def set_synced_turn_count(
+        self,
+        project_dir: Path,
+        agent: str,
+        count: int,
+        state: WakeupState,
+        chat_id: str = "default",
+    ) -> None:
+        with self._lock:
+            if state.conversation_turn_counts is None:
+                state.conversation_turn_counts = {}
+            state.conversation_turn_counts[f"{project_slug(project_dir)}:{chat_id}:{agent}"] = count
+            self.save_state(state)
+
+    def record_diet_savings(self, state: WakeupState, category: str, tokens: int) -> None:
+        if tokens <= 0:
+            return
+        with self._lock:
+            ds = dict(state.diet_stats or {})
+            ds[category] = int(ds.get(category) or 0) + int(tokens)
+            state.diet_stats = ds
+            self.save_state(state)
 
     # ── Quotas (Claude cache + Adaptive Antigravity tracker) ────────────────
 

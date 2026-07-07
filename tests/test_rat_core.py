@@ -883,3 +883,365 @@ def test_agy_stream_separates_tools_from_markdown_and_preserves_indentation(tmp_
     assert "    return 42" in res.response_text
     assert tools == [("read", "hello.py")]
     assert res.tokens == 1234 and res.conversation_id == "conv-123"
+
+
+def test_paragraph_buffer_option_a_splits_prose_and_preserves_fences() -> None:
+    from rat_core.runtime import ParagraphBuffer
+
+    buf = ParagraphBuffer()
+    assert buf.feed("First para") == []
+    assert buf.preview_line() == "First para"
+    assert buf.feed("graph.\n\n```python\ndef f():\n") == ["First paragraph."]
+    # Blank line inside fenced code block must NOT split the fence
+    assert buf.feed("\n    return 1\n```\n\nTail") == ["```python\ndef f():\n\n    return 1\n```"]
+    assert buf.flush() == "Tail"
+    assert buf.flush() is None
+
+
+def test_session_manager_isolation_drafts_queues_and_unread(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.session import SessionConfig, SessionManager
+    from rat_core.store import WorkspaceStore
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    store = WorkspaceStore(cfg)
+    sm = SessionManager(store)
+
+    p1 = tmp_path / "repo_a"
+    p2 = tmp_path / "repo_b"
+    p1.mkdir()
+    p2.mkdir()
+
+    # Same chat_id "default" in two different repos must stay isolated
+    sm.set_config(p1, "default", SessionConfig(agent="claude", model="opus", mode="plan", effort="high"))
+    sm.set_config(p2, "default", SessionConfig(agent="agy-gemini", model="gemini-4-carbon-medium", mode="build", effort="low"))
+    assert sm.get_config(p1, "default").agent == "claude"
+    assert sm.get_config(p2, "default").agent == "agy-gemini"
+
+    # Independent drafts
+    sm.set_draft(p1, "default", "draft for A")
+    sm.set_draft(p2, "default", "draft for B")
+    assert sm.get_draft(p1, "default") == "draft for A"
+    assert sm.get_draft(p2, "default") == "draft for B"
+
+    # Queue snapshots config at enqueue time & persists across reload
+    q1 = sm.enqueue(p1, "default", "first queued", config=SessionConfig(agent="claude", mode="plan"))
+    sm.set_config(p1, "default", SessionConfig(agent="ollama", mode="build"))
+    assert q1.agent == "claude" and q1.mode == "plan"
+
+    sm2 = SessionManager(WorkspaceStore(cfg))
+    assert len(sm2.list_queue(p1, "default")) == 1
+    assert sm2.list_queue(p1, "default")[0].prompt == "first queued"
+
+    # Unread persistence
+    sm2.mark_unread(p1, "default", True)
+    assert sm2.is_unread(p1, "default") is True
+    assert sm2.unread_count() == 1
+    sm2.mark_unread(p1, "default", False)
+    assert sm2.unread_count() == 0
+
+
+def test_execution_manager_concurrent_queue_cancel_and_view_replay(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import TurnOutcome, WakeupEngine
+    from rat_core.runtime import ExecutionManager
+    from rat_core.session import SessionConfig, SessionManager, session_key
+    from rat_core.ui import ShellEventView
+    from rat_core.verifier import VerificationReport
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store)
+    rt = ExecutionManager(eng, sm)
+    view = ShellEventView(eng, sm, rt)
+
+    p1 = tmp_path / "proj1"
+    p2 = tmp_path / "proj2"
+    p1.mkdir()
+    p2.mkdir()
+
+    executed: list[tuple[str, str]] = []
+    p1_started = threading.Event()
+    p1_release = threading.Event()
+
+    def fake_choose(prompt="", preferred=None, **_kw):
+        from rat_core.engine import RouteDecision
+        return RouteDecision(preferred or "agy-claude", "test", ())
+
+    def fake_execute(prompt, workdir, chat_id, state, pinned_agent=None, on_delta=None, cancel_event=None, **_kw):
+        executed.append((workdir.name, prompt))
+        if workdir == p1 and prompt == "turn1":
+            p1_started.set()
+            for _ in range(40):
+                if cancel_event and cancel_event.is_set():
+                    break
+                if p1_release.is_set():
+                    break
+                time.sleep(0.02)
+        if on_delta:
+            on_delta(f"Reply to {prompt}\n\n")
+        res = AgentResult(stdout=f"Reply to {prompt}", stderr="", exit_code=0, diff="", agent_name=pinned_agent or "agy-claude", wall_seconds=0.1, tokens=100)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", res.stdout)
+
+    monkeypatch.setattr(eng, "choose_agent", fake_choose)
+    monkeypatch.setattr(eng, "execute_chat_turn", fake_execute)
+
+    # 1. Start p1 turn1, queue p1 turn2, and concurrently run p2 bg_turn
+    st1, _, _ = rt.submit(p1, "c1", "turn1", config=SessionConfig(agent="claude"))
+    assert st1 == "started"
+    assert p1_started.wait(timeout=1.0)
+
+    st_q, qmsg, _ = rt.submit(p1, "c1", "turn2", config=SessionConfig(agent="claude"))
+    assert st_q == "queued" and qmsg is not None
+
+    st2, _, _ = rt.submit(p2, "c2", "bg_turn", config=SessionConfig(agent="agy-gemini"))
+    assert st2 == "started"
+
+    # Wait for p2 to finish while viewing p1 -> p2 becomes unread
+    deadline = time.monotonic() + 2.0
+    while rt.is_running(session_key(p2, "c2")) and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    out_p1: list[str] = []
+    view.drain_events(session_key(p1, "c1"), out_p1.append)
+    assert any("proj2" in ln and "ready" in ln for ln in out_p1)
+    assert sm.is_unread(p2, "c2") is True
+
+    # Switching to p2 replays the unread reply and clears unread
+    out_p2: list[str] = []
+    view.enter_session(p2, "c2", out_p2.append)
+    assert any("Reply to bg_turn" in ln for ln in out_p2)
+    assert sm.is_unread(p2, "c2") is False
+
+    # 2. Release p1 turn1 -> turn2 auto-drains from queue
+    p1_release.set()
+    deadline = time.monotonic() + 2.0
+    while len(executed) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    assert ("proj1", "turn1") in executed
+    assert ("proj1", "turn2") in executed
+    assert ("proj2", "bg_turn") in executed
+
+
+def test_models_catalog_and_smart_effort_resolution() -> None:
+    from rat_core.adapters import AgyAdapter, get_adapter
+    from rat_core.models import parse_agy_models_output, resolve_agy_model_and_effort
+
+    raw = (
+        "\r\x1b[36m⠋\x1b[0m Fetching available models...\r"
+        "claude-opus-5-5-high            Claude Opus 5.5 (High)\n"
+        "gemini-pro-orchestrator-neon    Orchestrator (Neon)\n"
+        "gemini-4-neon-xhigh             Gemini 4 Neon (XHigh)\n"
+    )
+    parsed = parse_agy_models_output(raw)
+    assert ("claude-opus-5-5-high", "Claude Opus 5.5 (High)") in parsed
+    assert ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)") in parsed
+
+    assert resolve_agy_model_and_effort("claude-sonnet-5-5-medium", "high") == ("claude-sonnet-5-5-high", None)
+    assert resolve_agy_model_and_effort("claude-opus-5-5-medium", "xhigh") == ("claude-opus-5-5-high", None)
+    assert resolve_agy_model_and_effort("gemini-4-neon-medium", "xhigh") == ("gemini-4-neon-xhigh", None)
+    assert resolve_agy_model_and_effort("gemini-pro-orchestrator-neon", "high") == ("gemini-pro-orchestrator-neon", None)
+    assert resolve_agy_model_and_effort(None, "high") == (None, "high")
+
+    orch = get_adapter("agy-orch")
+    assert isinstance(orch, AgyAdapter)
+    assert orch.model == "gemini-pro-orchestrator-neon"
+
+
+def test_claude_code_stream_json_tools_and_session_resume(tmp_path: Path) -> None:
+    from rat_core.adapters.claude_code import ClaudeCodeAdapter
+
+    fake_claude = tmp_path / "fake_claude.py"
+    args_log = tmp_path / "args.json"
+    fake_claude.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "if '--version' in sys.argv:\n"
+        "    print('2.1.331'); sys.exit(0)\n"
+        f"Path({str(args_log)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+        "events = [\n"
+        "    {'type': 'system', 'session_id': 'sess-uuid-1'},\n"
+        "    {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'app.py'}}]}},\n"
+        "    {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'pytest -q'}}]}},\n"
+        "    {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'Hello '}}},\n"
+        "    {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'world'}}},\n"
+        "    {'type': 'result', 'session_id': 'sess-uuid-1', 'usage': {'input_tokens': 100, 'output_tokens': 50}, 'result': 'Hello world'},\n"
+        "]\n"
+        "for e in events:\n"
+        "    print(json.dumps(e), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_claude.chmod(0o755)
+
+    deltas: list[str] = []
+    tools: list[tuple[str, str]] = []
+    adp = ClaudeCodeAdapter(binary=str(fake_claude), mode="build", persist_session=True)
+    res = adp.run("check app.py", tmp_path, Budget(), on_delta=deltas.append, on_tool=lambda _i, v, d, *_r: tools.append((v, d)))
+    assert "".join(deltas) == "Hello world"
+    assert tools == [("read", "app.py"), ("run", "pytest -q")]
+    assert res.conversation_id == "sess-uuid-1"
+    assert res.tokens == 150
+    argv1 = json.loads(args_log.read_text())
+    assert "--permission-mode" in argv1 and "auto" in argv1
+    assert "--session-id" in argv1
+
+    adp2 = ClaudeCodeAdapter(binary=str(fake_claude), mode="plan", conversation_id="sess-uuid-1")
+    adp2.run("plan next", tmp_path, Budget(), on_delta=lambda _c: None)
+    argv2 = json.loads(args_log.read_text())
+    assert "--resume" in argv2 and "sess-uuid-1" in argv2
+    assert "plan" in argv2
+
+
+def test_engine_prompt_cleanliness_and_retry_command(tmp_path: Path, monkeypatch) -> None:
+    from rich.console import Console
+    from rat_core.commands import CommandContext, dispatch_command
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.runtime import ExecutionManager
+    from rat_core.session import SessionManager
+    from rat_core.store import SessionTurn
+    from rat_core.ui import ShellEventView
+    from rat_core.verifier import VerificationReport
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    seen_prompts: list[str] = []
+
+    monkeypatch.setattr(eng, "choose_agent", lambda **_kw: RouteDecision("agy-claude", "test", ()))
+
+    def fake_once(agent, prompt, **_kw):
+        seen_prompts.append(prompt)
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "ok")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.execute_chat_turn("clean prompt", tmp_path, "c1", st, pinned_agent="agy-claude", mode="build")
+    assert "[STYLE: BITE-SIZED" not in seen_prompts[-1]
+
+    eng.execute_chat_turn("plan prompt", tmp_path, "c1", st, pinned_agent="agy-claude", mode="plan")
+    assert "[MODE: PLAN" in seen_prompts[-1]
+
+    # /retry and /status
+    sm = SessionManager(eng.store, st)
+    rt = ExecutionManager(eng, sm)
+    view = ShellEventView(eng, sm, rt)
+    eng.store.append_turn(tmp_path, SessionTurn.make("agy-claude", "last question", "ans", "verified"), chat_id="c2")
+    ctx = CommandContext(eng, sm, rt, view, Console(), tmp_path, "c2")
+    r_retry = dispatch_command("/retry", ctx)
+    assert r_retry.handled and r_retry.inline_prompt == "last question"
+    r_status = dispatch_command("/status", ctx)
+    assert r_status.handled
+
+
+def test_surgical_slicing_ast_symbol_and_line_ranges(tmp_path: Path) -> None:
+    from rat_core.token_diet import expand_surgical_attachments
+
+    big = tmp_path / "big.py"
+    lines = ["import os\n", "class MyClass:\n", "    def target_method(self):\n", "        return 42\n"]
+    lines.extend([f"def helper_{i}():\n    return {i}\n" for i in range(110)])
+    big.write_text("".join(lines), encoding="utf-8")
+
+    # Line range slice
+    r_slice = expand_surgical_attachments("check @big.py:2-4", tmp_path)
+    assert "L2: class MyClass:" in r_slice.expanded_prompt
+    assert "helper_50" not in r_slice.expanded_prompt
+    assert r_slice.tokens_saved > 0
+
+    # Symbol slice
+    r_sym = expand_surgical_attachments("fix @big.py#MyClass", tmp_path)
+    assert "class MyClass:" in r_sym.expanded_prompt
+    assert "helper_50" not in r_sym.expanded_prompt
+
+    # Auto AST outline on >180-line Python file
+    r_auto = expand_surgical_attachments("inspect target_method in @big.py", tmp_path)
+    assert "[AST Outline:" in r_auto.expanded_prompt
+    assert r_auto.tokens_saved > 0
+
+
+def test_local_action_detect_and_repo_scout(tmp_path: Path) -> None:
+    from rat_core.token_diet import detect_local_action, scout_candidate_targets
+
+    assert detect_local_action("commit push")[0] == "/commit"  # type: ignore[index]
+    assert detect_local_action("run pytest")[0].startswith("!")  # type: ignore[index]
+    assert detect_local_action("explain how routing works") is None
+
+    (tmp_path / "router.py").write_text("def choose_best_agent():\n    return 'claude'\n", encoding="utf-8")
+    hits = scout_candidate_targets("fix choose_best_agent", tmp_path)
+    assert hits and hits[0].rel_path == "router.py" and hits[0].symbol == "choose_best_agent"
+
+
+def test_warm_agy_session_multi_turn_delta_and_cache_tokens(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.warm_pool import WarmProcessPool
+
+    fake_warm = tmp_path / "fake_warm_agy.py"
+    fake_warm.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "print(json.dumps({'event': 'init', 'conversation_id': 'warm-conv-1'}), flush=True)\n"
+        "turn = 0\n"
+        "for line in sys.stdin:\n"
+        "    if not line.strip(): continue\n"
+        "    turn += 1\n"
+        "    if turn == 1:\n"
+        "        usage = {'total_tokens': 30000, 'cache_read_tokens': 0}\n"
+        "    else:\n"
+        "        usage = {'total_tokens': 30300, 'cache_read_tokens': 29900}\n"
+        "    print(json.dumps({'event': 'result', 'result': {'conversation_id': 'warm-conv-1', 'status': 'SUCCESS', 'response': f'pid={os.getpid()} turn={turn}', 'usage': usage}}), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_warm.chmod(0o755)
+    monkeypatch.setattr("rat_core.warm_pool.shutil.which", lambda _b: str(fake_warm))
+
+    pool = WarmProcessPool()
+    try:
+        r1, cr1 = pool.run_turn("s1", "agy", "agy-claude", tmp_path, None, None, "build", True, None, "hi", Budget())
+        r2, cr2 = pool.run_turn("s1", "agy", "agy-claude", tmp_path, None, None, "build", True, "warm-conv-1", "next", Budget())
+        assert r1.tokens == 30000 and cr1 == 0
+        assert cr2 == 29900 and r2.tokens == 300  # delta 300, not cumulative 30300!
+        assert r1.response_text.split()[0] == r2.response_text.split()[0]  # same PID
+    finally:
+        pool.close_all()
+
+
+def test_cross_agent_missed_turns_sync(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.verifier import VerificationReport
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    seen: list[str] = []
+
+    def fake_choose(prompt="", preferred=None, **_kw):
+        return RouteDecision(preferred or "agy-claude", "test", ())
+
+    def fake_once(agent, prompt, **_kw):
+        seen.append(prompt)
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent, conversation_id="c-agy-1" if agent == "agy-claude" else None)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"ans from {agent}")
+
+    monkeypatch.setattr(eng, "choose_agent", fake_choose)
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+
+    eng.execute_chat_turn("turn 1", tmp_path, "chat1", st, pinned_agent="agy-claude")
+    eng.execute_chat_turn("turn 2", tmp_path, "chat1", st, pinned_agent="ollama")
+    eng.execute_chat_turn("turn 3", tmp_path, "chat1", st, pinned_agent="agy-claude")
+    assert "[MISSED TURNS FROM OTHER AGENTS]" in seen[-1]
+    assert "turn 2" in seen[-1]
+
+
+def test_activity_tree_formatting_and_same_repo_worktree_isolation(tmp_path: Path) -> None:
+    from rat_core.adapters.agy import extract_agy_step
+    from rat_core.runtime import format_step_phrase
+
+    verb, h_sum, raw_d = extract_agy_step(
+        "run_command",
+        {"tool_info": {"parameters": {"CommandLine": "agy --help", "toolSummary": "Check CLI flags"}}},
+        tmp_path,
+    )
+    assert verb == "run" and h_sum == "Check CLI flags" and raw_d == "agy --help"
+    assert format_step_phrase(verb, h_sum, True) == "Running check CLI flags"
+    assert format_step_phrase(verb, h_sum, False) == "Ran check CLI flags"

@@ -10,6 +10,7 @@ from rat_core.adapters.ollama import OllamaAdapter
 
 DEFAULT_AGY_CLAUDE_MODEL = "claude-sonnet-5-5-medium"
 DEFAULT_AGY_GEMINI_MODEL = "gemini-4-carbon-medium"
+DEFAULT_AGY_ORCH_MODEL = "gemini-pro-orchestrator-neon"
 DEFAULT_AGY_CHEAP_MODEL = "gemini-4-hydrogen-low"
 DEFAULT_AGY_CHEAP_CLAUDE_MODEL = "claude-sonnet-5-5-low"
 
@@ -17,6 +18,9 @@ ADAPTER_ALIASES: dict[str, type[AgentAdapter]] = {
     "agy": AgyAdapter,
     "agy-claude": AgyAdapter,
     "agy-gemini": AgyAdapter,
+    "agy-orch": AgyAdapter,
+    "orchestrator": AgyAdapter,
+    "orch": AgyAdapter,
     "agy-cheap": AgyAdapter,
     "antigravity": AgyAdapter,
     "claude": ClaudeCodeAdapter,
@@ -52,6 +56,14 @@ def get_adapter(
             name_override="agy-gemini",
             conversation_id=conversation_id,
         )
+    if key in ("agy-orch", "orchestrator", "orch"):
+        return AgyAdapter(
+            model=model or DEFAULT_AGY_ORCH_MODEL,
+            effort=effort,
+            mode=mode,
+            name_override="agy-orch",
+            conversation_id=conversation_id,
+        )
     if key == "agy-cheap":
         return AgyAdapter(
             model=model or DEFAULT_AGY_CHEAP_MODEL,
@@ -67,7 +79,7 @@ def get_adapter(
     if cls is AgyAdapter:
         return AgyAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
     if cls is ClaudeCodeAdapter:
-        return ClaudeCodeAdapter(model=model, effort=effort, mode=mode)
+        return ClaudeCodeAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
     if model is not None:
         if cls is OllamaAdapter:
             return OllamaAdapter(model=model)

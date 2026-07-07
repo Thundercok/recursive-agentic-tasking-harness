@@ -8,19 +8,19 @@ from pathlib import Path
 RUNTIME_BINARIES: dict[str, str] = {
     "agy-claude": "agy",
     "agy-gemini": "agy",
+    "agy-orch": "agy",
     "claude": "claude",
-    "gemini": "gemini",
     "ollama": "ollama",
 }
 
-DEFAULT_ORDER: tuple[str, ...] = ("agy-claude", "agy-gemini", "claude", "gemini", "ollama")
+DEFAULT_ORDER: tuple[str, ...] = ("agy-claude", "agy-gemini", "agy-orch", "claude", "ollama")
 DEFAULT_CHAT_TOKEN_CAP = 300_000
 LANE_CHAT_CAPS: dict[str, int] = {
     "agy-claude": 300_000,
     "agy-gemini": 300_000,
+    "agy-orch": 300_000,
     "agy-cheap": 300_000,
     "claude": 200_000,
-    "gemini": 300_000,
     "ollama": 32_000,
 }
 DEFAULT_QUOTA_FLOOR_PCT = 15

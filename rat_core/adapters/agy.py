@@ -130,6 +130,23 @@ def summarize_tool_call(tool_name: str, step_update: dict, workdir: Path) -> tup
     return verb, detail
 
 
+def extract_agy_step(tool_name: str, step_update: dict, workdir: Path) -> tuple[str, str, str]:
+    """Return `(verb, human_summary, raw_detail)` for the collapsible activity tree."""
+    low = tool_name.strip().lower()
+    ti = step_update.get("tool_info")
+    params: dict = {}
+    if isinstance(ti, dict):
+        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
+        if isinstance(cand, dict):
+            params = cand
+    if low == "update_focus":
+        focus = str(params.get("focus") or "").strip()
+        return "focus", focus, ""
+    verb, raw_detail = summarize_tool_call(tool_name, step_update, workdir)
+    t_sum = str(params.get("toolSummary") or "").strip()
+    return verb, (t_sum or raw_detail), raw_detail
+
+
 class AgyAdapter(AgentAdapter):
     name = "agy"
 
@@ -141,12 +158,14 @@ class AgyAdapter(AgentAdapter):
         mode: str = "auto",
         name_override: str | None = None,
         conversation_id: str | None = None,
+        lean_mode: bool = True,
     ) -> None:
         self.binary = binary
         self.model = model
         self.effort = effort
         self.mode = mode
         self.conversation_id = conversation_id
+        self.lean_mode = lean_mode
         if name_override:
             self.name = name_override
 
@@ -173,21 +192,27 @@ class AgyAdapter(AgentAdapter):
         base_ctx_tokens: int = 0,
         on_progress=None,
         on_tool=None,
+        on_step=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
+        from rat_core.models import resolve_agy_model_and_effort
+
         exe = self._resolve_bin()
-        streaming = on_delta is not None or on_tool is not None
+        streaming = on_delta is not None or on_tool is not None or on_step is not None
         fmt = "stream-json" if streaming else "json"
         cli_mode = agy_cli_mode(self.mode)
+        eff_model, eff_effort = resolve_agy_model_and_effort(self.model, self.effort)
         cmd = [exe, "--output-format", fmt, "--mode", cli_mode]
+        if self.lean_mode:
+            cmd.append("--disable-slash-commands")
         if self.conversation_id:
             cmd.extend(["--conversation", self.conversation_id])
         else:
             cmd.extend(["--new-project", "--add-dir", str(workdir.resolve())])
-        if self.model:
-            cmd.extend(["--model", self.model])
-        if self.effort and not (self.model or "").endswith(("-low", "-medium", "-high", "-xhigh", "-max")):
-            cmd.extend(["--effort", self.effort])
+        if eff_model:
+            cmd.extend(["--model", eff_model])
+        if eff_effort:
+            cmd.extend(["--effort", eff_effort])
         cmd.extend(["-p", task])
 
         t0 = time.perf_counter()
@@ -258,17 +283,23 @@ class AgyAdapter(AgentAdapter):
                                 if on_progress is not None:
                                     b_tok, b_ex = _current_burn()
                                     on_progress(b_tok, b_ex, step_idx)
-                            elif su.get("step_type") == "tool" and su.get("state") == "ACTIVE":
+                            elif su.get("step_type") == "tool":
+                                st_state = str(su.get("state") or "ACTIVE").upper()
                                 tname = su.get("tool_name")
                                 if tname:
-                                    step_idx += 1
+                                    if st_state == "ACTIVE":
+                                        step_idx += 1
                                     b_tok, b_ex = _current_burn()
                                     el = time.perf_counter() - t0
-                                    if on_progress is not None:
-                                        on_progress(b_tok, b_ex, step_idx)
-                                    if on_tool is not None:
-                                        verb, detail = summarize_tool_call(tname, su, workdir)
-                                        on_tool(step_idx, verb, detail, b_tok, b_ex, el)
+                                    if st_state == "ACTIVE":
+                                        if on_progress is not None:
+                                            on_progress(b_tok, b_ex, step_idx)
+                                        if on_tool is not None:
+                                            verb, detail = summarize_tool_call(tname, su, workdir)
+                                            on_tool(step_idx, verb, detail, b_tok, b_ex, el)
+                                    if on_step is not None:
+                                        verb, h_sum, r_det = extract_agy_step(tname, su, workdir)
+                                        on_step(step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
                     elif et == "result":
                         res_obj = ev.get("result") or {}
                         if isinstance(res_obj, dict):

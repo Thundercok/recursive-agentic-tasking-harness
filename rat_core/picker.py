@@ -1,0 +1,360 @@
+"""Borderless native prompt_toolkit inline pickers (no external fzf popups)."""
+from __future__ import annotations
+
+import asyncio
+import re
+import sys
+from pathlib import Path
+
+from prompt_toolkit.application import Application
+from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Layout
+from prompt_toolkit.layout.containers import HSplit, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
+
+from rat_core.engine import WakeupEngine
+from rat_core.models import list_ollama_models, models_for_agent
+from rat_core.session import SessionConfig, SessionManager
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+_MODES: tuple[str, ...] = ("build", "plan", "architect", "ask")
+
+
+def _strip_ansi(s: str) -> str:
+    return _ANSI_RE.sub("", s)
+
+
+def _run_app_sync_or_raise(app: Application) -> object:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return app.run()
+    raise RuntimeError("Use async picker inside a running asyncio event loop.")
+
+
+async def inline_select_async(
+    title: str,
+    items: list[tuple[str, str]],
+    expect_keys: tuple[str, ...] = (),
+    max_visible: int = 10,
+) -> tuple[str | None, str]:
+    """Borderless floating inline selector using prompt_toolkit."""
+    if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None, ""
+
+    state: dict[str, object] = {"query": "", "idx": 0}
+    plain_items = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in items]
+
+    def _filtered() -> list[tuple[str, str]]:
+        q = str(state["query"]).lower().strip()
+        if not q:
+            return [(k, lbl) for k, lbl, _ in plain_items]
+        terms = q.split()
+        return [(k, lbl) for k, lbl, pl in plain_items if all(t in pl for t in terms)]
+
+    def _render() -> ANSI:
+        q = str(state["query"])
+        vis = _filtered()
+        idx = int(state["idx"])
+        if vis:
+            idx = max(0, min(idx, len(vis) - 1))
+            state["idx"] = idx
+        else:
+            idx = 0
+
+        lines: list[str] = [
+            f"  \033[36m{title}\033[0m \033[2m▸\033[0m {q}\033[7m \033[0m  \033[2m(↑↓ · Enter · Esc)\033[0m"
+        ]
+        if not vis:
+            lines.append("  \033[2m  no matches\033[0m")
+        else:
+            start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
+            window = vis[start : start + max_visible]
+            for offset, (_k, lbl) in enumerate(window):
+                real_i = start + offset
+                if real_i == idx:
+                    lines.append(f"  \033[1;36m▸\033[0m \033[1m{lbl}\033[0m")
+                else:
+                    lines.append(f"    {lbl}")
+        return ANSI("\n".join(lines))
+
+    kb = KeyBindings()
+
+    @kb.add("up")
+    @kb.add("c-p")
+    def _up(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) - 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("down")
+    @kb.add("c-n")
+    def _down(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) + 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("enter")
+    def _accept(ev) -> None:
+        vis = _filtered()
+        if not vis:
+            ev.app.exit(result=(None, ""))
+            return
+        idx = max(0, min(int(state["idx"]), len(vis) - 1))
+        ev.app.exit(result=(vis[idx][0], ""))
+
+    @kb.add("escape")
+    @kb.add("c-c")
+    def _cancel(ev) -> None:
+        ev.app.exit(result=(None, ""))
+
+    @kb.add("backspace")
+    def _bs(ev) -> None:
+        q = str(state["query"])
+        if q:
+            state["query"] = q[:-1]
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    for ek in expect_keys:
+        pt_key = "c-x" if ek == "ctrl-x" else ek
+
+        @kb.add(pt_key)
+        def _extra(ev, _ek: str = ek) -> None:
+            vis = _filtered()
+            if not vis:
+                ev.app.exit(result=(None, _ek))
+                return
+            idx = max(0, min(int(state["idx"]), len(vis) - 1))
+            ev.app.exit(result=(vis[idx][0], _ek))
+
+    @kb.add("<any>")
+    def _type(ev) -> None:
+        ch = ev.data
+        if ch and ch.isprintable():
+            state["query"] = str(state["query"]) + ch
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    app: Application[tuple[str | None, str]] = Application(
+        layout=Layout(HSplit([Window(content=FormattedTextControl(_render))])),
+        key_bindings=kb,
+        full_screen=False,
+        erase_when_done=True,
+    )
+    return await app.run_async()
+
+
+def inline_select(
+    title: str,
+    items: list[tuple[str, str]],
+    expect_keys: tuple[str, ...] = (),
+    max_visible: int = 10,
+) -> tuple[str | None, str]:
+    """Sync wrapper for `inline_select_async` (used before asyncio loop starts)."""
+    if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None, ""
+    return asyncio.run(inline_select_async(title, items, expect_keys=expect_keys, max_visible=max_visible))
+
+
+async def inline_agent_palette_async(
+    engine: WakeupEngine,
+    sessions: SessionManager,
+    cwd: Path,
+    chat_id: str,
+) -> SessionConfig | None:
+    """Unified 1-screen inline palette: Runtime/Model + Mode (Tab) + Effort (←/→)."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+
+    cur = sessions.get_config(cwd, chat_id)
+    probed = {r.name: r for r in engine.probe_runtimes()}
+
+    def _status_tag(name: str) -> str:
+        r = probed.get(name)
+        if not r:
+            return ""
+        if not r.available:
+            return " \033[31m[off]\033[0m"
+        if r.d7_rem is not None:
+            return f" \033[2m· {r.d7_rem:.0f}% 7d\033[0m"
+        return ""
+
+    entries: list[tuple[tuple[str | None, str | None], str]] = [
+        ((None, None), "auto          \033[2msmart triage (sticky coding chat + local Q&A)\033[0m"),
+        (("agy-claude", None), f"agy-claude    \033[2mdefault (Sonnet 5.5)\033[0m{_status_tag('agy-claude')}"),
+        (("agy-claude", "claude-opus-5-5-high"), "agy-claude    Claude Opus 5.5 (High)"),
+        (("agy-claude", "claude-opus-5-5-medium"), "agy-claude    Claude Opus 5.5 (Medium)"),
+        (("agy-claude", "claude-sonnet-5-5-high"), "agy-claude    Claude Sonnet 5.5 (High)"),
+        (("agy-orch", "gemini-pro-orchestrator-neon"), f"agy-orch      Orchestrator (Neon){_status_tag('agy-orch')}"),
+        (("agy-orch", "gemini-pro-orchestrator"), "agy-orch      Orchestrator (Carbon)"),
+        (("agy-orch", "gemini-pro-orchestrator-argon"), "agy-orch      Orchestrator (Argon)"),
+        (("agy-gemini", None), f"agy-gemini    \033[2mdefault (Carbon)\033[0m{_status_tag('agy-gemini')}"),
+        (("agy-gemini", "gemini-4-neon-high"), "agy-gemini    Gemini 4 Neon (High)"),
+        (("agy-gemini", "gemini-4-neon-xhigh"), "agy-gemini    Gemini 4 Neon (XHigh)"),
+        (("agy-gemini", "gemini-4-hydrogen-low"), "agy-gemini    Gemini 4 Hydrogen (Low)"),
+        (("claude", None), f"claude        \033[2mdefault\033[0m{_status_tag('claude')}"),
+        (("claude", "opus"), "claude        Claude Opus (latest)"),
+        (("claude", "sonnet"), "claude        Claude Sonnet (latest)"),
+        (("claude", "haiku"), "claude        Claude Haiku (fast)"),
+    ]
+    for om in list_ollama_models() or ["qwen3:4b-instruct"]:
+        entries.append((("ollama", om), f"ollama        {om} \033[2m(local · ∞)\033[0m"))
+
+    seen_pairs = {pair for pair, _ in entries}
+    for ag_k, rec_list in (sessions.state.recent_models or {}).items():
+        for rm in rec_list:
+            if (ag_k, rm) not in seen_pairs:
+                seen_pairs.add((ag_k, rm))
+                entries.append(((ag_k, rm), f"{ag_k:<13} {rm} \033[2m(recent)\033[0m"))
+
+    entries.append((("__CUSTOM__", "__CUSTOM__"), "custom...     \033[2mtype model id for active lane\033[0m"))
+
+    plain_entries = [(pair, lbl, _strip_ansi(lbl).lower()) for pair, lbl in entries]
+    state: dict[str, object] = {
+        "query": "",
+        "idx": 0,
+        "mode": cur.mode if cur.mode in _MODES else "build",
+        "effort": cur.effort if cur.effort in _EFFORTS else "medium",
+    }
+    for i, (pair, _lbl) in enumerate(entries):
+        if pair == (cur.agent, cur.model):
+            state["idx"] = i
+            break
+
+    def _filtered():
+        q = str(state["query"]).lower().strip()
+        if not q:
+            return [(pair, lbl) for pair, lbl, _ in plain_entries]
+        terms = q.split()
+        return [(pair, lbl) for pair, lbl, pl in plain_entries if all(t in pl for t in terms)]
+
+    def _render() -> ANSI:
+        q = str(state["query"])
+        m = str(state["mode"])
+        ef = str(state["effort"])
+        vis = _filtered()
+        idx = int(state["idx"])
+        if vis:
+            idx = max(0, min(idx, len(vis) - 1))
+            state["idx"] = idx
+        else:
+            idx = 0
+
+        header = (
+            f"  \033[36mswitch\033[0m \033[2m▸\033[0m  "
+            f"mode: \033[33m[{m}]\033[0m \033[2m(Tab)\033[0m  ·  "
+            f"effort: \033[35m[{ef}]\033[0m \033[2m(←/→)\033[0m  ·  "
+            f"filter: {q}\033[7m \033[0m"
+        )
+        lines = [header]
+        if not vis:
+            lines.append("  \033[2m  no matches\033[0m")
+        else:
+            max_vis = 11
+            start = max(0, idx - max_vis + 1) if idx >= max_vis else 0
+            for offset, (pair, lbl) in enumerate(vis[start : start + max_vis]):
+                real_i = start + offset
+                cur_mark = "*" if pair == (cur.agent, cur.model) else " "
+                if real_i == idx:
+                    lines.append(f"  \033[1;36m▸\033[0m{cur_mark}\033[1m{lbl}\033[0m")
+                else:
+                    lines.append(f"   {cur_mark}{lbl}")
+        return ANSI("\n".join(lines))
+
+    kb = KeyBindings()
+
+    @kb.add("up")
+    @kb.add("c-p")
+    def _up(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) - 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("down")
+    @kb.add("c-n")
+    def _down(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) + 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("tab")
+    @kb.add("s-tab")
+    def _cycle_mode(ev) -> None:
+        m = str(state["mode"])
+        state["mode"] = _MODES[(_MODES.index(m) + 1) % len(_MODES)]
+        ev.app.invalidate()
+
+    @kb.add("left")
+    def _eff_left(ev) -> None:
+        ef = str(state["effort"])
+        state["effort"] = _EFFORTS[(_EFFORTS.index(ef) - 1) % len(_EFFORTS)]
+        ev.app.invalidate()
+
+    @kb.add("right")
+    @kb.add("c-e")
+    def _eff_right(ev) -> None:
+        ef = str(state["effort"])
+        state["effort"] = _EFFORTS[(_EFFORTS.index(ef) + 1) % len(_EFFORTS)]
+        ev.app.invalidate()
+
+    @kb.add("enter")
+    def _accept(ev) -> None:
+        vis = _filtered()
+        if not vis:
+            ev.app.exit(result=None)
+            return
+        idx = max(0, min(int(state["idx"]), len(vis) - 1))
+        ag, mod = vis[idx][0]
+        ev.app.exit(result=(ag, mod, str(state["mode"]), str(state["effort"])))
+
+    @kb.add("escape")
+    @kb.add("c-c")
+    def _cancel(ev) -> None:
+        ev.app.exit(result=None)
+
+    @kb.add("backspace")
+    def _bs(ev) -> None:
+        q = str(state["query"])
+        if q:
+            state["query"] = q[:-1]
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    @kb.add("<any>")
+    def _type(ev) -> None:
+        ch = ev.data
+        if ch and ch.isprintable():
+            state["query"] = str(state["query"]) + ch
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    app: Application[tuple[str | None, str | None, str, str] | None] = Application(
+        layout=Layout(HSplit([Window(content=FormattedTextControl(_render))])),
+        key_bindings=kb,
+        full_screen=False,
+        erase_when_done=True,
+    )
+    res = await app.run_async()
+    if res is None:
+        return None
+    ag, mod, m, ef = res
+    if ag == "__CUSTOM__":
+        custom = input("  model id: ").strip()
+        if not custom:
+            return None
+        ag = cur.agent or "agy-claude"
+        mod = custom
+        rm = sessions.state.recent_models if isinstance(sessions.state.recent_models, dict) else {}
+        lst = [x for x in rm.get(ag, []) if x != custom]
+        lst.insert(0, custom)
+        rm[ag] = lst[:10]
+        sessions.state.recent_models = rm
+        sessions.store.save_state(sessions.state)
+    return SessionConfig(agent=ag, model=mod, mode=m, effort=ef)

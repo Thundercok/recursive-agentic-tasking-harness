@@ -1,10 +1,4 @@
-"""Headless adapter for Claude Code CLI (`claude -p --output-format json`).
-
-Verified on this machine against `claude --help` (Claude Code 2.1.331):
-  - `-p, --print`: non-interactive print-and-exit mode
-  - `--output-format json`: single JSON result payload
-  - `--no-session-persistence`: do not persist ephemeral harness sessions to disk
-"""
+"""Headless & streaming adapter for Claude Code CLI (`claude -p --output-format stream-json`)."""
 from __future__ import annotations
 
 import json
@@ -12,6 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from rat_core.adapters.base import (
@@ -24,6 +19,60 @@ from rat_core.adapters.base import (
 from rat_core.worktree import capture_diff
 
 
+def summarize_claude_tool(tool_name: str, tool_input: dict, workdir: Path) -> tuple[str, str]:
+    """Map Claude Code `tool_use` blocks into concise `(verb, detail)` pairs."""
+    t = tool_name.strip()
+    low = t.lower()
+    if low == "read":
+        raw_p = str(tool_input.get("file_path") or tool_input.get("path") or "")
+        return "read", _rel_path(raw_p, workdir)
+    if low in ("edit", "multiedit"):
+        raw_p = str(tool_input.get("file_path") or tool_input.get("path") or "")
+        return "edit", _rel_path(raw_p, workdir)
+    if low == "write":
+        raw_p = str(tool_input.get("file_path") or tool_input.get("path") or "")
+        return "write", _rel_path(raw_p, workdir)
+    if low == "bash":
+        cmd = str(tool_input.get("command") or "").strip().splitlines()[0] if tool_input.get("command") else ""
+        return "run", cmd[:56]
+    if low in ("grep", "glob"):
+        pat = str(tool_input.get("pattern") or "")
+        return "search", pat[:48]
+    return low, ""
+
+
+def _rel_path(raw_p: str, workdir: Path) -> str:
+    if not raw_p:
+        return ""
+    try:
+        p = Path(raw_p)
+        if p.is_absolute() and p.is_relative_to(workdir.resolve()):
+            return str(p.relative_to(workdir.resolve()))
+        return raw_p
+    except Exception:
+        return raw_p
+
+
+def _save_claude_limits(rl: dict) -> None:
+    h5_raw = (rl.get("five_hour") or {}).get("used_percentage")
+    d7_raw = (rl.get("seven_day") or {}).get("used_percentage")
+    if h5_raw is None and d7_raw is None:
+        return
+    try:
+        cache_p = Path.home() / ".local" / "state" / "rat" / "claude_limits.json"
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        cache_p.write_text(
+            json.dumps({
+                "five_hour_used": h5_raw,
+                "seven_day_used": d7_raw,
+                "updated_at": int(time.time()),
+            }),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
 class ClaudeCodeAdapter(AgentAdapter):
     name = "claude_code"
 
@@ -33,11 +82,17 @@ class ClaudeCodeAdapter(AgentAdapter):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "build",
+        conversation_id: str | None = None,
+        persist_session: bool = False,
+        lean_mode: bool = True,
     ) -> None:
         self.binary = binary
         self.model = model
         self.effort = effort
         self.mode = mode
+        self.conversation_id = conversation_id
+        self.persist_session = persist_session
+        self.lean_mode = lean_mode
 
     def _resolve_bin(self) -> str:
         resolved = shutil.which(self.binary)
@@ -55,12 +110,38 @@ class ClaudeCodeAdapter(AgentAdapter):
         task: str,
         workdir: Path,
         budget: Budget,
+        on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
+        on_tool=None,
+        on_step=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
         exe = self._resolve_bin()
-        cmd = [exe, "-p", "--output-format", "json", "--no-session-persistence"]
-        if (self.mode or "build").strip().lower() in ("plan", "ask", "architect"):
+        streaming = on_delta is not None or on_tool is not None or on_step is not None
+        cmd = [exe, "-p"]
+        if self.lean_mode:
+            cmd.append("--disable-slash-commands")
+        if streaming:
+            cmd.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+        else:
+            cmd.extend(["--output-format", "json"])
+
+        conv_id: str | None = self.conversation_id
+        if self.conversation_id:
+            cmd.extend(["--resume", self.conversation_id])
+        elif self.persist_session:
+            conv_id = str(uuid.uuid4())
+            cmd.extend(["--session-id", conv_id])
+        else:
+            cmd.append("--no-session-persistence")
+
+        m_low = (self.mode or "build").strip().lower()
+        if m_low in ("plan", "ask", "architect"):
             cmd.extend(["--permission-mode", "plan"])
+        else:
+            cmd.extend(["--permission-mode", "auto"])
+
         if self.model:
             cmd.extend(["--model", self.model])
         if self.effort:
@@ -68,7 +149,145 @@ class ClaudeCodeAdapter(AgentAdapter):
         cmd.append(task)
 
         t0 = time.perf_counter()
-        proc = subprocess.Popen(
+        tokens: int | None = None
+        reported_claims: list[str] = []
+        clean_response = ""
+
+        if streaming:
+            raw_lines: list[str] = []
+            streamed_parts: list[str] = []
+            assistant_fallback_parts: list[str] = []
+            step_idx = 0
+            streamed_chars = 0
+            base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
+
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(workdir),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            stop_watch = start_cancel_watcher(proc, cancel_event)
+            try:
+                assert proc.stdout is not None
+                for ln in proc.stdout:
+                    if cancel_event is not None and cancel_event.is_set():
+                        terminate_process_group(proc)
+                        break
+                    raw_lines.append(ln)
+                    s = ln.strip()
+                    if not s:
+                        continue
+                    try:
+                        ev = json.loads(s)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+
+                    if isinstance(ev.get("session_id"), str) and ev["session_id"]:
+                        conv_id = ev["session_id"]
+
+                    et = ev.get("type")
+                    if et == "stream_event":
+                        inner = ev.get("event") or {}
+                        if isinstance(inner, dict) and inner.get("type") == "content_block_delta":
+                            d = inner.get("delta") or {}
+                            if isinstance(d, dict) and d.get("type") == "text_delta" and isinstance(d.get("text"), str):
+                                delta = d["text"]
+                                streamed_parts.append(delta)
+                                streamed_chars += len(delta)
+                                if on_delta is not None:
+                                    on_delta(delta)
+                                if on_progress is not None:
+                                    on_progress(base_est + (streamed_chars // 4), False, step_idx)
+
+                    elif et == "assistant":
+                        msg = ev.get("message") or {}
+                        content = msg.get("content") if isinstance(msg, dict) else None
+                        if isinstance(content, list):
+                            for blk in content:
+                                if not isinstance(blk, dict):
+                                    continue
+                                bt = blk.get("type")
+                                if bt == "tool_use":
+                                    if on_step is not None and step_idx > 0:
+                                        on_step(step_idx, "", "", "", "DONE", base_est, False, time.perf_counter() - t0)
+                                    step_idx += 1
+                                    tname = str(blk.get("name") or "tool")
+                                    tin = blk.get("input") if isinstance(blk.get("input"), dict) else {}
+                                    verb, detail = summarize_claude_tool(tname, tin, workdir)
+                                    h_sum = str(tin.get("description") or "").strip() or detail
+                                    el = time.perf_counter() - t0
+                                    est_tok = base_est + (step_idx * 3_500) + (streamed_chars // 4)
+                                    if on_progress is not None:
+                                        on_progress(est_tok, False, step_idx)
+                                    if on_tool is not None:
+                                        on_tool(step_idx, verb, detail, est_tok, False, el)
+                                    if on_step is not None:
+                                        on_step(step_idx, verb, h_sum, detail, "ACTIVE", est_tok, False, el)
+                                elif bt == "text" and isinstance(blk.get("text"), str):
+                                    assistant_fallback_parts.append(blk["text"])
+
+                    elif et == "result":
+                        rl = ev.get("rate_limits")
+                        if isinstance(rl, dict):
+                            _save_claude_limits(rl)
+                        usage = ev.get("usage")
+                        if isinstance(usage, dict):
+                            tot = sum(
+                                int(usage.get(k, 0))
+                                for k in ("input_tokens", "output_tokens")
+                                if isinstance(usage.get(k), int)
+                            )
+                            if tot > 0:
+                                tokens = tot
+                        res_txt = ev.get("result")
+                        if isinstance(res_txt, str) and res_txt.strip():
+                            clean_response = res_txt.strip()
+
+                proc.wait(timeout=budget.max_seconds)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc)
+                proc.wait()
+            except KeyboardInterrupt:
+                terminate_process_group(proc)
+                proc.wait()
+                raise
+            finally:
+                stop_watch.set()
+
+            stdout_str = "".join(raw_lines)
+            stderr_str = proc.stderr.read() if proc.stderr else ""
+            cancelled = bool(cancel_event and cancel_event.is_set())
+            exit_code = 130 if cancelled else (proc.returncode or 0)
+            if not clean_response:
+                if streamed_parts:
+                    clean_response = "".join(streamed_parts).strip()
+                elif assistant_fallback_parts:
+                    clean_response = "\n".join(assistant_fallback_parts).strip()
+            if clean_response:
+                reported_claims = [ln.strip() for ln in clean_response.splitlines() if ln.strip()]
+            wall = round(time.perf_counter() - t0, 3)
+            return AgentResult(
+                stdout=stdout_str,
+                stderr=stderr_str,
+                exit_code=exit_code,
+                diff=capture_diff(workdir),
+                reported_claims=reported_claims,
+                tokens=tokens,
+                wall_seconds=wall,
+                agent_name=self.name,
+                agent_version=self.version(),
+                conversation_id=conv_id,
+                response_text=clean_response,
+            )
+
+        proc_s = subprocess.Popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
@@ -77,43 +296,30 @@ class ClaudeCodeAdapter(AgentAdapter):
             text=True,
             start_new_session=True,
         )
-        stop_watch = start_cancel_watcher(proc, cancel_event)
+        stop_watch = start_cancel_watcher(proc_s, cancel_event)
         try:
-            stdout_str, stderr_str = proc.communicate(timeout=budget.max_seconds)
+            stdout_str, stderr_str = proc_s.communicate(timeout=budget.max_seconds)
         except subprocess.TimeoutExpired:
-            terminate_process_group(proc)
-            stdout_str, stderr_str = proc.communicate()
+            terminate_process_group(proc_s)
+            stdout_str, stderr_str = proc_s.communicate()
         except KeyboardInterrupt:
-            terminate_process_group(proc)
-            proc.wait()
+            terminate_process_group(proc_s)
+            proc_s.wait()
             raise
         finally:
             stop_watch.set()
         wall = round(time.perf_counter() - t0, 3)
         cancelled = bool(cancel_event and cancel_event.is_set())
-        exit_code = 130 if cancelled else (proc.returncode or 0)
+        exit_code = 130 if cancelled else (proc_s.returncode or 0)
 
-        tokens: int | None = None
-        reported_claims: list[str] = []
-        clean_response = ""
         try:
             payload = json.loads(stdout_str)
             if isinstance(payload, dict):
+                if isinstance(payload.get("session_id"), str) and payload["session_id"]:
+                    conv_id = payload["session_id"]
                 rl = payload.get("rate_limits")
                 if isinstance(rl, dict):
-                    h5_raw = (rl.get("five_hour") or {}).get("used_percentage")
-                    d7_raw = (rl.get("seven_day") or {}).get("used_percentage")
-                    if h5_raw is not None or d7_raw is not None:
-                        try:
-                            cache_p = Path.home() / ".local" / "state" / "rat" / "claude_limits.json"
-                            cache_p.parent.mkdir(parents=True, exist_ok=True)
-                            cache_p.write_text(json.dumps({
-                                "five_hour_used": h5_raw,
-                                "seven_day_used": d7_raw,
-                                "updated_at": int(time.time()),
-                            }))
-                        except Exception:
-                            pass
+                    _save_claude_limits(rl)
                 usage = payload.get("usage")
                 if isinstance(usage, dict):
                     total = sum(
@@ -140,5 +346,6 @@ class ClaudeCodeAdapter(AgentAdapter):
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),
+            conversation_id=conv_id,
             response_text=clean_response,
         )
