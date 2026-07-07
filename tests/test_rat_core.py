@@ -522,3 +522,157 @@ def test_slsc_local_confidence_and_escalation() -> None:
         other_responses=["Quantum cryptography lattice homomorphic polynomial rings."],
     )
     assert lbl_disagree == "low"
+
+
+def test_agent_routing_rules_and_verifier_readonly_fix(tmp_path: Path) -> None:
+    from rat_core.adapters.base import AgentResult
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RuntimeStatus, WakeupEngine, classify_intent
+    from rat_core.verifier import verify_result
+
+    assert classify_intent("what is git rebase?") == "local"
+    assert classify_intent("add /sh hotkey to shell.py") == "repo"
+    assert classify_intent("explain how it works in engine.py") == "repo"
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    runtimes = (
+        RuntimeStatus("agy-claude", True, "/usr/bin/agy", True, "7d 86%"),
+        RuntimeStatus("ollama", True, "/usr/bin/ollama", True, "∞ local"),
+    )
+    assert eng.choose_agent(prompt="add /sh hotkey to shell.py", runtimes=runtimes).agent == "agy-claude"
+    assert eng.choose_agent(prompt="what is TCP?", runtimes=runtimes).agent == "ollama"
+    assert eng.choose_agent(prompt="what is TCP?", runtimes=runtimes, allow_local_triage=False).agent == "agy-claude"
+    assert eng.choose_agent(prompt="what is TCP?", preferred="agy-claude", runtimes=runtimes).agent == "agy-claude"
+    assert eng.choose_agent(local_only=True, runtimes=runtimes).agent == "ollama"
+    with pytest.raises(ValueError, match="Unknown agent"):
+        eng.choose_agent(preferred="nope", runtimes=runtimes)
+    with pytest.raises(RuntimeError, match="not found"):
+        eng.choose_agent(preferred="claude", runtimes=(RuntimeStatus("claude", False, "", False, ""),))
+
+    # Read-only reference to shell.py:445 must NOT trigger false-positive file_not_in_diff
+    r_explain = AgentResult(
+        stdout="typing !<cmd> runs a command (shell.py:445)",
+        stderr="",
+        exit_code=0,
+        diff="",
+        reported_claims=["**What exists:** typing `!<cmd>` runs a single command (`shell.py:445`)."],
+    )
+    rep_explain = verify_result(r_explain)
+    assert rep_explain.status == "verified"
+
+    # Actual edit claim without diff MUST still be flagged
+    r_edit_lie = AgentResult(
+        stdout="Edited shell.py",
+        stderr="",
+        exit_code=0,
+        diff="",
+        reported_claims=["Edited shell.py to add /sh."],
+    )
+    rep_lie = verify_result(r_edit_lie)
+    assert rep_lie.status == "low" and any("file_not_in_diff(shell.py)" in u for u in rep_lie.unsupported_claims)
+
+
+def _escalation_engine(tmp_path: Path, monkeypatch, cloud_result):
+    """Engine whose local agent gives a hedged answer; cloud_result is an AgentResult or an Exception."""
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.store import WakeupState
+    from rat_core.verifier import VerificationReport
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    local = AgentResult(stdout="I'm not sure.", stderr="", exit_code=0, diff="", agent_name="ollama")
+
+    def fake_choose(prompt="", preferred=None, allow_local_triage=True, **_):
+        if allow_local_triage:
+            return RouteDecision("ollama", "triage", (), triaged_local=True)
+        if cloud_result == "unavailable":
+            raise RuntimeError("no cloud agent")
+        return RouteDecision("claude", "cloud", ())
+
+    def fake_execute_once(agent, **_):
+        if agent == "ollama":
+            res = local
+        elif isinstance(cloud_result, Exception):
+            raise cloud_result
+        else:
+            res = cloud_result
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", res.stdout)
+
+    monkeypatch.setattr(eng, "choose_agent", fake_choose)
+    monkeypatch.setattr(eng, "execute_once", fake_execute_once)
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    return eng, WakeupState()
+
+
+@pytest.mark.parametrize(
+    ("cloud", "expected_agent", "escalated"),
+    [
+        (AgentResult(stdout="cloud answer", stderr="", exit_code=0, diff="", agent_name="claude"), "claude", True),
+        (AgentResult(stdout="boom", stderr="", exit_code=1, diff="", agent_name="claude"), "ollama", False),
+        (RuntimeError("crashed"), "ollama", False),
+        ("unavailable", "ollama", False),
+    ],
+)
+def test_escalation_keeps_local_result_on_failure(tmp_path, monkeypatch, cloud, expected_agent, escalated) -> None:
+    eng, state = _escalation_engine(tmp_path, monkeypatch, cloud)
+    out = eng.execute_chat_turn("Check main.py", tmp_path, "c1", state)
+    assert out.result.agent_name == expected_agent
+    assert (out.escalated_from == "ollama") is escalated
+    assert out.epistemic_label == ("" if escalated else "low")
+    if not escalated:
+        assert "escalation" in out.epistemic_note
+
+
+def _git_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for cmd in (["init", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True, capture_output=True)
+    (repo / "a.py").write_text("a = 1\nb = 2\nc = 3\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    return repo
+
+
+def test_undo_is_task_scoped_and_preserves_prior_edits(tmp_path: Path) -> None:
+    from rat_core.worktree import diff_between, snapshot_tree, undo_patch
+
+    repo = _git_repo(tmp_path)
+    (repo / "a.py").write_text("a = 100\nb = 2\nc = 3\n")  # pre-existing user edit
+    before = snapshot_tree(repo)
+    (repo / "a.py").write_text("a = 100\nb = 2\nc = 300\n")  # agent edit
+    patch = diff_between(repo, before, snapshot_tree(repo))
+    assert "c = 300" in patch and "a = 100" not in patch.replace(" a = 100", "")
+
+    ok, _ = undo_patch(repo, patch, apply=True)
+    assert ok
+    assert (repo / "a.py").read_text() == "a = 100\nb = 2\nc = 3\n"
+
+
+def test_undo_refuses_when_file_changed_since(tmp_path: Path) -> None:
+    from rat_core.worktree import diff_between, snapshot_tree, undo_patch
+
+    repo = _git_repo(tmp_path)
+    before = snapshot_tree(repo)
+    (repo / "a.py").write_text("a = 1\nb = 2\nc = 300\n")
+    patch = diff_between(repo, before, snapshot_tree(repo))
+    (repo / "a.py").write_text("a = 1\nb = 2\nc = 999\n")  # user edited the same line afterwards
+    ok, msg = undo_patch(repo, patch, apply=True)
+    assert not ok and msg
+    assert (repo / "a.py").read_text().endswith("c = 999\n")
+
+
+def test_verifier_ignores_incidental_words_and_checks_runner_output() -> None:
+    def res(stdout: str, claim: str, code: int = 0) -> AgentResult:
+        return AgentResult(stdout=stdout, stderr="", exit_code=code, diff="", reported_claims=[claim])
+
+    # "OK"/"ERROR" in prose must not count as test evidence
+    assert verify_result(res("Everything looks OK, no ERROR handling needed", "All tests pass")).status == "low"
+    # real pytest output supports the claim
+    assert verify_result(res("===== 5 passed in 0.1s =====", "All tests pass")).status == "verified"
+    # a failure summary contradicts it
+    assert verify_result(res("3 passed, 1 failed", "All tests pass")).status == "rejected"
+    # non-zero exit is never verified, and the summary says what verified does not mean
+    assert verify_result(res("done", "Done", code=1)).status == "rejected"
+    ok = verify_result(AgentResult(stdout="hi", stderr="", exit_code=0, diff=""))
+    assert ok.status == "verified" and "not independently verified" in ok.summary

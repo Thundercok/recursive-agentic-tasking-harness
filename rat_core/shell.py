@@ -21,9 +21,10 @@ from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, f
 from rat_core.ledger import StateEvent, extract_diff_events
 from rat_core.runlog import read_entries
 from rat_core.store import WakeupState
+from rat_core.worktree import undo_patch
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-CYCLE_AGENTS: list[str | None] = [None, "agy-claude", "agy-gemini", "claude", "ollama"]
+CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "ollama"]
 
 
 def _short_cwd() -> str:
@@ -115,6 +116,9 @@ class _LiveSpinner:
             sys.stdout.flush()
             i += 1
 
+    def set_label(self, label: str) -> None:
+        self._label = label
+
     def stop(self) -> None:
         if not self._stop.is_set():
             self._stop.set()
@@ -193,6 +197,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/p", "switch project or browse folders (fzf)"),
     ("/p add", "add current folder (or given path) to project list"),
     ("/p rm", "remove a project from list"),
+    ("/sh", "drop into your $SHELL here; `exit` returns (also bare `!`)"),
     ("/cd", "change directory and remember project"),
     ("/c", "switch or archive chats in project (fzf)"),
     ("/archive", "archive current chat (non-destructive)"),
@@ -200,6 +205,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/rename", "rename current chat"),
     ("/agent", "pin runtime or return to auto-triage"),
     ("/quota", "calibrate Antigravity 7d/5h % or AI credits"),
+    ("/log", "read earlier turns of this chat in full (/log N, default 10; q to quit)"),
     ("/history", "show recent verified runs"),
     ("/clear", "clear screen"),
     ("/help", "show shortcuts, detailed quotas, and commands"),
@@ -280,6 +286,23 @@ def _run_inline_shell(cmd_str: str, cwd: Path) -> None:
             print(f"\033[33m  exit={proc.returncode}\033[0m")
     except KeyboardInterrupt:
         print("\n\033[33m  ✕ cancelled shell command\033[0m")
+
+
+def _run_subshell(cwd: Path) -> None:
+    """Drop into an interactive $SHELL in `cwd`; `exit` / Ctrl+D returns to wakeup.
+
+    Standard Unix pattern (same as vim's `:sh` or `git rebase -x`): spawn the user's login
+    shell as a child process, wait for it, then resume. Chat state is untouched because
+    this process is just blocked in wait() the whole time.
+    """
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    env = dict(os.environ, WAKEUP_SUBSHELL="1")  # lets your prompt show you're nested
+    print(f"\033[2m  subshell: {shell} in {cwd}  (type `exit` or press Ctrl+D to return)\033[0m")
+    try:
+        subprocess.run([shell, "-i"], cwd=str(cwd), env=env)
+    except KeyboardInterrupt:
+        pass
+    print("\033[2m  back in wakeup\033[0m")
 
 
 def _browse_folders(start_dir: Path) -> Path | None:
@@ -399,6 +422,8 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             kb.add("c-l")(lambda ev: ev.app.exit(result="/clear"))
             # Enter submits; Alt+Enter (Esc then Enter) inserts a newline for multiline code/prompts
             kb.add("escape", "enter")(lambda ev: ev.current_buffer.insert_text("\n"))
+            # Ctrl+C clears the current line (like bash/zsh); Ctrl+D on an empty line quits.
+            kb.add("c-c")(lambda ev: ev.current_buffer.reset())
 
             engine.cfg.state_dir.mkdir(parents=True, exist_ok=True)
             session = PromptSession(
@@ -406,6 +431,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 completer=_build_completer(),
                 complete_while_typing=True,
                 key_bindings=kb,
+                enable_suspend=True,  # Ctrl+Z backgrounds wakeup; `fg` in your terminal resumes it
                 style=Style.from_dict({
                     "bottom-toolbar": "bg:default noreverse",
                     "completion-menu.completion": "bg:default",
@@ -442,8 +468,23 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         if not line:
             continue
 
+        if line in ("!", "/sh", "/shell"):
+            _run_subshell(cwd)
+            continue
+
         if line.startswith("!"):
-            _run_inline_shell(line[1:].strip(), cwd)
+            bang = line[1:].strip()
+            if bang == "cd" or bang.startswith("cd "):
+                # a child process can't change our cwd, so handle `cd` in-process
+                target = Path(bang[2:].strip() or "~").expanduser()
+                target = target if target.is_absolute() else cwd / target
+                if target.is_dir():
+                    os.chdir(target.resolve())
+                    print(f"\033[2m  cwd: {Path.cwd()}\033[0m")
+                else:
+                    print(f"\033[31m  not a directory: {target}\033[0m")
+                continue
+            _run_inline_shell(bang, cwd)
             continue
 
         if line in ("/q", "/quit", "/exit", "exit", "quit"):
@@ -668,15 +709,32 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 continue
             turns = store.load_turns(cwd, chat_id=chat_id, limit=1)
             diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
-            touched = [e.key for e in extract_diff_events(diff_txt, turn=0)]
-            if not touched:
-                print("\033[2m  no modified files recorded in the last turn\033[0m")
+            ok, msg = undo_patch(cwd, diff_txt)
+            if not ok:
+                print(f"\033[33m  cannot undo: {msg}\033[0m")
                 continue
-            proc = subprocess.run(["git", "checkout", "--", *touched], cwd=str(cwd), capture_output=True, text=True, check=False)
-            if proc.returncode == 0:
-                print(f"\033[33m  ↺ reverted {len(touched)} file(s):\033[0m {', '.join(touched)}")
-            else:
-                print(f"\033[31m  undo failed: {proc.stderr.strip()}\033[0m")
+            _print_color_diff(diff_txt)
+            if input("  Revert exactly these changes? [y/N] ").strip().lower() != "y":
+                print("\033[2m  undo cancelled\033[0m")
+                continue
+            ok, msg = undo_patch(cwd, diff_txt, apply=True)
+            print("\033[33m  ↺ reverted last turn\033[0m" if ok else f"\033[31m  undo failed: {msg}\033[0m")
+            continue
+
+        if line == "/log" or line.startswith("/log "):
+            arg = line[4:].strip()
+            count = int(arg) if arg.isdigit() and int(arg) > 0 else 10
+            all_turns = store.load_turns(cwd, chat_id=chat_id)
+            if not all_turns:
+                print("\033[2m  this chat has no turns yet (/chats to open another)\033[0m")
+                continue
+            first = max(0, len(all_turns) - count) + 1
+            with console.pager(styles=True):
+                for n, t in enumerate(all_turns[first - 1 :], start=first):
+                    console.print(f"[dim]── turn {n}/{len(all_turns)} · {t.timestamp} · {t.agent} · {t.verdict} ──[/dim]")
+                    console.print(f"[bold]> {t.prompt.strip()}[/bold]")
+                    console.print(Markdown(t.response.strip() or "_(no response)_"))
+                    console.print()
             continue
 
         if line in ("/h", "/history"):
@@ -759,7 +817,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
             print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
             print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
-            print("\033[2m  Hotkeys:     ^P proj · ^O chats · ^N new · ^X archive · ^A agent · ^C cancel · Alt+Enter newline\033[0m")
+            print("\033[2m  Hotkeys:     ^Z suspend (fg resumes) · ^D quit · ^C clear line · ^R search history · ^P proj · ^O chats · ^N new · ^X archive · ^A agent · Alt+Enter newline\033[0m")
             continue
 
         # Execute turn via WakeupEngine (live streaming + @file attachment + Ctrl+C cancel)
@@ -771,8 +829,15 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
 
             dec = engine.choose_agent(prompt=expanded_prompt, preferred=pinned_agent)
+            print(f"  \033[2m· agent: {dec.agent} — {dec.reason}\033[0m")
             streamed = False
             spinner = _LiveSpinner(f"{dec.agent} (^C cancel)")
+
+            def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
+                pfx = "" if exact else "~"
+                k_s = f"{pfx}{tok_n / 1000:.0f}k tok" if tok_n >= 1000 else f"{pfx}{tok_n} tok"
+                st_s = f" · step {step_i}" if step_i > 0 else ""
+                spinner.set_label(f"{dec.agent} · {k_s}{st_s} (^C cancel)")
 
             def _on_delta(chunk: str) -> None:
                 nonlocal streamed
@@ -790,6 +855,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     state,
                     pinned_agent=pinned_agent,
                     on_delta=_on_delta if sys.stdout.isatty() else None,
+                    on_progress=_on_progress if sys.stdout.isatty() else None,
                 )
 
             if streamed:
@@ -805,6 +871,9 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             print(f"  {ic} \033[2mWorked for {out.result.wall_seconds:.1f}s · {out.result.agent_name}{tag}\033[0m")
             for u in out.verdict.unsupported_claims:
                 print(f"  \033[33m! unverified: {u}\033[0m")
+            print(f"  \033[2m  check: {out.verdict.summary}\033[0m")
+            if "escalation" in out.epistemic_note and not out.escalated_from:
+                print(f"  \033[33m! {out.epistemic_note}\033[0m")
             if not streamed:
                 if out.response_text:
                     console.print(Markdown(out.response_text))

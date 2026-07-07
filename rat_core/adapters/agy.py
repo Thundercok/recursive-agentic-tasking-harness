@@ -45,7 +45,15 @@ class AgyAdapter(AgentAdapter):
         proc = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
         return (proc.stdout or proc.stderr).strip() or "unknown"
 
-    def run(self, task: str, workdir: Path, budget: Budget, on_delta=None) -> AgentResult:
+    def run(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
+    ) -> AgentResult:
         exe = self._resolve_bin()
         fmt = "stream-json" if on_delta is not None else "json"
         cmd = [exe, "--output-format", fmt, "--mode", self.mode]
@@ -67,6 +75,23 @@ class AgyAdapter(AgentAdapter):
         if on_delta is not None:
             raw_lines: list[str] = []
             streamed_parts: list[str] = []
+            step_idx = 0
+            streamed_chars = 0
+            live_exact_tokens: int | None = None
+            base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
+
+            def _current_burn() -> tuple[int, bool]:
+                if live_exact_tokens is not None:
+                    return live_exact_tokens, True
+                step_overhead = step_idx * max(3_500, base_est // 8)
+                return base_est + step_overhead + (streamed_chars // 4), False
+
+            def _fmt_burn(tok_n: int, exact: bool) -> str:
+                pfx = "" if exact else "~"
+                k_s = f"{pfx}{tok_n / 1000:.0f}k tok" if tok_n >= 1000 else f"{pfx}{tok_n} tok"
+                col = "31" if tok_n >= 140_000 else ("33" if tok_n >= 80_000 else "2")
+                return f"\033[{col}m{k_s}\033[0m"
+
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(workdir),
@@ -90,6 +115,13 @@ class AgyAdapter(AgentAdapter):
                     if not isinstance(ev, dict):
                         continue
                     et = ev.get("event")
+                    # Capture any mid-stream exact usage if agy emits it
+                    for container in (ev, ev.get("step_update")):
+                        if isinstance(container, dict):
+                            u = container.get("usage")
+                            if isinstance(u, dict) and isinstance(u.get("total_tokens"), int) and u["total_tokens"] > 0:
+                                live_exact_tokens = u["total_tokens"]
+
                     if et == "init" and isinstance(ev.get("conversation_id"), str):
                         conv_id = ev["conversation_id"]
                     elif et == "step_update":
@@ -98,11 +130,21 @@ class AgyAdapter(AgentAdapter):
                             if su.get("step_type") == "agent_response" and isinstance(su.get("text_delta"), str):
                                 delta = su["text_delta"]
                                 streamed_parts.append(delta)
+                                streamed_chars += len(delta)
                                 on_delta(delta)
+                                if on_progress is not None:
+                                    b_tok, b_ex = _current_burn()
+                                    on_progress(b_tok, b_ex, step_idx)
                             elif su.get("step_type") == "tool" and su.get("state") == "ACTIVE":
                                 tname = su.get("tool_name")
                                 if tname:
-                                    on_delta(f"\033[2m· {tname}\033[0m\n")
+                                    step_idx += 1
+                                    b_tok, b_ex = _current_burn()
+                                    el = time.perf_counter() - t0
+                                    if on_progress is not None:
+                                        on_progress(b_tok, b_ex, step_idx)
+                                    warn_hint = "  \033[33m(^C to stop)\033[0m" if b_tok >= 100_000 else ""
+                                    on_delta(f"\033[2m· [{step_idx}] {tname:<14}\033[0m {_fmt_burn(b_tok, b_ex)} \033[2m· {el:.1f}s\033[0m{warn_hint}\n")
                     elif et == "result":
                         res_obj = ev.get("result") or {}
                         if isinstance(res_obj, dict):

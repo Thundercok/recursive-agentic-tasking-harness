@@ -70,3 +70,40 @@ def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
             text=True,
             check=False,
         )
+
+
+def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=str(workdir), input=stdin, capture_output=True, text=True, check=False)
+
+
+def snapshot_tree(workdir: Path) -> str | None:
+    """Return a commit-ish capturing tracked files as they are now (HEAD if clean). Never modifies the tree.
+
+    Untracked files are not captured. Returns None outside a git repository or without commits.
+    """
+    if _git(workdir, "rev-parse", "--verify", "HEAD").returncode != 0:
+        return None
+    proc = _git(workdir, "stash", "create")
+    return proc.stdout.strip() or "HEAD"
+
+
+def diff_between(workdir: Path, before: str, after: str) -> str:
+    """Unified diff of what changed between two snapshots (excludes changes that predate `before`)."""
+    return _git(workdir, "diff", "--binary", before, after).stdout
+
+
+def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, str]:
+    """Reverse-apply `patch`. With apply=False only checks. Returns (ok, git message).
+
+    Fails (ok=False) when the files changed since the patch was made, so unrelated edits are never discarded.
+    """
+    if not patch.strip():
+        return False, "nothing to undo"
+    args = ["apply", "-R"]
+    check = _git(workdir, *args, "--check", "-", stdin=patch)
+    if check.returncode != 0:
+        return False, check.stderr.strip() or "patch no longer applies cleanly"
+    if not apply:
+        return True, ""
+    done = _git(workdir, *args, "-", stdin=patch)
+    return done.returncode == 0, done.stderr.strip()

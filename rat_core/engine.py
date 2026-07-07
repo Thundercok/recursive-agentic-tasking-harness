@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -27,7 +27,7 @@ from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
 from rat_core.verifier import VerificationReport, verify_result
 from rat_core.vitals import estimate_tokens, is_correction
-from rat_core.worktree import cleanup_worktree, create_worktree
+from rat_core.worktree import cleanup_worktree, create_worktree, diff_between, snapshot_tree
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
 IntentKind = Literal["local", "repo"]
@@ -69,16 +69,29 @@ def diff_stats(diff_text: str) -> tuple[int, int, int]:
     return len(files), adds, dels
 
 
+_CONCEPT_QA_RE = re.compile(
+    r"^(?:what\s+is|what\s+are|explain|how\s+does|how\s+do|why\s+does|difference\s+between|define|giải\s+thích)\b|"
+    r"\b(?:là\s+gì|khác\s+nhau\s+thế\s+nào)\b",
+    re.IGNORECASE,
+)
+_FILE_REF_RE = re.compile(r"\.[a-z]{1,5}\b|/|\\", re.IGNORECASE)
+
+
 def classify_intent(prompt: str) -> IntentKind:
-    """Deterministic zero-cost triage: lightweight Q&A -> local Ollama; repo/code -> cloud agent."""
+    """Return "local" for short general questions, otherwise "repo".
+
+    A prompt is "local" only if it is a single line under 240 characters, mentions no file
+    or path, and is either a greeting-sized message (up to 3 words) or starts like a
+    concept question ("what is", "explain", "là gì", ...). Everything else needs a real agent.
+    """
     text = prompt.strip()
     if not text:
         return "local"
-    if len(text) >= 180 or "\n" in text:
+    if "\n" in text or len(text) >= 240 or _FILE_REF_RE.search(text):
         return "repo"
-    if _REPO_SIGNAL_RE.search(text):
-        return "repo"
-    return "local"
+    if len(text.split()) <= 3 or _CONCEPT_QA_RE.search(text):
+        return "local"
+    return "repo"
 
 
 _AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
@@ -401,16 +414,28 @@ class WakeupEngine:
         preferred: str | None = None,
         local_only: bool = False,
         runtimes: tuple[RuntimeStatus, ...] | None = None,
+        allow_local_triage: bool = True,
     ) -> RouteDecision:
         probed = runtimes if runtimes is not None else self.probe_runtimes()
         by_name = {r.name: r for r in probed}
+        agy_avail = any((by_name.get(k) and by_name[k].available) for k in ("agy-claude", "agy-gemini"))
 
         if preferred:
-            aliases = {"agy": "agy-claude", "antigravity": "agy-claude", "claude_code": "claude", "local": "ollama"}
+            aliases = {
+                "agy": "agy-claude",
+                "antigravity": "agy-claude",
+                "cheap": "agy-cheap",
+                "claude_code": "claude",
+                "local": "ollama",
+            }
             key = aliases.get(preferred.strip().lower(), preferred.strip().lower())
+            if key == "agy-cheap":
+                if not agy_avail:
+                    raise RuntimeError("Agent `agy-cheap` requires `agy` on PATH.")
+                return RouteDecision(agent="agy-cheap", reason="pinned (cheap low-effort model)", runtimes=probed)
             st = by_name.get(key)
             if st is None:
-                raise ValueError(f"Unknown agent `{preferred}` (known: {', '.join(by_name)})")
+                raise ValueError(f"Unknown agent `{preferred}` (known: {', '.join(by_name)}, agy-cheap)")
             if not st.available:
                 raise RuntimeError(f"Agent `{key}` not found on PATH.")
             return RouteDecision(agent=key, reason=f"pinned ({st.note})", runtimes=probed)
@@ -421,16 +446,11 @@ class WakeupEngine:
                 raise RuntimeError("`ollama` not found on PATH for --local.")
             return RouteDecision(agent="ollama", reason="forced --local (0 quota)", runtimes=probed, triaged_local=True)
 
-        # Auto-triage lightweight non-repo prompts to local Ollama (0 cloud quota!)
-        if prompt and self.cfg.auto_triage and classify_intent(prompt) == "local":
+        # Local-first: short general questions go to Ollama (0 quota); the shell may escalate if confidence is low.
+        if prompt and self.cfg.auto_triage and allow_local_triage and classify_intent(prompt) == "local":
             st = by_name.get("ollama")
             if st and st.available:
-                return RouteDecision(
-                    agent="ollama",
-                    reason="auto-triage (light Q&A -> 0 quota local)",
-                    runtimes=probed,
-                    triaged_local=True,
-                )
+                return RouteDecision("ollama", "local-first: short general question", probed, triaged_local=True)
 
         for name in self.cfg.default_order:
             st = by_name.get(name)
@@ -590,6 +610,16 @@ class WakeupEngine:
 
     # ── Task Execution (single turn & parallel race) ────────────────────────
 
+    def _cheap_agy_model(self) -> str:
+        """Pick the cheapest AGY model without accidentally burning AI Credits when included quota exists."""
+        from rat_core.adapters import DEFAULT_AGY_CHEAP_CLAUDE_MODEL, DEFAULT_AGY_CHEAP_MODEL
+
+        g_d7, _ = self.store.effective_agy_quota("agy-gemini")
+        c_d7, _ = self.store.effective_agy_quota("agy-claude")
+        if (g_d7 is not None and g_d7 <= 0) and (c_d7 is None or c_d7 >= self.cfg.quota_floor_pct):
+            return DEFAULT_AGY_CHEAP_CLAUDE_MODEL
+        return DEFAULT_AGY_CHEAP_MODEL
+
     def execute_once(
         self,
         agent: str,
@@ -602,6 +632,8 @@ class WakeupEngine:
         conversation_id: str | None = None,
         triaged_local: bool = False,
         on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
     ) -> TurnOutcome:
         b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
         task_id = f"wakeup-{agent}-{uuid.uuid4().hex[:6]}"
@@ -612,9 +644,20 @@ class WakeupEngine:
         raw_out = self.cfg.raw_dir / f"{task_id}.json"
 
         try:
-            eff_model = model or (self.cfg.local_model if agent == "ollama" else None)
+            eff_model = model or (
+                self.cfg.local_model if agent == "ollama" else (self._cheap_agy_model() if agent == "agy-cheap" else None)
+            )
             adp = get_adapter(agent, model=eff_model, conversation_id=conversation_id)
-            if on_delta is not None and agent in ("agy", "agy-claude", "agy-gemini", "ollama"):
+            if on_delta is not None and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap"):
+                res = adp.run(
+                    prompt,
+                    run_dir,
+                    b,
+                    on_delta=on_delta,
+                    base_ctx_tokens=base_ctx_tokens,
+                    on_progress=on_progress,
+                )  # type: ignore[call-arg]
+            elif on_delta is not None and agent == "ollama":
                 res = adp.run(prompt, run_dir, b, on_delta=on_delta)  # type: ignore[call-arg]
             else:
                 res = adp.run(prompt, run_dir, b)
@@ -656,6 +699,9 @@ class WakeupEngine:
             )
             if agent in ("agy-claude", "agy-gemini") and res.tokens:
                 self.store.record_agy_usage(agent, res.tokens)
+            elif agent == "agy-cheap" and res.tokens:
+                lane_key = "agy-claude" if (eff_model or "").startswith("claude") else "agy-gemini"
+                self.store.record_agy_usage(lane_key, res.tokens)
 
             return TurnOutcome(task_id, res, verdict, raw_out, resp_text, triaged_local=triaged_local)
         finally:
@@ -670,6 +716,7 @@ class WakeupEngine:
         state: WakeupState,
         pinned_agent: str | None = None,
         on_delta=None,
+        on_progress=None,
         auto_escalate: bool = True,
         extract_state: bool = True,
     ) -> TurnOutcome:
@@ -677,10 +724,12 @@ class WakeupEngine:
         agent = decision.agent
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if agent.startswith("agy") else None
         recent_turns = self.store.load_turns(workdir, chat_id=chat_id, limit=5)
+        base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
         full_prompt = prompt if conv_id else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
 
+        snapshot_before = snapshot_tree(workdir)
         outcome = self.execute_once(
             agent=agent,
             prompt=full_prompt,
@@ -689,6 +738,8 @@ class WakeupEngine:
             conversation_id=conv_id,
             triaged_local=decision.triaged_local,
             on_delta=on_delta,
+            base_ctx_tokens=base_ctx,
+            on_progress=on_progress,
         )
 
         ep_label: Literal["verified", "low", ""] = ""
@@ -700,25 +751,43 @@ class WakeupEngine:
             if ep_label == "low" and auto_escalate:
                 try:
                     cloud_dec = self.choose_agent(prompt=prompt, preferred=None, allow_local_triage=False)
-                except RuntimeError:
+                except (RuntimeError, ValueError) as exc:
                     cloud_dec = None
-                if cloud_dec and cloud_dec.agent != "ollama":
+                    ep_note = f"{ep_note}; escalation unavailable: {exc}"
+                if cloud_dec is not None and cloud_dec.agent == "ollama":
+                    cloud_dec = None
+                    ep_note = f"{ep_note}; escalation unavailable: no cloud agent"
+                if cloud_dec is not None:
                     c_agent = cloud_dec.agent
                     c_conv = self.store.get_conversation_id(workdir, c_agent, state, chat_id=chat_id) if c_agent.startswith("agy") else None
                     c_prompt = prompt if c_conv else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
-                    outcome = self.execute_once(
-                        agent=c_agent,
-                        prompt=c_prompt,
-                        workdir=workdir,
-                        use_worktree=False,
-                        conversation_id=c_conv,
-                        triaged_local=False,
-                        on_delta=on_delta,
-                    )
-                    agent = c_agent
-                    escalated_from = "ollama"
-                    ep_label = "verified"
-                    ep_note = f"auto-escalated from local ({ep_note})"
+                    try:
+                        cloud_outcome = self.execute_once(
+                            agent=c_agent,
+                            prompt=c_prompt,
+                            workdir=workdir,
+                            use_worktree=False,
+                            conversation_id=c_conv,
+                            triaged_local=False,
+                            on_delta=on_delta,
+                        )
+                    except Exception as exc:  # keep the local result; report the failure
+                        cloud_outcome = None
+                        ep_note = f"{ep_note}; escalation to {c_agent} failed: {exc}"
+                    if cloud_outcome is not None and cloud_outcome.result.exit_code == 0:
+                        outcome = cloud_outcome
+                        agent = c_agent
+                        escalated_from = "ollama"
+                        ep_label = ""  # cloud answer is not independently verified
+                        ep_note = f"auto-escalated from local ({ep_note})"
+                    elif cloud_outcome is not None:
+                        ep_note = f"{ep_note}; escalation to {c_agent} failed (exit {cloud_outcome.result.exit_code})"
+
+        # Task-scoped diff: only what this turn changed, so /undo never touches earlier edits.
+        snapshot_after = snapshot_tree(workdir)
+        if snapshot_before and snapshot_after:
+            turn_diff = diff_between(workdir, snapshot_before, snapshot_after)
+            outcome = replace(outcome, result=replace(outcome.result, diff=turn_diff))
 
         if outcome.result.conversation_id and agent.startswith("agy"):
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
