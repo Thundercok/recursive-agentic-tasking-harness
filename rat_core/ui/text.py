@@ -1,0 +1,156 @@
+"""Pure text helpers: markdown to ANSI, tag stripping, model/mode labels, diffs."""
+from __future__ import annotations
+
+import io
+import re
+import shutil
+from pathlib import Path
+
+from rich.console import Console
+from rich.markdown import Markdown
+
+from rat_core.ui.theme import MODE_COLORS, MODE_ORDER, _INLINE_LEDGER_TAG_RE, _INTERNAL_TAG_LINE_RE, _MD_THEME
+
+_FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
+
+
+def _read_git_branch(cwd: Path) -> str:
+    try:
+        p = cwd.resolve()
+        home = Path.home().resolve()
+        while True:
+            dot_git = p / ".git"
+            if dot_git.exists():
+                git_dir = dot_git
+                if dot_git.is_file():
+                    raw = dot_git.read_text(encoding="utf-8", errors="ignore").strip()
+                    if raw.startswith("gitdir:"):
+                        gd = Path(raw[7:].strip())
+                        git_dir = gd if gd.is_absolute() else (p / gd).resolve()
+                head_f = git_dir / "HEAD"
+                if head_f.is_file():
+                    head = head_f.read_text(encoding="utf-8", errors="ignore").strip()
+                    if head.startswith("ref: refs/heads/"):
+                        return head[len("ref: refs/heads/") :][:22]
+                    if head:
+                        return head[:7]
+                return ""
+            if p == p.parent or p == home:
+                break
+            p = p.parent
+    except Exception:
+        pass
+    return ""
+
+
+def strip_internal_tags(text: str) -> str:
+    cleaned = _INTERNAL_TAG_LINE_RE.sub("", text)
+    cleaned = _INLINE_LEDGER_TAG_RE.sub(" ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def _clean_markdown(text: str) -> str:
+    return _FILE_LINK_RE.sub(r"`\1`", strip_internal_tags(text))
+
+
+def _short_model_name(model: str | None) -> str:
+    if not model or model == "default":
+        return ""
+    m = model.strip()
+    if m == "gemini-pro-orchestrator":
+        return "orch-carbon"
+    if m.startswith("gemini-pro-orchestrator-"):
+        return "orch-" + m[len("gemini-pro-orchestrator-") :]
+    for pfx in ("claude-",):
+        if m.startswith(pfx):
+            m = m[len(pfx) :]
+    for sfx in ("-xhigh", "-medium", "-low", "-high", "-max"):
+        if m.endswith(sfx):
+            m = m[: -len(sfx)]
+    return m.replace("-5-5", "-5.5")
+
+
+def _mode_badge(mode: str | None, show_build: bool = False) -> str:
+    m = (mode or "build").strip().lower()
+    if m == "build" and not show_build:
+        return ""
+    col = MODE_COLORS.get(m, "36")
+    return f"\033[{col}m[{m}]\033[0m"
+
+
+def _cycle_mode(cur_mode: str | None) -> str:
+    cur = (cur_mode or "build").strip().lower()
+    if cur not in MODE_ORDER:
+        return "build"
+    return MODE_ORDER[(MODE_ORDER.index(cur) + 1) % len(MODE_ORDER)]
+
+
+def _diff_changed_files(diff_text: str) -> list[str]:
+    files: list[str] = []
+    seen: set[str] = set()
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            parts = ln.split()
+            if len(parts) >= 4:
+                b_path = parts[3][2:] if parts[3].startswith("b/") else parts[3]
+                if b_path and b_path != "/dev/null" and b_path not in seen:
+                    seen.add(b_path)
+                    files.append(b_path)
+    return files
+
+
+def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
+    resolved = cur.resolve()
+    home = Path.home().resolve()
+    if resolved == home:
+        return False
+    if resolved in saved:
+        return True
+    p = resolved
+    while p != p.parent and p != home:
+        if (p / ".git").exists():
+            return True
+        p = p.parent
+    return False
+
+
+def _print_color_diff(diff_text: str) -> None:
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            print(f"\033[1m{ln}\033[0m")
+        elif ln.startswith("@@"):
+            print(f"\033[36m{ln}\033[0m")
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            print(f"\033[32m{ln}\033[0m")
+        elif ln.startswith("-") and not ln.startswith("---"):
+            print(f"\033[31m{ln}\033[0m")
+        else:
+            print(f"\033[2m{ln}\033[0m")
+
+
+def render_markdown_ansi(text: str, width: int | None = None) -> str:
+    """Render Markdown to ANSI string once for append-only scrollback."""
+    cols = width or shutil.get_terminal_size((100, 24)).columns
+    buf = io.StringIO()
+    c = Console(file=buf, force_terminal=True, color_system="truecolor", width=max(40, cols - 2), theme=_MD_THEME)
+    c.print(Markdown(_clean_markdown(text), code_theme="monokai"))
+    return buf.getvalue().rstrip()
+
+
+def _short_unverified(u: str, max_len: int = 60) -> str:
+    """'reason(arg): long claim' -> 'reason(arg) — "preview…"' for the compact footer."""
+    reason, sep, claim = u.partition(": ")
+    if not sep:
+        reason, claim = "", u
+    claim = " ".join(claim.replace("**", "").replace("`", "").split())
+    if len(claim) > max_len:
+        claim = claim[: max_len - 1].rstrip() + "…"
+    return f'{reason} — "{claim}"' if reason else f'"{claim}"'
+
+
+def _is_narration(markdown_text: str) -> bool:
+    """A one-line, short, plain sentence: the kind agents emit between tool calls ("I'll quote them")."""
+    t = markdown_text.strip()
+    if not t or "\n" in t or len(t) > 180:
+        return False
+    return not t.startswith(("#", "-", "*", "|", "```", ">", "1.", "!"))

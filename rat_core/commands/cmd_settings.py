@@ -1,0 +1,287 @@
+"""Slash commands: agent/model/mode/effort, quota, health, help."""
+from __future__ import annotations
+
+
+from rich.panel import Panel
+
+from rat_core.commands.helpers import _pick_effort, _pick_mode, _pick_model, _remember_model
+from rat_core.commands.pickers import pick_agent_or_setting
+from rat_core.commands.table import SLASH_COMMANDS
+from rat_core.commands.types import CommandContext, CommandResult
+from rat_core.session import SessionConfig, session_key
+from rat_core.token_diet import format_diet_report, scout_candidate_targets
+from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, MODE_ORDER, _invalidate_toolbar_cache
+from rat_core.commands.registry import command
+
+
+@command("/trim")
+def _cmd_trim(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    if not turns:
+        print("\033[2m  nothing to trim yet\033[0m")
+        return CommandResult()
+    before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+    ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
+    _invalidate_toolbar_cache()
+    print(f"\033[32m  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept)\033[0m")
+    return CommandResult()
+
+
+@command("/health")
+def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    col = {"ok": "green", "drifting": "yellow", "rot": "red"}[h.level]
+    pfx = "" if h.tokens_exact else "~"
+    used_pct = min(100, int((h.last_tokens / max(1, h.token_cap)) * 100))
+    rw_s = f" (+{h.burn_per_turn // 1000}k/turn · ~{h.est_turns_left}t left)" if h.est_turns_left is not None else ""
+    ca_s = f"\nKV Cache: [bold]{h.cache_hit_pct}%[/bold] cached on last turn" if h.cache_hit_pct > 0 else ""
+    thr_s = f" · thrashing [red]{h.thrash_file} ×{h.thrash_count}[/red]" if h.thrash_count >= 3 else ""
+    rx_s = f"\nPrescription: [bold]{h.prescription}[/bold]" if h.prescription else ""
+    body = (
+        f"[bold {col}]Vitality: ♥ {h.score}% ({h.syndrome.upper()})[/bold {col}]  [dim]({h.reason})[/dim]\n"
+        f"Window: [bold]{pfx}{h.last_tokens:,}[/bold] / {h.token_cap:,} ({used_pct}%){rw_s}\n"
+        f"Signal vs Noise: [bold]{h.signal_pct}%[/bold] dialogue/code"
+        f"{ca_s}\n"
+        f"Stability: [bold]{h.corrections}[/bold] corrections · [bold]{h.verifier_flags}[/bold] flags{thr_s}"
+        f"{rx_s}"
+    )
+    ctx.console.print(Panel(body, title="Chat Health (5-Signal)", border_style=col, expand=False))
+    return CommandResult()
+
+
+@command(args=("/quota",))
+def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    parts = line.split()
+    if parts[1] == "sync":
+        from rat_core.agy_usage import sync_to_store
+
+        try:
+            saved = sync_to_store(store)
+        except Exception as e:  # agy missing / timeout
+            saved = {}
+            print(f"\033[31m  sync failed: {e}\033[0m")
+        for lane, (d7, h5) in saved.items():
+            print(f"\033[36m  synced {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + "\033[0m")
+        if not saved:
+            print("\033[33m  no quota lines parsed from `agy -p /usage`\033[0m")
+    elif len(parts) >= 3 and parts[1] == "credits":
+        try:
+            c_val = int(parts[2])
+            store.write_credits(c_val)
+            print(f"\033[36m  saved AI credits: {c_val}\033[0m")
+        except ValueError:
+            print("\033[31m  invalid credit number\033[0m")
+    elif len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini", "agy-orch"):
+        lane = "agy-gemini" if parts[1] == "agy-orch" else parts[1]
+        try:
+            d7 = int(parts[2].rstrip("%"))
+            h5 = int(parts[3].rstrip("%")) if len(parts) >= 4 else None
+            store.write_agy_limit(lane, d7, h5)
+            print(f"\033[36m  saved {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + "\033[0m")
+        except ValueError:
+            print("\033[31m  invalid percentage\033[0m")
+    else:
+        print("\033[33m  usage: /quota <agy-claude|agy-gemini|agy-orch> <7d%> [5h%]  or  /quota credits <amount>\033[0m")
+    _invalidate_toolbar_cache()
+    return CommandResult()
+
+
+@command("/status")
+def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
+    for r in ctx.engine.probe_runtimes():
+        dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
+        print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
+    wc = ctx.runtime.working_count()
+    uc = ctx.sessions.unread_count()
+    qc = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
+    if wc or uc or qc:
+        print(f"  \033[2msessions: {wc} working · {uc} unread · {qc} queued here\033[0m")
+    return CommandResult()
+
+
+@command("/assist", args=("/assist",))
+def _cmd_assist(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    arg = line[7:].strip().lower()
+    if arg in ("on", "1", "true"):
+        ctx.sessions.state.assist_mode = True
+    elif arg in ("off", "0", "false"):
+        ctx.sessions.state.assist_mode = False
+    else:
+        ctx.sessions.state.assist_mode = not ctx.sessions.state.assist_mode
+    store.save_state(ctx.sessions.state)
+    print(f"\033[36m  assist ▸ {'on' if ctx.sessions.state.assist_mode else 'off'}\033[0m")
+    return CommandResult()
+
+
+@command("/lean", args=("/lean",))
+def _cmd_lean(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    arg = line[5:].strip().lower()
+    if arg in ("on", "1", "true"):
+        ctx.sessions.state.lean_mode = True
+    elif arg in ("off", "0", "false"):
+        ctx.sessions.state.lean_mode = False
+    else:
+        ctx.sessions.state.lean_mode = not ctx.sessions.state.lean_mode
+    store.save_state(ctx.sessions.state)
+    print(f"\033[36m  lean ▸ {'on' if ctx.sessions.state.lean_mode else 'off'} (--disable-slash-commands)\033[0m")
+    return CommandResult()
+
+
+@command("/diet")
+def _cmd_diet(line: str, ctx: CommandContext) -> CommandResult | None:
+    print(format_diet_report(ctx.sessions.state.diet_stats))
+    return CommandResult()
+
+
+@command("/agent", args=("/agent", "/a"))
+def _cmd_agent(line: str, ctx: CommandContext) -> CommandResult | None:
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    parts = line.split(maxsplit=1)
+    if len(parts) < 2:
+        pick_agent_or_setting(ctx)
+        return CommandResult()
+    choice = parts[1].strip().lower()
+    if choice == "auto":
+        new_ag = None
+    else:
+        try:
+            new_ag = ctx.engine.choose_agent(preferred=choice).agent
+        except Exception as exc:
+            print(f"\033[31m  {exc}\033[0m")
+            return CommandResult()
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(new_ag, cfg.model, cfg.mode, cfg.effort))
+    _invalidate_toolbar_cache()
+    print(f"\033[36m  route ▸ {new_ag or 'auto (triage: on)'}\033[0m")
+    return CommandResult()
+
+
+@command("/model", args=("/model",))
+def _cmd_model(line: str, ctx: CommandContext) -> CommandResult | None:
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    parts = line.split(maxsplit=1)
+    if len(parts) < 2:
+        picked_m = _pick_model(cfg.agent, cfg.model, ctx.sessions)
+        if picked_m is None:
+            return CommandResult()
+        new_m = None if picked_m in ("default", "none", "auto") else picked_m
+    else:
+        val = parts[1].strip()
+        new_m = None if val in ("default", "none", "auto") else val
+        _remember_model(ctx.sessions, cfg.agent, new_m)
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, new_m, cfg.mode, cfg.effort))
+    _invalidate_toolbar_cache()
+    print(f"\033[36m  model ▸ {new_m or 'default'}\033[0m")
+    return CommandResult()
+
+
+@command("/mode", args=("/mode",))
+def _cmd_mode(line: str, ctx: CommandContext) -> CommandResult | None:
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    parts = line.split(maxsplit=1)
+    valid_modes = {m for m, _ in AGENT_MODES}
+    if len(parts) < 2:
+        picked_md = _pick_mode(cfg.mode)
+        if not picked_md:
+            return CommandResult()
+        new_md = picked_md
+    else:
+        val = parts[1].strip().lower()
+        if val not in valid_modes:
+            print(f"\033[33m  unknown mode `{val}` (choose: {', '.join(MODE_ORDER)})\033[0m")
+            return CommandResult()
+        new_md = val
+    _set_mode(ctx, new_md)
+    return CommandResult()
+
+
+def _set_mode(ctx: CommandContext, mode: str) -> None:
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, mode, cfg.effort))
+    _invalidate_toolbar_cache()
+    ro = " (read-only enforced)" if mode != "build" else " (read/write)"
+    print(f"\033[36m  mode ▸ {mode}\033[0m\033[2m{ro}\033[0m")
+
+
+@command(*(f"/{m}" for m in MODE_ORDER), args=tuple(f"/{m}" for m in MODE_ORDER))
+def _cmd_mode_shortcut(line: str, ctx: CommandContext) -> CommandResult | None:
+    """`/plan` switches mode; `/plan <prompt>` switches and sends the prompt in the new mode."""
+    head, _, rest = line.partition(" ")
+    _set_mode(ctx, head[1:])
+    return CommandResult(inline_prompt=rest.strip() or None)
+
+
+@command("/effort", args=("/effort",))
+def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    parts = line.split(maxsplit=1)
+    if len(parts) < 2:
+        picked_ef = _pick_effort(cfg.effort)
+        if not picked_ef:
+            return CommandResult()
+        new_ef = picked_ef
+    else:
+        val = parts[1].strip().lower()
+        if val not in EFFORT_LEVELS:
+            print(f"\033[33m  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)})\033[0m")
+            return CommandResult()
+        new_ef = val
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, cfg.mode, new_ef))
+    _invalidate_toolbar_cache()
+    print(f"\033[36m  effort ▸ {new_ef}\033[0m")
+    return CommandResult()
+
+
+@command("/help", "/?")
+def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat_core.commands.table import EVERYDAY_HELP
+
+    for group, items in EVERYDAY_HELP:
+        print(f"\n  \033[1m{group}\033[0m")
+        for key, desc in items:
+            print(f"    \033[36m{key:<10}\033[0m \033[2m{desc}\033[0m")
+    print("\n  \033[2m/help all for every command · /status for quotas\033[0m")
+    return CommandResult()
+
+
+@command("/help all")
+def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
+    for cmd, desc in SLASH_COMMANDS:
+        print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
+    print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
+    print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
+    print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · Alt+Enter newline\033[0m")
+    return CommandResult()
+
+
+@command("/doctor")
+def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
+    store = ctx.engine.store
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    if not turns or h.level == "ok":
+        print(f"\033[32m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
+    else:
+        print(f"\033[33m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
+        print(f"\033[2m  prescription: {h.prescription}\033[0m")
+    return CommandResult()
+
+
+@command("/pin", args=("/pin",))
+def _cmd_pin(line: str, ctx: CommandContext) -> CommandResult | None:
+    raw_p = line[4:].strip()
+    if not raw_p:
+        print("\033[2m  usage: /pin <prompt>  (or type @file#Symbol / @file:start-end inline; Tab completes both)\033[0m")
+        return CommandResult()
+    hits = scout_candidate_targets(raw_p, ctx.cwd)
+    if hits:
+        top_refs = " ".join(f"@{h.rel_path}:{h.start_line}-{h.end_line}" for h in hits[:3])
+        return CommandResult(handled=True, inline_prompt=f"{raw_p} {top_refs}")
+    return CommandResult(handled=True, inline_prompt=raw_p)

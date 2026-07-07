@@ -1,0 +1,223 @@
+"""Drains runtime events into append-only scrollback for the active chat."""
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+from typing import Callable
+
+from rat_core.engine import WakeupEngine, diff_stats
+from rat_core.runtime import (
+    ExecutionManager,
+    ParagraphEvent,
+    StepRecord,
+    ToolEvent,
+    TurnFinishedEvent,
+    TurnStartedEvent,
+)
+from rat_core.session import SessionManager, session_key
+from rat_core.ui.blocks import format_header, format_turn_footer
+from rat_core.ui.dock import _invalidate_toolbar_cache
+from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags
+from rat_core.ui.theme import C_MUTED, C_OK, C_TEXT, C_WARN, _format_duration
+
+class ShellEventView:
+    """Drains RuntimeEvents on the main thread into append-only scrollback."""
+
+    def __init__(self, engine: WakeupEngine, sessions: SessionManager, runtime: ExecutionManager) -> None:
+        self.engine = engine
+        self.sessions = sessions
+        self.runtime = runtime
+        self.in_flight_rendered: dict[str, list[str]] = {}
+        self.unread_finished: dict[str, TurnFinishedEvent] = {}
+        self.pending_steps: dict[str, list[StepRecord]] = {}
+        self.last_steps: dict[str, tuple[float, list[StepRecord]]] = {}
+        # Short paragraph held back until we know if tools follow it (narration) or not (answer).
+        self.held_para: dict[str, str] = {}
+        # Narration folded into the next "Ran N steps" line instead of printed as its own block.
+        self.step_caption: dict[str, str] = {}
+
+    def _record(self, skey: str, text: str) -> None:
+        buf = self.in_flight_rendered.setdefault(skey, [])
+        buf.append(text)
+
+    def drain_events(self, active_skey: str, write_fn: Callable[[str], None]) -> bool:
+        had_any = False
+        while True:
+            try:
+                ev = self.runtime.event_queue.get_nowait()
+            except Exception:
+                break
+            had_any = True
+            is_active = ev.session_key == active_skey
+
+            if isinstance(ev, TurnStartedEvent):
+                if ev.from_queue:
+                    prev = ev.prompt.strip().splitlines()[0][:60]
+                    msg = f"\n\033[2m▸ running queued:\033[0m {prev}"
+                    self._record(ev.session_key, msg)
+                    if is_active:
+                        write_fn(msg)
+
+            elif isinstance(ev, ToolEvent):
+                held = self.held_para.pop(ev.session_key, None)
+                if held:
+                    prev_cap = self.step_caption.get(ev.session_key, "")
+                    self.step_caption[ev.session_key] = f"{prev_cap} {held}".strip() if prev_cap else held
+                self.pending_steps.setdefault(ev.session_key, []).append(
+                    StepRecord(ev.step, ev.verb, ev.detail, ev.detail, "done", ev.elapsed)
+                )
+
+            elif isinstance(ev, ParagraphEvent):
+                self._flush_held(ev.session_key, is_active, write_fn)
+                self._emit_steps_summary(ev.session_key, is_active, write_fn)
+                if _is_narration(ev.markdown_text):
+                    self.held_para[ev.session_key] = ev.markdown_text.strip()
+                else:
+                    self._emit_block(ev.session_key, ev.markdown_text, is_active, write_fn)
+
+            elif isinstance(ev, TurnFinishedEvent):
+                if ev.had_streamed_output:
+                    self._emit_steps_summary(ev.session_key, is_active, write_fn)
+                    self._flush_held(ev.session_key, is_active, write_fn)
+                else:
+                    self.held_para.pop(ev.session_key, None)
+                    p_steps = self.pending_steps.pop(ev.session_key, None)
+                    self.step_caption.pop(ev.session_key, None)
+                    if p_steps:
+                        el_tot = p_steps[-1].elapsed
+                        self.last_steps[ev.session_key] = (el_tot, p_steps)
+                        if is_active:
+                            write_fn(f"\n  \033[2m▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}  (/steps to expand)\033[0m")
+                self.in_flight_rendered.pop(ev.session_key, None)
+                _invalidate_toolbar_cache()
+
+                if is_active:
+                    self._emit_finished(ev, write_fn)
+                else:
+                    if not ev.cancelled:
+                        self.sessions.mark_unread(ev.project_dir, ev.chat_id, True)
+                        self.unread_finished[ev.session_key] = ev
+                        tag = "failed" if ev.error else "ready"
+                        write_fn(
+                            f"\n  \033[2m· [{ev.project_dir.name}/{ev.title[:28]}] {tag} · ^O to switch\033[0m"
+                        )
+        return had_any
+
+    def _emit_block(self, skey: str, markdown_text: str, is_active: bool, write_fn: Callable[[str], None]) -> None:
+        rendered = render_markdown_ansi(markdown_text)
+        if rendered:
+            block = f"\n{rendered}"
+            self._record(skey, block)
+            if is_active:
+                write_fn(block)
+
+    def _flush_held(self, skey: str, is_active: bool, write_fn: Callable[[str], None]) -> None:
+        """A held short paragraph not followed by tools is part of the answer: print it as-is."""
+        held = self.held_para.pop(skey, None)
+        if held:
+            self._emit_block(skey, held, is_active, write_fn)
+
+    def _emit_steps_summary(self, skey: str, is_active: bool, write_fn: Callable[[str], None]) -> None:
+        p_steps = self.pending_steps.pop(skey, None)
+        caption = self.step_caption.pop(skey, "")
+        if not p_steps:
+            return
+        el_tot = p_steps[-1].elapsed
+        self.last_steps[skey] = (el_tot, p_steps)
+        head = f"▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}"
+        if caption:
+            cols = shutil.get_terminal_size((100, 24)).columns
+            room = max(20, cols - len(head) - 8)
+            cap = " ".join(re.sub(r"[`*_]", "", caption).split())
+            cap = cap if len(cap) <= room else cap[: room - 1] + "…"
+            line = f"\n  \033[2m{head} — {cap}\033[0m"
+        else:
+            line = f"\n  \033[2m{head}  (/steps to expand)\033[0m"
+        self._record(skey, line)
+        if is_active:
+            write_fn(line)
+
+    def _emit_finished(self, ev: TurnFinishedEvent, write_fn: Callable[[str], None]) -> None:
+        if ev.cancelled:
+            write_fn("\n\033[33m  ✕ stopped agent process\033[0m")
+            if ev.outcome is not None and ev.outcome.result.diff.strip():
+                c_files = _diff_changed_files(ev.outcome.result.diff)
+                nf, ins, dels = diff_stats(ev.outcome.result.diff)
+                f_str = ", ".join(c_files[:4]) + (f" +{len(c_files) - 4} more" if len(c_files) > 4 else "")
+                write_fn(
+                    f"  \033[33m! {nf} file(s) modified before stop:\033[0m {f_str} "
+                    f"\033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/undo to revert · /diff to inspect)\033[0m"
+                )
+            qn = len(self.sessions.list_queue(ev.project_dir, ev.chat_id))
+            if qn > 0:
+                write_fn(f"  \033[2m· {qn} message(s) still queued (/queue · /queue run · /queue clear)\033[0m")
+            return
+
+        if ev.error:
+            write_fn(f"\n\033[31m  error: {ev.error}\033[0m")
+            return
+
+        out = ev.outcome
+        if out is None:
+            return
+        if not ev.had_streamed_output:
+            if out.response_text:
+                write_fn(f"\n{render_markdown_ansi(out.response_text)}")
+            elif out.result.stderr.strip():
+                write_fn(f"\033[31m{out.result.stderr.strip()}\033[0m")
+        elif out.result.exit_code != 0 and out.result.stderr.strip():
+            write_fn(f"\033[31m{out.result.stderr.strip()}\033[0m")
+
+        write_fn(f"\n{format_turn_footer(out)}")
+
+    def enter_session(
+        self,
+        project_dir: Path,
+        chat_id: str,
+        write_fn: Callable[[str], None],
+        *,
+        show_recap: bool = True,
+    ) -> None:
+        skey = session_key(project_dir, chat_id)
+        cfg = self.sessions.get_config(project_dir, chat_id)
+        write_fn(format_header(self.engine, project_dir, chat_id, cfg))
+
+        if self.runtime.is_running(skey):
+            for block in self.in_flight_rendered.get(skey, []):
+                write_fn(block)
+        elif self.sessions.is_unread(project_dir, chat_id):
+            self.sessions.mark_unread(project_dir, chat_id, False)
+            fin = self.unread_finished.pop(skey, None)
+            if fin is not None and fin.outcome is not None:
+                if fin.outcome.response_text:
+                    write_fn(f"\n{render_markdown_ansi(fin.outcome.response_text)}")
+                write_fn(f"\n{format_turn_footer(fin.outcome)}")
+            else:
+                turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
+                if turns and turns[-1].response.strip():
+                    write_fn(f"\n{render_markdown_ansi(turns[-1].response)}")
+                    write_fn(f"\n  {C_OK}✓\033[0m {C_TEXT}{turns[-1].agent}\033[0m")
+        elif show_recap:
+            last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
+            if last_turns and last_turns[-1].response.strip():
+                cols = shutil.get_terminal_size((100, 24)).columns
+                max_c = min(86, max(40, cols - 32))
+                raw_r = strip_internal_tags(last_turns[-1].response)
+                first_ln = next(
+                    (
+                        ln.strip().lstrip("#*-•> ").strip()
+                        for ln in raw_r.splitlines()
+                        if ln.strip()
+                        and ln.strip().rstrip(":") not in ("Decisions", "Constraints", "Open Tasks", "Confirmed Facts", "Files Touched")
+                    ),
+                    "",
+                )
+                if first_ln:
+                    recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
+                    write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):\033[0m {C_TEXT}{recap}\033[0m  {C_MUTED}(/log history)\033[0m")
+
+        if not self.runtime.is_running(skey):
+            qn = len(self.sessions.list_queue(project_dir, chat_id))
+            if qn > 0:
+                write_fn(f"  {C_WARN}· {qn} queued message(s) waiting\033[0m {C_MUTED}(/queue · /queue run · /queue clear)\033[0m")

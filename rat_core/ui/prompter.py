@@ -1,0 +1,238 @@
+"""The single prompt_toolkit prompt: key bindings, placeholder, dock, event polling."""
+from __future__ import annotations
+
+import asyncio
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from rat_core.engine import WakeupEngine
+from rat_core.runtime import ExecutionManager
+from rat_core.session import SessionConfig, SessionManager, session_key
+from rat_core.ui import dock
+from rat_core.ui.dock import _format_toolbar, _invalidate_toolbar_cache
+from rat_core.ui.events import ShellEventView
+from rat_core.ui.text import _cycle_mode, _short_model_name
+from rat_core.ui.theme import C_ACCENT, C_MUTED, MODE_COLORS
+
+@dataclass
+class PromptAction:
+    kind: Literal["submit", "switch", "project", "agent", "pin", "new", "archive", "clear", "eof"]
+    text: str = ""
+
+
+class TerminalPrompter:
+    """Single-owner prompt_toolkit async prompter with live event draining."""
+
+    def __init__(
+        self,
+        engine: WakeupEngine,
+        sessions: SessionManager,
+        runtime: ExecutionManager,
+        view: ShellEventView,
+        completer,
+    ) -> None:
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.history import FileHistory
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.styles import Style
+
+        self.engine = engine
+        self.sessions = sessions
+        self.runtime = runtime
+        self.view = view
+        self._active_project = Path.cwd().resolve()
+        self._active_chat_id = "default"
+
+        def _save_draft_and_exit(ev, kind: Literal["switch", "project", "agent", "new", "archive", "clear"]) -> None:
+            self.sessions.set_draft(self._active_project, self._active_chat_id, ev.current_buffer.text)
+            ev.app.exit(result=PromptAction(kind=kind))
+
+        def _toggle_mode_key(ev) -> None:
+            cur_cfg = self.sessions.get_config(self._active_project, self._active_chat_id)
+            nxt_mode = _cycle_mode(cur_cfg.mode)
+            self.sessions.set_config(
+                self._active_project,
+                self._active_chat_id,
+                SessionConfig(cur_cfg.agent, cur_cfg.model, nxt_mode, cur_cfg.effort),
+            )
+            _invalidate_toolbar_cache()
+            ev.app.invalidate()
+
+        def _handle_ctrl_c(ev) -> None:
+            if ev.current_buffer.text:
+                ev.current_buffer.reset()
+                self.sessions.set_draft(self._active_project, self._active_chat_id, "")
+                return
+            skey = session_key(self._active_project, self._active_chat_id)
+            if self.runtime.is_running(skey):
+                self.runtime.cancel_session(skey, join_timeout=0.05)
+                ev.app.invalidate()
+            else:
+                ev.current_buffer.reset()
+
+        def _toggle_steps_key(ev) -> None:
+            dock._STEPS_EXPANDED = not dock._STEPS_EXPANDED
+            ev.app.invalidate()
+
+        def _pin_draft_and_exit(ev) -> None:
+            txt = ev.current_buffer.text
+            self.sessions.set_draft(self._active_project, self._active_chat_id, txt)
+            ev.app.exit(result=PromptAction(kind="pin", text=txt))
+
+        kb = KeyBindings()
+        kb.add("c-c")(_handle_ctrl_c)
+        kb.add("c-e")(_toggle_steps_key)
+        kb.add("s-tab")(_toggle_mode_key)
+        kb.add("c-t")(_toggle_mode_key)
+        kb.add("c-o")(lambda ev: _save_draft_and_exit(ev, "switch"))
+        kb.add("c-p")(lambda ev: _save_draft_and_exit(ev, "project"))
+        kb.add("c-a")(lambda ev: _save_draft_and_exit(ev, "agent"))
+        kb.add("c-g")(_pin_draft_and_exit)
+        kb.add("c-n")(lambda ev: _save_draft_and_exit(ev, "new"))
+        kb.add("c-x")(lambda ev: _save_draft_and_exit(ev, "archive"))
+        kb.add("c-l")(lambda ev: _save_draft_and_exit(ev, "clear"))
+        kb.add("escape", "enter")(lambda ev: ev.current_buffer.insert_text("\n"))
+        kb.add("c-j")(lambda ev: ev.current_buffer.insert_text("\n"))
+
+        engine.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        self.session = PromptSession(
+            history=FileHistory(str(engine.cfg.state_dir / "wakeup_input_history")),
+            completer=completer,
+            complete_while_typing=True,
+            key_bindings=kb,
+            # Off: Ctrl+Z froze the shell into a background job and left the user stuck at zsh.
+            enable_suspend=False,
+            style=Style.from_dict({
+                "": "#f0f4f8",
+                "placeholder": "#6e7681 italic",
+                "bottom-toolbar": "bg:default #d0d7de noreverse",
+                "completion-menu": "bg:#1c2128 #e6edf3",
+                "completion-menu.completion": "bg:#1c2128 #e6edf3",
+                "completion-menu.completion.current": "bg:#2d333b #5fd7ff bold",
+                "completion-menu.meta.completion": "bg:#1c2128 #8b949e",
+                "completion-menu.meta.completion.current": "bg:#2d333b #d0d7de",
+            }),
+        )
+        self._install_shrink_redraw()
+
+    def _install_shrink_redraw(self) -> None:
+        """Stop ghost prompts when the window is narrowed.
+
+        prompt_toolkit's resize handler erases by moving the cursor up the number of rows it
+        drew. When the terminal narrows, it re-wraps those rows into more rows, so the erase
+        falls short and leaves a stale copy of the prompt/toolbar above the new one. On a
+        width decrease, clear the visible screen (scrollback is untouched) and reset the
+        renderer so the redraw starts clean. Widening doesn't re-wrap, so it keeps the default.
+        """
+        app = self.session.app
+        orig_on_resize = app._on_resize
+        last_cols = [shutil.get_terminal_size((100, 24)).columns]
+
+        def _on_resize() -> None:
+            cols = shutil.get_terminal_size((100, 24)).columns
+            if cols < last_cols[0]:
+                # Use ED 0 (\033[H\033[J), not ED 2 (\033[2J): macOS Terminal pushes the old
+                # screen into scrollback on \033[2J, stacking ghost docks on every drag tick.
+                app.output.write_raw("\033[H\033[J")
+                app.output.flush()
+                app.renderer.reset(leave_alternate_screen=False)
+            last_cols[0] = cols
+            orig_on_resize()
+
+        app._on_resize = _on_resize  # type: ignore[method-assign]
+
+    async def prompt_once(self, project_dir: Path, chat_id: str) -> PromptAction:
+        from prompt_toolkit.formatted_text import ANSI
+        from prompt_toolkit.patch_stdout import patch_stdout
+
+        self._active_project = project_dir.resolve()
+        self._active_chat_id = chat_id
+        skey = session_key(self._active_project, chat_id)
+        draft = self.sessions.get_draft(self._active_project, chat_id)
+
+        from rat_core.agy_usage import maybe_sync_async
+
+        loop = asyncio.get_running_loop()
+
+        def _on_quota_synced() -> None:
+            _invalidate_toolbar_cache()
+            try:
+                if self.session.app and self.session.app.is_running:
+                    loop.call_soon_threadsafe(self.session.app.invalidate)
+            except Exception:
+                pass
+
+        maybe_sync_async(self.engine.store, on_done=_on_quota_synced)
+
+        def _prompt_ansi() -> ANSI:
+            cfg = self.sessions.get_config(self._active_project, chat_id)
+            p_col = MODE_COLORS.get(cfg.mode, "38;5;114")
+            who = _short_model_name(cfg.model) or cfg.agent or "auto"
+            eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
+            return ANSI(f"\n\033[{p_col}m{cfg.mode}{eff}\033[0m {C_MUTED}· {who}\033[0m {C_ACCENT}\033[1m❯\033[0m ")
+
+        def _placeholder_ansi() -> ANSI:
+            if self.runtime.is_running(skey):
+                return ANSI("\033[38;5;242mQueue a follow-up while agent works… (^C stop · ^E toggle steps)\033[0m")
+            if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
+                return ANSI("\033[38;5;242mBackground worktree diff ready — /apply to merge, or ask anything…\033[0m")
+            return ANSI("\033[38;5;242mAsk anything · ⇧Tab mode · ^A agent · ^O chats · ^G pin · /? help\033[0m")
+
+        def _toolbar_ansi() -> ANSI:
+            cfg = self.sessions.get_config(self._active_project, chat_id)
+            return ANSI(
+                _format_toolbar(
+                    self.engine,
+                    cfg.agent,
+                    chat_id,
+                    mode=cfg.mode,
+                    model=cfg.model,
+                    effort=cfg.effort,
+                    project_dir=self._active_project,
+                    runtime=self.runtime,
+                    sessions=self.sessions,
+                )
+            )
+
+        def _write(txt: str) -> None:
+            sys.stdout.write(txt + "\n")
+            sys.stdout.flush()
+
+        stop_poll = False
+
+        async def _poll_events() -> None:
+            while not stop_poll:
+                if self.view.drain_events(skey, _write):
+                    try:
+                        if self.session.app and self.session.app.is_running:
+                            self.session.app.invalidate()
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.06)
+
+        with patch_stdout(raw=True):
+            poll_task = asyncio.create_task(_poll_events())
+            try:
+                res = await self.session.prompt_async(
+                    _prompt_ansi,
+                    default=draft,
+                    placeholder=_placeholder_ansi,
+                    bottom_toolbar=_toolbar_ansi,
+                )
+            except EOFError:
+                return PromptAction(kind="eof")
+            finally:
+                stop_poll = True
+                poll_task.cancel()
+                try:
+                    await poll_task
+                except asyncio.CancelledError:
+                    pass
+
+        if isinstance(res, PromptAction):
+            return res
+        self.sessions.set_draft(self._active_project, chat_id, "")
+        return PromptAction(kind="submit", text=str(res))

@@ -15,11 +15,10 @@ from typing import Literal
 from rat_core.adapters import get_adapter
 from rat_core.adapters.base import AgentResult, Budget
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
-from rat_core.health import ChatHealth, ChatHealthLevel, evaluate_chat_health
+from rat_core.health import ChatHealth, evaluate_chat_health
 from rat_core.token_diet import build_repo_radar, expand_surgical_attachments
 from rat_core.warm_pool import WarmProcessPool
 from rat_core.ledger import (
-    SessionState,
     StateEvent,
     extract_diff_events,
     extract_ollama_events,
@@ -30,10 +29,9 @@ from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.verifier import VerificationReport, verify_result
 from rat_core.permissions import parse_denials
-from rat_core.vitals import estimate_tokens, is_correction
+from rat_core.vitals import estimate_tokens
 from rat_core.worktree import cleanup_worktree, create_worktree, diff_between, snapshot_tree
 
-ChatHealthLevel = Literal["ok", "drifting", "rot"]
 IntentKind = Literal["local", "repo"]
 
 _SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
@@ -147,39 +145,6 @@ class RouteDecision:
     reason: str
     runtimes: tuple[RuntimeStatus, ...]
     triaged_local: bool = False
-
-
-@dataclass(frozen=True)
-class ChatHealth:
-    level: ChatHealthLevel
-    turns: int
-    corrections: int
-    recent_corrections: int
-    verifier_flags: int
-    last_tokens: int
-    total_tokens: int
-    token_cap: int
-    remaining_tokens: int
-    tokens_exact: bool
-    reason: str
-
-    @property
-    def remaining_pct(self) -> float:
-        return max(0.0, min(100.0, (self.remaining_tokens / max(1, self.token_cap)) * 100.0))
-
-    def short_badge(self) -> str:
-        glyph = {"ok": "●", "drifting": "◐", "rot": "✕"}[self.level]
-        tilde = "" if self.tokens_exact else "~"
-        rem_k = f"{tilde}{self.remaining_tokens // 1000}k left"
-        used_k = f"{tilde}{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
-        fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
-        if self.level == "rot":
-            return f"{glyph} {rem_k} ({used_k}){fix_s} · /handoff"
-        if self.level == "drifting":
-            return f"{glyph} {rem_k} ({used_k}){fix_s}"
-        if self.last_tokens == 0:
-            return f"{glyph} {self.token_cap // 1000}k cap"
-        return f"{glyph} {rem_k} ({used_k}){fix_s}"
 
 
 def format_age(seconds: int | None) -> str:

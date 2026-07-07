@@ -14,7 +14,7 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from rat_core.engine import WakeupEngine
-from rat_core.models import list_ollama_models, models_for_agent
+from rat_core.models import list_ollama_models
 from rat_core.session import SessionConfig, SessionManager
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")

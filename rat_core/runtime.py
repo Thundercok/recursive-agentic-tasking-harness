@@ -174,6 +174,7 @@ class ActiveRunSnapshot:
     preview: str
     focus: str = ""
     steps: tuple[StepRecord, ...] = ()
+    last_activity_at: float = 0.0
 
 
 @dataclass
@@ -192,6 +193,8 @@ class _ActiveRun:
     preview: str = "thinking…"
     focus: str = ""
     steps: list[StepRecord] = field(default_factory=list)
+    # monotonic time of the last sign of life from the agent (token count, tool, text, step)
+    last_activity_at: float = field(default_factory=time.monotonic)
     thread: threading.Thread | None = None
 
 
@@ -230,6 +233,7 @@ class ExecutionManager:
                 preview=r.preview,
                 focus=r.focus,
                 steps=tuple(r.steps),
+                last_activity_at=r.last_activity_at,
             )
 
     def active_statuses(self) -> dict[str, tuple[str, str]]:
@@ -339,6 +343,7 @@ class ExecutionManager:
 
             def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
                 with self._lock:
+                    run.last_activity_at = time.monotonic()
                     run.tokens = tok_n
                     run.tokens_exact = exact
                     run.step = step_i
@@ -352,6 +357,7 @@ class ExecutionManager:
                     had_streamed = True
                     self.event_queue.put(ParagraphEvent(skey, flushed))
                 with self._lock:
+                    run.last_activity_at = time.monotonic()
                     run.tokens = tok_n
                     run.tokens_exact = exact
                     run.step = step_i
@@ -364,8 +370,9 @@ class ExecutionManager:
                     return
                 completed = pbuf.feed(chunk)
                 prev = pbuf.preview_line()
-                if prev:
-                    with self._lock:
+                with self._lock:
+                    run.last_activity_at = time.monotonic()
+                    if prev:
                         run.preview = prev
                 for para in completed:
                     had_streamed = True
@@ -375,6 +382,7 @@ class ExecutionManager:
                 if cancel_ev.is_set():
                     return
                 with self._lock:
+                    run.last_activity_at = time.monotonic()
                     run.tokens = tok_n
                     run.tokens_exact = exact
                     run.step = step_id

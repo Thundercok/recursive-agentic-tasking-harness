@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import atexit
 import json
-import os
 import shutil
-import signal
 import subprocess
 import threading
 import time

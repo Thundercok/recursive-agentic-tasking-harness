@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 EventType = Literal["decision", "constraint", "file_touched", "task_open", "task_done", "fact"]
 EventSource = Literal["diff", "user", "ollama", "handoff"]
