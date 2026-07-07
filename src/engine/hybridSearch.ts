@@ -303,7 +303,7 @@ export function verifyAnswerAgainstEvidence(
       matchRatio: 0,
       matchedClaims: 0,
       totalClaims: 0,
-      label: 'chưa khớp nguồn',
+      label: 'unverified',
     };
   }
 
@@ -329,6 +329,6 @@ export function verifyAnswerAgainstEvidence(
     matchRatio: Number(ratio.toFixed(2)),
     matchedClaims: matchedTokens,
     totalClaims: answerTokens.length,
-    label: passed ? 'đạt kiểm tra' : 'chưa khớp nguồn',
+    label: passed ? 'grounded' : 'unverified',
   };
 }

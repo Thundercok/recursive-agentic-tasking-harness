@@ -103,53 +103,62 @@ export function ConversationView({
     window.setTimeout(() => setSavedId((prev) => (prev === msg.id ? null : prev)), 1800);
   }
 
-  /* Calm, coding-first handmade idle surface — warm paper, sage accent, zero tab clutter */
   if (messages.length === 0 && !activeTask) {
     return (
       <div
         ref={scrollRef}
-        className="overflow-y-auto px-5 py-5 sm:px-6 sm:py-5"
+        className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8"
       >
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <p className="text-[12px] text-[var(--muted)]">
-              Chuột · {hasGeminiKey ? 'Local + Gemini ready' : 'Local-first coding'}
-              {projectName ? ` · ${projectName}` : ''}
-              {docCount > 0 ? ` · ${docCount} doc${docCount === 1 ? '' : 's'} indexed` : ''}
+        <div className="mx-auto w-full max-w-[740px] space-y-5">
+          <div className="space-y-2">
+            <p className="flex flex-wrap items-baseline gap-1.5 text-[var(--muted)]">
+              <span className="font-hand text-[16px] leading-none text-[var(--ink-secondary)]">
+                desk
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-hand text-[16px] leading-none">
+                {projectName || 'Local Workspace'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-hand text-[15px] leading-none text-[var(--ok)]">
+                {hasGeminiKey ? 'local + gemini ready' : 'local-first'}
+              </span>
             </p>
 
-            <h1 className="font-hand text-[24px] text-[var(--ink)] sm:text-[26px]">
-              One calm thread for code, races, and verified diffs
+            <h1 className="font-hand text-[32px] leading-[1.12] text-[var(--ink)] sm:text-[36px]">
+              one calm desk for agents, races, and verified diffs
             </h1>
 
-            <p className="max-w-[64ch] text-[13.5px] leading-[1.65] text-[var(--ink-secondary)]">
-              Press <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">⌘K</kbd> to jump between projects, threads, and agent lanes, toggle{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">race</code> in the dock to run isolated git worktrees, or type{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/rat status</code> and{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/handoff</code>.
+            <p className="max-w-[64ch] text-[14px] leading-[1.65] text-[var(--ink-secondary)]">
+              Switch modes with{' '}
+              <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">Shift+Tab</kbd>, toggle{' '}
+              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">race</code> for isolated git worktrees, press{' '}
+              <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">⌘K</kbd> to jump anywhere, or open modular external tools from the sidebar.
             </p>
           </div>
 
-          {/* Clean single row of level handmade warm-paper oval pills */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
             <button
               type="button"
               onClick={onOpenPalette}
-              className="rat-hand-btn rat-hand-btn-soft px-3.5 py-1 font-hand text-[15px]"
+              className="rat-hand-btn rat-hand-btn-soft px-4 py-1.5"
             >
-              ⌘K jump
+              <kbd className="font-mono-tabular text-[11px] opacity-80">⌘K</kbd>
+              <span className="font-hand text-[15.5px] leading-none">Jump &amp; Commands</span>
             </button>
             <button
               type="button"
               onClick={onToggleRaceMode}
-              className="rat-hand-btn px-3.5 py-1 font-hand text-[15px]"
+              className="rat-hand-btn px-4 py-1.5"
             >
-              {raceMode ? 'race armed' : 'parallel --race'}
+              <span className="font-hand text-[15.5px] leading-none">
+                {raceMode ? 'Race Armed' : 'Parallel Race'}
+              </span>
             </button>
             <button
               type="button"
               onClick={() => onRunQuickPrompt('/rat status')}
-              className="rat-hand-btn px-3.5 py-1 font-hand text-[15px]"
+              className="rat-hand-btn px-4 py-1.5 font-mono-tabular text-[12px]"
             >
               /rat status
             </button>
@@ -164,9 +173,9 @@ export function ConversationView({
       ref={scrollRef}
       onScroll={handleScroll}
       data-testid="conversation-stream"
-      className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5"
+      className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
     >
-      <div className="space-y-5">
+      <div className="mx-auto w-full max-w-[820px] space-y-5">
         {messages.map((msg) => {
           if (msg.role === 'user') {
             return (
@@ -210,10 +219,13 @@ export function ConversationView({
                   </div>
                 )}
 
-                {/* Signature dashed-border query strip */}
+                {/* Signature dashed-border ASK stationery slip */}
                 <div className="flex items-start gap-2.5">
-                  <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-[var(--border-ink)] bg-[var(--sticker)]/75 px-3.5 py-2 text-[13.5px] leading-relaxed text-[var(--ink)]">
-                    <span className="mr-2.5 font-mono-tabular text-[10.5px] font-medium uppercase tracking-wider text-[var(--accent)]">
+                  <div
+                    data-testid="user-ask-slip"
+                    className="rat-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
+                  >
+                    <span className="mr-2.5 inline-block font-hand text-[15px] leading-none tracking-wide text-[var(--accent)]">
                       ASK
                     </span>
                     <span className="whitespace-pre-wrap break-words">{msg.content}</span>
@@ -239,24 +251,26 @@ export function ConversationView({
             <article
               key={msg.id}
               data-testid={`assistant-message-${msg.id}`}
-              className="workspace-fade-in group space-y-2.5 border-b border-[var(--border)] pb-5 last:border-b-0 last:pb-1"
+              className="rat-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
             >
-              {/* Quiet unboxed execution metadata line */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                <div className="flex flex-wrap items-center gap-1.5 font-mono-tabular text-[var(--muted)]">
-                  <span className="font-medium text-[var(--ink)]">
-                    {exec?.agent || 'Chuột'}
+              {/* Hand-labeled execution metadata header inside the dashed reply slip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-ink)]/50 pb-2">
+                <div className="flex flex-wrap items-baseline gap-1.5 text-[var(--muted)]">
+                  <span className="font-hand text-[17.5px] leading-none text-[var(--ink)]">
+                    {exec?.agent || 'rat desk'}
                   </span>
                   {exec?.escalated && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[var(--warn)]">escalated</span>
+                      <span className="font-hand text-[14px] leading-none text-[var(--warn)]">
+                        escalated
+                      </span>
                     </>
                   )}
                   {exec && exec.stage !== 'completed' && msg.streaming && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 text-[var(--accent)]">
+                      <span className="inline-flex items-center gap-1 font-hand text-[14.5px] leading-none text-[var(--accent)]">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         <span>{exec.stage}</span>
                       </span>
@@ -265,42 +279,49 @@ export function ConversationView({
                   {exec && !msg.streaming && verStatus !== 'unverified' && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className={`inline-flex items-center gap-1 ${verTone}`}>
-                        {verStatus === 'verified' ? (
+                      {verStatus === 'verified' ? (
+                        <span className="rat-verified-stamp font-hand text-[13.5px] leading-none">
                           <CheckCircle2 className="h-3 w-3" />
-                        ) : verStatus === 'rejected' ? (
-                          <XCircle className="h-3 w-3" />
-                        ) : (
-                          <AlertTriangle className="h-3 w-3" />
-                        )}
-                        <span>{exec.verification.label}</span>
-                      </span>
+                          <span>{exec.verification.label}</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 font-hand text-[14px] leading-none ${verTone}`}
+                        >
+                          {verStatus === 'rejected' ? (
+                            <XCircle className="h-3 w-3" />
+                          ) : (
+                            <AlertTriangle className="h-3 w-3" />
+                          )}
+                          <span>{exec.verification.label}</span>
+                        </span>
+                      )}
                     </>
                   )}
                   {exec?.seconds != null && !msg.streaming && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>{exec.seconds}s</span>
+                      <span className="font-mono-tabular text-[11px]">{exec.seconds}s</span>
                     </>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
                   {!msg.streaming && msg.content && (
                     <button
                       type="button"
                       onClick={() => handleCopy(msg)}
-                      className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                      className="rat-sticker-btn h-6 px-2.5"
                     >
                       {copiedId === msg.id ? (
                         <>
                           <Check className="h-3 w-3 text-[var(--ok)]" />
-                          <span>copied</span>
+                          <span className="font-hand text-[13.5px] leading-none">copied</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>copy</span>
+                          <span className="font-hand text-[13.5px] leading-none">copy</span>
                         </>
                       )}
                     </button>
@@ -311,14 +332,14 @@ export function ConversationView({
                       type="button"
                       data-testid="inspect-execution-btn"
                       onClick={() => onInspectMessage(msg.id)}
-                      className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors cursor-pointer ${
-                        isInspected
-                          ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent)]'
-                          : 'text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                      className={`rat-sticker-btn h-6 px-2.5 ${
+                        isInspected ? 'rat-hand-btn-soft' : ''
                       }`}
                     >
                       <Layers className="h-3 w-3" />
-                      <span>{isInspected ? 'trace open' : 'trace'}</span>
+                      <span className="font-hand text-[13.5px] leading-none">
+                        {isInspected ? 'trace open' : 'trace'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -328,7 +349,7 @@ export function ConversationView({
               {msg.error && (
                 <div
                   role="alert"
-                  className="rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger-subtle)] px-3.5 py-2 text-[12.5px] text-[var(--ink)]"
+                  className="rounded-xl border border-dashed border-[var(--danger)]/50 bg-[var(--danger-subtle)] px-3.5 py-2 text-[12.5px] text-[var(--ink)]"
                 >
                   {msg.error}
                 </div>
@@ -360,7 +381,7 @@ export function ConversationView({
 
               {/* Structured CLI ViewSpec Table (when /rat command ran) */}
               {msg.commandSpec && (
-                <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3.5">
+                <div className="space-y-2 rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/80 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                     <span className="inline-flex items-center gap-1.5 font-mono-tabular font-medium text-[var(--ink)]">
                       <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -417,7 +438,7 @@ export function ConversationView({
                           key={act.command}
                           type="button"
                           onClick={() => onRunQuickPrompt(act.command)}
-                          className="rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                          className="rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-hand text-[14px] leading-snug text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
                         >
                           {act.label}
                         </button>
@@ -429,7 +450,7 @@ export function ConversationView({
 
               {/* Hybrid Search Hits (clickable to open exact page) */}
               {msg.searchHits && msg.searchHits.length > 0 && (
-                <div className="divide-y divide-[var(--border)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--sticker)]">
+                <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/80">
                   {msg.searchHits.map((hit) => (
                     <button
                       key={`${hit.docId}-${hit.pageNumber}`}
@@ -462,13 +483,15 @@ export function ConversationView({
               {/* Grounded Citations */}
               {msg.citations && msg.citations.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px]">
-                  <span className="text-[var(--muted)]">Sources:</span>
+                  <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+                    Sources:
+                  </span>
                   {msg.citations.map((src, idx) => (
                     <button
                       key={`${src.docId}-${src.pageNumber}-${idx}`}
                       type="button"
                       onClick={() => onOpenPage(src.docId, src.pageNumber)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       <span>{src.docName}</span>
                       <span className="text-[var(--muted)]">p.{src.pageNumber}</span>
@@ -479,7 +502,7 @@ export function ConversationView({
 
               {/* Quiet save-to-note action */}
               {!msg.streaming && msg.content && (
-                <div className="flex items-center gap-2 pt-0.5 text-[11.5px] text-[var(--muted)]">
+                <div className="flex items-center gap-2 pt-0.5 text-[var(--muted)]">
                   <button
                     type="button"
                     onClick={() => handleSave(msg)}
@@ -488,12 +511,14 @@ export function ConversationView({
                     {savedId === msg.id ? (
                       <>
                         <Check className="h-3 w-3 text-[var(--ok)]" />
-                        <span className="text-[var(--ok)]">Saved to notes</span>
+                        <span className="font-hand text-[14px] leading-none text-[var(--ok)]">
+                          Saved to notes
+                        </span>
                       </>
                     ) : (
                       <>
                         <BookmarkPlus className="h-3 w-3" />
-                        <span>Save note</span>
+                        <span className="font-hand text-[14px] leading-none">Save note</span>
                       </>
                     )}
                   </button>

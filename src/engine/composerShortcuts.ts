@@ -112,7 +112,7 @@ export function resolveComposerShortcuts(
         hints: [
           { keys: '↵', label: `run ${raceLaneCount}-lane race` },
           { keys: 'Esc', label: 'exit race' },
-          { keys: '⌘K', label: 'jump' },
+          { keys: '⇧Tab', label: 'mode' },
         ],
       };
     }
@@ -207,8 +207,8 @@ export function resolveComposerShortcuts(
     primaryShortcut: '↵',
     hints: [
       { keys: '/', label: 'commands' },
+      { keys: '⇧Tab', label: 'mode' },
       { keys: '⌘⇧R', label: 'race' },
-      { keys: '⌘K', label: 'jump' },
     ],
   };
 }

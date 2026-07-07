@@ -53,9 +53,26 @@ test('/rat status returns indexed document summary and table rows', () => {
   const spec = executeSlashCommand('/rat status', TEST_DOCS, TEST_NOTES);
   assert.equal(spec.command, '/rat status');
   assert.equal(spec.rows.length, TEST_DOCS.length);
-  assert.ok(spec.summary.includes(`${TEST_DOCS.length} tài liệu`));
+  assert.ok(spec.summary.includes(`${TEST_DOCS.length} indexed documents`));
   assert.equal(spec.source, 'browser-fallback');
   assert.equal(spec.exitCode, 0);
+});
+
+test('/rat status reports workspace telemetry cleanly when 0 documents are indexed', () => {
+  const spec = executeSlashCommand('/rat status', [], TEST_NOTES, {
+    projectCount: 2,
+    threadCount: 5,
+    activeRoute: 'codex',
+    storageMode: 'synced',
+  });
+  assert.equal(spec.exitCode, 0);
+  assert.deepEqual(spec.columns, ['Metric', 'Value']);
+  assert.ok(spec.summary.includes('0 indexed documents'));
+  assert.ok(spec.summary.includes('5 threads'));
+  assert.ok(spec.rows.some(([k, v]) => k === 'Projects' && v === '2'));
+  assert.ok(spec.rows.some(([k, v]) => k === 'Threads' && v === '5'));
+  assert.ok(spec.rows.some(([k, v]) => k === 'Active Route' && v === 'codex'));
+  assert.ok(spec.rows.some(([k, v]) => k === 'Storage' && v.includes('.rat_workspace.json')));
 });
 
 test('/rat search runs hybrid search and populates ViewSpec table', () => {
@@ -66,14 +83,14 @@ test('/rat search runs hybrid search and populates ViewSpec table', () => {
 
 test('/rat dedup reports zero duplicates on clean set and flags duplicate names', () => {
   const clean = executeSlashCommand('/rat dedup', TEST_DOCS, TEST_NOTES);
-  assert.ok(clean.summary.includes('Không phát hiện'));
+  assert.ok(clean.summary.includes('No duplicate documents detected'));
 
   const withDupe = [
     ...TEST_DOCS,
     { ...TEST_DOCS[0], id: 'doc-copy', name: 'Quy chế học vụ 2026 (1).pdf' },
   ];
   const flagged = executeSlashCommand('/rat dedup', withDupe, TEST_NOTES);
-  assert.ok(flagged.summary.includes('Phát hiện 1 nhóm'));
+  assert.ok(flagged.summary.includes('Detected 1 duplicate group'));
 });
 
 test('parseSlashCommandArgv tokenizes /rat commands and quoted arguments', () => {
@@ -178,7 +195,7 @@ test('parseRatCliEnvelope preserves exit codes 1, 2, and 3 with refusalNote on e
   assert.equal(exit3.refusalNote, 'No grounded passage found in selected document.');
 });
 
-test('executeSlashCommandWithBridge falls back gracefully when bridge unavailable, network fails, or browser-only command hits allowlist', async () => {
+test('executeSlashCommandWithBridge falls back gracefully and short-circuits browser-only commands locally', async () => {
   const unavailableFetch = mockJsonFetch({
     bridgeAvailable: false,
     reason: 'Python deps not installed',
@@ -205,23 +222,19 @@ test('executeSlashCommandWithBridge falls back gracefully when bridge unavailabl
   assert.equal(spec2.source, 'browser-fallback');
   assert.ok(spec2.rows.length > 0);
 
-  const allowlistRejectFetch = mockJsonFetch(
-    {
-      schema: 'rat.cli/1',
-      command: null,
-      argv: [],
-      ok: false,
-      exit_code: 2,
-      data: { error: 'Command "dedup" is not in the RAT CLI allowlist.' },
-    },
-    400
-  );
+  let fetchCalls = 0;
+  const countingFetch = (async () => {
+    fetchCalls += 1;
+    throw new Error('Should not be called for browser-only commands');
+  }) as typeof fetch;
+
   const spec3 = await executeSlashCommandWithBridge(
     '/rat dedup',
     TEST_DOCS,
     TEST_NOTES,
-    allowlistRejectFetch
+    countingFetch
   );
+  assert.equal(fetchCalls, 0);
   assert.equal(spec3.source, 'browser-fallback');
-  assert.ok(spec3.summary.includes('Không phát hiện'));
+  assert.ok(spec3.summary.includes('No duplicate documents detected'));
 });

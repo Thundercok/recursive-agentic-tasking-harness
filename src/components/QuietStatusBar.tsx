@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  Loader2,
+  Activity,
+  Minimize2,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   RotateCcw,
-  Scissors,
+  Search,
 } from 'lucide-react';
+import { SunMoonToggle } from './SunMoonToggle';
+import type { ContextHealthSnapshot } from '../engine/contextHealth';
 import {
-  RAT_CORE_LANES,
   formatQuotaCompact,
+  resolveActiveRuntime,
   type PrepaidQuotaSnapshot,
   type RatCoreLaneSelection,
   type RatCoreRunResponse,
   type RatCoreStatus,
 } from '../engine/ratCoreBridge';
-import type { ContextHealthSnapshot } from '../engine/contextHealth';
 import {
+  computeRaceProgressRatio,
   formatElapsedSeconds,
   getCorePhaseShort,
   getLaneAccent,
@@ -24,113 +27,137 @@ import {
 } from '../engine/raceProgress';
 
 interface QuietStatusBarProps {
-  pinnedLane: RatCoreLaneSelection;
-  onChangeLane: (lane: RatCoreLaneSelection) => void;
+  projectName: string;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
   status: RatCoreStatus | null;
-  contextHealth: ContextHealthSnapshot;
+  pinnedLane: RatCoreLaneSelection;
   prepaidQuota: PrepaidQuotaSnapshot | null;
   loadingQuota: boolean;
   quotaError: string | null;
-  onUpdatePrepaidQuota: (payload: {
+  onMutatePrepaidQuota: (payload: {
     balanceTokens?: number;
     topUpTokens?: number;
     resetUsage?: boolean;
-  }) => void;
+  }) => Promise<void>;
+  contextHealth: ContextHealthSnapshot;
   activeTask: ActiveCoreTask | null;
   lastRun: RatCoreRunResponse | null;
   runningHandoff: boolean;
+  runningTrim?: boolean;
   refreshing: boolean;
-  onRunHandoff: () => void;
-  onRefresh: () => void;
-  onNewConversation: () => void;
+  theme: 'light' | 'dark';
+  onSetTheme: (next: 'light' | 'dark') => void;
+  onOpenPalette: () => void;
   onOpenVitals: () => void;
   onOpenAgentRun: () => void;
+  onRunHandoff: () => void;
+  onRunTrim?: () => void;
+  onRefresh: () => void;
+  onNewConversation: () => void;
+  onFoldToCompanion: () => void;
 }
 
-const BALANCE_PRESETS = [
-  { label: '100k', tokens: 100_000 },
-  { label: '250k', tokens: 250_000 },
-  { label: '1M', tokens: 1_000_000 },
-] as const;
+const PRESET_BALANCES = [
+  { label: '100k', value: 100_000 },
+  { label: '250k', value: 250_000 },
+  { label: '1M', value: 1_000_000 },
+];
 
 function formatTokenShort(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
-  if (tokens >= 1_000_000) {
-    const val = tokens / 1_000_000;
-    return `${val >= 10 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (tokens >= 1_000) {
-    const val = tokens / 1_000;
-    return `${val >= 100 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, '')}k`;
-  }
-  return String(Math.round(tokens));
+  const n = Math.max(0, Math.round(tokens));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`;
+  return String(n);
 }
 
 export function QuietStatusBar({
-  pinnedLane,
-  onChangeLane,
+  projectName,
+  sidebarOpen,
+  onToggleSidebar,
   status,
-  contextHealth,
+  pinnedLane,
   prepaidQuota,
   loadingQuota,
   quotaError,
-  onUpdatePrepaidQuota,
+  onMutatePrepaidQuota,
+  contextHealth,
   activeTask,
   lastRun,
   runningHandoff,
+  runningTrim = false,
   refreshing,
-  onRunHandoff,
-  onRefresh,
-  onNewConversation,
+  theme,
+  onSetTheme,
+  onOpenPalette,
   onOpenVitals,
   onOpenAgentRun,
+  onRunHandoff,
+  onRunTrim,
+  onRefresh,
+  onNewConversation,
+  onFoldToCompanion,
 }: QuietStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Live elapsed timer tick only while a core task / race is executing
   useEffect(() => {
     if (!activeTask) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 200);
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [activeTask]);
 
   useEffect(() => {
     if (!popoverOpen) return;
-    function handleOutside(e: MouseEvent) {
+    function onDocClick(e: MouseEvent) {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setPopoverOpen(false);
       }
     }
-    function handleEsc(e: KeyboardEvent) {
+    function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setPopoverOpen(false);
     }
-    window.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleEsc);
+    window.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
     };
   }, [popoverOpen]);
 
-  const activeRuntime =
-    pinnedLane === 'auto'
-      ? status?.runtimes.find((r) => r.name === status.route?.agent) ??
-        status?.runtimes.find((r) => r.available)
-      : status?.runtimes.find(
-          (r) => r.name === (pinnedLane === 'agy-cheap' ? 'agy-gemini' : pinnedLane)
-        );
+  const activeRuntime = resolveActiveRuntime(status, pinnedLane);
+  const activeQuotaLabel = activeRuntime
+    ? formatQuotaCompact(activeRuntime) === 'off'
+      ? 'offline'
+      : formatQuotaCompact(activeRuntime)
+    : null;
+  const activeRuntimeName = activeRuntime
+    ? activeRuntime.name
+    : pinnedLane === 'auto'
+      ? status?.route?.agent || 'auto'
+      : pinnedLane;
 
-  const runtimeLabel = activeRuntime ? formatQuotaCompact(activeRuntime) : 'off';
+  const isAgentActive = Boolean(activeTask);
+  const isRaceActive = Boolean(activeTask?.isRace);
+  const raceProgressRatio = activeTask
+    ? Math.max(
+        activeTask.progressRatio,
+        computeRaceProgressRatio({
+          phase: activeTask.phase,
+          completedLanes: activeTask.completedLanes,
+          totalLanes: activeTask.totalLanes,
+        })
+      )
+    : 0;
+  const phaseLabel = activeTask ? getCorePhaseShort(activeTask.phase) : '';
+  const hasCompletedRace = Boolean(!activeTask && lastRun?.mode === 'race' && lastRun.winner);
 
-  const quotaPct = prepaidQuota ? prepaidQuota.usagePct : 0;
-  const quotaRatio = Math.max(
-    prepaidQuota && prepaidQuota.usedTokens > 0 ? 0.04 : 0,
-    Math.min(1, quotaPct / 100)
-  );
-  const quotaLevel = prepaidQuota?.level ?? 'healthy';
+  const usagePct = prepaidQuota?.usagePct ?? 0;
+  const quotaRatio = Math.max(0, Math.min(1, usagePct / 100));
+  const quotaLevel: 'healthy' | 'warning' | 'critical' =
+    usagePct >= 90 ? 'critical' : usagePct >= 70 ? 'warning' : 'healthy';
 
   const quotaToneClass =
     quotaLevel === 'critical'
@@ -139,109 +166,196 @@ export function QuietStatusBar({
         ? 'text-[var(--warn)]'
         : 'text-[var(--ok)]';
 
-  const quotaStatusWord =
-    quotaLevel === 'critical' ? 'limit' : quotaLevel === 'warning' ? 'low' : 'prepaid';
-
   const quotaBarFill =
     quotaLevel === 'critical'
       ? 'linear-gradient(90deg, var(--marigold) 0%, var(--danger) 100%)'
       : quotaLevel === 'warning'
         ? 'linear-gradient(90deg, var(--ok) 0%, var(--marigold) 100%)'
-        : 'linear-gradient(90deg, var(--accent) 0%, var(--ok) 100%)';
+        : 'var(--ok)';
 
-  const isAgentRacing = Boolean(activeTask?.isRace);
-  const agentRacePhaseLabel = activeTask ? getCorePhaseShort(activeTask.phase) : null;
+  const quotaStatusWord =
+    quotaLevel === 'critical'
+      ? 'low'
+      : quotaLevel === 'warning'
+        ? 'watching'
+        : 'prepaid';
 
-  const hasCompletedRace =
-    !activeTask &&
-    Boolean(lastRun?.ok && lastRun.candidates && lastRun.candidates.length > 1 && lastRun.winner);
+  const coreHealth = status?.chat_health ?? null;
+  const dietSavings = status?.diet_savings ?? null;
 
   return (
-    <div
+    <header
       data-testid="quiet-status-bar"
-      className="relative flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--hairline)] px-4 py-1.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] sm:px-5"
+      className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-dashed border-[var(--border-ink)]/65 bg-[var(--bg-surface)] px-3.5 text-[12px] sm:px-4"
     >
-      {/* Left: quiet lane readout · backend Prepaid Quota Consumption Bar · active race beacon */}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <div
-          data-testid="status-agent-pill"
-          data-racing={isAgentRacing ? 'true' : 'false'}
-          className={`relative inline-flex items-center gap-1.5 overflow-hidden rounded-full px-2 py-0.5 transition-colors duration-150 ${
-            isAgentRacing
-              ? 'bg-[var(--accent-subtle)]/75 text-[var(--ink)]'
-              : 'hover:bg-[var(--bg-elevated)]/70'
-          }`}
-        >
-          {isAgentRacing && (
-            <span
-              aria-hidden="true"
-              className="relative inline-flex h-2 w-2 shrink-0 items-center justify-center"
-            >
-              <span className="rat-verify-ripple absolute inset-0 rounded-full bg-[var(--accent)]" />
-              <span className="relative h-1.5 w-1.5 rounded-full bg-[var(--marigold)]" />
-            </span>
-          )}
-
-          <label className="relative inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--ink)] transition-colors duration-150 hover:text-[var(--accent)]">
-            <span className="sr-only">Agent routing lane</span>
-            <span>{pinnedLane}</span>
-            <ChevronDown className="h-3 w-3 opacity-55" aria-hidden="true" />
-            <select
-              aria-label="Agent routing lane"
-              data-testid="status-lane-select"
-              value={pinnedLane}
-              onChange={(e) => onChangeLane(e.target.value as RatCoreLaneSelection)}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-            >
-              <option value="auto">auto</option>
-              {RAT_CORE_LANES.map((lane) => (
-                <option key={lane} value={lane}>
-                  {lane}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <span aria-hidden="true" className="opacity-30">
-            ·
-          </span>
-
+      {/* Zone 1 (Left): Sidebar toggle + Hand-labeled Breadcrumb */}
+      <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+        {!sidebarOpen && (
           <button
             type="button"
-            onClick={isAgentRacing ? onOpenAgentRun : onOpenVitals}
-            title={
-              isAgentRacing
-                ? `Active race (${activeTask?.lanes.join(' vs ')}) · ${agentRacePhaseLabel}`
-                : 'Open runtime quotas & vitals'
-            }
-            className={`transition-colors duration-150 hover:text-[var(--ink)] cursor-pointer ${
-              isAgentRacing ? 'font-medium text-[var(--accent)]' : 'text-[var(--muted)]'
-            }`}
+            data-testid="sidebar-expand-btn"
+            onClick={onToggleSidebar}
+            aria-label="Open sidebar"
+            title="Open sidebar (⌘B)"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
           >
-            {isAgentRacing ? `${runtimeLabel} · ${agentRacePhaseLabel}` : runtimeLabel}
+            <PanelLeftOpen className="h-4 w-4" />
           </button>
+        )}
 
-          {/* Subtle rat-race-beacon progress bar synced with active multi-agent race */}
-          {isAgentRacing && (
+        {!sidebarOpen && (
+          <>
+            <span className="font-hand text-[21px] leading-none text-[var(--ink)]">
+              rat desk
+            </span>
+            <span aria-hidden="true" className="text-[var(--border-ink)]">
+              /
+            </span>
+          </>
+        )}
+        <span
+          className={`max-w-[220px] truncate font-hand text-[17.5px] leading-none ${
+            sidebarOpen ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
+          }`}
+        >
+          {projectName}
+        </span>
+      </div>
+
+      {/* Zone 2 (Center): Unified Runtime/Race Indicator + Backend Prepaid Quota Meter */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        {/* Agent / Active Race Status Pill with live dual-layer rat-race-beacon */}
+        <div
+          data-testid="status-agent-pill"
+          data-racing={isRaceActive ? 'true' : 'false'}
+          data-active={isAgentActive ? 'true' : 'false'}
+          className={`relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 transition-colors ${
+            isAgentActive
+              ? 'border border-[var(--accent)]/40 bg-[var(--accent-subtle)]/70 pb-1.5'
+              : 'hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          {isAgentActive && activeTask ? (
+            <button
+              type="button"
+              data-testid="status-race-pulse"
+              onClick={onOpenAgentRun}
+              title={
+                activeTask.phaseDetail
+                  ? `${activeTask.phaseDetail} — click to inspect`
+                  : `${isRaceActive ? 'Active multi-agent race' : 'Active run'} (${phaseLabel})`
+              }
+              className="inline-flex items-center gap-1.5 text-[var(--ink)] cursor-pointer whitespace-nowrap"
+            >
+              <span className="font-hand text-[15.5px] leading-none text-[var(--accent)]">
+                {isRaceActive ? (
+                  <>
+                    race{' '}
+                    <span className="font-mono-tabular text-[11.5px]">{activeTask.lanes.length}</span>
+                  </>
+                ) : (
+                  activeTask.lanes[0] || 'run'
+                )}
+              </span>
+              <span aria-hidden="true" className="text-[var(--border-ink)]">
+                ·
+              </span>
+              <span className="max-w-[130px] truncate font-hand text-[14.5px] leading-none text-[var(--ink-secondary)]">
+                {activeTask.phaseDetail || phaseLabel}
+              </span>
+
+              {activeTask.lanes.length > 0 && (
+                <span
+                  aria-label="Active lane statuses"
+                  className="inline-flex items-center gap-1 pl-0.5"
+                >
+                  {activeTask.lanes.map((lane, idx) => {
+                    const laneState = activeTask.laneStates[lane];
+                    const accent = getLaneAccent(idx);
+                    const isDone = laneState?.status === 'done';
+                    const isError = laneState?.status === 'error';
+                    const isPulsing = !isDone && !isError;
+                    const dotColor = isError
+                      ? 'var(--danger)'
+                      : isDone
+                        ? 'var(--ok)'
+                        : accent.dot;
+                    return (
+                      <span
+                        key={lane}
+                        title={`${lane}: ${laneState?.status ?? activeTask.phase}`}
+                        className={`h-1.5 w-1.5 rounded-full transition-colors duration-200 ${
+                          isPulsing ? 'rat-lane-dot-pulse' : ''
+                        }`}
+                        style={{
+                          backgroundColor: dotColor,
+                          animationDelay: `${idx * 180}ms`,
+                        }}
+                      />
+                    );
+                  })}
+                </span>
+              )}
+
+              <span className="shrink-0 font-mono-tabular text-[10.5px] text-[var(--muted)]">
+                {formatElapsedSeconds(activeTask.startedAt, nowMs)}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenVitals}
+              title="Inspect runtime quotas & vitals"
+              className="inline-flex items-baseline gap-1.5 text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+            >
+              <span className="font-hand text-[15.5px] leading-none">{activeRuntimeName}</span>
+              {activeQuotaLabel && (
+                <>
+                  <span aria-hidden="true" className="text-[var(--border-ink)]">
+                    ·
+                  </span>
+                  <span
+                    className={
+                      /\d/.test(activeQuotaLabel)
+                        ? 'font-mono-tabular text-[11px] text-[var(--muted)]'
+                        : 'font-hand text-[14.5px] leading-none text-[var(--muted)]'
+                    }
+                  >
+                    {activeQuotaLabel}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
+
+          {isAgentActive && (
             <span
               aria-hidden="true"
               data-testid="agent-pill-race-beacon"
-              className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] overflow-hidden rounded-full bg-[var(--accent)]/15"
+              data-progress={raceProgressRatio.toFixed(2)}
+              className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-[2.5px] overflow-hidden rounded-full bg-[var(--accent)]/15"
             >
               <span
-                className="rat-race-beacon block h-full w-[55%] rounded-full"
+                className="block h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  transform: `scaleX(${raceProgressRatio})`,
+                  background: 'linear-gradient(90deg, var(--accent) 0%, var(--marigold) 100%)',
+                }}
+              />
+              <span
+                className="rat-race-beacon absolute inset-y-0 left-0 block w-[42%] rounded-full"
                 style={{
                   background:
-                    'linear-gradient(90deg, var(--accent) 0%, var(--marigold) 55%, var(--accent) 100%)',
+                    'linear-gradient(90deg, transparent 0%, rgba(255, 251, 240, 0.85) 50%, transparent 100%)',
                 }}
               />
             </span>
           )}
         </div>
 
-        <span aria-hidden="true" className="h-3 w-px bg-[var(--border)]" />
+        <span aria-hidden="true" className="hidden h-3 w-px bg-[var(--border)] sm:inline-block" />
 
-        {/* Backend-Driven Prepaid Quota Consumption Bar + Popover */}
+        {/* Backend-Driven Prepaid Quota Meter + 5-Signal Health Popover */}
         <div ref={popoverRef} className="relative">
           <button
             type="button"
@@ -254,26 +368,22 @@ export function QuietStatusBar({
                 : 'Prepaid quota status'
             }
             onClick={() => setPopoverOpen((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-full px-2 py-0.5 transition-colors duration-150 hover:bg-[var(--bg-elevated)]/80 active:scale-[0.985] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-elevated)] cursor-pointer whitespace-nowrap"
           >
             {loadingQuota && !prepaidQuota ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--border)]/70"
-                >
-                  <span className="block h-full w-1/2 animate-pulse rounded-full bg-[var(--muted)]/40" />
-                </span>
-                <span className="text-[var(--muted)]">syncing…</span>
-              </>
+              <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+                syncing…
+              </span>
             ) : !prepaidQuota && quotaError ? (
-              <span className="text-[var(--muted)]">{quotaError}</span>
+              <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+                {quotaError}
+              </span>
             ) : (
               <>
                 <span
                   data-testid="prepaid-quota-bar"
                   aria-hidden="true"
-                  className="relative h-[5px] w-16 overflow-hidden rounded-full bg-[var(--border)]/85"
+                  className="relative h-[5px] w-14 overflow-hidden rounded-full bg-[var(--border-ink)]/55"
                 >
                   <span
                     data-testid="prepaid-quota-fill"
@@ -285,13 +395,13 @@ export function QuietStatusBar({
                   />
                 </span>
 
-                <span className={`font-medium ${quotaToneClass}`}>
+                <span className={`font-hand text-[15.5px] leading-none ${quotaToneClass}`}>
                   {quotaStatusWord}
                 </span>
 
                 <span
                   data-testid="prepaid-quota-readout"
-                  className="text-[var(--ink-secondary)]"
+                  className="hidden font-mono-tabular text-[11px] text-[var(--ink-secondary)] sm:inline"
                 >
                   {formatTokenShort(prepaidQuota?.usedTokens ?? 0)}/
                   {formatTokenShort(prepaidQuota?.balanceTokens ?? 250_000)}
@@ -300,26 +410,24 @@ export function QuietStatusBar({
             )}
           </button>
 
-          {/* Clean Warm-Paper Prepaid Quota Popover */}
           {popoverOpen && (
             <div
               role="dialog"
-              aria-label="Prepaid quota details"
+              aria-label="Prepaid quota and health details"
               data-testid="prepaid-quota-popover"
-              className="rat-paper-sheet rat-popover-in absolute left-0 top-full z-40 mt-2 w-[312px] space-y-2.5 rounded-[20px] p-3.5 font-sans text-[12px] text-[var(--ink)] shadow-[0_14px_32px_rgba(42,35,27,0.16)]"
+              className="rat-paper-sheet rat-popover-in absolute left-1/2 top-full z-40 mt-2 w-[312px] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-hand text-[19px] leading-none text-[var(--ink)]">
+                <span className="font-hand text-[18px] leading-none text-[var(--ink)]">
                   Prepaid Quota
                 </span>
-                <span className={`font-mono-tabular text-[11px] font-medium ${quotaToneClass}`}>
+                <span className={`font-mono-tabular text-[11.5px] font-medium ${quotaToneClass}`}>
                   {prepaidQuota ? `${formatTokenShort(prepaidQuota.remainingTokens)} left` : 'offline'}
                 </span>
               </div>
 
-              {/* Full-width consumption bar */}
               <div className="space-y-1.5">
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border)]/85">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
                   <div
                     className="h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
                     style={{
@@ -328,69 +436,95 @@ export function QuietStatusBar({
                     }}
                   />
                 </div>
-                <div className="flex items-center justify-between font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
+                <div className="flex items-center justify-between font-mono-tabular text-[11px] text-[var(--muted)]">
+                  <span>{formatTokenShort(prepaidQuota?.usedTokens ?? 0)} used</span>
                   <span>
-                    {(prepaidQuota?.usedTokens ?? 0).toLocaleString()} used
-                  </span>
-                  <span>
-                    {quotaPct}% of {(prepaidQuota?.balanceTokens ?? 250_000).toLocaleString()}
+                    {usagePct}% of {(prepaidQuota?.balanceTokens ?? 250_000).toLocaleString()}
                   </span>
                 </div>
               </div>
 
-              {/* Clean hairline usage breakdown */}
-              <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)] font-mono-tabular text-[11px]">
-                <div className="flex items-center justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Chat stream</span>
-                  <span className="text-[var(--ink)]">
-                    {formatTokenShort(prepaidQuota?.breakdown.chat ?? 0)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Agent runs</span>
-                  <span className="text-[var(--ink)]">
-                    {formatTokenShort(prepaidQuota?.breakdown.agent ?? 0)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Docs Q&amp;A · Translate</span>
-                  <span className="text-[var(--ink)]">
-                    {formatTokenShort(
-                      (prepaidQuota?.breakdown.qa ?? 0) +
-                        (prepaidQuota?.breakdown.translate ?? 0)
-                    )}
-                  </span>
-                </div>
-                {prepaidQuota?.creditsRemaining != null && (
-                  <div className="flex items-center justify-between py-1.5">
-                    <span className="text-[var(--muted)]">Core credits</span>
-                    <span className="text-[var(--ink)]">
-                      {prepaidQuota.creditsRemaining.toLocaleString()}
+              {prepaidQuota && (
+                <div className="space-y-1 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px]">
+                  <div className="flex items-center justify-between text-[var(--ink-secondary)]">
+                    <span className="font-hand text-[14.5px] leading-none">Chat stream</span>
+                    <span className="font-mono-tabular">
+                      {formatTokenShort(prepaidQuota.breakdown.chat)}
                     </span>
                   </div>
-                )}
-              </div>
+                  <div className="flex items-center justify-between text-[var(--ink-secondary)]">
+                    <span className="font-hand text-[14.5px] leading-none">Agent runs</span>
+                    <span className="font-mono-tabular">
+                      {formatTokenShort(prepaidQuota.breakdown.agent)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[var(--ink-secondary)]">
+                    <span className="font-hand text-[14.5px] leading-none">External tools</span>
+                    <span className="font-mono-tabular">
+                      {formatTokenShort(
+                        prepaidQuota.breakdown.qa + prepaidQuota.breakdown.translate
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-              {/* Balance preset & top-up controls */}
-              <div className="space-y-2">
+              {coreHealth && (
+                <div className="space-y-1 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px]">
+                  <div className="flex items-center justify-between text-[var(--ink-secondary)]">
+                    <span className="font-hand text-[14.5px] leading-none">Chat health</span>
+                    <span
+                      className={`font-mono-tabular font-medium ${
+                        coreHealth.level === 'rot'
+                          ? 'text-[var(--danger)]'
+                          : coreHealth.level === 'drifting'
+                            ? 'text-[var(--warn)]'
+                            : 'text-[var(--ok)]'
+                      }`}
+                    >
+                      {coreHealth.score}% · {coreHealth.syndrome}
+                    </span>
+                  </div>
+                  {coreHealth.burn_per_turn > 0 && (
+                    <div className="flex items-center justify-between text-[var(--muted)]">
+                      <span className="font-hand text-[14px] leading-none">Burn / turn</span>
+                      <span className="font-mono-tabular">
+                        ~{formatTokenShort(coreHealth.burn_per_turn)}
+                        {coreHealth.est_turns_left != null
+                          ? ` · ~${coreHealth.est_turns_left}t left`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
+                  {dietSavings && dietSavings.total_saved_tokens > 0 && (
+                    <div className="flex items-center justify-between text-[var(--ok)]">
+                      <span className="font-hand text-[14px] leading-none">Token diet saved</span>
+                      <span className="font-mono-tabular">
+                        +{formatTokenShort(dietSavings.total_saved_tokens)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2 border-t border-dashed border-[var(--border-ink)]/60 pt-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--muted)]">Balance cap</span>
-                  <div className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-elevated)] p-0.5 font-mono-tabular text-[10.5px]">
-                    {BALANCE_PRESETS.map((preset) => {
-                      const active = prepaidQuota?.balanceTokens === preset.tokens;
+                  <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+                    Balance cap
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {PRESET_BALANCES.map((preset) => {
+                      const active = prepaidQuota?.balanceTokens === preset.value;
                       return (
                         <button
                           key={preset.label}
                           type="button"
                           disabled={loadingQuota}
-                          data-testid={`quota-preset-${preset.label}`}
-                          onClick={() =>
-                            onUpdatePrepaidQuota({ balanceTokens: preset.tokens })
-                          }
-                          className={`rounded-full px-2 py-0.5 transition-colors duration-150 cursor-pointer ${
+                          onClick={() => void onMutatePrepaidQuota({ balanceTokens: preset.value })}
+                          className={`rounded-md px-2 py-0.5 font-mono-tabular text-[10.5px] transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[var(--sticker)] font-medium text-[var(--ink)] shadow-2xs'
-                              : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                              ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                           }`}
                         >
                           {preset.label}
@@ -400,24 +534,24 @@ export function QuietStatusBar({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
+                    data-testid="prepaid-topup-btn"
                     disabled={loadingQuota}
-                    data-testid="quota-topup-btn"
-                    onClick={() => onUpdatePrepaidQuota({ topUpTokens: 100_000 })}
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono-tabular text-[11px] text-[var(--accent)] transition-colors duration-150 hover:bg-[var(--accent-subtle)]/70 active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+                    onClick={() => void onMutatePrepaidQuota({ topUpTokens: 100_000 })}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ink)] transition-colors hover:border-[var(--accent)] cursor-pointer disabled:opacity-45"
                   >
-                    <Plus className="h-3 w-3" />
-                    <span>100k balance</span>
+                    <Plus className="h-3 w-3 text-[var(--accent)]" />
+                    <span>100k</span>
                   </button>
 
                   <button
                     type="button"
+                    data-testid="prepaid-reset-btn"
                     disabled={loadingQuota || (prepaidQuota?.usedTokens ?? 0) === 0}
-                    data-testid="quota-reset-btn"
-                    onClick={() => onUpdatePrepaidQuota({ resetUsage: true })}
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono-tabular text-[11px] text-[var(--muted)] transition-colors duration-150 hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] active:scale-[0.98] disabled:opacity-40 cursor-pointer"
+                    onClick={() => void onMutatePrepaidQuota({ resetUsage: true })}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-hand text-[14.5px] leading-none text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-40"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Reset cycle</span>
@@ -425,31 +559,48 @@ export function QuietStatusBar({
                 </div>
               </div>
 
-              {/* Quiet session footer */}
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2.5 text-[11px] text-[var(--muted)]">
-                <span className="min-w-0 truncate font-mono-tabular whitespace-nowrap">
+              <div className="flex items-center justify-between gap-2 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px] text-[var(--muted)]">
+                <span
+                  title={prepaidQuota?.model ?? 'gemini-4-hydrogen'}
+                  className="font-mono-tabular whitespace-nowrap"
+                >
                   {contextHealth.turnCount}{' '}
-                  {contextHealth.turnCount === 1 ? 'turn' : 'turns'} ·{' '}
-                  {prepaidQuota?.model ?? 'gemini-4-hydrogen'}
+                  {contextHealth.turnCount === 1 ? 'turn' : 'turns'}
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() => {
                       setPopoverOpen(false);
                       onNewConversation();
                     }}
-                    className="rounded-full px-2 py-0.5 text-[var(--ink-secondary)] transition-colors duration-150 hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                    className="rounded px-1.5 py-0.5 font-hand text-[14.5px] leading-none text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
                   >
                     new
                   </button>
+                  {onRunTrim && (
+                    <button
+                      type="button"
+                      disabled={runningTrim}
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        onRunTrim();
+                      }}
+                      title="Drop hidden tool sludge in-place (0 quota)"
+                      className="rounded px-1.5 py-0.5 font-mono-tabular text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                    >
+                      /trim
+                    </button>
+                  )}
                   <button
                     type="button"
+                    disabled={runningHandoff}
                     onClick={() => {
                       setPopoverOpen(false);
                       onRunHandoff();
                     }}
-                    className="rounded-full px-2 py-0.5 font-mono-tabular text-[var(--accent)] transition-colors duration-150 hover:bg-[var(--accent-subtle)]/70 cursor-pointer"
+                    title="Compress active session context (0 cloud quota)"
+                    className="rounded px-1.5 py-0.5 font-mono-tabular font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] cursor-pointer"
                   >
                     /handoff
                   </button>
@@ -459,93 +610,13 @@ export function QuietStatusBar({
           )}
         </div>
 
-        {/* Live Race & Verification Progress Pulse inside the Status Bar */}
-        {activeTask && (
-          <button
-            type="button"
-            data-testid="status-race-pulse"
-            onClick={onOpenAgentRun}
-            title="Inspect live verification & race progress in Agent Workbench"
-            className="inline-flex items-center gap-1.5 rounded-full border-[1.4px] border-[var(--line)] bg-[var(--accent-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink)] shadow-[0_1.5px_0_rgba(58,49,39,0.1)] transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer"
-          >
-            <span className="relative inline-flex h-2.5 w-2.5 shrink-0 items-center justify-center">
-              <span
-                aria-hidden="true"
-                className="rat-verify-ripple absolute inset-0 rounded-full bg-[var(--accent)]"
-              />
-              <span
-                aria-hidden="true"
-                className="relative h-2 w-2 rounded-full border border-[var(--line)] bg-[var(--marigold)]"
-              />
-            </span>
-
-            <svg
-              width="24"
-              height="10"
-              viewBox="0 0 24 10"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <path
-                d="M1 5 Q 4 1.5, 7 5 T 13 5 T 19 5 T 23 5"
-                stroke="var(--accent)"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                className="rat-wave-flow"
-              />
-            </svg>
-
-            <span className="whitespace-nowrap">
-              {activeTask.isRace ? `race ${activeTask.lanes.length}` : activeTask.lanes[0]}
-            </span>
-
-            <span aria-hidden="true" className="opacity-45">
-              ·
-            </span>
-
-            <span className="whitespace-nowrap text-[var(--accent)]">
-              {getCorePhaseShort(activeTask.phase)}…
-            </span>
-
-            {activeTask.isRace && (
-              <span aria-hidden="true" className="hidden items-center gap-1 sm:inline-flex">
-                {activeTask.lanes.map((lane, idx) => {
-                  const accent = getLaneAccent(idx);
-                  return (
-                    <span
-                      key={lane}
-                      className="h-1.5 w-1.5 rounded-full border border-[var(--line)]/55"
-                      style={{ backgroundColor: accent.dot }}
-                    />
-                  );
-                })}
-              </span>
-            )}
-
-            <span className="text-[10.5px] text-[var(--ink-secondary)]">
-              {formatElapsedSeconds(activeTask.startedAt, nowMs)}
-            </span>
-          </button>
-        )}
-
-        {/* Quiet post-race verdict chip when idle */}
         {hasCompletedRace && lastRun?.winner && (
           <button
             type="button"
             data-testid="status-last-race"
             onClick={onOpenAgentRun}
-            className="rat-soft-chip inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--border-ink)] hover:text-[var(--ink)] cursor-pointer"
+            className="hidden items-center gap-1.5 rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-hand text-[14.5px] leading-none text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer lg:inline-flex whitespace-nowrap"
           >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                lastRun.winner.verdict === 'verified'
-                  ? 'bg-[var(--ok)]'
-                  : lastRun.winner.verdict === 'rejected'
-                    ? 'bg-[var(--danger)]'
-                    : 'bg-[var(--marigold)]'
-              }`}
-            />
             <span>
               race {lastRun.winner.agent} ({lastRun.winner.verdict})
             </span>
@@ -553,22 +624,28 @@ export function QuietStatusBar({
         )}
       </div>
 
-      {/* Right: quiet /handoff + refresh */}
+      {/* Zone 3 (Right): ⌘K · Vitals/Runs · Refresh · Sun/Moon · Fold */}
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
-          data-testid="status-handoff-btn"
-          disabled={runningHandoff}
-          onClick={onRunHandoff}
-          title="Compress active session context (0 cloud quota)"
-          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[var(--ink-secondary)] transition-colors duration-150 hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+          data-testid="header-palette-trigger"
+          onClick={onOpenPalette}
+          title="Command palette (⌘K)"
+          className="hidden h-7 items-center gap-1.5 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer sm:inline-flex whitespace-nowrap"
         >
-          {runningHandoff ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
-          ) : (
-            <Scissors className="h-3 w-3 text-[var(--accent)]" />
-          )}
-          <span>/handoff</span>
+          <Search className="h-3 w-3" />
+          <span className="font-mono-tabular text-[10.5px]">⌘K</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="header-vitals-btn"
+          onClick={onOpenVitals}
+          aria-label="Open Vitals, Run History and Evolve drawer"
+          title="Vitals, runs & diffs"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+        >
+          <Activity className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -577,12 +654,26 @@ export function QuietStatusBar({
           disabled={refreshing}
           onClick={onRefresh}
           aria-label="Refresh status, quota, and vitals"
-          title="Refresh runtimes, prepaid quota & vitals"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] transition-colors duration-150 hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] active:scale-[0.95] disabled:opacity-45 cursor-pointer"
+          title="Refresh status & quota"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
         >
-          <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+        </button>
+
+        <SunMoonToggle theme={theme} onChange={onSetTheme} compact />
+
+        <button
+          type="button"
+          data-testid="dock-fold-toggle"
+          onClick={onFoldToCompanion}
+          aria-label="Fold to Companion Card"
+          title="Fold back to centered Companion Card"
+          className="rat-sticker-btn h-7 px-3"
+        >
+          <Minimize2 className="h-3 w-3 text-[var(--accent)]" />
+          <span className="hidden font-hand text-[15px] leading-none md:inline">Fold</span>
         </button>
       </div>
-    </div>
+    </header>
   );
 }

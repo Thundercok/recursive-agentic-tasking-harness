@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  BookOpen,
   Check,
   Cpu,
   Folder,
   MessageSquare,
+  Puzzle,
   Search,
-  Sparkles,
   Swords,
+  Terminal,
   X,
 } from 'lucide-react';
 import {
@@ -35,21 +35,16 @@ const SCOPE_TABS: Array<{ id: PaletteScope; label: string; hint?: string }> = [
   { id: 'actions', label: 'Actions' },
 ];
 
-const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Agent Lanes', 'Threads', 'Projects', 'Drawers'];
+const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads', 'Projects', 'Drawers'];
 
 function GroupIcon({ group, id }: { group: PaletteGroup; id: string }) {
   if (id === 'act-toggle-race') return <Swords className="h-3.5 w-3.5 text-[var(--accent)]" />;
+  if (group === 'Tools') return <Puzzle className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Agent Lanes') return <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Projects') return <Folder className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Threads') return <MessageSquare className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />;
-  if (group === 'Drawers') {
-    return id.includes('knowledge') ? (
-      <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
-    ) : (
-      <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
-    );
-  }
-  return <Sparkles className="h-3.5 w-3.5 text-[var(--marigold)]" />;
+  if (group === 'Drawers') return <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />;
+  return <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />;
 }
 
 export function CommandPalette({
@@ -90,6 +85,7 @@ export function CommandPalette({
       buildInput.theme,
       buildInput.docCount,
       buildInput.noteCount,
+      buildInput.enabledTools,
     ]
   );
 

@@ -25,6 +25,13 @@ export interface RatCliEnvelope {
   transport?: string;
 }
 
+export interface SlashWorkspaceContext {
+  projectCount?: number;
+  threadCount?: number;
+  activeRoute?: string;
+  storageMode?: 'synced' | 'saving' | 'fallback';
+}
+
 interface RatExecResponse {
   bridgeAvailable?: boolean;
   reason?: string;
@@ -99,7 +106,7 @@ export function parseRatCliEnvelope(
   let summary =
     (typeof envelope.view?.subtitle === 'string' && envelope.view.subtitle.trim()) || '';
 
-  let columns: string[] = ['Mục', 'Nội dung'];
+  let columns: string[] = ['Field', 'Value'];
   let rows: string[][] = [];
   let refusalNote: string | undefined;
 
@@ -127,7 +134,7 @@ export function parseRatCliEnvelope(
     }
 
     if (bType === 'details') {
-      const bTitle = typeof bData.title === 'string' ? bData.title.trim() : 'Chi tiết';
+      const bTitle = typeof bData.title === 'string' ? bData.title.trim() : 'Details';
       const content = typeof bData.content === 'string' ? bData.content.trim() : '';
       if (content) {
         const lines = content
@@ -135,7 +142,7 @@ export function parseRatCliEnvelope(
           .map((l) => l.trim())
           .filter(Boolean);
         if (lines.length > 1) {
-          columns = ['Dòng', 'Kết quả CLI'];
+          columns = ['Line', 'CLI Output'];
           rows = lines.slice(0, 24).map((line, i) => [String(i + 1), line]);
         } else {
           rows.push([bTitle, content]);
@@ -158,7 +165,7 @@ export function parseRatCliEnvelope(
         if (item && typeof item === 'object') {
           const obj = item as Record<string, unknown>;
           rows.push([
-            stringifyCell(obj.title ?? obj.label ?? obj.id ?? 'Mục'),
+            stringifyCell(obj.title ?? obj.label ?? obj.id ?? 'Item'),
             stringifyCell(obj.subtitle ?? obj.detail ?? obj.text ?? obj.value ?? ''),
           ]);
         } else {
@@ -177,14 +184,14 @@ export function parseRatCliEnvelope(
           .split(/\r?\n/)
           .map((l) => l.trim())
           .filter(Boolean);
-        columns = ['Dòng', 'Kết quả CLI'];
+        columns = ['Line', 'CLI Output'];
         rows = lines.slice(0, 24).map((line, idx) => [String(idx + 1), line]);
       } else {
-        columns = ['Trường', 'Giá trị'];
+        columns = ['Field', 'Value'];
         rows = entries.slice(0, 20).map(([k, v]) => [k, stringifyCell(v)]);
       }
     } else {
-      rows = [['Trạng thái', exitCode === 0 ? 'Hoàn tất (exit 0)' : `Kết thúc với mã ${exitCode}`]];
+      rows = [['Status', exitCode === 0 ? 'Completed (exit 0)' : `Exited with code ${exitCode}`]];
     }
   }
 
@@ -193,21 +200,21 @@ export function parseRatCliEnvelope(
       refusalNote ||
       (typeof data.reason === 'string' && data.reason.trim()) ||
       (typeof data.error === 'string' && data.error.trim()) ||
-      'Lệnh bị từ chối bởi chính sách bảo vệ của RAT CLI (exit 3).';
+      'Command refused by RAT CLI safety guard (exit 3).';
     refusalNote = rawReason;
     if (!summary) summary = rawReason;
-    if (title === rawCommand.trim()) title = 'Lệnh bị từ chối (exit 3)';
+    if (title === rawCommand.trim()) title = 'Command refused (exit 3)';
   } else if (!summary) {
     if (exitCode === 0) {
-      summary = 'Đã thực thi trực tiếp qua RAT Python CLI (rat.cli/1).';
+      summary = 'Executed directly via the local RAT Python CLI (rat.cli/1).';
     } else if (exitCode === 2) {
       summary =
         (typeof data.error === 'string' && data.error.trim()) ||
-        'Tham số lệnh không hợp lệ (exit 2).';
+        'Invalid command arguments (exit 2).';
     } else {
       summary =
         (typeof data.error === 'string' && data.error.trim()) ||
-        'RAT Python CLI báo lỗi khi thực thi (exit 1).';
+        'RAT Python CLI reported an execution error (exit 1).';
     }
   }
 
@@ -222,8 +229,8 @@ export function parseRatCliEnvelope(
     refusalNote,
     latencyMs: typeof envelope.latency_ms === 'number' ? envelope.latency_ms : undefined,
     actions: [
-      { label: 'Xem trạng thái', command: '/rat status' },
-      { label: 'Danh sách công cụ', command: '/rat tools' },
+      { label: 'Workspace status', command: '/rat status' },
+      { label: 'List commands', command: '/rat tools' },
     ],
   };
 }
@@ -231,7 +238,8 @@ export function parseRatCliEnvelope(
 export function executeSlashCommand(
   rawCommand: string,
   documents: WorkspaceDocument[],
-  notes: SmartNote[]
+  notes: SmartNote[],
+  workspaceContext?: SlashWorkspaceContext
 ): ViewSpec {
   const cleaned = rawCommand.trim().replace(/^\/rat\s*/i, '').trim();
   const [sub = 'help', ...rest] = cleaned.split(/\s+/);
@@ -244,21 +252,48 @@ export function executeSlashCommand(
       (sum, d) => sum + d.pages.reduce((pSum, p) => pSum + p.text.length, 0),
       0
     );
+    const hasDocs = documents.length > 0;
+    const summaryParts = [
+      `${documents.length} indexed ${documents.length === 1 ? 'document' : 'documents'} (${totalPages} ${totalPages === 1 ? 'page' : 'pages'} · ${Math.round(totalChars / 1000)}k chars)`,
+      `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`,
+    ];
+    if (typeof workspaceContext?.threadCount === 'number') {
+      summaryParts.push(
+        `${workspaceContext.threadCount} ${workspaceContext.threadCount === 1 ? 'thread' : 'threads'}`
+      );
+    }
+
+    const storageLabel =
+      workspaceContext?.storageMode === 'synced'
+        ? 'Local workspace file (.rat_workspace.json)'
+        : workspaceContext?.storageMode === 'saving'
+          ? 'Syncing to local workspace file'
+          : 'Browser local storage fallback';
+
     return {
       command: '/rat status',
-      title: 'Trạng thái bàn làm việc RAT',
-      summary: `${documents.length} tài liệu đã đánh chỉ mục (${totalPages} trang · ${Math.round(totalChars / 1000)}k ký tự) · ${notes.length} ghi chú đã lưu.`,
-      columns: ['Tài liệu', 'Loại', 'Trang', 'Dung lượng', 'Danh mục'],
-      rows: documents.map((d) => [
-        d.name,
-        d.kind.toUpperCase(),
-        String(d.pages.length),
-        formatBytes(d.sizeBytes),
-        d.category,
-      ]),
+      title: 'RAT Desk Status',
+      summary: summaryParts.join(' · ') + '.',
+      columns: hasDocs ? ['Document', 'Type', 'Pages', 'Size', 'Category'] : ['Metric', 'Value'],
+      rows: hasDocs
+        ? documents.map((d) => [
+            d.name,
+            d.kind.toUpperCase(),
+            String(d.pages.length),
+            formatBytes(d.sizeBytes),
+            d.category,
+          ])
+        : [
+            ['Projects', String(workspaceContext?.projectCount ?? 1)],
+            ['Threads', String(workspaceContext?.threadCount ?? 1)],
+            ['Saved Notes', String(notes.length)],
+            ['Indexed Documents', '0 (open /docs to index PDFs or Markdown)'],
+            ['Active Route', workspaceContext?.activeRoute || 'auto'],
+            ['Storage', storageLabel],
+          ],
       actions: [
-        { label: 'Kiểm tra trùng lặp', command: '/rat dedup' },
-        { label: 'Danh sách công cụ', command: '/rat tools' },
+        { label: 'Check duplicates', command: '/rat dedup' },
+        { label: 'List commands', command: '/rat tools' },
       ],
       source: 'browser-fallback',
       exitCode: 0,
@@ -266,30 +301,45 @@ export function executeSlashCommand(
   }
 
   if (cmd === 'search') {
-    const query = arg || 'tín chỉ';
+    const query = arg;
+    if (!query) {
+      return {
+        command: '/rat search',
+        title: 'Hybrid Document Search',
+        summary: 'Provide a search query after /rat search (for example: /rat search architecture).',
+        columns: ['Usage', 'Example'],
+        rows: [
+          ['/rat search <query>', '/rat search worktree'],
+          ['/docs <query>', 'Open the Documents & PDF tool filtered to your query'],
+        ],
+        actions: [{ label: 'Workspace status', command: '/rat status' }],
+        source: 'browser-fallback',
+        exitCode: 2,
+      };
+    }
+
     const hits = hybridSearchPages(documents, query, { limit: 6 });
     return {
       command: `/rat search ${query}`,
-      title: `Kết quả tìm lai: "${query}"`,
+      title: `Hybrid Search: "${query}"`,
       summary:
         hits.length > 0
-          ? `Tìm thấy ${hits.length} trang khớp bằng BM25 + 3-gram cosine (RRF k=60).`
-          : `Không có trang nào khớp với "${query}" trong ${documents.length} tài liệu hiện có.`,
-      columns: ['Tài liệu', 'Trang', 'Điểm', 'Trích đoạn'],
+          ? `Found ${hits.length} matching ${hits.length === 1 ? 'page' : 'pages'} using BM25 + 3-gram cosine (RRF k=60).`
+          : `No pages matched "${query}" across ${documents.length} indexed ${documents.length === 1 ? 'document' : 'documents'}.`,
+      columns: ['Document', 'Page', 'Score', 'Excerpt'],
       rows: hits.map((h) => [
         h.docName,
-        `trang ${h.pageNumber}`,
+        `p.${h.pageNumber}`,
         h.score.toFixed(2),
         h.snippet.slice(0, 96) + (h.snippet.length > 96 ? '…' : ''),
       ]),
-      actions: [{ label: 'Xem trạng thái chỉ mục', command: '/rat status' }],
+      actions: [{ label: 'Workspace status', command: '/rat status' }],
       source: 'browser-fallback',
       exitCode: 0,
     };
   }
 
   if (cmd === 'dedup') {
-    // Detect duplicate names or very similar normalized text lengths
     const seen = new Map<string, WorkspaceDocument[]>();
     for (const doc of documents) {
       const key = doc.name.toLowerCase().replace(/\s*\(\d+\)|\s*v\d+/g, '').trim();
@@ -300,17 +350,17 @@ export function executeSlashCommand(
     const dupes = Array.from(seen.entries()).filter(([, list]) => list.length > 1);
     return {
       command: '/rat dedup',
-      title: 'Kiểm tra tài liệu trùng lặp',
+      title: 'Duplicate Document Check',
       summary:
         dupes.length === 0
-          ? `Không phát hiện bản sao trùng lặp trong ${documents.length} tài liệu.`
-          : `Phát hiện ${dupes.length} nhóm tài liệu có tên hoặc phiên bản trùng.`,
-      columns: ['Nhóm', 'Số bản', 'Danh sách tệp'],
+          ? `No duplicate documents detected across ${documents.length} indexed ${documents.length === 1 ? 'file' : 'files'}.`
+          : `Detected ${dupes.length} duplicate ${dupes.length === 1 ? 'group' : 'groups'} with matching filenames or versions.`,
+      columns: ['Group', 'Copies', 'Files'],
       rows:
         dupes.length > 0
           ? dupes.map(([key, list]) => [key, String(list.length), list.map((d) => d.name).join(', ')])
-          : [['Toàn bộ thư viện', '0 trùng', 'Tất cả tệp hiện đều duy nhất']],
-      actions: [{ label: 'Xem trạng thái chỉ mục', command: '/rat status' }],
+          : [['Library', '0 duplicates', 'All indexed documents are unique']],
+      actions: [{ label: 'Workspace status', command: '/rat status' }],
       source: 'browser-fallback',
       exitCode: 0,
     };
@@ -319,21 +369,20 @@ export function executeSlashCommand(
   if (cmd === 'tools') {
     return {
       command: '/rat tools',
-      title: 'Danh mục thao tác RAT Kernel & Core',
-      summary: 'Các lệnh chạy trực tiếp ngay tại ô soạn mà không cần rời bàn làm việc.',
-      columns: ['Lệnh / Tiền tố', 'Chức năng', 'Ví dụ'],
+      title: 'RAT Desk Command & Tool Directory',
+      summary: 'Run these commands directly from the composer without leaving your thread.',
+      columns: ['Command', 'Action', 'Example'],
       rows: [
-        ['agent: / @<lane>', 'Chạy tác vụ qua rat_core với kiểm chứng xác định', 'agent: kiểm tra kiến trúc'],
-        ['/handoff', 'Nén phiên làm việc thành bản bàn giao gọn', '/handoff'],
-        ['/vitals · /history · /evolve', 'Mở nhanh tab sức khỏe phiên, lịch sử diff hoặc evolve', '/vitals'],
-        ['ghi chú: <nội dung>', 'Lưu nhanh ghi chú Markdown vào sổ tay', 'ghi chú: việc cần làm'],
-        ['dịch: <đoạn văn>', 'Dịch Anh ↔ Việt cục bộ có chú giải thuật ngữ', 'dịch: Reciprocal Rank Fusion'],
-        ['tìm: <từ khóa>', 'Tìm kiếm lai BM25 + ngữ nghĩa theo trang tệp', 'tìm: Dijkstra'],
-        ['/rat status · /rat dedup', 'Thống kê chỉ mục & kiểm tra tệp trùng lặp', '/rat status'],
+        ['/build · /plan · /architect · /ask', 'Switch active session mode or run one turn in that mode', '/plan refactor auth'],
+        ['/race <prompt>', 'Run selected lanes in parallel isolated git worktrees', '/race fix parser edge case'],
+        ['/trim · /handoff', 'Trim tool sludge or compress context at zero cloud quota', '/trim'],
+        ['/vitals · /history · /evolve', 'Open Health & Quotas, Run History, or Evolve drawer', '/vitals'],
+        ['/docs · /notes · /translate', 'Open modular external tools (PDF index, Notes, En↔Vi)', '/note check diff'],
+        ['/rat status · /rat search · /rat dedup', 'Inspect workspace index, hybrid search, or duplicate files', '/rat status'],
       ],
       actions: [
-        { label: 'Chạy /rat status', command: '/rat status' },
-        { label: 'Mở vitals', command: '/vitals' },
+        { label: 'Workspace status', command: '/rat status' },
+        { label: 'Open vitals', command: '/vitals' },
       ],
       source: 'browser-fallback',
       exitCode: 0,
@@ -342,21 +391,21 @@ export function executeSlashCommand(
 
   return {
     command: '/rat help',
-    title: 'Hướng dẫn lệnh /rat',
-    summary: 'Gõ câu hỏi tự nhiên, tiền tố lệnh hoặc mở nhanh các góc nhìn của rat_core.',
-    columns: ['Lệnh', 'Mô tả'],
+    title: 'RAT Command Guide',
+    summary: 'Ask a direct engineering question, switch modes, race lanes, or invoke local commands.',
+    columns: ['Command', 'Description'],
     rows: [
-      ['agent: <tác vụ>', 'Ủy thác tác vụ cho rat_core (hỗ trợ @claude, @ollama, @agy-claude)'],
-      ['/vitals · /handoff', 'Kiểm tra sức khỏe ngữ cảnh Claude/Antigravity & nén bàn giao'],
-      ['/history · /evolve', 'Xem runlog.jsonl + raw diff hoặc gợi ý cải thiện hệ thống'],
-      ['/rat status', 'Xem toàn bộ tài liệu đã nạp và số trang chỉ mục'],
-      ['/rat search <từ khóa>', 'Chạy tìm kiếm lai dạng bảng ViewSpec'],
-      ['/rat dedup', 'Kiểm tra tệp trùng tên / phiên bản'],
-      ['/rat debug', 'Bật/tắt Chuột Lab kiểm thử trên bản preview'],
+      ['/build · /plan · /architect · /ask', 'Switch session mode (Shift+Tab cycles modes in the composer)'],
+      ['/race <prompt>', 'Race 2–4 agents in isolated git worktrees and score verified diffs'],
+      ['/vitals · /trim · /handoff', 'Inspect session context health, drop tool sludge, or run zero-quota handoff'],
+      ['/history · /evolve', 'Review verified runlog entries, raw diffs, and local improvement suggestions'],
+      ['/docs · /notes · /translate', 'Open modular external tools for PDF search, Markdown notes, or translation'],
+      ['/rat status · /rat search <query>', 'Inspect workspace state or run hybrid BM25 + cosine document search'],
+      ['/rat dedup · /rat tools', 'Check for duplicate documents or view the full command directory'],
     ],
     actions: [
-      { label: 'Xem trạng thái', command: '/rat status' },
-      { label: 'Xem công cụ', command: '/rat tools' },
+      { label: 'Workspace status', command: '/rat status' },
+      { label: 'List commands', command: '/rat tools' },
     ],
     source: 'browser-fallback',
     exitCode: 0,
@@ -373,10 +422,15 @@ export async function executeSlashCommandWithBridge(
   rawCommand: string,
   documents: WorkspaceDocument[],
   notes: SmartNote[],
-  fetchImpl: typeof fetch = globalThis.fetch
+  fetchImpl: typeof fetch = globalThis.fetch,
+  workspaceContext?: SlashWorkspaceContext
 ): Promise<ViewSpec> {
   const argv = parseSlashCommandArgv(rawCommand);
   const subcommand = (argv[0] ?? 'help').toLowerCase();
+
+  if (BROWSER_ONLY_COMMANDS.has(subcommand)) {
+    return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
+  }
 
   try {
     const resp = await fetchImpl('/api/rat/exec', {
@@ -387,34 +441,30 @@ export async function executeSlashCommandWithBridge(
 
     const contentType = resp.headers?.get?.('content-type') ?? '';
     if (!contentType.includes('application/json') && !resp.ok) {
-      return executeSlashCommand(rawCommand, documents, notes);
+      return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
     }
 
     const payload = (await resp.json()) as RatExecResponse;
 
-    // 1. Standard wrapped bridge response: { bridgeAvailable: true, envelope: rat.cli/1 }
     if (payload.bridgeAvailable === true && payload.envelope?.schema === 'rat.cli/1') {
       return parseRatCliEnvelope(payload.envelope, rawCommand);
     }
 
-    // 2. Host explicitly reports local Python bridge unavailable -> graceful browser fallback
     if (payload.bridgeAvailable === false) {
-      return executeSlashCommand(rawCommand, documents, notes);
+      return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
     }
 
-    // 3. Direct top-level rat.cli/1 envelope (e.g. HTTP 400 exit 2 from allowlist / invalid args)
     if (payload.schema === 'rat.cli/1') {
       const errText =
         payload.data && typeof payload.data.error === 'string' ? payload.data.error : '';
       if (BROWSER_ONLY_COMMANDS.has(subcommand) && /not in the RAT CLI allowlist/i.test(errText)) {
-        return executeSlashCommand(rawCommand, documents, notes);
+        return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
       }
       return parseRatCliEnvelope(payload as RatCliEnvelope, rawCommand);
     }
 
-    return executeSlashCommand(rawCommand, documents, notes);
+    return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
   } catch {
-    // Unreachable backend / static preview -> fall back cleanly without throwing
-    return executeSlashCommand(rawCommand, documents, notes);
+    return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
   }
 }

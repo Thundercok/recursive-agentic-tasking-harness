@@ -1,4 +1,23 @@
 export type CoreTaskPhase = 'worktree' | 'running' | 'verifying';
+export type CoreLaneRuntimeStatus = 'worktree' | 'running' | 'verifying' | 'done' | 'error';
+
+export interface CoreLaneRuntimeState {
+  status: CoreLaneRuntimeStatus;
+  detail?: string;
+  verdict?: string;
+  seconds?: number;
+}
+
+export interface RatCoreProgressEvent {
+  phase?: CoreTaskPhase;
+  lane?: string;
+  laneStatus?: CoreLaneRuntimeStatus;
+  detail?: string;
+  verdict?: string;
+  seconds?: number;
+  completedLanes?: number;
+  totalLanes?: number;
+}
 
 export interface ActiveCoreTask {
   prompt: string;
@@ -6,6 +25,12 @@ export interface ActiveCoreTask {
   lanes: string[];
   startedAt: number;
   phase: CoreTaskPhase;
+  phaseDetail?: string;
+  laneStates: Record<string, CoreLaneRuntimeState>;
+  completedLanes: number;
+  totalLanes: number;
+  progressRatio: number;
+  liveFeedback: boolean;
 }
 
 export interface LaneVisualAccent {
@@ -90,6 +115,26 @@ export function formatElapsedSeconds(startedAt: number, now: number = Date.now()
   return `${seconds.toFixed(1)}s`;
 }
 
+export function computeRaceProgressRatio(opts: {
+  phase: CoreTaskPhase;
+  completedLanes: number;
+  totalLanes: number;
+  activeDetails?: number;
+}): number {
+  const total = Math.max(1, opts.totalLanes);
+  const completed = Math.max(0, Math.min(total, opts.completedLanes));
+  if (opts.phase === 'worktree') {
+    return 0.18;
+  }
+  if (opts.phase === 'verifying') {
+    return completed >= total ? 0.92 : 0.84;
+  }
+  // Running phase: 0.30 base + up to 0.54 scaled by completed lanes + small live step signal
+  const laneShare = (completed / total) * 0.54;
+  const stepPulse = opts.activeDetails && opts.activeDetails > 0 ? Math.min(0.08, opts.activeDetails * 0.02) : 0;
+  return Number(Math.min(0.88, 0.30 + laneShare + stepPulse).toFixed(3));
+}
+
 export function buildActiveCoreTask(opts: {
   prompt: string;
   agent?: string;
@@ -102,11 +147,110 @@ export function buildActiveCoreTask(opts: {
     ? raceLanes
     : [opts.agent && opts.agent.trim() ? opts.agent.trim() : 'auto'];
 
+  const laneStates: Record<string, CoreLaneRuntimeState> = {};
+  for (const lane of lanes) {
+    laneStates[lane] = { status: 'worktree' };
+  }
+
   return {
     prompt: opts.prompt.trim(),
     isRace,
     lanes,
     startedAt: opts.startedAt ?? Date.now(),
     phase: 'worktree',
+    phaseDetail: isRace ? `preparing ${lanes.length} worktrees` : 'preparing worktree',
+    laneStates,
+    completedLanes: 0,
+    totalLanes: lanes.length,
+    progressRatio: computeRaceProgressRatio({
+      phase: 'worktree',
+      completedLanes: 0,
+      totalLanes: lanes.length,
+    }),
+    liveFeedback: false,
+  };
+}
+
+export function applyRaceProgressEvent(
+  task: ActiveCoreTask,
+  event: RatCoreProgressEvent
+): ActiveCoreTask {
+  const nextPhase: CoreTaskPhase =
+    event.phase === 'worktree' || event.phase === 'running' || event.phase === 'verifying'
+      ? event.phase
+      : task.phase;
+
+  const nextLaneStates: Record<string, CoreLaneRuntimeState> = { ...task.laneStates };
+  const nextLanes = [...task.lanes];
+
+  if (typeof event.lane === 'string' && event.lane.trim()) {
+    const laneName = event.lane.trim();
+    // If single-lane task started as 'auto' and rat_core resolved concrete lane, replace cleanly
+    if (!task.isRace && nextLanes.length === 1 && nextLanes[0] === 'auto' && laneName !== 'auto') {
+      delete nextLaneStates['auto'];
+      nextLanes[0] = laneName;
+    } else if (!nextLanes.includes(laneName)) {
+      nextLanes.push(laneName);
+    }
+
+    const prevLane = nextLaneStates[laneName] ?? { status: 'running' };
+    const laneStatus: CoreLaneRuntimeStatus =
+      event.laneStatus === 'worktree' ||
+      event.laneStatus === 'running' ||
+      event.laneStatus === 'verifying' ||
+      event.laneStatus === 'done' ||
+      event.laneStatus === 'error'
+        ? event.laneStatus
+        : nextPhase === 'worktree'
+          ? 'worktree'
+          : 'running';
+
+    nextLaneStates[laneName] = {
+      status: laneStatus,
+      detail: typeof event.detail === 'string' && event.detail.trim() ? event.detail.trim() : prevLane.detail,
+      verdict: typeof event.verdict === 'string' ? event.verdict : prevLane.verdict,
+      seconds: typeof event.seconds === 'number' && Number.isFinite(event.seconds) ? event.seconds : prevLane.seconds,
+    };
+  }
+
+  const totalLanes = Math.max(
+    nextLanes.length,
+    typeof event.totalLanes === 'number' && event.totalLanes > 0 ? Math.round(event.totalLanes) : task.totalLanes
+  );
+
+  const countedDone = Object.values(nextLaneStates).filter(
+    (s) => s.status === 'done' || s.status === 'error'
+  ).length;
+  const completedLanes = Math.max(
+    countedDone,
+    typeof event.completedLanes === 'number' && Number.isFinite(event.completedLanes)
+      ? Math.max(0, Math.round(event.completedLanes))
+      : task.completedLanes
+  );
+
+  const activeDetails = Object.values(nextLaneStates).filter((s) => Boolean(s.detail)).length;
+  const progressRatio = Math.max(
+    task.progressRatio,
+    computeRaceProgressRatio({
+      phase: nextPhase,
+      completedLanes,
+      totalLanes,
+      activeDetails,
+    })
+  );
+
+  return {
+    ...task,
+    lanes: nextLanes,
+    phase: nextPhase,
+    phaseDetail:
+      typeof event.detail === 'string' && event.detail.trim()
+        ? event.detail.trim()
+        : task.phaseDetail,
+    laneStates: nextLaneStates,
+    completedLanes,
+    totalLanes,
+    progressRatio,
+    liveFeedback: true,
   };
 }

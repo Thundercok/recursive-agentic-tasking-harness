@@ -8,7 +8,7 @@ import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
 export type PaletteScope = 'all' | 'projects' | 'threads' | 'lanes' | 'actions';
 
-export type PaletteGroup = 'Actions' | 'Agent Lanes' | 'Threads' | 'Projects' | 'Drawers';
+export type PaletteGroup = 'Actions' | 'Agent Lanes' | 'Tools' | 'Threads' | 'Projects' | 'Drawers';
 
 export interface PaletteItem {
   id: string;
@@ -28,8 +28,11 @@ export interface PaletteItem {
     | { type: 'select-lane'; lane: RatCoreLaneSelection }
     | { type: 'toggle-race' }
     | { type: 'run-handoff' }
+    | { type: 'run-trim' }
     | { type: 'toggle-sheet' }
     | { type: 'toggle-theme' }
+    | { type: 'open-tool'; toolId: string }
+    | { type: 'manage-tools' }
     | { type: 'open-drawer'; drawer: 'notebooks' | 'knowledge' | 'vitals' | 'inspector'; subTab?: string };
 }
 
@@ -87,6 +90,7 @@ export interface BuildPaletteInput {
   theme: 'light' | 'dark';
   docCount: number;
   noteCount: number;
+  enabledTools?: Array<{ id: string; name: string; description: string; slashCommands?: Array<{ cmd: string }> }>;
 }
 
 export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
@@ -128,22 +132,32 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       action: { type: 'run-handoff' },
     },
     {
+      id: 'act-trim',
+      group: 'Actions',
+      scope: 'actions',
+      title: 'Run /trim sludge cleanup',
+      subtitle: 'Drop hidden tool sludge in-place using 0 quota',
+      badge: '0 quota',
+      keywords: 'trim sludge diet cleanup context',
+      action: { type: 'run-trim' },
+    },
+    {
       id: 'act-toggle-sheet',
       group: 'Actions',
       scope: 'actions',
-      title: input.sheetOpen ? 'Fold workspace sheet' : 'Unfold workspace sheet',
+      title: input.sheetOpen ? 'Fold to Companion Card' : 'Expand to full-height workbench',
       subtitle: input.sheetOpen
-        ? 'Collapse down to the quiet floating Chuột dock'
-        : 'Expand the unified coding and orchestration stream',
-      keywords: 'fold unfold collapse expand dock',
+        ? 'Collapse to the centered Companion Card'
+        : 'Expand into the full-height workbench with sidebar',
+      keywords: 'fold unfold collapse expand companion workbench',
       action: { type: 'toggle-sheet' },
     },
     {
       id: 'act-toggle-theme',
       group: 'Actions',
       scope: 'actions',
-      title: input.theme === 'light' ? 'Switch to Lantern Evening (Dark)' : 'Switch to Linen Paper (Light)',
-      subtitle: 'Toggle between warm sunlit linen and candlelight dark theme',
+      title: input.theme === 'light' ? 'Switch to Lantern Dark' : 'Switch to Warm Linen Light',
+      subtitle: 'Toggle between warm linen light and charcoal dark workbench',
       keywords: 'theme dark light linen lantern mode',
       action: { type: 'toggle-theme' },
     }
@@ -236,14 +250,39 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
     action: { type: 'create-project' },
   });
 
-  // 5. Quiet Drawers
+  // 5. External Tools (only enabled modules)
+  if (input.enabledTools && input.enabledTools.length > 0) {
+    for (const tool of input.enabledTools) {
+      items.push({
+        id: `tool-${tool.id}`,
+        group: 'Tools',
+        scope: 'actions',
+        title: `Tool: ${tool.name}`,
+        subtitle: tool.description,
+        badge: tool.slashCommands?.[0]?.cmd.trim(),
+        keywords: `tool module external ${tool.id} ${tool.name.toLowerCase()}`,
+        action: { type: 'open-tool', toolId: tool.id },
+      });
+    }
+  }
+  items.push({
+    id: 'tool-manage',
+    group: 'Tools',
+    scope: 'actions',
+    title: 'Manage External Tool Modules…',
+    subtitle: 'Enable or disable Documents/PDF, Notes, and Translation tools',
+    keywords: 'tools plugins modules external enable disable',
+    action: { type: 'manage-tools' },
+  });
+
+  // 6. Drawers
   items.push(
     {
       id: 'drawer-vitals',
       group: 'Drawers',
       scope: 'actions',
       title: 'Open Vitals, Run History & Evolve',
-      subtitle: 'Inspect 7d/5h quotas, host context rot, past diffs, and routing proposals',
+      subtitle: 'Inspect 7d/5h quotas, host context health, past diffs, and routing proposals',
       keywords: 'vitals diagnostics history evolve quotas logs',
       action: { type: 'open-drawer', drawer: 'vitals', subTab: 'vitals' },
     },
@@ -257,22 +296,13 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       action: { type: 'open-drawer', drawer: 'vitals', subTab: 'history' },
     },
     {
-      id: 'drawer-knowledge',
-      group: 'Drawers',
-      scope: 'actions',
-      title: 'Open Knowledge Drawer (Docs, Notes, Translate)',
-      subtitle: `${input.docCount} indexed doc${input.docCount === 1 ? '' : 's'} · ${input.noteCount} note${input.noteCount === 1 ? '' : 's'}`,
-      keywords: 'knowledge documents pdf notes translate glossary',
-      action: { type: 'open-drawer', drawer: 'knowledge', subTab: 'documents' },
-    },
-    {
       id: 'drawer-notebooks',
       group: 'Drawers',
       scope: 'actions',
-      title: 'Open Notebooks Drawer',
-      subtitle: 'Manage projects, rename, archive, or delete conversations',
+      title: 'Toggle Workspace Sidebar',
+      subtitle: 'Browse projects, threads, recent runs, and external tools',
       shortcut: '⌘B',
-      keywords: 'sidebar notebooks conversations archive',
+      keywords: 'sidebar projects threads archive',
       action: { type: 'open-drawer', drawer: 'notebooks' },
     },
     {

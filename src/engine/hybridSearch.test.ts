@@ -98,12 +98,12 @@ test('verifyAnswerAgainstEvidence passes grounded claims and fails hallucinated 
     evidence
   );
   assert.equal(good.passed, true);
-  assert.equal(good.label, 'đạt kiểm tra');
+  assert.equal(good.label, 'grounded');
 
   const bad = verifyAnswerAgainstEvidence(
     'Sinh viên phải nộp lệ phí 950000 đồng và bảo lưu 12 năm.',
     evidence
   );
   assert.equal(bad.passed, false);
-  assert.equal(bad.label, 'chưa khớp nguồn');
+  assert.equal(bad.label, 'unverified');
 });

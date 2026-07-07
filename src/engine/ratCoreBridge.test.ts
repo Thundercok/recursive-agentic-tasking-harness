@@ -200,3 +200,60 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(evolve.by_agent[0].agent, 'ollama');
   assert.equal(evolve.by_agent[0].verified_pct, 100);
 });
+
+test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from synced rat_core', () => {
+  const raceCheck = validateRaceLanes(['agy-orch', 'ollama']);
+  assert.equal(raceCheck.ok, true);
+  if (raceCheck.ok) {
+    assert.deepEqual(raceCheck.lanes, ['agy-orch', 'ollama']);
+  }
+
+  const status = normalizeRatCoreStatus({
+    available: true,
+    auto_triage: true,
+    local_model: 'qwen3:4b-instruct',
+    lean_mode: true,
+    assist_mode: true,
+    chat_health: {
+      level: 'drifting',
+      score: 68,
+      syndrome: 'sludge',
+      reason: 'Hidden tool output grew faster than visible text',
+      prescription: 'Run /trim to drop sludge in-place',
+      recommended_cmd: '/trim',
+      burn_per_turn: 9200,
+      est_turns_left: 6,
+      signal_pct: 48,
+      cache_hit_pct: 74,
+      turn_count: 5,
+      tokens_used: 46000,
+      token_cap: 180000,
+    },
+    diet_savings: {
+      lean_saved_tokens: 12000,
+      cache_read_tokens: 8000,
+      slice_saved_tokens: 3000,
+      radar_saved_tokens: 6000,
+      local_intercept_saved_tokens: 0,
+      handoff_saved_tokens: 15000,
+    },
+    route: { agent: 'agy-orch', reason: 'pinned', triaged_local: false },
+    runtimes: [
+      {
+        name: 'agy-orch',
+        available: true,
+        healthy: true,
+        note: '7d ~80%',
+        d7_rem: 80,
+        h5_rem: 95,
+        quota_source: 'estimated',
+      },
+    ],
+  });
+
+  assert.equal(resolveActiveRuntime(status, 'agy-orch')?.name, 'agy-orch');
+  assert.equal(status.chat_health?.syndrome, 'sludge');
+  assert.equal(status.chat_health?.score, 68);
+  assert.equal(status.chat_health?.recommended_cmd, '/trim');
+  assert.equal(status.diet_savings?.total_saved_tokens, 44000);
+});

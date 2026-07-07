@@ -1,140 +1,145 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@font-face {
-  font-family: 'Patrick Hand';
-  src: url('/fonts/PatrickHand-Regular.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
 /* ============================================================================
-   RAT Desk — Warm Linen Paper & Botanical Sage (Linen) / Candlelight (Lantern)
-   Clean, calm, handmade personal instrument aesthetic
+   RAT Desk V1.0.0 — Tactile Linen Stationery & Studio Notebook Aesthetic
+   Inspired by purpl by tinyant: double-inked cream paper frames, die-cut
+   sticker buttons, watercolor linen contours, cotton weave grain, Patrick Hand
+   greetings, dashed ASK slips — 100% GPU-native CSS (zero SVG turbulence lag)
    ============================================================================ */
 
 :root {
   color-scheme: light;
-  --bg-canvas: #ece5d8;
-  --bg-sidebar: #f5efe3;
-  --bg-surface: #faf5ea;
-  --bg-elevated: #efe8da;
-  --bg-code: #f2ebdd;
+
+  /* 60% Unbleached peasant linen canvas, 30% warm cream notebook surfaces */
+  --bg-canvas: #f0e7d6;
+  --bg-sidebar: #ece3d2;
+  --bg-surface: #fbf6eb;
+  --bg-elevated: #efe6d4;
+  --bg-code: #f2ead9;
 
   --bg: var(--bg-canvas);
   --paper: var(--bg-surface);
   --paper-alt: var(--bg-elevated);
-  --sticker: #fcf8ef;
-  --sticker-rim: #faf5ea;
+  --sticker: #fffdf7;
+  --sticker-rim: #fffdf8;
+  --sticker-edge: rgba(68, 56, 44, 0.18);
 
-  /* Warm espresso-charcoal ink — crisp, calm, high-contrast */
-  --ink: #2f2922;
-  --ink-secondary: #564d42;
-  --muted: #827667;
-  --border: rgba(58, 49, 39, 0.15);
-  --border-ink: rgba(58, 49, 39, 0.36);
-  --border-strong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='p' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.14' numOctaves='3' seed='11' stitchTiles='stitch' result='n'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.23  0 0 0 0 0.196  0 0 0 0 0.157  0 0 0 2.4 -0.45' in='n'/%3E%3C/filter%3E%3Crect width='160' height='160' fill='%233b3228' fill-opacity='0.42'/%3E%3Crect width='160' height='160' filter='url(%23p)'/%3E%3C/svg%3E");
-  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.76' numOctaves='4' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.35 0 0 0 0.18  0 0.30 0 0 0.14  0 0 0.22 0 0.09  0 0 0 1.25 -0.08'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)'/%3E%3C/svg%3E");
-  --hairline: rgba(58, 49, 39, 0.12);
-  --line: #3b3228;
+  /* Warm sepia-espresso ink — WCAG AA+ contrast */
+  --ink: #2b241d;
+  --ink-secondary: #564b3f;
+  --muted: #7b6f60;
+  --border: rgba(58, 46, 36, 0.14);
+  --border-ink: rgba(58, 46, 36, 0.28);
+  --border-strong: rgba(58, 46, 36, 0.42);
+  --hairline: rgba(58, 46, 36, 0.1);
+  --line: #463a2e;
+  --dot-tooth: rgba(68, 56, 44, 0.085);
 
-  /* Calm botanical sage primary & warm muted paper tones */
-  --accent: #476853;
-  --accent-hover: #3a5744;
-  --accent-subtle: #dde6dc;
-  --accent-fg: #faf6ed;
+  /* 10% Botanical moss sage & warm studio accents */
+  --accent: #3f624c;
+  --accent-hover: #32503d;
+  --accent-subtle: rgba(63, 98, 76, 0.13);
+  --accent-fg: #fbf8f1;
 
-  --lavender: #476853;
-  --lavender-soft: rgba(71, 104, 83, 0.13);
-  --lavender-pill: #dde6dc;
-  --lavender-pill-hover: #cfdccd;
-  --marigold: #c7842e;
-  --marigold-soft: rgba(199, 132, 46, 0.16);
-  --butter: #efe4c8;
-  --blush: #d6a49a;
-  --blush-ink: #a65c53;
-  --blush-soft: rgba(214, 164, 154, 0.18);
-  --slate-ink: #3c6072;
-  --slate-soft: rgba(60, 96, 114, 0.13);
+  --lavender: #3f624c;
+  --lavender-soft: rgba(63, 98, 76, 0.12);
+  --lavender-pill: rgba(63, 98, 76, 0.14);
+  --lavender-pill-hover: rgba(63, 98, 76, 0.22);
+  --marigold: #be7c2b;
+  --marigold-soft: rgba(190, 124, 43, 0.15);
+  --butter: #efe3c4;
+  --blush: #c7867c;
+  --blush-ink: #a34d44;
+  --blush-soft: rgba(199, 134, 124, 0.16);
+  --slate-ink: #375b6d;
+  --slate-soft: rgba(55, 91, 109, 0.13);
 
-  --ok: #3a6f4e;
-  --ok-subtle: rgba(58, 111, 78, 0.12);
-  --warn: #a86a1d;
-  --warn-subtle: rgba(168, 106, 29, 0.12);
-  --danger: #b5483d;
-  --danger-subtle: rgba(181, 72, 61, 0.11);
+  /* Semantic state tokens (always paired with explicit text labels) */
+  --ok: #346b49;
+  --ok-subtle: rgba(52, 107, 73, 0.11);
+  --warn: #a66619;
+  --warn-subtle: rgba(166, 102, 25, 0.11);
+  --danger: #b44237;
+  --danger-subtle: rgba(180, 66, 55, 0.1);
 
-  --sheet-shadow: 0 3px 0 rgba(58, 49, 39, 0.08), 0 14px 34px rgba(58, 49, 39, 0.08);
-  --paper-shadow: 0 2px 0 rgba(58, 49, 39, 0.11);
+  --sheet-shadow: 0 18px 42px rgba(47, 39, 30, 0.11), 0 3px 0 rgba(58, 46, 36, 0.07);
+  --paper-shadow: 0 10px 28px rgba(47, 39, 30, 0.11), 0 2px 0 rgba(58, 46, 36, 0.06);
 
+  /* Syntax highlighting (light) */
   --syn-kw: #6b4c9a;
-  --syn-str: #2f6b47;
-  --syn-num: #a85c1b;
-  --syn-cmt: #857a6d;
-  --syn-fn: #2d5d8c;
-  --syn-type: #2a6f75;
-  --syn-diff-add-bg: rgba(58, 111, 78, 0.12);
-  --syn-diff-add-fg: #26593b;
-  --syn-diff-del-bg: rgba(181, 72, 61, 0.11);
-  --syn-diff-del-fg: #9c342b;
-  --syn-diff-hunk: #2d5d8c;
+  --syn-str: #2c6844;
+  --syn-num: #a65a19;
+  --syn-cmt: #827769;
+  --syn-fn: #295986;
+  --syn-type: #266b70;
+  --syn-diff-add-bg: rgba(51, 106, 72, 0.12);
+  --syn-diff-add-fg: #245738;
+  --syn-diff-del-bg: rgba(180, 66, 55, 0.11);
+  --syn-diff-del-fg: #993127;
+  --syn-diff-hunk: #295986;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 html.dark {
   color-scheme: dark;
-  --bg-canvas: #191612;
-  --bg-sidebar: #221d17;
-  --bg-surface: #26211b;
-  --bg-elevated: #312a22;
-  --bg-code: #1e1a15;
+
+  /* 60% Candlelit evening bark, 30% tea-stained dark parchment */
+  --bg-canvas: #191613;
+  --bg-sidebar: #1f1b17;
+  --bg-surface: #25201b;
+  --bg-elevated: #2e2821;
+  --bg-code: #1c1814;
 
   --bg: var(--bg-canvas);
   --paper: var(--bg-surface);
   --paper-alt: var(--bg-elevated);
-  --sticker: #2c251e;
-  --sticker-rim: #26211b;
+  --sticker: #2b251f;
+  --sticker-rim: #342d26;
+  --sticker-edge: rgba(0, 0, 0, 0.45);
 
-  --ink: #f4ede0;
-  --ink-secondary: #d4c9b8;
-  --muted: #9e917e;
-  --border: rgba(244, 237, 224, 0.13);
-  --border-ink: rgba(244, 237, 224, 0.3);
-  --border-strong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='p' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.14' numOctaves='3' seed='11' stitchTiles='stitch' result='n'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.84  0 0 0 0 0.784  0 0 0 0 0.698  0 0 0 2.2 -0.45' in='n'/%3E%3C/filter%3E%3Crect width='160' height='160' fill='%23d6c8b2' fill-opacity='0.38'/%3E%3Crect width='160' height='160' filter='url(%23p)'/%3E%3C/svg%3E");
-  --hairline: rgba(244, 237, 224, 0.11);
-  --line: #d6c8b2;
+  /* Optical-compensated warm ivory parchment ink */
+  --ink: #f3ece0;
+  --ink-secondary: #cdc2b0;
+  --muted: #9a8d7a;
+  --border: rgba(243, 236, 224, 0.12);
+  --border-ink: rgba(243, 236, 224, 0.24);
+  --border-strong: rgba(243, 236, 224, 0.36);
+  --hairline: rgba(243, 236, 224, 0.085);
+  --line: #bcae98;
+  --dot-tooth: rgba(243, 236, 224, 0.055);
 
-  --accent: #7ab18e;
-  --accent-hover: #8fc3a2;
-  --accent-subtle: rgba(122, 177, 142, 0.18);
+  /* 10% Luminous meadow moss & candlelit honey */
+  --accent: #82b895;
+  --accent-hover: #96caa8;
+  --accent-subtle: rgba(130, 184, 149, 0.17);
   --accent-fg: #151e18;
 
-  --lavender: #7ab18e;
-  --lavender-soft: rgba(122, 177, 142, 0.16);
-  --lavender-pill: rgba(122, 177, 142, 0.18);
-  --lavender-pill-hover: rgba(122, 177, 142, 0.28);
+  --lavender: #82b895;
+  --lavender-soft: rgba(130, 184, 149, 0.16);
+  --lavender-pill: rgba(130, 184, 149, 0.17);
+  --lavender-pill-hover: rgba(130, 184, 149, 0.26);
   --marigold: #e0a854;
-  --marigold-soft: rgba(224, 168, 84, 0.18);
+  --marigold-soft: rgba(224, 168, 84, 0.17);
   --butter: #3d3426;
   --blush: #c78f84;
   --blush-ink: #e0a095;
-  --blush-soft: rgba(199, 143, 132, 0.18);
+  --blush-soft: rgba(199, 143, 132, 0.16);
   --slate-ink: #82b3ca;
-  --slate-soft: rgba(130, 179, 202, 0.16);
+  --slate-soft: rgba(130, 179, 202, 0.15);
 
-  --ok: #7dbb93;
-  --ok-subtle: rgba(125, 187, 147, 0.14);
+  --ok: #84be98;
+  --ok-subtle: rgba(132, 190, 152, 0.14);
   --warn: #e0a854;
   --warn-subtle: rgba(224, 168, 84, 0.14);
   --danger: #e0766c;
   --danger-subtle: rgba(224, 118, 108, 0.14);
 
-  --sheet-shadow: 0 4px 0 rgba(0, 0, 0, 0.34), 0 18px 42px rgba(0, 0, 0, 0.42);
-  --paper-shadow: 0 2px 0 rgba(0, 0, 0, 0.32);
+  --sheet-shadow: 0 22px 48px rgba(0, 0, 0, 0.5), 0 3px 0 rgba(0, 0, 0, 0.35);
+  --paper-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), 0 2px 0 rgba(0, 0, 0, 0.3);
 
+  /* Syntax highlighting (dark) */
   --syn-kw: #cbb2eb;
   --syn-str: #93d4a8;
   --syn-num: #ebc078;
@@ -168,6 +173,10 @@ html.dark {
     -moz-osx-font-smoothing: grayscale;
   }
 
+  html.dark body {
+    letter-spacing: 0.008em;
+  }
+
   ::selection {
     background: var(--accent-subtle);
     color: var(--ink);
@@ -183,30 +192,80 @@ html.dark {
   }
 }
 
-/* Calm sunlit warm linen desk backdrop (ultra-subtle sage & warm sand pools — zero noisy patterns) */
+/* ============================================================================
+   Warm Linen Watercolor Contours & Cotton Paper Weave (GPU-native CSS)
+   ============================================================================ */
+
 .rat-desk-backdrop {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(58% 52% at 12% 16%, rgba(164, 190, 166, 0.28) 0%, transparent 66%),
-    radial-gradient(54% 50% at 88% 22%, rgba(232, 206, 168, 0.36) 0%, transparent 64%),
-    radial-gradient(48% 46% at 80% 88%, rgba(214, 197, 174, 0.3) 0%, transparent 65%),
-    radial-gradient(46% 42% at 15% 86%, rgba(178, 198, 176, 0.22) 0%, transparent 62%);
+    /* Fine woven peasant-linen cross-grain */
+    repeating-linear-gradient(
+      0deg,
+      rgba(68, 56, 44, 0.018) 0px,
+      rgba(68, 56, 44, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(68, 56, 44, 0.016) 0px,
+      rgba(68, 56, 44, 0.016) 1px,
+      transparent 1px,
+      transparent 5px
+    ),
+    /* Soft stepped watercolor botanical contour washes (sage, chamomile, rosehip, oat) */
+    radial-gradient(54% 48% at 14% 16%, rgba(126, 158, 121, 0.22) 0%, rgba(126, 158, 121, 0.08) 44%, transparent 72%),
+    radial-gradient(48% 44% at 86% 20%, rgba(226, 191, 120, 0.24) 0%, rgba(226, 191, 120, 0.09) 46%, transparent 72%),
+    radial-gradient(52% 46% at 80% 86%, rgba(207, 153, 138, 0.19) 0%, rgba(207, 153, 138, 0.07) 44%, transparent 72%),
+    radial-gradient(50% 42% at 18% 84%, rgba(183, 162, 128, 0.2) 0%, transparent 68%),
+    linear-gradient(148deg, #f3ecde 0%, #ede3d0 52%, #e8dcc5 100%);
 }
 
 html.dark .rat-desk-backdrop {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(56% 48% at 16% 18%, rgba(102, 146, 117, 0.12) 0%, transparent 66%),
-    radial-gradient(52% 46% at 84% 22%, rgba(201, 149, 86, 0.12) 0%, transparent 64%),
-    radial-gradient(46% 40% at 50% 94%, rgba(145, 118, 86, 0.09) 0%, transparent 64%);
+    repeating-linear-gradient(
+      0deg,
+      rgba(243, 236, 224, 0.018) 0px,
+      rgba(243, 236, 224, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(243, 236, 224, 0.014) 0px,
+      rgba(243, 236, 224, 0.014) 1px,
+      transparent 1px,
+      transparent 5px
+    ),
+    radial-gradient(52% 46% at 15% 15%, rgba(120, 166, 132, 0.13) 0%, transparent 66%),
+    radial-gradient(48% 44% at 86% 22%, rgba(224, 168, 84, 0.12) 0%, transparent 66%),
+    radial-gradient(50% 46% at 78% 86%, rgba(196, 128, 114, 0.1) 0%, transparent 66%),
+    linear-gradient(148deg, #1b1814 0%, #171411 55%, #1d1914 100%);
 }
 
-/* Balanced handwritten display utility — airy letter-spacing & comfortable line-height for readability + warmth */
+/* Subtle notebook dot-grid reading surface */
+.rat-notebook-paper {
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(var(--dot-tooth) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* ============================================================================
+   Typography — Strict 2+1 Pairing (Patrick Hand + Be Vietnam Pro + JetBrains Mono)
+   ============================================================================ */
+
 .font-hand {
   font-family: 'Patrick Hand', 'Be Vietnam Pro', cursive, sans-serif;
-  line-height: 1.32;
-  letter-spacing: 0.022em;
-  word-spacing: 0.03em;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+
+.font-display {
+  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 .font-mono-tabular {
@@ -214,122 +273,274 @@ html.dark .rat-desk-backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-/* Warm paper sheet with organic repeating SVG hand-torn paper-edge border & soft die-cut halo */
-.rat-sheet {
+/* ============================================================================
+   Double-Inked Notebook Frames & Die-Cut Sticker Primitives
+   ============================================================================ */
+
+/* Companion Card shell owns hover state & pointer CSS vars so the masked
+   watercolor/ink-blot bleed sits strictly behind the cream card surface (z-0 vs z-10) */
+.rat-companion-shell {
   position: relative;
+  isolation: isolate;
+  --ink-x: 50%;
+  --ink-y: 50%;
+}
+
+/* Soft organic watercolor & wet-edge ink-blot bleed blooming strictly outward from the border */
+.rat-companion-bleed {
+  position: absolute;
+  inset: -88px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.955);
+  /* Smooth elliptical alpha feather guarantees zero rectangular clipping edges */
+  -webkit-mask-image: radial-gradient(ellipse 64% 64% at 50% 50%, #000 50%, rgba(0, 0, 0, 0.55) 74%, transparent 98%);
+  mask-image: radial-gradient(ellipse 64% 64% at 50% 50%, #000 50%, rgba(0, 0, 0, 0.55) 74%, transparent 98%);
+  background-image:
+    /* Pointer-guided warm sepia-sage watercolor meniscus */
+    radial-gradient(
+      175px 125px at var(--ink-x) var(--ink-y),
+      rgba(63, 98, 76, 0.36) 0%,
+      rgba(190, 124, 43, 0.16) 42%,
+      transparent 76%
+    ),
+    /* Wet-edge ink-blot droplets hugging the outer double-inked rim */
+    radial-gradient(9% 14% at 15% 17%, rgba(63, 98, 76, 0.34) 0%, rgba(63, 98, 76, 0.1) 52%, transparent 82%),
+    radial-gradient(8% 13% at 79% 16%, rgba(190, 124, 43, 0.32) 0%, rgba(190, 124, 43, 0.08) 52%, transparent 82%),
+    radial-gradient(10% 16% at 88% 64%, rgba(163, 77, 68, 0.3) 0%, rgba(163, 77, 68, 0.08) 54%, transparent 82%),
+    radial-gradient(10% 14% at 24% 84%, rgba(70, 58, 46, 0.28) 0%, rgba(70, 58, 46, 0.07) 54%, transparent 82%),
+    /* Outer soft watercolor washes pooling beyond corners */
+    radial-gradient(22% 30% at 14% 21%, rgba(74, 116, 86, 0.32) 0%, rgba(74, 116, 86, 0.12) 45%, transparent 82%),
+    radial-gradient(20% 28% at 86% 22%, rgba(204, 144, 54, 0.3) 0%, rgba(204, 144, 54, 0.11) 45%, transparent 82%),
+    radial-gradient(23% 30% at 85% 79%, rgba(186, 108, 96, 0.28) 0%, rgba(186, 108, 96, 0.1) 45%, transparent 82%),
+    radial-gradient(20% 28% at 15% 79%, rgba(82, 66, 50, 0.24) 0%, rgba(82, 66, 50, 0.08) 45%, transparent 80%);
+  transition:
+    opacity 280ms var(--ease-out),
+    transform 340ms var(--ease-out);
+  will-change: opacity, transform;
+}
+
+.rat-companion-shell:hover .rat-companion-bleed {
+  opacity: 1;
+  transform: scale(1.012);
+}
+
+/* Iconic double-inked Companion Notebook Card with warm ivory vinyl halo */
+.rat-companion-card {
+  position: relative;
+  z-index: 10;
   background-color: var(--bg-surface);
-  border: 2.5px solid transparent;
-  border-radius: 26px 24px 27px 25px / 25px 27px 24px 26px;
+  background-image:
+    radial-gradient(var(--dot-tooth) 1px, transparent 1px),
+    radial-gradient(70% 55% at 0% 0%, rgba(130, 164, 126, 0.08) 0%, transparent 60%),
+    radial-gradient(65% 50% at 100% 100%, rgba(224, 185, 116, 0.09) 0%, transparent 60%);
+  background-size: 18px 18px, 100% 100%, 100% 100%;
+  border: 1.5px solid var(--line);
+  border-radius: 22px;
   box-shadow:
-    0 0 0 4.5px var(--sticker-rim),
-    0 14px 34px rgba(58, 49, 39, 0.1);
+    0 0 0 5px var(--sticker-rim),
+    0 0 0 6.5px var(--border-ink),
+    var(--sheet-shadow);
+  transition:
+    border-color 220ms var(--ease-out),
+    box-shadow 260ms var(--ease-out);
 }
 
-.rat-sheet::before {
-  content: '';
-  position: absolute;
-  inset: -2.5px;
-  border-radius: inherit;
-  padding: 2.5px;
-  background-image: var(--border-strong);
-  background-repeat: repeat;
-  background-size: 160px 160px;
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
+.rat-companion-shell:hover .rat-companion-card {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line) 48%);
+  box-shadow:
+    0 0 0 5px var(--sticker-rim),
+    0 0 0 6.5px color-mix(in srgb, var(--accent) 46%, var(--border-ink) 54%),
+    0 22px 48px rgba(47, 39, 30, 0.14),
+    0 3px 0 rgba(58, 46, 36, 0.08);
 }
 
-/* Tactile antique-notebook SVG fractalNoise grain overlay (kept < 0.08 opacity for crisp text contrast) */
-.rat-sheet::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-image: var(--paper-grain);
-  background-repeat: repeat;
-  background-size: 175px 175px;
-  opacity: 0.072;
-  mix-blend-mode: multiply;
-  pointer-events: none;
-  z-index: 1;
+html.dark .rat-companion-bleed {
+  background-image:
+    radial-gradient(
+      175px 125px at var(--ink-x) var(--ink-y),
+      rgba(130, 184, 149, 0.3) 0%,
+      rgba(224, 168, 84, 0.14) 42%,
+      transparent 76%
+    ),
+    radial-gradient(9% 14% at 15% 17%, rgba(130, 184, 149, 0.3) 0%, rgba(130, 184, 149, 0.08) 52%, transparent 82%),
+    radial-gradient(8% 13% at 79% 16%, rgba(224, 168, 84, 0.28) 0%, rgba(224, 168, 84, 0.07) 52%, transparent 82%),
+    radial-gradient(10% 16% at 88% 64%, rgba(199, 143, 132, 0.26) 0%, rgba(199, 143, 132, 0.06) 54%, transparent 82%),
+    radial-gradient(10% 14% at 24% 84%, rgba(188, 174, 152, 0.22) 0%, rgba(188, 174, 152, 0.05) 54%, transparent 82%),
+    radial-gradient(22% 30% at 14% 21%, rgba(130, 184, 149, 0.28) 0%, rgba(130, 184, 149, 0.1) 45%, transparent 82%),
+    radial-gradient(20% 28% at 86% 22%, rgba(224, 168, 84, 0.26) 0%, rgba(224, 168, 84, 0.09) 45%, transparent 82%),
+    radial-gradient(23% 30% at 85% 79%, rgba(199, 143, 132, 0.24) 0%, rgba(199, 143, 132, 0.08) 45%, transparent 82%),
+    radial-gradient(20% 28% at 15% 79%, rgba(188, 174, 152, 0.17) 0%, transparent 80%);
 }
 
-html.dark .rat-sheet {
+html.dark .rat-companion-card {
+  background-image:
+    radial-gradient(var(--dot-tooth) 1px, transparent 1px),
+    radial-gradient(70% 55% at 0% 0%, rgba(130, 184, 149, 0.07) 0%, transparent 60%),
+    radial-gradient(65% 50% at 100% 100%, rgba(224, 168, 84, 0.06) 0%, transparent 60%);
+  border-color: var(--border-strong);
   box-shadow:
     0 0 0 4px var(--sticker-rim),
-    0 18px 42px rgba(0, 0, 0, 0.46);
+    0 0 0 5.5px var(--border-ink),
+    var(--sheet-shadow);
 }
 
-html.dark .rat-sheet::after {
-  opacity: 0.075;
-  mix-blend-mode: soft-light;
-}
-
-/* Subtle paper card (inside workspace or popovers) */
-.rat-paper-sheet {
-  background-color: var(--sticker);
-  border: 1.5px solid var(--border-ink);
-  box-shadow: var(--paper-shadow);
-}
-
-/* Quiet soft-tinted status pill chip */
-.rat-soft-chip {
-  background-color: var(--bg-elevated);
-  border: 1.25px solid var(--border);
-  border-radius: 9999px;
-}
-
-/* Soft recessed track for inner sub-tabs */
-.rat-nav-track {
-  background-color: var(--bg-elevated);
-  border: 1.25px solid var(--border);
-  border-radius: 9999px;
-}
-
-/* Perched die-cut Chuột sage tag & fold rim pill */
-.rat-chuot-tab {
-  background-color: var(--accent);
-  color: var(--accent-fg);
-  border: 1.7px solid var(--line);
+html.dark .rat-companion-shell:hover .rat-companion-card {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-strong) 54%);
   box-shadow:
-    0 0 0 3.5px var(--bg-surface),
-    0 2px 0 rgba(58, 49, 39, 0.14);
-  border-radius: 9999px;
+    0 0 0 4px var(--sticker-rim),
+    0 0 0 5.5px color-mix(in srgb, var(--accent) 40%, var(--border-ink) 60%),
+    0 24px 54px rgba(0, 0, 0, 0.58),
+    0 3px 0 rgba(0, 0, 0, 0.4);
 }
 
-.rat-rim-pill {
-  background-color: var(--sticker);
-  color: var(--ink);
+/* Double-inked floating popovers & toasts */
+.rat-paper-sheet {
+  background-color: var(--bg-surface);
   border: 1.5px solid var(--line);
   box-shadow:
-    0 0 0 3.5px var(--bg-surface),
-    0 2px 0 rgba(58, 49, 39, 0.11);
-  border-radius: 9999px;
+    0 0 0 3px var(--sticker-rim),
+    0 0 0 4px var(--border),
+    var(--paper-shadow);
+}
+
+html.dark .rat-paper-sheet {
+  border-color: var(--border-strong);
+  box-shadow:
+    0 0 0 2.5px var(--sticker-rim),
+    0 0 0 3.5px var(--border),
+    var(--paper-shadow);
+}
+
+.rat-sheet {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+/* Signature dashed ASK stationery slip for user prompts */
+.rat-ask-slip {
+  background-color: color-mix(in srgb, var(--bg-elevated) 54%, var(--sticker) 46%);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.7);
+}
+
+html.dark .rat-ask-slip {
+  background-color: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-surface) 22%);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.05);
+}
+
+/* Matching warm cream dashed stationery slip for assistant replies */
+.rat-reply-slip {
+  background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
+  border: 1.5px dashed var(--border-ink);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 247, 0.8),
+    0 2px 10px rgba(47, 39, 30, 0.045);
+}
+
+html.dark .rat-reply-slip {
+  background-color: color-mix(in srgb, var(--bg-surface) 88%, var(--sticker) 12%);
+  border-color: var(--border-ink);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 236, 224, 0.04),
+    0 3px 12px rgba(0, 0, 0, 0.2);
+}
+
+/* Cohesive handcrafted stationery composer writing well */
+.rat-composer-well {
+  background-color: var(--sticker);
+  border: 1.5px solid color-mix(in srgb, var(--line) 74%, var(--border-ink) 26%);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 247, 0.9),
+    0 2px 0 rgba(68, 56, 44, 0.07);
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 180ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+.rat-composer-well:focus-within {
+  border-color: var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 247, 0.95),
+    0 0 0 3px var(--accent-subtle),
+    0 2px 0 rgba(68, 56, 44, 0.09);
+}
+
+html.dark .rat-composer-well {
+  background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
+  border-color: var(--border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 236, 224, 0.045),
+    0 2px 0 rgba(0, 0, 0, 0.28);
+}
+
+html.dark .rat-composer-well:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong) 40%);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 236, 224, 0.06),
+    0 0 0 3px var(--accent-subtle),
+    0 2px 0 rgba(0, 0, 0, 0.34);
+}
+
+.rat-composer-rail {
+  border-top: 1px dashed var(--border-ink);
+}
+
+/* Snug, content-hugging inline popover trigger for composer toolbar */
+.rat-inline-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 8px;
+  padding: 0.15rem 0.45rem;
+  line-height: 1.25;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    transform 160ms var(--ease-out),
     background-color 140ms var(--ease-out),
-    box-shadow 160ms var(--ease-out);
+    color 140ms var(--ease-out);
 }
 
-.rat-rim-pill:hover {
+.rat-inline-trigger:hover,
+.rat-inline-trigger[aria-expanded='true'] {
   background-color: var(--bg-elevated);
-  transform: translateY(-1px);
 }
 
-.rat-rim-pill:active {
-  transform: translateY(0) scale(0.98);
+/* Subtle tilted editorial rubber stamp for verified runs */
+.rat-verified-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1.25px solid color-mix(in srgb, var(--ok) 65%, transparent);
+  border-radius: 6px;
+  padding: 0.06rem 0.42rem;
+  color: var(--ok);
+  background-color: var(--ok-subtle);
+  transform: rotate(-1.4deg);
 }
 
-/* Clean handmade rounded pill button */
-.rat-hand-btn {
+/* Quiet reusable chips & nav tracks */
+.rat-soft-chip {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-ink);
+  border-radius: 10px;
+}
+
+.rat-nav-track {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* Die-cut tactile sticker button (purpl-inspired crisp ink border + ivory vinyl rim) */
+.rat-hand-btn,
+.rat-sticker-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -338,124 +549,148 @@ html.dark .rat-sheet::after {
   border: 1.5px solid var(--line);
   background-color: var(--sticker);
   color: var(--ink);
-  box-shadow: 0 2px 0 rgba(58, 49, 39, 0.12);
+  box-shadow:
+    0 0 0 2px var(--sticker-rim),
+    0 2px 0 var(--sticker-edge);
   cursor: pointer;
+  white-space: nowrap;
   transition:
-    transform 160ms var(--ease-out),
     background-color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out);
+    border-color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
 }
 
-.rat-hand-btn:hover:not(:disabled) {
+html.dark .rat-hand-btn,
+html.dark .rat-sticker-btn {
+  border-color: var(--border-strong);
+  box-shadow:
+    0 0 0 1.5px var(--sticker-rim),
+    0 2px 0 var(--sticker-edge);
+}
+
+.rat-hand-btn:hover:not(:disabled),
+.rat-sticker-btn:hover:not(:disabled) {
   background-color: var(--bg-elevated);
   transform: translateY(-1px);
+  box-shadow:
+    0 0 0 2px var(--sticker-rim),
+    0 3px 0 var(--sticker-edge);
 }
 
-.rat-hand-btn:active:not(:disabled) {
-  transform: translateY(0) scale(0.98);
+.rat-hand-btn:active:not(:disabled),
+.rat-sticker-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow:
+    0 0 0 2px var(--sticker-rim),
+    0 0.5px 0 var(--sticker-edge);
 }
 
 .rat-hand-btn-soft {
-  background-color: var(--accent-subtle);
-  border-color: var(--line);
+  background-color: color-mix(in srgb, var(--accent-subtle) 85%, var(--sticker) 15%);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line) 30%);
   color: var(--ink);
 }
 
 .rat-hand-btn-soft:hover:not(:disabled) {
-  background-color: rgba(71, 104, 83, 0.22);
+  background-color: color-mix(in srgb, var(--accent-subtle) 100%, var(--bg-elevated) 20%);
 }
 
 .rat-hand-btn-primary {
   background-color: var(--accent);
-  border-color: var(--line);
+  border-color: var(--accent-hover);
   color: var(--accent-fg);
 }
 
 .rat-hand-btn-primary:hover:not(:disabled) {
   background-color: var(--accent-hover);
-  border-color: var(--line);
 }
 
-/* Real-time race & verification progress pulse animations (compositor-safe) */
-@keyframes rat-verify-ripple {
-  0% {
-    transform: scale(0.9);
-    opacity: 0.8;
-  }
-  75% {
-    transform: scale(2.1);
+/* Segmented Sun / Moon sticker toggle */
+.rat-sunmoon-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--line);
+  background-color: var(--sticker);
+  box-shadow:
+    0 0 0 2px var(--sticker-rim),
+    0 2px 0 var(--sticker-edge);
+}
+
+html.dark .rat-sunmoon-toggle {
+  border-color: var(--border-strong);
+  box-shadow:
+    0 0 0 1.5px var(--sticker-rim),
+    0 2px 0 var(--sticker-edge);
+}
+
+/* ============================================================================
+   Compositor-Only Motion Primitives (<= 220ms, transform + opacity only)
+   ============================================================================ */
+
+@keyframes rat-fade-in {
+  from {
     opacity: 0;
+    transform: translateY(4px);
   }
-  100% {
-    transform: scale(2.1);
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.workspace-fade-in {
+  animation: rat-fade-in 180ms var(--ease-out) both;
+}
+
+@keyframes rat-surface-expand {
+  from {
     opacity: 0;
+    transform: scale(0.988);
   }
-}
-
-@keyframes rat-race-beacon {
-  0% {
-    transform: translateX(0%);
-    opacity: 0.72;
-  }
-  50% {
-    transform: translateX(78%);
+  to {
     opacity: 1;
-  }
-  100% {
-    transform: translateX(0%);
-    opacity: 0.72;
+    transform: scale(1);
   }
 }
 
-@keyframes rat-wave-flow {
-  0% {
-    stroke-dashoffset: 28;
-  }
-  100% {
-    stroke-dashoffset: 0;
-  }
+.rat-surface-expand {
+  animation: rat-surface-expand 200ms var(--ease-out) both;
 }
 
-.rat-verify-ripple {
-  animation: rat-verify-ripple 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.rat-race-beacon {
-  animation: rat-race-beacon 1.9s ease-in-out infinite;
-}
-
-.rat-wave-flow {
-  stroke-dasharray: 14 6;
-  animation: rat-wave-flow 1.1s linear infinite;
-}
-
-/* Snappy, light physical paper sheet unfold with subtle hand-placed micro-settle */
-@keyframes rat-sheet-unfold {
-  0% {
+@keyframes rat-popover-in {
+  from {
     opacity: 0;
-    transform: translateY(12px) scale(0.986, 0.968) rotate(-0.42deg);
+    transform: translateY(-4px) scale(0.985);
   }
-  58% {
+  to {
     opacity: 1;
-    transform: translateY(-1.2px) scale(1.003, 1.005) rotate(0.16deg);
-  }
-  82% {
-    opacity: 1;
-    transform: translateY(0.4px) scale(1.001, 0.998) rotate(-0.05deg);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1, 1) rotate(0deg);
+    transform: translateY(0) scale(1);
   }
 }
 
-.rat-sheet-unfold {
-  transform-origin: center bottom;
-  will-change: transform, opacity;
-  animation: rat-sheet-unfold 320ms cubic-bezier(0.2, 0.9, 0.28, 1) both;
+.rat-popover-in {
+  animation: rat-popover-in 150ms var(--ease-out) both;
 }
 
-/* Crisp compositor-only overlay, drawer, palette, and popover motions */
+@keyframes rat-drawer-slide {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.rat-drawer-slide {
+  animation: rat-drawer-slide 190ms var(--ease-out) both;
+}
+
 @keyframes rat-backdrop-fade {
   from {
     opacity: 0;
@@ -466,176 +701,222 @@ html.dark .rat-sheet::after {
 }
 
 .rat-backdrop-fade {
-  animation: rat-backdrop-fade 180ms ease-out both;
+  animation: rat-backdrop-fade 160ms ease-out both;
 }
 
-@keyframes rat-drawer-slide {
-  from {
-    opacity: 0;
-    transform: translateX(22px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.rat-drawer-slide {
-  will-change: transform, opacity;
-  animation: rat-drawer-slide 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes rat-palette-pop {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.rat-palette-pop {
-  transform-origin: top center;
-  will-change: transform, opacity;
-  animation: rat-palette-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes rat-popover-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.975);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.rat-popover-in {
-  transform-origin: top left;
-  will-change: transform, opacity;
-  animation: rat-popover-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-/* Gentle sunlit botanical meadow breeze animations */
-@keyframes daisy-sway-a {
-  0%,
-  100% {
-    transform: translateY(0px) rotate(0deg);
-  }
-  50% {
-    transform: translateY(-5px) rotate(6deg);
-  }
-}
-
-@keyframes daisy-sway-b {
-  0%,
-  100% {
-    transform: translateY(0px) rotate(0deg);
-  }
-  50% {
-    transform: translateY(4px) rotate(-7deg);
-  }
-}
-
-@keyframes stem-breeze {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  50% {
-    transform: rotate(2.4deg);
-  }
-}
-
-@keyframes meadow-mote-drift {
+/* Real-time multi-agent race beacon progress animation (compositor-safe) */
+@keyframes rat-verify-ripple {
   0% {
-    transform: translate3d(0, 12px, 0) scale(0.8);
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.65);
     opacity: 0;
   }
-  20% {
-    opacity: 0.55;
-  }
-  80% {
-    opacity: 0.45;
-  }
   100% {
-    transform: translate3d(14px, -44px, 0) scale(1.1);
+    transform: scale(1.65);
     opacity: 0;
   }
 }
 
-@keyframes orb-breathe {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
+@keyframes rat-race-beacon {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0.35;
   }
   50% {
-    transform: translate3d(14px, -10px, 0) scale(1.06);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(230%);
+    opacity: 0.35;
   }
 }
 
-@keyframes cup-liquid-wave {
+@keyframes rat-lane-dot-pulse {
   0%,
   100% {
-    transform: translateX(0px);
+    transform: scale(0.9);
+    opacity: 0.6;
   }
   50% {
-    transform: translateX(-3px);
-  }
-}
-
-.daisy-sway-a {
-  animation: daisy-sway-a 7.8s ease-in-out infinite;
-}
-
-.daisy-sway-b {
-  animation: daisy-sway-b 9.4s ease-in-out infinite;
-}
-
-.stem-breeze-left {
-  transform-origin: 12px 100%;
-  animation: stem-breeze 8.6s ease-in-out infinite;
-}
-
-.stem-breeze-right {
-  transform-origin: calc(100% - 14px) 100%;
-  animation: stem-breeze 10.2s ease-in-out 1.4s infinite reverse;
-}
-
-.meadow-mote {
-  animation: meadow-mote-drift 13s ease-in-out infinite;
-}
-
-.orb-breathe {
-  animation: orb-breathe 14s ease-in-out infinite;
-}
-
-.cup-liquid-wave {
-  animation: cup-liquid-wave 3.4s ease-in-out infinite;
-}
-
-.workspace-fade-in {
-  animation: workspace-fade 190ms var(--ease-out) both;
-}
-
-@keyframes workspace-fade {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
-  }
-  to {
+    transform: scale(1.22);
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
-/* Soft paper scrollbar */
+.rat-verify-ripple {
+  animation: rat-verify-ripple 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.rat-race-beacon {
+  will-change: transform, opacity;
+  animation: rat-race-beacon 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.rat-lane-dot-pulse {
+  will-change: transform, opacity;
+  animation: rat-lane-dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rat-caret-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 0.45rem;
+  height: 1em;
+  margin-left: 0.15rem;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background-color: var(--accent);
+  animation: rat-caret-blink 0.95s ease-in-out infinite;
+}
+
+/* Tactile paper-tear & physical notebook-opening expansion choreography */
+@keyframes rat-workbench-unfold {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.986);
+  }
+  45% {
+    opacity: 0.96;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rat-workbench-unfold {
+  animation: rat-workbench-unfold 420ms var(--ease-out) both;
+}
+
+@keyframes rat-tear-sheet-left {
+  0% {
+    transform: translateX(0) rotate(0deg);
+    opacity: 0.98;
+  }
+  18% {
+    transform: translateX(-1.2%) rotate(-0.25deg);
+    opacity: 0.98;
+  }
+  72% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(-108%) rotate(-1.7deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rat-tear-sheet-right {
+  0% {
+    transform: translateX(0) rotate(0deg);
+    opacity: 0.98;
+  }
+  18% {
+    transform: translateX(1.2%) rotate(0.25deg);
+    opacity: 0.98;
+  }
+  72% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(108%) rotate(1.7deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rat-tear-seam-line {
+  0% {
+    opacity: 0.85;
+    transform: translateX(-50%) scaleY(0.12);
+  }
+  26% {
+    opacity: 0.95;
+    transform: translateX(-50%) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) scaleY(1);
+  }
+}
+
+@keyframes rat-tear-fleck {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) rotate(0deg) scale(0.7);
+  }
+  22% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--fleck-dx, 24px)), var(--fleck-dy, 12px))
+      rotate(var(--fleck-rot, 24deg)) scale(0.95);
+  }
+}
+
+.rat-tear-sheet-left {
+  will-change: transform, opacity;
+  transform-origin: left center;
+  animation: rat-tear-sheet-left 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rat-tear-sheet-right {
+  will-change: transform, opacity;
+  transform-origin: right center;
+  animation: rat-tear-sheet-right 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rat-tear-seam-line {
+  will-change: transform, opacity;
+  transform-origin: center top;
+  animation: rat-tear-seam-line 260ms var(--ease-out) both;
+}
+
+.rat-tear-fleck {
+  will-change: transform, opacity;
+  animation: rat-tear-fleck 400ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-fade-in,
+  .rat-surface-expand,
+  .rat-workbench-unfold,
+  .rat-tear-sheet-left,
+  .rat-tear-sheet-right,
+  .rat-tear-seam-line,
+  .rat-tear-fleck,
+  .rat-companion-card,
+  .rat-companion-bleed,
+  .rat-popover-in,
+  .rat-drawer-slide,
+  .rat-backdrop-fade,
+  .rat-verify-ripple,
+  .rat-race-beacon,
+  .rat-lane-dot-pulse,
+  .stream-caret,
+  .rat-hand-btn,
+  .rat-sticker-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Clean custom scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -643,31 +924,10 @@ html.dark .rat-sheet::after {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-ink);
+  background: rgba(124, 113, 99, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workspace-fade-in,
-  .rat-sheet-unfold,
-  .rat-backdrop-fade,
-  .rat-drawer-slide,
-  .rat-palette-pop,
-  .rat-popover-in,
-  .daisy-sway-a,
-  .daisy-sway-b,
-  .stem-breeze-left,
-  .stem-breeze-right,
-  .meadow-mote,
-  .orb-breathe,
-  .cup-liquid-wave,
-  .rat-verify-ripple,
-  .rat-race-beacon,
-  .rat-wave-flow {
-    animation: none !important;
-  }
+  background: rgba(124, 113, 99, 0.46);
 }

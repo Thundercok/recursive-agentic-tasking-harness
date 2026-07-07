@@ -111,7 +111,7 @@ export function makeId(prefix: string): string {
 export function deriveConversationTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/\s+/g, ' ')
-    .replace(/^(agent:|@[\w-]+|dịch:|translate:|tìm:|search:|ghi chú:|note:)\s*/i, '')
+    .replace(/^(agent:|@[\w-]+|\/(build|plan|architect|ask|race|rat|docs|notes|note|translate)|translate:|search:|note:)\s*/i, '')
     .trim();
   if (!cleaned) return 'Untitled thread';
   return cleaned.length > 52 ? `${cleaned.slice(0, 52).trim()}…` : cleaned;

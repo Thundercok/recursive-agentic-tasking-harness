@@ -20,11 +20,12 @@ import {
 
 export interface ServerHealthInfo {
   ok: boolean;
+  version?: string;
   hasGeminiKey: boolean;
   hasPythonBridge: boolean;
   hasRatCore: boolean;
   pythonRunner: string | null;
-  hasExternalHarness: boolean;
+  workspaceStorage?: string;
   model: string;
 }
 

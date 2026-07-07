@@ -3,7 +3,7 @@ import type { DocumentPage, WorkspaceDocument } from '../types';
 function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
-    return [{ pageNumber: 1, heading: 'Trang 1', text: '(Tệp trống)' }];
+    return [{ pageNumber: 1, heading: 'Page 1', text: '(Empty file)' }];
   }
 
   // Prefer splitting on Markdown H1/H2 headers if present
@@ -16,7 +16,7 @@ function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
         const body = headingLine ? lines.slice(1).join('\n').trim() : section.trim();
         return {
           pageNumber: idx + 1,
-          heading: headingLine ?? `Phần ${idx + 1}`,
+          heading: headingLine ?? `Section ${idx + 1}`,
           text: body || section.trim(),
         };
       })
@@ -32,7 +32,7 @@ function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
     if (buffer.length + para.length > charsPerPage && buffer.length > 0) {
       pages.push({
         pageNumber,
-        heading: `Trang ${pageNumber}`,
+        heading: `Page ${pageNumber}`,
         text: buffer.trim(),
       });
       pageNumber += 1;
@@ -45,7 +45,7 @@ function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
   if (buffer.trim()) {
     pages.push({
       pageNumber,
-      heading: `Trang ${pageNumber}`,
+      heading: `Page ${pageNumber}`,
       text: buffer.trim(),
     });
   }
@@ -55,7 +55,6 @@ function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
 
 async function parsePdfFile(file: File): Promise<DocumentPage[]> {
   const pdfjs = await import('pdfjs-dist');
-  // Use bundled ESM worker via Vite asset URL resolution
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
     import.meta.url
@@ -78,12 +77,14 @@ async function parsePdfFile(file: File): Promise<DocumentPage[]> {
     const firstLine = text.split(/[.!?]/)[0]?.slice(0, 68).trim();
     pages.push({
       pageNumber: p,
-      heading: firstLine ? `${firstLine}${firstLine.length >= 68 ? '…' : ''}` : `Trang ${p}`,
-      text: text || '(Trang PDF dạng ảnh — chưa có lớp chữ)',
+      heading: firstLine ? `${firstLine}${firstLine.length >= 68 ? '…' : ''}` : `Page ${p}`,
+      text: text || '(Image-only PDF page — no embedded text layer)',
     });
   }
 
-  return pages.length > 0 ? pages : [{ pageNumber: 1, heading: 'Trang 1', text: '(Không đọc được nội dung PDF)' }];
+  return pages.length > 0
+    ? pages
+    : [{ pageNumber: 1, heading: 'Page 1', text: '(Unable to extract text from PDF)' }];
 }
 
 export async function parseUploadedFile(file: File): Promise<WorkspaceDocument> {
@@ -110,7 +111,7 @@ export async function parseUploadedFile(file: File): Promise<WorkspaceDocument> 
     kind,
     sizeBytes: file.size,
     addedAt: today,
-    category: kind === 'pdf' ? 'Tài liệu PDF' : kind === 'md' ? 'Ghi chú MD' : 'Tệp văn bản',
+    category: kind === 'pdf' ? 'PDF Document' : kind === 'md' ? 'Markdown' : 'Text File',
     pages,
   };
 }

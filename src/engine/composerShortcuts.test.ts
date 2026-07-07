@@ -84,4 +84,19 @@ test('resolveComposerShortcuts adapts to streaming, race mode, prefixes, and att
   });
   assert.equal(fileCtx.mode, 'attachments');
   assert.equal(fileCtx.primaryActionLabel, 'Analyze files');
+
+  const idleCtx = resolveComposerShortcuts({
+    value: '',
+    isStreaming: false,
+    raceMode: false,
+    raceLaneCount: 2,
+    attachmentCount: 0,
+    slashMenuOpen: false,
+  });
+  assert.equal(idleCtx.mode, 'idle');
+  assert.ok(idleCtx.hints.some((h) => h.keys === '⇧Tab' && h.label === 'mode'));
+  assert.equal(
+    idleCtx.hints.some((h) => h.keys === '⌘K'),
+    false
+  );
 });

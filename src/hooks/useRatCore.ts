@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchPrepaidQuota,
+  fetchRatCoreModels,
   normalizeRatCoreEvolve,
   normalizeRatCoreHistory,
   normalizeRatCoreRunResponse,
   normalizeRatCoreStatus,
   normalizeRatCoreVitals,
+  requestRatCoreTrim,
   updatePrepaidQuota,
   type AgentSubView,
   type PrepaidQuotaSnapshot,
@@ -13,17 +15,47 @@ import {
   type RatCoreHandoffResponse,
   type RatCoreHistoryResponse,
   type RatCoreLaneSelection,
+  type RatCoreModelOption,
   type RatCoreProposalResponse,
   type RatCoreRunResponse,
   type RatCoreStatus,
+  type RatCoreTrimResponse,
   type RatCoreVitals,
   type RawLogPreview,
 } from '../engine/ratCoreBridge';
-import { buildActiveCoreTask, type ActiveCoreTask } from '../engine/raceProgress';
+import {
+  applyRaceProgressEvent,
+  buildActiveCoreTask,
+  computeRaceProgressRatio,
+  type ActiveCoreTask,
+  type RatCoreProgressEvent,
+} from '../engine/raceProgress';
+
+export type RatCoreSessionMode = 'build' | 'plan' | 'architect' | 'ask';
+export type RatCoreEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export const RAT_CORE_MODES: readonly RatCoreSessionMode[] = ['build', 'plan', 'architect', 'ask'];
+export const RAT_CORE_EFFORTS: readonly RatCoreEffortLevel[] = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
 
 export interface UseRatCoreReturn {
   pinnedLane: RatCoreLaneSelection;
   setPinnedLane: (lane: RatCoreLaneSelection) => void;
+  sessionMode: RatCoreSessionMode;
+  setSessionMode: (mode: RatCoreSessionMode) => void;
+  cycleSessionMode: () => RatCoreSessionMode;
+  effort: RatCoreEffortLevel;
+  setEffort: (effort: RatCoreEffortLevel) => void;
+  selectedModel: string;
+  setSelectedModel: (model: string) => void;
+  availableModels: RatCoreModelOption[];
+  loadingModels: boolean;
+
   activeSubView: AgentSubView;
   setActiveSubView: (view: AgentSubView) => void;
 
@@ -41,10 +73,12 @@ export interface UseRatCoreReturn {
   runningTask: boolean;
   activeTask: ActiveCoreTask | null;
   runningHandoff: boolean;
+  runningTrim: boolean;
   draftingProposal: boolean;
 
   lastRun: RatCoreRunResponse | null;
   lastHandoff: RatCoreHandoffResponse | null;
+  lastTrim: RatCoreTrimResponse | null;
   lastProposal: RatCoreProposalResponse | null;
 
   selectedRawTaskId: string | null;
@@ -66,13 +100,26 @@ export interface UseRatCoreReturn {
     prompt: string;
     agent?: RatCoreLaneSelection;
     raceAgents?: string[];
+    model?: string;
+    effort?: string;
+    mode?: string;
+    signal?: AbortSignal;
   }) => Promise<RatCoreRunResponse>;
   runHandoff: () => Promise<RatCoreHandoffResponse>;
+  runTrim: () => Promise<RatCoreTrimResponse>;
   draftEvolveProposal: () => Promise<RatCoreProposalResponse>;
 }
 
 export function useRatCore(active: boolean): UseRatCoreReturn {
   const [pinnedLane, setPinnedLane] = useState<RatCoreLaneSelection>('auto');
+  const [sessionMode, setSessionMode] = useState<RatCoreSessionMode>('build');
+  const [effort, setEffort] = useState<RatCoreEffortLevel>('medium');
+  const [selectedModel, setSelectedModel] = useState<string>('default');
+  const [availableModels, setAvailableModels] = useState<RatCoreModelOption[]>([
+    { slug: 'default', label: 'default' },
+  ]);
+  const [loadingModels, setLoadingModels] = useState(false);
+
   const [activeSubView, setActiveSubView] = useState<AgentSubView>('run');
 
   const [status, setStatus] = useState<RatCoreStatus | null>(null);
@@ -89,10 +136,12 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const [runningTask, setRunningTask] = useState(false);
   const [activeTask, setActiveTask] = useState<ActiveCoreTask | null>(null);
   const [runningHandoff, setRunningHandoff] = useState(false);
+  const [runningTrim, setRunningTrim] = useState(false);
   const [draftingProposal, setDraftingProposal] = useState(false);
 
   const [lastRun, setLastRun] = useState<RatCoreRunResponse | null>(null);
   const [lastHandoff, setLastHandoff] = useState<RatCoreHandoffResponse | null>(null);
+  const [lastTrim, setLastTrim] = useState<RatCoreTrimResponse | null>(null);
   const [lastProposal, setLastProposal] = useState<RatCoreProposalResponse | null>(null);
 
   const [selectedRawTaskId, setSelectedRawTaskId] = useState<string | null>(null);
@@ -101,6 +150,16 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
 
   const hasLoadedInitialRef = useRef(false);
   const phaseTimersRef = useRef<number[]>([]);
+
+  const cycleSessionMode = useCallback((): RatCoreSessionMode => {
+    let next: RatCoreSessionMode = 'build';
+    setSessionMode((prev) => {
+      const idx = RAT_CORE_MODES.indexOf(prev);
+      next = RAT_CORE_MODES[(idx + 1) % RAT_CORE_MODES.length];
+      return next;
+    });
+    return next;
+  }, []);
 
   const refreshPrepaidQuota = useCallback(async () => {
     setLoadingQuota(true);
@@ -180,28 +239,58 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, []);
 
-  const inspectRawLog = useCallback(async (taskId: string) => {
-    if (selectedRawTaskId === taskId && rawPreview?.ok) {
-      setSelectedRawTaskId(null);
-      setRawPreview(null);
-      return;
-    }
-    setSelectedRawTaskId(taskId);
-    setLoadingRaw(true);
-    setRawPreview(null);
-    try {
-      const resp = await fetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
-      const data = (await resp.json()) as RawLogPreview;
-      setRawPreview(data);
-    } catch (err) {
-      setRawPreview({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Không đọc được raw log.',
+  // Sync live model catalog from rat_core whenever active lane changes
+  const effectiveModelAgent =
+    pinnedLane !== 'auto'
+      ? pinnedLane
+      : status?.route?.agent || 'agy-claude';
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingModels(true);
+    setSelectedModel('default');
+    void fetchRatCoreModels(effectiveModelAgent)
+      .then((models) => {
+        if (cancelled) return;
+        if (models.length > 0) {
+          setAvailableModels(models);
+        } else {
+          setAvailableModels([{ slug: 'default', label: 'default' }]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingModels(false);
       });
-    } finally {
-      setLoadingRaw(false);
-    }
-  }, [rawPreview?.ok, selectedRawTaskId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveModelAgent]);
+
+  const inspectRawLog = useCallback(
+    async (taskId: string) => {
+      if (selectedRawTaskId === taskId && rawPreview?.ok) {
+        setSelectedRawTaskId(null);
+        setRawPreview(null);
+        return;
+      }
+      setSelectedRawTaskId(taskId);
+      setLoadingRaw(true);
+      setRawPreview(null);
+      try {
+        const resp = await fetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
+        const data = (await resp.json()) as RawLogPreview;
+        setRawPreview(data);
+      } catch (err) {
+        setRawPreview({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Could not read raw log.',
+        });
+      } finally {
+        setLoadingRaw(false);
+      }
+    },
+    [rawPreview?.ok, selectedRawTaskId]
+  );
 
   const clearRawLog = useCallback(() => {
     setSelectedRawTaskId(null);
@@ -226,32 +315,114 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       prompt: string;
       agent?: RatCoreLaneSelection;
       raceAgents?: string[];
+      model?: string;
+      effort?: string;
+      mode?: string;
+      signal?: AbortSignal;
     }): Promise<RatCoreRunResponse> => {
       clearPhaseTimers();
       setRunningTask(true);
       setActiveTask(buildActiveCoreTask(opts));
 
-      // Advance phase indicators honestly while the real /api/rat-core/run request is in flight
       const toRunning = window.setTimeout(() => {
-        setActiveTask((prev) => (prev ? { ...prev, phase: 'running' } : null));
-      }, 450);
+        setActiveTask((prev) =>
+          prev && !prev.liveFeedback
+            ? {
+                ...prev,
+                phase: 'running',
+                progressRatio: Math.max(
+                  prev.progressRatio,
+                  computeRaceProgressRatio({
+                    phase: 'running',
+                    completedLanes: prev.completedLanes,
+                    totalLanes: prev.totalLanes,
+                  })
+                ),
+              }
+            : prev
+        );
+      }, 650);
       const toVerifying = window.setTimeout(() => {
-        setActiveTask((prev) => (prev ? { ...prev, phase: 'verifying' } : null));
-      }, 1500);
+        setActiveTask((prev) =>
+          prev && !prev.liveFeedback
+            ? {
+                ...prev,
+                phase: 'verifying',
+                progressRatio: Math.max(prev.progressRatio, 0.78),
+              }
+            : prev
+        );
+      }, 2400);
       phaseTimersRef.current = [toRunning, toVerifying];
 
+      const effectiveAgent = opts.agent ?? pinnedLane;
+      const effectiveModel = opts.model ?? (selectedModel !== 'default' ? selectedModel : undefined);
+      const effectiveEffort = opts.effort ?? effort;
+      const effectiveMode = opts.mode ?? sessionMode;
+
+      const requestBody = JSON.stringify({
+        prompt: opts.prompt,
+        agent: effectiveAgent && effectiveAgent !== 'auto' ? effectiveAgent : undefined,
+        raceAgents: opts.raceAgents,
+        model: effectiveModel,
+        effort: effectiveEffort,
+        mode: effectiveMode,
+      });
+
       try {
-        const resp = await fetch('/api/rat-core/run', {
+        const resp = await fetch('/api/rat-core/run/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: opts.prompt,
-            agent: opts.agent && opts.agent !== 'auto' ? opts.agent : undefined,
-            raceAgents: opts.raceAgents,
-          }),
+          body: requestBody,
+          signal: opts.signal,
         });
-        const raw = await resp.json();
-        const normalized = normalizeRatCoreRunResponse(raw);
+
+        const contentType = resp.headers.get('content-type') || '';
+        let finalRaw: unknown = null;
+
+        if (contentType.includes('text/event-stream') && resp.body) {
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() ?? '';
+
+            for (const block of blocks) {
+              if (!block.trim()) continue;
+              let eventName = 'message';
+              const dataLines: string[] = [];
+              for (const line of block.split('\n')) {
+                if (line.startsWith('event:')) {
+                  eventName = line.slice(6).trim();
+                } else if (line.startsWith('data:')) {
+                  dataLines.push(line.slice(5).trim());
+                }
+              }
+              if (dataLines.length === 0) continue;
+              try {
+                const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+                if (eventName === 'progress' && parsed && typeof parsed === 'object') {
+                  setActiveTask((prev) =>
+                    prev ? applyRaceProgressEvent(prev, parsed as RatCoreProgressEvent) : null
+                  );
+                } else if (eventName === 'result') {
+                  finalRaw = parsed;
+                }
+              } catch {
+                // ignore malformed SSE chunk
+              }
+            }
+          }
+        } else {
+          finalRaw = await resp.json().catch(() => null);
+        }
+
+        const normalized = normalizeRatCoreRunResponse(finalRaw);
         setLastRun(normalized);
         if (normalized.ok) {
           void refreshHistory();
@@ -259,11 +430,16 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
         }
         return normalized;
       } catch (err) {
+        const isAbort = err instanceof DOMException && err.name === 'AbortError';
         const failed: RatCoreRunResponse = {
           ok: false,
-          available: false,
+          available: !isAbort,
           mode: 'unavailable',
-          reason: err instanceof Error ? err.message : 'Could not connect to rat_core.',
+          reason: isAbort
+            ? 'Run cancelled by user.'
+            : err instanceof Error
+              ? err.message
+              : 'Could not connect to rat_core.',
         };
         setLastRun(failed);
         return failed;
@@ -273,7 +449,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
         setRunningTask(false);
       }
     },
-    [clearPhaseTimers, refreshHistory, refreshStatusAndVitals]
+    [clearPhaseTimers, effort, pinnedLane, refreshHistory, refreshStatusAndVitals, selectedModel, sessionMode]
   );
 
   const runHandoff = useCallback(async (): Promise<RatCoreHandoffResponse> => {
@@ -292,12 +468,24 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
         tokens_before: 0,
         tokens_after: 0,
         used_ollama: false,
-        reason: err instanceof Error ? err.message : 'Không thực hiện được handoff.',
+        reason: err instanceof Error ? err.message : 'Handoff failed.',
       };
       setLastHandoff(failed);
       return failed;
     } finally {
       setRunningHandoff(false);
+    }
+  }, [refreshStatusAndVitals]);
+
+  const runTrim = useCallback(async (): Promise<RatCoreTrimResponse> => {
+    setRunningTrim(true);
+    try {
+      const data = await requestRatCoreTrim();
+      setLastTrim(data);
+      void refreshStatusAndVitals();
+      return data;
+    } finally {
+      setRunningTrim(false);
     }
   }, [refreshStatusAndVitals]);
 
@@ -312,7 +500,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       const failed: RatCoreProposalResponse = {
         ok: false,
         available: false,
-        reason: err instanceof Error ? err.message : 'Không gọi được Ollama.',
+        reason: err instanceof Error ? err.message : 'Could not reach Ollama.',
       };
       setLastProposal(failed);
       return failed;
@@ -321,15 +509,16 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, []);
 
-  // Load status & vitals once when the sheet first unfolds
+  // Load runtime status, prepaid quota, and recent runs immediately so Companion & Sidebar are live
   useEffect(() => {
-    if (active && !hasLoadedInitialRef.current) {
+    if (!hasLoadedInitialRef.current) {
       hasLoadedInitialRef.current = true;
       void refreshStatusAndVitals();
+      void refreshHistory();
     }
-  }, [active, refreshStatusAndVitals]);
+  }, [refreshHistory, refreshStatusAndVitals]);
 
-  // Lazy-load history / evolve when their sub-views become active
+  // Lazy-load evolve when its sub-view becomes active
   useEffect(() => {
     if (!active) return;
     if (activeSubView === 'history' && history === null) {
@@ -342,6 +531,15 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   return {
     pinnedLane,
     setPinnedLane,
+    sessionMode,
+    setSessionMode,
+    cycleSessionMode,
+    effort,
+    setEffort,
+    selectedModel,
+    setSelectedModel,
+    availableModels,
+    loadingModels,
     activeSubView,
     setActiveSubView,
     status,
@@ -357,9 +555,11 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     runningTask,
     activeTask,
     runningHandoff,
+    runningTrim,
     draftingProposal,
     lastRun,
     lastHandoff,
+    lastTrim,
     lastProposal,
     selectedRawTaskId,
     rawPreview,
@@ -373,6 +573,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     clearRawLog,
     runCoreTask,
     runHandoff,
+    runTrim,
     draftEvolveProposal,
   };
 }

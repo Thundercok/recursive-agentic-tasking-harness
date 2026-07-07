@@ -1,0 +1,342 @@
+import fs from 'node:fs';
+import type { Express } from 'express';
+import { MODEL, resolveContainedPath } from './env.ts';
+import { getGeminiApiKey } from './gemini.ts';
+
+export type PrepaidUsageSource = 'chat' | 'agent' | 'qa' | 'translate';
+
+export interface PrepaidUsageEvent {
+  timestamp: string;
+  source: PrepaidUsageSource;
+  tokens: number;
+  model: string;
+}
+
+interface PrepaidQuotaDiskState {
+  balanceTokens: number;
+  usedTokens: number;
+  breakdown: Record<PrepaidUsageSource, number>;
+  recentEvents: PrepaidUsageEvent[];
+  cycleStartedAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceDiskPayload {
+  version: 1;
+  updatedAt: string;
+  projects: unknown[];
+  activeProjectId: string | null;
+  conversations: unknown[];
+  activeConversationId: string | null;
+  notes: unknown[];
+  enabledToolIds: string[];
+}
+
+export interface LocalStoreDeps {
+  hasRatCore: boolean;
+  runRatCorePython: <T = Record<string, unknown>>(
+    script: string,
+    stdinPayload?: unknown,
+    timeoutMs?: number
+  ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
+}
+
+const PREPAID_QUOTA_FILE = resolveContainedPath('.rat_prepaid_quota.json');
+const WORKSPACE_STORE_FILE = resolveContainedPath('.rat_workspace.json');
+const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling
+
+const DEFAULT_PREPAID_BALANCE = (() => {
+  const fromEnv = Number(process.env.RAT_PREPAID_BALANCE_TOKENS);
+  return Number.isFinite(fromEnv) && fromEnv >= 10_000 ? Math.round(fromEnv) : 250_000;
+})();
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  const serialized = JSON.stringify(data, null, 2);
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, serialized, 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+// ── Prepaid Quota Ledger ──
+
+function createInitialPrepaidState(): PrepaidQuotaDiskState {
+  const nowIso = new Date().toISOString();
+  return {
+    balanceTokens: DEFAULT_PREPAID_BALANCE,
+    usedTokens: 0,
+    breakdown: { chat: 0, agent: 0, qa: 0, translate: 0 },
+    recentEvents: [],
+    cycleStartedAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function loadPrepaidQuotaDisk(): PrepaidQuotaDiskState {
+  if (!fs.existsSync(PREPAID_QUOTA_FILE)) {
+    return createInitialPrepaidState();
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(PREPAID_QUOTA_FILE, 'utf8')) as Partial<PrepaidQuotaDiskState>;
+    const base = createInitialPrepaidState();
+    const balanceTokens =
+      typeof raw.balanceTokens === 'number' && Number.isFinite(raw.balanceTokens) && raw.balanceTokens >= 10_000
+        ? Math.round(raw.balanceTokens)
+        : base.balanceTokens;
+    const usedTokens =
+      typeof raw.usedTokens === 'number' && Number.isFinite(raw.usedTokens) && raw.usedTokens >= 0
+        ? Math.round(raw.usedTokens)
+        : 0;
+    const b = (raw.breakdown ?? {}) as Partial<Record<PrepaidUsageSource, number>>;
+    const recentEvents = Array.isArray(raw.recentEvents)
+      ? raw.recentEvents
+          .filter((e): e is PrepaidUsageEvent => Boolean(e && typeof e === 'object' && typeof e.tokens === 'number'))
+          .slice(-12)
+      : [];
+    return {
+      balanceTokens,
+      usedTokens,
+      breakdown: {
+        chat: Math.max(0, Math.round(Number(b.chat) || 0)),
+        agent: Math.max(0, Math.round(Number(b.agent) || 0)),
+        qa: Math.max(0, Math.round(Number(b.qa) || 0)),
+        translate: Math.max(0, Math.round(Number(b.translate) || 0)),
+      },
+      recentEvents,
+      cycleStartedAt: typeof raw.cycleStartedAt === 'string' ? raw.cycleStartedAt : base.cycleStartedAt,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
+    };
+  } catch {
+    return createInitialPrepaidState();
+  }
+}
+
+function savePrepaidQuotaDisk(state: PrepaidQuotaDiskState): void {
+  try {
+    writeJsonAtomic(PREPAID_QUOTA_FILE, state);
+  } catch {
+    // Ignore write failure on read-only environments
+  }
+}
+
+export function recordPrepaidUsage(
+  source: PrepaidUsageSource,
+  tokens: number,
+  model: string = MODEL
+): void {
+  const cleanTokens = Math.max(0, Math.round(tokens));
+  if (cleanTokens <= 0) return;
+  const state = loadPrepaidQuotaDisk();
+  const nowIso = new Date().toISOString();
+  state.usedTokens += cleanTokens;
+  state.breakdown[source] = (state.breakdown[source] || 0) + cleanTokens;
+  state.recentEvents = [
+    ...state.recentEvents.slice(-11),
+    { timestamp: nowIso, source, tokens: cleanTokens, model },
+  ];
+  state.updatedAt = nowIso;
+  savePrepaidQuotaDisk(state);
+}
+
+// ── Local Workspace Store (.rat_workspace.json) ──
+
+function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const projects = Array.isArray(obj.projects) ? obj.projects.slice(0, 200) : null;
+  const conversations = Array.isArray(obj.conversations) ? obj.conversations.slice(0, 500) : null;
+  const notes = Array.isArray(obj.notes) ? obj.notes.slice(0, 500) : [];
+  if (!projects || !conversations) return null;
+
+  const enabledToolIds = Array.isArray(obj.enabledToolIds)
+    ? obj.enabledToolIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0 && id.length <= 48)
+        .slice(0, 24)
+    : ['documents', 'notes', 'translate'];
+
+  return {
+    version: 1,
+    updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt : new Date().toISOString(),
+    projects,
+    activeProjectId: typeof obj.activeProjectId === 'string' ? obj.activeProjectId : null,
+    conversations,
+    activeConversationId: typeof obj.activeConversationId === 'string' ? obj.activeConversationId : null,
+    notes,
+    enabledToolIds,
+  };
+}
+
+function readWorkspaceDisk(): WorkspaceDiskPayload | null {
+  if (!fs.existsSync(WORKSPACE_STORE_FILE)) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(WORKSPACE_STORE_FILE, 'utf8'));
+    return normalizeWorkspacePayload(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): void {
+  // Workspace persistence routes
+  app.get('/api/workspace', (_req, res) => {
+    try {
+      const workspace = readWorkspaceDisk();
+      res.json({
+        ok: true,
+        exists: workspace !== null,
+        workspace,
+        storage: 'local-file',
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to read local workspace file.',
+      });
+    }
+  });
+
+  app.put('/api/workspace', (req, res) => {
+    try {
+      const normalized = normalizeWorkspacePayload(req.body);
+      if (!normalized) {
+        res.status(400).json({
+          ok: false,
+          error: 'Invalid workspace payload. Expected projects and conversations arrays.',
+        });
+        return;
+      }
+
+      normalized.updatedAt = new Date().toISOString();
+      const byteLength = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
+      if (byteLength > MAX_WORKSPACE_BYTES) {
+        res.status(413).json({
+          ok: false,
+          error: 'Workspace payload exceeds the 8 MB local storage safety limit.',
+        });
+        return;
+      }
+
+      writeJsonAtomic(WORKSPACE_STORE_FILE, normalized);
+      res.json({
+        ok: true,
+        updatedAt: normalized.updatedAt,
+        bytes: byteLength,
+        storage: 'local-file',
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to save local workspace file.',
+      });
+    }
+  });
+
+  // Prepaid quota routes
+  async function buildPrepaidQuotaResponse() {
+    const state = loadPrepaidQuotaDisk();
+    let coreRunlogTokens = 0;
+    let creditsRemaining: number | null = null;
+
+    if (deps.hasRatCore) {
+      const script = [
+        'import json',
+        'from rat_core.config import load_config',
+        'from rat_core.runlog import read_entries',
+        'from rat_core.store import WorkspaceStore',
+        'cfg = load_config()',
+        'entries = read_entries(cfg.runlog_file)',
+        'tokens = sum(int(e.tokens or 0) for e in entries if e.tokens)',
+        'credits = WorkspaceStore(cfg).read_credits()',
+        'print(json.dumps({"runlog_tokens": tokens, "credits": credits}))',
+      ].join('\n');
+      const coreRes = await deps.runRatCorePython(script, {}, 3500);
+      if (coreRes.ok && coreRes.data && typeof coreRes.data === 'object') {
+        const d = coreRes.data as { runlog_tokens?: unknown; credits?: unknown };
+        if (typeof d.runlog_tokens === 'number' && Number.isFinite(d.runlog_tokens) && d.runlog_tokens > 0) {
+          coreRunlogTokens = Math.round(d.runlog_tokens);
+        }
+        if (typeof d.credits === 'number' && Number.isFinite(d.credits)) {
+          creditsRemaining = Math.round(d.credits);
+        }
+      }
+    }
+
+    const totalUsed = state.usedTokens + coreRunlogTokens;
+    const remainingTokens = Math.max(0, state.balanceTokens - totalUsed);
+    const usagePct = Math.min(
+      100,
+      Number(((totalUsed / Math.max(1, state.balanceTokens)) * 100).toFixed(1))
+    );
+    const level: 'healthy' | 'warning' | 'critical' =
+      usagePct >= 88 ? 'critical' : usagePct >= 65 ? 'warning' : 'healthy';
+
+    return {
+      ok: true,
+      usedTokens: totalUsed,
+      balanceTokens: state.balanceTokens,
+      remainingTokens,
+      usagePct,
+      level,
+      creditsRemaining,
+      model: MODEL,
+      hasGeminiKey: Boolean(getGeminiApiKey()),
+      breakdown: {
+        chat: state.breakdown.chat,
+        agent: state.breakdown.agent + coreRunlogTokens,
+        qa: state.breakdown.qa,
+        translate: state.breakdown.translate,
+      },
+      recentEvents: state.recentEvents.slice(-6).reverse(),
+      cycleStartedAt: state.cycleStartedAt,
+      updatedAt: state.updatedAt,
+    };
+  }
+
+  app.get('/api/quota/prepaid', async (_req, res) => {
+    try {
+      res.json(await buildPrepaidQuotaResponse());
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to load prepaid quota.',
+      });
+    }
+  });
+
+  app.post('/api/quota/prepaid', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        balanceTokens?: unknown;
+        topUpTokens?: unknown;
+        resetUsage?: unknown;
+      };
+      const state = loadPrepaidQuotaDisk();
+      const nowIso = new Date().toISOString();
+
+      if (body.resetUsage === true) {
+        state.usedTokens = 0;
+        state.breakdown = { chat: 0, agent: 0, qa: 0, translate: 0 };
+        state.recentEvents = [];
+        state.cycleStartedAt = nowIso;
+      }
+
+      if (typeof body.balanceTokens === 'number' && Number.isFinite(body.balanceTokens)) {
+        state.balanceTokens = Math.max(10_000, Math.min(50_000_000, Math.round(body.balanceTokens)));
+      }
+
+      if (typeof body.topUpTokens === 'number' && Number.isFinite(body.topUpTokens) && body.topUpTokens > 0) {
+        state.balanceTokens = Math.min(50_000_000, state.balanceTokens + Math.round(body.topUpTokens));
+      }
+
+      state.updatedAt = nowIso;
+      savePrepaidQuotaDisk(state);
+      res.json(await buildPrepaidQuotaResponse());
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to update prepaid quota.',
+      });
+    }
+  });
+}

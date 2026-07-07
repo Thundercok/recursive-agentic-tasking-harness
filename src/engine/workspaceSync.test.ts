@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDefaultSnapshot, type WorkspaceSnapshot } from './workspaceStore';
+import {
+  buildWorkspaceBundle,
+  compactWorkspaceForStorage,
+  parseImportedWorkspace,
+  reconcileWorkspaceBundles,
+  serializeWorkspaceForExport,
+} from './workspaceSync';
+
+function makeSnapshotWithAttachments(): WorkspaceSnapshot {
+  const base = createDefaultSnapshot();
+  return {
+    ...base,
+    conversations: [
+      {
+        ...base.conversations[0],
+        title: 'Refactor auth middleware',
+        messages: [
+          {
+            id: 'msg-1',
+            role: 'user',
+            content: 'Check this screenshot and refactor.',
+            createdAt: '2026-12-07T10:00:00.000Z',
+            streaming: true,
+            attachments: [
+              {
+                id: 'att-1',
+                name: 'trace.png',
+                mimeType: 'image/png',
+                kind: 'image',
+                sizeBytes: 42000,
+                base64Data: 'iVBORw0KGgoAAAANSUhEUg==',
+                previewDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test('compactWorkspaceForStorage clears streaming flags and strips binary image payloads', () => {
+  const snapshot = makeSnapshotWithAttachments();
+  const compact = compactWorkspaceForStorage(snapshot);
+
+  assert.equal(compact.conversations[0].messages[0].streaming, false);
+  const att = compact.conversations[0].messages[0].attachments?.[0];
+  assert.ok(att);
+  assert.equal(att.name, 'trace.png');
+  assert.equal(att.base64Data, undefined);
+  assert.equal(att.previewDataUrl, undefined);
+});
+
+test('reconcileWorkspaceBundles hydrates from server when server bundle is valid', () => {
+  const browserBundle = buildWorkspaceBundle(createDefaultSnapshot(), [], ['documents', 'notes']);
+  const serverSnapshot = makeSnapshotWithAttachments();
+  const serverBundle = buildWorkspaceBundle(
+    serverSnapshot,
+    [
+      {
+        id: 'note-server',
+        title: 'Release notes',
+        content: 'Ship V1.0.0 workspace sync.',
+        tags: ['release'],
+        updatedAt: '2026-12-07',
+      },
+    ],
+    ['documents', 'notes', 'translate']
+  );
+
+  const result = reconcileWorkspaceBundles(browserBundle, serverBundle);
+  assert.equal(result.source, 'server');
+  assert.equal(result.resolved.conversations[0].title, 'Refactor auth middleware');
+  assert.equal(result.resolved.notes.length, 1);
+  assert.equal(result.resolved.notes[0].id, 'note-server');
+});
+
+test('reconcileWorkspaceBundles migrates substantive browser data when server is empty', () => {
+  const browserSnapshot = makeSnapshotWithAttachments();
+  const browserBundle = buildWorkspaceBundle(browserSnapshot, [], ['documents']);
+
+  const result = reconcileWorkspaceBundles(browserBundle, null);
+  assert.equal(result.source, 'migrate-browser');
+  assert.equal(result.resolved.conversations[0].messages.length, 1);
+});
+
+test('reconcileWorkspaceBundles keeps clean browser default when both server and browser are empty', () => {
+  const emptyBundle = buildWorkspaceBundle(createDefaultSnapshot(), [], ['documents', 'notes', 'translate']);
+  const result = reconcileWorkspaceBundles(emptyBundle, null);
+  assert.equal(result.source, 'browser');
+  assert.equal(result.resolved.conversations[0].messages.length, 0);
+});
+
+test('serializeWorkspaceForExport and parseImportedWorkspace round-trip and reject malformed input', () => {
+  const bundle = buildWorkspaceBundle(
+    makeSnapshotWithAttachments(),
+    [
+      {
+        id: 'note-1',
+        title: 'API audit',
+        content: 'Verify contained paths.',
+        tags: ['security'],
+        updatedAt: '2026-12-07',
+      },
+    ],
+    ['documents', 'translate']
+  );
+
+  const exported = serializeWorkspaceForExport(bundle);
+  const parsed = parseImportedWorkspace(exported);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.bundle.conversations[0].title, 'Refactor auth middleware');
+    assert.equal(parsed.bundle.notes.length, 1);
+    assert.deepEqual(parsed.bundle.enabledToolIds, ['documents', 'translate']);
+  }
+
+  const invalidJson = parseImportedWorkspace('{ not valid json');
+  assert.equal(invalidJson.ok, false);
+
+  const missingFields = parseImportedWorkspace(JSON.stringify({ version: 1, notes: [] }));
+  assert.equal(missingFields.ok, false);
+});
