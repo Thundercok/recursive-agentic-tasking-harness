@@ -1,0 +1,478 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-mood="lantern"], [data-mood="lantern"] *));
+
+@font-face {
+  font-family: 'Patrick Hand';
+  src: url('/fonts/PatrickHand-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@property --sky1 { syntax: "<color>"; inherits: true; initial-value: #EFE6D6; }
+@property --sky2 { syntax: "<color>"; inherits: true; initial-value: #E3D7C1; }
+@property --contour-sage { syntax: "<color>"; inherits: true; initial-value: #C4D2B4; }
+@property --contour-honey { syntax: "<color>"; inherits: true; initial-value: #EEDCA8; }
+@property --contour-rose { syntax: "<color>"; inherits: true; initial-value: #E5C6B7; }
+@property --contour-oat { syntax: "<color>"; inherits: true; initial-value: #D5C4A6; }
+
+/* ---------- Sun Mood: Unbleached Peasant Linen & Cream Notebook Page ---------- */
+:root,
+:root[data-mood="linen"] {
+  --sky1: #EFE6D6;
+  --sky2: #E3D7C1;
+  --contour-sage: #C4D2B4;
+  --contour-honey: #EEDCA8;
+  --contour-rose: #E5C6B7;
+  --contour-oat: #D5C4A6;
+
+  --paper: #FAF4E7;
+  --paper-alt: #F3EAD7;
+  --surface: rgba(250, 244, 231, 0.94);
+  --surface-strong: rgba(252, 248, 238, 0.98);
+  --sticker: #FFFDF7;
+  --sticker-rim: #FFFDF7;
+  --dot-ink: rgba(74, 58, 43, 0.085);
+
+  --ink: #382C22;
+  --muted: #6C5D4D;
+  --line: #46372A;
+  --hairline: rgba(70, 55, 42, 0.16);
+
+  --accent: #5C774F;
+  --accent-fg: #FFFDF7;
+  --blush: #C07360;
+  --honey: #C48E3A;
+  --mint: #C6DAB8;
+  --glow1: #E9D3B0;
+  --glow2: #CEE0C3;
+  --glow3: #ECCEC0;
+  --lip: #C7B69B;
+
+  --ok: #3F6D45;
+  --warn: #A4622F;
+  --danger: #B3473C;
+  --shadow-ink: rgba(58, 44, 32, 0.22);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  transition:
+    --sky1 0.55s ease,
+    --sky2 0.55s ease,
+    --contour-sage 0.55s ease,
+    --contour-honey 0.55s ease,
+    --contour-rose 0.55s ease,
+    --contour-oat 0.55s ease;
+}
+
+/* ---------- Moon Mood: Candlelit Evening Parchment ---------- */
+:root[data-mood="lantern"] {
+  --sky1: #1E1914;
+  --sky2: #28211A;
+  --contour-sage: #394635;
+  --contour-honey: #4F3E2A;
+  --contour-rose: #4B332F;
+  --contour-oat: #3A3025;
+
+  --paper: #2D251E;
+  --paper-alt: #241D17;
+  --surface: rgba(45, 37, 30, 0.95);
+  --surface-strong: rgba(39, 32, 26, 0.98);
+  --sticker: #3A3027;
+  --sticker-rim: #483C31;
+  --dot-ink: rgba(242, 230, 208, 0.08);
+
+  --ink: #F4EAD8;
+  --muted: #C4B6A0;
+  --line: #D8C7AE;
+  --hairline: rgba(216, 199, 174, 0.2);
+
+  --accent: #9CB889;
+  --accent-fg: #1C1712;
+  --blush: #DC927F;
+  --honey: #E3B568;
+  --mint: #4A6648;
+  --glow1: #54412B;
+  --glow2: #394D38;
+  --glow3: #543733;
+  --lip: #16120E;
+
+  --ok: #9FD4A2;
+  --warn: #EAB37C;
+  --danger: #F09289;
+  --shadow-ink: rgba(10, 8, 6, 0.48);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  background: linear-gradient(155deg, var(--sky1), var(--sky2));
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-hand {
+  font-family: 'Patrick Hand', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Fairy-Core Peasant Linen Sky & Botanical Contours ---------- */
+.linen-sky {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  transition: filter 0.9s ease;
+}
+
+.linen-swirl {
+  position: absolute;
+  inset: 0;
+  opacity: 0.76;
+  background:
+    radial-gradient(46% 38% at 14% 20%, color-mix(in srgb, var(--contour-sage) 68%, transparent), transparent 70%),
+    radial-gradient(48% 42% at 86% 18%, color-mix(in srgb, var(--contour-rose) 62%, transparent), transparent 72%),
+    radial-gradient(52% 42% at 52% 54%, color-mix(in srgb, var(--contour-honey) 58%, transparent), transparent 72%),
+    radial-gradient(44% 38% at 24% 84%, color-mix(in srgb, var(--contour-oat) 65%, transparent), transparent 70%),
+    radial-gradient(42% 38% at 82% 82%, color-mix(in srgb, var(--contour-sage) 55%, transparent), transparent 70%);
+}
+
+.linen-blob {
+  position: absolute;
+  border-radius: 58% 42% 55% 45% / 48% 56% 44% 52%;
+  opacity: 0.56;
+  will-change: transform;
+  animation: rat-float 28s ease-in-out infinite alternate;
+  transition: opacity 0.6s var(--ease);
+}
+
+.linen-blob::before,
+.linen-blob::after {
+  content: '';
+  position: absolute;
+  border-radius: inherit;
+}
+
+.linen-blob::before {
+  inset: 0;
+  border: 1.5px solid color-mix(in srgb, var(--line) 24%, transparent);
+}
+
+.linen-blob::after {
+  inset: 16px;
+  border: 1.25px dashed color-mix(in srgb, var(--line) 14%, transparent);
+}
+
+.linen-blob-1 {
+  width: 44vmax;
+  height: 36vmax;
+  left: -14vmax;
+  top: -10vmax;
+  background: linear-gradient(135deg, var(--contour-sage), var(--contour-oat));
+}
+
+.linen-blob-2 {
+  width: 38vmax;
+  height: 34vmax;
+  right: -13vmax;
+  top: 8vh;
+  animation-delay: -9s;
+  background: linear-gradient(210deg, var(--contour-rose), var(--contour-honey));
+}
+
+.linen-blob-3 {
+  width: 34vmax;
+  height: 24vmax;
+  left: 24vw;
+  bottom: -14vmax;
+  animation-delay: -16s;
+  background: linear-gradient(90deg, var(--contour-honey), var(--contour-sage));
+}
+
+@keyframes rat-float {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(1.8vmax, -1.2vmax, 0);
+  }
+}
+
+body[data-desk-state="working"] .linen-blob {
+  opacity: 0.72;
+}
+
+body[data-desk-state="missed"] .linen-sky {
+  filter: saturate(0.68);
+}
+
+/* Tactile woven cotton-linen paper fiber grain */
+.linen-grain {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.3;
+  mix-blend-mode: multiply;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' seed='11'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .31  0 0 0 0 .22  0 0 0 .45 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+:root[data-mood="lantern"] .linen-grain {
+  mix-blend-mode: screen;
+  opacity: 0.09;
+}
+
+/* ---------- Top Floating Notebook Panel (purpl plugin silhouette in warm notebook paper) ---------- */
+.linen-notebook-panel {
+  position: relative;
+  border-radius: 22px;
+  background:
+    radial-gradient(var(--dot-ink) 1px, transparent 1px),
+    radial-gradient(50% 44% at 14% 12%, color-mix(in srgb, var(--glow2) 44%, transparent), transparent 72%),
+    radial-gradient(48% 44% at 88% 88%, color-mix(in srgb, var(--glow3) 42%, transparent), transparent 72%),
+    radial-gradient(46% 40% at 84% 14%, color-mix(in srgb, var(--glow1) 36%, transparent), transparent 70%),
+    var(--paper);
+  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  box-shadow:
+    0 0 0 4px var(--sticker-rim),
+    0 10px 28px -10px var(--shadow-ink),
+    0 4px 0 0 color-mix(in srgb, var(--lip) 65%, transparent);
+  border: 2px solid color-mix(in srgb, var(--line) 82%, transparent);
+}
+
+.linen-notebook-panel::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 16px;
+  pointer-events: none;
+  border: 1.25px solid color-mix(in srgb, var(--line) 12%, transparent);
+}
+
+/* ---------- Bottom Floating Chuột Dialogue & Command Box (purpl Ant box silhouette) ---------- */
+.chuot-dialogue-box {
+  position: relative;
+  border-radius: 20px;
+  background:
+    radial-gradient(45% 65% at 16% 100%, color-mix(in srgb, var(--glow3) 45%, transparent), transparent 72%),
+    radial-gradient(45% 65% at 84% 100%, color-mix(in srgb, var(--glow2) 45%, transparent), transparent 72%),
+    linear-gradient(175deg, color-mix(in srgb, var(--glow1) 18%, var(--paper)), var(--paper) 58%);
+  box-shadow:
+    0 7px 0 -1px color-mix(in srgb, var(--lip) 88%, transparent),
+    0 14px 26px -12px var(--shadow-ink);
+}
+
+.chuot-dialogue-box::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 2.5px solid var(--line);
+  filter: url(#rat-wobble);
+}
+
+.chuot-dialogue-box::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 14px;
+  pointer-events: none;
+  border: 1.4px solid color-mix(in srgb, var(--line) 14%, transparent);
+}
+
+.chuot-dialogue-box > :not(.rat-edge) {
+  position: relative;
+  z-index: 1;
+}
+
+.rat-edge {
+  position: absolute;
+  z-index: 10;
+}
+
+/* ---------- Signature Die-Cut Vinyl Sticker Pop (purpl DNA) ---------- */
+.die-cut {
+  background: var(--sticker);
+  border: 1.75px solid color-mix(in srgb, var(--line) 75%, transparent);
+  box-shadow:
+    0 0 0 3px var(--sticker-rim),
+    0 4px 10px -3px var(--shadow-ink);
+  transition:
+    transform 160ms var(--ease),
+    box-shadow 160ms var(--ease),
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.die-cut:hover:not(:disabled) {
+  transform: translateY(-1.5px) scale(1.02) rotate(0deg) !important;
+  box-shadow:
+    0 0 0 3px var(--sticker-rim),
+    0 7px 14px -4px var(--shadow-ink);
+}
+
+.die-cut:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98) !important;
+}
+
+.die-cut-active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--line);
+  box-shadow:
+    0 0 0 3px var(--sticker-rim),
+    0 5px 12px -3px var(--shadow-ink);
+}
+
+/* Chunky cut-paper sticker lettering (tinyant header pop) */
+.sticker-text-pop {
+  text-shadow:
+    2px 0 0 var(--sticker-rim),
+    -2px 0 0 var(--sticker-rim),
+    0 2px 0 var(--sticker-rim),
+    0 -2px 0 var(--sticker-rim),
+    1.5px 1.5px 0 var(--sticker-rim),
+    -1.5px -1.5px 0 var(--sticker-rim),
+    1.5px -1.5px 0 var(--sticker-rim),
+    -1.5px 1.5px 0 var(--sticker-rim),
+    0 3px 5px color-mix(in srgb, var(--shadow-ink) 60%, transparent);
+}
+
+.rat-sticker {
+  background: var(--sticker);
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px var(--sticker-rim),
+    0 0 0 3.2px color-mix(in srgb, var(--line) 14%, transparent),
+    0 3px 8px -3px var(--shadow-ink);
+}
+
+.rat-hand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 999px;
+  background: var(--sticker);
+  border: 1.75px solid var(--line);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 2.5px var(--sticker-rim),
+    0 3px 7px -3px var(--shadow-ink);
+  transition: transform 150ms var(--ease), background-color 150ms ease;
+}
+
+.rat-hand-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, var(--sticker));
+  transform: translateY(-1px);
+}
+
+.rat-hand-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.rat-stamp {
+  transform: rotate(-3.5deg);
+  transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease;
+}
+
+/* ---------- Subtle Tactile Animations ---------- */
+@keyframes rat-breathe {
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+.rat-breathe {
+  animation: rat-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes rat-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.rat-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--accent);
+  animation: rat-blink 0.8s steps(1) infinite;
+}
+
+@keyframes sparkle-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.sparkle-float {
+  animation: sparkle-float 2.8s ease-in-out infinite;
+}
+
+@keyframes panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.panel-reveal {
+  animation: panel-reveal 180ms var(--ease);
+}
+
+/* Reduced motion / calm mode */
+:root.calm .linen-swirl,
+:root.calm .linen-blob,
+:root.calm .rat-breathe,
+:root.calm .sparkle-float,
+:root.calm .panel-reveal {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .linen-swirl,
+  .linen-blob,
+  .rat-breathe,
+  .sparkle-float,
+  .panel-reveal {
+    animation: none !important;
+  }
+}
+
+/* Accessible focus outline */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -115,7 +115,7 @@ export function hybridSearchPages(
   const queryTokens = tokenize(trimmed, true);
   if (queryTokens.length === 0) return [];
   const uniqueQueryTokens = Array.from(new Set(queryTokens));
-  const queryNgrams = charNgrams(trimmed, 3);
+  const queryNgrams = charNgrams(trimmed, 4);
   const foldedQuery = foldVietnamese(trimmed);
 
   const pages: IndexedPage[] = [];
@@ -137,7 +137,7 @@ export function hybridSearchPages(
         bodyTokens,
         titleTokens,
         tf,
-        ngrams: charNgrams(`${doc.name} ${combined}`, 3),
+        ngrams: charNgrams(`${doc.name} ${combined}`, 4),
       });
     }
   }
@@ -161,18 +161,24 @@ export function hybridSearchPages(
   const k1 = 1.5;
   const b = 0.75;
 
+  const queryBigrams: string[] = [];
+  for (let i = 0; i < queryTokens.length - 1; i += 1) {
+    queryBigrams.push(`${queryTokens[i]} ${queryTokens[i + 1]}`);
+  }
+
   const scored = pages.map((page) => {
     let bm25 = 0;
     const matchedTerms: string[] = [];
     const docLen = Math.max(1, page.bodyTokens.length);
     const headingFolded = foldVietnamese(page.heading ?? '');
     const bodyFolded = foldVietnamese(page.text);
+    const fullFolded = `${foldVietnamese(page.docName)} ${headingFolded} ${bodyFolded}`;
 
     for (const qt of uniqueQueryTokens) {
       const freq = page.tf.get(qt) ?? 0;
       const inTitle = page.titleTokens.has(qt);
       const inHeading = headingFolded.includes(qt);
-      const substringHit = freq === 0 && qt.length >= 4 && bodyFolded.includes(qt);
+      const substringHit = freq === 0 && qt.length >= 5 && bodyFolded.includes(qt);
 
       if (freq > 0 || inTitle || inHeading || substringHit) {
         matchedTerms.push(qt);
@@ -189,6 +195,15 @@ export function hybridSearchPages(
       if (inTitle) bm25 += 0.4;
     }
 
+    // Count adjacent 2-word Vietnamese/English compound phrase matches
+    let bigramMatches = 0;
+    for (const bg of queryBigrams) {
+      if (fullFolded.includes(bg)) {
+        bigramMatches += 1;
+        bm25 += 0.9;
+      }
+    }
+
     // Exact phrase bonus
     if (foldedQuery.length >= 5 && (bodyFolded.includes(foldedQuery) || headingFolded.includes(foldedQuery))) {
       bm25 += 2.2;
@@ -196,12 +211,15 @@ export function hybridSearchPages(
 
     const semantic = cosineSimilarity(queryNgrams, page.ngrams);
     const coverage = matchedTerms.length / uniqueQueryTokens.length;
+    const hasDistinctiveToken = matchedTerms.some((t) => t.length >= 6);
 
     return {
       page,
       bm25,
       semantic,
       coverage,
+      bigramMatches,
+      hasDistinctiveToken,
       matchedTerms,
     };
   });
@@ -216,23 +234,27 @@ export function hybridSearchPages(
   const semRank = new Map<IndexedPage, number>();
   bySemantic.forEach((item, idx) => semRank.set(item.page, idx + 1));
 
-  const minScore = options.minScore ?? 0.22;
+  const minScore = options.minScore ?? 0.28;
 
   const hits: SearchHit[] = [];
   for (const item of scored) {
-    // Evidence gate: require real lexical overlap or strong n-gram semantic match
-    const hasEvidence =
-      item.matchedTerms.length >= 2 ||
-      (item.matchedTerms.length === 1 && (uniqueQueryTokens.length <= 2 || item.bm25 >= 0.8)) ||
-      item.semantic >= 0.24;
+    // Evidence gate: guard against accidental Vietnamese single-syllable collisions
+    const strongShortQuery =
+      uniqueQueryTokens.length <= 2 && item.matchedTerms.length >= 1 && item.bm25 >= 0.7;
+    const strongLongQuery =
+      item.bigramMatches >= 1 ||
+      (item.hasDistinctiveToken && item.matchedTerms.length >= 1) ||
+      (item.coverage >= 0.4 && item.bm25 >= 1.2) ||
+      item.semantic >= 0.48;
 
+    const hasEvidence = strongShortQuery || strongLongQuery;
     if (!hasEvidence) continue;
 
     const rrf =
       1 / (rrfK + (bm25Rank.get(item.page) ?? totalDocs)) +
       1 / (rrfK + (semRank.get(item.page) ?? totalDocs));
 
-    // Combined normalized relevance score (0..100 scale for display & thresholding)
+    // Combined normalized relevance score
     const combined =
       Math.min(1, item.bm25 / 4.5) * 0.55 +
       Math.min(1, item.semantic * 2.2) * 0.25 +

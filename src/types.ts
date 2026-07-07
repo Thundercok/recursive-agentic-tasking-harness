@@ -1,4 +1,6 @@
-export type Mood = 'dusk' | 'blush' | 'night';
+export type Mood = 'linen' | 'lantern';
+
+export type DeskVisibility = 'full' | 'whisper' | 'pocket';
 
 export type WorkspaceTab = 'desk' | 'translate' | 'quiz' | 'notes';
 
