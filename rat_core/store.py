@@ -246,6 +246,29 @@ class WorkspaceStore:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
         return self._project_dir(project_dir) / f"{safe}.jsonl"
 
+    def _ledger_file(self, project_dir: Path, chat_id: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
+        return self._project_dir(project_dir) / f"{safe}.ledger.json"
+
+    def load_ledger(self, project_dir: Path, chat_id: str = "default"):
+        from rat_core.ledger import load_ledger_events
+
+        return load_ledger_events(self._ledger_file(project_dir, chat_id))
+
+    def append_ledger_events(self, project_dir: Path, new_events, chat_id: str = "default"):
+        from rat_core.ledger import replay_ledger, save_ledger_events
+
+        events = self.load_ledger(project_dir, chat_id)
+        if new_events:
+            events.extend(new_events)
+            save_ledger_events(self._ledger_file(project_dir, chat_id), events)
+        return replay_ledger(events)
+
+    def get_session_state(self, project_dir: Path, chat_id: str = "default"):
+        from rat_core.ledger import replay_ledger
+
+        return replay_ledger(self.load_ledger(project_dir, chat_id))
+
     def list_chats(self, project_dir: Path, include_archived: bool = False) -> list[ChatMeta]:
         pdir = self._project_dir(project_dir)
         if not pdir.is_dir():

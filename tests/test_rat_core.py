@@ -448,3 +448,77 @@ def test_shell_slash_and_at_file_completer(tmp_path: Path, monkeypatch) -> None:
 
     file_hits = [c.text for c in comp.get_completions(Document("check @alp"), None)]
     assert "@alpha.py" in file_hits
+
+
+def test_slsc_ledger_replay_and_handoff_preservation(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.ledger import (
+        StateEvent,
+        extract_diff_events,
+        parse_ledger_events_json,
+        render_state_block,
+        replay_ledger,
+    )
+    from rat_core.store import SessionTurn
+
+    evs = [
+        StateEvent(1, "constraint", "no-sidebar", "Keep native Terminal with no sidebar", "user"),
+        StateEvent(1, "decision", "backend", "Use GPU T4", "user"),
+        StateEvent(2, "decision", "backend", "Switch to TPU v5e-8", "user"),
+        StateEvent(2, "task_open", "t1", "Add /undo command", "user"),
+        StateEvent(3, "task_done", "t1", "Implemented /undo", "user"),
+        StateEvent(3, "task_open", "t2", "Verify Kaggle TPU job", "user"),
+    ]
+    st = replay_ledger(evs)
+    assert st.decisions["backend"] == "Switch to TPU v5e-8"
+    assert "no-sidebar" in st.constraints
+    assert "t1" in st.completed_tasks and "t1" not in st.open_tasks
+    assert "t2" in st.open_tasks
+    assert "1 open" in st.badge() and "1 rules" in st.badge()
+
+    diff_evs = extract_diff_events("diff --git a/rat_core/shell.py b/rat_core/shell.py\n+++ b/rat_core/shell.py\n", turn=4)
+    assert len(diff_evs) == 1 and diff_evs[0].key == "rat_core/shell.py"
+
+    parsed = parse_ledger_events_json('```json\n{"events": [{"type": "fact", "key": "cap", "value": "300k"}]}\n```', turn=5)
+    assert len(parsed) == 1 and parsed[0].type == "fact" and parsed[0].value == "300k"
+
+    # Handoff carries ledger events deterministically into the new chat
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    proj = tmp_path / "repo"
+    proj.mkdir()
+    wstate = eng.store.load_state()
+    old_cid = eng.store.create_chat(proj, wstate, title="Old")
+    eng.store.append_turn(proj, SessionTurn.make("agy-claude", "Build ledger", "Done.", "verified", tokens=50_000), chat_id=old_cid)
+    eng.store.append_ledger_events(proj, evs + diff_evs, chat_id=old_cid)
+
+    ho = eng.run_handoff(proj, old_cid, wstate, use_ollama=False)
+    assert ho.ledger_events_carried >= len(evs)
+    assert "[SESSION STATE LEDGER" in ho.summary
+    new_st = eng.store.get_session_state(proj, chat_id=ho.new_chat_id)
+    assert "no-sidebar" in new_st.constraints
+    assert "rat_core/shell.py" in new_st.files
+    assert render_state_block(new_st, "repo").startswith("[SESSION STATE LEDGER")
+
+
+def test_slsc_local_confidence_and_escalation() -> None:
+    from rat_core.engine import assess_local_confidence
+
+    lbl_ok, _ = assess_local_confidence(
+        "What is TCP?",
+        "TCP is a connection-oriented transport protocol providing reliable ordered packet delivery.",
+        other_responses=[
+            "TCP is a reliable connection-oriented transport protocol for ordered packet delivery.",
+        ],
+    )
+    assert lbl_ok == "verified"
+
+    lbl_hedged, _ = assess_local_confidence("Check main.py", "I'm not sure, I cannot access your local files.")
+    assert lbl_hedged == "low"
+
+    lbl_disagree, _ = assess_local_confidence(
+        "Compare X and Y",
+        "Alpha beta gamma delta epsilon zeta eta theta.",
+        other_responses=["Quantum cryptography lattice homomorphic polynomial rings."],
+    )
+    assert lbl_disagree == "low"

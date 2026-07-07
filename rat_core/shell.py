@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, format_age, smooth_bar
+from rat_core.ledger import StateEvent, extract_diff_events
 from rat_core.runlog import read_entries
 from rat_core.store import WakeupState
 
@@ -173,17 +174,23 @@ def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str
     if bar_lane != "claude" and cl and cl.d7_rem is not None:
         others.append(f"cl {cl.d7_rem:.0f}%")
     o_str = (" · " + " · ".join(others)) if others else ""
+    st_badge = engine.store.get_session_state(cwd, chat_id=chat_id).badge()
+    st_part = f"  \033[2m│  state {st_badge}\033[0m" if st_badge else ""
 
     return (
-        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}\033[0m{chat_part}"
+        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}\033[0m{chat_part}{st_part}"
         f"  \033[2m│  ^P proj  ^O chats  ^A agent  ^X arch\033[0m"
     )
 
 
 SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("/handoff", "distill clean state via local Ollama (0 quota) -> new chat"),
+    ("/state", "view/edit SLSC session ledger (+rule, +dec, +task, done)"),
+    ("/verify", "SLSC k=3 local self-consistency check (0 cloud quota)"),
+    ("/handoff", "replay ledger + distill state via local Ollama -> new chat"),
+    ("/diff", "colorized git diff from last turn (or working tree)"),
+    ("/undo", "revert files modified in the last turn"),
     ("/new", "start a fresh chat in current project"),
-    ("/p", "switch project (fzf)"),
+    ("/p", "switch project or browse folders (fzf)"),
     ("/p add", "add current folder (or given path) to project list"),
     ("/p rm", "remove a project from list"),
     ("/cd", "change directory and remember project"),
@@ -192,13 +199,26 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/unarchive", "restore last archived chat"),
     ("/rename", "rename current chat"),
     ("/agent", "pin runtime or return to auto-triage"),
-    ("/quota", "calibrate Antigravity 7d/5h remaining %"),
-    ("/diff", "inspect git diff from last turn"),
+    ("/quota", "calibrate Antigravity 7d/5h % or AI credits"),
     ("/history", "show recent verified runs"),
     ("/clear", "clear screen"),
-    ("/help", "show shortcuts and commands"),
+    ("/help", "show shortcuts, detailed quotas, and commands"),
     ("/quit", "exit wakeup"),
 )
+
+
+def _print_color_diff(diff_text: str) -> None:
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            print(f"\033[1m{ln}\033[0m")
+        elif ln.startswith("@@"):
+            print(f"\033[36m{ln}\033[0m")
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            print(f"\033[32m{ln}\033[0m")
+        elif ln.startswith("-") and not ln.startswith("---"):
+            print(f"\033[31m{ln}\033[0m")
+        else:
+            print(f"\033[2m{ln}\033[0m")
 
 
 def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
@@ -562,9 +582,101 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"\033[36m  renamed ▸ {new_t}\033[0m")
             continue
 
+        if line == "/state" or line.startswith("/state "):
+            rest = line[6:].strip()
+            turn_n = len(store.load_turns(cwd, chat_id=chat_id))
+            if rest.startswith("+rule ") or rest.startswith("+constraint "):
+                val = rest.split(maxsplit=1)[1].strip()
+                if val:
+                    store.append_ledger_events(cwd, [StateEvent(turn_n, "constraint", val[:32], val, "user")], chat_id=chat_id)
+                    print(f"\033[32m  + constraint saved:\033[0m {val}")
+            elif rest.startswith("+dec ") or rest.startswith("+decision "):
+                val = rest.split(maxsplit=1)[1].strip()
+                if val:
+                    store.append_ledger_events(cwd, [StateEvent(turn_n, "decision", val[:32], val, "user")], chat_id=chat_id)
+                    print(f"\033[32m  + decision saved:\033[0m {val}")
+            elif rest.startswith("+task "):
+                val = rest[6:].strip()
+                if val:
+                    key = f"t{len(store.get_session_state(cwd, chat_id=chat_id).open_tasks) + 1}"
+                    store.append_ledger_events(cwd, [StateEvent(turn_n, "task_open", key, val, "user")], chat_id=chat_id)
+                    print(f"\033[32m  + open task [{key}]:\033[0m {val}")
+            elif rest.startswith("done "):
+                key = rest[5:].strip()
+                if key:
+                    store.append_ledger_events(cwd, [StateEvent(turn_n, "task_done", key, "", "user")], chat_id=chat_id)
+                    print(f"\033[32m  ✓ marked done:\033[0m {key}")
+            else:
+                st = store.get_session_state(cwd, chat_id=chat_id)
+                if st.is_empty():
+                    print("\033[2m  session state ledger is empty  (use `/state +rule ...`, `+dec ...`, `+task ...`)\033[0m")
+                else:
+                    print(f"\033[1mSLSC Session State Ledger\033[0m  \033[2m({st.event_count} events replayed)\033[0m")
+                    print("\033[2m" + ("─" * 74) + "\033[0m")
+                    if st.constraints:
+                        print("  \033[33mConstraints:\033[0m")
+                        for _, v in st.constraints.items():
+                            print(f"    • {v}")
+                    if st.decisions:
+                        print("  \033[36mDecisions:\033[0m")
+                        for _, v in st.decisions.items():
+                            print(f"    • {v}")
+                    if st.open_tasks:
+                        print("  \033[35mOpen Tasks:\033[0m")
+                        for k, v in st.open_tasks.items():
+                            print(f"    [ ] \033[1m{k}\033[0m  {v}")
+                    if st.completed_tasks:
+                        print("  \033[32mCompleted:\033[0m")
+                        for k, v in list(st.completed_tasks.items())[-5:]:
+                            print(f"    [x] \033[2m{k}  {v}\033[0m")
+                    if st.files:
+                        print(f"  \033[2mFiles ({len(st.files)}): {', '.join(st.files[-10:])}\033[0m")
+            continue
+
+        if line.startswith("/verify "):
+            q = line[8:].strip()
+            if not q:
+                print("\033[33m  usage: /verify <question>\033[0m")
+                continue
+            try:
+                with _LiveSpinner("ollama SLSC k=3 verify"):
+                    best, ep_lbl, ep_note, _ = engine.execute_slsc_verify(q, cwd, k=3)
+                if ep_lbl == "verified":
+                    print(f"  \033[32m✓ SLSC verified\033[0m \033[2m({ep_note} · 0 cloud quota)\033[0m")
+                else:
+                    print(f"  \033[33m⚠ SLSC low confidence\033[0m \033[2m({ep_note} · recommend cloud agent)\033[0m")
+                console.print(Markdown(best))
+            except Exception as exc:
+                print(f"\033[31m  verify failed: {exc}\033[0m")
+            continue
+
         if line == "/diff":
             turns = store.load_turns(cwd, chat_id=chat_id, limit=1)
-            print(turns[-1].diff if (turns and turns[-1].diff.strip()) else "\033[2m  no diff in last turn\033[0m")
+            diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
+            if not diff_txt and (cwd / ".git").exists():
+                proc = subprocess.run(["git", "diff"], cwd=str(cwd), capture_output=True, text=True, check=False)
+                diff_txt = proc.stdout.strip()
+            if diff_txt:
+                _print_color_diff(diff_txt)
+            else:
+                print("\033[2m  no diff in last turn or working tree\033[0m")
+            continue
+
+        if line == "/undo":
+            if not (cwd / ".git").exists():
+                print("\033[33m  /undo requires a git repository\033[0m")
+                continue
+            turns = store.load_turns(cwd, chat_id=chat_id, limit=1)
+            diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
+            touched = [e.key for e in extract_diff_events(diff_txt, turn=0)]
+            if not touched:
+                print("\033[2m  no modified files recorded in the last turn\033[0m")
+                continue
+            proc = subprocess.run(["git", "checkout", "--", *touched], cwd=str(cwd), capture_output=True, text=True, check=False)
+            if proc.returncode == 0:
+                print(f"\033[33m  ↺ reverted {len(touched)} file(s):\033[0m {', '.join(touched)}")
+            else:
+                print(f"\033[31m  undo failed: {proc.stderr.strip()}\033[0m")
             continue
 
         if line in ("/h", "/history"):
@@ -683,7 +795,13 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             if streamed:
                 print()
             ic = "\033[32m✓\033[0m" if out.verdict.status == "verified" else ("\033[33m◐\033[0m" if out.verdict.status == "low" else "\033[31m✕\033[0m")
-            tag = " \033[32m(auto-triage · 0 quota)\033[0m" if out.triaged_local else (f" · {out.result.tokens // 1000}k tok" if out.result.tokens else "")
+            if out.escalated_from:
+                tag = f" \033[33m(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
+            elif out.triaged_local:
+                ep_s = " · verified" if out.epistemic_label == "verified" else (" · low conf" if out.epistemic_label == "low" else "")
+                tag = f" \033[32m(auto-triage · 0 quota{ep_s})\033[0m"
+            else:
+                tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
             print(f"  {ic} \033[2mWorked for {out.result.wall_seconds:.1f}s · {out.result.agent_name}{tag}\033[0m")
             for u in out.verdict.unsupported_claims:
                 print(f"  \033[33m! unverified: {u}\033[0m")
@@ -696,7 +814,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"\033[31m{out.result.stderr.strip()}\033[0m")
             if out.result.diff.strip():
                 nf, ins, dels = diff_stats(out.result.diff)
-                print(f"  \033[2m{nf} files changed\033[0m \033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff to review)\033[0m")
+                print(f"  \033[2m{nf} files changed\033[0m \033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff · /undo)\033[0m")
         except KeyboardInterrupt:
             print("\n\033[33m  ✕ cancelled current turn\033[0m")
         except Exception as exc:
