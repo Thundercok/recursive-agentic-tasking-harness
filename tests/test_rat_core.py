@@ -1359,3 +1359,71 @@ def test_conversational_prompts_never_match_substring_symbols_or_hijack_submit(t
     asyncio.run(_assist_and_submit_async(ctx, "idk, làm the best"))
     asyncio.run(_assist_and_submit_async(ctx, "fix synthetic_side_b"))
     assert submitted == ["idk, làm the best", "fix synthetic_side_b"]
+
+
+def test_multi_signal_scout_traceback_diff_callgraph_and_silent_radar(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.store import SessionTurn
+    from rat_core.token_diet import build_repo_radar, scout_candidate_targets
+    from rat_core.verifier import VerificationReport
+
+    repo = _git_repo(tmp_path)
+    (repo / "core.py").write_text(
+        'def compute_vitality_score(turns):\n    """Compute chat health vitality score."""\n    return 95\n',
+        encoding="utf-8",
+    )
+    (repo / "caller.py").write_text(
+        "from core import compute_vitality_score\ndef render_status_bar(t):\n    return compute_vitality_score(t)\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "add core and caller"], cwd=repo, check=True, capture_output=True)
+
+    # Uncommitted git diff hunk in core.py
+    (repo / "core.py").write_text(
+        'def compute_vitality_score(turns):\n    """Compute chat health vitality score."""\n    return 99\n',
+        encoding="utf-8",
+    )
+
+    # 1. 1-hop caller enrichment
+    hits_sym = scout_candidate_targets("check compute_vitality_score", repo)
+    assert any(h.symbol == "compute_vitality_score" and h.source == "symbol" for h in hits_sym)
+    assert any(h.symbol == "render_status_bar" and h.source == "caller" for h in hits_sym)
+
+    # 2. Traceback signal
+    hits_tb = scout_candidate_targets('Traceback: File "caller.py", line 3, in render_status_bar', repo)
+    assert hits_tb and hits_tb[0].source == "traceback" and hits_tb[0].symbol == "render_status_bar"
+
+    # 3. Ambient git diff signal (Ctrl+G with empty draft vs normal submit)
+    assert scout_candidate_targets("", repo, include_ambient=False) == []
+    hits_amb = scout_candidate_targets("", repo, include_ambient=True)
+    assert any(h.source == "diff" and h.symbol == "compute_vitality_score" for h in hits_amb)
+
+    # 4. Silent Repo Radar + multi-turn dedup
+    r1, r1_hits, r1_saved = build_repo_radar("check compute_vitality_score", repo, [])
+    assert "[REPO RADAR" in r1 and r1_hits and r1_saved > 0
+    assert build_repo_radar("idk, làm the best", repo, []) == ("", [], 0)
+    prev_turns = [SessionTurn.make("agy-claude", "check compute_vitality_score", "ok", "verified")]
+    _r2, r2_hits, _ = build_repo_radar("why does compute_vitality_score return 99", repo, prev_turns)
+    assert not any(h.symbol == "compute_vitality_score" for h in r2_hits)
+
+    # 5. WakeupEngine.execute_chat_turn injects Radar into full_prompt but keeps stored turn clean
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    seen_prompts: list[str] = []
+    monkeypatch.setattr(eng, "choose_agent", lambda **_kw: RouteDecision("agy-claude", "test", ()))
+
+    def fake_once(agent, prompt, **_kw):
+        seen_prompts.append(prompt)
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "ok")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.execute_chat_turn("check compute_vitality_score", repo, "c_radar", st, pinned_agent="agy-claude")
+    assert "[REPO RADAR" in seen_prompts[-1]
+    stored = eng.store.load_turns(repo, chat_id="c_radar")
+    assert stored[-1].prompt == "check compute_vitality_score"
+
+    eng.execute_chat_turn("idk, làm the best", repo, "c_casual", st, pinned_agent="agy-claude")
+    assert "[REPO RADAR" not in seen_prompts[-1]

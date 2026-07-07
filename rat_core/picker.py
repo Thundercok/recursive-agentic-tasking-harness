@@ -161,6 +161,150 @@ def inline_select(
     return asyncio.run(inline_select_async(title, items, expect_keys=expect_keys, max_visible=max_visible))
 
 
+async def inline_multiselect_async(
+    title: str,
+    items: list[tuple[str, str]],
+    preselected: set[str] | None = None,
+    max_visible: int = 9,
+) -> list[str] | None:
+    """Borderless floating multi-select inline picker (Space/Tab toggle, ^A all, Enter apply)."""
+    if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+
+    state: dict[str, object] = {"query": "", "idx": 0}
+    checked: set[str] = set(preselected or set())
+    plain_items = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in items]
+
+    def _filtered() -> list[tuple[str, str]]:
+        q = str(state["query"]).lower().strip()
+        if not q:
+            return [(k, lbl) for k, lbl, _ in plain_items]
+        terms = q.split()
+        return [(k, lbl) for k, lbl, pl in plain_items if all(t in pl for t in terms)]
+
+    def _render() -> ANSI:
+        q = str(state["query"])
+        vis = _filtered()
+        idx = int(state["idx"])
+        if vis:
+            idx = max(0, min(idx, len(vis) - 1))
+            state["idx"] = idx
+        else:
+            idx = 0
+
+        lines: list[str] = [
+            f"  \033[36m{title}\033[0m \033[2m▸\033[0m {q}\033[7m \033[0m  "
+            f"\033[2m(Space toggle · ^A all · Enter apply · Esc)\033[0m"
+        ]
+        if not vis:
+            lines.append("  \033[2m  no matches\033[0m")
+        else:
+            start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
+            window = vis[start : start + max_visible]
+            for offset, (k, lbl) in enumerate(window):
+                real_i = start + offset
+                cur = "\033[1;36m▸\033[0m" if real_i == idx else " "
+                if k == "__RAW__":
+                    lines.append(f"  {cur}     {lbl}")
+                else:
+                    mark = "\033[32m[✓]\033[0m" if k in checked else "\033[2m[ ]\033[0m"
+                    txt = f"\033[1m{lbl}\033[0m" if real_i == idx else lbl
+                    lines.append(f"  {cur} {mark} {txt}")
+        return ANSI("\n".join(lines))
+
+    kb = KeyBindings()
+
+    @kb.add("up")
+    @kb.add("c-p")
+    def _up(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) - 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("down")
+    @kb.add("c-n")
+    def _down(ev) -> None:
+        vis = _filtered()
+        if vis:
+            state["idx"] = (int(state["idx"]) + 1) % len(vis)
+            ev.app.invalidate()
+
+    @kb.add("space")
+    @kb.add("tab")
+    def _toggle(ev) -> None:
+        vis = _filtered()
+        if not vis:
+            return
+        idx = max(0, min(int(state["idx"]), len(vis) - 1))
+        k = vis[idx][0]
+        if k == "__RAW__":
+            return
+        if k in checked:
+            checked.remove(k)
+        else:
+            checked.add(k)
+        ev.app.invalidate()
+
+    @kb.add("c-a")
+    def _toggle_all(ev) -> None:
+        vis = _filtered()
+        selectable = [k for k, _ in vis if k != "__RAW__"]
+        if not selectable:
+            return
+        if all(k in checked for k in selectable):
+            for k in selectable:
+                checked.discard(k)
+        else:
+            checked.update(selectable)
+        ev.app.invalidate()
+
+    @kb.add("enter")
+    def _accept(ev) -> None:
+        vis = _filtered()
+        if not vis:
+            ev.app.exit(result=None)
+            return
+        idx = max(0, min(int(state["idx"]), len(vis) - 1))
+        cur_k = vis[idx][0]
+        if cur_k == "__RAW__" and not checked:
+            ev.app.exit(result=["__RAW__"])
+            return
+        if checked:
+            ev.app.exit(result=[k for k, _ in items if k in checked])
+            return
+        ev.app.exit(result=[cur_k])
+
+    @kb.add("escape")
+    @kb.add("c-c")
+    def _cancel(ev) -> None:
+        ev.app.exit(result=None)
+
+    @kb.add("backspace")
+    def _bs(ev) -> None:
+        q = str(state["query"])
+        if q:
+            state["query"] = q[:-1]
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    @kb.add("<any>")
+    def _type(ev) -> None:
+        ch = ev.data
+        if ch and ch.isprintable() and ch != " ":
+            state["query"] = str(state["query"]) + ch
+            state["idx"] = 0
+            ev.app.invalidate()
+
+    app: Application[list[str] | None] = Application(
+        layout=Layout(HSplit([Window(content=FormattedTextControl(_render))])),
+        key_bindings=kb,
+        full_screen=False,
+        erase_when_done=True,
+    )
+    return await app.run_async()
+
+
 async def inline_agent_palette_async(
     engine: WakeupEngine,
     sessions: SessionManager,

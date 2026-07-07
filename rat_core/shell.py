@@ -24,7 +24,7 @@ from rat_core.engine import WakeupEngine, diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
 from rat_core.session import SessionConfig, SessionManager, session_key
-from rat_core.token_diet import detect_local_action
+from rat_core.token_diet import build_repo_radar, detect_local_action
 from rat_core.ui import (
     ShellEventView,
     TerminalPrompter,
@@ -194,6 +194,18 @@ def _submit_prompt(ctx: CommandContext, prompt_text: str) -> None:
         else:
             t_note = " (truncated)" if trunc else ""
             print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
+    if status == "started" and ctx.sessions.state.assist_mode and "@" not in prompt_text:
+        _, radar_hits, _ = build_repo_radar(
+            prompt_text,
+            ctx.cwd,
+            ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=3),
+        )
+        if radar_hits:
+            labels = ", ".join(
+                f"{h.rel_path}#{h.symbol}" if h.symbol else f"{h.rel_path}:{h.start_line}-{h.end_line}"
+                for h in radar_hits
+            )
+            print(f"  \033[2m⊹ radar ▸ {labels}\033[0m")
     if status == "queued" and qmsg is not None:
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         prev = qmsg.prompt.splitlines()[0][:56]
@@ -228,6 +240,9 @@ async def _run_interactive(ctx: CommandContext) -> int:
             continue
         if action.kind == "agent":
             await pick_agent_or_setting_async(ctx)
+            continue
+        if action.kind == "pin":
+            await pin_prompt_slices_async(ctx, action.text, for_draft=True)
             continue
         if action.kind == "new":
             ctx.chat_id = ctx.engine.store.create_chat(ctx.cwd, ctx.sessions.state)

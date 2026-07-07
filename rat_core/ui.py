@@ -281,7 +281,7 @@ def _format_toolbar(
             dyn.append(f"\033[33mqueued {qc}\033[0m")
 
     dyn_part = ("  \033[2m·\033[0m " + " \033[2m·\033[0m ".join(dyn)) if dyn else ""
-    bottom = f"{base_line}{dyn_part}  \033[2m│  ^O switch  ^A agent  ⇧Tab mode  /? help\033[0m"
+    bottom = f"{base_line}{dyn_part}  \033[2m│  ^O switch  ^A agent  ^G pin  ⇧Tab mode  /? help\033[0m"
 
     if runtime is not None:
         snap = runtime.get_snapshot(skey)
@@ -451,7 +451,7 @@ class ShellEventView:
 
 @dataclass
 class PromptAction:
-    kind: Literal["submit", "switch", "project", "agent", "new", "archive", "clear", "eof"]
+    kind: Literal["submit", "switch", "project", "agent", "pin", "new", "archive", "clear", "eof"]
     text: str = ""
 
 
@@ -510,6 +510,11 @@ class TerminalPrompter:
             _STEPS_EXPANDED = not _STEPS_EXPANDED
             ev.app.invalidate()
 
+        def _pin_draft_and_exit(ev) -> None:
+            txt = ev.current_buffer.text
+            self.sessions.set_draft(self._active_project, self._active_chat_id, txt)
+            ev.app.exit(result=PromptAction(kind="pin", text=txt))
+
         kb = KeyBindings()
         kb.add("c-c")(_handle_ctrl_c)
         kb.add("c-e")(_toggle_steps_key)
@@ -518,6 +523,7 @@ class TerminalPrompter:
         kb.add("c-o")(lambda ev: _save_draft_and_exit(ev, "switch"))
         kb.add("c-p")(lambda ev: _save_draft_and_exit(ev, "project"))
         kb.add("c-a")(lambda ev: _save_draft_and_exit(ev, "agent"))
+        kb.add("c-g")(_pin_draft_and_exit)
         kb.add("c-n")(lambda ev: _save_draft_and_exit(ev, "new"))
         kb.add("c-x")(lambda ev: _save_draft_and_exit(ev, "archive"))
         kb.add("c-l")(lambda ev: _save_draft_and_exit(ev, "clear"))

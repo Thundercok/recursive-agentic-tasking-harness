@@ -16,7 +16,7 @@ from rat_core.adapters import get_adapter
 from rat_core.adapters.base import AgentResult, Budget
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
 from rat_core.health import ChatHealth, ChatHealthLevel, evaluate_chat_health
-from rat_core.token_diet import expand_surgical_attachments
+from rat_core.token_diet import build_repo_radar, expand_surgical_attachments
 from rat_core.warm_pool import WarmProcessPool
 from rat_core.ledger import (
     SessionState,
@@ -810,6 +810,12 @@ class WakeupEngine:
         elif mode == "architect":
             full_prompt = f"[MODE: ARCHITECT — Read-only architecture mode. Focus on system design, interfaces, and trade-offs. Switch to build mode when ready to edit.]\n\n{full_prompt}"
 
+        radar_saved = 0
+        if getattr(state, "assist_mode", True) and os.environ.get("WAKEUP_NO_ASSIST") != "1" and agent != "ollama":
+            radar_block, _r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns)
+            if radar_block:
+                full_prompt = f"{full_prompt}\n\n{radar_block}"
+
         eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
         snapshot_before = snapshot_tree(workdir)
         outcome = self.execute_once(
@@ -891,6 +897,8 @@ class WakeupEngine:
             self.store.set_synced_turn_count(workdir, agent, len(all_turns) + 1, state, chat_id=chat_id)
         if not cancelled and getattr(state, "lean_mode", True) and not conv_id and is_stateful:
             self.store.record_diet_savings(state, "lean_saved_tokens", 12_000)
+        if not cancelled and radar_saved > 0:
+            self.store.record_diet_savings(state, "radar_saved_tokens", radar_saved)
 
         if cancelled:
             if outcome.result.diff.strip():

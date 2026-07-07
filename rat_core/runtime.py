@@ -10,6 +10,7 @@ from typing import Literal, Union
 
 from rat_core.engine import TurnOutcome, WakeupEngine, expand_file_attachments
 from rat_core.session import QueuedMessage, SessionConfig, SessionManager, session_key
+from rat_core.token_diet import expand_surgical_attachments
 
 
 class ParagraphBuffer:
@@ -262,7 +263,10 @@ class ExecutionManager:
                         use_worktree = True
                         break
 
-        expanded, attached = expand_file_attachments(prompt, proj)
+        surg = expand_surgical_attachments(prompt, proj)
+        expanded, attached = surg.expanded_prompt, surg.attached
+        if surg.tokens_saved > 0:
+            self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
         self._start_turn(proj, chat_id, prompt, expanded, cfg, use_worktree=use_worktree, from_queue=False)
         return "started", None, attached
 
