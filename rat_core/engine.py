@@ -15,6 +15,14 @@ from typing import Literal
 from rat_core.adapters import get_adapter
 from rat_core.adapters.base import AgentResult, Budget
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
+from rat_core.ledger import (
+    SessionState,
+    StateEvent,
+    extract_diff_events,
+    extract_ollama_events,
+    render_state_block,
+    replay_ledger,
+)
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
 from rat_core.verifier import VerificationReport, verify_result
@@ -205,6 +213,46 @@ class TurnOutcome:
     raw_path: Path
     response_text: str
     triaged_local: bool = False
+    epistemic_label: Literal["verified", "low", ""] = ""
+    epistemic_note: str = ""
+    escalated_from: str | None = None
+    ledger_added: int = 0
+
+
+_UNCERTAINTY_RE = re.compile(
+    r"\b(i'?m not sure|i am not sure|i cannot access|i don'?t have access|cannot see your files|"
+    r"can'?t access local|please provide the file|without seeing the code|i may be wrong|"
+    r"không chắc|không có quyền truy cập|không thể đọc file|bạn gửi file)\b",
+    re.IGNORECASE,
+)
+_WORD_TOK_RE = re.compile(r"[a-zA-Z0-9_./-]{3,}")
+
+
+def assess_local_confidence(
+    prompt: str,
+    response: str,
+    other_responses: list[str] | None = None,
+) -> tuple[Literal["verified", "low"], str]:
+    """SLSC-style epistemic check on local Ollama output(s): returns ('verified'|'low', reason)."""
+    text = (response or "").strip()
+    if len(text) < 12:
+        return "low", "empty/too-short local output"
+    if _UNCERTAINTY_RE.search(text):
+        return "low", "local agent signaled missing context/uncertainty"
+    if other_responses:
+        base_toks = set(_WORD_TOK_RE.findall(text.lower()))
+        if not base_toks:
+            return "low", "no substantive tokens"
+        overlaps: list[float] = []
+        for other in other_responses:
+            ot = set(_WORD_TOK_RE.findall((other or "").lower()))
+            union = base_toks | ot
+            overlaps.append(len(base_toks & ot) / max(1, len(union)))
+        avg_ov = sum(overlaps) / len(overlaps)
+        if avg_ov < 0.28:
+            return "low", f"local self-consistency low ({avg_ov:.0%} overlap)"
+        return "verified", f"local consensus ({avg_ov:.0%} overlap)"
+    return "verified", "local confident"
 
 
 @dataclass(frozen=True)
@@ -214,28 +262,37 @@ class HandoffOutcome:
     tokens_before: int
     tokens_after: int
     used_ollama: bool
+    ledger_events_carried: int = 0
 
 
-def build_contextual_prompt(user_prompt: str, recent_turns: list[SessionTurn], max_chars: int = 2400) -> str:
-    if not recent_turns:
+def build_contextual_prompt(
+    user_prompt: str,
+    recent_turns: list[SessionTurn],
+    max_chars: int = 2400,
+    state_block: str = "",
+) -> str:
+    prefix_parts: list[str] = []
+    if state_block.strip():
+        prefix_parts.append(state_block.strip())
+
+    if recent_turns:
+        blocks: list[str] = []
+        used = 0
+        for t in reversed(recent_turns[-5:]):
+            resp_snip = t.response.strip()
+            if len(resp_snip) > 500:
+                resp_snip = resp_snip[:500] + "..."
+            chunk = f"User: {t.prompt.strip()}\nAssistant ({t.agent}): {resp_snip}"
+            if used + len(chunk) > max_chars and blocks:
+                break
+            blocks.append(chunk)
+            used += len(chunk)
+        blocks.reverse()
+        prefix_parts.append("Conversation context from earlier turns in this project:\n" + "\n\n".join(blocks))
+
+    if not prefix_parts:
         return user_prompt
-    blocks: list[str] = []
-    used = 0
-    for t in reversed(recent_turns[-5:]):
-        resp_snip = t.response.strip()
-        if len(resp_snip) > 500:
-            resp_snip = resp_snip[:500] + "..."
-        chunk = f"User: {t.prompt.strip()}\nAssistant ({t.agent}): {resp_snip}"
-        if used + len(chunk) > max_chars and blocks:
-            break
-        blocks.append(chunk)
-        used += len(chunk)
-    blocks.reverse()
-    return (
-        "Conversation context from earlier turns in this project:\n"
-        f"{'\n\n'.join(blocks)}\n\n"
-        f"Current user request:\n{user_prompt}"
-    )
+    return "\n\n".join(prefix_parts) + f"\n\nCurrent user request:\n{user_prompt}"
 
 
 def score_candidate(outcome: TurnOutcome) -> tuple[int, int, int, float]:
@@ -504,9 +561,20 @@ class WakeupEngine:
                 f"Files: {', '.join(files[:8]) if files else '(none)'}"
             )
 
+        old_events = self.store.load_ledger(project_dir, chat_id=old_chat_id)
+        for fp in files:
+            if not any(e.type == "file_touched" and e.key == fp for e in old_events):
+                old_events.append(StateEvent(turn=len(turns), type="file_touched", key=fp, value=fp, source="handoff"))
+        replayed_state = replay_ledger(old_events)
+        ledger_block = render_state_block(replayed_state, project_dir.name)
+        if ledger_block:
+            summary = f"{ledger_block}\n\n{summary}" if summary else ledger_block
+
         tokens_after = estimate_tokens(summary)
         old_title = self.store.get_chat_title(project_dir, old_chat_id)
         new_cid = self.store.create_chat(project_dir, state, title=f"handoff: {old_title[:24]}")
+        if old_events:
+            self.store.append_ledger_events(project_dir, old_events, chat_id=new_cid)
         self.store.append_turn(
             project_dir,
             SessionTurn.make(
@@ -518,7 +586,7 @@ class WakeupEngine:
             ),
             chat_id=new_cid,
         )
-        return HandoffOutcome(new_cid, summary, tokens_before, tokens_after, used_ollama)
+        return HandoffOutcome(new_cid, summary, tokens_before, tokens_after, used_ollama, len(old_events))
 
     # ── Task Execution (single turn & parallel race) ────────────────────────
 
@@ -602,11 +670,16 @@ class WakeupEngine:
         state: WakeupState,
         pinned_agent: str | None = None,
         on_delta=None,
+        auto_escalate: bool = True,
+        extract_state: bool = True,
     ) -> TurnOutcome:
         decision = self.choose_agent(prompt=prompt, preferred=pinned_agent)
         agent = decision.agent
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if agent.startswith("agy") else None
-        full_prompt = prompt if conv_id else build_contextual_prompt(prompt, self.store.load_turns(workdir, chat_id=chat_id, limit=5))
+        recent_turns = self.store.load_turns(workdir, chat_id=chat_id, limit=5)
+        session_state = self.store.get_session_state(workdir, chat_id=chat_id)
+        state_block = render_state_block(session_state, workdir.name)
+        full_prompt = prompt if conv_id else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
 
         outcome = self.execute_once(
             agent=agent,
@@ -617,6 +690,36 @@ class WakeupEngine:
             triaged_local=decision.triaged_local,
             on_delta=on_delta,
         )
+
+        ep_label: Literal["verified", "low", ""] = ""
+        ep_note = ""
+        escalated_from: str | None = None
+
+        if decision.triaged_local and agent == "ollama":
+            ep_label, ep_note = assess_local_confidence(prompt, outcome.response_text)
+            if ep_label == "low" and auto_escalate:
+                try:
+                    cloud_dec = self.choose_agent(prompt=prompt, preferred=None, allow_local_triage=False)
+                except RuntimeError:
+                    cloud_dec = None
+                if cloud_dec and cloud_dec.agent != "ollama":
+                    c_agent = cloud_dec.agent
+                    c_conv = self.store.get_conversation_id(workdir, c_agent, state, chat_id=chat_id) if c_agent.startswith("agy") else None
+                    c_prompt = prompt if c_conv else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
+                    outcome = self.execute_once(
+                        agent=c_agent,
+                        prompt=c_prompt,
+                        workdir=workdir,
+                        use_worktree=False,
+                        conversation_id=c_conv,
+                        triaged_local=False,
+                        on_delta=on_delta,
+                    )
+                    agent = c_agent
+                    escalated_from = "ollama"
+                    ep_label = "verified"
+                    ep_note = f"auto-escalated from local ({ep_note})"
+
         if outcome.result.conversation_id and agent.startswith("agy"):
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
 
@@ -633,7 +736,51 @@ class WakeupEngine:
             chat_id=chat_id,
         )
         self.store.set_active_chat(workdir, chat_id, state)
-        return outcome
+
+        # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)
+        turn_num = len(self.store.load_turns(workdir, chat_id=chat_id))
+        diff_evs = extract_diff_events(outcome.result.diff or "", turn=turn_num)
+        if diff_evs:
+            self.store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
+
+        if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
+            import threading
+
+            def _bg_extract() -> None:
+                evs = extract_ollama_events(prompt, outcome.response_text, turn=turn_num, local_model=self.cfg.local_model)
+                if evs:
+                    self.store.append_ledger_events(workdir, evs, chat_id=chat_id)
+
+            threading.Thread(target=_bg_extract, daemon=True).start()
+
+        return TurnOutcome(
+            task_id=outcome.task_id,
+            result=outcome.result,
+            verdict=outcome.verdict,
+            raw_path=outcome.raw_path,
+            response_text=outcome.response_text,
+            triaged_local=outcome.triaged_local,
+            epistemic_label=ep_label,
+            epistemic_note=ep_note,
+            escalated_from=escalated_from,
+            ledger_added=len(diff_evs),
+        )
+
+    def execute_slsc_verify(
+        self,
+        prompt: str,
+        workdir: Path,
+        k: int = 3,
+    ) -> tuple[str, Literal["verified", "low"], str, list[str]]:
+        """Run k local Ollama samples and score SLSC self-consistency ('verified' vs 'low')."""
+        b = Budget(max_steps=4, max_seconds=45, max_tokens=2048)
+        adp = get_adapter("ollama", model=self.cfg.local_model)
+        samples: list[str] = []
+        for _ in range(max(2, k)):
+            res = adp.run(prompt, workdir, b)
+            samples.append(res.stdout.strip())
+        ep_label, ep_note = assess_local_confidence(prompt, samples[0], other_responses=samples[1:])
+        return samples[0], ep_label, ep_note, samples
 
     def execute_race(
         self,

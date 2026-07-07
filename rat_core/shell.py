@@ -262,6 +262,47 @@ def _run_inline_shell(cmd_str: str, cwd: Path) -> None:
         print("\n\033[33m  ✕ cancelled shell command\033[0m")
 
 
+def _browse_folders(start_dir: Path) -> Path | None:
+    """Interactive fzf folder navigator (up/down/select current folder)."""
+    cur = start_dir.expanduser().resolve()
+    while True:
+        items: list[tuple[str, str]] = [("__SELECT__", f"✓ Open here: {cur.name} ({_short_cwd_for(cur)})")]
+        if cur.parent != cur:
+            items.append(("__UP__", "  .. (parent folder)"))
+        try:
+            subdirs = sorted(
+                (p for p in cur.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                key=lambda p: (0 if (p / ".git").exists() else 1, p.name.lower()),
+            )
+        except PermissionError:
+            subdirs = []
+        for d in subdirs:
+            tag = "● " if (d / ".git").exists() else "  "
+            items.append((str(d), f"{tag}{d.name}/"))
+
+        picked, _ = _fzf_pick(f"browse · {_short_cwd_for(cur)}", items)
+        if picked is None:
+            return None
+        if picked == "__SELECT__":
+            return cur
+        if picked == "__UP__":
+            cur = cur.parent
+            continue
+        nxt = Path(picked)
+        if nxt.is_dir():
+            cur = nxt
+
+
+def _short_cwd_for(p: Path) -> str:
+    home = Path.home().resolve()
+    if p == home:
+        return "~"
+    try:
+        return "~/" + str(p.relative_to(home))
+    except ValueError:
+        return str(p)
+
+
 def _print_header(engine: WakeupEngine, chat_id: str, pinned_agent: str | None) -> None:
     cwd = Path.cwd().resolve()
     ctitle = engine.store.get_chat_title(cwd, chat_id)
@@ -293,7 +334,10 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         # Clean startup chooser screen before entering the prompt
         cur = Path.cwd().resolve()
         saved = store.discover_projects(state)
-        items: list[tuple[str, str]] = [(str(cur), f"▸ Current folder: {cur.name}")]
+        items: list[tuple[str, str]] = [
+            (str(cur), f"▸ Current folder: {cur.name}"),
+            ("__BROWSE__", "+ Browse folders..."),
+        ]
         for p in saved:
             if p != cur:
                 n_chats = len(store.list_chats(p))
@@ -302,6 +346,11 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         picked, _ = _fzf_pick("wakeup · choose workspace", items)
         if picked is None:
             return 0
+        if picked == "__BROWSE__":
+            chosen = _browse_folders(cur)
+            if chosen is None:
+                return 0
+            picked = str(chosen)
         if Path(picked).is_dir():
             os.chdir(picked)
             store.record_project_visit(Path(picked), state)
@@ -397,11 +446,12 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
         if line == "__PICK_PROJECT__" or line in ("/p", "/project"):
             projects = store.discover_projects(state)
-            if not projects:
-                print("\033[2m  no projects saved yet (use `/p add` in a folder or `/p add <path>`)\033[0m")
-                continue
-            items = [(str(p), ("▸ " if p == cwd else "  ") + p.name) for p in projects]
+            items = [("__BROWSE__", "+ Browse folders...")]
+            items.extend((str(p), ("▸ " if p == cwd else "  ") + p.name) for p in projects)
             picked, _ = _fzf_pick("project", items)
+            if picked == "__BROWSE__":
+                chosen = _browse_folders(cwd)
+                picked = str(chosen) if chosen is not None else None
             if picked and Path(picked).is_dir():
                 os.chdir(picked)
                 store.record_project_visit(Path(picked), state)
