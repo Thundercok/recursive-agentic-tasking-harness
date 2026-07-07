@@ -28,3 +28,8 @@ results/*.jsonl
 
 .env
 .env.local
+
+# Design explorations (only the approved v8 mock and its QML plan are tracked)
+/docs/mock/*
+!/docs/mock/rat_desk_v8.html
+!/docs/mock/rat_desk_v8_qml_plan.md
