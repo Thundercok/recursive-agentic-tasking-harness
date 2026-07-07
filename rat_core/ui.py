@@ -716,7 +716,8 @@ class TerminalPrompter:
             completer=completer,
             complete_while_typing=True,
             key_bindings=kb,
-            enable_suspend=True,
+            # Off: Ctrl+Z froze the shell into a background job and left the user stuck at zsh.
+            enable_suspend=False,
             style=Style.from_dict({
                 "": "#f0f4f8",
                 "placeholder": "#6e7681 italic",
@@ -728,6 +729,31 @@ class TerminalPrompter:
                 "completion-menu.meta.completion.current": "bg:#2d333b #d0d7de",
             }),
         )
+        self._install_shrink_redraw()
+
+    def _install_shrink_redraw(self) -> None:
+        """Stop ghost prompts when the window is narrowed.
+
+        prompt_toolkit's resize handler erases by moving the cursor up the number of rows it
+        drew. When the terminal narrows, it re-wraps those rows into more rows, so the erase
+        falls short and leaves a stale copy of the prompt/toolbar above the new one. On a
+        width decrease, clear the visible screen (scrollback is untouched) and reset the
+        renderer so the redraw starts clean. Widening doesn't re-wrap, so it keeps the default.
+        """
+        app = self.session.app
+        orig_on_resize = app._on_resize
+        last_cols = [shutil.get_terminal_size((100, 24)).columns]
+
+        def _on_resize() -> None:
+            cols = shutil.get_terminal_size((100, 24)).columns
+            if cols < last_cols[0]:
+                app.output.write_raw("\033[H\033[2J")
+                app.output.flush()
+                app.renderer.reset(leave_alternate_screen=False)
+            last_cols[0] = cols
+            orig_on_resize()
+
+        app._on_resize = _on_resize  # type: ignore[method-assign]
 
     async def prompt_once(self, project_dir: Path, chat_id: str) -> PromptAction:
         from prompt_toolkit.formatted_text import ANSI
