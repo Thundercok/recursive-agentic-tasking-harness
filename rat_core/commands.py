@@ -75,7 +75,9 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/cd", "change directory and remember project"),
     ("/c", "switch or archive chats in project (fzf)"),
     ("/archive", "archive current chat (non-destructive)"),
+    ("/archived", "browse, restore, or pull context from archived chats"),
     ("/unarchive", "restore last archived chat"),
+    ("/recall", "pull an archived chat's context into current chat (/recall [query])"),
     ("/rename", "rename current chat"),
     ("/quota", "calibrate Antigravity 7d/5h % or AI credits"),
     ("/log", "read earlier turns of this chat in full (/log N, default 10)"),
@@ -511,8 +513,18 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
             )
         )
 
+    arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
+    if arch_list:
+        items.append((
+            "__ARCHIVED__",
+            f"  📦 Archived chats ({len(arch_list)})  \033[38;5;245mbrowse, restore, or pull context\033[0m",
+        ))
+
     picked, pressed = await inline_select_async("switch session (^X archive)", items, expect_keys=("ctrl-x",))
     if not picked:
+        return
+    if picked == "__ARCHIVED__":
+        await pick_archived_chat_async(ctx)
         return
     if picked == "__NEW__":
         ctx.chat_id = ctx.engine.store.create_chat(ctx.cwd, ctx.sessions.state)
@@ -544,6 +556,56 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
     ctx.engine.store.set_active_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
     _invalidate_toolbar_cache()
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+
+
+async def pick_archived_chat_async(ctx: CommandContext) -> None:
+    """Browse archived chats in current project: restore, pull context, or read log."""
+    store = ctx.engine.store
+    arch = store.list_archived_chats(ctx.cwd)
+    if not arch:
+        print("\033[38;5;245m  no archived chats in this project\033[0m")
+        return
+    items = [
+        (c.chat_id, f"  {c.title[:36]:<36}  \033[38;5;245m{c.turns}t · {c.last_agent or '—'} · {c.chat_id}\033[0m")
+        for c in arch
+    ]
+    cid, _ = await inline_select_async(f"archived chats ({len(arch)})", items)
+    if not cid:
+        return
+    title = store.get_chat_title(ctx.cwd, cid)
+    act, _ = await inline_select_async(
+        f"archived · {title[:32]}",
+        [
+            ("pull", "Pull context into current chat (keep archived)"),
+            ("restore", "Restore & switch to this chat"),
+            ("log", "Read last 5 turns here (read-only)"),
+        ],
+    )
+    if not act:
+        return
+    if act == "restore":
+        store.unarchive_chat(ctx.cwd, cid, ctx.sessions.state)
+        ctx.chat_id = cid
+        _invalidate_toolbar_cache()
+        print(f"\033[38;5;114m  ✓ restored ▸ {title}\033[0m")
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+        return
+    if act == "pull":
+        pkt = store.export_chat_context(ctx.cwd, cid)
+        turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
+        store.append_ledger_events(
+            ctx.cwd,
+            [StateEvent(turn_n, "fact", f"archived:{cid}", pkt[:180], "user")],
+            chat_id=ctx.chat_id,
+        )
+        print(f"\033[38;5;114m  ✓ pulled context from archived `{title}` into current chat ledger\033[0m")
+        return
+    if act == "log":
+        turns = store.load_turns(ctx.cwd, chat_id=cid, limit=5)
+        for n, t in enumerate(turns, 1):
+            print(f"\n\033[38;5;245m── archived {title[:24]} · turn {n}/{len(turns)} · {t.agent} ──\033[0m")
+            print(f"\033[38;5;81m❯\033[0m \033[1m{t.prompt.strip()}\033[0m")
+            print(render_markdown_ansi(t.response.strip() or "_(no response)_"))
 
 
 async def pick_project_async(ctx: CommandContext) -> None:
@@ -811,6 +873,56 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
 
 
+async def pick_archived_chat_async(ctx: CommandContext) -> None:
+    """Browse archived chats in current project: restore, pull context, or read log."""
+    store = ctx.engine.store
+    arch = store.list_archived_chats(ctx.cwd)
+    if not arch:
+        print("\033[38;5;245m  no archived chats in this project\033[0m")
+        return
+    items = [
+        (c.chat_id, f"  {c.title[:36]:<36}  \033[38;5;245m{c.turns}t · {c.last_agent or '—'} · {c.chat_id}\033[0m")
+        for c in arch
+    ]
+    cid, _ = await inline_select_async(f"archived chats ({len(arch)})", items)
+    if not cid:
+        return
+    title = store.get_chat_title(ctx.cwd, cid)
+    act, _ = await inline_select_async(
+        f"archived · {title[:32]}",
+        [
+            ("pull", "Pull context into current chat (keep archived)"),
+            ("restore", "Restore & switch to this chat"),
+            ("log", "Read last 5 turns here (read-only)"),
+        ],
+    )
+    if not act:
+        return
+    if act == "restore":
+        store.unarchive_chat(ctx.cwd, cid, ctx.sessions.state)
+        ctx.chat_id = cid
+        _invalidate_toolbar_cache()
+        print(f"\033[38;5;114m  ✓ restored ▸ {title}\033[0m")
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+        return
+    if act == "pull":
+        pkt = store.export_chat_context(ctx.cwd, cid)
+        turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
+        store.append_ledger_events(
+            ctx.cwd,
+            [StateEvent(turn_n, "fact", f"archived:{cid}", pkt[:180], "user")],
+            chat_id=ctx.chat_id,
+        )
+        print(f"\033[38;5;114m  ✓ pulled context from archived `{title}` into current chat ledger\033[0m")
+        return
+    if act == "log":
+        turns = store.load_turns(ctx.cwd, chat_id=cid, limit=5)
+        for n, t in enumerate(turns, 1):
+            print(f"\n\033[38;5;245m── archived {title[:24]} · turn {n}/{len(turns)} · {t.agent} ──\033[0m")
+            print(f"\033[38;5;81m❯\033[0m \033[1m{t.prompt.strip()}\033[0m")
+            print(render_markdown_ansi(t.response.strip() or "_(no response)_"))
+
+
 def pick_project(ctx: CommandContext) -> None:
     projects = ctx.engine.store.discover_projects(ctx.sessions.state)
     items: list[tuple[str, str]] = [("__BROWSE__", "+ Browse folders...")]
@@ -951,6 +1063,35 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         ctx.chat_id = store.archive_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
         print(f"\033[33m  archived ▸ {old_t}  (/unarchive to restore)\033[0m")
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+        return CommandResult()
+
+    if line == "/archived":
+        arch = store.list_archived_chats(ctx.cwd)
+        if not arch:
+            print("\033[38;5;245m  no archived chats in this project\033[0m")
+        else:
+            for c in arch:
+                print(f"  \033[38;5;245m○\033[0m {c.title[:40]:<40}  \033[38;5;245m{c.turns}t · {c.chat_id}\033[0m")
+        return CommandResult()
+
+    if line == "/recall" or line.startswith("/recall "):
+        q = line[7:].strip()
+        arch = store.list_archived_chats(ctx.cwd)
+        if not arch:
+            print("\033[38;5;245m  no archived chats to recall in this project\033[0m")
+            return CommandResult()
+        target = next(
+            (c for c in arch if q and (q.lower() in c.chat_id.lower() or q.lower() in c.title.lower())),
+            arch[0],
+        )
+        pkt = store.export_chat_context(ctx.cwd, target.chat_id)
+        turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
+        store.append_ledger_events(
+            ctx.cwd,
+            [StateEvent(turn_n, "fact", f"archived:{target.chat_id}", pkt[:180], "user")],
+            chat_id=ctx.chat_id,
+        )
+        print(f"\033[38;5;114m  ✓ recalled `{target.title}` ({target.chat_id}) into current chat\033[0m")
         return CommandResult()
 
     if line == "/unarchive":

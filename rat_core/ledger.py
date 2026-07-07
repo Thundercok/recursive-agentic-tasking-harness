@@ -141,16 +141,20 @@ def render_state_block(state: SessionState, project_name: str = "") -> str:
         for k, v in list(state.constraints.items())[-8:]:
             lines.append(f"  - {k}: {v}" if k.lower() != v.lower() else f"  - {v}")
     if state.decisions:
+        lines.append("")
         lines.append("Decisions:")
         for k, v in list(state.decisions.items())[-8:]:
             lines.append(f"  - {k}: {v}" if k.lower() != v.lower() else f"  - {v}")
     if state.open_tasks:
+        lines.append("")
         lines.append("Open Tasks:")
         for k, v in list(state.open_tasks.items())[-8:]:
             lines.append(f"  - [{k}] {v}" if k.lower() != v.lower() else f"  - {v}")
     if state.files:
+        lines.append("")
         lines.append("Files Touched: " + ", ".join(state.files[-12:]))
     if state.facts:
+        lines.append("")
         lines.append("Confirmed Facts:")
         for k, v in list(state.facts.items())[-6:]:
             lines.append(f"  - {k}: {v}" if k.lower() != v.lower() else f"  - {v}")

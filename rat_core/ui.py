@@ -592,7 +592,15 @@ class ShellEventView:
                 cols = shutil.get_terminal_size((100, 24)).columns
                 max_c = min(86, max(40, cols - 32))
                 raw_r = strip_internal_tags(last_turns[-1].response)
-                first_ln = next((ln.strip().lstrip("#*-•> ").strip() for ln in raw_r.splitlines() if ln.strip()), "")
+                first_ln = next(
+                    (
+                        ln.strip().lstrip("#*-•> ").strip()
+                        for ln in raw_r.splitlines()
+                        if ln.strip()
+                        and ln.strip().rstrip(":") not in ("Decisions", "Constraints", "Open Tasks", "Confirmed Facts", "Files Touched")
+                    ),
+                    "",
+                )
                 if first_ln:
                     recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
                     write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):\033[0m {C_TEXT}{recap}\033[0m  {C_MUTED}(/log history)\033[0m")
@@ -691,8 +699,6 @@ class TerminalPrompter:
             complete_while_typing=True,
             key_bindings=kb,
             enable_suspend=True,
-            erase_when_done=True,
-            refresh_interval=0.12,
             style=Style.from_dict({
                 "": "#f0f4f8",
                 "placeholder": "#6e7681 italic",
