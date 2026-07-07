@@ -76,7 +76,21 @@ export interface ViewSpec {
   actions?: ViewSpecAction[];
 }
 
-export type DeskViewKind = 'answer' | 'search' | 'missed' | 'command' | 'error';
+export type DeskViewKind = 'answer' | 'search' | 'missed' | 'command' | 'chat' | 'error';
+
+export interface AgentToolStep {
+  id: string;
+  tool: string;
+  label: string;
+  status: 'running' | 'done' | 'missed';
+}
+
+export interface SuggestedModuleAction {
+  label: string;
+  kind: 'upload' | 'tab' | 'query' | 'library';
+  tab?: WorkspaceTab;
+  query?: string;
+}
 
 export interface DeskResult {
   id: string;
@@ -92,6 +106,7 @@ export interface DeskResult {
   verification?: VerificationResult;
   searchHits?: SearchHit[];
   commandSpec?: ViewSpec;
+  suggestedActions?: SuggestedModuleAction[];
   errorMessage?: string;
   createdAt: string;
 }
@@ -147,9 +162,23 @@ export interface PageReaderState {
   highlightTerms: string[];
 }
 
+export type RouteKind = 'chat' | 'translate' | 'notes' | 'quiz' | 'tools' | 'library' | 'search';
+
+export interface ActiveRoute {
+  kind: RouteKind;
+  tab: WorkspaceTab;
+  toolTag: string;
+  label: string;
+  rawInput: string;
+  payload: string;
+  direction?: 'en-vi' | 'vi-en';
+}
+
 export type RoutedIntent =
   | { type: 'command'; command: string }
   | { type: 'translate'; text: string; direction: 'en-vi' | 'vi-en' }
   | { type: 'quiz'; topic: string }
+  | { type: 'note'; action: 'open' | 'create'; content: string }
+  | { type: 'library' }
   | { type: 'search'; query: string }
   | { type: 'ask'; query: string };

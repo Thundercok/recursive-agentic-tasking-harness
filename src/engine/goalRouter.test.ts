@@ -1,46 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routeComposerIntent } from './goalRouter';
+import { routeComposerIntent, routeInput } from './goalRouter';
 
-test('routes slash commands to command intent', () => {
-  const r1 = routeComposerIntent('/rat status');
-  assert.equal(r1.type, 'command');
-  assert.equal(r1.command, '/rat status');
+test('routeInput maps /rat tools and slash commands to tools route', () => {
+  const r1 = routeInput('/rat tools');
+  assert.equal(r1.kind, 'tools');
+  assert.equal(r1.tab, 'desk');
+  assert.equal(r1.payload, '/rat tools');
 
-  const r2 = routeComposerIntent('/tools');
-  assert.equal(r2.type, 'command');
-  assert.equal(r2.command, '/rat tools');
+  const r2 = routeInput('/status');
+  assert.equal(r2.kind, 'tools');
+  assert.equal(r2.payload, '/rat status');
 });
 
-test('respects ROADMAP 0.1 guards so search noun phrases are not misclassified as questions', () => {
-  assert.equal(routeComposerIntent('AI ethics report').type, 'search');
-  assert.equal(routeComposerIntent('sao chép file').type, 'search');
-  assert.equal(routeComposerIntent('do an tot nghiep').type, 'search');
-  assert.equal(routeComposerIntent('ai là tác giả của quy chế này').type, 'ask');
+test('routeInput maps dịch, ghi chú, ôn tập prefixes to their dedicated routes', () => {
+  const tr = routeInput('dịch: Modular agents stay calm');
+  assert.equal(tr.kind, 'translate');
+  assert.equal(tr.tab, 'translate');
+  assert.equal(tr.direction, 'en-vi');
+  assert.equal(tr.payload, 'Modular agents stay calm');
+
+  const trBare = routeInput('dịch');
+  assert.equal(trBare.kind, 'translate');
+  assert.equal(trBare.payload, '');
+
+  const note = routeInput('ghi chú: kiểm tra đề cương chương 3');
+  assert.equal(note.kind, 'notes');
+  assert.equal(note.tab, 'notes');
+  assert.equal(note.payload, 'kiểm tra đề cương chương 3');
+
+  const noteBare = routeInput('ghi chú');
+  assert.equal(noteBare.kind, 'notes');
+  assert.equal(noteBare.payload, '');
+
+  const quiz = routeInput('ôn tập: Cây đỏ-đen');
+  assert.equal(quiz.kind, 'quiz');
+  assert.equal(quiz.tab, 'quiz');
+  assert.equal(quiz.payload, 'Cây đỏ-đen');
 });
 
-test('routes explicit translation and long pasted English text to translate intent', () => {
-  const explicit = routeComposerIntent('dịch: Reciprocal Rank Fusion combines sparse and dense retrieval.');
+test('routeInput maps plain chat text to chat route and preserves ROADMAP 0.1 search guards', () => {
+  const chat = routeInput('chào Chuột, hôm nay học gì?');
+  assert.equal(chat.kind, 'chat');
+  assert.equal(chat.tab, 'desk');
+  assert.equal(chat.payload, 'chào Chuột, hôm nay học gì?');
+
+  assert.equal(routeInput('AI ethics report').kind, 'search');
+  assert.equal(routeInput('sao chép file').kind, 'search');
+  assert.equal(routeInput('do an tot nghiep').kind, 'search');
+  assert.equal(routeInput('tìm: Dijkstra').kind, 'search');
+});
+
+test('routeComposerIntent stays compatible with routeInput', () => {
+  const explicit = routeComposerIntent('dịch sang anh: Học phần đạt từ điểm C trở lên.');
   assert.equal(explicit.type, 'translate');
-  assert.equal(explicit.direction, 'en-vi');
-
-  const viToEn = routeComposerIntent('dịch sang anh: Học phần đạt từ điểm C trở lên.');
-  assert.equal(viToEn.type, 'translate');
-  assert.equal(viToEn.direction, 'vi-en');
+  assert.equal(explicit.direction, 'vi-en');
 
   const pastedParagraph = routeComposerIntent(
     'Local processing is the default for supported workflows in this desktop assistant toolkit because students prefer keeping coursework documents private on their own machines without uploading sensitive project files.'
   );
   assert.equal(pastedParagraph.type, 'translate');
   assert.equal(pastedParagraph.direction, 'en-vi');
-});
-
-test('routes quiz prefix and explicit search prefix properly', () => {
-  const q = routeComposerIntent('quiz: Cây đỏ-đen');
-  assert.equal(q.type, 'quiz');
-  assert.equal(q.topic, 'Cây đỏ-đen');
-
-  const s = routeComposerIntent('tìm: Dijkstra');
-  assert.equal(s.type, 'search');
-  assert.equal(s.query, 'Dijkstra');
 });

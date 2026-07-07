@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { StepPhase, StepState } from '../types';
 
 interface IconProps {
@@ -139,6 +140,131 @@ export function DoodleMouseBadge({ className = 'h-6 w-6' }: IconProps) {
   );
 }
 
+/**
+ * Expressive peeking Chuột mascot perched on the chat box edge.
+ * Supports idle ear-twitch/blink, eager thinking hop, and 3-stage playful poke chain (ROADMAP 4.2).
+ */
+export function AnimatedChuotMascot({
+  isWorking,
+  pokeStage,
+  className = 'h-11 w-11',
+}: {
+  isWorking: boolean;
+  pokeStage: 0 | 1 | 2 | 3;
+  className?: string;
+}) {
+  const motionClass =
+    pokeStage === 1
+      ? 'chuot-poke-1'
+      : pokeStage === 2
+        ? 'chuot-poke-2'
+        : pokeStage === 3
+          ? 'chuot-poke-3'
+          : isWorking
+            ? 'chuot-thinking-hop'
+            : 'chuot-idle-bob';
+
+  return (
+    <svg className={`${className} ${motionClass}`} viewBox="0 0 44 40" fill="none" aria-hidden="true">
+      {/* Die-cut cream sticker halo */}
+      <circle cx="12.5" cy="13.5" r="8.2" fill="var(--sticker-rim)" />
+      <circle cx="31.5" cy="13.5" r="8.2" fill="var(--sticker-rim)" />
+      <ellipse cx="22" cy="24.5" rx="13.5" ry="11.2" fill="var(--sticker-rim)" />
+
+      {/* Twitching ears */}
+      <g className="chuot-ear-left">
+        <circle cx="12.5" cy="13.5" r="6" fill="var(--paper)" stroke="var(--line)" strokeWidth="2" />
+        <circle cx="13" cy="14" r="3.3" fill="var(--glow3)" />
+      </g>
+      <g className="chuot-ear-right">
+        <circle cx="31.5" cy="13.5" r="6" fill="var(--paper)" stroke="var(--line)" strokeWidth="2" />
+        <circle cx="31" cy="14" r="3.3" fill="var(--glow3)" />
+      </g>
+
+      {/* Round cream face */}
+      <ellipse cx="22" cy="24.5" rx="11" ry="9.2" fill="var(--paper)" stroke="var(--line)" strokeWidth="2.1" />
+
+      {/* Rosy cheeks */}
+      <ellipse cx="15" cy="26.5" rx="2.3" ry="1.4" fill="var(--blush)" opacity="0.45" />
+      <ellipse cx="29" cy="26.5" rx="2.3" ry="1.4" fill="var(--blush)" opacity="0.45" />
+
+      {/* Blinking eyes (or startled O-eyes on poke 2 / dizzy > < on poke 3) */}
+      <g className="chuot-eyes">
+        {pokeStage === 3 ? (
+          <>
+            <path d="M16 21.8l2.6 1.5-2.6 1.5" stroke="var(--line)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M28 21.8l-2.6 1.5 2.6 1.5" stroke="var(--line)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ) : pokeStage === 2 ? (
+          <>
+            <circle cx="17.5" cy="23.2" r="2.2" fill="var(--sticker)" stroke="var(--line)" strokeWidth="1.7" />
+            <circle cx="26.5" cy="23.2" r="2.2" fill="var(--sticker)" stroke="var(--line)" strokeWidth="1.7" />
+            <circle cx="17.5" cy="23.2" r="0.9" fill="var(--line)" />
+            <circle cx="26.5" cy="23.2" r="0.9" fill="var(--line)" />
+          </>
+        ) : (
+          <>
+            <circle cx="17.5" cy="23.2" r="1.6" fill="var(--line)" />
+            <circle cx="26.5" cy="23.2" r="1.6" fill="var(--line)" />
+            <circle cx="18" cy="22.6" r="0.55" fill="var(--sticker)" />
+            <circle cx="27" cy="22.6" r="0.55" fill="var(--sticker)" />
+          </>
+        )}
+      </g>
+
+      {/* Cute pink nose & whiskers */}
+      <ellipse cx="22" cy="26.4" rx="2.1" ry="1.4" fill="var(--blush)" stroke="var(--line)" strokeWidth="1.2" />
+      <path
+        d="M8.5 25.5h4.2M31.3 25.5h4.2M9.2 28.6l3.8-.9M34.8 28.6l-3.8-.9"
+        stroke="var(--line)"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
+      {/* Tiny sage leaf sprout on top of head */}
+      <path
+        d="M22 15.2c.2-2.6 2.1-4.5 4.4-4.7-.1 2.4-1.7 4.4-4.4 4.7Z"
+        fill="var(--accent)"
+        stroke="var(--line)"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+const BURST_RAYS = [
+  { bx: '-26px', by: '-22px', color: 'var(--honey)', size: 10 },
+  { bx: '26px', by: '-20px', color: 'var(--blush)', size: 9 },
+  { bx: '-30px', by: '4px', color: 'var(--accent)', size: 8 },
+  { bx: '30px', by: '6px', color: 'var(--honey)', size: 8 },
+  { bx: '-12px', by: '-30px', color: 'var(--blush)', size: 7 },
+  { bx: '14px', by: '-28px', color: 'var(--accent)', size: 7 },
+];
+
+export function SparkleBurst({ burstKey }: { burstKey: number }) {
+  if (burstKey === 0) return null;
+  return (
+    <span key={burstKey} className="pointer-events-none absolute inset-0 overflow-visible" aria-hidden="true">
+      {BURST_RAYS.map((ray, idx) => (
+        <svg
+          key={idx}
+          width={ray.size}
+          height={ray.size}
+          viewBox="0 0 12 12"
+          fill="none"
+          className="sparkle-burst-dot"
+          style={{ '--bx': ray.bx, '--by': ray.by } as CSSProperties}
+        >
+          <path
+            d="M6 0.5 7.4 4.6 11.5 6 7.4 7.4 6 11.5 4.6 7.4 0.5 6 4.6 4.6 6 0.5Z"
+            fill={ray.color}
+          />
+        </svg>
+      ))}
+    </span>
+  );
+}
+
 export function DoodleStepIcon({ kind, phase }: { kind: keyof StepState; phase: StepPhase }) {
   const fill =
     phase === 'done'
@@ -161,7 +287,7 @@ export function DoodleStepIcon({ kind, phase }: { kind: keyof StepState; phase: 
     return (
       <svg className="h-[22px] w-[22px]" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="14" height="14" rx="4" fill={fill} />
-        <path d="M6.5 10.2 9 12.7 13.8 7.6" />
+        <path className={phase === 'done' ? 'stroke-draw' : ''} d="M6.5 10.2 9 12.7 13.8 7.6" />
       </svg>
     );
   }

@@ -1,478 +1,955 @@
 @import "tailwindcss";
-@custom-variant dark (&:where([data-mood="lantern"], [data-mood="lantern"] *));
 
-@font-face {
-  font-family: 'Patrick Hand';
-  src: url('/fonts/PatrickHand-Regular.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@property --sky1 { syntax: "<color>"; inherits: true; initial-value: #EFE6D6; }
-@property --sky2 { syntax: "<color>"; inherits: true; initial-value: #E3D7C1; }
-@property --contour-sage { syntax: "<color>"; inherits: true; initial-value: #C4D2B4; }
-@property --contour-honey { syntax: "<color>"; inherits: true; initial-value: #EEDCA8; }
-@property --contour-rose { syntax: "<color>"; inherits: true; initial-value: #E5C6B7; }
-@property --contour-oat { syntax: "<color>"; inherits: true; initial-value: #D5C4A6; }
-
-/* ---------- Sun Mood: Unbleached Peasant Linen & Cream Notebook Page ---------- */
 :root,
-:root[data-mood="linen"] {
-  --sky1: #EFE6D6;
-  --sky2: #E3D7C1;
-  --contour-sage: #C4D2B4;
-  --contour-honey: #EEDCA8;
-  --contour-rose: #E5C6B7;
-  --contour-oat: #D5C4A6;
-
-  --paper: #FAF4E7;
-  --paper-alt: #F3EAD7;
-  --surface: rgba(250, 244, 231, 0.94);
-  --surface-strong: rgba(252, 248, 238, 0.98);
-  --sticker: #FFFDF7;
-  --sticker-rim: #FFFDF7;
-  --dot-ink: rgba(74, 58, 43, 0.085);
-
-  --ink: #382C22;
-  --muted: #6C5D4D;
-  --line: #46372A;
-  --hairline: rgba(70, 55, 42, 0.16);
-
-  --accent: #5C774F;
-  --accent-fg: #FFFDF7;
-  --blush: #C07360;
-  --honey: #C48E3A;
-  --mint: #C6DAB8;
-  --glow1: #E9D3B0;
-  --glow2: #CEE0C3;
-  --glow3: #ECCEC0;
-  --lip: #C7B69B;
-
-  --ok: #3F6D45;
-  --warn: #A4622F;
-  --danger: #B3473C;
-  --shadow-ink: rgba(58, 44, 32, 0.22);
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-
-  transition:
-    --sky1 0.55s ease,
-    --sky2 0.55s ease,
-    --contour-sage 0.55s ease,
-    --contour-honey 0.55s ease,
-    --contour-rose 0.55s ease,
-    --contour-oat 0.55s ease;
+html[data-mood="linen"] {
+  --bg: #ede6d6;
+  --paper: #f7f1e3;
+  --paper-alt: #eee6d3;
+  --sticker: #fcf8ee;
+  --sticker-rim: #fffdf8;
+  --ink: #2c261f;
+  --muted: #6c6356;
+  --line: #3e362c;
+  --hairline: rgba(62, 54, 44, 0.14);
+  --accent: #527359;
+  --accent-fg: #fbf7ec;
+  --contour-sage: #b9cbb6;
+  --mint: #d7e5d2;
+  --glow1: #f4dfb4;
+  --glow2: #dbe5d3;
+  --glow3: #f3d6c8;
+  --honey: #d8a64d;
+  --blush: #d98c7c;
+  --ok: #3f764e;
+  --warn: #b46a24;
+  --danger: #b5453b;
+  --shadow-ink: rgba(54, 44, 31, 0.16);
+  --ease-spring: cubic-bezier(0.22, 1.24, 0.36, 1);
+  --ease-silk: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* ---------- Moon Mood: Candlelit Evening Parchment ---------- */
-:root[data-mood="lantern"] {
-  --sky1: #1E1914;
-  --sky2: #28211A;
-  --contour-sage: #394635;
-  --contour-honey: #4F3E2A;
-  --contour-rose: #4B332F;
-  --contour-oat: #3A3025;
-
-  --paper: #2D251E;
-  --paper-alt: #241D17;
-  --surface: rgba(45, 37, 30, 0.95);
-  --surface-strong: rgba(39, 32, 26, 0.98);
-  --sticker: #3A3027;
-  --sticker-rim: #483C31;
-  --dot-ink: rgba(242, 230, 208, 0.08);
-
-  --ink: #F4EAD8;
-  --muted: #C4B6A0;
-  --line: #D8C7AE;
-  --hairline: rgba(216, 199, 174, 0.2);
-
-  --accent: #9CB889;
-  --accent-fg: #1C1712;
-  --blush: #DC927F;
-  --honey: #E3B568;
-  --mint: #4A6648;
-  --glow1: #54412B;
-  --glow2: #394D38;
-  --glow3: #543733;
-  --lip: #16120E;
-
-  --ok: #9FD4A2;
-  --warn: #EAB37C;
-  --danger: #F09289;
-  --shadow-ink: rgba(10, 8, 6, 0.48);
+html[data-mood="lantern"] {
+  --bg: #1c1915;
+  --paper: #26211b;
+  --paper-alt: #2f2820;
+  --sticker: #302921;
+  --sticker-rim: #3b3228;
+  --ink: #f3ead9;
+  --muted: #b8aa95;
+  --line: #d9c8ae;
+  --hairline: rgba(217, 200, 174, 0.15);
+  --accent: #8fb48b;
+  --accent-fg: #1d241c;
+  --contour-sage: #4a5d49;
+  --mint: #384a39;
+  --glow1: #5a4626;
+  --glow2: #344438;
+  --glow3: #573b32;
+  --honey: #e8b85c;
+  --blush: #e09686;
+  --ok: #7fc18e;
+  --warn: #e5a352;
+  --danger: #e4776c;
+  --shadow-ink: rgba(8, 6, 4, 0.45);
 }
 
-html,
-body,
-#root {
-  min-height: 100%;
-  margin: 0;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--hairline);
+  }
 
-body {
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  color: var(--ink);
-  background: linear-gradient(155deg, var(--sky1), var(--sky2));
-  overflow-x: hidden;
-  -webkit-font-smoothing: antialiased;
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+    transition: background-color 420ms var(--ease-silk), color 320ms var(--ease-silk);
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+    color: var(--ink);
+  }
 }
 
 .font-hand {
-  font-family: 'Patrick Hand', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-family: 'Patrick Hand', 'Be Vietnam Pro', cursive, sans-serif;
 }
 
 .font-mono-tabular {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Fairy-Core Peasant Linen Sky & Botanical Contours ---------- */
+/* ===========================
+   LIVING FAIRY-CORE LINEN SKY
+   =========================== */
+
 .linen-sky {
   position: fixed;
   inset: 0;
+  z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  z-index: 0;
-  transition: filter 0.9s ease;
+  background:
+    radial-gradient(1100px 680px at 14% 12%, color-mix(in srgb, var(--glow2) 66%, transparent), transparent 65%),
+    radial-gradient(960px 640px at 88% 24%, color-mix(in srgb, var(--glow1) 58%, transparent), transparent 62%),
+    radial-gradient(880px 580px at 50% 96%, color-mix(in srgb, var(--glow3) 44%, transparent), transparent 66%),
+    var(--bg);
+  transition: background 480ms var(--ease-silk);
 }
 
 .linen-swirl {
   position: absolute;
-  inset: 0;
-  opacity: 0.76;
+  inset: -14%;
+  opacity: 0.42;
   background:
-    radial-gradient(46% 38% at 14% 20%, color-mix(in srgb, var(--contour-sage) 68%, transparent), transparent 70%),
-    radial-gradient(48% 42% at 86% 18%, color-mix(in srgb, var(--contour-rose) 62%, transparent), transparent 72%),
-    radial-gradient(52% 42% at 52% 54%, color-mix(in srgb, var(--contour-honey) 58%, transparent), transparent 72%),
-    radial-gradient(44% 38% at 24% 84%, color-mix(in srgb, var(--contour-oat) 65%, transparent), transparent 70%),
-    radial-gradient(42% 38% at 82% 82%, color-mix(in srgb, var(--contour-sage) 55%, transparent), transparent 70%);
+    conic-gradient(
+      from 40deg at 50% 50%,
+      transparent 0deg,
+      color-mix(in srgb, var(--glow1) 36%, transparent) 70deg,
+      transparent 160deg,
+      color-mix(in srgb, var(--glow2) 34%, transparent) 245deg,
+      transparent 360deg
+    );
+  animation: linen-swirl-drift 38s linear infinite;
+  will-change: transform;
 }
 
 .linen-blob {
   position: absolute;
-  border-radius: 58% 42% 55% 45% / 48% 56% 44% 52%;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--line) 12%, transparent);
   opacity: 0.56;
+  contain: layout style paint;
   will-change: transform;
-  animation: rat-float 28s ease-in-out infinite alternate;
-  transition: opacity 0.6s var(--ease);
-}
-
-.linen-blob::before,
-.linen-blob::after {
-  content: '';
-  position: absolute;
-  border-radius: inherit;
-}
-
-.linen-blob::before {
-  inset: 0;
-  border: 1.5px solid color-mix(in srgb, var(--line) 24%, transparent);
-}
-
-.linen-blob::after {
-  inset: 16px;
-  border: 1.25px dashed color-mix(in srgb, var(--line) 14%, transparent);
 }
 
 .linen-blob-1 {
-  width: 44vmax;
-  height: 36vmax;
-  left: -14vmax;
-  top: -10vmax;
-  background: linear-gradient(135deg, var(--contour-sage), var(--contour-oat));
+  width: 440px;
+  height: 440px;
+  top: -110px;
+  left: -80px;
+  background: color-mix(in srgb, var(--glow2) 62%, transparent);
+  animation: blob-float-a 19s ease-in-out infinite;
 }
 
 .linen-blob-2 {
-  width: 38vmax;
-  height: 34vmax;
-  right: -13vmax;
-  top: 8vh;
-  animation-delay: -9s;
-  background: linear-gradient(210deg, var(--contour-rose), var(--contour-honey));
+  width: 480px;
+  height: 480px;
+  top: 4%;
+  right: -130px;
+  background: color-mix(in srgb, var(--glow1) 58%, transparent);
+  animation: blob-float-b 23s ease-in-out infinite;
 }
 
 .linen-blob-3 {
-  width: 34vmax;
-  height: 24vmax;
-  left: 24vw;
-  bottom: -14vmax;
-  animation-delay: -16s;
-  background: linear-gradient(90deg, var(--contour-honey), var(--contour-sage));
+  width: 520px;
+  height: 360px;
+  bottom: -155px;
+  left: 22%;
+  background: color-mix(in srgb, var(--glow2) 48%, var(--glow1));
+  animation: blob-float-c 21s ease-in-out infinite;
 }
 
-@keyframes rat-float {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(1.8vmax, -1.2vmax, 0);
-  }
+.meadow-parallax {
+  transform: translate3d(var(--px, 0px), var(--py, 0px), 0);
+  transition: transform 240ms ease-out;
+  will-change: transform;
 }
 
-body[data-desk-state="working"] .linen-blob {
-  opacity: 0.72;
-}
-
-body[data-desk-state="missed"] .linen-sky {
-  filter: saturate(0.68);
-}
-
-/* Tactile woven cotton-linen paper fiber grain */
 .linen-grain {
   position: fixed;
   inset: 0;
-  pointer-events: none;
   z-index: 1;
-  opacity: 0.3;
-  mix-blend-mode: multiply;
-  background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' seed='11'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .31  0 0 0 0 .22  0 0 0 .45 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-
-:root[data-mood="lantern"] .linen-grain {
-  mix-blend-mode: screen;
-  opacity: 0.09;
-}
-
-/* ---------- Top Floating Notebook Panel (purpl plugin silhouette in warm notebook paper) ---------- */
-.linen-notebook-panel {
-  position: relative;
-  border-radius: 22px;
-  background:
-    radial-gradient(var(--dot-ink) 1px, transparent 1px),
-    radial-gradient(50% 44% at 14% 12%, color-mix(in srgb, var(--glow2) 44%, transparent), transparent 72%),
-    radial-gradient(48% 44% at 88% 88%, color-mix(in srgb, var(--glow3) 42%, transparent), transparent 72%),
-    radial-gradient(46% 40% at 84% 14%, color-mix(in srgb, var(--glow1) 36%, transparent), transparent 70%),
-    var(--paper);
-  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  box-shadow:
-    0 0 0 4px var(--sticker-rim),
-    0 10px 28px -10px var(--shadow-ink),
-    0 4px 0 0 color-mix(in srgb, var(--lip) 65%, transparent);
-  border: 2px solid color-mix(in srgb, var(--line) 82%, transparent);
-}
-
-.linen-notebook-panel::after {
-  content: '';
-  position: absolute;
-  inset: 6px;
-  border-radius: 16px;
   pointer-events: none;
-  border: 1.25px solid color-mix(in srgb, var(--line) 12%, transparent);
+  opacity: 0.22;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(90, 74, 52, 0.03) 0px,
+      rgba(90, 74, 52, 0.03) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(90, 74, 52, 0.025) 0px,
+      rgba(90, 74, 52, 0.025) 1px,
+      transparent 1px,
+      transparent 5px
+    );
 }
 
-/* ---------- Bottom Floating Chuột Dialogue & Command Box (purpl Ant box silhouette) ---------- */
+html[data-mood="lantern"] .linen-grain {
+  opacity: 0.14;
+}
+
+.mood-veil-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 42%,
+    color-mix(in srgb, var(--honey) 34%, transparent),
+    color-mix(in srgb, var(--glow2) 18%, transparent) 48%,
+    transparent 74%
+  );
+  animation: mood-veil-pop 680ms var(--ease-silk) forwards;
+}
+
+/* Orbiting GPU-composited die-cut blossoms */
+.blossom-spin-a {
+  animation: blossom-drift-a 11s ease-in-out infinite;
+}
+
+.blossom-spin-b {
+  animation: blossom-drift-b 13.5s ease-in-out infinite;
+}
+
+.blossom-spin-c {
+  animation: blossom-drift-c 15s ease-in-out infinite;
+}
+
+/* Sunlit pollen motes (day) & golden lantern fireflies (night) */
+.meadow-mote {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1.4px solid color-mix(in srgb, var(--honey) 75%, var(--line));
+  background: color-mix(in srgb, var(--glow1) 82%, transparent);
+  opacity: 0;
+  animation: mote-rise var(--mote-dur, 12s) ease-in-out var(--mote-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+html[data-mood="lantern"] .meadow-mote {
+  background: var(--honey);
+  border-color: var(--sticker-rim);
+  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--honey) 70%, transparent);
+}
+
+/* Gliding pressed meadow petals */
+.meadow-petal {
+  position: absolute;
+  opacity: 0;
+  animation: petal-glide var(--petal-dur, 21s) linear var(--petal-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+/* ===========================
+   HAND-INKED SURFACES & STICKERS
+   =========================== */
+
 .chuot-dialogue-box {
   position: relative;
-  border-radius: 20px;
-  background:
-    radial-gradient(45% 65% at 16% 100%, color-mix(in srgb, var(--glow3) 45%, transparent), transparent 72%),
-    radial-gradient(45% 65% at 84% 100%, color-mix(in srgb, var(--glow2) 45%, transparent), transparent 72%),
-    linear-gradient(175deg, color-mix(in srgb, var(--glow1) 18%, var(--paper)), var(--paper) 58%);
+  border-radius: 22px;
+  border: 2.25px solid var(--line);
+  background: var(--paper);
   box-shadow:
-    0 7px 0 -1px color-mix(in srgb, var(--lip) 88%, transparent),
-    0 14px 26px -12px var(--shadow-ink);
+    0 0 0 3px var(--sticker-rim),
+    0 12px 28px -10px var(--shadow-ink),
+    0 3px 0 0 color-mix(in srgb, var(--line) 18%, transparent);
+  transition: box-shadow 260ms var(--ease-silk), background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk);
 }
 
 .chuot-dialogue-box::before {
   content: '';
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
+  inset: -2px;
+  border-radius: 23px;
+  border: 1.5px solid color-mix(in srgb, var(--line) 24%, transparent);
   pointer-events: none;
-  border: 2.5px solid var(--line);
   filter: url(#rat-wobble);
+  opacity: 0.45;
 }
 
-.chuot-dialogue-box::after {
-  content: '';
-  position: absolute;
-  inset: 6px;
-  border-radius: 14px;
-  pointer-events: none;
-  border: 1.4px solid color-mix(in srgb, var(--line) 14%, transparent);
-}
-
-.chuot-dialogue-box > :not(.rat-edge) {
+.sheet-stack-wrap {
   position: relative;
-  z-index: 1;
+}
+
+.sheet-backing {
+  position: absolute;
+  inset: 6px -6px -6px 6px;
+  border-radius: 24px;
+  border: 2px solid color-mix(in srgb, var(--line) 38%, transparent);
+  background: var(--paper-alt);
+  transform: rotate(0.95deg);
+  pointer-events: none;
+  transition: transform 360ms var(--ease-spring), background-color 360ms var(--ease-silk);
+}
+
+.linen-notebook-panel {
+  position: relative;
+  border-radius: 24px;
+  border: 2.25px solid var(--line);
+  background:
+    radial-gradient(circle at 92% 8%, color-mix(in srgb, var(--glow1) 28%, transparent), transparent 44%),
+    var(--paper);
+  box-shadow:
+    0 0 0 3px var(--sticker-rim),
+    0 16px 34px -14px var(--shadow-ink);
+  transition: background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk);
 }
 
 .rat-edge {
   position: absolute;
-  z-index: 10;
+  z-index: 20;
 }
 
-/* ---------- Signature Die-Cut Vinyl Sticker Pop (purpl DNA) ---------- */
 .die-cut {
+  border: 1.85px solid var(--line);
   background: var(--sticker);
-  border: 1.75px solid color-mix(in srgb, var(--line) 75%, transparent);
+  color: var(--ink);
   box-shadow:
-    0 0 0 3px var(--sticker-rim),
-    0 4px 10px -3px var(--shadow-ink);
+    0 0 0 2.25px var(--sticker-rim),
+    0 3px 8px -3px var(--shadow-ink);
   transition:
-    transform 160ms var(--ease),
-    box-shadow 160ms var(--ease),
-    background-color 160ms ease,
-    border-color 160ms ease;
+    transform 200ms var(--ease-spring),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 200ms ease;
 }
 
-.die-cut:hover:not(:disabled) {
-  transform: translateY(-1.5px) scale(1.02) rotate(0deg) !important;
+.die-cut:hover {
+  transform: translateY(-1.5px);
   box-shadow:
-    0 0 0 3px var(--sticker-rim),
-    0 7px 14px -4px var(--shadow-ink);
+    0 0 0 2.5px var(--sticker-rim),
+    0 6px 14px -4px var(--shadow-ink);
 }
 
-.die-cut:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98) !important;
+.die-cut:active {
+  transform: translateY(0.5px) scale(0.98);
 }
 
 .die-cut-active {
-  background: var(--accent);
-  color: var(--accent-fg);
   border-color: var(--line);
+  background: color-mix(in srgb, var(--accent) 18%, var(--sticker));
+  color: var(--ink);
   box-shadow:
-    0 0 0 3px var(--sticker-rim),
-    0 5px 12px -3px var(--shadow-ink);
-}
-
-/* Chunky cut-paper sticker lettering (tinyant header pop) */
-.sticker-text-pop {
-  text-shadow:
-    2px 0 0 var(--sticker-rim),
-    -2px 0 0 var(--sticker-rim),
-    0 2px 0 var(--sticker-rim),
-    0 -2px 0 var(--sticker-rim),
-    1.5px 1.5px 0 var(--sticker-rim),
-    -1.5px -1.5px 0 var(--sticker-rim),
-    1.5px -1.5px 0 var(--sticker-rim),
-    -1.5px 1.5px 0 var(--sticker-rim),
-    0 3px 5px color-mix(in srgb, var(--shadow-ink) 60%, transparent);
+    0 0 0 2.5px var(--sticker-rim),
+    0 6px 14px -5px var(--shadow-ink),
+    inset 0 -2px 0 color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .rat-sticker {
-  background: var(--sticker);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 10px;
-  box-shadow:
-    0 0 0 2px var(--sticker-rim),
-    0 0 0 3.2px color-mix(in srgb, var(--line) 14%, transparent),
-    0 3px 8px -3px var(--shadow-ink);
+  border: 1.75px solid var(--line);
+  background: var(--sticker);
+  box-shadow: 0 0 0 2px var(--sticker-rim);
 }
 
 .rat-hand-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 0.35rem;
   cursor: pointer;
-  border-radius: 999px;
-  background: var(--sticker);
+  border-radius: 9999px;
   border: 1.75px solid var(--line);
+  background: var(--sticker);
   color: var(--ink);
   box-shadow:
-    0 0 0 2.5px var(--sticker-rim),
-    0 3px 7px -3px var(--shadow-ink);
-  transition: transform 150ms var(--ease), background-color 150ms ease;
+    0 0 0 2px var(--sticker-rim),
+    0 2px 6px -2px var(--shadow-ink);
+  transition:
+    transform 180ms var(--ease-spring),
+    background-color 160ms ease,
+    color 160ms ease;
 }
 
-.rat-hand-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 14%, var(--sticker));
-  transform: translateY(-1px);
+.rat-hand-btn:hover {
+  transform: translateY(-1.5px);
+  background: color-mix(in srgb, var(--accent) 12%, var(--sticker));
 }
 
-.rat-hand-btn:active:not(:disabled) {
-  transform: translateY(1px);
+.rat-hand-btn:active {
+  transform: translateY(0.5px) scale(0.96);
 }
 
-.rat-stamp {
-  transform: rotate(-3.5deg);
-  transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease;
+.sticker-text-pop {
+  text-shadow:
+    0 1.5px 0 var(--sticker-rim),
+    0 3px 8px color-mix(in srgb, var(--shadow-ink) 60%, transparent);
 }
 
-/* ---------- Subtle Tactile Animations ---------- */
-@keyframes rat-breathe {
-  50% {
-    transform: scale(1.07);
-  }
+/* ===========================
+   CHUỘT & WORKSPACE ANIMATIONS
+   =========================== */
+
+.chuot-box-rise {
+  animation: chuot-rise 520ms var(--ease-spring) both;
+}
+
+.sheet-unfold {
+  transform-origin: center bottom;
+  animation: sheet-unfold 420ms var(--ease-spring) both;
+}
+
+.panel-reveal {
+  animation: panel-reveal 260ms var(--ease-silk) both;
+}
+
+.module-swap {
+  animation: module-swap 300ms var(--ease-silk) both;
+}
+
+.tool-pill-pop {
+  animation: tool-pill-pop 320ms var(--ease-spring) calc(var(--stagger, 0) * 65ms) both;
+}
+
+.stagger-item {
+  animation: stagger-rise 340ms var(--ease-silk) calc(var(--stagger, 0) * 55ms) both;
+}
+
+.intent-whisper-in {
+  animation: intent-whisper 220ms var(--ease-spring) both;
+}
+
+.pocket-float {
+  animation: pocket-float 3.6s ease-in-out infinite;
+}
+
+.sparkle-float {
+  animation: sparkle-twinkle 3.4s ease-in-out infinite;
+}
+
+.sparkle-burst-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: -5px;
+  margin-top: -5px;
+  animation: sparkle-burst 620ms var(--ease-silk) forwards;
 }
 
 .rat-breathe {
   animation: rat-breathe 1.6s ease-in-out infinite;
 }
 
-@keyframes rat-blink {
-  50% {
-    opacity: 0;
-  }
-}
-
 .rat-caret {
   display: inline-block;
   width: 2px;
-  height: 0.95em;
+  height: 0.92em;
   margin-left: 3px;
-  vertical-align: -2px;
+  vertical-align: -0.1em;
+  border-radius: 2px;
   background: var(--accent);
-  animation: rat-blink 0.8s steps(1) infinite;
+  animation: caret-blink 760ms steps(1, end) infinite;
 }
 
-@keyframes sparkle-float {
-  0%,
-  100% {
-    transform: translateY(0) scale(1);
-    opacity: 0.85;
+.rat-stamp {
+  transform: rotate(-2.5deg);
+  animation: stamp-slam 360ms var(--ease-spring) both;
+}
+
+.ink-march {
+  stroke-dasharray: 4 3;
+  animation: ink-march 620ms linear infinite;
+}
+
+.stroke-draw {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: stroke-draw 420ms var(--ease-silk) forwards;
+}
+
+.sun-active-icon {
+  animation: sun-spin-pop 520ms var(--ease-spring) both;
+}
+
+.moon-active-icon {
+  animation: moon-rock-pop 520ms var(--ease-spring) both;
+}
+
+/* Peeking Chuột Mascot Motion Choreography */
+.chuot-idle-bob {
+  transform-origin: center bottom;
+  animation: chuot-idle-bob 3.8s ease-in-out infinite;
+}
+
+.chuot-thinking-hop {
+  transform-origin: center bottom;
+  animation: chuot-hop 680ms var(--ease-spring) infinite;
+}
+
+.chuot-ear-left {
+  transform-origin: 12.5px 15px;
+  animation: ear-twitch-left 5.4s ease-in-out infinite;
+}
+
+.chuot-ear-right {
+  transform-origin: 31.5px 15px;
+  animation: ear-twitch-right 6.2s ease-in-out infinite;
+}
+
+.chuot-eyes {
+  transform-origin: 22px 23.2px;
+  animation: chuot-blink 4.8s ease-in-out infinite;
+}
+
+.chuot-poke-1 {
+  transform-origin: center bottom;
+  animation: chuot-poke-curious 520ms var(--ease-spring) both;
+}
+
+.chuot-poke-2 {
+  transform-origin: center bottom;
+  animation: chuot-poke-startled 560ms var(--ease-spring) both;
+}
+
+.chuot-poke-3 {
+  transform-origin: center bottom;
+  animation: chuot-poke-dizzy 720ms var(--ease-spring) both;
+}
+
+/* ===========================
+   KEYFRAMES
+   =========================== */
+
+@keyframes linen-swirl-drift {
+  0% {
+    transform: rotate(0deg) scale(1.04);
   }
   50% {
-    transform: translateY(-2.5px) scale(1.12);
-    opacity: 1;
+    transform: rotate(180deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(360deg) scale(1.04);
   }
 }
 
-.sparkle-float {
-  animation: sparkle-float 2.8s ease-in-out infinite;
+@keyframes blob-float-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(26px, 20px, 0) scale(1.05);
+  }
+}
+
+@keyframes blob-float-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-24px, 24px, 0) scale(1.04);
+  }
+}
+
+@keyframes blob-float-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -18px, 0) scale(1.04);
+  }
+}
+
+@keyframes blossom-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-6deg);
+  }
+  50% {
+    transform: translate3d(5px, -9px, 0) rotate(12deg);
+  }
+}
+
+@keyframes blossom-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(8deg);
+  }
+  50% {
+    transform: translate3d(-6px, -7px, 0) rotate(-10deg);
+  }
+}
+
+@keyframes blossom-drift-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg) scale(1);
+  }
+  50% {
+    transform: translate3d(4px, 8px, 0) rotate(10deg) scale(1.04);
+  }
+}
+
+@keyframes mote-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.75);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  78% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--mote-dx, 20px), -86px, 0) scale(1.1);
+  }
+}
+
+@keyframes petal-glide {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    opacity: 0.78;
+  }
+  85% {
+    opacity: 0.62;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-74px, 94vh, 0) rotate(220deg);
+  }
+}
+
+@keyframes mood-veil-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes chuot-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sheet-unfold {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes panel-reveal {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-.panel-reveal {
-  animation: panel-reveal 180ms var(--ease);
+@keyframes module-swap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-/* Reduced motion / calm mode */
-:root.calm .linen-swirl,
-:root.calm .linen-blob,
-:root.calm .rat-breathe,
-:root.calm .sparkle-float,
-:root.calm .panel-reveal {
-  animation: none !important;
+@keyframes tool-pill-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stagger-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes intent-whisper {
+  from {
+    opacity: 0;
+    transform: translate3d(-4px, 2px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pocket-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes sparkle-twinkle {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.12) rotate(6deg);
+    opacity: 1;
+  }
+}
+
+@keyframes sparkle-burst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.4) rotate(0deg);
+  }
+  65% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--bx, 0px), var(--by, -20px), 0) scale(1.15) rotate(75deg);
+  }
+}
+
+@keyframes rat-breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+@keyframes caret-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes stamp-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.45) rotate(-9deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-2.5deg);
+  }
+}
+
+@keyframes ink-march {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+@keyframes stroke-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sun-spin-pop {
+  from {
+    transform: rotate(-45deg) scale(0.8);
+  }
+  to {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes moon-rock-pop {
+  0% {
+    transform: rotate(24deg) scale(0.82);
+  }
+  60% {
+    transform: rotate(-10deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes chuot-idle-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(-1.5deg);
+  }
+}
+
+@keyframes chuot-hop {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  35% {
+    transform: translate3d(0, -7px, 0) scale(0.96, 1.05);
+  }
+  75% {
+    transform: translate3d(0, 0, 0) scale(1.05, 0.94);
+  }
+}
+
+@keyframes ear-twitch-left {
+  0%, 84%, 100% {
+    transform: rotate(0deg);
+  }
+  88% {
+    transform: rotate(-14deg);
+  }
+  92% {
+    transform: rotate(4deg);
+  }
+  96% {
+    transform: rotate(-7deg);
+  }
+}
+
+@keyframes ear-twitch-right {
+  0%, 78%, 100% {
+    transform: rotate(0deg);
+  }
+  82% {
+    transform: rotate(13deg);
+  }
+  87% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes chuot-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes chuot-poke-curious {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  40% {
+    transform: rotate(-14deg) translateY(-4px) scale(1.08);
+  }
+  100% {
+    transform: rotate(-6deg) scale(1.02);
+  }
+}
+
+@keyframes chuot-poke-startled {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-10px) scale(1.12, 0.94) rotate(8deg);
+  }
+  65% {
+    transform: translateY(1px) scale(0.95, 1.06) rotate(-5deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes chuot-poke-dizzy {
+  0% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-18deg) translateY(-5px);
+  }
+  55% {
+    transform: rotate(16deg) translateY(-3px);
+  }
+  80% {
+    transform: rotate(-8deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line) 24%, transparent);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--line) 42%, transparent);
+}
+
+/* Quiet / Calm accessibility mode */
+html.calm *,
+html.calm *::before,
+html.calm *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .linen-swirl,
   .linen-blob,
-  .rat-breathe,
+  .blossom-spin-a,
+  .blossom-spin-b,
+  .blossom-spin-c,
+  .meadow-mote,
+  .meadow-petal,
+  .pocket-float,
   .sparkle-float,
-  .panel-reveal {
+  .chuot-idle-bob,
+  .chuot-ear-left,
+  .chuot-ear-right,
+  .chuot-eyes {
     animation: none !important;
   }
-}
-
-/* Accessible focus outline */
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
-[role="button"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }

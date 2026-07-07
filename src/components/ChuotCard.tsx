@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
@@ -6,9 +7,16 @@ import {
   ExternalLink,
   Paperclip,
   RotateCcw,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
-import type { DeskResult, SearchHit, StepPhase, StepState } from '../types';
+import type {
+  DeskResult,
+  SearchHit,
+  StepPhase,
+  StepState,
+  SuggestedModuleAction,
+} from '../types';
 import { DoodleStepIcon } from './DoodleIcons';
 
 interface ChuotCardProps {
@@ -28,6 +36,7 @@ interface ChuotCardProps {
   onFocusComposer: () => void;
   onRunSlashCommand: (command: string) => void;
   onRetryQuery: (query: string) => void;
+  onRunSuggestedAction: (action: SuggestedModuleAction) => void;
 }
 
 const STATE_WORDS: Record<keyof StepState, Partial<Record<StepPhase, string>>> = {
@@ -53,6 +62,7 @@ export function ChuotCard({
   onFocusComposer,
   onRunSlashCommand,
   onRetryQuery,
+  onRunSuggestedAction,
 }: ChuotCardProps) {
   const [questionOpen, setQuestionOpen] = useState(false);
 
@@ -64,7 +74,7 @@ export function ChuotCard({
         className="font-hand w-full py-4 text-center"
       >
         <p className="text-[22px] leading-snug text-[var(--ink)]">
-          bàn giấy đang trống, thả tệp vào hoặc gõ lệnh bên dưới nhé.
+          bàn giấy đang trống, thả tệp vào hoặc nhắn Chuột bên dưới nhé.
         </p>
         <p className="mt-1 font-sans text-xs text-[var(--muted)]">
           Hỗ trợ PDF, Markdown và TXT để hỏi đáp trích trang, tìm nhanh, dịch thuật và ôn tập.
@@ -106,6 +116,7 @@ export function ChuotCard({
   ];
 
   const primarySource = result.sources?.[0];
+  const showStepRibbon = result.kind !== 'chat';
 
   return (
     <section
@@ -131,7 +142,7 @@ export function ChuotCard({
           type="button"
           onClick={() => setQuestionOpen((o) => !o)}
           aria-expanded={questionOpen}
-          className="flex min-w-0 flex-1 items-baseline gap-2.5 rounded-[12px] border-[1.75px] border-dashed border-[color-mix(in_srgb,var(--line)_45%,transparent)] bg-[color-mix(in_srgb,var(--sticker)_62%,transparent)] px-3 py-1.5 text-left text-[16.5px] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_8%,var(--sticker))]"
+          className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2.5 rounded-[12px] border-[1.75px] border-dashed border-[color-mix(in_srgb,var(--line)_45%,transparent)] bg-[color-mix(in_srgb,var(--sticker)_62%,transparent)] px-3 py-1.5 text-left text-[16.5px] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_8%,var(--sticker))]"
         >
           <span className="shrink-0 font-sans text-[10.5px] font-semibold tracking-[0.06em] text-[var(--accent)]">
             HỎI
@@ -150,71 +161,81 @@ export function ChuotCard({
         </button>
       </div>
 
-      {/* 3 Die-Cut Verification Step Stickers */}
-      <div
-        className="my-3.5 grid grid-cols-[minmax(0,1fr)_24px_minmax(0,1fr)_24px_minmax(0,1fr)] items-start text-center"
-        aria-label="Tiến trình kiểm chứng của Chuột"
-      >
-        {stepEntries.map((entry, idx) => {
-          const phase = steps[entry.key];
-          const word = STATE_WORDS[entry.key][phase] ?? '';
-          const dotColor =
-            phase === 'missed'
-              ? 'text-[var(--warn)]'
-              : phase === 'working' || phase === 'done'
-                ? 'text-[var(--accent)]'
-                : 'text-[color-mix(in_srgb,var(--line)_45%,transparent)]';
-          return (
-            <div key={entry.key} className="contents">
-              <div className="grid justify-items-center gap-1" data-step={entry.key} data-phase={phase}>
-                <span
-                  className={`rat-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-colors ${dotColor} ${
-                    phase === 'working' ? 'rat-breathe' : ''
-                  }`}
-                >
-                  <DoodleStepIcon kind={entry.key} phase={phase} />
-                </span>
-                <span
-                  className={`rat-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] ${entry.tilt}`}
-                >
-                  {entry.label}
-                </span>
-                {word ? (
+      {/* 3 Die-Cut Verification Step Stickers (for document/command runs) */}
+      {showStepRibbon && (
+        <div
+          className="my-3.5 grid grid-cols-[minmax(0,1fr)_24px_minmax(0,1fr)_24px_minmax(0,1fr)] items-start text-center"
+          aria-label="Tiến trình kiểm chứng của Chuột"
+        >
+          {stepEntries.map((entry, idx) => {
+            const phase = steps[entry.key];
+            const word = STATE_WORDS[entry.key][phase] ?? '';
+            const dotColor =
+              phase === 'missed'
+                ? 'text-[var(--warn)]'
+                : phase === 'working' || phase === 'done'
+                  ? 'text-[var(--accent)]'
+                  : 'text-[color-mix(in_srgb,var(--line)_45%,transparent)]';
+            const nextKey = stepEntries[idx + 1]?.key;
+            const arrowMarching =
+              phase === 'working' || (nextKey && steps[nextKey] === 'working');
+            return (
+              <div key={entry.key} className="contents">
+                <div className="grid justify-items-center gap-1" data-step={entry.key} data-phase={phase}>
                   <span
-                    className={`-mt-0.5 text-[12.5px] leading-4 ${
-                      phase === 'missed' ? 'text-[var(--warn)]' : 'text-[var(--muted)]'
+                    className={`rat-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-colors ${dotColor} ${
+                      phase === 'working' ? 'rat-breathe' : ''
                     }`}
                   >
-                    {word}
+                    <DoodleStepIcon kind={entry.key} phase={phase} />
                   </span>
-                ) : (
-                  <span className="h-3" aria-hidden="true" />
+                  <span
+                    className={`rat-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] ${entry.tilt}`}
+                  >
+                    {entry.label}
+                  </span>
+                  {word ? (
+                    <span
+                      className={`-mt-0.5 text-[12.5px] leading-4 ${
+                        phase === 'missed' ? 'text-[var(--warn)]' : 'text-[var(--muted)]'
+                      }`}
+                    >
+                      {word}
+                    </span>
+                  ) : (
+                    <span className="h-3" aria-hidden="true" />
+                  )}
+                </div>
+
+                {idx < 2 && (
+                  <svg
+                    className={`mt-2.5 h-4 w-[24px] transition-opacity duration-500 ${
+                      steps[entry.key] === 'done' || arrowMarching ? 'opacity-75' : 'opacity-25'
+                    }`}
+                    viewBox="0 0 24 16"
+                    fill="none"
+                    stroke="var(--line)"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path className={arrowMarching ? 'ink-march' : ''} d="M2 8h17" />
+                    <path d="M14.5 3.5 19.5 8l-5 4.5" />
+                  </svg>
                 )}
               </div>
-
-              {idx < 2 && (
-                <svg
-                  className={`mt-2.5 h-4 w-[24px] transition-opacity duration-500 ${
-                    steps[entry.key] === 'done' ? 'opacity-65' : 'opacity-25'
-                  }`}
-                  viewBox="0 0 24 16"
-                  fill="none"
-                  stroke="var(--line)"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M2 8h17M14.5 3.5 19.5 8l-5 4.5" />
-                </svg>
-              )}
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* File Citation Row + Tilted Sage Verification Stamp */}
-      <div className="flex min-h-[28px] flex-wrap items-center gap-2 border-t border-[var(--hairline)] pt-2.5">
+      <div
+        className={`flex min-h-[28px] flex-wrap items-center gap-2 border-t border-[var(--hairline)] pt-2.5 ${
+          showStepRibbon ? '' : 'mt-3'
+        }`}
+      >
         <span className="truncate font-sans text-[12.5px] font-medium text-[var(--muted)]">
           {result.fileName}
         </span>
@@ -227,7 +248,7 @@ export function ChuotCard({
                 onOpenPage(result.docId, result.pageNumber);
               }
             }}
-            className="rat-sticker whitespace-nowrap px-2.5 pb-[1px] text-[14.5px] text-[var(--ink)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_14%,var(--sticker))]"
+            className="rat-sticker cursor-pointer whitespace-nowrap px-2.5 pb-[1px] text-[14.5px] text-[var(--ink)] hover:bg-[color-mix(in_srgb,var(--accent)_14%,var(--sticker))]"
           >
             trang {result.pageNumber}
           </button>
@@ -235,6 +256,7 @@ export function ChuotCard({
 
         {result.verification && !isWorking && (
           <span
+            key={result.id}
             className={`rat-stamp ml-auto whitespace-nowrap rounded-[8px] border-[1.75px] px-2.5 pb-[1px] text-[14px] ${
               result.verification.passed
                 ? 'border-[var(--ok)] bg-[color-mix(in_srgb,var(--ok)_12%,var(--sticker))] text-[var(--ok)]'
@@ -249,9 +271,48 @@ export function ChuotCard({
       {/* Working quiet notebook skeleton */}
       {isWorking && (
         <div className="mt-3 space-y-2 py-2" aria-live="polite">
-          <div className="h-4 w-2/5 rounded-full bg-[color-mix(in_srgb,var(--line)_10%,transparent)]" />
-          <div className="h-3.5 w-full rounded-full bg-[color-mix(in_srgb,var(--line)_8%,transparent)]" />
-          <div className="h-3.5 w-5/6 rounded-full bg-[color-mix(in_srgb,var(--line)_8%,transparent)]" />
+          <div className="h-4 w-2/5 animate-pulse rounded-full bg-[color-mix(in_srgb,var(--line)_12%,transparent)]" />
+          <div className="h-3.5 w-full animate-pulse rounded-full bg-[color-mix(in_srgb,var(--line)_9%,transparent)]" />
+          <div className="h-3.5 w-5/6 animate-pulse rounded-full bg-[color-mix(in_srgb,var(--line)_9%,transparent)]" />
+        </div>
+      )}
+
+      {/* Conversational / Modular Routing Reply Card */}
+      {!isWorking && result.kind === 'chat' && (
+        <div className="mt-2.5" aria-live="polite" data-testid="chuot-chat-card">
+          {result.title && (
+            <h2 className="stagger-item mb-1.5 flex items-center gap-1.5 text-[23px] font-normal leading-tight text-[var(--ink)]">
+              <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+              <span>{result.title}</span>
+            </h2>
+          )}
+          {result.summaryText && (
+            <p
+              className="stagger-item font-sans text-[14px] leading-[1.65] text-[var(--ink)]"
+              style={{ '--stagger': 1 } as CSSProperties}
+            >
+              {result.summaryText}
+            </p>
+          )}
+          {result.suggestedActions && result.suggestedActions.length > 0 && (
+            <div className="mt-3.5 flex flex-wrap gap-2">
+              {result.suggestedActions.map((act, idx) => (
+                <button
+                  key={`${act.label}-${idx}`}
+                  type="button"
+                  onClick={() => onRunSuggestedAction(act)}
+                  style={{ '--stagger': idx + 2 } as CSSProperties}
+                  className={`stagger-item cursor-pointer whitespace-nowrap px-3.5 py-1 text-[15px] ${
+                    idx === 0
+                      ? 'die-cut die-cut-active rounded-full'
+                      : 'rat-hand-btn'
+                  }`}
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -259,7 +320,7 @@ export function ChuotCard({
       {!isWorking && result.kind === 'answer' && (
         <div className="mt-2.5" aria-live="polite">
           {result.title && (
-            <h2 className="mb-2 text-[24px] font-normal leading-tight text-[var(--ink)]">
+            <h2 className="stagger-item mb-2 text-[24px] font-normal leading-tight text-[var(--ink)]">
               {result.title}
             </h2>
           )}
@@ -267,7 +328,11 @@ export function ChuotCard({
           {result.bullets && result.bullets.length > 0 ? (
             <ol className="m-0 list-decimal space-y-1.5 pl-5 font-sans text-[14px] leading-[1.6] text-[var(--ink)] marker:font-semibold marker:text-[var(--accent)]">
               {result.bullets.map((b, i) => (
-                <li key={i} className="pl-1">
+                <li
+                  key={i}
+                  className="stagger-item pl-1"
+                  style={{ '--stagger': i + 1 } as CSSProperties}
+                >
                   <span className="font-semibold text-[var(--accent)]">{b.term}</span>
                   <span>{b.detail.startsWith(':') ? b.detail : `: ${b.detail}`}</span>
                 </li>
@@ -275,7 +340,7 @@ export function ChuotCard({
             </ol>
           ) : (
             result.summaryText && (
-              <p className="font-sans text-[14px] leading-[1.6] text-[var(--ink)]">
+              <p className="stagger-item font-sans text-[14px] leading-[1.6] text-[var(--ink)]">
                 {result.summaryText}
               </p>
             )
@@ -283,7 +348,10 @@ export function ChuotCard({
 
           {/* Inset Evidence Strip */}
           {primarySource && (
-            <div className="mt-3.5 flex items-center gap-3 rounded-[14px] border-[1.75px] border-[color-mix(in_srgb,var(--line)_55%,transparent)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] px-3.5 py-2.5">
+            <div
+              className="stagger-item mt-3.5 flex items-center gap-3 rounded-[14px] border-[1.75px] border-[color-mix(in_srgb,var(--line)_55%,transparent)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] px-3.5 py-2.5"
+              style={{ '--stagger': (result.bullets?.length ?? 1) + 1 } as CSSProperties}
+            >
               <div className="min-w-0 flex-1">
                 <div className="truncate font-hand text-[16px] leading-snug text-[var(--ink)]">
                   Nguồn: {primarySource.docName.replace(/\.[^.]+$/, '')} ·{' '}
