@@ -136,24 +136,123 @@ def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str
     ac7, ac5 = engine.store.effective_agy_quota("agy-claude")
     ag7, ag5 = engine.store.effective_agy_quota("agy-gemini")
     h5_c, d7_c = engine.store.read_claude_limits()
-    quotas: list[str] = []
-    if ac7 is not None:
-        quotas.append(f"agy-c {ac7:.0f}%" + (f"/{ac5:.0f}%" if ac5 is not None else ""))
-    if ag7 is not None:
-        quotas.append(f"agy-g {ag7:.0f}%" + (f"/{ag5:.0f}%" if ag5 is not None else ""))
-    if d7_c is not None:
-        quotas.append(f"cl {d7_c:.0f}%" + (f"/{h5_c:.0f}%" if h5_c is not None else ""))
-    q_str = ("  \033[2m│\033[0m  " + " · ".join(quotas)) if quotas else ""
+
+    # Main progress bar shows weekly credits (7d) of the active/primary cloud lane
+    bar_lane = pinned_agent if pinned_agent in ("agy-claude", "agy-gemini", "claude") else "agy-claude"
+    if bar_lane == "agy-claude" and ac7 is not None:
+        q_pct, q_5h = ac7, ac5
+    elif bar_lane == "agy-gemini" and ag7 is not None:
+        q_pct, q_5h = ag7, ag5
+    elif bar_lane == "claude" and d7_c is not None:
+        q_pct, q_5h = d7_c, h5_c
+    else:
+        q_pct, q_5h = ac7, ac5
+
+    if q_pct is not None:
+        q_col = "31" if q_pct < 15 else ("33" if q_pct < 40 else "32")
+        bar_str = f"7d {q_pct:.0f}% \033[{q_col}m{smooth_bar(q_pct, 10)}\033[0m"
+        if q_5h is not None:
+            bar_str += f" \033[2m5h {q_5h:.0f}%\033[0m"
+    else:
+        bar_str = "\033[32mlocal · 0 quota\033[0m"
+
+    others: list[str] = []
+    if bar_lane != "agy-claude" and ac7 is not None:
+        others.append(f"agy-c {ac7:.0f}%")
+    if bar_lane != "agy-gemini" and ag7 is not None:
+        others.append(f"agy-g {ag7:.0f}%")
+    if bar_lane != "claude" and d7_c is not None:
+        others.append(f"cl {d7_c:.0f}%")
+    o_str = (" · " + " · ".join(others)) if others else ""
 
     rem_k = f"{health.remaining_tokens // 1000}k"
-    cap_k = f"{health.token_cap // 1000}k"
-    handoff_hint = " \033[31m/handoff\033[0m" if health.level == "rot" else ""
+    chat_s = f"\033[{h_code}mchat {rem_k}\033[0m" + (" \033[31m/handoff\033[0m" if health.level == "rot" else "")
     return (
-        f"\033[36m● {active_lbl}\033[0m  "
-        f"chat {health.remaining_pct:.0f}% \033[{h_code}m{smooth_bar(health.remaining_pct, 10)}\033[0m "
-        f"\033[2m({rem_k}/{cap_k})\033[0m{handoff_hint}"
-        f"{q_str}  \033[2m│  ^P proj  ^O chats  ^N new  ^A agent\033[0m"
+        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}  │\033[0m  {chat_s}"
+        f"  \033[2m│  ^P proj  ^O chats  ^A agent  ^X arch\033[0m"
     )
+
+
+SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("/handoff", "distill clean state via local Ollama (0 quota) -> new chat"),
+    ("/new", "start a fresh chat in current project"),
+    ("/p", "switch project (fzf)"),
+    ("/p add", "add current folder (or given path) to project list"),
+    ("/p rm", "remove a project from list"),
+    ("/cd", "change directory and remember project"),
+    ("/c", "switch or archive chats in project (fzf)"),
+    ("/archive", "archive current chat (non-destructive)"),
+    ("/unarchive", "restore last archived chat"),
+    ("/rename", "rename current chat"),
+    ("/agent", "pin runtime or return to auto-triage"),
+    ("/quota", "calibrate Antigravity 7d/5h remaining %"),
+    ("/diff", "inspect git diff from last turn"),
+    ("/history", "show recent verified runs"),
+    ("/clear", "clear screen"),
+    ("/help", "show shortcuts and commands"),
+    ("/quit", "exit wakeup"),
+)
+
+
+def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
+    """Fast list of relative file paths in cwd for `@file` completion."""
+    if (cwd / ".git").exists():
+        proc = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
+    files: list[str] = []
+    skip = {".git", ".venv", "node_modules", "__pycache__", ".build"}
+    for root, dirs, fnames in os.walk(cwd):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for fn in fnames:
+            rel = os.path.relpath(os.path.join(root, fn), cwd)
+            files.append(rel)
+            if len(files) >= limit:
+                return files
+    return files
+
+
+def _build_completer():
+    from prompt_toolkit.completion import Completer, Completion
+
+    class _WakeupCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            if text.startswith("/"):
+                low = text.lower()
+                for cmd, desc in SLASH_COMMANDS:
+                    if cmd.startswith(low):
+                        yield Completion(cmd, start_position=-len(text), display_meta=desc)
+                return
+
+            # `@path` completion anywhere in the line
+            word = document.get_word_before_cursor(WORD=True)
+            if word.startswith("@"):
+                query = word[1:].lower()
+                cwd = Path.cwd().resolve()
+                for rel in _list_repo_files(cwd):
+                    if not query or query in rel.lower():
+                        yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
+
+    return _WakeupCompleter()
+
+
+def _run_inline_shell(cmd_str: str, cwd: Path) -> None:
+    """Run `!command` directly inside wakeup without spending any tokens."""
+    if not cmd_str:
+        return
+    try:
+        proc = subprocess.run(cmd_str, cwd=str(cwd), shell=True)
+        if proc.returncode != 0:
+            print(f"\033[33m  exit={proc.returncode}\033[0m")
+    except KeyboardInterrupt:
+        print("\n\033[33m  ✕ cancelled shell command\033[0m")
 
 
 def _print_header(engine: WakeupEngine, chat_id: str, pinned_agent: str | None) -> None:
@@ -195,7 +294,6 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
     if sys.stdin.isatty() and sys.stdout.isatty():
         try:
             from prompt_toolkit import PromptSession
-            from prompt_toolkit.completion import WordCompleter
             from prompt_toolkit.history import FileHistory
             from prompt_toolkit.key_binding import KeyBindings
             from prompt_toolkit.styles import Style
@@ -207,20 +305,21 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             kb.add("c-x")(lambda ev: ev.app.exit(result="/archive"))
             kb.add("c-a")(lambda ev: ev.app.exit(result="__CYCLE_AGENT__"))
             kb.add("c-l")(lambda ev: ev.app.exit(result="/clear"))
+            # Enter submits; Alt+Enter (Esc then Enter) inserts a newline for multiline code/prompts
+            kb.add("escape", "enter")(lambda ev: ev.current_buffer.insert_text("\n"))
 
             engine.cfg.state_dir.mkdir(parents=True, exist_ok=True)
-            words = [
-                "/p", "/c", "/new", "/handoff", "/archive", "/unarchive",
-                "/rename", "/agent", "/quota", "/diff", "/history", "/clear", "/help", "/quit",
-            ]
             session = PromptSession(
                 history=FileHistory(str(engine.cfg.state_dir / "wakeup_input_history")),
-                completer=WordCompleter(words, sentence=True),
+                completer=_build_completer(),
+                complete_while_typing=True,
                 key_bindings=kb,
                 style=Style.from_dict({
                     "bottom-toolbar": "bg:default noreverse",
                     "completion-menu.completion": "bg:default",
                     "completion-menu.completion.current": "reverse bold",
+                    "completion-menu.meta.completion": "bg:default #888888",
+                    "completion-menu.meta.completion.current": "reverse",
                 }),
             )
         except Exception:
@@ -251,11 +350,26 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         if not line:
             continue
 
+        if line.startswith("!"):
+            _run_inline_shell(line[1:].strip(), cwd)
+            continue
+
         if line in ("/q", "/quit", "/exit", "exit", "quit"):
             return 0
         if line in ("/clear", "/cls", "clear", "cls"):
             print("\033[2J\033[H", end="", flush=True)
             _print_header(engine, chat_id, pinned_agent)
+            continue
+
+        if line.startswith("/cd "):
+            target = Path(line[4:].strip()).expanduser()
+            if target.is_dir():
+                resolved = store.add_project(target, state)
+                os.chdir(resolved)
+                chat_id = store.get_active_chat(resolved, state)
+                _print_header(engine, chat_id, pinned_agent)
+            else:
+                print(f"\033[31m  not a directory: {target}\033[0m")
             continue
 
         if line == "__PICK_PROJECT__" or line in ("/p", "/project"):
@@ -420,15 +534,35 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             continue
 
         if line in ("/help", "/?"):
-            print("\033[2m  Ctrl+P / /p [name]      switch git project (fzf)\033[0m")
-            print("\033[2m  Ctrl+O / /c             switch or archive chat in project (Enter open · ^X archive)\033[0m")
-            print("\033[2m  Ctrl+N / /new [title]   start fresh chat\033[0m")
-            print("\033[2m  /archive · /unarchive   archive active chat or restore last archived\033[0m")
-            print("\033[2m  /handoff                distill clean state via local Ollama (0 quota) -> new chat\033[0m")
-            print("\033[2m  @file or drag path      attach file contents (bounded to 24 KB/file)\033[0m")
-            print("\033[2m  Ctrl+A / /agent <id>    auto-triage or pin (agy-claude|agy-gemini|claude|ollama)\033[0m")
-            print("\033[2m  Ctrl+C (while running)  cancel current turn without exiting wakeup\033[0m")
-            print("\033[2m  /rename · /quota · /diff · /history · clear · /quit\033[0m")
+            print("\033[1mQuotas & Runtimes\033[0m")
+            print("\033[2m" + ("─" * 74) + "\033[0m")
+            agy_raw = store.read_agy_limits()
+            for r in engine.probe_runtimes():
+                dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
+                if r.d7_rem is not None:
+                    q_col = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
+                    h5_part = f"  5h {r.h5_rem:>3.0f}%" if r.h5_rem is not None else ""
+                    spent = int((agy_raw.get(r.name) or {}).get("spent_tokens") or 0)
+                    sp_part = f"  \033[2m(+{spent // 1000}k tracked)\033[0m" if spent > 0 else ""
+                    print(f"  {dot} {r.name:<11} 7d {r.d7_rem:>3.0f}% \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}{sp_part}")
+                else:
+                    print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
+
+            turns = store.load_turns(cwd, chat_id=chat_id)
+            h = engine.assess_chat_health(turns)
+            h_col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
+            print(
+                f"\n\033[1mChat Health\033[0m  \033[{h_col}m{h.short_badge()}\033[0m  "
+                f"\033[2m· turns {h.turns} · fix {h.corrections} · flags {h.verifier_flags} · {h.reason}\033[0m"
+            )
+
+            print("\n\033[1mCommands & Hotkeys\033[0m")
+            print("\033[2m" + ("─" * 74) + "\033[0m")
+            for cmd, desc in SLASH_COMMANDS:
+                print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
+            print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
+            print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
+            print("\033[2m  Hotkeys:     ^P proj · ^O chats · ^N new · ^X archive · ^A agent · ^C cancel · Alt+Enter newline\033[0m")
             continue
 
         # Execute turn via WakeupEngine (live streaming + @file attachment + Ctrl+C cancel)
