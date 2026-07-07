@@ -369,43 +369,23 @@ def _format_toolbar(
         and _TOOLBAR_CACHE["base"] is not None
         and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS
     ):
-        base_line = str(_TOOLBAR_CACHE["base"])
+        repo_row, ctx_row = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
         health_score = int(_TOOLBAR_CACHE.get("score") or 100)  # type: ignore[arg-type]
     else:
         turns = engine.store.load_turns(cwd, chat_id=chat_id)
         health = engine.assess_chat_health(turns, lane=pinned_agent)
         health_score = health.score
-        active_lbl = pinned_agent or "auto"
-        m_short = _short_model_name(model)
-        if m_short:
-            active_lbl = f"{active_lbl}·{m_short}"
-        m_col = MODE_COLORS.get(mode, "38;5;114")
-        eff_tag = f"·{effort}" if effort and effort != "medium" else ""
-        mode_pill = f" \033[{m_col}m[{mode}{eff_tag}]\033[0m"
-        chat_part = health.pulse_badge()
-        branch = _read_git_branch(cwd)
-        branch_s = f" {C_MUTED}⎇ {branch}\033[0m" if branch else ""
-        loc = f"{C_BRIGHT}\033[1m{cwd.name}\033[0m{branch_s}"
-        sep = f"  {C_RULE}│\033[0m  "
-        base_line = f" {loc}{sep}{C_ACCENT}● {active_lbl}\033[0m{mode_pill}{sep}{chat_part}"
+        repo_row = _dock_repo_row(cwd)
+        ctx_row = _dock_context_row(health)
         _TOOLBAR_CACHE["key"] = cache_key
         _TOOLBAR_CACHE["ts"] = now
-        _TOOLBAR_CACHE["base"] = base_line
+        _TOOLBAR_CACHE["base"] = (repo_row, ctx_row)
         _TOOLBAR_CACHE["score"] = health_score
 
-    dyn: list[str] = []
     skey = session_key(cwd, chat_id)
     wc = runtime.working_count() if runtime is not None else 0
-    if wc > 0:
-        dyn.append(f"{C_ACCENT}{wc} working\033[0m")
     uc = sessions.unread_count() if sessions is not None else 0
-    if uc > 0:
-        dyn.append(f"{C_OK}{uc} unread\033[0m")
-    if sessions is not None:
-        qc = len(sessions.list_queue(cwd, chat_id))
-        if qc > 0:
-            dyn.append(f"{C_WARN}queued {qc}\033[0m")
-
+    qc = len(sessions.list_queue(cwd, chat_id)) if sessions is not None else 0
     if wc > 0:
         set_terminal_title(f"wakeup · {cwd.name} · ● {wc} working")
     elif uc > 0:
@@ -413,26 +393,11 @@ def _format_toolbar(
     else:
         set_terminal_title(f"wakeup · {cwd.name} · ♥ {health_score}%")
 
-    dyn_part = (f"  {C_MUTED}·\033[0m " + f" {C_MUTED}·\033[0m ".join(dyn)) if dyn else ""
-    left_bar = f"{base_line}{dyn_part}"
-    rem_cols = cols - _vis_len(left_bar)
-    sep_r = f"  {C_RULE}│\033[0m  "
-    full_hints = "  ".join([
-        _keycap("^G", "pin"),
-        _keycap("^O", "switch"),
-        _keycap("^A", "agent"),
-        _keycap("⇧Tab", "mode"),
-        _keycap("/?", "help"),
-    ])
-    med_hints = "  ".join([_keycap("^G", "pin"), _keycap("^O", "switch"), _keycap("^A", "agent"), _keycap("/?", "")])
-    if rem_cols >= _vis_len(sep_r + full_hints) + 1:
-        bottom = f"{left_bar}{sep_r}{full_hints}"
-    elif rem_cols >= _vis_len(sep_r + med_hints) + 1:
-        bottom = f"{left_bar}{sep_r}{med_hints}"
-    elif rem_cols >= 12:
-        bottom = f"{left_bar}{sep_r}{_keycap('/?', 'help')}"
-    else:
-        bottom = left_bar
+    rows = [repo_row, ctx_row]
+    sess = _dock_sessions_row(wc, uc, qc)
+    if sess:
+        rows.append(sess)
+    rows = [_fit(r, cols - 1) for r in rows]
 
     top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}\033[0m"
     if runtime is not None:
@@ -463,8 +428,81 @@ def _format_toolbar(
                     tree_lines.append(f"  {C_RULE}{conn}\033[0m {col}{phrase} ›\033[0m")
             if snap.preview and snap.preview != "thinking…":
                 tree_lines.append(f"  {C_RULE}└─\033[0m {C_ACCENT}▸\033[0m {C_TEXT}{snap.preview}\033[0m")
-            return top_rule + "\n" + "\n".join(tree_lines) + "\n" + bottom
-    return f"{top_rule}\n{bottom}"
+            tree_lines = [_fit(t, cols - 1) for t in tree_lines]
+            return top_rule + "\n" + "\n".join(tree_lines + rows)
+    return top_rule + "\n" + "\n".join(rows)
+
+
+def _fit(line: str, width: int) -> str:
+    """Never let a dock row reach the window edge: a wrapped row breaks prompt_toolkit's redraw."""
+    if _vis_len(line) <= width:
+        return line
+    plain = re.sub(r"\033\[[0-9;]*m", "", line)
+    return plain[: max(1, width - 1)] + "…"
+
+
+def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
+    """(changed files incl. untracked, inserted lines, deleted lines) vs HEAD, or None outside git."""
+    try:
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, timeout=1)
+        if st.returncode != 0:
+            return None
+        files = sum(1 for ln in st.stdout.splitlines() if ln.strip())
+        ns = subprocess.run(["git", "diff", "--numstat", "HEAD"], cwd=cwd, capture_output=True, text=True, timeout=1)
+        ins = dels = 0
+        for ln in ns.stdout.splitlines():
+            a, d, *_ = ln.split("\t") + ["", ""]
+            ins += int(a) if a.isdigit() else 0
+            dels += int(d) if d.isdigit() else 0
+        return files, ins, dels
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _dock_repo_row(cwd: Path) -> str:
+    branch = _read_git_branch(cwd)
+    loc = f" {C_BRIGHT}\033[1m{cwd.name}\033[0m"
+    if not branch:
+        return loc
+    row = f"{loc} {C_MUTED}⎇ {branch}\033[0m"
+    ch = _git_changes(cwd)
+    if ch is None:
+        return row
+    files, ins, dels = ch
+    if files == 0:
+        return f"{row}  {C_MUTED}· clean\033[0m"
+    return f"{row}  {C_MUTED}·\033[0m {C_TEXT}{files} changed\033[0m {C_OK}+{ins}\033[0m {C_DANGER}−{dels}\033[0m  {C_MUTED}(/diff)\033[0m"
+
+
+def _dock_context_row(health) -> str:
+    cap_k = f"{health.token_cap // 1000}k"
+    if health.turns == 0:
+        return f" {C_MUTED}context\033[0m {C_OK}fresh chat\033[0m {C_MUTED}· {cap_k} cap\033[0m"
+    tilde = "" if health.tokens_exact else "~"
+    filled = max(0, min(10, round((health.last_tokens / max(1, health.token_cap)) * 10)))
+    col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
+    bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}\033[0m"
+    used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
+    state = f"{col}♥ {health.score}%\033[0m" + (f" {col}{health.syndrome}\033[0m" if health.level != "ok" else "")
+    tail = ""
+    if health.level != "ok":
+        cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
+        if cmd:
+            tail = f"  {C_WARN}→ {cmd}\033[0m"
+    elif health.est_turns_left is not None:
+        tail = f"  {C_MUTED}~{health.est_turns_left} turns left\033[0m"
+    return f" {C_MUTED}context\033[0m {bar} {C_TEXT}{used}\033[0m  {state}{tail}"
+
+
+def _dock_sessions_row(working: int, unread: int, queued: int) -> str:
+    parts = []
+    if working:
+        parts.append(f"{C_ACCENT}● {working} working\033[0m")
+    if unread:
+        parts.append(f"{C_OK}◆ {unread} unread\033[0m  {C_MUTED}(^O)\033[0m")
+    if queued:
+        parts.append(f"{C_WARN}{queued} queued\033[0m  {C_MUTED}(/queue)\033[0m")
+    return (" " + f"  {C_MUTED}·\033[0m  ".join(parts)) if parts else ""
 
 
 class ShellEventView:
@@ -766,17 +804,17 @@ class TerminalPrompter:
 
         def _prompt_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
-            if cfg.mode != "build":
-                p_col = MODE_COLORS.get(cfg.mode, "38;5;221")
-                return ANSI(f"\n\033[{p_col}m{cfg.mode}\033[0m {C_ACCENT}\033[1m❯\033[0m ")
-            return ANSI(f"\n{C_ACCENT}\033[1m❯\033[0m ")
+            p_col = MODE_COLORS.get(cfg.mode, "38;5;114")
+            who = _short_model_name(cfg.model) or cfg.agent or "auto"
+            eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
+            return ANSI(f"\n\033[{p_col}m{cfg.mode}{eff}\033[0m {C_MUTED}· {who}\033[0m {C_ACCENT}\033[1m❯\033[0m ")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):
                 return ANSI("\033[38;5;242mQueue a follow-up while agent works… (^C stop · ^E toggle steps)\033[0m")
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
                 return ANSI("\033[38;5;242mBackground worktree diff ready — /apply to merge, or ask anything…\033[0m")
-            return ANSI("\033[38;5;242mAsk anything · @file#Symbol to slice · ^G smart tray · /? help\033[0m")
+            return ANSI("\033[38;5;242mAsk anything · ⇧Tab mode · ^A agent · ^O chats · ^G pin · /? help\033[0m")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
