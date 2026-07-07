@@ -358,9 +358,10 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print(render_markdown_ansi(claim.strip()))
         return CommandResult()
 
-    if line == "/allow":
+    if line in ("/allow", "/allow all"):
         from rat_core.permissions import add_allow_rules, rule_state, settings_path
 
+        allow_all = line == "/allow all"
         last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
         denied = last[-1].denied if last else []
         if not denied:
@@ -379,11 +380,20 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
                     print(f"\033[2m  {rule} is in your deny list; edit {settings_path()} to change that\033[0m")
                 elif state == "allow":
                     print(f"\033[2m  {rule} is already allowed\033[0m")
-                elif input(f"  Always allow {rule}? [y/N] ").strip().lower() == "y":
+                elif allow_all:
                     granted += add_allow_rules([rule])
+                else:
+                    ans = input(f"  Always allow {rule}? [y/a(ll)/N] ").strip().lower()
+                    if ans in ("a", "all"):
+                        allow_all = True
+                        granted += add_allow_rules([rule])
+                    elif ans == "y":
+                        granted += add_allow_rules([rule])
         if granted:
             print(f"\033[32m  ✓ added to {settings_path()}: {', '.join(granted)}\033[0m")
-            print("\033[2m  /retry to rerun the turn with the new rules\033[0m")
+            if last and last[-1].prompt.strip():
+                if input("  Retry last turn now? [Y/n] ").strip().lower() in ("", "y", "yes"):
+                    return CommandResult(handled=True, inline_prompt=last[-1].prompt)
         return CommandResult()
 
     if line == "/review":
