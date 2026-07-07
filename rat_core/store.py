@@ -116,23 +116,82 @@ def _antigravity_brain_roots() -> list[Path]:
     return [p for p in candidates if p.is_dir()]
 
 
+_CLAUDE_WINDOWS = ("five_hour", "seven_day")
+
+
+def claude_usage_from_event(ev: object) -> dict[str, float | int] | None:
+    """Pull Claude used% (0-100) and reset times out of one `claude -p` JSON object.
+
+    Claude Code 2.1.x emits `{"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows":
+    {"five_hour": {"utilization": 0.06, "resetsAt": ...}, ...}}}` on stream-json. Older builds put
+    `{"rate_limits": {"five_hour": {"used_percentage": 6}}}` on the result object; both are read.
+    """
+    if not isinstance(ev, dict):
+        return None
+    snap: dict[str, float | int] = {}
+    info = ev.get("rate_limit_info") if ev.get("type") == "rate_limit_event" else None
+    if isinstance(info, dict):
+        windows = info.get("unifiedWindows")
+        if isinstance(windows, dict):
+            for w in _CLAUDE_WINDOWS:
+                win = windows.get(w)
+                if not isinstance(win, dict):
+                    continue
+                util = win.get("utilization")
+                if isinstance(util, (int, float)):
+                    snap[f"{w}_used"] = round(float(util) * 100.0, 2)
+                if isinstance(win.get("resetsAt"), (int, float)):
+                    snap[f"{w}_resets_at"] = int(win["resetsAt"])
+    legacy = ev.get("rate_limits")
+    if isinstance(legacy, dict):
+        for w in _CLAUDE_WINDOWS:
+            used = (legacy.get(w) or {}).get("used_percentage")
+            if isinstance(used, (int, float)):
+                snap[f"{w}_used"] = float(used)
+    return snap or None
+
+
+def save_claude_usage_file(path: Path, snap: dict[str, float | int]) -> None:
+    """Merge `snap` into the cached Claude snapshot; a window missing from `snap` keeps its old value."""
+    prev: dict = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            prev = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            prev = {}
+    merged = {**prev, **snap, "updated_at": int(time.time())}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(path, merged)
+
+
 def read_claude_limits_file(path: Path) -> tuple[float | None, float | None]:
     """Return (five_hour_rem%, seven_day_rem%) from the cached Claude snapshot at `path`.
 
-    The cache is point-in-time: once a window has rolled over, the stored value is wrong,
-    so a 5h reading older than 5h counts as fully reset and a 7d reading older than 7d is dropped.
+    The cache is point-in-time. With a stored `*_resets_at`, a window past its reset time reads
+    as fully reset. Snapshots without reset times fall back to age: a 5h reading older than 5h
+    counts as reset and a 7d reading older than 7d is dropped.
     """
     if not path.is_file():
         return None, None
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
+        now = int(time.time())
         h5 = d.get("five_hour_used")
         d7 = d.get("seven_day_used")
-        age = max(0, int(time.time()) - int(d["updated_at"])) if d.get("updated_at") else 0
-        if age >= 7 * 86400:
-            return None, None
-        if age >= 5 * 3600 and h5 is not None:
+        h5_reset = d.get("five_hour_resets_at")
+        d7_reset = d.get("seven_day_resets_at")
+        if isinstance(d7_reset, (int, float)) and now >= d7_reset:
+            d7 = 0.0
+            h5 = 0.0  # a new week starts with a fresh session window too
+        if isinstance(h5_reset, (int, float)) and now >= h5_reset:
             h5 = 0.0
+        age = max(0, now - int(d["updated_at"])) if d.get("updated_at") else 0
+        if not isinstance(d7_reset, (int, float)):
+            if age >= 7 * 86400:
+                return None, None
+            if age >= 5 * 3600 and h5 is not None and not isinstance(h5_reset, (int, float)):
+                h5 = 0.0
         h5_r = max(0.0, 100.0 - float(h5)) if h5 is not None else None
         d7_r = max(0.0, 100.0 - float(d7)) if d7 is not None else None
         if h5_r is not None and d7_r is not None and d7_r <= 0:
@@ -307,6 +366,38 @@ class WorkspaceStore:
             if not dest.exists():
                 legacy.rename(dest)
         return d
+
+    def _check_file(self, project_dir: Path) -> Path:
+        return self._project_dir(project_dir) / "check.txt"
+
+    def get_check_cmd(self, project_dir: Path) -> str | None:
+        """Project check command rat runs after build turns that change files (`/check`)."""
+        try:
+            cmd = self._check_file(project_dir).read_text(encoding="utf-8").strip()
+            return cmd or None
+        except OSError:
+            return None
+
+    def set_check_cmd(self, project_dir: Path, cmd: str | None) -> None:
+        f = self._check_file(project_dir)
+        if cmd and cmd.strip():
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(cmd.strip() + "\n", encoding="utf-8")
+        else:
+            f.unlink(missing_ok=True)
+
+    def save_last_check(self, project_dir: Path, check) -> None:
+        """Keep the latest project check result (a `verifier.CheckResult`) for `/check last`."""
+        f = self._project_dir(project_dir) / "last_check.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(f, {**check.__dict__, "at": int(time.time())})
+
+    def load_last_check(self, project_dir: Path) -> dict | None:
+        try:
+            d = json.loads((self._project_dir(project_dir) / "last_check.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else None
+        except (OSError, json.JSONDecodeError):
+            return None
 
     def _titles_file(self, project_dir: Path) -> Path:
         return self._project_dir(project_dir) / "_chats.json"
@@ -612,6 +703,18 @@ class WorkspaceStore:
         """Return (five_hour_rem%, seven_day_rem%) from cached Claude rate limits."""
         return read_claude_limits_file(self.cfg.claude_limits_file)
 
+    def save_claude_usage(self, snap: dict[str, float | int]) -> None:
+        """Merge a live Claude usage snapshot (see `claude_usage_from_event`) into the cache."""
+        save_claude_usage_file(self.cfg.claude_limits_file, snap)
+
+    def claude_limits_age(self) -> int | None:
+        """Seconds since the Claude snapshot was written, or None when there is none."""
+        try:
+            d = json.loads(self.cfg.claude_limits_file.read_text(encoding="utf-8"))
+            return max(0, int(time.time()) - int(d["updated_at"]))
+        except Exception:
+            return None
+
     def read_agy_limits(self) -> dict[str, dict[str, int | float]]:
         p = self.cfg.agy_limits_file
         if not p.is_file():
@@ -698,6 +801,29 @@ class WorkspaceStore:
 
         data[lane] = entry  # type: ignore[assignment]
         _atomic_write_json(self.cfg.agy_limits_file, data)
+
+    def write_claude_limit(self, seven_day_rem: float, five_hour_rem: float | None = None) -> None:
+        """Persist calibrated or synced Claude remaining% as used% in `claude_limits.json`."""
+        d7_rem = max(0.0, min(100.0, float(seven_day_rem)))
+        d7_used: float = round(100.0 - d7_rem, 2)
+        h5_used: float | None = None
+        if five_hour_rem is not None:
+            h5_rem = max(0.0, min(100.0, float(five_hour_rem)))
+            h5_used = round(100.0 - h5_rem, 2)
+        elif d7_rem <= 0.0:
+            h5_used = 100.0
+        else:
+            h5_prev, _ = self.read_claude_limits()
+            if h5_prev is not None:
+                h5_used = round(100.0 - h5_prev, 2)
+        _atomic_write_json(
+            self.cfg.claude_limits_file,
+            {
+                "five_hour_used": h5_used,
+                "seven_day_used": d7_used,
+                "updated_at": int(time.time()),
+            },
+        )
 
     def read_credits(self) -> int | None:
         data = self.read_agy_limits()

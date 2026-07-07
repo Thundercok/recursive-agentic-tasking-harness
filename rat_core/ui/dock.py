@@ -286,7 +286,8 @@ def _dock_quota_row(engine: WakeupEngine) -> str:
         h5_c, d7_c = engine.store.read_claude_limits()
     except Exception:
         h5_c, d7_c = None, None
-    c_item = _fmt("claude", d7_c, h5_c)
+    c_age = engine.store.claude_limits_age()
+    c_item = _fmt("claude", d7_c, h5_c, "" if (c_age is not None and c_age < 600) else "~")
     if c_item:
         parts.append(c_item)
 

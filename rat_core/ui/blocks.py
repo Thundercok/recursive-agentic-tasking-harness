@@ -48,23 +48,37 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     return f"{top}\n{rule}"
 
 
+def _tool_head(verb: str, detail: str) -> tuple[str, str]:
+    """Icon + verb and detail, colored by how much the step can change: edits > runs > reads."""
+    if verb in ("edit", "write"):
+        return f"{C_WARN}✎ {verb}{RESET}", (f" {C_TEXT}{detail}{RESET}" if detail else "")
+    if verb == "run":
+        return f"{C_ACCENT}$ run{RESET}", (f" {C_TEXT}{detail}{RESET}" if detail else "")
+    if verb == "search":
+        return f"{C_MUTED}⌕ search{RESET}", (f" {C_MUTED}{detail}{RESET}" if detail else "")
+    return f"{C_MUTED}· {verb}{RESET}", (f" {C_MUTED}{detail}{RESET}" if detail else "")
+
+
 def format_tool_line(ev: ToolEvent) -> str:
     pfx = "" if ev.exact else "~"
     k_s = f"{pfx}{ev.tokens / 1000:.0f}k" if ev.tokens >= 1000 else f"{pfx}{ev.tokens}"
-    if ev.verb in ("edit", "write"):
-        head = f"{C_WARN}✎ {ev.verb}{RESET}"
-        det = f" {C_TEXT}{ev.detail}{RESET}" if ev.detail else ""
-    elif ev.verb == "run":
-        head = f"{C_ACCENT}$ run{RESET}"
-        det = f" {C_TEXT}{ev.detail}{RESET}" if ev.detail else ""
-    elif ev.verb == "search":
-        head = f"{C_MUTED}⌕ search{RESET}"
-        det = f" {C_MUTED}{ev.detail}{RESET}" if ev.detail else ""
-    else:
-        head = f"{C_MUTED}· {ev.verb}{RESET}"
-        det = f" {C_MUTED}{ev.detail}{RESET}" if ev.detail else ""
+    head, det = _tool_head(ev.verb, ev.detail)
     warn = f"  {C_WARN}(^C to stop){RESET}" if ev.tokens >= 100_000 else ""
     return f"  {head}{det}  {C_MUTED}{k_s} · {ev.elapsed:.1f}s{RESET}{warn}"
+
+
+def format_live_tool_line(ev: ToolEvent, width: int) -> str:
+    """One scrollback line per tool call as it happens; no token guesses, cut to the window width."""
+    head, det = _tool_head(ev.verb, " ".join(ev.detail.split()))
+    line = f"  {head}{det}"
+    room = max(20, width - 1)
+    if _vis_len(line) <= room:
+        return line
+    plain_head = 4 + len(ev.verb)  # "  " + icon + " " + verb
+    keep = max(8, room - plain_head - 2)
+    short = " ".join(ev.detail.split())[: keep - 1] + "…"
+    head, det = _tool_head(ev.verb, short)
+    return f"  {head}{det}"
 
 
 def format_turn_footer(out: TurnOutcome) -> str:
@@ -88,6 +102,14 @@ def format_turn_footer(out: TurnOutcome) -> str:
     lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}{RESET}{ca_tag}")
     for u in out.verdict.unsupported_claims:
         lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}{RESET}")
+    chk = out.verdict.check
+    if chk is not None:
+        if chk.passed:
+            lines.append(f"  {C_OK}✓ check{RESET} {C_MUTED}{chk.cmd} · {chk.seconds:.1f}s{RESET}")
+        else:
+            how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
+            tail = f" — {chk.last_line[:70]}" if chk.last_line else ""
+            lines.append(f"  {C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){tail}  (/check last){RESET}")
     if out.verdict.status != "verified":
         why = f"  {C_MUTED}(/why){RESET}" if out.verdict.unsupported_claims else ""
         lines.append(f"  {C_WARN}  check: {out.verdict.summary}{RESET}{why}")

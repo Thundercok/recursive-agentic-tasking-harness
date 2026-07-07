@@ -169,8 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     p_hist = sub.add_parser("history", help="Show recent verified runs")
     p_hist.add_argument("--limit", type=int, default=10)
 
-    p_quota = sub.add_parser("quota", help="Calibrate Antigravity lane quota or AI credits")
-    p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "credits"))
+    p_quota = sub.add_parser("quota", help="Calibrate Antigravity/Claude lane quota or AI credits")
+    p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "claude", "credits"))
     p_quota.add_argument("seven_day", type=int)
     p_quota.add_argument("five_hour", type=int, nargs="?", default=None)
 
@@ -216,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.lane == "credits":
             engine.store.write_credits(args.seven_day)
             print(f"saved AI credits: {args.seven_day}")
+        elif args.lane == "claude":
+            engine.store.write_claude_limit(args.seven_day, args.five_hour)
+            print(f"saved claude: 7d {args.seven_day}%" + (f" · 5h {args.five_hour}%" if args.five_hour is not None else ""))
         else:
             engine.store.write_agy_limit(args.lane, args.seven_day, args.five_hour)
             print(f"saved {args.lane}: 7d {args.seven_day}%" + (f" · 5h {args.five_hour}%" if args.five_hour is not None else ""))

@@ -289,3 +289,47 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         print(f"{C_MUTED}  apply cancelled{RESET}")
     return CommandResult()
+
+
+@command("/check", args=("/check",))
+def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat_core.verifier import run_check
+
+    store = ctx.engine.store
+    arg = line[len("/check"):].strip()
+    cur = store.get_check_cmd(ctx.cwd)
+    if not arg:
+        if cur:
+            print(f"  {C_ACCENT}check:{RESET} {cur}  {C_MUTED}(runs after build turns that change files){RESET}")
+        else:
+            print(f"{C_MUTED}  no project check set · /check <cmd>, e.g. /check uv run pytest -q{RESET}")
+        return CommandResult()
+    if arg == "off":
+        store.set_check_cmd(ctx.cwd, None)
+        print(f"{C_MUTED}  project check off{RESET}")
+        return CommandResult()
+    if arg == "last":
+        d = store.load_last_check(ctx.cwd)
+        if not d:
+            print(f"{C_MUTED}  no check has run in this project yet{RESET}")
+            return CommandResult()
+        ok = d.get("exit_code") == 0 and not d.get("timed_out")
+        mark = f"{C_OK}✓ passed{RESET}" if ok else f"{C_ERROR}✕ failed{RESET}"
+        print(f"  {mark} {C_MUTED}{d.get('cmd')} · {d.get('seconds')}s{RESET}")
+        print(d.get("tail") or "")
+        return CommandResult()
+    if arg == "run":
+        if not cur:
+            print(f"{C_WARN}  no project check set · /check <cmd>{RESET}")
+            return CommandResult()
+        print(f"{C_MUTED}  · running {cur}{RESET}")
+        res = run_check(cur, ctx.cwd, timeout=float(ctx.engine.cfg.default_timeout))
+        store.save_last_check(ctx.cwd, res)
+        mark = f"{C_OK}✓ passed{RESET}" if res.passed else f"{C_ERROR}✕ failed{RESET}"
+        print(f"  {mark} {C_MUTED}{res.seconds:.1f}s{RESET}")
+        if not res.passed:
+            print(res.tail)
+        return CommandResult()
+    store.set_check_cmd(ctx.cwd, arg)
+    print(f"  {C_OK}✓ check set:{RESET} {arg}  {C_MUTED}(runs after build turns that change files · /check run to try it){RESET}")
+    return CommandResult()

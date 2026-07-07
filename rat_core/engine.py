@@ -27,7 +27,7 @@ from rat_core.ledger import (
 )
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
-from rat_core.verifier import VerificationReport, verify_result
+from rat_core.verifier import VerificationReport, apply_check, run_check, verify_result
 from rat_core.permissions import parse_denials
 from rat_core.vitals import estimate_tokens
 from rat_core.worktree import cleanup_worktree, create_worktree, diff_between, snapshot_tree
@@ -871,6 +871,14 @@ class WakeupEngine:
         if snapshot_before and snapshot_after:
             turn_diff = diff_between(workdir, snapshot_before, snapshot_after)
             outcome = replace(outcome, result=replace(outcome.result, diff=turn_diff))
+
+        # Project check: rat runs it itself, so "done" rests on evidence it produced, not the agent's word.
+        check_cmd = self.store.get_check_cmd(workdir)
+        changed = bool(outcome.result.diff.strip()) or outcome.worktree_path is not None
+        if check_cmd and not cancelled and mode == "build" and changed and outcome.result.exit_code == 0:
+            check = run_check(check_cmd, outcome.worktree_path or workdir, timeout=float(self.cfg.default_timeout))
+            self.store.save_last_check(workdir, check)
+            outcome = replace(outcome, verdict=apply_check(outcome.verdict, check))
 
         if outcome.result.conversation_id and (agent.startswith("agy") or agent in ("claude", "claude_code")):
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)

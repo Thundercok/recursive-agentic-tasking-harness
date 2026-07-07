@@ -1,6 +1,7 @@
 """Drains runtime events into append-only scrollback for the active chat."""
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -16,14 +17,21 @@ from rat_core.runtime import (
     TurnStartedEvent,
 )
 from rat_core.session import SessionManager, session_key
-from rat_core.ui.blocks import format_header, format_turn_footer
+from rat_core.ui.blocks import format_header, format_live_tool_line, format_turn_footer
 from rat_core.ui.dock import _invalidate_toolbar_cache
 from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags
 from rat_core.ui.theme import C_MUTED, C_OK, C_TEXT, C_WARN, _format_duration
 from rat_core.style import C_ERROR, RESET
 
+def live_steps_enabled() -> bool:
+    """Print each tool call as it happens (default). WAKEUP_LIVE_STEPS=0 folds them into one summary line."""
+    return os.environ.get("WAKEUP_LIVE_STEPS", "1") != "0"
+
+
 class ShellEventView:
     """Drains RuntimeEvents on the main thread into append-only scrollback."""
+
+    live_steps: bool | None = None  # None: follow WAKEUP_LIVE_STEPS
 
     def __init__(self, engine: WakeupEngine, sessions: SessionManager, runtime: ExecutionManager) -> None:
         self.engine = engine
@@ -37,6 +45,11 @@ class ShellEventView:
         self.held_para: dict[str, str] = {}
         # Narration folded into the next "Ran N steps" line instead of printed as its own block.
         self.step_caption: dict[str, str] = {}
+        # Sessions whose scrollback currently ends in a run of live tool lines (no blank line between them).
+        self.live_run_open: set[str] = set()
+
+    def _live(self) -> bool:
+        return live_steps_enabled() if self.live_steps is None else self.live_steps
 
     def _record(self, skey: str, text: str) -> None:
         buf = self.in_flight_rendered.setdefault(skey, [])
@@ -62,7 +75,9 @@ class ShellEventView:
 
             elif isinstance(ev, ToolEvent):
                 held = self.held_para.pop(ev.session_key, None)
-                if held:
+                if self._live():
+                    self._emit_live_tool(ev, held, is_active, write_fn)
+                elif held:
                     prev_cap = self.step_caption.get(ev.session_key, "")
                     self.step_caption[ev.session_key] = f"{prev_cap} {held}".strip() if prev_cap else held
                 self.pending_steps.setdefault(ev.session_key, []).append(
@@ -88,9 +103,10 @@ class ShellEventView:
                     if p_steps:
                         el_tot = p_steps[-1].elapsed
                         self.last_steps[ev.session_key] = (el_tot, p_steps)
-                        if is_active:
+                        if is_active and not self._live():
                             write_fn(f"\n  {C_MUTED}▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}  (/steps to expand){RESET}")
                 self.in_flight_rendered.pop(ev.session_key, None)
+                self.live_run_open.discard(ev.session_key)
                 _invalidate_toolbar_cache()
 
                 if is_active:
@@ -105,7 +121,29 @@ class ShellEventView:
                         )
         return had_any
 
+    def _emit_live_tool(
+        self, ev: ToolEvent, narration: str | None, is_active: bool, write_fn: Callable[[str], None]
+    ) -> None:
+        """Tool call as one dim line; narration that led into it becomes a caption line just above."""
+        skey = ev.session_key
+        cols = shutil.get_terminal_size((100, 24)).columns
+        lines: list[str] = []
+        if narration:
+            cap = " ".join(re.sub(r"[`*_]", "", narration).split())
+            room = max(20, cols - 6)
+            cap = cap if len(cap) <= room else cap[: room - 1] + "…"
+            lines.append(f"  {C_MUTED}⋯ {cap}{RESET}")
+        lines.append(format_live_tool_line(ev, cols))
+        text = "\n".join(lines)
+        if skey not in self.live_run_open:
+            text = "\n" + text
+            self.live_run_open.add(skey)
+        self._record(skey, text)
+        if is_active:
+            write_fn(text)
+
     def _emit_block(self, skey: str, markdown_text: str, is_active: bool, write_fn: Callable[[str], None]) -> None:
+        self.live_run_open.discard(skey)
         rendered = render_markdown_ansi(markdown_text)
         if rendered:
             block = f"\n{rendered}"
@@ -126,6 +164,8 @@ class ShellEventView:
             return
         el_tot = p_steps[-1].elapsed
         self.last_steps[skey] = (el_tot, p_steps)
+        if self._live():
+            return  # every step is already on screen; /steps still has them
         head = f"▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}"
         if caption:
             cols = shutil.get_terminal_size((100, 24)).columns

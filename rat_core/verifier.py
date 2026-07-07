@@ -4,11 +4,18 @@ Never trusts an agent's self-report. Checks:
   (a) Claimed tests were actually executed and passed in raw stdout/stderr (no failures/errors).
   (b) Claimed file paths actually appear in the git diff.
   (c) Numbers cited in reported_claims appear verbatim in the raw logs.
+  (d) Optional project check: a command rat runs itself after a build turn (`/check`), so the verdict
+      rests on evidence rat produced, not only on what the agent printed.
 """
 from __future__ import annotations
 
+import os
 import re
-from dataclasses import dataclass, field
+import signal
+import subprocess
+import time
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Literal
 
 from rat_core.adapters.base import AgentResult
@@ -32,16 +39,40 @@ _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_./-])
 _DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
 
 
+@dataclass(frozen=True)
+class CheckResult:
+    """Outcome of the project check command, run by rat in the turn's working directory."""
+
+    cmd: str
+    exit_code: int
+    seconds: float
+    tail: str  # last lines of combined stdout/stderr
+    timed_out: bool = False
+
+    @property
+    def passed(self) -> bool:
+        return self.exit_code == 0 and not self.timed_out
+
+    @property
+    def last_line(self) -> str:
+        lines = [ln.strip() for ln in self.tail.splitlines() if ln.strip()]
+        return lines[-1] if lines else ""
+
+
 @dataclass
 class VerificationReport:
     status: VerdictStatus
     unsupported_claims: list[str] = field(default_factory=list)
     checks: dict[str, bool] = field(default_factory=dict)
     claims_checked: int = 0
+    check: CheckResult | None = None
 
     @property
     def summary(self) -> str:
         """Plain statement of what "status" does and does not prove."""
+        if self.check is not None and not self.check.passed:
+            how = "timed out" if self.check.timed_out else f"exit {self.check.exit_code}"
+            return f"project check failed ({how}): {self.check.cmd}"
         if self.status == "rejected":
             return "rejected: non-zero exit code or contradicted test claim"
         if self.status == "low":
@@ -110,3 +141,51 @@ def verify_result(result: AgentResult) -> VerificationReport:
             "numbers_in_raw": numbers_checked,
         },
     )
+
+
+def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int = 30) -> CheckResult:
+    """Run the project check `cmd` through the shell in `workdir`; kill its process group on timeout."""
+    t0 = time.perf_counter()
+    proc = subprocess.Popen(
+        cmd,
+        shell=True,
+        cwd=str(workdir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    timed_out = False
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            proc.kill()
+        out, _ = proc.communicate()
+    tail = "\n".join((out or "").splitlines()[-tail_lines:])
+    return CheckResult(
+        cmd=cmd,
+        exit_code=proc.returncode if proc.returncode is not None else -1,
+        seconds=round(time.perf_counter() - t0, 2),
+        tail=tail,
+        timed_out=timed_out,
+    )
+
+
+def apply_check(report: VerificationReport, check: CheckResult) -> VerificationReport:
+    """Fold the project check into the claim-based verdict and attach it to the report.
+
+    A failed check rejects the turn whatever the agent claimed. A passing check upgrades "low" to
+    "verified": rat's own run outweighs unbacked claims, which stay in `unsupported_claims` for /why.
+    It never upgrades "rejected": a non-zero exit or a contradicted test claim stands.
+    """
+    if not check.passed:
+        status: VerdictStatus = "rejected"
+    elif report.status == "low":
+        status = "verified"
+    else:
+        status = report.status
+    return replace(report, status=status, check=check)

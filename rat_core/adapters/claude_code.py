@@ -53,24 +53,15 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
         return raw_p
 
 
-def _save_claude_limits(rl: dict) -> None:
-    h5_raw = (rl.get("five_hour") or {}).get("used_percentage")
-    d7_raw = (rl.get("seven_day") or {}).get("used_percentage")
-    if h5_raw is None and d7_raw is None:
-        return
+def _save_claude_limits(ev: dict) -> None:
+    """Cache Claude limits from a stream `rate_limit_event` or a legacy result's `rate_limits`."""
     try:
         from rat_core.config import load_config
+        from rat_core.store import claude_usage_from_event, save_claude_usage_file
 
-        cache_p = load_config().claude_limits_file
-        cache_p.parent.mkdir(parents=True, exist_ok=True)
-        cache_p.write_text(
-            json.dumps({
-                "five_hour_used": h5_raw,
-                "seven_day_used": d7_raw,
-                "updated_at": int(time.time()),
-            }),
-            encoding="utf-8",
-        )
+        snap = claude_usage_from_event(ev)
+        if snap:
+            save_claude_usage_file(load_config().claude_limits_file, snap)
     except Exception:
         pass
 
@@ -235,10 +226,11 @@ class ClaudeCodeAdapter(AgentAdapter):
                                 elif bt == "text" and isinstance(blk.get("text"), str):
                                     assistant_fallback_parts.append(blk["text"])
 
+                    elif et == "rate_limit_event":
+                        _save_claude_limits(ev)
+
                     elif et == "result":
-                        rl = ev.get("rate_limits")
-                        if isinstance(rl, dict):
-                            _save_claude_limits(rl)
+                        _save_claude_limits(ev)
                         usage = ev.get("usage")
                         if isinstance(usage, dict):
                             tot = sum(
@@ -319,9 +311,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             if isinstance(payload, dict):
                 if isinstance(payload.get("session_id"), str) and payload["session_id"]:
                     conv_id = payload["session_id"]
-                rl = payload.get("rate_limits")
-                if isinstance(rl, dict):
-                    _save_claude_limits(rl)
+                _save_claude_limits(payload)
                 usage = payload.get("usage")
                 if isinstance(usage, dict):
                     total = sum(

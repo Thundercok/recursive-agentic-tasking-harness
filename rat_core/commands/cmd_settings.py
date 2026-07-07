@@ -58,18 +58,28 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     parts = line.split()
-    if parts[1] == "sync":
-        from rat_core.agy_usage import sync_to_store
+    if len(parts) >= 2 and parts[1] == "sync":
+        from rat_core.agy_usage import sync_claude_to_store, sync_to_store
 
         try:
             saved = sync_to_store(store)
         except Exception as e:  # agy missing / timeout
             saved = {}
-            print(f"{C_ERROR}  sync failed: {e}{RESET}")
+            print(f"{C_ERROR}  agy sync failed: {e}{RESET}")
         for lane, (d7, h5) in saved.items():
             print(f"{C_ACCENT}  synced {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + f"{RESET}")
-        if not saved:
-            print(f"{C_WARN}  no quota lines parsed from `agy -p /usage`{RESET}")
+        try:
+            c_res = sync_claude_to_store(store)
+        except Exception as e:
+            c_res = None
+            print(f"{C_ERROR}  claude sync failed: {e}{RESET}")
+        if c_res is not None:
+            d7_c, h5_c = c_res
+            d7_s = f"{d7_c:.0f}%" if d7_c is not None else "—"
+            h5_s = f" · 5h {h5_c:.0f}%" if h5_c is not None else ""
+            print(f"{C_ACCENT}  synced claude: 7d {d7_s}{h5_s}{RESET}")
+        if not saved and c_res is None:
+            print(f"{C_WARN}  no quota lines parsed from `agy -p /usage` or `claude`{RESET}")
     elif len(parts) >= 3 and parts[1] == "credits":
         try:
             c_val = int(parts[2])
@@ -77,17 +87,20 @@ def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
             print(f"{C_ACCENT}  saved AI credits: {c_val}{RESET}")
         except ValueError:
             print(f"{C_ERROR}  invalid credit number{RESET}")
-    elif len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini", "agy-orch"):
+    elif len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini", "agy-orch", "claude"):
         lane = "agy-gemini" if parts[1] == "agy-orch" else parts[1]
         try:
             d7 = int(parts[2].rstrip("%"))
             h5 = int(parts[3].rstrip("%")) if len(parts) >= 4 else None
-            store.write_agy_limit(lane, d7, h5)
+            if lane == "claude":
+                store.write_claude_limit(d7, h5)
+            else:
+                store.write_agy_limit(lane, d7, h5)
             print(f"{C_ACCENT}  saved {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + f"{RESET}")
         except ValueError:
             print(f"{C_ERROR}  invalid percentage{RESET}")
     else:
-        print(f"{C_WARN}  usage: /quota <agy-claude|agy-gemini|agy-orch> <7d%> [5h%]  or  /quota credits <amount>{RESET}")
+        print(f"{C_WARN}  usage: /quota sync | /quota <agy-claude|agy-gemini|agy-orch|claude> <7d%> [5h%] | /quota credits <amount>{RESET}")
     _invalidate_toolbar_cache()
     return CommandResult()
 

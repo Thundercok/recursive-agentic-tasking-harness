@@ -28,6 +28,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/open", "open a changed file in $EDITOR (/open path[:line])"),
     ("/undo", "revert files modified in the last turn"),
     ("/why", "show full text of the last turn's unverified claims"),
+    ("/check", "project check rat runs after build turns (/check <cmd> · run · last · off)"),
     ("/allow", "grant allow-rules for actions agy blocked in the last turn"),
     ("/review", "review current git diff for bugs and edge cases"),
     ("/commit", "draft commit message from staged diff via local Ollama (0 quota)"),

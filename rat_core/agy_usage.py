@@ -1,8 +1,10 @@
 """Authoritative Antigravity quota via `agy -p "/usage"` (replaces token-count guessing)."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -52,13 +54,61 @@ def sync_to_store(store, timeout: float = 30.0) -> dict[str, tuple[int, int | No
     return saved
 
 
+def sync_claude_to_store(store, timeout: float = 30.0) -> tuple[float | None, float | None] | None:
+    """Read Claude Code's live limits from a one-word `claude -p` call and persist them to `store`.
+
+    Claude Code 2.1.x only reports limits as a `rate_limit_event` on stream-json; the plain JSON
+    result no longer carries them. Returns `(seven_day_rem, five_hour_rem)`, or `None` if `claude`
+    is missing or reported no limits.
+    """
+    from rat_core.store import claude_usage_from_event
+
+    if not shutil.which("claude"):
+        return None
+    r = subprocess.run(
+        [
+            "claude", "-p", "ok",
+            "--output-format", "stream-json", "--verbose",
+            "--model", "haiku",
+            "--max-turns", "1",
+            "--no-session-persistence",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    snap: dict = {}
+    for line in r.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        snap.update(claude_usage_from_event(ev) or {})
+    if not snap:
+        return None
+    store.save_claude_usage(snap)
+    h5_out, d7_out = store.read_claude_limits()
+    return (d7_out, h5_out) if (d7_out is not None or h5_out is not None) else None
+
+
+_CLAUDE_SYNC_INTERVAL = 1200.0  # each probe is one tiny haiku call, so keep it rare
+
+
 def maybe_sync_async(
     store,
     on_done: Callable[[], None] | None = None,
     *,
     min_interval: float = 180.0,
+    claude_interval: float = _CLAUDE_SYNC_INTERVAL,
 ) -> bool:
-    """Kick off a non-blocking background `agy -p /usage` sync if cached limits are stale."""
+    """Kick off a non-blocking background quota sync for whichever cached limits are stale.
+
+    agy: `agy -p /usage` when `agy_limits.json` is older than `min_interval`.
+    Claude: a one-word haiku probe when `claude_limits.json` is older than `claude_interval`,
+    since most Claude use happens outside rat (other Claude Code sessions) and never reaches its cache.
+    """
     global _SYNC_IN_FLIGHT, _LAST_ATTEMPT_TS
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("WAKEUP_NO_QUOTA_SYNC") == "1":
         return False
@@ -66,31 +116,43 @@ def maybe_sync_async(
     with _SYNC_LOCK:
         if _SYNC_IN_FLIGHT or (now - _LAST_ATTEMPT_TS) < min_interval:
             return False
-        # Skip if agy_limits.json was already synced recently by another process or /quota sync.
+        need_agy = True
         try:
             raw = store.read_agy_limits()
             newest = max(
                 (float(v.get("updated_at") or 0) for k, v in raw.items() if k in ("agy-claude", "agy-gemini") and isinstance(v, dict)),
                 default=0.0,
             )
-            if (now - newest) < min_interval:
-                _LAST_ATTEMPT_TS = newest
-                return False
+            need_agy = (now - newest) >= min_interval
         except Exception:
             pass
+        c_age = store.claude_limits_age()
+        need_claude = bool(shutil.which("claude")) and (c_age is None or c_age >= claude_interval)
+        if not (need_agy or need_claude):
+            _LAST_ATTEMPT_TS = now
+            return False
         _SYNC_IN_FLIGHT = True
         _LAST_ATTEMPT_TS = now
 
     def _run() -> None:
         global _SYNC_IN_FLIGHT
+        changed = False
         try:
-            if sync_to_store(store, timeout=20.0) and on_done is not None:
+            if need_agy:
+                try:
+                    changed = bool(sync_to_store(store, timeout=20.0)) or changed
+                except Exception:
+                    pass
+            if need_claude:
+                try:
+                    changed = sync_claude_to_store(store, timeout=45.0) is not None or changed
+                except Exception:
+                    pass
+            if changed and on_done is not None:
                 on_done()
-        except Exception:
-            pass
         finally:
             with _SYNC_LOCK:
                 _SYNC_IN_FLIGHT = False
 
-    threading.Thread(target=_run, name="agy-quota-sync", daemon=True).start()
+    threading.Thread(target=_run, name="quota-sync", daemon=True).start()
     return True

@@ -61,3 +61,110 @@ def test_brain_roots_env_override(tmp_path: Path, monkeypatch) -> None:
     a.mkdir()
     monkeypatch.setenv("RAT_ANTIGRAVITY_BRAIN_DIRS", f"{a}:{b}")
     assert _antigravity_brain_roots() == [a]  # nonexistent dirs are skipped
+
+
+def test_write_claude_limit_roundtrip(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.store import WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
+    store.write_claude_limit(86, 68)
+    assert store.read_claude_limits() == (68.0, 86.0)
+
+    # Updating 7d without 5h preserves the fresh 5h reading.
+    store.write_claude_limit(80)
+    assert store.read_claude_limits() == (68.0, 80.0)
+
+
+def _rate_limit_event(h5: float, d7: float, h5_reset: int, d7_reset: int) -> dict:
+    """Shape Claude Code 2.1.x emits on stream-json (utilization is a 0..1 fraction)."""
+    return {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "rateLimitType": "five_hour",
+            "unifiedWindows": {
+                "five_hour": {"utilization": h5, "resetsAt": h5_reset, "status": "allowed"},
+                "seven_day": {"utilization": d7, "resetsAt": d7_reset, "status": "allowed"},
+            },
+        },
+    }
+
+
+def test_claude_usage_from_new_rate_limit_event() -> None:
+    from rat_core.store import claude_usage_from_event
+
+    snap = claude_usage_from_event(_rate_limit_event(0.06, 0.14, 111, 222))
+    assert snap == {
+        "five_hour_used": 6.0,
+        "seven_day_used": 14.0,
+        "five_hour_resets_at": 111,
+        "seven_day_resets_at": 222,
+    }
+
+
+def test_claude_usage_from_legacy_rate_limits() -> None:
+    from rat_core.store import claude_usage_from_event
+
+    legacy = {"rate_limits": {"five_hour": {"used_percentage": 32}, "seven_day": {"used_percentage": 20}}}
+    assert claude_usage_from_event(legacy) == {"five_hour_used": 32.0, "seven_day_used": 20.0}
+    assert claude_usage_from_event({"type": "result"}) is None
+
+
+def test_reader_resets_windows_at_exact_reset_time(tmp_path: Path) -> None:
+    from rat_core.store import save_claude_usage_file
+
+    p = tmp_path / "claude_limits.json"
+    now = int(time.time())
+    # 5h window already reset, week still running: 5h shows full, 7d keeps its reading.
+    save_claude_usage_file(p, {"five_hour_used": 90.0, "seven_day_used": 40.0,
+                               "five_hour_resets_at": now - 10, "seven_day_resets_at": now + 3600})
+    assert read_claude_limits_file(p) == (100.0, 60.0)
+    # Week reset too: both windows start over instead of showing a stale 40% used.
+    save_claude_usage_file(p, {"seven_day_resets_at": now - 5})
+    assert read_claude_limits_file(p) == (100.0, 100.0)
+
+
+def test_save_merges_missing_window(tmp_path: Path) -> None:
+    from rat_core.store import save_claude_usage_file
+
+    p = tmp_path / "claude_limits.json"
+    save_claude_usage_file(p, {"five_hour_used": 10.0, "seven_day_used": 30.0})
+    save_claude_usage_file(p, {"five_hour_used": 20.0})
+    assert read_claude_limits_file(p) == (80.0, 70.0)
+
+
+def test_sync_claude_to_store_reads_stream_event(tmp_path: Path, monkeypatch) -> None:
+    import types
+    from rat_core import agy_usage
+    from rat_core.config import WakeupConfig
+    from rat_core.store import WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
+    monkeypatch.setattr(agy_usage.shutil, "which", lambda name: "/opt/homebrew/bin/claude")
+    far = int(time.time()) + 86400
+    lines = "\n".join([
+        json.dumps({"type": "system", "subtype": "init"}),
+        json.dumps(_rate_limit_event(0.12, 0.14, far, far)),
+        json.dumps({"type": "result", "subtype": "success"}),
+    ])
+    seen: dict = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return types.SimpleNamespace(returncode=0, stdout=lines, stderr="")
+
+    monkeypatch.setattr(agy_usage.subprocess, "run", fake_run)
+    assert agy_usage.sync_claude_to_store(store) == (86.0, 88.0)
+    assert "stream-json" in seen["cmd"]
+    assert store.read_claude_limits() == (88.0, 86.0)
+
+
+def test_sync_claude_to_store_missing_binary(tmp_path: Path, monkeypatch) -> None:
+    from rat_core import agy_usage
+    from rat_core.config import WakeupConfig
+    from rat_core.store import WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
+    monkeypatch.setattr(agy_usage.shutil, "which", lambda name: None)
+    assert agy_usage.sync_claude_to_store(store) is None
