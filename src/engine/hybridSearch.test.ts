@@ -62,6 +62,17 @@ test('hybridSearchPages retrieves Dijkstra page from DSA lecture notes', () => {
   assert.equal(hits[0].pageNumber, 7);
 });
 
+test('hybridSearchPages caps match scores at 1.0 (100%) even on exact full-page matches', () => {
+  const exactQuery =
+    'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình: học phần đạt từ điểm C trở lên (6.5/10), độ tương đồng tối thiểu 80%, thời hạn bảo lưu không quá 5 năm.';
+  const hits = hybridSearchPages(TEST_DOCS, exactQuery);
+  assert.ok(hits.length > 0);
+  for (const hit of hits) {
+    assert.ok(hit.score <= 1, `Expected hit.score <= 1, got ${hit.score}`);
+    assert.ok(Math.round(hit.score * 100) <= 100, `Expected percentage <= 100, got ${Math.round(hit.score * 100)}`);
+  }
+});
+
 test('hybridSearchPages enforces evidence gate and returns empty on out-of-scope query', () => {
   const hits1 = hybridSearchPages(
     TEST_DOCS,

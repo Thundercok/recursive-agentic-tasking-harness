@@ -254,12 +254,14 @@ export function hybridSearchPages(
       1 / (rrfK + (bm25Rank.get(item.page) ?? totalDocs)) +
       1 / (rrfK + (semRank.get(item.page) ?? totalDocs));
 
-    // Combined normalized relevance score
-    const combined =
+    // Combined normalized relevance score (clamped to [0, 1] so UI percentages never exceed 100%)
+    const combined = Math.min(
+      1,
       Math.min(1, item.bm25 / 4.5) * 0.55 +
-      Math.min(1, item.semantic * 2.2) * 0.25 +
-      item.coverage * 0.2 +
-      rrf * 1.5;
+        Math.min(1, item.semantic * 2.2) * 0.25 +
+        item.coverage * 0.2 +
+        rrf * 1.5
+    );
 
     if (combined < minScore) continue;
 

@@ -4,8 +4,6 @@ import { ArrowUp, ChevronUp, EyeOff, Paperclip, Sparkles, X } from 'lucide-react
 import type { DeskVisibility, Mood } from '../types';
 import { routeInput } from '../engine/goalRouter';
 import {
-  AnimatedChuotMascot,
-  DoodleLibraryIcon,
   DoodleMoonIcon,
   DoodleSparkles,
   DoodleSunIcon,
@@ -36,9 +34,10 @@ interface DeskComposerProps {
 }
 
 const PLACEHOLDERS = [
-  'nhắn Chuột hoặc thả tệp vào đây — dịch, ghi chú, ôn tập, /rat tools…',
-  'thử: dịch: Modular agents adapt to every task',
-  'thử: ghi chú: kiểm tra lại đề cương chương 3',
+  'nhắn Chuột điều bạn muốn làm…',
+  'thử: agent: tóm tắt kế hoạch chiều nay',
+  'thử: ghi chú: việc cần làm trước 5 giờ',
+  'thử: dịch: Quiet desktop companion',
   'thử: /rat tools',
 ];
 
@@ -90,8 +89,8 @@ export function DeskComposer({
   const displayVoice =
     voiceLine ||
     (deskVisibility === 'whisper'
-      ? 'nhắn Chuột điều bạn cần — mình mở đúng công cụ nhé.'
-      : 'hỏi tài liệu, dịch đoạn, ghi chú, hay gõ /rat nhé.');
+      ? 'chào bạn — cần Chuột giúp gì trên máy nè?'
+      : 'ghi chú, dịch nhanh, tìm tệp, hay gọi agent đều được nhé.');
 
   return (
     <section
@@ -101,36 +100,36 @@ export function DeskComposer({
         deskVisibility === 'full' ? 'mt-7' : 'mt-0'
       }`}
     >
-      {/* Top-left straddling Animated Peeking Chuột Mascot + Chuột tag */}
-      <div className="rat-edge -top-[28px] left-[16px] flex items-end gap-1.5">
+      {/* Top-left straddling Chuột badge (clean tag ready for custom artist renders) */}
+      <div className="rat-edge -top-[16px] left-[16px] flex items-center">
         <button
           type="button"
           onClick={onPokeMascot}
           aria-label="Chọc Chuột"
           title="Chọc Chuột thử xem!"
-          className="relative -mb-1 cursor-pointer bg-transparent p-0 transition-transform hover:scale-110 active:scale-95"
+          className={`chuot-name-tag relative inline-flex cursor-pointer items-center rounded-[11px] px-3.5 pb-[4px] pt-[2px] text-[19.5px] leading-none tracking-[0.04em] ${
+            pokeStage === 1
+              ? 'chuot-poke-1'
+              : pokeStage === 2
+                ? 'chuot-poke-2'
+                : pokeStage === 3
+                  ? 'chuot-poke-3'
+                  : ''
+          }`}
         >
           <SparkleBurst burstKey={pokeBurstKey} />
-          <AnimatedChuotMascot
-            isWorking={disabled}
-            pokeStage={pokeStage}
-            className="h-11 w-11 drop-shadow-[0_3px_5px_var(--shadow-ink)]"
-          />
+          <span>Chuột</span>
         </button>
-
-        <span className="mb-1 inline-block rounded-[10px] border-[2.25px] border-[var(--line)] bg-[var(--accent)] px-3.5 pb-[4px] pt-[2px] text-[19.5px] leading-none tracking-[0.04em] text-[var(--accent-fg)] shadow-[0_0_0_2.5px_var(--sticker-rim)]">
-          Chuột
-        </span>
       </div>
 
       {/* Top-right straddling edge controls */}
-      <div className="rat-edge -top-[16px] right-[16px] flex items-center gap-1.5">
+      <div className="rat-edge -top-[16px] right-[16px] flex items-center gap-2">
         {deskVisibility === 'whisper' && (
           <>
             <div
               role="group"
               aria-label="Chọn ánh sáng bàn giấy"
-              className="die-cut inline-flex h-7 items-center gap-0.5 rounded-full p-0.5"
+              className="chuot-edge-pill inline-flex h-7 items-center gap-0.5 rounded-full p-0.5"
             >
               <button
                 type="button"
@@ -139,7 +138,7 @@ export function DeskComposer({
                 onClick={() => onChangeMood('linen')}
                 className={`inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors ${
                   mood === 'linen'
-                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -152,7 +151,7 @@ export function DeskComposer({
                 onClick={() => onChangeMood('lantern')}
                 className={`inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors ${
                   mood === 'lantern'
-                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -160,21 +159,11 @@ export function DeskComposer({
               </button>
             </div>
 
-            <button
-              type="button"
-              data-testid="open-library-btn"
-              onClick={onOpenLibrary}
-              className="rat-hand-btn h-7 whitespace-nowrap px-2.5 text-[14px]"
-            >
-              <DoodleLibraryIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>thư viện ({docCount})</span>
-            </button>
-
             {hasActiveSheet && (
               <button
                 type="button"
                 onClick={onExpandDesk}
-                className="rat-hand-btn h-7 whitespace-nowrap px-2.5 text-[14px]"
+                className="chuot-edge-pill inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[14px]"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
                 <span>mở lại</span>
@@ -188,7 +177,7 @@ export function DeskComposer({
           onClick={onHideToPocket}
           aria-label="Ẩn gọn Chuột vào góc màn hình"
           title="Ẩn gọn vào góc (Esc)"
-          className="rat-hand-btn h-7 whitespace-nowrap px-2.5 text-[14px]"
+          className="chuot-edge-pill inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[14px]"
         >
           <EyeOff className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">ẩn gọn</span>
@@ -207,13 +196,13 @@ export function DeskComposer({
       {/* Minimal embedded Ask-RAT chat input & file drop attach */}
       <form
         onSubmit={handleFormSubmit}
-        className="flex items-center gap-2 rounded-[14px] border-[1.75px] border-[color-mix(in_srgb,var(--line)_42%,transparent)] bg-[color-mix(in_srgb,var(--sticker)_86%,transparent)] px-3 py-1.5 transition-all duration-200 focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_16%,transparent)]"
+        className="chuot-input-well flex items-center gap-2 rounded-[15px] px-3 py-1.5"
       >
         <button
           type="button"
           onClick={onAttachClick}
-          aria-label="Đính kèm tệp tài liệu"
-          title="Tải lên hoặc thả tệp PDF, MD, TXT"
+          aria-label="Đính kèm tệp"
+          title="Đính kèm hoặc thả tệp để kích hoạt công cụ tài liệu"
           className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-[var(--muted)] transition-all duration-150 hover:scale-105 hover:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] hover:text-[var(--ink)] active:scale-95"
         >
           <Paperclip className="h-4 w-4" />
@@ -246,7 +235,7 @@ export function DeskComposer({
           type="submit"
           disabled={disabled || !value.trim()}
           aria-label="Gửi tin nhắn cho Chuột"
-          className="relative grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full border-[1.75px] border-[var(--line)] bg-[var(--accent)] text-[var(--accent-fg)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:cursor-not-allowed disabled:opacity-45"
+          className="chuot-send-btn relative grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
         >
           <SparkleBurst burstKey={submitBurstKey} />
           <ArrowUp className="h-4 w-4" />
@@ -268,7 +257,9 @@ export function DeskComposer({
             </span>
           </div>
         ) : (
-          <span className="opacity-80">thả tệp PDF, MD, TXT vào bất cứ đâu để mở</span>
+          <span data-testid="composer-idle-hint" className="opacity-80">
+            mở ứng dụng, tìm tệp, ghi chú, hoặc gọi agent…
+          </span>
         )}
 
         <div className="ml-auto flex items-center gap-2">

@@ -17,6 +17,7 @@ import type {
   StepState,
   SuggestedModuleAction,
 } from '../types';
+import { formatQaSourceLabel } from '../engine/qaBridge';
 import { DoodleStepIcon } from './DoodleIcons';
 
 interface ChuotCardProps {
@@ -116,7 +117,7 @@ export function ChuotCard({
   ];
 
   const primarySource = result.sources?.[0];
-  const showStepRibbon = result.kind !== 'chat';
+  const showStepRibbon = result.kind !== 'chat' && result.kind !== 'command';
 
   return (
     <section
@@ -172,10 +173,12 @@ export function ChuotCard({
             const word = STATE_WORDS[entry.key][phase] ?? '';
             const dotColor =
               phase === 'missed'
-                ? 'text-[var(--warn)]'
-                : phase === 'working' || phase === 'done'
-                  ? 'text-[var(--accent)]'
-                  : 'text-[color-mix(in_srgb,var(--line)_45%,transparent)]';
+                ? 'text-[var(--warn)] border-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_11%,var(--sticker))]'
+                : phase === 'done'
+                  ? 'text-[var(--ok)] border-[var(--ok)] bg-[color-mix(in_srgb,var(--ok)_12%,var(--sticker))] step-done-pop'
+                  : phase === 'working'
+                    ? 'text-[var(--accent)] border-[var(--accent)] rat-breathe'
+                    : 'text-[color-mix(in_srgb,var(--line)_40%,transparent)] opacity-55';
             const nextKey = stepEntries[idx + 1]?.key;
             const arrowMarching =
               phase === 'working' || (nextKey && steps[nextKey] === 'working');
@@ -183,14 +186,14 @@ export function ChuotCard({
               <div key={entry.key} className="contents">
                 <div className="grid justify-items-center gap-1" data-step={entry.key} data-phase={phase}>
                   <span
-                    className={`rat-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-colors ${dotColor} ${
-                      phase === 'working' ? 'rat-breathe' : ''
-                    }`}
+                    className={`rat-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-all duration-300 ${dotColor}`}
                   >
                     <DoodleStepIcon kind={entry.key} phase={phase} />
                   </span>
                   <span
-                    className={`rat-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] ${entry.tilt}`}
+                    className={`rat-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] transition-opacity duration-300 ${entry.tilt} ${
+                      phase === '' ? 'opacity-60' : ''
+                    }`}
                   >
                     {entry.label}
                   </span>
@@ -252,6 +255,19 @@ export function ChuotCard({
           >
             trang {result.pageNumber}
           </button>
+        )}
+
+        {result.kind === 'answer' && result.answerSource && !isWorking && (
+          <span
+            data-testid="qa-source-pill"
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
+              result.answerSource === 'local'
+                ? 'border-[color-mix(in_srgb,var(--ok)_45%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,var(--sticker))] text-[var(--ok)]'
+                : 'border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] text-[var(--muted)]'
+            }`}
+          >
+            {formatQaSourceLabel(result.answerSource)}
+          </span>
         )}
 
         {result.verification && !isWorking && (
@@ -416,7 +432,8 @@ export function ChuotCard({
             {(result.searchHits ?? []).map((hit, idx) => (
               <div
                 key={`${hit.docId}-${hit.pageNumber}`}
-                className="rounded-[13px] border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_82%,transparent)] p-3 font-sans"
+                style={{ '--stagger': idx } as CSSProperties}
+                className="search-hit-card stagger-item rounded-[13px] border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_82%,transparent)] p-3 font-sans"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -437,8 +454,11 @@ export function ChuotCard({
                       </div>
                     )}
                   </div>
-                  <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)]">
-                    {Math.round(hit.score * 100)}%
+                  <span
+                    data-testid="search-hit-score"
+                    className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)]"
+                  >
+                    {Math.min(100, Math.round(hit.score * 100))}%
                   </span>
                 </div>
 
@@ -499,15 +519,50 @@ export function ChuotCard({
       {/* Slash Command ViewSpec Table */}
       {!isWorking && result.kind === 'command' && result.commandSpec && (
         <div className="mt-3 font-sans" aria-live="polite" data-testid="command-viewspec">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Terminal className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="font-hand text-[22px] font-normal text-[var(--ink)]">
               {result.commandSpec.title}
             </h2>
+            <span
+              data-testid="command-source-badge"
+              className={`ml-auto inline-flex items-center rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
+                result.commandSpec.source === 'python-cli'
+                  ? 'border-[color-mix(in_srgb,var(--ok)_45%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,var(--sticker))] text-[var(--ok)]'
+                  : 'border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] text-[var(--muted)]'
+              }`}
+            >
+              {result.commandSpec.source === 'python-cli' ? 'python cli' : 'browser fallback'}
+            </span>
+            {result.commandSpec.exitCode !== undefined && result.commandSpec.exitCode !== 0 && (
+              <span
+                data-testid="command-exit-badge"
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
+                  result.commandSpec.exitCode === 3
+                    ? 'border-[color-mix(in_srgb,var(--warn)_55%,transparent)] bg-[color-mix(in_srgb,var(--warn)_12%,var(--sticker))] text-[var(--warn)]'
+                    : 'border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,var(--sticker))] text-[var(--danger)]'
+                }`}
+              >
+                exit {result.commandSpec.exitCode}
+              </span>
+            )}
           </div>
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
             {result.commandSpec.summary}
           </p>
+
+          {result.commandSpec.exitCode === 3 && (
+            <div
+              data-testid="command-refusal-note"
+              className="mt-2 rounded-[11px] border border-[color-mix(in_srgb,var(--warn)_55%,transparent)] bg-[color-mix(in_srgb,var(--warn)_10%,var(--sticker))] px-3 py-2 text-xs text-[var(--warn)]"
+            >
+              <span className="font-mono-tabular font-semibold">exit 3 · bị từ chối:</span>{' '}
+              <span className="text-[var(--ink)]">
+                {result.commandSpec.refusalNote ||
+                  'Lệnh bị từ chối bởi chính sách bảo vệ của RAT CLI.'}
+              </span>
+            </div>
+          )}
 
           <div className="mt-2.5 max-h-[250px] overflow-auto rounded-xl border border-[var(--hairline)] bg-[var(--sticker)]">
             <table className="w-full border-collapse text-left text-xs">

@@ -1,6 +1,19 @@
-import { useState } from 'react';
-import { Download, FilePlus2, Search, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  ArrowUpDown,
+  Columns2,
+  Download,
+  Eye,
+  FilePlus2,
+  PencilLine,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type { SmartNote } from '../types';
+import { formatNoteDateLabel, sortNotes, type NoteSortOption } from '../engine/noteSorting';
+import { MarkdownPreview } from './MarkdownPreview';
+
+type NoteEditorMode = 'write' | 'split' | 'preview';
 
 interface NotesWorkspaceProps {
   notes: SmartNote[];
@@ -9,6 +22,32 @@ interface NotesWorkspaceProps {
   onDeleteNote: (id: string) => void;
 }
 
+const EDITOR_MODES: Array<{
+  id: NoteEditorMode;
+  label: string;
+  title: string;
+  renderIcon: () => React.ReactNode;
+}> = [
+  {
+    id: 'write',
+    label: 'viết',
+    title: 'Chỉ hiển thị khung soạn thảo',
+    renderIcon: () => <PencilLine className="h-3 w-3" />,
+  },
+  {
+    id: 'split',
+    label: 'song song',
+    title: 'Chia đôi soạn thảo & xem trước Markdown trực tiếp',
+    renderIcon: () => <Columns2 className="h-3 w-3" />,
+  },
+  {
+    id: 'preview',
+    label: 'xem',
+    title: 'Chỉ xem trước Markdown',
+    renderIcon: () => <Eye className="h-3 w-3" />,
+  },
+];
+
 export function NotesWorkspace({
   notes,
   onCreateNote,
@@ -16,21 +55,26 @@ export function NotesWorkspace({
   onDeleteNote,
 }: NotesWorkspaceProps) {
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<NoteSortOption>('updatedAt');
   const [activeId, setActiveId] = useState<string | null>(notes[0]?.id ?? null);
   const [creating, setCreating] = useState(false);
+  const [editorMode, setEditorMode] = useState<NoteEditorMode>('split');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
   const [draftTags, setDraftTags] = useState('');
 
-  const filtered = notes.filter((n) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      n.title.toLowerCase().includes(q) ||
-      n.content.toLowerCase().includes(q) ||
-      (n.sourceDocName ?? '').toLowerCase().includes(q)
-    );
-  });
+  const filtered = useMemo(() => {
+    const matching = notes.filter((n) => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.content.toLowerCase().includes(q) ||
+        (n.sourceDocName ?? '').toLowerCase().includes(q)
+      );
+    });
+    return sortNotes(matching, sortBy);
+  }, [notes, search, sortBy]);
 
   const activeNote =
     filtered.find((n) => n.id === activeId) ??
@@ -67,10 +111,41 @@ export function NotesWorkspace({
     setCreating(false);
   }
 
+  const modeSwitcher = (
+    <div
+      role="group"
+      aria-label="Chế độ xem sổ tay Markdown"
+      data-testid="notes-mode-switcher"
+      className="inline-flex items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] p-0.5 font-sans text-[11px]"
+    >
+      {EDITOR_MODES.map((m) => {
+        const active = editorMode === m.id;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            title={m.title}
+            aria-pressed={active}
+            data-testid={`notes-mode-${m.id}`}
+            onClick={() => setEditorMode(m.id)}
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 transition-colors ${
+              active
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {m.renderIcon()}
+            <span>{m.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className="grid gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
+    <div className="grid gap-3.5 sm:grid-cols-[168px_minmax(0,1fr)]">
       {/* Compact Pocket Note List */}
-      <div className="flex flex-col gap-2.5 border-b border-[var(--hairline)] pb-3 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3.5">
+      <div className="flex flex-col gap-2.5 border-b border-[var(--hairline)] pb-3 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3">
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
@@ -94,7 +169,26 @@ export function NotesWorkspace({
           </button>
         </div>
 
-        <div className="max-h-[260px] space-y-1 overflow-y-auto pr-0.5">
+        {/* Sort Order Dropdown: Last Updated vs Date Created */}
+        <div className="flex items-center gap-1.5">
+          <ArrowUpDown className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <label htmlFor="notes-sort-select" className="sr-only">
+            Sắp xếp ghi chú theo
+          </label>
+          <select
+            id="notes-sort-select"
+            data-testid="notes-sort-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as NoteSortOption)}
+            aria-label="Sắp xếp ghi chú theo"
+            className="w-full cursor-pointer rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-2 py-1 font-sans text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          >
+            <option value="updatedAt">Last Updated</option>
+            <option value="createdAt">Date Created</option>
+          </select>
+        </div>
+
+        <div className="max-h-[260px] space-y-1 overflow-y-auto pr-0.5" data-testid="notes-list">
           {filtered.length === 0 ? (
             <p className="py-4 text-center text-xs text-[var(--muted)]">
               Chưa có ghi chú nào khớp.
@@ -131,13 +225,16 @@ export function NotesWorkspace({
         </div>
       </div>
 
-      {/* Notebook Page Editor */}
+      {/* Notebook Page Editor + Live Split-Pane Markdown Preview */}
       <div className="min-w-0">
         {creating ? (
           <form onSubmit={handleSaveNew} className="space-y-2.5">
-            <h2 className="font-hand text-[22px] font-normal text-[var(--ink)]">
-              Trang ghi chú mới
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-hand text-[22px] font-normal text-[var(--ink)]">
+                Trang ghi chú mới
+              </h2>
+              {modeSwitcher}
+            </div>
             <div>
               <label htmlFor="new-note-title" className="block text-[11.5px] font-medium text-[var(--muted)]">
                 Tiêu đề
@@ -156,15 +253,31 @@ export function NotesWorkspace({
               <label htmlFor="new-note-content" className="block text-[11.5px] font-medium text-[var(--muted)]">
                 Nội dung (Markdown)
               </label>
-              <textarea
-                id="new-note-content"
-                rows={6}
-                required
-                value={draftContent}
-                onChange={(e) => setDraftContent(e.target.value)}
-                placeholder="- Ý chính 1…&#10;- Ý chính 2…"
-                className="mt-1 w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] p-2.5 font-mono-tabular text-xs leading-relaxed text-[var(--ink)]"
-              />
+              <div
+                data-testid={editorMode === 'split' ? 'notes-split-pane' : undefined}
+                className={`mt-1 grid gap-2.5 ${editorMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+              >
+                {editorMode !== 'preview' && (
+                  <textarea
+                    id="new-note-content"
+                    rows={7}
+                    required
+                    value={draftContent}
+                    onChange={(e) => setDraftContent(e.target.value)}
+                    placeholder="# Ý chính&#10;- Điểm **quan trọng**&#10;- Công thức `O(E log V)`"
+                    className="min-h-[168px] w-full resize-y rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] p-2.5 font-mono-tabular text-xs leading-relaxed text-[var(--ink)]"
+                  />
+                )}
+                {editorMode !== 'write' && (
+                  <div
+                    data-testid="notes-markdown-preview"
+                    aria-label="Xem trước Markdown trực tiếp"
+                    className="min-h-[168px] max-h-[260px] overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_48%,var(--sticker))] p-3"
+                  >
+                    <MarkdownPreview content={draftContent} />
+                  </div>
+                )}
+              </div>
             </div>
             <div>
               <label htmlFor="new-note-tags" className="block text-[11.5px] font-medium text-[var(--muted)]">
@@ -197,7 +310,7 @@ export function NotesWorkspace({
           </form>
         ) : activeNote ? (
           <div className="flex flex-col gap-2.5">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <label htmlFor="edit-note-title" className="sr-only">
                   Tiêu đề ghi chú
@@ -222,7 +335,11 @@ export function NotesWorkspace({
                       <span aria-hidden="true">·</span>
                     </>
                   )}
-                  <span>{activeNote.updatedAt}</span>
+                  <span>
+                    {sortBy === 'createdAt' && activeNote.createdAt
+                      ? `Tạo: ${formatNoteDateLabel(activeNote.createdAt)}`
+                      : `Cập nhật: ${formatNoteDateLabel(activeNote.updatedAt)}`}
+                  </span>
                 </div>
               </div>
 
@@ -249,16 +366,41 @@ export function NotesWorkspace({
               </div>
             </div>
 
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-tabular text-[10.5px] uppercase tracking-[0.06em] text-[var(--muted)]">
+                markdown
+              </span>
+              {modeSwitcher}
+            </div>
+
             <label htmlFor="edit-note-body" className="sr-only">
               Nội dung ghi chú
             </label>
-            <textarea
-              id="edit-note-body"
-              rows={8}
-              value={activeNote.content}
-              onChange={(e) => onUpdateNote(activeNote.id, activeNote.title, e.target.value)}
-              className="w-full resize-y rounded-[14px] border border-[var(--hairline)] bg-[var(--sticker)] p-3 font-mono-tabular text-[12.5px] leading-relaxed text-[var(--ink)]"
-            />
+            <div
+              data-testid={editorMode === 'split' ? 'notes-split-pane' : undefined}
+              className={`grid gap-2.5 ${editorMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+            >
+              {editorMode !== 'preview' && (
+                <textarea
+                  id="edit-note-body"
+                  rows={8}
+                  value={activeNote.content}
+                  onChange={(e) => onUpdateNote(activeNote.id, activeNote.title, e.target.value)}
+                  placeholder="Viết Markdown tại đây (**đậm**, *nghiêng*, `mã`, - danh sách…)"
+                  className="min-h-[188px] w-full resize-y rounded-[14px] border border-[var(--hairline)] bg-[var(--sticker)] p-3 font-mono-tabular text-[12px] leading-relaxed text-[var(--ink)]"
+                />
+              )}
+
+              {editorMode !== 'write' && (
+                <div
+                  data-testid="notes-markdown-preview"
+                  aria-label="Xem trước Markdown trực tiếp"
+                  className="min-h-[188px] max-h-[280px] overflow-y-auto rounded-[14px] border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_48%,var(--sticker))] p-3"
+                >
+                  <MarkdownPreview content={activeNote.content} />
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-10 text-center">

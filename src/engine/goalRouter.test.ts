@@ -11,6 +11,14 @@ test('routeInput maps /rat tools and slash commands to tools route', () => {
   const r2 = routeInput('/status');
   assert.equal(r2.kind, 'tools');
   assert.equal(r2.payload, '/rat status');
+
+  const r3 = routeInput('/debug');
+  assert.equal(r3.kind, 'tools');
+  assert.equal(r3.payload, '/rat debug');
+
+  const r4 = routeInput('/rat debug');
+  assert.equal(r4.kind, 'tools');
+  assert.equal(r4.payload, '/rat debug');
 });
 
 test('routeInput maps dịch, ghi chú, ôn tập prefixes to their dedicated routes', () => {
@@ -34,8 +42,9 @@ test('routeInput maps dịch, ghi chú, ôn tập prefixes to their dedicated ro
   assert.equal(noteBare.payload, '');
 
   const quiz = routeInput('ôn tập: Cây đỏ-đen');
-  assert.equal(quiz.kind, 'quiz');
-  assert.equal(quiz.tab, 'quiz');
+  assert.equal(quiz.kind, 'extension');
+  assert.equal(quiz.extensionId, 'quiz');
+  assert.equal(quiz.tab, 'extension');
   assert.equal(quiz.payload, 'Cây đỏ-đen');
 });
 

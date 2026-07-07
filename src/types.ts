@@ -2,7 +2,7 @@ export type Mood = 'linen' | 'lantern';
 
 export type DeskVisibility = 'full' | 'whisper' | 'pocket';
 
-export type WorkspaceTab = 'desk' | 'translate' | 'quiz' | 'notes';
+export type WorkspaceTab = 'desk' | 'translate' | 'extension' | 'notes';
 
 export type StepPhase = '' | 'working' | 'done' | 'missed';
 
@@ -67,6 +67,8 @@ export interface ViewSpecAction {
   command: string;
 }
 
+export type CommandSource = 'python-cli' | 'browser-fallback';
+
 export interface ViewSpec {
   command: string;
   title: string;
@@ -74,6 +76,10 @@ export interface ViewSpec {
   columns: string[];
   rows: string[][];
   actions?: ViewSpecAction[];
+  source?: CommandSource;
+  exitCode?: number;
+  refusalNote?: string;
+  latencyMs?: number;
 }
 
 export type DeskViewKind = 'answer' | 'search' | 'missed' | 'command' | 'chat' | 'error';
@@ -87,10 +93,13 @@ export interface AgentToolStep {
 
 export interface SuggestedModuleAction {
   label: string;
-  kind: 'upload' | 'tab' | 'query' | 'library';
+  kind: 'upload' | 'tab' | 'query' | 'library' | 'extension';
   tab?: WorkspaceTab;
+  extensionId?: string;
   query?: string;
 }
+
+export type QaSource = 'local' | 'gemini';
 
 export interface DeskResult {
   id: string;
@@ -104,6 +113,8 @@ export interface DeskResult {
   summaryText?: string;
   sources?: CitationSource[];
   verification?: VerificationResult;
+  answerSource?: QaSource;
+  answerEngine?: string;
   searchHits?: SearchHit[];
   commandSpec?: ViewSpec;
   suggestedActions?: SuggestedModuleAction[];
@@ -117,12 +128,16 @@ export interface TranslationGlossaryItem {
   note?: string;
 }
 
+export type TranslationSource = 'local' | 'gemini';
+
 export interface TranslationRecord {
   id: string;
   direction: 'en-vi' | 'vi-en';
   sourceText: string;
   translatedText: string;
   glossary: TranslationGlossaryItem[];
+  source?: TranslationSource;
+  engine?: string;
   sourceDocName?: string;
   sourcePage?: number;
   createdAt: string;
@@ -153,6 +168,7 @@ export interface SmartNote {
   sourceDocName?: string;
   sourcePage?: number;
   tags: string[];
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -162,7 +178,7 @@ export interface PageReaderState {
   highlightTerms: string[];
 }
 
-export type RouteKind = 'chat' | 'translate' | 'notes' | 'quiz' | 'tools' | 'library' | 'search';
+export type RouteKind = 'chat' | 'translate' | 'notes' | 'extension' | 'tools' | 'library' | 'search';
 
 export interface ActiveRoute {
   kind: RouteKind;
@@ -172,12 +188,14 @@ export interface ActiveRoute {
   rawInput: string;
   payload: string;
   direction?: 'en-vi' | 'vi-en';
+  extensionId?: string;
 }
 
 export type RoutedIntent =
   | { type: 'command'; command: string }
   | { type: 'translate'; text: string; direction: 'en-vi' | 'vi-en' }
   | { type: 'quiz'; topic: string }
+  | { type: 'extension'; extensionId: string; payload: string }
   | { type: 'note'; action: 'open' | 'create'; content: string }
   | { type: 'library' }
   | { type: 'search'; query: string }

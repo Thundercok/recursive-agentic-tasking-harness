@@ -155,9 +155,19 @@ export function TranslateWorkspace({
           className="border-t border-[var(--hairline)] pt-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
               <span className="font-hand text-[15.5px] text-[var(--accent)]">
                 {activeRecord.direction === 'en-vi' ? 'Anh → Việt' : 'Việt → Anh'}
+              </span>
+              <span
+                data-testid="translation-source-pill"
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
+                  activeRecord.source === 'local'
+                    ? 'border-[color-mix(in_srgb,var(--ok)_45%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,var(--sticker))] text-[var(--ok)]'
+                    : 'border-[var(--hairline)] bg-[color-mix(in_srgb,var(--sticker)_78%,transparent)] text-[var(--muted)]'
+                }`}
+              >
+                {activeRecord.source === 'local' ? 'local model' : 'gemini'}
               </span>
               {activeRecord.sourceDocName && (
                 <>

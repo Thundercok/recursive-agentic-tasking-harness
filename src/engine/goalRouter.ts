@@ -1,5 +1,10 @@
 import type { ActiveRoute, RoutedIntent } from '../types';
 import { foldVietnamese } from './hybridSearch';
+import { resolveExtension } from './extensions';
+import type { ExtensionContext } from './extensions';
+import './quizExtension';
+import './harnessExtension';
+import './libraryExtension';
 
 const VIETNAMESE_DIACRITIC_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 
@@ -16,12 +21,12 @@ export function detectLanguageDirection(text: string): 'en-vi' | 'vi-en' {
  * ("dịch", "ghi chú", "ôn tập", "/rat tools", etc.) or plain chat text
  * into a unified ActiveRoute state.
  */
-export function routeInput(rawInput: string): ActiveRoute {
+export function routeInput(rawInput: string, ctx?: Partial<ExtensionContext>): ActiveRoute {
   const trimmed = rawInput.trim();
   const folded = foldVietnamese(trimmed);
 
-  // 1. Slash commands (/rat tools, /rat status, /tools, etc.)
-  if (/^\/rat(\s|$)/i.test(trimmed) || /^\/(status|search|dedup|tools|help)(\s|$)/i.test(trimmed)) {
+  // 1. Slash commands (/rat tools, /rat status, /rat debug, /tools, /debug, etc.)
+  if (/^\/rat(\s|$)/i.test(trimmed) || /^\/(status|search|dedup|tools|help|debug)(\s|$)/i.test(trimmed)) {
     const command = trimmed.startsWith('/rat') ? trimmed : `/rat ${trimmed.slice(1)}`;
     return {
       kind: 'tools',
@@ -92,41 +97,17 @@ export function routeInput(rawInput: string): ActiveRoute {
     };
   }
 
-  // 4. Quiz / Study ("ôn tập", "quiz: ...", "trắc nghiệm")
-  if (
-    /^(?:mở\s+)?(?:quiz|trắc nghiệm|trac nghiem|tạo\s+(?:\d+\s+)?câu\s+(?:hỏi\s+)?trắc nghiệm|tao\s+(?:\d+\s+)?cau\s+(?:hoi\s+)?trac nghiem|ôn tập|on tap)\b/i.test(
-      trimmed
-    )
-  ) {
-    const topic = trimmed
-      .replace(
-        /^(?:mở\s+)?(?:quiz|trắc nghiệm|trac nghiem|tạo\s+(?:\d+\s+)?câu\s+(?:hỏi\s+)?trắc nghiệm|tao\s+(?:\d+\s+)?cau\s+(?:hoi\s+)?trac nghiem|ôn tập|on tap)\s*[:\-]?\s*/i,
-        ''
-      )
-      .trim();
+  // 4. Dynamic Extensions Registry (e.g. quiz, external agent harness, document library)
+  const resolvedExtension = resolveExtension(trimmed, ctx);
+  if (resolvedExtension) {
     return {
-      kind: 'quiz',
-      tab: 'quiz',
-      toolTag: 'quiz_studio',
-      label: topic ? `ôn tập: ${topic}` : 'mở góc ôn tập',
+      kind: 'extension',
+      extensionId: resolvedExtension.extension.id,
+      tab: 'extension',
+      toolTag: resolvedExtension.extension.toolTag,
+      label: resolvedExtension.label,
       rawInput: trimmed,
-      payload: topic,
-    };
-  }
-
-  // 5. Document Library ("mở thư viện", "thư viện", "thêm tệp")
-  if (
-    /^(?:mở\s+)?(?:thư\s+viện|thu\s+vien|library|thêm\s+tệp|them\s+tep|tải\s+tệp|tai\s+tep|xem\s+tệp|xem\s+tài\s+liệu)$/i.test(
-      trimmed
-    )
-  ) {
-    return {
-      kind: 'library',
-      tab: 'desk',
-      toolTag: 'doc_shelf',
-      label: 'mở ngăn thư viện',
-      rawInput: trimmed,
-      payload: '',
+      payload: resolvedExtension.payload,
     };
   }
 
@@ -200,8 +181,18 @@ export function routeComposerIntent(rawInput: string): RoutedIntent {
         action: route.payload ? 'create' : 'open',
         content: route.payload,
       };
-    case 'quiz':
-      return { type: 'quiz', topic: route.payload };
+    case 'extension':
+      if (route.extensionId === 'quiz') {
+        return { type: 'quiz', topic: route.payload };
+      }
+      if (route.extensionId === 'library') {
+        return { type: 'library' };
+      }
+      return {
+        type: 'extension',
+        extensionId: route.extensionId ?? 'unknown',
+        payload: route.payload,
+      };
     case 'library':
       return { type: 'library' };
     case 'search':

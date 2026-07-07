@@ -8,7 +8,6 @@ import type {
   DeskVisibility,
   Mood,
   PageReaderState,
-  QuizSet,
   SearchHit,
   SmartNote,
   StepState,
@@ -19,11 +18,18 @@ import type {
 } from './types';
 import { hybridSearchPages, verifyAnswerAgainstEvidence } from './engine/hybridSearch';
 import { routeInput } from './engine/goalRouter';
-import { executeSlashCommand } from './engine/slashCommands';
+import { getExtension } from './engine/extensions';
+import type { ExtensionRunResult } from './engine/extensions';
+import './engine/quizExtension';
+import './engine/harnessExtension';
+import './engine/libraryExtension';
+import { executeSlashCommandWithBridge } from './engine/slashCommands';
+import { isDesktopShell, resolveShowWallpaper } from './engine/shellEnv';
+import { formatTranslationSourceLabel, requestTranslation } from './engine/translateBridge';
+import { formatQaSourceLabel, requestDocumentAnswer } from './engine/qaBridge';
 import { parseUploadedFile } from './engine/pdfParser';
 import { MoodBackdrop } from './components/MoodBackdrop';
 import {
-  AnimatedChuotMascot,
   DoodleDeskIcon,
   DoodleLibraryIcon,
   DoodleMoonIcon,
@@ -37,15 +43,59 @@ import { ChuotCard } from './components/ChuotCard';
 import { DeskComposer } from './components/DeskComposer';
 import { PageReaderPane } from './components/PageReaderPane';
 import { TranslateWorkspace } from './components/TranslateWorkspace';
-import { QuizWorkspace } from './components/QuizWorkspace';
+import { ExtensionHost } from './components/ExtensionHost';
 import { NotesWorkspace } from './components/NotesWorkspace';
+import { DebugLabDrawer } from './components/DebugLabDrawer';
+import { QuickHelpModal } from './components/QuickHelpModal';
+import { CornerPeekCompanion } from './components/CornerPeekCompanion';
+import { PreviewWallpaperStage } from './components/PreviewWallpaperStage';
+import {
+  createInitialCompanionState,
+  isCompactCornerMode,
+  transitionCompanionState,
+  type CompanionPresenceState,
+  type CompanionState,
+  type StageObstacle,
+  type StageRect,
+} from './engine/companionState';
+import { PREVIEW_SAMPLE_DOCS } from './data/previewSampleDocs';
 
 const STORAGE_DOCS_KEY = 'rat_desk_custom_docs_v1';
 const STORAGE_NOTES_KEY = 'rat_desk_notes_v1';
 const STORAGE_MOOD_KEY = 'rat_desk_mood_v2';
 const STORAGE_CALM_KEY = 'rat_desk_calm_v1';
+const SESSION_DEBUG_KEY = 'rat_desk_debug_v1';
 
+const IDLE_STEPS: StepState = { find: '', check: '', quote: '' };
+const SEARCH_ONLY_STEPS: StepState = { find: 'done', check: '', quote: '' };
 const DONE_STEPS: StepState = { find: 'done', check: 'done', quote: 'done' };
+
+function stepsForDeskResult(res: DeskResult | undefined): StepState {
+  if (!res) return IDLE_STEPS;
+  if (res.kind === 'answer') return DONE_STEPS;
+  if (res.kind === 'search') return SEARCH_ONLY_STEPS;
+  if (res.kind === 'missed') return { find: 'missed', check: '', quote: '' };
+  return IDLE_STEPS;
+}
+
+function detectInitialDebugMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const param = params.get('debug');
+    if (param === '1' || param === 'true' || window.location.hash === '#debug') {
+      window.sessionStorage.setItem(SESSION_DEBUG_KEY, '1');
+      return true;
+    }
+    if (param === '0' || param === 'false') {
+      window.sessionStorage.removeItem(SESSION_DEBUG_KEY);
+      return false;
+    }
+    return window.sessionStorage.getItem(SESSION_DEBUG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const POKE_LINES: Record<1 | 2 | 3, string> = {
   1: 'hửm? cần Chuột mở công cụ nào nè?',
@@ -84,9 +134,9 @@ const MODE_STICKERS: Array<{
     renderIcon: () => <DoodleTranslateIcon className="h-6 w-6" />,
   },
   {
-    id: 'quiz',
-    label: 'ôn tập',
-    sub: 'quiz',
+    id: 'extension',
+    label: 'tiện ích',
+    sub: 'ext',
     tilt: '-rotate-[1deg]',
     renderIcon: () => <DoodleQuizIcon className="h-6 w-6" />,
   },
@@ -111,6 +161,25 @@ export default function App() {
       typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     )
   );
+  const [desktopShell] = useState<boolean>(() => isDesktopShell());
+  const [showWallpaper, setShowWallpaper] = useState<boolean>(() => resolveShowWallpaper());
+  const [debugMode, setDebugMode] = useState<boolean>(() => detectInitialDebugMode());
+  const [debugSlowMo, setDebugSlowMo] = useState(false);
+  const [quickHelpOpen, setQuickHelpOpen] = useState(false);
+
+  // Companion placement state machine (desk_center | corner_peek | behind_window | smart_dodge)
+  const [companionState, setCompanionState] = useState<CompanionState>(() =>
+    createInitialCompanionState()
+  );
+  const [mockWindowVisible, setMockWindowVisible] = useState(false);
+  const [mockWindowTitle, setMockWindowTitle] = useState('Keynote — Slides.key');
+  const [mockWindowRect, setMockWindowRect] = useState<StageRect>({
+    x: 340,
+    y: 180,
+    width: 360,
+    height: 210,
+  });
+  const nudgeCounterRef = useRef(0);
 
   // Chat-first default: start in 'whisper' ("Ask RAT" box only!) and unfold modular sheets on demand
   const [deskVisibility, setDeskVisibility] = useState<DeskVisibility>('whisper');
@@ -155,10 +224,11 @@ export default function App() {
   const [translateHistory, setTranslateHistory] = useState<TranslationRecord[]>([]);
   const [activeTranslation, setActiveTranslation] = useState<TranslationRecord | null>(null);
 
-  // Quiz state
-  const [activeQuiz, setActiveQuiz] = useState<QuizSet | null>(null);
-  const [quizLoading, setQuizLoading] = useState(false);
-  const [quizError, setQuizError] = useState<string | null>(null);
+  // Dynamic extension host state
+  const [activeExtensionId, setActiveExtensionId] = useState<string>('quiz');
+  const [extensionResult, setExtensionResult] = useState<ExtensionRunResult | null>(null);
+  const [extensionLoading, setExtensionLoading] = useState(false);
+  const [extensionError, setExtensionError] = useState<string | null>(null);
 
   // Notes state
   const [notes, setNotes] = useState<SmartNote[]>(() =>
@@ -173,7 +243,7 @@ export default function App() {
     deskHistory.length > 0 ||
     activeTab !== 'desk' ||
     activeTranslation !== null ||
-    activeQuiz !== null;
+    extensionResult !== null;
 
   const handleChangeMood = useCallback(
     (nextMood: Mood) => {
@@ -220,6 +290,24 @@ export default function App() {
       // ignore
     }
   }, [calm]);
+
+  useEffect(() => {
+    document.documentElement.dataset.wallpaper = showWallpaper ? 'on' : 'off';
+    document.documentElement.dataset.desktopShell = desktopShell ? 'true' : 'false';
+  }, [showWallpaper, desktopShell]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('debug-slowmo', debugMode && debugSlowMo);
+    try {
+      if (debugMode) {
+        window.sessionStorage.setItem(SESSION_DEBUG_KEY, '1');
+      } else {
+        window.sessionStorage.removeItem(SESSION_DEBUG_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [debugMode, debugSlowMo]);
 
   useEffect(() => {
     const state = isWorking
@@ -299,13 +387,22 @@ export default function App() {
         parsed.push(doc);
       }
       if (parsed.length > 0) {
-        setDocuments((prev) => [...parsed, ...prev]);
+        const nextDocs = [...parsed, ...documents];
+        setDocuments(nextDocs);
         setSelectedDocId(parsed[0].id);
+        setActiveExtensionId('library');
+        const libExt = getExtension('library');
+        if (libExt) {
+          void libExt
+            .run('library', { documents: nextDocs, selectedDocId: parsed[0].id, notes })
+            .then((res) => setExtensionResult(res))
+            .catch(() => {});
+        }
         setDeskVisibility('full');
         setActiveTab('desk');
-        setVoiceLine(`đã đọc xong ${parsed[0].name}, hỏi Chuột ngay nhé.`);
+        setVoiceLine(`đã bật công cụ tài liệu cho ${parsed[0].name}, hỏi Chuột ngay nhé.`);
         setToolSteps([
-          { id: 'ingest', tool: 'file_ingest', label: `${parsed[0].name}`, status: 'done' },
+          { id: 'ingest', tool: 'doc_library', label: `${parsed[0].name}`, status: 'done' },
           { id: 'ready', tool: 'hybrid_index', label: `${parsed[0].pages.length} trang sẵn sàng`, status: 'done' },
         ]);
         setPageReader({
@@ -315,14 +412,14 @@ export default function App() {
         });
       }
     } catch (err) {
-      setToolSteps([{ id: 'ingest', tool: 'file_ingest', label: 'không đọc được tệp', status: 'missed' }]);
+      setToolSteps([{ id: 'ingest', tool: 'doc_library', label: 'không đọc được tệp', status: 'missed' }]);
       setUploadError(
         err instanceof Error ? `Không đọc được tệp: ${err.message}` : 'Không thể đọc tệp vừa chọn.'
       );
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [documents, notes]);
 
   const handleTranslate = useCallback(
     async (
@@ -342,33 +439,24 @@ export default function App() {
         },
       ]);
       try {
-        const resp = await fetch('/api/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, direction }),
+        const record = await requestTranslation({
+          text,
+          direction,
+          docName: meta?.docName,
+          page: meta?.page,
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || `Lỗi dịch thuật (${resp.status})`);
-        }
-        const record: TranslationRecord = {
-          id: `tr-${Date.now()}`,
-          direction: data.direction || direction,
-          sourceText: text,
-          translatedText: data.translatedText || '',
-          glossary: Array.isArray(data.glossary) ? data.glossary : [],
-          sourceDocName: meta?.docName,
-          sourcePage: meta?.page,
-          createdAt: new Date().toISOString().slice(0, 10),
-        };
         setActiveTranslation(record);
         setTranslateHistory((prev) => [record, ...prev.slice(0, 14)]);
+        const sourceLabel = formatTranslationSourceLabel(record.source);
         setToolSteps([
           { id: 'route', tool: 'intent_router', label: 'chọn dịch thuật', status: 'done' },
           {
             id: 'tr',
             tool: 'translate_card',
-            label: `${record.glossary.length} thuật ngữ`,
+            label:
+              record.glossary.length > 0
+                ? `${sourceLabel} · ${record.glossary.length} thuật ngữ`
+                : sourceLabel,
             status: 'done',
           },
         ]);
@@ -385,76 +473,55 @@ export default function App() {
     []
   );
 
-  const handleGenerateQuiz = useCallback(
-    async (doc: WorkspaceDocument, topic: string, count: number) => {
-      setQuizLoading(true);
-      setQuizError(null);
+  const handleRunExtension = useCallback(
+    async (extensionId: string, rawInput: string, overrideDocId?: string | null) => {
+      const ext = getExtension(extensionId);
+      setActiveExtensionId(extensionId);
+      setActiveTab('extension');
+      if (!ext) {
+        setExtensionError(`Không tìm thấy tiện ích "${extensionId}".`);
+        return;
+      }
+
+      const effectiveDocId = overrideDocId !== undefined ? overrideDocId : selectedDocId;
+      setExtensionLoading(true);
+      setExtensionError(null);
+      setVoiceLine(`đang mở tiện ích ${ext.label}…`);
       setToolSteps([
-        { id: 'route', tool: 'intent_router', label: 'chọn ôn tập', status: 'done' },
-        { id: 'quiz', tool: 'quiz_studio', label: `soạn ${count} câu hỏi`, status: 'running' },
+        { id: 'route', tool: 'intent_router', label: `tiện ích: ${ext.label}`, status: 'done' },
+        { id: 'ext', tool: ext.toolTag, label: 'đang xử lý…', status: 'running' },
       ]);
+
       try {
-        const resp = await fetch('/api/quiz', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            docName: doc.name,
-            topic,
-            count,
-            pages: doc.pages,
-          }),
+        const result = await ext.run(rawInput, {
+          documents,
+          selectedDocId: effectiveDocId,
+          notes,
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || `Không tạo được đề (${resp.status})`);
+        setExtensionResult(result);
+        if (result.voiceLine) {
+          setVoiceLine(result.voiceLine);
         }
-        const questions = Array.isArray(data.questions)
-          ? data.questions.map(
-              (
-                q: {
-                  question: string;
-                  options: string[];
-                  correctIndex: number;
-                  explanation: string;
-                  sourcePage: number;
-                },
-                idx: number
-              ) => ({
-                id: `q-${Date.now()}-${idx}`,
-                question: q.question,
-                options: q.options,
-                correctIndex: q.correctIndex,
-                explanation: q.explanation,
-                sourcePage: q.sourcePage || doc.pages[0]?.pageNumber || 1,
-              })
-            )
-          : [];
-        if (questions.length === 0) {
-          throw new Error('Mô hình không trả về câu hỏi hợp lệ. Hãy thử lại.');
-        }
-        setActiveQuiz({
-          id: `quiz-${Date.now()}`,
-          docId: doc.id,
-          docName: doc.name,
-          title: data.title || `Ôn tập: ${doc.name}`,
-          questions,
-          createdAt: new Date().toISOString().slice(0, 10),
-        });
         setToolSteps([
-          { id: 'route', tool: 'intent_router', label: 'chọn ôn tập', status: 'done' },
-          { id: 'quiz', tool: 'quiz_studio', label: `${questions.length} câu sẵn sàng`, status: 'done' },
+          { id: 'route', tool: 'intent_router', label: `tiện ích: ${ext.label}`, status: 'done' },
+          {
+            id: 'ext',
+            tool: ext.toolTag,
+            label: result.traceLabel || ext.label,
+            status: 'done',
+          },
         ]);
       } catch (err) {
         setToolSteps([
-          { id: 'route', tool: 'intent_router', label: 'chọn ôn tập', status: 'done' },
-          { id: 'quiz', tool: 'quiz_studio', label: 'chưa tạo được đề', status: 'missed' },
+          { id: 'route', tool: 'intent_router', label: `tiện ích: ${ext.label}`, status: 'done' },
+          { id: 'ext', tool: ext.toolTag, label: 'chưa hoàn tất', status: 'missed' },
         ]);
-        setQuizError(err instanceof Error ? err.message : 'Không thể tạo bộ câu hỏi.');
+        setExtensionError(err instanceof Error ? err.message : 'Không thể chạy tiện ích.');
       } finally {
-        setQuizLoading(false);
+        setExtensionLoading(false);
       }
     },
-    []
+    [documents, notes, selectedDocId]
   );
 
   const runDeskQuery = useCallback(
@@ -469,14 +536,10 @@ export default function App() {
       const effectiveDocId = overrideDocId !== undefined ? overrideDocId : selectedDocId;
       const scopeDoc = documents.find((d) => d.id === effectiveDocId) ?? null;
 
-      // 0. Library routing via chat ("mở thư viện", "thêm tệp")
+      // 0. Legacy library route fallback -> delegate to registered library extension
       if (nextRoute.kind === 'library') {
-        setLibraryOpen(true);
-        setVoiceLine('mở ngăn thư viện tài liệu cho bạn nè.');
-        setToolSteps([
-          { id: 'route', tool: 'intent_router', label: nextRoute.label, status: 'done' },
-          { id: 'lib', tool: nextRoute.toolTag, label: `${documents.length} tệp`, status: 'done' },
-        ]);
+        setDeskVisibility('full');
+        void handleRunExtension('library', nextRoute.rawInput, effectiveDocId);
         return;
       }
 
@@ -485,20 +548,61 @@ export default function App() {
 
       // 1. Slash command (/rat ...)
       if (nextRoute.kind === 'tools') {
-        const spec = executeSlashCommand(nextRoute.payload, documents, notes);
+        if (/^\/rat\s+debug(\s|$)/i.test(nextRoute.payload)) {
+          const nextDebug = !debugMode;
+          setDebugMode(nextDebug);
+          if (!nextDebug) setDebugSlowMo(false);
+          setIsWorking(false);
+          setSteps(IDLE_STEPS);
+          setVoiceLine(
+            nextDebug
+              ? 'đã bật Chuột Lab preview ở góc dưới trái nhé.'
+              : 'đã tắt Chuột Lab, bàn giấy gọn sạch lại rồi.'
+          );
+          setToolSteps([
+            { id: 'route', tool: 'intent_router', label: 'lệnh hệ thống', status: 'done' },
+            {
+              id: 'dbg',
+              tool: 'chuot_lab',
+              label: nextDebug ? 'đã bật preview lab' : 'đã tắt preview lab',
+              status: 'done',
+            },
+          ]);
+          return;
+        }
+        const myRun = ++runIdRef.current;
         setActiveTab('desk');
-        setIsWorking(false);
-        setVoiceLine(`xong lệnh ${nextRoute.payload}.`);
-        setSteps(DONE_STEPS);
+        setIsWorking(true);
+        setSteps(IDLE_STEPS);
+        setVoiceLine(`đang chạy ${nextRoute.payload}…`);
         setToolSteps([
           { id: 'route', tool: 'intent_router', label: 'lệnh hệ thống', status: 'done' },
-          { id: 'cmd', tool: nextRoute.toolTag, label: nextRoute.payload, status: 'done' },
+          { id: 'cmd', tool: nextRoute.toolTag, label: `${nextRoute.payload}…`, status: 'running' },
+        ]);
+        const spec = await executeSlashCommandWithBridge(nextRoute.payload, documents, notes);
+        if (myRun !== runIdRef.current) return;
+        const sourceLabel = spec.source === 'python-cli' ? 'python cli' : 'browser fallback';
+        setIsWorking(false);
+        setVoiceLine(
+          spec.exitCode === 3
+            ? `lệnh ${nextRoute.payload} bị từ chối (exit 3).`
+            : `xong lệnh ${nextRoute.payload}.`
+        );
+        setSteps(IDLE_STEPS);
+        setToolSteps([
+          { id: 'route', tool: 'intent_router', label: 'lệnh hệ thống', status: 'done' },
+          {
+            id: 'cmd',
+            tool: nextRoute.toolTag,
+            label: `${nextRoute.payload} · ${sourceLabel}`,
+            status: spec.exitCode && spec.exitCode !== 0 ? 'missed' : 'done',
+          },
         ]);
         pushDeskResult({
           id: `cmd-${Date.now()}`,
           kind: 'command',
           query: nextRoute.payload,
-          fileName: 'RAT Web Kernel',
+          fileName: spec.source === 'python-cli' ? 'RAT Python CLI' : 'RAT Web Kernel',
           commandSpec: spec,
           createdAt: new Date().toISOString().slice(0, 10),
         });
@@ -524,20 +628,9 @@ export default function App() {
         return;
       }
 
-      // 3. Seamless Quiz routing via chat -> auto-generates quiz from loaded doc
-      if (nextRoute.kind === 'quiz') {
-        const targetDoc = scopeDoc ?? documents[0];
-        setActiveTab('quiz');
-        if (targetDoc) {
-          setVoiceLine('để Chuột soạn bộ câu hỏi ôn tập từ tệp của bạn.');
-          void handleGenerateQuiz(targetDoc, nextRoute.payload, 4);
-        } else {
-          setVoiceLine('góc ôn tập đã mở — thêm một tệp để Chuột soạn câu hỏi nhé.');
-          setToolSteps([
-            { id: 'route', tool: 'intent_router', label: nextRoute.label, status: 'done' },
-            { id: 'quiz', tool: nextRoute.toolTag, label: 'chờ thêm tệp', status: 'done' },
-          ]);
-        }
+      // 3. Dynamic Extension routing via registry (e.g. quiz: / ôn tập, custom agents)
+      if (nextRoute.kind === 'extension' && nextRoute.extensionId) {
+        void handleRunExtension(nextRoute.extensionId, nextRoute.rawInput, effectiveDocId);
         return;
       }
 
@@ -545,12 +638,14 @@ export default function App() {
       if (nextRoute.kind === 'notes') {
         setActiveTab('notes');
         if (nextRoute.payload) {
+          const nowIso = new Date().toISOString();
           const newNote: SmartNote = {
             id: `note-${Date.now()}`,
             title: nextRoute.payload.slice(0, 56),
             content: nextRoute.payload,
             tags: ['Từ lời nhắn'],
-            updatedAt: new Date().toISOString().slice(0, 10),
+            createdAt: nowIso,
+            updatedAt: nowIso,
           };
           setNotes((prev) => [newNote, ...prev]);
           setVoiceLine('đã ghi nhanh vào sổ tay cho bạn rồi nhé.');
@@ -609,17 +704,23 @@ export default function App() {
             throw new Error(data.error || 'Chưa kết nối mô hình');
           }
 
-          const suggestedMod = data.suggestedModule as WorkspaceTab | 'library' | undefined;
+          const suggestedMod = data.suggestedModule as WorkspaceTab | 'library' | 'quiz' | undefined;
           const primaryAction: SuggestedModuleAction =
             suggestedMod === 'library'
               ? { label: data.suggestedLabel || 'thêm tệp tài liệu', kind: 'upload' }
-              : suggestedMod && suggestedMod !== 'desk'
+              : suggestedMod === 'quiz'
                 ? {
-                    label: data.suggestedLabel || `mở ${suggestedMod}`,
-                    kind: 'tab',
-                    tab: suggestedMod,
+                    label: data.suggestedLabel || 'mở ôn tập',
+                    kind: 'extension',
+                    extensionId: 'quiz',
                   }
-                : { label: 'thêm tệp PDF / MD / TXT', kind: 'upload' };
+                : suggestedMod && suggestedMod !== 'desk'
+                  ? {
+                      label: data.suggestedLabel || `mở ${suggestedMod}`,
+                      kind: 'tab',
+                      tab: suggestedMod,
+                    }
+                  : { label: 'thêm tệp PDF / MD / TXT', kind: 'upload' };
 
           setToolSteps([
             { id: 'route', tool: 'intent_router', label: 'nhận diện ý định', status: 'done' },
@@ -696,7 +797,7 @@ export default function App() {
 
         setIsWorking(false);
         setVoiceLine(`tìm thấy ${hits.length} đoạn khớp rồi nè.`);
-        setSteps(DONE_STEPS);
+        setSteps(SEARCH_ONLY_STEPS);
         setToolSteps([
           { id: 'route', tool: 'intent_router', label: 'tìm nhanh', status: 'done' },
           { id: 'search', tool: 'hybrid_search', label: `${hits.length} đoạn khớp`, status: 'done' },
@@ -798,20 +899,11 @@ export default function App() {
       );
 
       try {
-        const resp = await fetch('/api/ask', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: trimmed, passages }),
-        });
-        const data = await resp.json();
+        const data = await requestDocumentAnswer({ query: trimmed, passages });
         await voicePromise;
         if (myRun !== runIdRef.current) return;
 
-        if (!resp.ok) {
-          throw new Error(data.error || `Lỗi máy chủ (${resp.status})`);
-        }
-
-        if (data.found === false) {
+        if (!data.found) {
           setSteps({ find: 'missed', check: '', quote: '' });
           setToolSteps([
             { id: 'route', tool: 'intent_router', label: 'hỏi tài liệu', status: 'done' },
@@ -837,15 +929,8 @@ export default function App() {
         await sleep(180);
         if (myRun !== runIdRef.current) return;
 
-        const bullets: Array<{ term: string; detail: string }> = Array.isArray(data.bullets)
-          ? data.bullets
-          : [];
-        const primaryIdx =
-          typeof data.primarySourceIndex === 'number' &&
-          data.primarySourceIndex >= 0 &&
-          data.primarySourceIndex < passages.length
-            ? data.primarySourceIndex
-            : 0;
+        const bullets = data.bullets;
+        const primaryIdx = data.primarySourceIndex;
         const primary = passages[primaryIdx];
 
         const combinedAnswerText = [
@@ -856,6 +941,7 @@ export default function App() {
           combinedAnswerText,
           passages.map((p) => p.text)
         );
+        const sourceLabel = formatQaSourceLabel(data.source);
 
         setSteps(DONE_STEPS);
         setToolSteps([
@@ -864,7 +950,7 @@ export default function App() {
           {
             id: 'verify',
             tool: 'cite_verify',
-            label: verification.label,
+            label: `${sourceLabel} · ${verification.label}`,
             status: verification.passed ? 'done' : 'missed',
           },
         ]);
@@ -881,6 +967,8 @@ export default function App() {
             pageNumber: primary.pageNumber,
             title: data.title || 'Kết quả từ tài liệu',
             bullets,
+            answerSource: data.source,
+            answerEngine: data.engine,
             sources: passages.slice(0, 3).map((p, idx) => ({
               docId: p.docId,
               docName: p.docName,
@@ -919,6 +1007,7 @@ export default function App() {
       }
     },
     [
+      debugMode,
       documents,
       notes,
       selectedDocId,
@@ -926,13 +1015,364 @@ export default function App() {
       sayVoice,
       sleep,
       handleTranslate,
-      handleGenerateQuiz,
+      handleRunExtension,
     ]
+  );
+
+  // Preview Debug Lab helpers (zero-API deterministic verification & sample docs)
+  const ensurePreviewSampleDocs = useCallback((): WorkspaceDocument[] => {
+    const existingIds = new Set(documents.map((d) => d.id));
+    const missing = PREVIEW_SAMPLE_DOCS.filter((d) => !existingIds.has(d.id));
+    if (missing.length === 0) return documents;
+    const merged = [...missing, ...documents];
+    setDocuments(merged);
+    return merged;
+  }, [documents]);
+
+  const handleLoadSampleDocs = useCallback(() => {
+    const merged = ensurePreviewSampleDocs();
+    setSelectedDocId(PREVIEW_SAMPLE_DOCS[0].id);
+    setDeskVisibility('full');
+    setActiveTab('desk');
+    setVoiceLine(`đã nạp ${PREVIEW_SAMPLE_DOCS.length} tệp mẫu preview (${merged.length} tệp sẵn sàng).`);
+    setToolSteps([
+      { id: 'dbg-load', tool: 'chuot_lab', label: 'nạp 2 tệp mẫu preview', status: 'done' },
+      { id: 'dbg-idx', tool: 'hybrid_index', label: '6 trang sẵn sàng', status: 'done' },
+    ]);
+  }, [ensurePreviewSampleDocs]);
+
+  const handleClearSampleDocs = useCallback(() => {
+    const seededIds = new Set(PREVIEW_SAMPLE_DOCS.map((d) => d.id));
+    setDocuments((prev) => prev.filter((d) => !seededIds.has(d.id)));
+    if (selectedDocId && seededIds.has(selectedDocId)) {
+      setSelectedDocId(null);
+    }
+    if (pageReader && seededIds.has(pageReader.docId)) {
+      setPageReader(null);
+    }
+    setVoiceLine('đã gỡ các tệp mẫu preview khỏi thư viện.');
+  }, [pageReader, selectedDocId]);
+
+  const runDebugPlainSearchDemo = useCallback(() => {
+    const docs = ensurePreviewSampleDocs();
+    const query =
+      'tìm: Điều kiện chuyển tiếp và công nhận tín chỉ tương đương: học phần đạt từ điểm C trở lên (6.5/10), độ tương đồng nội dung tối thiểu 80%, thời hạn bảo lưu không quá 5 năm';
+    const nextRoute = routeInput(query);
+    setActiveRoute(nextRoute);
+    setDeskVisibility('full');
+    setActiveTab('desk');
+    const hits = hybridSearchPages(docs, nextRoute.payload, { limit: 6 });
+    setIsWorking(false);
+    setVoiceLine(`tìm thấy ${hits.length} đoạn khớp (chỉ tìm từ khóa, chưa đối chiếu AI).`);
+    setSteps(SEARCH_ONLY_STEPS);
+    setToolSteps([
+      { id: 'route', tool: 'intent_router', label: 'tìm nhanh', status: 'done' },
+      { id: 'search', tool: 'hybrid_search', label: `${hits.length} đoạn khớp`, status: 'done' },
+    ]);
+    pushDeskResult({
+      id: `dbg-search-${Date.now()}`,
+      kind: 'search',
+      query,
+      fileName: hits[0] ? `${hits[0].docName} (+${Math.max(0, hits.length - 1)} đoạn)` : 'Thư viện',
+      docId: hits[0]?.docId,
+      pageNumber: hits[0]?.pageNumber,
+      searchHits: hits,
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+  }, [ensurePreviewSampleDocs, pushDeskResult]);
+
+  const runDebugMissedGateDemo = useCallback(() => {
+    const docs = ensurePreviewSampleDocs();
+    const query = 'tìm: Giá cổ phiếu dầu khí hôm nay tăng bao nhiêu?';
+    const nextRoute = routeInput(query);
+    setActiveRoute(nextRoute);
+    setDeskVisibility('full');
+    setActiveTab('desk');
+    const hits = hybridSearchPages(docs, nextRoute.payload, { limit: 4 });
+    setIsWorking(false);
+    setSteps({ find: hits.length > 0 ? 'done' : 'missed', check: '', quote: '' });
+    setVoiceLine('tệp này không nói gì về điều đó — cổng bằng chứng chặn bịa đặt.');
+    setToolSteps([
+      { id: 'route', tool: 'intent_router', label: 'cổng bằng chứng', status: 'done' },
+      { id: 'search', tool: 'hybrid_search', label: '0 đoạn khớp', status: 'missed' },
+    ]);
+    pushDeskResult({
+      id: `dbg-miss-${Date.now()}`,
+      kind: 'missed',
+      query,
+      fileName: `Thư viện (${docs.length} tệp)`,
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+  }, [ensurePreviewSampleDocs, pushDeskResult]);
+
+  const runDebugQaDemo = useCallback(
+    async (mode: 'verified' | 'mismatch') => {
+      const docs = ensurePreviewSampleDocs();
+      const targetDoc = docs.find((d) => d.id === 'preview-quy-che-2026') ?? PREVIEW_SAMPLE_DOCS[0];
+      const page = targetDoc.pages.find((p) => p.pageNumber === 8) ?? targetDoc.pages[0];
+      const query =
+        mode === 'verified'
+          ? 'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương là gì?'
+          : 'Lệ phí và thời hạn bảo lưu chuyển đổi tín chỉ là bao nhiêu?';
+
+      const myRun = ++runIdRef.current;
+      setActiveRoute(routeInput(query));
+      setDeskVisibility('full');
+      setActiveTab('desk');
+      setIsWorking(true);
+      setSteps({ find: 'working', check: '', quote: '' });
+      setToolSteps([
+        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
+        { id: 'search', tool: 'hybrid_search', label: 'đang quét trang…', status: 'running' },
+      ]);
+      const placeholderId = `dbg-qa-${Date.now()}`;
+      pushDeskResult({
+        id: placeholderId,
+        kind: 'answer',
+        query,
+        fileName: targetDoc.name,
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+
+      await sayVoice('để Chuột tìm trong tệp nhé.', myRun);
+      await sleep(220);
+      if (myRun !== runIdRef.current) return;
+
+      setSteps({ find: 'done', check: 'working', quote: '' });
+      setToolSteps([
+        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
+        { id: 'search', tool: 'hybrid_search', label: `trang ${page.pageNumber}`, status: 'done' },
+        { id: 'verify', tool: 'cite_verify', label: 'đối chiếu trang gốc…', status: 'running' },
+      ]);
+      await sayVoice(`thấy ở trang ${page.pageNumber}. giờ so lại với trang gốc.`, myRun);
+      await sleep(240);
+      if (myRun !== runIdRef.current) return;
+
+      setSteps({ find: 'done', check: 'done', quote: 'working' });
+      await sleep(180);
+      if (myRun !== runIdRef.current) return;
+
+      const title =
+        mode === 'verified'
+          ? 'Điều kiện công nhận tín chỉ tương đương'
+          : 'Kiểm thử phát hiện số liệu lệch nguồn';
+      const bullets =
+        mode === 'verified'
+          ? [
+              { term: 'Điểm học phần', detail: 'đạt từ điểm C trở lên (6.5/10).' },
+              { term: 'Độ tương đồng nội dung', detail: 'tối thiểu 80% giữa hai chương trình.' },
+              { term: 'Thời hạn bảo lưu', detail: 'không quá 5 năm kể từ ngày hoàn thành.' },
+            ]
+          : [
+              { term: 'Lệ phí quy đổi', detail: 'sinh viên nộp 950000 đồng mỗi học phần.' },
+              { term: 'Thời hạn bảo lưu', detail: 'kéo dài tối đa 12 năm không giới hạn.' },
+            ];
+
+      const verification = verifyAnswerAgainstEvidence(
+        [title, ...bullets.map((b) => `${b.term} ${b.detail}`)].join(' '),
+        [page.text]
+      );
+
+      setSteps(DONE_STEPS);
+      setToolSteps([
+        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
+        { id: 'search', tool: 'hybrid_search', label: `trang ${page.pageNumber}`, status: 'done' },
+        {
+          id: 'verify',
+          tool: 'cite_verify',
+          label: verification.label,
+          status: verification.passed ? 'done' : 'missed',
+        },
+      ]);
+      setVoiceLine(
+        verification.passed
+          ? `xong rồi, trích từ trang ${page.pageNumber} và đạt kiểm tra.`
+          : 'phát hiện số liệu lệch trang gốc — đã gắn dấu cảnh báo.'
+      );
+      setIsWorking(false);
+      setDeskHistory((prev) => [
+        ...prev.slice(0, -1),
+        {
+          id: placeholderId,
+          kind: 'answer',
+          query,
+          fileName: targetDoc.name,
+          docId: targetDoc.id,
+          pageNumber: page.pageNumber,
+          title,
+          bullets,
+          sources: [
+            {
+              docId: targetDoc.id,
+              docName: targetDoc.name,
+              pageNumber: page.pageNumber,
+              section: page.heading || `trang ${page.pageNumber}`,
+              excerpt: page.text.slice(0, 180),
+            },
+          ],
+          verification,
+          createdAt: new Date().toISOString().slice(0, 10),
+        },
+      ]);
+    },
+    [ensurePreviewSampleDocs, pushDeskResult, sayVoice, sleep]
   );
 
   // Global keyboard shortcuts:
   // - Cmd/Ctrl+K or '/' summons the desk & focuses Chuột input
   // - Escape unwinds overlays -> desk history -> full -> whisper -> pocket
+  const getStageViewport = useCallback(
+    () => ({
+      width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      height: typeof window !== 'undefined' ? window.innerHeight : 800,
+    }),
+    []
+  );
+
+  const handleSelectCompanionMode = useCallback(
+    (mode: CompanionPresenceState) => {
+      const vp = getStageViewport();
+      if (mode === 'desk_center') {
+        setDeskVisibility((prev) => (prev === 'pocket' ? 'whisper' : prev));
+        setCompanionState((prev) =>
+          transitionCompanionState(prev, { type: 'set_mode', mode: 'desk_center' })
+        );
+        return;
+      }
+
+      if (mode === 'corner_peek') {
+        setCompanionState((prev) =>
+          transitionCompanionState(prev, { type: 'set_mode', mode: 'corner_peek' })
+        );
+        return;
+      }
+
+      if (mode === 'behind_window') {
+        setDeskVisibility((prev) => (prev === 'pocket' ? 'whisper' : prev));
+        const centeredRect: StageRect = {
+          x: Math.max(24, Math.round(vp.width / 2 - 190)),
+          y: Math.max(76, Math.round(vp.height / 2 - 110)),
+          width: Math.min(380, Math.max(260, vp.width - 48)),
+          height: 210,
+        };
+        setMockWindowTitle('Focus Editor — Notes.md');
+        setMockWindowRect(centeredRect);
+        setMockWindowVisible(true);
+        setCompanionState((prev) =>
+          transitionCompanionState(prev, { type: 'set_mode', mode: 'behind_window' })
+        );
+        return;
+      }
+
+      // smart_dodge: place a blocking focus window over bottom-right so Chuột auto-relocates
+      const blockerWidth = Math.min(340, Math.max(240, vp.width - 48));
+      const blockerHeight = 190;
+      const blockingRect: StageRect = {
+        x: Math.max(20, vp.width - blockerWidth - 16),
+        y: Math.max(76, vp.height - blockerHeight - 16),
+        width: blockerWidth,
+        height: blockerHeight,
+      };
+      const blockerTitle = 'Focus Area — Bottom Right';
+      setMockWindowTitle(blockerTitle);
+      setMockWindowRect(blockingRect);
+      setMockWindowVisible(true);
+      const obstacles: StageObstacle[] = [
+        { id: 'mock-window', label: blockerTitle, rect: blockingRect },
+      ];
+      setCompanionState((prev) =>
+        transitionCompanionState(prev, {
+          type: 'set_mode',
+          mode: 'smart_dodge',
+          obstacles,
+          viewport: vp,
+        })
+      );
+    },
+    [getStageViewport]
+  );
+
+  const handleMoveMockWindow = useCallback(
+    (nextRect: StageRect) => {
+      setMockWindowRect(nextRect);
+      setCompanionState((prev) =>
+        transitionCompanionState(prev, {
+          type: 'evaluate_obstacles',
+          obstacles: [{ id: 'mock-window', label: mockWindowTitle, rect: nextRect }],
+          viewport: getStageViewport(),
+        })
+      );
+    },
+    [getStageViewport, mockWindowTitle]
+  );
+
+  const handleCloseMockWindow = useCallback(() => {
+    setMockWindowVisible(false);
+    setCompanionState((prev) =>
+      transitionCompanionState(prev, {
+        type: 'evaluate_obstacles',
+        obstacles: [],
+        viewport: getStageViewport(),
+      })
+    );
+  }, [getStageViewport]);
+
+  const handleToggleMockWindow = useCallback(() => {
+    setMockWindowVisible((wasVisible) => {
+      const nextVisible = !wasVisible;
+      setCompanionState((prev) =>
+        transitionCompanionState(prev, {
+          type: 'evaluate_obstacles',
+          obstacles: nextVisible
+            ? [{ id: 'mock-window', label: mockWindowTitle, rect: mockWindowRect }]
+            : [],
+          viewport: getStageViewport(),
+        })
+      );
+      return nextVisible;
+    });
+  }, [getStageViewport, mockWindowRect, mockWindowTitle]);
+
+  const handleSendPreviewNudge = useCallback(() => {
+    const messages = [
+      'Chuột thấy 1 trích dẫn liên quan sẵn sàng dán vào slide.',
+      'Bản dịch cục bộ đã xong — bấm để mở nhanh trên bàn giấy.',
+      'Đã đối chiếu số liệu gốc · sẵn sàng khi bạn nhấn ⌘K.',
+    ];
+    const idx = nudgeCounterRef.current % messages.length;
+    nudgeCounterRef.current += 1;
+    setCompanionState((prev) =>
+      transitionCompanionState(prev, {
+        type: 'send_nudge',
+        text: messages[idx],
+        id: `nudge-${Date.now()}-${nudgeCounterRef.current}`,
+        promoteToCorner: true,
+      })
+    );
+  }, []);
+
+  useEffect(() => {
+    if (companionState.mode !== 'smart_dodge') return;
+    function onResize() {
+      setCompanionState((prev) =>
+        transitionCompanionState(prev, {
+          type: 'evaluate_obstacles',
+          obstacles: mockWindowVisible
+            ? [{ id: 'mock-window', label: mockWindowTitle, rect: mockWindowRect }]
+            : [],
+          viewport: getStageViewport(),
+        })
+      );
+    }
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [companionState.mode, getStageViewport, mockWindowRect, mockWindowTitle, mockWindowVisible]);
+
+  // Global keyboard shortcuts:
+  // - ? or Cmd/Ctrl+/ opens Quick Help modal
+  // - Cmd/Ctrl+S saves active desk result / translation to Smart Notes
+  // - Cmd/Ctrl+K or / summons & focuses Chuột
+  // - Esc closes overlays or tucks to pocket
   // - Cmd/Ctrl+1..3 opens search hits
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -943,14 +1383,57 @@ export default function App() {
         target?.tagName === 'SELECT' ||
         target?.isContentEditable;
 
+      if ((e.altKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setDebugMode((prev) => {
+          const next = !prev;
+          if (!next) setDebugSlowMo(false);
+          return next;
+        });
+        return;
+      }
+
+      if (
+        ((e.metaKey || e.ctrlKey) && e.key === '/') ||
+        (e.key === '?' && !isEditing && !e.metaKey && !e.ctrlKey && !e.altKey)
+      ) {
+        e.preventDefault();
+        setQuickHelpOpen((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (activeTab === 'translate' && activeTranslation) {
+          handleSaveTranslationToNotes(activeTranslation);
+          setVoiceLine('đã lưu nhanh bản dịch vào sổ tay (Ctrl/⌘S).');
+        } else if (currentResult && !savedResultIds.has(currentResult.id)) {
+          handleSaveDeskResultToNotes(currentResult);
+          setVoiceLine('đã lưu nhanh kết quả vào sổ tay (Ctrl/⌘S).');
+        } else if (activeTab === 'notes') {
+          setVoiceLine('sổ tay đã được lưu tự động trên máy.');
+        } else {
+          setVoiceLine('chưa có kết quả mới để lưu — thử hỏi Chuột trước nhé.');
+        }
+        return;
+      }
+
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !isEditing)) {
         e.preventDefault();
+        setQuickHelpOpen(false);
+        setCompanionState((prev) =>
+          transitionCompanionState(prev, { type: 'set_mode', mode: 'desk_center' })
+        );
         setDeskVisibility((prev) => (prev === 'pocket' ? 'whisper' : prev));
         window.setTimeout(() => composerInputRef.current?.focus(), 20);
         return;
       }
 
       if (e.key === 'Escape') {
+        if (quickHelpOpen) {
+          setQuickHelpOpen(false);
+          return;
+        }
         if (pageReader) {
           setPageReader(null);
           return;
@@ -962,10 +1445,17 @@ export default function App() {
           }
           return;
         }
+        if (companionState.mode === 'behind_window') {
+          setCompanionState((prev) =>
+            transitionCompanionState(prev, { type: 'set_mode', mode: 'desk_center' })
+          );
+          return;
+        }
         if (deskVisibility === 'full') {
           if (activeTab === 'desk' && deskHistory.length > 1) {
-            setDeskHistory((prev) => prev.slice(0, -1));
-            setSteps(DONE_STEPS);
+            const nextHistory = deskHistory.slice(0, -1);
+            setDeskHistory(nextHistory);
+            setSteps(stepsForDeskResult(nextHistory[nextHistory.length - 1]));
             setVoiceLine('');
             setIsWorking(false);
             return;
@@ -995,11 +1485,15 @@ export default function App() {
   }, [
     activeRoute?.kind,
     activeTab,
+    activeTranslation,
+    companionState.mode,
     currentResult,
-    deskHistory.length,
+    deskHistory,
     deskVisibility,
     libraryOpen,
     pageReader,
+    quickHelpOpen,
+    savedResultIds,
     handleOpenPage,
   ]);
 
@@ -1030,6 +1524,7 @@ export default function App() {
       res.bullets && res.bullets.length > 0
         ? res.bullets.map((b) => `- **${b.term}**: ${b.detail}`).join('\n')
         : res.summaryText || res.query;
+    const nowIso = new Date().toISOString();
     const newNote: SmartNote = {
       id: `note-${Date.now()}`,
       title: res.title || res.query.slice(0, 60),
@@ -1037,13 +1532,15 @@ export default function App() {
       sourceDocName: res.fileName,
       sourcePage: res.pageNumber,
       tags: ['Từ Chuột'],
-      updatedAt: new Date().toISOString().slice(0, 10),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setNotes((prev) => [newNote, ...prev]);
     setSavedResultIds((prev) => new Set(prev).add(res.id));
   }
 
   function handleSaveTranslationToNotes(rec: TranslationRecord) {
+    const nowIso = new Date().toISOString();
     const newNote: SmartNote = {
       id: `note-${Date.now()}`,
       title: `Bản dịch (${rec.direction === 'en-vi' ? 'Anh → Việt' : 'Việt → Anh'})`,
@@ -1051,7 +1548,8 @@ export default function App() {
       sourceDocName: rec.sourceDocName,
       sourcePage: rec.sourcePage,
       tags: ['Dịch thuật'],
-      updatedAt: new Date().toISOString().slice(0, 10),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setNotes((prev) => [newNote, ...prev]);
   }
@@ -1062,6 +1560,7 @@ export default function App() {
     heading: string,
     text: string
   ) {
+    const nowIso = new Date().toISOString();
     const newNote: SmartNote = {
       id: `note-${Date.now()}`,
       title: heading,
@@ -1069,7 +1568,8 @@ export default function App() {
       sourceDocName: docName,
       sourcePage: pageNumber,
       tags: ['Trích đoạn'],
-      updatedAt: new Date().toISOString().slice(0, 10),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setNotes((prev) => [newNote, ...prev]);
     setDeskVisibility('full');
@@ -1081,6 +1581,10 @@ export default function App() {
       hiddenUploadInputRef.current?.click();
     } else if (action.kind === 'library') {
       setLibraryOpen(true);
+    } else if (action.kind === 'extension') {
+      setActiveExtensionId(action.extensionId ?? 'quiz');
+      setDeskVisibility('full');
+      setActiveTab('extension');
     } else if (action.kind === 'tab' && action.tab) {
       setDeskVisibility('full');
       setActiveTab(action.tab);
@@ -1115,7 +1619,22 @@ export default function App() {
         }
       }}
     >
-      <MoodBackdrop moodFlashKey={moodFlashKey} />
+      <MoodBackdrop mood={mood} moodFlashKey={moodFlashKey} showWallpaper={showWallpaper} />
+
+      {/* Preview Wallpaper Stage Test Harness (browser preview / ?debug=1 only; hidden in ?desktop=1) */}
+      <PreviewWallpaperStage
+        visible={showWallpaper}
+        companionState={companionState}
+        mockWindowVisible={mockWindowVisible}
+        mockWindowRect={mockWindowRect}
+        mockWindowTitle={mockWindowTitle}
+        onSelectMode={handleSelectCompanionMode}
+        onSendNudge={handleSendPreviewNudge}
+        onToggleMockWindow={handleToggleMockWindow}
+        onMoveMockWindow={handleMoveMockWindow}
+        onCloseMockWindow={handleCloseMockWindow}
+        onOpenQuickHelp={() => setQuickHelpOpen(true)}
+      />
 
       {/* Hidden file picker shared by paperclip & upload actions */}
       <input
@@ -1137,13 +1656,27 @@ export default function App() {
         <div className="panel-reveal fixed inset-4 z-50 flex flex-col items-center justify-center rounded-[26px] border-[2.5px] border-dashed border-[var(--accent)] bg-[color-mix(in_srgb,var(--paper)_92%,transparent)] backdrop-blur-sm">
           <Upload className="rat-breathe h-10 w-10 text-[var(--accent)]" />
           <p className="font-hand mt-2 text-[26px] text-[var(--ink)]">
-            thả tệp PDF, MD hoặc TXT vào bàn giấy của Chuột
+            thả tệp vào đây để Chuột mở công cụ tài liệu
           </p>
         </div>
       )}
 
-      {/* Corner Pocket Mode: softly floating die-cut Chuột badge */}
-      {deskVisibility === 'pocket' ? (
+      {/* Compact Corner Companion (Fullscreen Corner / Smart Dodge states) */}
+      {isCompactCornerMode(companionState.mode) ? (
+        <CornerPeekCompanion
+          state={companionState}
+          isWorking={isWorking}
+          onSummonCenter={() => {
+            handleSelectCompanionMode('desk_center');
+            window.setTimeout(() => composerInputRef.current?.focus(), 40);
+          }}
+          onDismissNudge={() =>
+            setCompanionState((prev) =>
+              transitionCompanionState(prev, { type: 'dismiss_nudge' })
+            )
+          }
+        />
+      ) : deskVisibility === 'pocket' ? (
         <div className="relative z-10 flex min-h-[70vh] w-full flex-col items-center justify-center">
           <button
             type="button"
@@ -1154,7 +1687,10 @@ export default function App() {
             }}
             className="die-cut pocket-float fixed bottom-6 right-6 z-30 flex cursor-pointer items-center gap-2.5 rounded-full px-4 py-2 font-hand text-[19px] text-[var(--ink)]"
           >
-            <AnimatedChuotMascot isWorking={isWorking} pokeStage={0} className="h-8 w-8" />
+            <span
+              aria-hidden="true"
+              className={`h-2.5 w-2.5 rounded-full bg-[var(--accent)] ${isWorking ? 'animate-pulse' : ''}`}
+            />
             <span>gọi Chuột</span>
             <span className="font-mono-tabular text-[11px] text-[var(--muted)]">⌘K</span>
           </button>
@@ -1163,9 +1699,12 @@ export default function App() {
         /* Chat-First Floating Companion: starts as serene Ask-RAT box, unfolds modular sheet on demand */
         <main
           data-active-route={activeRoute?.kind ?? 'none'}
-          className={`relative z-10 w-full transition-all duration-300 ${
-            deskVisibility === 'whisper' ? 'max-w-[610px]' : 'max-w-[655px]'
-          }`}
+          data-companion-mode={companionState.mode}
+          className={`relative w-full transition-all duration-300 ${
+            companionState.mode === 'behind_window'
+              ? 'z-10 scale-[0.985] opacity-90'
+              : 'z-30'
+          } ${deskVisibility === 'whisper' ? 'max-w-[610px]' : 'max-w-[655px]'}`}
         >
           {/* Modular Notebook Sheet — unfolds with paper-stack backing above the Chuột box when triggered */}
           {deskVisibility === 'full' && (
@@ -1226,17 +1765,19 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Right utility stickers: Library drawer + Tuck down to Ask-RAT box */}
+                  {/* Right utility stickers: On-demand file count (only when files attached) + Tuck */}
                   <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="open-library-btn"
-                      onClick={() => setLibraryOpen(true)}
-                      className="die-cut inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 font-hand text-[15px] text-[var(--ink)]"
-                    >
-                      <DoodleLibraryIcon className="h-4 w-4 text-[var(--accent)]" />
-                      <span>thư viện ({documents.length})</span>
-                    </button>
+                    {documents.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="open-library-btn"
+                        onClick={() => setLibraryOpen(true)}
+                        className="die-cut inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 font-hand text-[15px] text-[var(--ink)]"
+                      >
+                        <DoodleLibraryIcon className="h-4 w-4 text-[var(--accent)]" />
+                        <span>tệp ({documents.length})</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1338,8 +1879,10 @@ export default function App() {
                       isWorking={isWorking}
                       canGoBack={deskHistory.length > 1}
                       onGoBack={() => {
-                        setDeskHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
-                        setSteps(DONE_STEPS);
+                        if (deskHistory.length <= 1) return;
+                        const nextHistory = deskHistory.slice(0, -1);
+                        setDeskHistory(nextHistory);
+                        setSteps(stepsForDeskResult(nextHistory[nextHistory.length - 1]));
                         setVoiceLine('');
                         setIsWorking(false);
                       }}
@@ -1386,15 +1929,42 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'quiz' && (
-                    <QuizWorkspace
+                  {activeTab === 'extension' && (
+                    <ExtensionHost
+                      extension={getExtension(activeExtensionId) ?? null}
+                      runResult={
+                        extensionResult?.extensionId === activeExtensionId ? extensionResult : null
+                      }
+                      loading={extensionLoading}
+                      error={extensionError}
                       documents={documents}
-                      activeQuiz={activeQuiz}
-                      onGenerateQuiz={handleGenerateQuiz}
-                      generating={quizLoading}
-                      error={quizError}
+                      onGenerateQuiz={(doc, topic, count) =>
+                        handleRunExtension(
+                          'quiz',
+                          topic
+                            ? `tạo ${count} câu trắc nghiệm: ${topic}`
+                            : `tạo ${count} câu trắc nghiệm`,
+                          doc.id
+                        )
+                      }
                       onOpenPage={(docId, page) => handleOpenPage(docId, page)}
                       onUploadClick={() => hiddenUploadInputRef.current?.click()}
+                      onOpenLibrary={() => setLibraryOpen(true)}
+                      onSaveNote={(title, content, tags) => {
+                        const nowIso = new Date().toISOString();
+                        const newNote: SmartNote = {
+                          id: `note-${Date.now()}`,
+                          title,
+                          content,
+                          tags: tags && tags.length > 0 ? tags : ['Bàn giao'],
+                          createdAt: nowIso,
+                          updatedAt: nowIso,
+                        };
+                        setNotes((prev) => [newNote, ...prev]);
+                        setVoiceLine('đã lưu kế hoạch bàn giao vào sổ tay cho bạn.');
+                      }}
+                      onRunCommand={(cmd) => void runDeskQuery(cmd)}
+                      onOpenTab={(tab) => setActiveTab(tab)}
                     />
                   )}
 
@@ -1402,20 +1972,29 @@ export default function App() {
                     <NotesWorkspace
                       notes={notes}
                       onCreateNote={(title, content, tags) => {
+                        const nowIso = new Date().toISOString();
                         const newNote: SmartNote = {
                           id: `note-${Date.now()}`,
                           title,
                           content,
                           tags,
-                          updatedAt: new Date().toISOString().slice(0, 10),
+                          createdAt: nowIso,
+                          updatedAt: nowIso,
                         };
                         setNotes((prev) => [newNote, ...prev]);
                       }}
                       onUpdateNote={(id, title, content) => {
+                        const nowIso = new Date().toISOString();
                         setNotes((prev) =>
                           prev.map((n) =>
                             n.id === id
-                              ? { ...n, title, content, updatedAt: new Date().toISOString().slice(0, 10) }
+                              ? {
+                                  ...n,
+                                  title,
+                                  content,
+                                  createdAt: n.createdAt ?? n.updatedAt,
+                                  updatedAt: nowIso,
+                                }
                               : n
                           )
                         );
@@ -1514,6 +2093,44 @@ export default function App() {
           onSaveExcerpt={handleSaveExcerptToNotes}
         />
       )}
+      {/* Preview Debug Mode: Chuột Lab (hidden unless ?debug=1, /rat debug, or Alt+Shift+D) */}
+      <DebugLabDrawer
+        enabled={debugMode}
+        onDisable={() => {
+          setDebugMode(false);
+          setDebugSlowMo(false);
+        }}
+        mood={mood}
+        onToggleMood={() => handleChangeMood(mood === 'linen' ? 'lantern' : 'linen')}
+        isDesktopShell={desktopShell}
+        showWallpaper={showWallpaper}
+        onToggleWallpaper={() => setShowWallpaper((w) => !w)}
+        slowMo={debugSlowMo}
+        onToggleSlowMo={() => setDebugSlowMo((s) => !s)}
+        calm={calm}
+        onToggleCalm={() => setCalm((c) => !c)}
+        deskVisibility={deskVisibility}
+        onChangeVisibility={setDeskVisibility}
+        activeRoute={activeRoute}
+        steps={steps}
+        currentResult={currentResult}
+        docCount={documents.length}
+        seededDocCount={documents.filter((d) => d.isSeeded).length}
+        noteCount={notes.length}
+        onLoadSampleDocs={handleLoadSampleDocs}
+        onClearSampleDocs={handleClearSampleDocs}
+        onRunPlainSearchDemo={runDebugPlainSearchDemo}
+        onRunVerifiedQaDemo={() => void runDebugQaDemo('verified')}
+        onRunMismatchQaDemo={() => void runDebugQaDemo('mismatch')}
+        onRunMissedGateDemo={runDebugMissedGateDemo}
+        onPokeMascot={handlePokeMascot}
+        companionState={companionState}
+        onSelectCompanionMode={handleSelectCompanionMode}
+        onOpenQuickHelp={() => setQuickHelpOpen(true)}
+      />
+
+      {/* Quick Help Keyboard Shortcuts Modal (? or Cmd/Ctrl+/) */}
+      <QuickHelpModal open={quickHelpOpen} onClose={() => setQuickHelpOpen(false)} />
     </div>
   );
 }

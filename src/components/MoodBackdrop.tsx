@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import type { Mood } from '../types';
 
 interface FloatingBlossomSpec {
   left?: string;
@@ -31,17 +32,62 @@ const POLLEN_MOTES = [
   { left: '91%', top: '46%', size: 6, dur: '13.9s', delay: '-3.1s', dx: '-16px' },
 ];
 
+const LANTERN_STARS = [
+  { left: '14%', top: '12%', size: 8, dur: '4.4s', delay: '-0.8s' },
+  { left: '27%', top: '19%', size: 6, dur: '5.2s', delay: '-2.1s' },
+  { left: '41%', top: '9%', size: 7, dur: '4.8s', delay: '-3.4s' },
+  { left: '58%', top: '14%', size: 9, dur: '5.6s', delay: '-1.3s' },
+  { left: '73%', top: '11%', size: 6, dur: '4.2s', delay: '-2.7s' },
+  { left: '86%', top: '22%', size: 8, dur: '5.1s', delay: '-0.4s' },
+  { left: '21%', top: '36%', size: 5, dur: '6.1s', delay: '-4.2s' },
+  { left: '82%', top: '38%', size: 6, dur: '4.9s', delay: '-1.9s' },
+];
+
 const GLIDING_PETALS = [
   { left: '13%', top: '-4%', dur: '19s', delay: '-4s', fill: 'var(--glow3)' },
   { left: '76%', top: '-5%', dur: '22s', delay: '-11s', fill: 'var(--glow1)' },
   { left: '87%', top: '-4%', dur: '25s', delay: '-17s', fill: 'var(--contour-sage)' },
 ];
 
-export function MoodBackdrop({ moodFlashKey = 0 }: { moodFlashKey?: number }) {
+export function MoodBackdrop({
+  mood,
+  moodFlashKey = 0,
+  showWallpaper = true,
+}: {
+  mood: Mood;
+  moodFlashKey?: number;
+  showWallpaper?: boolean;
+}) {
   const skyRef = useRef<HTMLDivElement>(null);
+  const prevMoodRef = useRef<Mood>(mood);
+  const [exitingMood, setExitingMood] = useState<Mood | null>(null);
+  const [enteringMood, setEnteringMood] = useState<Mood | null>(null);
+  const isLantern = mood === 'lantern';
+
+  // Trigger a clean symmetric fade-in on the incoming mood layer whenever linen <-> lantern changes
+  useEffect(() => {
+    if (prevMoodRef.current === mood) return;
+    const outgoing = prevMoodRef.current;
+    prevMoodRef.current = mood;
+    setExitingMood(outgoing);
+    setEnteringMood(mood);
+
+    const isSlowMo =
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('debug-slowmo');
+    const timer = window.setTimeout(
+      () => {
+        setExitingMood(null);
+        setEnteringMood(null);
+      },
+      isSlowMo ? 2500 : 960
+    );
+    return () => window.clearTimeout(timer);
+  }, [mood]);
 
   // Smooth GPU-composited pointer parallax for the layered paper meadow
   useEffect(() => {
+    if (!showWallpaper) return;
     let rafId = 0;
     let targetX = 0;
     let targetY = 0;
@@ -68,45 +114,154 @@ export function MoodBackdrop({ moodFlashKey = 0 }: { moodFlashKey?: number }) {
       window.removeEventListener('pointermove', onPointerMove);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [showWallpaper]);
+
+  const wobbleFilter = (
+    <svg width="0" height="0" className="absolute" aria-hidden="true">
+      <defs>
+        <filter id="rat-wobble" x="-5%" y="-5%" width="110%" height="110%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.017 0.021"
+            numOctaves={2}
+            seed={7}
+            result="n"
+          />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="n"
+            scale={2.2}
+            xChannelSelector="R"
+            yChannelSelector="G"
+          />
+        </filter>
+      </defs>
+    </svg>
+  );
+
+  // Native desktop shell / transparent mode: float Chuột cleanly with no full-screen floral canvas
+  if (!showWallpaper) {
+    return wobbleFilter;
+  }
 
   return (
     <>
       {/* Hand-drawn ink wobble filter for Chuột's dialogue frame */}
-      <svg width="0" height="0" className="absolute" aria-hidden="true">
-        <defs>
-          <filter id="rat-wobble" x="-5%" y="-5%" width="110%" height="110%">
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.017 0.021"
-              numOctaves={2}
-              seed={7}
-              result="n"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="n"
-              scale={2.2}
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-        </defs>
-      </svg>
+      {wobbleFilter}
 
-      {/* Sun <-> Moon atmospheric glow transition */}
-      {moodFlashKey > 0 && <div key={moodFlashKey} className="mood-veil-flash" aria-hidden="true" />}
+      {/* Soft dawn / dusk silk veil accompanying mood cross-fade */}
+      {moodFlashKey > 0 && (
+        <div
+          key={moodFlashKey}
+          data-target-mood={mood}
+          className="mood-veil-flash"
+          aria-hidden="true"
+        />
+      )}
 
-      {/* Living peasant-shirt linen meadow + GPU-composited botanical layers */}
-      <div ref={skyRef} className="linen-sky" aria-hidden="true">
-        <div className="linen-swirl" />
-        <div className="linen-blob linen-blob-1" />
-        <div className="linen-blob linen-blob-2" />
-        <div className="linen-blob linen-blob-3" />
+      {/* Dual-layer cross-fading Linen Day <-> Lantern Night backdrop */}
+      <div ref={skyRef} className="linen-sky" data-mood-layer={mood} aria-hidden="true">
+        {/* Layer A: Day Linen Cream Paper Sky */}
+        <div
+          className="mood-layer mood-layer-day"
+          data-active={!isLantern ? 'true' : 'false'}
+          data-entering={enteringMood === 'linen' ? 'true' : 'false'}
+          data-exiting={exitingMood === 'linen' ? 'true' : 'false'}
+        >
+          <div className="linen-sunbeams" />
+          <div className="linen-swirl linen-swirl-day" />
+          <div className="linen-blob linen-blob-1 linen-blob-day-1" />
+          <div className="linen-blob linen-blob-2 linen-blob-day-2" />
+          <div className="linen-blob linen-blob-3 linen-blob-day-3" />
+
+          {/* Sunlit pollen motes */}
+          <div className="absolute inset-0 overflow-hidden">
+            {POLLEN_MOTES.map((m, idx) => (
+              <span
+                key={`day-mote-${idx}`}
+                className="meadow-mote meadow-mote-day"
+                style={
+                  {
+                    left: m.left,
+                    top: m.top,
+                    width: `${m.size}px`,
+                    height: `${m.size}px`,
+                    contain: 'layout style paint',
+                    '--mote-dur': m.dur,
+                    '--mote-delay': m.delay,
+                    '--mote-dx': m.dx,
+                  } as CSSProperties
+                }
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Layer B: Night Warm Oil-Lantern Sky */}
+        <div
+          className="mood-layer mood-layer-night"
+          data-active={isLantern ? 'true' : 'false'}
+          data-entering={enteringMood === 'lantern' ? 'true' : 'false'}
+          data-exiting={exitingMood === 'lantern' ? 'true' : 'false'}
+        >
+          <div className="lantern-halo" />
+          <div className="linen-swirl linen-swirl-night" />
+          <div className="linen-blob linen-blob-1 linen-blob-night-1" />
+          <div className="linen-blob linen-blob-2 linen-blob-night-2" />
+          <div className="linen-blob linen-blob-3 linen-blob-night-3" />
+
+          {/* Hand-cut twinkling night stars */}
+          <div className="absolute inset-0 overflow-hidden">
+            {LANTERN_STARS.map((s, idx) => (
+              <svg
+                key={`star-${idx}`}
+                width={s.size}
+                height={s.size}
+                viewBox="0 0 12 12"
+                fill="none"
+                className="lantern-star"
+                style={
+                  {
+                    left: s.left,
+                    top: s.top,
+                    contain: 'layout style paint',
+                    '--star-dur': s.dur,
+                    '--star-delay': s.delay,
+                  } as CSSProperties
+                }
+              >
+                <path
+                  d="M6 0.8L7.2 4.8L11.2 6L7.2 7.2L6 11.2L4.8 7.2L0.8 6L4.8 4.8L6 0.8Z"
+                  fill="#f4d48e"
+                />
+              </svg>
+            ))}
+
+            {/* Glowing golden fireflies */}
+            {POLLEN_MOTES.map((m, idx) => (
+              <span
+                key={`night-firefly-${idx}`}
+                className="meadow-mote meadow-mote-night"
+                style={
+                  {
+                    left: m.left,
+                    top: m.top,
+                    width: `${m.size}px`,
+                    height: `${m.size}px`,
+                    contain: 'layout style paint',
+                    '--mote-dur': m.dur,
+                    '--mote-delay': m.delay,
+                    '--mote-dx': m.dx,
+                  } as CSSProperties
+                }
+              />
+            ))}
+          </div>
+        </div>
 
         {/* Static rasterized botanical vines & meadow horizon (one GPU layer, zero per-frame SVG re-rasterization) */}
         <svg
-          className="meadow-parallax hidden h-full w-full lg:block"
+          className="meadow-parallax botanical-vines relative z-[4] hidden h-full w-full lg:block"
           viewBox="0 0 1440 900"
           preserveAspectRatio="xMidYMid slice"
           fill="none"
@@ -179,7 +334,7 @@ export function MoodBackdrop({ moodFlashKey = 0 }: { moodFlashKey?: number }) {
         </svg>
 
         {/* Independent tiny GPU-composited die-cut meadow blossoms (60fps smooth!) */}
-        <div className="meadow-parallax pointer-events-none absolute inset-0 hidden lg:block">
+        <div className="meadow-parallax pointer-events-none absolute inset-0 z-[4] hidden lg:block">
           {FLOATING_BLOSSOMS.map((b, idx) => (
             <svg
               key={idx}
@@ -187,7 +342,7 @@ export function MoodBackdrop({ moodFlashKey = 0 }: { moodFlashKey?: number }) {
               height={b.size}
               viewBox="-18 -18 36 36"
               fill="none"
-              className={`absolute ${b.spinClass}`}
+              className={`botanical-blossom absolute ${b.spinClass}`}
               style={{
                 left: b.left,
                 right: b.right,
@@ -215,28 +370,8 @@ export function MoodBackdrop({ moodFlashKey = 0 }: { moodFlashKey?: number }) {
           ))}
         </div>
 
-        {/* Drifting sunlit pollen motes (day) & glowing golden fireflies (lantern night) */}
-        <div className="absolute inset-0 overflow-hidden">
-          {POLLEN_MOTES.map((m, idx) => (
-            <span
-              key={idx}
-              className="meadow-mote"
-              style={
-                {
-                  left: m.left,
-                  top: m.top,
-                  width: `${m.size}px`,
-                  height: `${m.size}px`,
-                  contain: 'layout style paint',
-                  '--mote-dur': m.dur,
-                  '--mote-delay': m.delay,
-                  '--mote-dx': m.dx,
-                } as CSSProperties
-              }
-            />
-          ))}
-
-          {/* Gliding pressed meadow petals */}
+        {/* Gliding pressed meadow petals */}
+        <div className="absolute inset-0 z-[4] overflow-hidden">
           {GLIDING_PETALS.map((p, idx) => (
             <svg
               key={idx}
