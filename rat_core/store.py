@@ -287,6 +287,51 @@ class WorkspaceStore:
         self.set_active_chat(project_dir, next_cid, state)
         return next_cid
 
+    def unarchive_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> str | None:
+        """Restore a specific archived `chat_id` in `project_dir` and make it active."""
+        arch = self._load_archived(project_dir)
+        if chat_id not in arch:
+            return None
+        arch = [c for c in arch if c != chat_id]
+        _atomic_write_json(self._archived_file(project_dir), arch)
+        self.set_active_chat(project_dir, chat_id, state)
+        return chat_id
+
+    def list_archived_chats(self, project_dir: Path) -> list[ChatMeta]:
+        """Return archived chats in `project_dir` (most recently archived first)."""
+        arch = self._load_archived(project_dir)
+        if not arch:
+            return []
+        by_id = {c.chat_id: c for c in self.list_chats(project_dir, include_archived=True)}
+        return [by_id[cid] for cid in reversed(arch) if cid in by_id]
+
+    def export_chat_context(self, project_dir: Path, chat_id: str, max_chars: int = 3200) -> str:
+        """Build a compact context block from a chat's ledger + recent turns for cross-chat access."""
+        from rat_core.ledger import render_state_block
+
+        title = self.get_chat_title(project_dir, chat_id)
+        turns = self.load_turns(project_dir, chat_id=chat_id, limit=0)
+        st = self.get_session_state(project_dir, chat_id=chat_id)
+        parts: list[str] = [f"[ARCHIVED CHAT CONTEXT: {title} ({chat_id}) · {len(turns)} turns]"]
+        if not st.is_empty():
+            parts.append(render_state_block(st, project_dir.name))
+        if turns:
+            snippets: list[str] = []
+            used = sum(len(p) for p in parts)
+            for t in reversed(turns[-4:]):
+                resp = (t.response or "").strip()
+                if len(resp) > 420:
+                    resp = resp[:420] + "..."
+                chunk = f"User: {t.prompt.strip()[:220]}\nAssistant ({t.agent}): {resp}"
+                if used + len(chunk) > max_chars and snippets:
+                    break
+                snippets.append(chunk)
+                used += len(chunk)
+            snippets.reverse()
+            parts.append("\n".join(snippets))
+        parts.append("[/ARCHIVED CHAT CONTEXT]")
+        return "\n\n".join(parts)
+
     def unarchive_last_chat(self, project_dir: Path, state: WakeupState) -> str | None:
         """Restore the most recently archived chat in `project_dir`."""
         arch = self._load_archived(project_dir)

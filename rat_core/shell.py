@@ -16,6 +16,7 @@ from rat_core.commands import (
     dispatch_command,
     pick_agent_or_setting_async,
     pick_and_switch_session_async,
+    pick_archived_chat_async,
     pick_project_async,
     pin_prompt_slices_async,
     run_doctor_async,
@@ -276,6 +277,9 @@ async def _run_interactive(ctx: CommandContext) -> int:
 
         if line in ("/c", "/chats", "/switch"):
             await pick_and_switch_session_async(ctx)
+            continue
+        if line == "/archived":
+            await pick_archived_chat_async(ctx)
             continue
         if line in ("/p", "/project"):
             await pick_project_async(ctx)

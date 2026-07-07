@@ -1472,3 +1472,43 @@ def test_ui_translucent_toolbar_markdown_ledger_strip_and_git_branch(tmp_path: P
     assert "⎇ main" in bar
     assert "♥" in bar and "━" in bar
     assert "\033[2m" not in bar
+
+
+def test_archived_chat_listing_restore_and_cross_chat_recall(tmp_path: Path) -> None:
+    from rich.console import Console
+    from rat_core.commands import CommandContext, dispatch_command
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.runtime import ExecutionManager
+    from rat_core.session import SessionManager
+    from rat_core.store import SessionTurn
+    from rat_core.ui import ShellEventView
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    st = eng.store.load_state()
+    old_cid = eng.store.create_chat(tmp_path, st, title="old auth bug")
+    eng.store.append_turn(
+        tmp_path,
+        SessionTurn.make("agy-claude", "why did auth_locate7 miss 715?", "Fixed cover page filter", "verified"),
+        chat_id=old_cid,
+    )
+    new_cid = eng.store.archive_chat(tmp_path, old_cid, st)
+    assert new_cid != old_cid
+
+    arch = eng.store.list_archived_chats(tmp_path)
+    assert len(arch) == 1 and arch[0].chat_id == old_cid and arch[0].title == "old auth bug"
+
+    ctx_pkt = eng.store.export_chat_context(tmp_path, old_cid)
+    assert "[ARCHIVED CHAT CONTEXT: old auth bug" in ctx_pkt
+    assert "auth_locate7" in ctx_pkt
+
+    sm = SessionManager(eng.store, st)
+    rt = ExecutionManager(eng, sm)
+    ctx = CommandContext(eng, sm, rt, ShellEventView(eng, sm, rt), Console(), tmp_path, new_cid)
+    assert dispatch_command("/archived", ctx).handled
+    assert dispatch_command("/recall old auth", ctx).handled
+    new_ledger = eng.store.get_session_state(tmp_path, chat_id=new_cid)
+    assert f"archived:{old_cid}" in new_ledger.facts
+
+    restored = eng.store.unarchive_chat(tmp_path, old_cid, st)
+    assert restored == old_cid and eng.store.list_archived_chats(tmp_path) == []
