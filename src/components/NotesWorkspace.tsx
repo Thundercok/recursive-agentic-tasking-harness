@@ -143,19 +143,19 @@ export function NotesWorkspace({
   );
 
   return (
-    <div className="grid gap-3.5 sm:grid-cols-[168px_minmax(0,1fr)]">
+    <div className="grid gap-3.5 sm:grid-cols-[184px_minmax(0,1fr)]">
       {/* Compact Pocket Note List */}
       <div className="flex flex-col gap-2.5 border-b border-[var(--hairline)] pb-3 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3">
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm ghi chú…"
               aria-label="Tìm trong ghi chú"
-              className="w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] py-1.5 pl-8 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)]"
+              className="w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] py-1.5 pl-7 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)]"
             />
           </div>
           <button

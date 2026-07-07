@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { Check, ChevronDown, Loader2, Upload } from 'lucide-react';
 import type {
   ActiveRoute,
@@ -20,7 +19,6 @@ import { hybridSearchPages, verifyAnswerAgainstEvidence } from './engine/hybridS
 import { routeInput } from './engine/goalRouter';
 import { getExtension } from './engine/extensions';
 import type { ExtensionRunResult } from './engine/extensions';
-import './engine/quizExtension';
 import './engine/harnessExtension';
 import './engine/libraryExtension';
 import { executeSlashCommandWithBridge } from './engine/slashCommands';
@@ -28,15 +26,12 @@ import { isDesktopShell, resolveShowWallpaper } from './engine/shellEnv';
 import { formatTranslationSourceLabel, requestTranslation } from './engine/translateBridge';
 import { formatQaSourceLabel, requestDocumentAnswer } from './engine/qaBridge';
 import { parseUploadedFile } from './engine/pdfParser';
+import { useRatCore } from './hooks/useRatCore';
 import { MoodBackdrop } from './components/MoodBackdrop';
 import {
-  DoodleDeskIcon,
   DoodleLibraryIcon,
   DoodleMoonIcon,
-  DoodleNotesIcon,
-  DoodleQuizIcon,
   DoodleSunIcon,
-  DoodleTranslateIcon,
 } from './components/DoodleIcons';
 import { DocumentSidebar } from './components/DocumentSidebar';
 import { ChuotCard } from './components/ChuotCard';
@@ -44,6 +39,8 @@ import { DeskComposer } from './components/DeskComposer';
 import { PageReaderPane } from './components/PageReaderPane';
 import { TranslateWorkspace } from './components/TranslateWorkspace';
 import { ExtensionHost } from './components/ExtensionHost';
+import { AgentWorkbench } from './components/AgentWorkbench';
+import { CoreStatusBar } from './components/CoreStatusBar';
 import { NotesWorkspace } from './components/NotesWorkspace';
 import { DebugLabDrawer } from './components/DebugLabDrawer';
 import { QuickHelpModal } from './components/QuickHelpModal';
@@ -58,7 +55,6 @@ import {
   type StageObstacle,
   type StageRect,
 } from './engine/companionState';
-import { PREVIEW_SAMPLE_DOCS } from './data/previewSampleDocs';
 
 const STORAGE_DOCS_KEY = 'rat_desk_custom_docs_v1';
 const STORAGE_NOTES_KEY = 'rat_desk_notes_v1';
@@ -115,38 +111,11 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 const MODE_STICKERS: Array<{
   id: WorkspaceTab;
   label: string;
-  sub: string;
-  tilt: string;
-  renderIcon: () => React.ReactNode;
 }> = [
-  {
-    id: 'desk',
-    label: 'hỏi đáp',
-    sub: 'desk',
-    tilt: '-rotate-[1.5deg]',
-    renderIcon: () => <DoodleDeskIcon className="h-6 w-6" />,
-  },
-  {
-    id: 'translate',
-    label: 'dịch thuật',
-    sub: 'en↔vi',
-    tilt: 'rotate-[1deg]',
-    renderIcon: () => <DoodleTranslateIcon className="h-6 w-6" />,
-  },
-  {
-    id: 'extension',
-    label: 'tiện ích',
-    sub: 'ext',
-    tilt: '-rotate-[1deg]',
-    renderIcon: () => <DoodleQuizIcon className="h-6 w-6" />,
-  },
-  {
-    id: 'notes',
-    label: 'sổ tay',
-    sub: 'notes',
-    tilt: 'rotate-[1.5deg]',
-    renderIcon: () => <DoodleNotesIcon className="h-6 w-6" />,
-  },
+  { id: 'desk', label: 'hỏi đáp' },
+  { id: 'translate', label: 'dịch thuật' },
+  { id: 'extension', label: 'agent' },
+  { id: 'notes', label: 'sổ tay' },
 ];
 
 export default function App() {
@@ -224,11 +193,13 @@ export default function App() {
   const [translateHistory, setTranslateHistory] = useState<TranslationRecord[]>([]);
   const [activeTranslation, setActiveTranslation] = useState<TranslationRecord | null>(null);
 
-  // Dynamic extension host state
-  const [activeExtensionId, setActiveExtensionId] = useState<string>('quiz');
+  // Dynamic extension & rat_core host state
+  const [activeExtensionId, setActiveExtensionId] = useState<string>('harness');
   const [extensionResult, setExtensionResult] = useState<ExtensionRunResult | null>(null);
   const [extensionLoading, setExtensionLoading] = useState(false);
   const [extensionError, setExtensionError] = useState<string | null>(null);
+
+  const ratCore = useRatCore(deskVisibility === 'full');
 
   // Notes state
   const [notes, setNotes] = useState<SmartNote[]>(() =>
@@ -478,6 +449,9 @@ export default function App() {
       const ext = getExtension(extensionId);
       setActiveExtensionId(extensionId);
       setActiveTab('extension');
+      if (extensionId === 'harness') {
+        ratCore.setActiveSubView('run');
+      }
       if (!ext) {
         setExtensionError(`Không tìm thấy tiện ích "${extensionId}".`);
         return;
@@ -497,6 +471,7 @@ export default function App() {
           documents,
           selectedDocId: effectiveDocId,
           notes,
+          preferredAgent: ratCore.pinnedLane,
         });
         setExtensionResult(result);
         if (result.voiceLine) {
@@ -521,7 +496,7 @@ export default function App() {
         setExtensionLoading(false);
       }
     },
-    [documents, notes, selectedDocId]
+    [documents, notes, ratCore, selectedDocId]
   );
 
   const runDeskQuery = useCallback(
@@ -546,8 +521,46 @@ export default function App() {
       // Unfold the modular notebook sheet smoothly for every tool/chat interaction
       setDeskVisibility('full');
 
-      // 1. Slash command (/rat ...)
+      // 1. Slash command (/rat ..., /handoff, /vitals, /history, /evolve, /race, /debug)
       if (nextRoute.kind === 'tools') {
+        const coreViewMatch = nextRoute.payload.match(
+          /^\/rat\s+(handoff|vitals|history|evolve|race)(?:\s|$)/i
+        );
+        if (coreViewMatch) {
+          const cmd = coreViewMatch[1].toLowerCase();
+          setActiveExtensionId('harness');
+          setActiveTab('extension');
+          if (cmd === 'vitals') {
+            ratCore.setActiveSubView('runtimes');
+            void ratCore.refreshStatusAndVitals();
+            setVoiceLine('đã mở bảng runtimes và sức khỏe phiên rat_core.');
+          } else if (cmd === 'history') {
+            ratCore.setActiveSubView('history');
+            void ratCore.refreshHistory();
+            setVoiceLine('đã mở lịch sử chạy runlog.jsonl của rat_core.');
+          } else if (cmd === 'evolve') {
+            ratCore.setActiveSubView('evolve');
+            void ratCore.refreshEvolve();
+            setVoiceLine('đã mở phân tích evolve từ nhật ký chạy thật.');
+          } else if (cmd === 'race') {
+            ratCore.setActiveSubView('run');
+            setVoiceLine('bật chế độ --race để chạy song song nhiều agent nhé.');
+          } else if (cmd === 'handoff') {
+            ratCore.setActiveSubView('run');
+            setVoiceLine('đang nén trạng thái phiên sang bản bàn giao gọn…');
+            void ratCore.runHandoff().then((res) => {
+              setVoiceLine(
+                res.ok
+                  ? `xong /handoff (${res.new_chat_id || 'phiên mới'}).`
+                  : res.reason || 'chưa thể chạy /handoff lúc này.'
+              );
+            });
+          }
+          setToolSteps([
+            { id: 'route', tool: 'rat_core', label: `/${cmd}`, status: 'done' },
+          ]);
+          return;
+        }
         if (/^\/rat\s+debug(\s|$)/i.test(nextRoute.payload)) {
           const nextDebug = !debugMode;
           setDebugMode(nextDebug);
@@ -685,10 +698,10 @@ export default function App() {
         if (myRun !== runIdRef.current) return;
 
         const defaultActions: SuggestedModuleAction[] = [
+          { label: 'mở bảng agent (rat_core)', kind: 'tab', tab: 'extension' },
+          { label: 'mở sổ tay', kind: 'tab', tab: 'notes' },
           { label: 'thêm tệp PDF / MD / TXT', kind: 'upload' },
           { label: 'mở dịch thuật', kind: 'tab', tab: 'translate' },
-          { label: 'mở sổ tay', kind: 'tab', tab: 'notes' },
-          { label: '/rat tools', kind: 'query', query: '/rat tools' },
         ];
 
         try {
@@ -704,23 +717,17 @@ export default function App() {
             throw new Error(data.error || 'Chưa kết nối mô hình');
           }
 
-          const suggestedMod = data.suggestedModule as WorkspaceTab | 'library' | 'quiz' | undefined;
+          const suggestedMod = data.suggestedModule as WorkspaceTab | 'library' | undefined;
           const primaryAction: SuggestedModuleAction =
             suggestedMod === 'library'
               ? { label: data.suggestedLabel || 'thêm tệp tài liệu', kind: 'upload' }
-              : suggestedMod === 'quiz'
+              : suggestedMod && suggestedMod !== 'desk'
                 ? {
-                    label: data.suggestedLabel || 'mở ôn tập',
-                    kind: 'extension',
-                    extensionId: 'quiz',
+                    label: data.suggestedLabel || `mở ${suggestedMod}`,
+                    kind: 'tab',
+                    tab: suggestedMod,
                   }
-                : suggestedMod && suggestedMod !== 'desk'
-                  ? {
-                      label: data.suggestedLabel || `mở ${suggestedMod}`,
-                      kind: 'tab',
-                      tab: suggestedMod,
-                    }
-                  : { label: 'thêm tệp PDF / MD / TXT', kind: 'upload' };
+                : { label: 'mở bảng agent (rat_core)', kind: 'tab', tab: 'extension' };
 
           setToolSteps([
             { id: 'route', tool: 'intent_router', label: 'nhận diện ý định', status: 'done' },
@@ -761,7 +768,7 @@ export default function App() {
               fileName: 'Chuột · Chế độ cục bộ',
               title: 'Chuột sẵn sàng mở đúng công cụ cho bạn',
               summaryText:
-                'Hiện chưa có tệp tài liệu nào trong ngăn thư viện để tìm trích trang. Bạn có thể thả tệp PDF/MD/TXT vào màn hình, hoặc nhắn trực tiếp "dịch: ...", "ghi chú: ...", "ôn tập" hay "/rat tools" để Chuột mở ngay giao diện tương ứng.',
+                'Bạn có thể mở bảng Agent (rat_core) để xem hạn mức, lịch sử diff hoặc chạy race; gõ "ghi chú: ...", "dịch: ...", "/vitals", "/handoff", hoặc thả tệp PDF/MD/TXT vào đây.',
               suggestedActions: defaultActions,
               createdAt: new Date().toISOString().slice(0, 10),
             },
@@ -1016,206 +1023,8 @@ export default function App() {
       sleep,
       handleTranslate,
       handleRunExtension,
+      ratCore,
     ]
-  );
-
-  // Preview Debug Lab helpers (zero-API deterministic verification & sample docs)
-  const ensurePreviewSampleDocs = useCallback((): WorkspaceDocument[] => {
-    const existingIds = new Set(documents.map((d) => d.id));
-    const missing = PREVIEW_SAMPLE_DOCS.filter((d) => !existingIds.has(d.id));
-    if (missing.length === 0) return documents;
-    const merged = [...missing, ...documents];
-    setDocuments(merged);
-    return merged;
-  }, [documents]);
-
-  const handleLoadSampleDocs = useCallback(() => {
-    const merged = ensurePreviewSampleDocs();
-    setSelectedDocId(PREVIEW_SAMPLE_DOCS[0].id);
-    setDeskVisibility('full');
-    setActiveTab('desk');
-    setVoiceLine(`đã nạp ${PREVIEW_SAMPLE_DOCS.length} tệp mẫu preview (${merged.length} tệp sẵn sàng).`);
-    setToolSteps([
-      { id: 'dbg-load', tool: 'chuot_lab', label: 'nạp 2 tệp mẫu preview', status: 'done' },
-      { id: 'dbg-idx', tool: 'hybrid_index', label: '6 trang sẵn sàng', status: 'done' },
-    ]);
-  }, [ensurePreviewSampleDocs]);
-
-  const handleClearSampleDocs = useCallback(() => {
-    const seededIds = new Set(PREVIEW_SAMPLE_DOCS.map((d) => d.id));
-    setDocuments((prev) => prev.filter((d) => !seededIds.has(d.id)));
-    if (selectedDocId && seededIds.has(selectedDocId)) {
-      setSelectedDocId(null);
-    }
-    if (pageReader && seededIds.has(pageReader.docId)) {
-      setPageReader(null);
-    }
-    setVoiceLine('đã gỡ các tệp mẫu preview khỏi thư viện.');
-  }, [pageReader, selectedDocId]);
-
-  const runDebugPlainSearchDemo = useCallback(() => {
-    const docs = ensurePreviewSampleDocs();
-    const query =
-      'tìm: Điều kiện chuyển tiếp và công nhận tín chỉ tương đương: học phần đạt từ điểm C trở lên (6.5/10), độ tương đồng nội dung tối thiểu 80%, thời hạn bảo lưu không quá 5 năm';
-    const nextRoute = routeInput(query);
-    setActiveRoute(nextRoute);
-    setDeskVisibility('full');
-    setActiveTab('desk');
-    const hits = hybridSearchPages(docs, nextRoute.payload, { limit: 6 });
-    setIsWorking(false);
-    setVoiceLine(`tìm thấy ${hits.length} đoạn khớp (chỉ tìm từ khóa, chưa đối chiếu AI).`);
-    setSteps(SEARCH_ONLY_STEPS);
-    setToolSteps([
-      { id: 'route', tool: 'intent_router', label: 'tìm nhanh', status: 'done' },
-      { id: 'search', tool: 'hybrid_search', label: `${hits.length} đoạn khớp`, status: 'done' },
-    ]);
-    pushDeskResult({
-      id: `dbg-search-${Date.now()}`,
-      kind: 'search',
-      query,
-      fileName: hits[0] ? `${hits[0].docName} (+${Math.max(0, hits.length - 1)} đoạn)` : 'Thư viện',
-      docId: hits[0]?.docId,
-      pageNumber: hits[0]?.pageNumber,
-      searchHits: hits,
-      createdAt: new Date().toISOString().slice(0, 10),
-    });
-  }, [ensurePreviewSampleDocs, pushDeskResult]);
-
-  const runDebugMissedGateDemo = useCallback(() => {
-    const docs = ensurePreviewSampleDocs();
-    const query = 'tìm: Giá cổ phiếu dầu khí hôm nay tăng bao nhiêu?';
-    const nextRoute = routeInput(query);
-    setActiveRoute(nextRoute);
-    setDeskVisibility('full');
-    setActiveTab('desk');
-    const hits = hybridSearchPages(docs, nextRoute.payload, { limit: 4 });
-    setIsWorking(false);
-    setSteps({ find: hits.length > 0 ? 'done' : 'missed', check: '', quote: '' });
-    setVoiceLine('tệp này không nói gì về điều đó — cổng bằng chứng chặn bịa đặt.');
-    setToolSteps([
-      { id: 'route', tool: 'intent_router', label: 'cổng bằng chứng', status: 'done' },
-      { id: 'search', tool: 'hybrid_search', label: '0 đoạn khớp', status: 'missed' },
-    ]);
-    pushDeskResult({
-      id: `dbg-miss-${Date.now()}`,
-      kind: 'missed',
-      query,
-      fileName: `Thư viện (${docs.length} tệp)`,
-      createdAt: new Date().toISOString().slice(0, 10),
-    });
-  }, [ensurePreviewSampleDocs, pushDeskResult]);
-
-  const runDebugQaDemo = useCallback(
-    async (mode: 'verified' | 'mismatch') => {
-      const docs = ensurePreviewSampleDocs();
-      const targetDoc = docs.find((d) => d.id === 'preview-quy-che-2026') ?? PREVIEW_SAMPLE_DOCS[0];
-      const page = targetDoc.pages.find((p) => p.pageNumber === 8) ?? targetDoc.pages[0];
-      const query =
-        mode === 'verified'
-          ? 'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương là gì?'
-          : 'Lệ phí và thời hạn bảo lưu chuyển đổi tín chỉ là bao nhiêu?';
-
-      const myRun = ++runIdRef.current;
-      setActiveRoute(routeInput(query));
-      setDeskVisibility('full');
-      setActiveTab('desk');
-      setIsWorking(true);
-      setSteps({ find: 'working', check: '', quote: '' });
-      setToolSteps([
-        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
-        { id: 'search', tool: 'hybrid_search', label: 'đang quét trang…', status: 'running' },
-      ]);
-      const placeholderId = `dbg-qa-${Date.now()}`;
-      pushDeskResult({
-        id: placeholderId,
-        kind: 'answer',
-        query,
-        fileName: targetDoc.name,
-        createdAt: new Date().toISOString().slice(0, 10),
-      });
-
-      await sayVoice('để Chuột tìm trong tệp nhé.', myRun);
-      await sleep(220);
-      if (myRun !== runIdRef.current) return;
-
-      setSteps({ find: 'done', check: 'working', quote: '' });
-      setToolSteps([
-        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
-        { id: 'search', tool: 'hybrid_search', label: `trang ${page.pageNumber}`, status: 'done' },
-        { id: 'verify', tool: 'cite_verify', label: 'đối chiếu trang gốc…', status: 'running' },
-      ]);
-      await sayVoice(`thấy ở trang ${page.pageNumber}. giờ so lại với trang gốc.`, myRun);
-      await sleep(240);
-      if (myRun !== runIdRef.current) return;
-
-      setSteps({ find: 'done', check: 'done', quote: 'working' });
-      await sleep(180);
-      if (myRun !== runIdRef.current) return;
-
-      const title =
-        mode === 'verified'
-          ? 'Điều kiện công nhận tín chỉ tương đương'
-          : 'Kiểm thử phát hiện số liệu lệch nguồn';
-      const bullets =
-        mode === 'verified'
-          ? [
-              { term: 'Điểm học phần', detail: 'đạt từ điểm C trở lên (6.5/10).' },
-              { term: 'Độ tương đồng nội dung', detail: 'tối thiểu 80% giữa hai chương trình.' },
-              { term: 'Thời hạn bảo lưu', detail: 'không quá 5 năm kể từ ngày hoàn thành.' },
-            ]
-          : [
-              { term: 'Lệ phí quy đổi', detail: 'sinh viên nộp 950000 đồng mỗi học phần.' },
-              { term: 'Thời hạn bảo lưu', detail: 'kéo dài tối đa 12 năm không giới hạn.' },
-            ];
-
-      const verification = verifyAnswerAgainstEvidence(
-        [title, ...bullets.map((b) => `${b.term} ${b.detail}`)].join(' '),
-        [page.text]
-      );
-
-      setSteps(DONE_STEPS);
-      setToolSteps([
-        { id: 'route', tool: 'chuot_lab', label: 'mô phỏng hỏi đáp', status: 'done' },
-        { id: 'search', tool: 'hybrid_search', label: `trang ${page.pageNumber}`, status: 'done' },
-        {
-          id: 'verify',
-          tool: 'cite_verify',
-          label: verification.label,
-          status: verification.passed ? 'done' : 'missed',
-        },
-      ]);
-      setVoiceLine(
-        verification.passed
-          ? `xong rồi, trích từ trang ${page.pageNumber} và đạt kiểm tra.`
-          : 'phát hiện số liệu lệch trang gốc — đã gắn dấu cảnh báo.'
-      );
-      setIsWorking(false);
-      setDeskHistory((prev) => [
-        ...prev.slice(0, -1),
-        {
-          id: placeholderId,
-          kind: 'answer',
-          query,
-          fileName: targetDoc.name,
-          docId: targetDoc.id,
-          pageNumber: page.pageNumber,
-          title,
-          bullets,
-          sources: [
-            {
-              docId: targetDoc.id,
-              docName: targetDoc.name,
-              pageNumber: page.pageNumber,
-              section: page.heading || `trang ${page.pageNumber}`,
-              excerpt: page.text.slice(0, 180),
-            },
-          ],
-          verification,
-          createdAt: new Date().toISOString().slice(0, 10),
-        },
-      ]);
-    },
-    [ensurePreviewSampleDocs, pushDeskResult, sayVoice, sleep]
   );
 
   // Global keyboard shortcuts:
@@ -1582,7 +1391,7 @@ export default function App() {
     } else if (action.kind === 'library') {
       setLibraryOpen(true);
     } else if (action.kind === 'extension') {
-      setActiveExtensionId(action.extensionId ?? 'quiz');
+      setActiveExtensionId(action.extensionId ?? 'harness');
       setDeskVisibility('full');
       setActiveTab('extension');
     } else if (action.kind === 'tab' && action.tab) {
@@ -1715,67 +1524,87 @@ export default function App() {
                 data-testid="main-notebook-panel"
                 className="linen-notebook-panel w-full px-4 pb-5 pt-4 sm:px-6 sm:pt-5"
               >
-                {/* Row 1: purpl-inspired Sticker Header (Brand | Sun-Moon | Library + Tuck) */}
-                <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3">
-                  {/* Brand sticker lockup */}
+                {/* Row 1: Clean single-row sheet header */}
+                <header className="relative z-10 flex items-center justify-between gap-3 pb-3">
                   <button
                     type="button"
                     onClick={() => setActiveTab('desk')}
-                    className="flex shrink-0 cursor-pointer items-baseline gap-2 text-left"
+                    className="shrink-0 cursor-pointer text-left"
                   >
-                    <span className="font-hand sticker-text-pop whitespace-nowrap text-[28px] leading-none tracking-[0.02em] text-[var(--ink)]">
-                      rat desk
-                    </span>
-                    <span className="rat-sticker -rotate-2 whitespace-nowrap px-2 py-0.5 font-hand text-[13px] leading-none text-[var(--muted)]">
-                      by chuột
+                    <span className="font-hand sticker-text-pop whitespace-nowrap text-[26px] leading-none tracking-[0.02em] text-[var(--ink)]">
+                      rat
                     </span>
                   </button>
 
-                  {/* Center Sun / Moon mood toggle sticker */}
-                  <div
-                    role="group"
-                    aria-label="Chọn ánh sáng bàn giấy"
-                    className="die-cut inline-flex shrink-0 items-center gap-1 rounded-full p-1"
+                  {/* Compact single-row segmented mode bar */}
+                  <nav
+                    aria-label="Các công cụ của RAT"
+                    className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_72%,transparent)] p-0.5 font-sans text-[12px]"
                   >
-                    <button
-                      type="button"
-                      aria-label="Chế độ ngày giấy kem"
-                      aria-pressed={mood === 'linen'}
-                      onClick={() => handleChangeMood('linen')}
-                      className={`inline-flex h-7 w-8 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                        mood === 'linen'
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <DoodleSunIcon className={`h-4 w-4 ${mood === 'linen' ? 'sun-active-icon' : ''}`} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Chế độ đêm đèn dầu"
-                      aria-pressed={mood === 'lantern'}
-                      onClick={() => handleChangeMood('lantern')}
-                      className={`inline-flex h-7 w-8 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                        mood === 'lantern'
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <DoodleMoonIcon className={`h-4 w-4 ${mood === 'lantern' ? 'moon-active-icon' : ''}`} />
-                    </button>
-                  </div>
+                    {MODE_STICKERS.map((mode) => {
+                      const active = activeTab === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => setActiveTab(mode.id)}
+                          className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 transition-colors ${
+                            active
+                              ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <span>{mode.label}</span>
+                        </button>
+                      );
+                    })}
+                  </nav>
 
-                  {/* Right utility stickers: On-demand file count (only when files attached) + Tuck */}
-                  <div className="flex shrink-0 items-center gap-2">
+                  {/* Right utility actions: Sun/Moon + on-demand files + Tuck */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="Chọn ánh sáng bàn giấy"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--sticker)] p-0.5"
+                    >
+                      <button
+                        type="button"
+                        aria-label="Chế độ ngày giấy kem"
+                        aria-pressed={mood === 'linen'}
+                        onClick={() => handleChangeMood('linen')}
+                        className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                          mood === 'linen'
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <DoodleSunIcon className={`h-3.5 w-3.5 ${mood === 'linen' ? 'sun-active-icon' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Chế độ đêm đèn dầu"
+                        aria-pressed={mood === 'lantern'}
+                        onClick={() => handleChangeMood('lantern')}
+                        className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                          mood === 'lantern'
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <DoodleMoonIcon className={`h-3.5 w-3.5 ${mood === 'lantern' ? 'moon-active-icon' : ''}`} />
+                      </button>
+                    </div>
+
                     {documents.length > 0 && (
                       <button
                         type="button"
                         data-testid="open-library-btn"
                         onClick={() => setLibraryOpen(true)}
-                        className="die-cut inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 font-hand text-[15px] text-[var(--ink)]"
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--hairline)] bg-[var(--sticker)] px-2.5 font-sans text-[11.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
                       >
-                        <DoodleLibraryIcon className="h-4 w-4 text-[var(--accent)]" />
-                        <span>tệp ({documents.length})</span>
+                        <DoodleLibraryIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        <span className="font-mono-tabular">{documents.length}</span>
                       </button>
                     )}
 
@@ -1785,7 +1614,7 @@ export default function App() {
                       onClick={() => setDeskVisibility('whisper')}
                       aria-label="Thu gọn bàn giấy xuống hộp thoại Chuột"
                       title="Thu gọn (Esc)"
-                      className="die-cut inline-flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 font-hand text-[14.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--hairline)] bg-[var(--sticker)] px-2.5 font-sans text-[11.5px] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">thu gọn</span>
@@ -1793,41 +1622,52 @@ export default function App() {
                   </div>
                 </header>
 
-                {/* Row 2: Live Modular Tool-Call Trace Ribbon (appears cleanly when Chuột runs tools via chat) */}
+                {/* Quiet single-line rat_core status bar (lane · quota · vitals · /handoff) */}
+                <CoreStatusBar
+                  status={ratCore.status}
+                  vitals={ratCore.vitals}
+                  pinnedLane={ratCore.pinnedLane}
+                  onChangeLane={ratCore.setPinnedLane}
+                  loading={ratCore.loadingStatus}
+                  runningHandoff={ratCore.runningHandoff}
+                  onRefresh={() => void ratCore.refreshStatusAndVitals()}
+                  onOpenVitals={() => {
+                    setActiveExtensionId('harness');
+                    setActiveTab('extension');
+                    ratCore.setActiveSubView('runtimes');
+                  }}
+                  onTriggerHandoff={() => {
+                    setActiveExtensionId('harness');
+                    setActiveTab('extension');
+                    ratCore.setActiveSubView('run');
+                    void ratCore.runHandoff();
+                  }}
+                />
+
+                {/* Row 2: Quiet inline tool trace breadcrumb */}
                 {toolSteps.length > 0 && (
                   <div
                     aria-label="Chuỗi công cụ Chuột vừa gọi"
                     data-testid="agent-tool-trace"
-                    className="relative z-10 mb-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--hairline)] pt-2.5 font-sans text-[11px]"
+                    className="relative z-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--hairline)] py-2 font-sans text-[11px] text-[var(--muted)]"
                   >
                     {toolSteps.map((st, idx) => (
-                      <div key={`${st.id}-${st.status}`} className="flex items-center gap-1.5">
-                        <span
-                          style={{ '--stagger': idx } as CSSProperties}
-                          className={`tool-pill-pop inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${
-                            st.status === 'running'
-                              ? 'border-[var(--honey)] bg-[color-mix(in_srgb,var(--glow1)_45%,var(--sticker))] text-[var(--ink)]'
-                              : st.status === 'missed'
-                                ? 'border-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_14%,var(--sticker))] text-[var(--warn)]'
-                                : 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_11%,var(--sticker))] text-[var(--ink)]'
-                          }`}
-                        >
-                          {st.status === 'running' ? (
-                            <Loader2 className="h-3 w-3 animate-spin text-[var(--honey)]" />
-                          ) : (
-                            <Check
-                              className={`h-3 w-3 ${
-                                st.status === 'missed' ? 'text-[var(--warn)]' : 'text-[var(--ok)]'
-                              }`}
-                            />
-                          )}
-                          <span className="font-mono-tabular font-medium text-[var(--accent)]">
-                            {st.tool}
-                          </span>
-                          <span className="text-[var(--muted)]">· {st.label}</span>
+                      <div key={`${st.id}-${st.status}`} className="inline-flex items-center gap-1.5">
+                        {st.status === 'running' ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-[var(--honey)]" />
+                        ) : (
+                          <Check
+                            className={`h-3 w-3 ${
+                              st.status === 'missed' ? 'text-[var(--warn)]' : 'text-[var(--ok)]'
+                            }`}
+                          />
+                        )}
+                        <span className="font-mono-tabular font-medium text-[var(--accent)]">
+                          {st.tool}
                         </span>
+                        <span>{st.label}</span>
                         {idx < toolSteps.length - 1 && (
-                          <span aria-hidden="true" className="text-[var(--muted)] opacity-60">
+                          <span aria-hidden="true" className="opacity-50">
                             →
                           </span>
                         )}
@@ -1836,42 +1676,8 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Row 3: 4 Illustrated Die-Cut Sticker Mode Controls */}
-                <nav
-                  aria-label="Các công cụ của RAT Desk"
-                  className="relative z-10 mb-4 grid grid-cols-4 gap-2 border-y border-[var(--hairline)] py-3 sm:gap-3"
-                >
-                  {MODE_STICKERS.map((mode) => {
-                    const active = activeTab === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => setActiveTab(mode.id)}
-                        className={`die-cut group flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[16px] px-2 py-2 text-center ${mode.tilt} ${
-                          active ? 'die-cut-active' : 'text-[var(--ink)]'
-                        }`}
-                      >
-                        <span
-                          className={`grid h-9 w-9 place-items-center rounded-full transition-transform duration-200 group-hover:-rotate-6 group-hover:scale-110 ${
-                            active
-                              ? 'bg-[var(--sticker-rim)] shadow-[0_2px_6px_-2px_var(--shadow-ink)]'
-                              : 'bg-[color-mix(in_srgb,var(--paper-alt)_75%,transparent)]'
-                          }`}
-                        >
-                          {mode.renderIcon()}
-                        </span>
-                        <span className="font-hand whitespace-nowrap text-[15.5px] leading-none tracking-[0.01em] sm:text-[16.5px]">
-                          {mode.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                {/* Row 4: Active Modular Surface (smooth swap animation per module) */}
-                <div key={activeTab} className="module-swap relative z-10">
+                {/* Row 3: Active Modular Surface */}
+                <div key={activeTab} className="module-swap relative z-10 border-t border-[var(--hairline)] pt-3">
                   {activeTab === 'desk' && (
                     <ChuotCard
                       result={currentResult}
@@ -1930,42 +1736,88 @@ export default function App() {
                   )}
 
                   {activeTab === 'extension' && (
-                    <ExtensionHost
-                      extension={getExtension(activeExtensionId) ?? null}
-                      runResult={
-                        extensionResult?.extensionId === activeExtensionId ? extensionResult : null
-                      }
-                      loading={extensionLoading}
-                      error={extensionError}
-                      documents={documents}
-                      onGenerateQuiz={(doc, topic, count) =>
-                        handleRunExtension(
-                          'quiz',
-                          topic
-                            ? `tạo ${count} câu trắc nghiệm: ${topic}`
-                            : `tạo ${count} câu trắc nghiệm`,
-                          doc.id
-                        )
-                      }
-                      onOpenPage={(docId, page) => handleOpenPage(docId, page)}
-                      onUploadClick={() => hiddenUploadInputRef.current?.click()}
-                      onOpenLibrary={() => setLibraryOpen(true)}
-                      onSaveNote={(title, content, tags) => {
-                        const nowIso = new Date().toISOString();
-                        const newNote: SmartNote = {
-                          id: `note-${Date.now()}`,
-                          title,
-                          content,
-                          tags: tags && tags.length > 0 ? tags : ['Bàn giao'],
-                          createdAt: nowIso,
-                          updatedAt: nowIso,
-                        };
-                        setNotes((prev) => [newNote, ...prev]);
-                        setVoiceLine('đã lưu kế hoạch bàn giao vào sổ tay cho bạn.');
-                      }}
-                      onRunCommand={(cmd) => void runDeskQuery(cmd)}
-                      onOpenTab={(tab) => setActiveTab(tab)}
-                    />
+                    activeExtensionId !== 'harness' && extensionResult?.extensionId === activeExtensionId ? (
+                      <div className="space-y-3">
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setActiveExtensionId('harness')}
+                            className="cursor-pointer font-mono-tabular text-[11px] text-[var(--accent)] hover:underline"
+                          >
+                            ← về bảng rat_core
+                          </button>
+                        </div>
+                        <ExtensionHost
+                          extension={getExtension(activeExtensionId) ?? null}
+                          runResult={extensionResult}
+                          loading={extensionLoading}
+                          error={extensionError}
+                          documents={documents}
+                          onUploadClick={() => hiddenUploadInputRef.current?.click()}
+                          onOpenLibrary={() => setLibraryOpen(true)}
+                          onSaveNote={(title, content, tags) => {
+                            const nowIso = new Date().toISOString();
+                            const newNote: SmartNote = {
+                              id: `note-${Date.now()}`,
+                              title,
+                              content,
+                              tags: tags && tags.length > 0 ? tags : ['Bàn giao'],
+                              createdAt: nowIso,
+                              updatedAt: nowIso,
+                            };
+                            setNotes((prev) => [newNote, ...prev]);
+                            setVoiceLine('đã lưu vào sổ tay cho bạn.');
+                          }}
+                          onRunCommand={(cmd) => void runDeskQuery(cmd)}
+                          onOpenTab={(tab) => setActiveTab(tab)}
+                        />
+                      </div>
+                    ) : (
+                      <AgentWorkbench
+                        core={ratCore}
+                        onSaveNote={(title, content, tags) => {
+                          const nowIso = new Date().toISOString();
+                          const newNote: SmartNote = {
+                            id: `note-${Date.now()}`,
+                            title,
+                            content,
+                            tags: tags && tags.length > 0 ? tags : ['Agent'],
+                            createdAt: nowIso,
+                            updatedAt: nowIso,
+                          };
+                          setNotes((prev) => [newNote, ...prev]);
+                          setVoiceLine('đã lưu kết quả vào sổ tay cho bạn.');
+                        }}
+                      >
+                        <ExtensionHost
+                          extension={getExtension('harness') ?? null}
+                          runResult={
+                            extensionResult?.extensionId === 'harness' ? extensionResult : null
+                          }
+                          loading={extensionLoading && activeExtensionId === 'harness'}
+                          error={activeExtensionId === 'harness' ? extensionError : null}
+                          documents={documents}
+                          compactHeader
+                          onUploadClick={() => hiddenUploadInputRef.current?.click()}
+                          onOpenLibrary={() => setLibraryOpen(true)}
+                          onSaveNote={(title, content, tags) => {
+                            const nowIso = new Date().toISOString();
+                            const newNote: SmartNote = {
+                              id: `note-${Date.now()}`,
+                              title,
+                              content,
+                              tags: tags && tags.length > 0 ? tags : ['Bàn giao'],
+                              createdAt: nowIso,
+                              updatedAt: nowIso,
+                            };
+                            setNotes((prev) => [newNote, ...prev]);
+                            setVoiceLine('đã lưu kế hoạch bàn giao vào sổ tay cho bạn.');
+                          }}
+                          onRunCommand={(cmd) => void runDeskQuery(cmd)}
+                          onOpenTab={(tab) => setActiveTab(tab)}
+                        />
+                      </AgentWorkbench>
+                    )
                   )}
 
                   {activeTab === 'notes' && (
@@ -2112,17 +1964,8 @@ export default function App() {
         deskVisibility={deskVisibility}
         onChangeVisibility={setDeskVisibility}
         activeRoute={activeRoute}
-        steps={steps}
-        currentResult={currentResult}
         docCount={documents.length}
-        seededDocCount={documents.filter((d) => d.isSeeded).length}
         noteCount={notes.length}
-        onLoadSampleDocs={handleLoadSampleDocs}
-        onClearSampleDocs={handleClearSampleDocs}
-        onRunPlainSearchDemo={runDebugPlainSearchDemo}
-        onRunVerifiedQaDemo={() => void runDebugQaDemo('verified')}
-        onRunMismatchQaDemo={() => void runDebugQaDemo('mismatch')}
-        onRunMissedGateDemo={runDebugMissedGateDemo}
         onPokeMascot={handlePokeMascot}
         companionState={companionState}
         onSelectCompanionMode={handleSelectCompanionMode}

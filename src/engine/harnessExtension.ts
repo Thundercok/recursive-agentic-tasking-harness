@@ -6,6 +6,8 @@ import type {
   ExtensionContext,
   ExtensionRunResult,
 } from './extensions';
+import { buildCaseBrief, normalizeCaseReport } from './caseContract';
+import type { CaseBrief, CaseReport } from './caseContract';
 
 export interface HandoffEvidenceItem {
   docName: string;
@@ -31,6 +33,8 @@ export interface HandoffPayload {
 
 export interface HarnessExtensionPayload {
   handoff: HandoffPayload;
+  caseBrief: CaseBrief;
+  caseReport: CaseReport;
   mode: 'external-harness' | 'local-adapter' | 'local-stub';
   endpoint: string;
   elapsedMs?: number;
@@ -57,6 +61,7 @@ interface HarnessApiResponse {
   summary?: string;
   rationale?: string[];
   actions?: RawHarnessAction[];
+  case_report?: unknown;
   error?: string;
 }
 
@@ -173,10 +178,64 @@ function normalizeActions(
   return normalized;
 }
 
+export function buildCaseBriefFromHandoff(handoff: HandoffPayload): CaseBrief {
+  return buildCaseBrief({
+    question: handoff.objective,
+    evidence: handoff.evidence.map((ev, idx) => ({
+      path: `${ev.docName}#p${ev.pageNumber}`,
+      excerpt: ev.snippet,
+      score: Number(Math.max(0.1, 1 - idx * 0.15).toFixed(2)),
+    })),
+    budget: {
+      max_steps: Math.max(4, handoff.boundary.maxActions * 2),
+      max_seconds: 120,
+      max_tokens: 16000,
+    },
+    approvedByUser: true,
+    source: 'rat_ui',
+  });
+}
+
+function buildFallbackCaseReport(
+  caseBrief: CaseBrief,
+  handoff: HandoffPayload,
+  targetAgent: string,
+  outcome: string,
+  elapsedMs = 0,
+  mode: HarnessExtensionPayload['mode'] = 'local-stub'
+): CaseReport {
+  const claims = handoff.evidence.map((ev, idx) => ({
+    text: `Đối chiếu trích đoạn từ ${ev.docName} (tr.${ev.pageNumber}).`,
+    evidence_refs: [`${ev.docName}#p${ev.pageNumber}`, `brief:${caseBrief.case_id}:ev${idx + 1}`],
+  }));
+
+  const isLocalStub = mode === 'local-stub';
+  return {
+    case_id: caseBrief.case_id,
+    status: isLocalStub ? 'partial' : 'solved',
+    answer: outcome,
+    claims,
+    cost: {
+      tokens: 0,
+      seconds: Number((elapsedMs / 1000).toFixed(2)),
+      agents: [{ name: targetAgent, version: isLocalStub ? 'stub-v0' : 'adapter-v0' }],
+    },
+    verifier_verdict: {
+      status: isLocalStub ? 'low' : claims.length > 0 ? 'verified' : 'low',
+      unsupported_claims: isLocalStub
+        ? ['Chạy ở chế độ local stub — chưa có nhật ký thực thi từ rat_core.']
+        : [],
+    },
+  };
+}
+
 export function buildDeterministicHandoffResult(
   handoff: HandoffPayload,
-  targetAgent?: string
+  targetAgent?: string,
+  existingBrief?: CaseBrief
 ): ExtensionRunResult<HarnessExtensionPayload> {
+  const caseBrief = existingBrief ?? buildCaseBriefFromHandoff(handoff);
+  const resolvedAgent = targetAgent || 'local-harness-stub';
   const searchTerms = handoff.objective
     .split(/\s+/)
     .filter((w) => w.length > 2)
@@ -194,6 +253,7 @@ export function buildDeterministicHandoffResult(
         '## Mục tiêu bàn giao',
         handoff.objective,
         '',
+        `- Case ID: \`${caseBrief.case_id}\``,
         `- Trạng thái kho: ${handoff.state.docCount} tệp, ${handoff.state.noteCount} ghi chú`,
         `- Bằng chứng đính kèm: ${handoff.evidence.length} đoạn`,
         ...handoff.evidence.map((e) => `- **${e.docName}** (tr.${e.pageNumber}): ${e.snippet}`),
@@ -218,6 +278,16 @@ export function buildDeterministicHandoffResult(
     });
   }
 
+  const outcome = `Đã đóng gói case_brief "${handoff.objective.slice(0, 110)}" (${handoff.evidence.length} bằng chứng) ở chế độ local stub.`;
+  const caseReport = buildFallbackCaseReport(
+    caseBrief,
+    handoff,
+    resolvedAgent,
+    outcome,
+    0,
+    'local-stub'
+  );
+
   return {
     extensionId: 'harness',
     extensionLabel: 'ủy thác agent',
@@ -227,9 +297,9 @@ export function buildDeterministicHandoffResult(
       subtitle: `${handoff.state.docCount} tệp · ${handoff.evidence.length} bằng chứng`,
       badge: 'handoff',
       actionCard: {
-        targetAgent: targetAgent || 'local-harness-stub',
+        targetAgent: resolvedAgent,
         status: 'fallback',
-        outcome: `Đã đóng gói yêu cầu "${handoff.objective.slice(0, 110)}" theo khung hẹp (objective, state, evidence, boundary) ở chế độ local stub.`,
+        outcome,
         rationale: [
           `Biên an toàn: read-only, tối đa ${handoff.boundary.maxActions} hành động đề xuất.`,
           handoff.evidence.length > 0
@@ -238,14 +308,17 @@ export function buildDeterministicHandoffResult(
         ],
         boundaryNote: `read-only · ${handoff.evidence.length} evidence · max ${handoff.boundary.maxActions} actions`,
         actions,
+        caseReport,
       },
     },
     payload: {
       handoff,
+      caseBrief,
+      caseReport,
       mode: 'local-stub',
       endpoint: 'local://harness-stub (browser)',
     },
-    voiceLine: 'đã đóng gói bàn giao và gợi ý bước tiếp theo ở chế độ local stub.',
+    voiceLine: 'đã đóng gói case_brief và gợi ý bước tiếp theo ở chế độ local stub.',
     traceLabel: 'local stub · sẵn sàng',
   };
 }
@@ -270,7 +343,11 @@ export const harnessExtension: DeskExtension<HarnessExtensionPayload> = {
     ctx: ExtensionContext
   ): Promise<ExtensionRunResult<HarnessExtensionPayload>> {
     const parsed = parseHarnessTrigger(input) ?? { objective: input.trim(), targetAgent: undefined };
+    const effectiveTargetAgent =
+      parsed.targetAgent ||
+      (ctx.preferredAgent && ctx.preferredAgent !== 'auto' ? ctx.preferredAgent : undefined);
     const handoff = buildHandoffPayload(parsed.objective, ctx);
+    const caseBrief = buildCaseBriefFromHandoff(handoff);
     const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
 
     try {
@@ -279,12 +356,13 @@ export const harnessExtension: DeskExtension<HarnessExtensionPayload> = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...handoff,
-          targetAgent: parsed.targetAgent,
+          targetAgent: effectiveTargetAgent,
+          case_brief: caseBrief,
         }),
       });
 
       if (!resp.ok) {
-        return buildDeterministicHandoffResult(handoff, parsed.targetAgent);
+        return buildDeterministicHandoffResult(handoff, effectiveTargetAgent, caseBrief);
       }
 
       const data = (await resp.json()) as HarnessApiResponse;
@@ -305,7 +383,7 @@ export const harnessExtension: DeskExtension<HarnessExtensionPayload> = {
         (mode === 'external-harness' ? 'external-harness' : 'local-harness-stub');
 
       const actions = normalizeActions(data.actions, handoff);
-      const fallbackResult = buildDeterministicHandoffResult(handoff, targetAgent);
+      const fallbackResult = buildDeterministicHandoffResult(handoff, targetAgent, caseBrief);
       const effectiveActions =
         actions.length > 0 ? actions : fallbackResult.viewSpec.actionCard?.actions ?? [];
 
@@ -317,6 +395,17 @@ export const harnessExtension: DeskExtension<HarnessExtensionPayload> = {
         Array.isArray(data.rationale) && data.rationale.length > 0
           ? data.rationale.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
           : fallbackResult.viewSpec.actionCard?.rationale;
+
+      const caseReport =
+        normalizeCaseReport(data.case_report, caseBrief.case_id, targetAgent) ??
+        buildFallbackCaseReport(
+          caseBrief,
+          handoff,
+          targetAgent,
+          outcome,
+          data.elapsedMs ?? 0,
+          mode
+        );
 
       return {
         extensionId: 'harness',
@@ -333,22 +422,25 @@ export const harnessExtension: DeskExtension<HarnessExtensionPayload> = {
             rationale,
             boundaryNote: `read-only · ${handoff.evidence.length} evidence · max ${handoff.boundary.maxActions} actions`,
             actions: effectiveActions,
+            caseReport,
           },
         },
         payload: {
           handoff,
+          caseBrief,
+          caseReport,
           mode,
           endpoint: data.endpoint || 'local://harness-stub',
           elapsedMs: data.elapsedMs,
         },
         voiceLine:
           mode === 'external-harness'
-            ? `agent ${targetAgent} đã hoàn tất bàn giao.`
-            : 'đã đóng gói bàn giao và gợi ý bước tiếp theo cho bạn.',
-        traceLabel: `${targetAgent} · ${effectiveActions.length} hành động`,
+            ? `agent ${targetAgent} đã hoàn tất (${caseReport.verifier_verdict.status}).`
+            : 'đã đóng gói case_brief và gợi ý bước tiếp theo cho bạn.',
+        traceLabel: `${targetAgent} · ${caseReport.verifier_verdict.status}`,
       };
     } catch {
-      return buildDeterministicHandoffResult(handoff, parsed.targetAgent);
+      return buildDeterministicHandoffResult(handoff, parsed.targetAgent, caseBrief);
     }
   },
 };

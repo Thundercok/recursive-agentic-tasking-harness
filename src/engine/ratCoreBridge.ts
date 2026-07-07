@@ -1,0 +1,473 @@
+import type { CaseReport, VerifierVerdictStatus } from './caseContract';
+import { normalizeCaseReport } from './caseContract';
+
+export const RAT_CORE_LANES = [
+  'agy-claude',
+  'agy-gemini',
+  'agy-cheap',
+  'claude',
+  'gemini',
+  'ollama',
+] as const;
+
+export type RatCoreAgentName = (typeof RAT_CORE_LANES)[number];
+export type RatCoreLaneSelection = 'auto' | RatCoreAgentName;
+export type ChatHealthState = 'ok' | 'drifting' | 'rot';
+export type AgentSubView = 'run' | 'runtimes' | 'history' | 'evolve';
+
+export interface RuntimeStatusItem {
+  name: string;
+  available: boolean;
+  healthy: boolean;
+  note: string;
+  d7_rem: number | null;
+  h5_rem: number | null;
+  quota_source: 'exact' | 'estimated' | 'unlimited' | 'none';
+  quota_age_seconds: number | null;
+}
+
+export interface RatCoreStatus {
+  available: boolean;
+  reason?: string;
+  auto_triage: boolean;
+  local_model: string;
+  credits: number | null;
+  route: {
+    agent: string;
+    reason: string;
+    triaged_local: boolean;
+  } | null;
+  runtimes: RuntimeStatusItem[];
+}
+
+export interface SessionVitalsItem {
+  source: 'claude' | 'antigravity';
+  context_tokens: number;
+  context_limit: number;
+  context_pct: number;
+  remaining_pct: number;
+  compactions: number;
+  corrections: number;
+  level: 'green' | 'yellow' | 'red';
+}
+
+export interface RatCoreVitals {
+  available: boolean;
+  reason?: string;
+  sessions: SessionVitalsItem[];
+  claude_limits: { h5_rem: number | null; d7_rem: number | null } | null;
+  overall: ChatHealthState;
+}
+
+export interface RunLogEntryItem {
+  task_id: string;
+  agent: string;
+  version: string;
+  tokens: number | null;
+  seconds: number;
+  verdict: VerifierVerdictStatus;
+  raw_log_paths: string[];
+  timestamp: string;
+}
+
+export interface RatCoreHistoryResponse {
+  available: boolean;
+  reason?: string;
+  entries: RunLogEntryItem[];
+}
+
+export interface RawLogPreview {
+  ok: boolean;
+  task_id?: string;
+  agent?: string;
+  version?: string;
+  verdict?: VerifierVerdictStatus;
+  exit_code?: number;
+  task?: string;
+  stdout?: string;
+  stderr?: string;
+  diff?: string;
+  unsupported_claims?: string[];
+  error?: string;
+}
+
+export interface EvolveAgentStat {
+  agent: string;
+  runs: number;
+  verified_pct: number;
+  rejected: number;
+  avg_seconds: number;
+  avg_tokens: number;
+}
+
+export interface RatCoreEvolveReport {
+  available: boolean;
+  reason?: string;
+  total_runs: number;
+  by_agent: EvolveAgentStat[];
+  corrected_count: number;
+  wasted_cloud_count: number;
+  recommendations: string[];
+}
+
+export interface RatCoreRaceCandidate {
+  task_id: string;
+  agent: string;
+  version: string;
+  verdict: VerifierVerdictStatus;
+  exit_code: number;
+  seconds: number;
+  tokens: number | null;
+  response: string;
+  diff: string;
+  unsupported_claims: string[];
+  is_winner: boolean;
+}
+
+export interface RatCoreRunResponse {
+  ok: boolean;
+  available: boolean;
+  mode: 'single' | 'race' | 'unavailable';
+  reason?: string;
+  winner?: RatCoreRaceCandidate | null;
+  candidates?: RatCoreRaceCandidate[];
+  case_report?: CaseReport;
+}
+
+export interface RatCoreHandoffResponse {
+  ok: boolean;
+  available: boolean;
+  new_chat_id?: string;
+  summary: string;
+  tokens_before: number;
+  tokens_after: number;
+  used_ollama: boolean;
+  reason?: string;
+}
+
+export interface RatCoreProposalResponse {
+  ok: boolean;
+  available: boolean;
+  proposal_path?: string;
+  content?: string;
+  reason?: string;
+}
+
+const VALID_LANES_SET = new Set<string>(RAT_CORE_LANES);
+
+export function isValidRatCoreAgent(value: string): value is RatCoreAgentName {
+  return VALID_LANES_SET.has(value);
+}
+
+export function mapVitalsLevelToHealth(level: 'green' | 'yellow' | 'red'): ChatHealthState {
+  if (level === 'red') return 'rot';
+  if (level === 'yellow') return 'drifting';
+  return 'ok';
+}
+
+export function computeOverallHealth(sessions: SessionVitalsItem[]): ChatHealthState {
+  let worst: ChatHealthState = 'ok';
+  for (const s of sessions) {
+    const h = mapVitalsLevelToHealth(s.level);
+    if (h === 'rot') return 'rot';
+    if (h === 'drifting') worst = 'drifting';
+  }
+  return worst;
+}
+
+export function formatTokensCompact(tokens: number | null | undefined): string {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '—';
+  if (tokens >= 1000) {
+    return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`;
+  }
+  return String(Math.round(tokens));
+}
+
+export function formatQuotaCompact(rt: RuntimeStatusItem | null | undefined): string {
+  if (!rt) return 'chưa nối core';
+  if (!rt.available) return 'off';
+  if (rt.quota_source === 'unlimited') return '∞ local';
+  const tilde = rt.quota_source === 'estimated' ? '~' : '';
+  const parts: string[] = [];
+  if (typeof rt.d7_rem === 'number' && Number.isFinite(rt.d7_rem)) {
+    parts.push(`7d ${tilde}${Math.round(rt.d7_rem)}%`);
+  }
+  if (typeof rt.h5_rem === 'number' && Number.isFinite(rt.h5_rem)) {
+    parts.push(`5h ${tilde}${Math.round(rt.h5_rem)}%`);
+  }
+  if (parts.length > 0) return parts.join(' · ');
+  return rt.healthy ? 'ready' : rt.note || 'limited';
+}
+
+export function formatVitalsCompact(vitals: RatCoreVitals | null): string {
+  if (!vitals || !vitals.available || vitals.sessions.length === 0) {
+    return 'chưa có phiên';
+  }
+  return vitals.sessions
+    .map((s) => `${s.source === 'claude' ? 'C' : 'A'}:${Math.round(s.remaining_pct)}%`)
+    .join(' · ');
+}
+
+export function resolveActiveRuntime(
+  status: RatCoreStatus | null,
+  pinnedLane: RatCoreLaneSelection
+): RuntimeStatusItem | null {
+  if (!status || status.runtimes.length === 0) return null;
+  if (pinnedLane !== 'auto') {
+    const lookup = pinnedLane === 'agy-cheap' ? 'agy-gemini' : pinnedLane;
+    return status.runtimes.find((r) => r.name === lookup) ?? null;
+  }
+  if (status.route?.agent) {
+    const lookup = status.route.agent === 'agy-cheap' ? 'agy-gemini' : status.route.agent;
+    const matched = status.runtimes.find((r) => r.name === lookup);
+    if (matched) return matched;
+  }
+  return status.runtimes.find((r) => r.available && r.healthy) ?? status.runtimes[0] ?? null;
+}
+
+export function validateRaceLanes(
+  lanes: string[]
+): { ok: true; lanes: RatCoreAgentName[] } | { ok: false; error: string } {
+  const unique: RatCoreAgentName[] = [];
+  for (const raw of lanes) {
+    const clean = raw.trim().toLowerCase();
+    if (!isValidRatCoreAgent(clean)) {
+      return { ok: false, error: `Lane "${raw}" không hợp lệ.` };
+    }
+    if (!unique.includes(clean)) {
+      unique.push(clean);
+    }
+  }
+  if (unique.length < 2) {
+    return { ok: false, error: 'Cần chọn ít nhất 2 agent để chạy race.' };
+  }
+  if (unique.length > 4) {
+    return { ok: false, error: 'Tối đa 4 agent trong một lượt race.' };
+  }
+  return { ok: true, lanes: unique };
+}
+
+function asNumberOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function asVerdict(v: unknown): VerifierVerdictStatus {
+  if (v === 'verified' || v === 'low' || v === 'rejected') return v;
+  return 'low';
+}
+
+export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      available: false,
+      reason: 'rat_core chưa phản hồi',
+      auto_triage: true,
+      local_model: 'qwen2.5:7b',
+      credits: null,
+      route: null,
+      runtimes: [],
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const runtimesRaw = Array.isArray(obj.runtimes) ? obj.runtimes : [];
+  const runtimes: RuntimeStatusItem[] = runtimesRaw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((r) => ({
+      name: typeof r.name === 'string' ? r.name : 'unknown',
+      available: Boolean(r.available),
+      healthy: Boolean(r.healthy),
+      note: typeof r.note === 'string' ? r.note : '',
+      d7_rem: asNumberOrNull(r.d7_rem),
+      h5_rem: asNumberOrNull(r.h5_rem),
+      quota_source:
+        r.quota_source === 'exact' ||
+        r.quota_source === 'estimated' ||
+        r.quota_source === 'unlimited'
+          ? r.quota_source
+          : 'none',
+      quota_age_seconds: asNumberOrNull(r.quota_age_seconds),
+    }));
+
+  const routeObj =
+    obj.route && typeof obj.route === 'object' ? (obj.route as Record<string, unknown>) : null;
+
+  return {
+    available: Boolean(obj.available),
+    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    auto_triage: obj.auto_triage !== false,
+    local_model: typeof obj.local_model === 'string' ? obj.local_model : 'qwen2.5:7b',
+    credits: asNumberOrNull(obj.credits),
+    route:
+      routeObj && typeof routeObj.agent === 'string'
+        ? {
+            agent: routeObj.agent,
+            reason: typeof routeObj.reason === 'string' ? routeObj.reason : '',
+            triaged_local: Boolean(routeObj.triaged_local),
+          }
+        : null,
+    runtimes,
+  };
+}
+
+export function normalizeRatCoreVitals(raw: unknown): RatCoreVitals {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      available: false,
+      reason: 'vitals chưa khả dụng',
+      sessions: [],
+      claude_limits: null,
+      overall: 'ok',
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawSessions = Array.isArray(obj.sessions) ? obj.sessions : [];
+  const sessions: SessionVitalsItem[] = rawSessions
+    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+    .map((s) => ({
+      source: s.source === 'antigravity' ? 'antigravity' : 'claude',
+      context_tokens: Number(s.context_tokens) || 0,
+      context_limit: Math.max(1, Number(s.context_limit) || 200000),
+      context_pct: Number(s.context_pct) || 0,
+      remaining_pct: Number(s.remaining_pct) || 0,
+      compactions: Number(s.compactions) || 0,
+      corrections: Number(s.corrections) || 0,
+      level: s.level === 'red' || s.level === 'yellow' ? s.level : 'green',
+    }));
+
+  const limitsRaw =
+    obj.claude_limits && typeof obj.claude_limits === 'object'
+      ? (obj.claude_limits as Record<string, unknown>)
+      : null;
+
+  return {
+    available: Boolean(obj.available),
+    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    sessions,
+    claude_limits: limitsRaw
+      ? {
+          h5_rem: asNumberOrNull(limitsRaw.h5_rem),
+          d7_rem: asNumberOrNull(limitsRaw.d7_rem),
+        }
+      : null,
+    overall: computeOverallHealth(sessions),
+  };
+}
+
+export function normalizeRatCoreHistory(raw: unknown): RatCoreHistoryResponse {
+  if (!raw || typeof raw !== 'object') {
+    return { available: false, entries: [], reason: 'history chưa khả dụng' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawEntries = Array.isArray(obj.entries) ? obj.entries : [];
+  const entries: RunLogEntryItem[] = rawEntries
+    .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+    .map((e) => ({
+      task_id: typeof e.task_id === 'string' ? e.task_id : 'unknown',
+      agent: typeof e.agent === 'string' ? e.agent : 'unknown',
+      version: typeof e.version === 'string' ? e.version : '',
+      tokens: asNumberOrNull(e.tokens),
+      seconds: Number(e.seconds) || 0,
+      verdict: asVerdict(e.verdict),
+      raw_log_paths: Array.isArray(e.raw_log_paths)
+        ? e.raw_log_paths.filter((p): p is string => typeof p === 'string')
+        : [],
+      timestamp: typeof e.timestamp === 'string' ? e.timestamp : '',
+    }));
+
+  return {
+    available: Boolean(obj.available),
+    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    entries,
+  };
+}
+
+export function normalizeRatCoreEvolve(raw: unknown): RatCoreEvolveReport {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      available: false,
+      reason: 'evolve chưa khả dụng',
+      total_runs: 0,
+      by_agent: [],
+      corrected_count: 0,
+      wasted_cloud_count: 0,
+      recommendations: [],
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const byAgentObj =
+    obj.by_agent && typeof obj.by_agent === 'object'
+      ? (obj.by_agent as Record<string, Record<string, unknown>>)
+      : {};
+
+  const by_agent: EvolveAgentStat[] = Object.entries(byAgentObj).map(([agent, st]) => ({
+    agent,
+    runs: Number(st?.runs) || 0,
+    verified_pct: Number(st?.verified_pct) || 0,
+    rejected: Number(st?.rejected) || 0,
+    avg_seconds: Number(st?.avg_seconds) || 0,
+    avg_tokens: Number(st?.avg_tokens) || 0,
+  }));
+
+  return {
+    available: Boolean(obj.available),
+    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    total_runs: Number(obj.total_runs) || 0,
+    by_agent,
+    corrected_count: Number(obj.corrected_count) || 0,
+    wasted_cloud_count: Number(obj.wasted_cloud_count) || 0,
+    recommendations: Array.isArray(obj.recommendations)
+      ? obj.recommendations.filter((r): r is string => typeof r === 'string')
+      : [],
+  };
+}
+
+export function normalizeRatCoreRunResponse(raw: unknown): RatCoreRunResponse {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, available: false, mode: 'unavailable', reason: 'không nhận được phản hồi' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const normalizeCand = (c: Record<string, unknown>): RatCoreRaceCandidate => ({
+    task_id: typeof c.task_id === 'string' ? c.task_id : '',
+    agent: typeof c.agent === 'string' ? c.agent : 'unknown',
+    version: typeof c.version === 'string' ? c.version : '',
+    verdict: asVerdict(c.verdict),
+    exit_code: Number(c.exit_code) || 0,
+    seconds: Number(c.seconds) || 0,
+    tokens: asNumberOrNull(c.tokens),
+    response: typeof c.response === 'string' ? c.response : '',
+    diff: typeof c.diff === 'string' ? c.diff : '',
+    unsupported_claims: Array.isArray(c.unsupported_claims)
+      ? c.unsupported_claims.filter((x): x is string => typeof x === 'string')
+      : [],
+    is_winner: Boolean(c.is_winner),
+  });
+
+  const candidates = Array.isArray(obj.candidates)
+    ? obj.candidates
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+        .map(normalizeCand)
+    : undefined;
+
+  const winner =
+    obj.winner && typeof obj.winner === 'object'
+      ? normalizeCand(obj.winner as Record<string, unknown>)
+      : null;
+
+  const mode =
+    obj.mode === 'race' ? 'race' : obj.mode === 'single' ? 'single' : 'unavailable';
+
+  return {
+    ok: Boolean(obj.ok),
+    available: Boolean(obj.available),
+    mode,
+    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    winner,
+    candidates,
+    case_report:
+      normalizeCaseReport(
+        obj.case_report,
+        winner?.task_id || `case-${Date.now().toString(36)}`,
+        winner?.agent || 'rat_core'
+      ) ?? undefined,
+  };
+}

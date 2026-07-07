@@ -95,13 +95,22 @@ describe('harnessExtension', () => {
     });
 
     assert.ok(sentBody);
-    assert.ok('objective' in sentBody && 'state' in sentBody && 'evidence' in sentBody && 'boundary' in sentBody);
+    assert.ok(
+      'objective' in sentBody &&
+        'state' in sentBody &&
+        'evidence' in sentBody &&
+        'boundary' in sentBody &&
+        'case_brief' in sentBody
+    );
     assert.equal(result.viewSpec.kind, 'action_card');
     assert.equal(result.viewSpec.actionCard?.targetAgent, 'codex-researcher');
     assert.equal(result.viewSpec.actionCard?.status, 'completed');
     assert.equal(result.viewSpec.actionCard?.actions.length, 2);
     assert.equal(result.viewSpec.actionCard?.actions[1].command, '/rat status');
-    assert.equal((result.payload as HarnessExtensionPayload).mode, 'external-harness');
+    const payload = result.payload as HarnessExtensionPayload;
+    assert.equal(payload.mode, 'external-harness');
+    assert.equal(payload.caseBrief.source, 'rat_ui');
+    assert.equal(payload.caseReport.verifier_verdict.status, 'verified');
   });
 
   it('falls back cleanly to deterministic local stub when /api/harness/run is unreachable', async () => {
@@ -120,6 +129,7 @@ describe('harnessExtension', () => {
     assert.equal(result.viewSpec.kind, 'action_card');
     assert.equal(result.viewSpec.actionCard?.status, 'fallback');
     assert.equal(result.viewSpec.actionCard?.targetAgent, 'local-harness-stub');
+    assert.equal(result.viewSpec.actionCard?.caseReport?.verifier_verdict.status, 'low');
     assert.ok((result.viewSpec.actionCard?.actions.length ?? 0) >= 2);
   });
 });

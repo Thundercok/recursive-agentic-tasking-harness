@@ -230,6 +230,8 @@ class TurnOutcome:
     epistemic_note: str = ""
     escalated_from: str | None = None
     ledger_added: int = 0
+    worktree_path: Path | None = None
+    worktree_branch: str | None = None
 
 
 _UNCERTAINTY_RE = re.compile(
@@ -636,12 +638,13 @@ class WakeupEngine:
         on_progress=None,
     ) -> TurnOutcome:
         b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
-        task_id = f"wakeup-{agent}-{uuid.uuid4().hex[:6]}"
+        task_id = f"heyrat-{agent}-{uuid.uuid4().hex[:6]}"
         is_git = (workdir / ".git").exists()
         wt = create_worktree(workdir, task_id) if (is_git and use_worktree) else None
         run_dir = wt.path if wt else workdir
         self.cfg.raw_dir.mkdir(parents=True, exist_ok=True)
         raw_out = self.cfg.raw_dir / f"{task_id}.json"
+        preserved_wt = False
 
         try:
             eff_model = model or (
@@ -703,9 +706,22 @@ class WakeupEngine:
                 lane_key = "agy-claude" if (eff_model or "").startswith("claude") else "agy-gemini"
                 self.store.record_agy_usage(lane_key, res.tokens)
 
-            return TurnOutcome(task_id, res, verdict, raw_out, resp_text, triaged_local=triaged_local)
+            # Never silently discard generated changes in an isolated worktree.
+            if wt is not None and (keep_worktree or bool(res.diff.strip())):
+                preserved_wt = True
+
+            return TurnOutcome(
+                task_id,
+                res,
+                verdict,
+                raw_out,
+                resp_text,
+                triaged_local=triaged_local,
+                worktree_path=wt.path if preserved_wt else None,
+                worktree_branch=wt.branch if preserved_wt else None,
+            )
         finally:
-            if wt is not None and not keep_worktree:
+            if wt is not None and not preserved_wt:
                 cleanup_worktree(wt)
 
     def execute_chat_turn(
@@ -865,4 +881,9 @@ class WakeupEngine:
             ]
             outcomes = [f.result() for f in futs]
         winner = max(outcomes, key=score_candidate)
+        for o in outcomes:
+            if o is not winner and o.worktree_path is not None and o.worktree_branch is not None:
+                from rat_core.worktree import TaskWorktree
+
+                cleanup_worktree(TaskWorktree(workdir, o.worktree_path, o.worktree_branch))
         return outcomes, winner

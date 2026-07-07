@@ -319,21 +319,21 @@ export function executeSlashCommand(
   if (cmd === 'tools') {
     return {
       command: '/rat tools',
-      title: 'Danh mục thao tác RAT Web Kernel',
+      title: 'Danh mục thao tác RAT Kernel & Core',
       summary: 'Các lệnh chạy trực tiếp ngay tại ô soạn mà không cần rời bàn làm việc.',
       columns: ['Lệnh / Tiền tố', 'Chức năng', 'Ví dụ'],
       rows: [
-        ['Hỏi tự nhiên', 'Hỏi đáp kèm trích dẫn trang & kiểm chứng', 'Điều kiện công nhận tín chỉ là gì?'],
-        ['tìm: <từ khóa>', 'Tìm kiếm lai BM25 + ngữ nghĩa theo trang', 'tìm: Dijkstra'],
-        ['dịch: <đoạn văn>', 'Dịch Anh ↔ Việt có chú giải thuật ngữ', 'dịch: Reciprocal Rank Fusion'],
-        ['quiz: <chủ đề>', 'Tạo câu hỏi trắc nghiệm ôn tập từ tài liệu', 'quiz: Cây đỏ-đen'],
-        ['/rat status', 'Thống kê chỉ mục tài liệu & ghi chú', '/rat status'],
-        ['/rat dedup', 'Phát hiện tệp trùng lặp trong thư viện', '/rat dedup'],
-        ['/rat debug', 'Bật/tắt Chuột Lab kiểm thử preview & animation', '/rat debug'],
+        ['agent: / @<lane>', 'Chạy tác vụ qua rat_core với kiểm chứng xác định', 'agent: kiểm tra kiến trúc'],
+        ['/handoff', 'Nén phiên làm việc thành bản bàn giao gọn', '/handoff'],
+        ['/vitals · /history · /evolve', 'Mở nhanh tab sức khỏe phiên, lịch sử diff hoặc evolve', '/vitals'],
+        ['ghi chú: <nội dung>', 'Lưu nhanh ghi chú Markdown vào sổ tay', 'ghi chú: việc cần làm'],
+        ['dịch: <đoạn văn>', 'Dịch Anh ↔ Việt cục bộ có chú giải thuật ngữ', 'dịch: Reciprocal Rank Fusion'],
+        ['tìm: <từ khóa>', 'Tìm kiếm lai BM25 + ngữ nghĩa theo trang tệp', 'tìm: Dijkstra'],
+        ['/rat status · /rat dedup', 'Thống kê chỉ mục & kiểm tra tệp trùng lặp', '/rat status'],
       ],
       actions: [
         { label: 'Chạy /rat status', command: '/rat status' },
-        { label: 'Thử tìm tín chỉ', command: '/rat search tín chỉ' },
+        { label: 'Mở vitals', command: '/vitals' },
       ],
       source: 'browser-fallback',
       exitCode: 0,
@@ -343,13 +343,15 @@ export function executeSlashCommand(
   return {
     command: '/rat help',
     title: 'Hướng dẫn lệnh /rat',
-    summary: 'Gõ câu hỏi tự nhiên, từ khóa tìm tệp, hoặc một trong các lệnh nhanh sau.',
+    summary: 'Gõ câu hỏi tự nhiên, tiền tố lệnh hoặc mở nhanh các góc nhìn của rat_core.',
     columns: ['Lệnh', 'Mô tả'],
     rows: [
+      ['agent: <tác vụ>', 'Ủy thác tác vụ cho rat_core (hỗ trợ @claude, @ollama, @agy-claude)'],
+      ['/vitals · /handoff', 'Kiểm tra sức khỏe ngữ cảnh Claude/Antigravity & nén bàn giao'],
+      ['/history · /evolve', 'Xem runlog.jsonl + raw diff hoặc gợi ý cải thiện hệ thống'],
       ['/rat status', 'Xem toàn bộ tài liệu đã nạp và số trang chỉ mục'],
       ['/rat search <từ khóa>', 'Chạy tìm kiếm lai dạng bảng ViewSpec'],
       ['/rat dedup', 'Kiểm tra tệp trùng tên / phiên bản'],
-      ['/rat tools', 'Liệt kê mọi năng lực trên bàn làm việc'],
       ['/rat debug', 'Bật/tắt Chuột Lab kiểm thử trên bản preview'],
     ],
     actions: [

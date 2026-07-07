@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   BookmarkPlus,
   Bot,
@@ -8,6 +9,8 @@ import {
   Loader2,
   Paperclip,
   Puzzle,
+  ShieldCheck,
+  ShieldX,
   Terminal,
 } from 'lucide-react';
 import type { WorkspaceDocument, WorkspaceTab } from '../types';
@@ -16,8 +19,7 @@ import type {
   ExtensionActionItem,
   ExtensionRunResult,
 } from '../engine/extensions';
-import type { QuizExtensionPayload } from '../engine/quizExtension';
-import { QuizWorkspace } from './QuizWorkspace';
+import { formatVerifierLabel } from '../engine/caseContract';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface ExtensionHostProps {
@@ -26,8 +28,7 @@ interface ExtensionHostProps {
   loading: boolean;
   error: string | null;
   documents: WorkspaceDocument[];
-  onGenerateQuiz: (doc: WorkspaceDocument, topic: string, count: number) => Promise<void>;
-  onOpenPage: (docId: string, pageNumber: number) => void;
+  compactHeader?: boolean;
   onUploadClick: () => void;
   onOpenLibrary?: () => void;
   onSaveNote?: (title: string, content: string, tags?: string[]) => void;
@@ -41,8 +42,7 @@ export function ExtensionHost({
   loading,
   error,
   documents,
-  onGenerateQuiz,
-  onOpenPage,
+  compactHeader = false,
   onUploadClick,
   onOpenLibrary,
   onSaveNote,
@@ -71,96 +71,117 @@ export function ExtensionHost({
   }
 
   const actionCard = viewSpec?.actionCard ?? null;
+  const caseReport = actionCard?.caseReport ?? null;
   const showActionCardLoading = loading && activeId === 'harness' && !actionCard;
+
+  // When embedded inside AgentWorkbench with no active harness result yet, stay silent
+  if (compactHeader && !loading && !error && !viewSpec) {
+    return null;
+  }
 
   return (
     <section
-      aria-label="Khung mở rộng động của RAT Desk"
+      aria-label="Khung mở rộng động của RAT"
       data-testid="extension-host"
       data-extension-id={activeId}
       className="space-y-3"
     >
-      {/* Understated Active Extension / Agent Header Badge */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-2.5">
-        <div className="flex items-center gap-2">
-          <span
-            data-testid="active-extension-badge"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,var(--sticker))] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--accent)]"
-          >
-            <Puzzle className="h-3 w-3" />
-            <span>extension · {activeId}</span>
-          </span>
-          <span className="font-hand text-[16px] text-[var(--muted)]">{activeLabel}</span>
+      {/* Quiet unboxed extension header line (hidden when embedded in AgentWorkbench) */}
+      {!compactHeader && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-2">
+          <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+            <Puzzle className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span
+              data-testid="active-extension-badge"
+              className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]"
+            >
+              {activeId}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-sans text-[12px] text-[var(--ink)]">{activeLabel}</span>
+          </div>
+
+          {loading && (
+            <span className="inline-flex items-center gap-1.5 font-sans text-[11px] text-[var(--muted)]">
+              <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
+              <span>đang xử lý…</span>
+            </span>
+          )}
         </div>
+      )}
 
-        {loading && (
-          <span className="inline-flex items-center gap-1.5 font-sans text-[11px] text-[var(--muted)]">
-            <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
-            <span>đang chạy tiện ích…</span>
-          </span>
-        )}
-      </div>
-
-      {/* Dynamic View Rendering by Extension Kind / ViewSpec */}
-      {activeId === 'quiz' || viewSpec?.kind === 'quiz' ? (
-        <QuizWorkspace
-          documents={documents}
-          activeQuiz={(runResult?.payload as QuizExtensionPayload | undefined)?.quiz ?? null}
-          onGenerateQuiz={onGenerateQuiz}
-          generating={loading}
-          error={error ?? runResult?.error ?? null}
-          onOpenPage={onOpenPage}
-          onUploadClick={onUploadClick}
-        />
-      ) : viewSpec?.kind === 'action_card' || showActionCardLoading ? (
-        <div
-          data-testid="extension-action-card"
-          className="space-y-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--sticker)] p-3.5"
-        >
-          {/* Target agent badge + running/completed status */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+      {/* Dynamic View Rendering by ViewSpec */}
+      {viewSpec?.kind === 'action_card' || showActionCardLoading ? (
+        <div data-testid="extension-action-card" className="space-y-3 pt-0.5">
+          {/* Clean 1-line contract metadata bar (Agent · Verifier Verdict · Cost · Case ID) */}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[var(--muted)]">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 data-testid="handoff-agent-badge"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--line)_25%,transparent)] bg-[color-mix(in_srgb,var(--paper-alt)_78%,transparent)] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink)]"
+                className="inline-flex items-center gap-1 font-medium text-[var(--ink)]"
               >
-                <Bot className="h-3 w-3 text-[var(--accent)]" />
-                <span>{actionCard?.targetAgent ?? 'external-harness'}</span>
+                <Bot className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>{actionCard?.targetAgent ?? 'rat_core'}</span>
               </span>
+
+              <span aria-hidden="true">·</span>
 
               <span
                 data-testid="handoff-status-badge"
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono-tabular text-[10.5px] ${
+                data-verdict={caseReport?.verifier_verdict.status ?? 'pending'}
+                className={`inline-flex items-center gap-1 font-medium ${
                   loading || actionCard?.status === 'running'
-                    ? 'border-[var(--honey)] bg-[color-mix(in_srgb,var(--glow1)_45%,var(--sticker))] text-[var(--ink)]'
-                    : actionCard?.status === 'completed'
-                      ? 'border-[color-mix(in_srgb,var(--ok)_45%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,var(--sticker))] text-[var(--ok)]'
-                      : 'border-[var(--hairline)] bg-[color-mix(in_srgb,var(--paper-alt)_60%,transparent)] text-[var(--muted)]'
+                    ? 'text-[var(--ink)]'
+                    : caseReport?.verifier_verdict.status === 'verified'
+                      ? 'text-[var(--ok)]'
+                      : caseReport?.verifier_verdict.status === 'rejected'
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--warn)]'
                 }`}
               >
                 {loading || actionCard?.status === 'running' ? (
                   <>
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    <Loader2 className="h-3 w-3 animate-spin" />
                     <span>running</span>
                   </>
-                ) : actionCard?.status === 'completed' ? (
+                ) : caseReport ? (
                   <>
-                    <Check className="h-2.5 w-2.5" />
-                    <span>completed</span>
+                    {caseReport.verifier_verdict.status === 'verified' ? (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    ) : caseReport.verifier_verdict.status === 'rejected' ? (
+                      <ShieldX className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
+                    <span>{formatVerifierLabel(caseReport.verifier_verdict.status)}</span>
                   </>
                 ) : (
                   <>
-                    <Check className="h-2.5 w-2.5" />
-                    <span>completed · local stub</span>
+                    <Check className="h-3 w-3 text-[var(--ok)]" />
+                    <span>{actionCard?.status ?? 'completed'}</span>
                   </>
                 )}
               </span>
+
+              {caseReport && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {caseReport.cost.tokens > 0 ? `${caseReport.cost.tokens} tok · ` : ''}
+                    {caseReport.cost.seconds}s
+                  </span>
+                </>
+              )}
             </div>
 
-            {viewSpec?.subtitle && (
-              <span className="font-mono-tabular text-[10.5px] text-[var(--muted)]">
-                {viewSpec.subtitle}
+            {caseReport ? (
+              <span data-testid="handoff-case-id" className="text-[10.5px] opacity-80">
+                {caseReport.case_id}
               </span>
+            ) : (
+              viewSpec?.subtitle && (
+                <span className="text-[10.5px] opacity-80">{viewSpec.subtitle}</span>
+              )
             )}
           </div>
 
@@ -178,17 +199,40 @@ export function ExtensionHost({
                 {actionCard.outcome}
               </p>
 
-              {actionCard.rationale && actionCard.rationale.length > 0 && (
-                <ul className="list-disc space-y-1 pl-4 font-sans text-[12px] leading-relaxed text-[var(--muted)] marker:text-[var(--accent)]">
-                  {actionCard.rationale.map((line, idx) => (
-                    <li key={idx}>{line}</li>
+              {/* Grounded claims with evidence_refs from case_report */}
+              {caseReport && caseReport.claims.length > 0 ? (
+                <ul
+                  data-testid="handoff-claims-list"
+                  className="space-y-1.5 border-t border-[var(--hairline)] pt-2 font-sans text-[12px] text-[var(--ink)]"
+                >
+                  {caseReport.claims.map((claim, idx) => (
+                    <li key={idx} className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="leading-relaxed">{claim.text}</span>
+                      <span className="font-mono-tabular text-[10.5px] text-[var(--accent)]">
+                        {claim.evidence_refs[0]}
+                      </span>
+                    </li>
                   ))}
                 </ul>
+              ) : (
+                actionCard.rationale &&
+                actionCard.rationale.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-4 font-sans text-[12px] leading-relaxed text-[var(--muted)] marker:text-[var(--accent)]">
+                    {actionCard.rationale.map((line, idx) => (
+                      <li key={idx}>{line}</li>
+                    ))}
+                  </ul>
+                )
               )}
 
-              {actionCard.boundaryNote && (
-                <div className="font-mono-tabular text-[10.5px] text-[var(--muted)] opacity-85">
-                  boundary · {actionCard.boundaryNote}
+              {/* Zero-trust verifier note when unsupported claims exist */}
+              {caseReport && caseReport.verifier_verdict.unsupported_claims.length > 0 && (
+                <div
+                  data-testid="handoff-verifier-note"
+                  className="rounded-[10px] border border-[color-mix(in_srgb,var(--warn)_40%,transparent)] bg-[color-mix(in_srgb,var(--warn)_8%,var(--sticker))] px-3 py-2 font-sans text-[11.5px] leading-relaxed text-[var(--ink)]"
+                >
+                  <span className="font-medium text-[var(--warn)]">Kiểm chứng: </span>
+                  {caseReport.verifier_verdict.unsupported_claims.join(' · ')}
                 </div>
               )}
 

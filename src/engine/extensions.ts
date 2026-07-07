@@ -1,9 +1,11 @@
 import type { SmartNote, WorkspaceDocument, WorkspaceTab } from '../types';
+import type { CaseReport } from './caseContract';
 
 export interface ExtensionContext {
   documents: WorkspaceDocument[];
   selectedDocId?: string | null;
   notes?: SmartNote[];
+  preferredAgent?: string | null;
   fetchImpl?: typeof fetch;
 }
 
@@ -41,10 +43,11 @@ export interface ExtensionActionCardSpec {
   rationale?: string[];
   boundaryNote?: string;
   actions: ExtensionActionItem[];
+  caseReport?: CaseReport;
 }
 
 export interface ExtensionViewSpec {
-  kind: 'quiz' | 'cards' | 'table' | 'markdown' | 'action_card';
+  kind: 'cards' | 'table' | 'markdown' | 'action_card';
   title: string;
   subtitle?: string;
   badge?: string;

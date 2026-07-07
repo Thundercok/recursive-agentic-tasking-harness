@@ -7,8 +7,7 @@ import {
   resolveExtension,
   unregisterExtension,
 } from './extensions.ts';
-import './quizExtension.ts';
-import type { QuizExtensionPayload } from './quizExtension.ts';
+import './harnessExtension.ts';
 import './libraryExtension.ts';
 import type { LibraryExtensionPayload } from './libraryExtension.ts';
 import { routeInput } from './goalRouter.ts';
@@ -31,46 +30,42 @@ const SAMPLE_DOC: WorkspaceDocument = {
 };
 
 describe('dynamic extension registry', () => {
-  it('registers built-in quiz extension and resolves quiz:/ôn tập: inputs dynamically', () => {
-    const ext = getExtension('quiz');
-    assert.ok(ext, 'quiz extension should be registered by default');
-    assert.ok(listExtensions().some((e) => e.id === 'quiz'));
+  it('registers built-in harness and library extensions dynamically', () => {
+    const harness = getExtension('harness');
+    assert.ok(harness, 'harness extension should be registered by default');
+    assert.ok(listExtensions().some((e) => e.id === 'harness'));
+    assert.ok(listExtensions().some((e) => e.id === 'library'));
 
-    const resolved1 = resolveExtension('quiz: Dijkstra');
-    assert.ok(resolved1);
-    assert.equal(resolved1.extension.id, 'quiz');
-    assert.equal(resolved1.payload, 'Dijkstra');
+    const resolved = resolveExtension('agent: kiểm tra kiến trúc');
+    assert.ok(resolved);
+    assert.equal(resolved.extension.id, 'harness');
+    assert.equal(resolved.payload, 'kiểm tra kiến trúc');
 
-    const resolved2 = resolveExtension('ôn tập: Cây đỏ-đen');
-    assert.ok(resolved2);
-    assert.equal(resolved2.extension.id, 'quiz');
-    assert.equal(resolved2.payload, 'Cây đỏ-đen');
-
-    const routed = routeInput('quiz: Dijkstra');
+    const routed = routeInput('@claude rà soát diff');
     assert.equal(routed.kind, 'extension');
-    assert.equal(routed.extensionId, 'quiz');
+    assert.equal(routed.extensionId, 'harness');
     assert.equal(routed.tab, 'extension');
-    assert.equal(routed.payload, 'Dijkstra');
+    assert.equal(routed.payload, 'rà soát diff');
   });
 
   it('supports registering and resolving custom extensions at runtime', async () => {
     registerExtension({
-      id: 'flashcards',
-      label: 'thẻ nhớ',
-      toolTag: 'flashcard_agent',
+      id: 'snippets',
+      label: 'đoạn mã',
+      toolTag: 'snippet_agent',
       match(input) {
-        const m = input.match(/^flashcards?\s*[:\-]?\s*(.*)$/i);
-        return m ? { matched: true, payload: m[1].trim(), label: 'tạo thẻ nhớ' } : null;
+        const m = input.match(/^snippets?\s*[:\-]?\s*(.*)$/i);
+        return m ? { matched: true, payload: m[1].trim(), label: 'lưu đoạn mã' } : null;
       },
       async run(input) {
-        const topic = input.replace(/^flashcards?\s*[:\-]?\s*/i, '').trim();
+        const topic = input.replace(/^snippets?\s*[:\-]?\s*/i, '').trim();
         return {
-          extensionId: 'flashcards',
-          extensionLabel: 'thẻ nhớ',
+          extensionId: 'snippets',
+          extensionLabel: 'đoạn mã',
           viewSpec: {
             kind: 'cards',
-            title: `Thẻ nhớ: ${topic || 'Tổng hợp'}`,
-            cards: [{ title: 'Khái niệm', body: 'Nội dung thẻ thử nghiệm' }],
+            title: `Đoạn mã: ${topic || 'Tổng hợp'}`,
+            cards: [{ title: 'Mẫu', body: 'Nội dung thử nghiệm' }],
           },
           payload: { topic },
         };
@@ -78,62 +73,24 @@ describe('dynamic extension registry', () => {
     });
 
     try {
-      const route = routeInput('flashcard: Dynamic Programming');
+      const route = routeInput('snippet: Dynamic Programming');
       assert.equal(route.kind, 'extension');
-      assert.equal(route.extensionId, 'flashcards');
+      assert.equal(route.extensionId, 'snippets');
       assert.equal(route.payload, 'Dynamic Programming');
 
-      const resolved = resolveExtension('flashcard: Dynamic Programming');
+      const resolved = resolveExtension('snippet: Dynamic Programming');
       assert.ok(resolved);
-      const result = await resolved.extension.run('flashcard: Dynamic Programming', {
+      const result = await resolved.extension.run('snippet: Dynamic Programming', {
         documents: [SAMPLE_DOC],
       });
-      assert.equal(result.extensionId, 'flashcards');
+      assert.equal(result.extensionId, 'snippets');
       assert.equal(result.viewSpec.kind, 'cards');
-      assert.equal(result.viewSpec.title, 'Thẻ nhớ: Dynamic Programming');
+      assert.equal(result.viewSpec.title, 'Đoạn mã: Dynamic Programming');
     } finally {
-      unregisterExtension('flashcards');
+      unregisterExtension('snippets');
     }
 
-    assert.equal(getExtension('flashcards'), undefined);
-  });
-
-  it('runs quiz extension cleanly with zero documents and with mocked /api/quiz', async () => {
-    const ext = getExtension('quiz');
-    assert.ok(ext);
-
-    const emptyRun = await ext.run('quiz: Dijkstra', { documents: [] });
-    assert.equal(emptyRun.extensionId, 'quiz');
-    assert.equal(emptyRun.viewSpec.kind, 'quiz');
-    assert.equal((emptyRun.payload as QuizExtensionPayload).quiz, null);
-
-    const mockFetch = (async () =>
-      new Response(
-        JSON.stringify({
-          title: 'Ôn tập: Dijkstra',
-          questions: [
-            {
-              question: 'Độ phức tạp của Dijkstra với binary heap là gì?',
-              options: ['O(V^2)', 'O((V + E) log V)', 'O(V)', 'O(E)'],
-              correctIndex: 1,
-              explanation: 'Dùng priority queue đạt O((V + E) log V).',
-              sourcePage: 4,
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )) as typeof fetch;
-
-    const liveRun = await ext.run('quiz: Dijkstra', {
-      documents: [SAMPLE_DOC],
-      selectedDocId: SAMPLE_DOC.id,
-      fetchImpl: mockFetch,
-    });
-    const payload = liveRun.payload as QuizExtensionPayload;
-    assert.equal(liveRun.viewSpec.kind, 'quiz');
-    assert.ok(payload.quiz);
-    assert.equal(payload.quiz.questions.length, 1);
-    assert.equal(payload.quiz.questions[0].sourcePage, 4);
+    assert.equal(getExtension('snippets'), undefined);
   });
 
   it('registers document library as an on-demand extension instead of hardcoded core route', async () => {

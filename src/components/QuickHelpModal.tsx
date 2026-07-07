@@ -66,10 +66,11 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutRow[] }> = [
 ];
 
 const QUICK_PREFIXES = [
-  { cmd: 'dịch: <đoạn văn>', desc: 'Dịch cục bộ Anh ↔ Việt' },
+  { cmd: 'agent: <yêu cầu>', desc: 'Chạy tác vụ qua rat_core với kiểm chứng' },
+  { cmd: '/handoff · /vitals', desc: 'Xem sức khỏe phiên & nén bàn giao gọn' },
+  { cmd: '/history · /evolve', desc: 'Mở lịch sử diff & đề xuất cải tiến' },
   { cmd: 'ghi chú: <ý chính>', desc: 'Lưu nhanh vào sổ tay Markdown' },
-  { cmd: 'quiz:', desc: 'Tạo câu hỏi ôn tập từ tài liệu' },
-  { cmd: 'agent: <yêu cầu>', desc: 'Chuyển tác vụ phức tạp sang extension' },
+  { cmd: 'dịch: <đoạn văn>', desc: 'Dịch cục bộ Anh ↔ Việt' },
   { cmd: '/rat tools', desc: 'Xem lệnh hệ thống & CLI cầu nối' },
 ];
 

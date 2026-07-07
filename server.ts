@@ -149,6 +149,7 @@ async function startServer() {
   app.use(express.json({ limit: '4mb' }));
 
   const pythonRunner = detectPythonRunner();
+  const hasRatCore = fs.existsSync(path.join(__dirname, 'rat_core', 'cli.py'));
 
   app.get('/api/health', (_req, res) => {
     const harnessUrl = process.env.HARNESS_API_URL?.trim();
@@ -156,10 +157,440 @@ async function startServer() {
       ok: true,
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
       hasPythonBridge: Boolean(pythonRunner),
+      hasRatCore,
       pythonRunner: pythonRunner?.label ?? null,
       hasExternalHarness: Boolean(harnessUrl && validateExternalHarnessUrl(harnessUrl)),
       model: MODEL,
     });
+  });
+
+  const ALLOWED_RAT_CORE_AGENTS = new Set([
+    'agy-claude',
+    'agy-gemini',
+    'agy-cheap',
+    'claude',
+    'gemini',
+    'ollama',
+  ]);
+  const SAFE_TASK_ID_RE = /^[a-zA-Z0-9_.-]{1,120}$/;
+
+  async function runRatCorePython<T = Record<string, unknown>>(
+    script: string,
+    stdinPayload?: unknown,
+    timeoutMs = 12000
+  ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
+    if (!hasRatCore) {
+      return { ok: false, reason: 'rat_core package not present' };
+    }
+    const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
+    return new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const MAX_BYTES = 2 * 1024 * 1024;
+      const done = (val: { ok: true; data: T } | { ok: false; reason: string }) => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      };
+
+      try {
+        const child = spawn(pyBin, ['-c', script], {
+          cwd: __dirname,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+
+        const timer = setTimeout(() => {
+          child.kill('SIGTERM');
+          done({ ok: false, reason: 'rat_core timed out' });
+        }, timeoutMs);
+
+        child.stdout.on('data', (chunk: Buffer) => {
+          if (stdout.length < MAX_BYTES) {
+            stdout += chunk.toString('utf-8');
+          }
+        });
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (stderr.length < 32768) {
+            stderr += chunk.toString('utf-8');
+          }
+        });
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          done({ ok: false, reason: err.message });
+        });
+        child.on('close', () => {
+          clearTimeout(timer);
+          const trimmed = stdout.trim();
+          const lastLine = trimmed.split(/\r?\n/).pop() || '';
+          try {
+            const parsed = JSON.parse(lastLine) as T;
+            done({ ok: true, data: parsed });
+          } catch {
+            done({
+              ok: false,
+              reason: stderr.trim().split(/\r?\n/).pop() || 'rat_core returned invalid JSON',
+            });
+          }
+        });
+
+        child.stdin.write(JSON.stringify(stdinPayload ?? {}));
+        child.stdin.end();
+      } catch (err) {
+        done({ ok: false, reason: err instanceof Error ? err.message : 'rat_core spawn error' });
+      }
+    });
+  }
+
+  // 1. Probe rat_core runtimes, quotas & default route
+  app.get('/api/rat-core/status', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
+      'cfg = load_config()',
+      'eng = WakeupEngine(cfg)',
+      'runtimes = eng.probe_runtimes()',
+      'route = None',
+      'try:',
+      '    dec = eng.choose_agent(runtimes=runtimes)',
+      '    route = {"agent": dec.agent, "reason": dec.reason, "triaged_local": dec.triaged_local}',
+      'except Exception as exc:',
+      '    route = None',
+      'credits = eng.store.read_credits()',
+      'print(json.dumps({',
+      '    "available": True,',
+      '    "auto_triage": bool(cfg.auto_triage),',
+      '    "local_model": cfg.local_model,',
+      '    "credits": credits,',
+      '    "route": route,',
+      '    "runtimes": [{',
+      '        "name": r.name,',
+      '        "available": r.available,',
+      '        "healthy": r.healthy,',
+      '        "note": r.note,',
+      '        "d7_rem": r.d7_rem,',
+      '        "h5_rem": r.h5_rem,',
+      '        "quota_source": r.quota_source,',
+      '        "quota_age_seconds": r.quota_age_seconds,',
+      '    } for r in runtimes],',
+      '}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, runtimes: [], route: null });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 2. Inspect Claude Code & Antigravity session vitals
+  app.get('/api/rat-core/vitals', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat_core.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
+      'from rat_core.config import load_config',
+      'from rat_core.store import WorkspaceStore',
+      'latest = find_latest_sessions()',
+      'sessions = []',
+      'if latest.get("claude") is not None:',
+      '    cv = inspect_claude_session(latest["claude"])',
+      '    sessions.append({"source": cv.source, "context_tokens": cv.context_tokens, "context_limit": cv.context_limit, "context_pct": cv.context_pct, "remaining_pct": cv.remaining_pct, "compactions": cv.compactions, "corrections": cv.corrections, "level": cv.level})',
+      'if latest.get("antigravity") is not None:',
+      '    av = inspect_antigravity_session(latest["antigravity"])',
+      '    sessions.append({"source": av.source, "context_tokens": av.context_tokens, "context_limit": av.context_limit, "context_pct": av.context_pct, "remaining_pct": av.remaining_pct, "compactions": av.compactions, "corrections": av.corrections, "level": av.level})',
+      'store = WorkspaceStore(load_config())',
+      'h5, d7 = store.read_claude_limits()',
+      'print(json.dumps({"available": True, "sessions": sessions, "claude_limits": {"h5_rem": h5, "d7_rem": d7}}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, sessions: [], claude_limits: null });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 3. Read recent append-only runlog.jsonl entries
+  app.get('/api/rat-core/history', async (req, res) => {
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(80, Math.floor(rawLimit))) : 25;
+    const script = [
+      'import json, sys',
+      'from rat_core.config import load_config',
+      'from rat_core.runlog import read_entries',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'limit = max(1, min(80, int(payload.get("limit") or 25)))',
+      'cfg = load_config()',
+      'entries = read_entries(cfg.runlog_file)',
+      'recent = list(reversed(entries[-limit:]))',
+      'print(json.dumps({"available": True, "entries": [{',
+      '    "task_id": e.task_id,',
+      '    "agent": e.agent,',
+      '    "version": e.version,',
+      '    "tokens": e.tokens,',
+      '    "seconds": round(float(e.seconds), 2),',
+      '    "verdict": e.verdict,',
+      '    "raw_log_paths": list(e.raw_log_paths),',
+      '    "timestamp": e.timestamp,',
+      '} for e in recent]}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, { limit }, 6000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, entries: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 4. Strictly confined raw log & diff preview (only inside cfg.raw_dir)
+  app.get('/api/rat-core/raw', async (req, res) => {
+    const taskId = typeof req.query.taskId === 'string' ? req.query.taskId.trim() : '';
+    if (!taskId || !SAFE_TASK_ID_RE.test(taskId) || taskId.includes('..')) {
+      res.status(400).json({ ok: false, error: 'Invalid taskId.' });
+      return;
+    }
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat_core.config import load_config',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'task_id = str(payload.get("taskId") or "").strip()',
+      'cfg = load_config()',
+      'base_dir = cfg.raw_dir.resolve()',
+      'target = (base_dir / f"{task_id}.json").resolve()',
+      'if not str(target).startswith(str(base_dir) + "/") and target != base_dir:',
+      '    print(json.dumps({"ok": False, "error": "Path outside raw_dir rejected"}))',
+      '    sys.exit(0)',
+      'if not target.is_file():',
+      '    print(json.dumps({"ok": False, "error": "Raw log not found"}))',
+      '    sys.exit(0)',
+      'raw = json.loads(target.read_text(encoding="utf-8", errors="ignore"))',
+      'print(json.dumps({',
+      '    "ok": True,',
+      '    "task_id": raw.get("task_id", task_id),',
+      '    "agent": raw.get("agent", ""),',
+      '    "version": raw.get("version", ""),',
+      '    "verdict": raw.get("verdict", "low"),',
+      '    "exit_code": raw.get("exit_code", 0),',
+      '    "task": str(raw.get("task") or "")[:1200],',
+      '    "stdout": str(raw.get("stdout") or "")[:16000],',
+      '    "stderr": str(raw.get("stderr") or "")[:4000],',
+      '    "diff": str(raw.get("diff") or "")[:20000],',
+      '    "unsupported_claims": raw.get("unsupported_claims") or [],',
+      '}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, { taskId }, 6000);
+    if (!result.ok) {
+      res.json({ ok: false, error: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 5. Evolve diagnostics & local-Ollama proposal drafting (0 cloud quota)
+  app.get('/api/rat-core/evolve', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat_core.config import load_config',
+      'from rat_core.evolve import analyze_runs',
+      'rep = analyze_runs(load_config())',
+      'print(json.dumps({',
+      '    "available": True,',
+      '    "total_runs": rep.total_runs,',
+      '    "by_agent": rep.by_agent,',
+      '    "corrected_count": len(rep.corrected_examples),',
+      '    "wasted_cloud_count": len(rep.wasted_cloud_turns),',
+      '    "recommendations": rep.recommendations,',
+      '}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({
+        available: false,
+        reason: result.reason,
+        total_runs: 0,
+        by_agent: {},
+        corrected_count: 0,
+        wasted_cloud_count: 0,
+        recommendations: [],
+      });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.post('/api/rat-core/evolve/propose', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat_core.config import load_config',
+      'from rat_core.evolve import analyze_runs, draft_proposal_with_ollama',
+      'cfg = load_config()',
+      'rep = analyze_runs(cfg)',
+      'out = draft_proposal_with_ollama(rep, cfg)',
+      'if out is None:',
+      '    print(json.dumps({"ok": False, "available": True, "reason": "Ollama không có sẵn trên PATH hoặc chưa trả về đề xuất."}))',
+      'else:',
+      '    text = out.read_text(encoding="utf-8", errors="ignore")[:12000]',
+      '    print(json.dumps({"ok": True, "available": True, "proposal_path": out.name, "content": text}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, {}, 50000);
+    if (!result.ok) {
+      res.json({ ok: false, available: false, reason: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 6. Execute single routed/pinned run OR multi-agent --race on isolated worktrees
+  app.post('/api/rat-core/run', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      prompt?: string;
+      agent?: string | null;
+      raceAgents?: string[];
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+    if (!prompt) {
+      res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: 'Prompt is required.' });
+      return;
+    }
+
+    const rawRace = Array.isArray(body.raceAgents) ? body.raceAgents : [];
+    const raceAgents: string[] = [];
+    for (const item of rawRace) {
+      if (typeof item !== 'string') continue;
+      const clean = item.trim().toLowerCase();
+      if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
+        res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: `Invalid race agent "${item}".` });
+        return;
+      }
+      if (!raceAgents.includes(clean)) raceAgents.push(clean);
+    }
+
+    let pinnedAgent: string | null = null;
+    if (typeof body.agent === 'string' && body.agent.trim() && body.agent.trim() !== 'auto') {
+      const clean = body.agent.trim().toLowerCase();
+      if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
+        res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: `Invalid agent "${body.agent}".` });
+        return;
+      }
+      pinnedAgent = clean;
+    }
+
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'prompt = str(payload.get("prompt") or "").strip()',
+      'pinned = payload.get("agent")',
+      'race = payload.get("raceAgents") or []',
+      'workdir = Path(payload.get("workdir") or ".").resolve()',
+      'eng = WakeupEngine(load_config())',
+      'def ser(o, is_win=False):',
+      '    return {',
+      '        "task_id": o.task_id,',
+      '        "agent": o.result.agent_name,',
+      '        "version": o.result.agent_version,',
+      '        "verdict": o.verdict.status,',
+      '        "exit_code": o.result.exit_code,',
+      '        "seconds": round(float(o.result.wall_seconds), 2),',
+      '        "tokens": o.result.tokens,',
+      '        "response": (o.response_text or "")[:12000],',
+      '        "diff": (o.result.diff or "")[:16000],',
+      '        "unsupported_claims": list(o.verdict.unsupported_claims),',
+      '        "is_winner": is_win,',
+      '    }',
+      'try:',
+      '    if len(race) >= 2:',
+      '        outcomes, winner = eng.execute_race(list(race), prompt, workdir)',
+      '        cands = [ser(o, o.task_id == winner.task_id) for o in outcomes]',
+      '        w = ser(winner, True)',
+      '        report = {',
+      '            "case_id": winner.task_id,',
+      '            "status": "solved" if winner.result.exit_code == 0 else "failed",',
+      '            "answer": w["response"] or "(no output)",',
+      '            "claims": [],',
+      '            "cost": {"tokens": int(winner.result.tokens or 0), "seconds": w["seconds"], "agents": [{"name": c["agent"], "version": c["version"] or "cli"} for c in cands]},',
+      '            "verifier_verdict": {"status": winner.verdict.status, "unsupported_claims": w["unsupported_claims"]},',
+      '        }',
+      '        print(json.dumps({"ok": True, "available": True, "mode": "race", "winner": w, "candidates": cands, "case_report": report}, ensure_ascii=False))',
+      '    else:',
+      '        dec = eng.choose_agent(prompt=prompt, preferred=pinned)',
+      '        outcome = eng.execute_once(dec.agent, prompt, workdir, use_worktree=True, triaged_local=dec.triaged_local)',
+      '        w = ser(outcome, True)',
+      '        report = {',
+      '            "case_id": outcome.task_id,',
+      '            "status": "solved" if outcome.result.exit_code == 0 else "failed",',
+      '            "answer": w["response"] or "(no output)",',
+      '            "claims": [],',
+      '            "cost": {"tokens": int(outcome.result.tokens or 0), "seconds": w["seconds"], "agents": [{"name": w["agent"], "version": w["version"] or "cli"}]},',
+      '            "verifier_verdict": {"status": outcome.verdict.status, "unsupported_claims": w["unsupported_claims"]},',
+      '        }',
+      '        print(json.dumps({"ok": True, "available": True, "mode": "single", "winner": w, "candidates": [w], "case_report": report}, ensure_ascii=False))',
+      'except Exception as exc:',
+      '    print(json.dumps({"ok": False, "available": True, "mode": "unavailable", "reason": str(exc)}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(
+      script,
+      { prompt, agent: pinnedAgent, raceAgents, workdir: __dirname },
+      125000
+    );
+    if (!result.ok) {
+      res.json({ ok: false, available: false, mode: 'unavailable', reason: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // 7. Zero-quota structured session handoff
+  app.post('/api/rat-core/handoff', async (_req, res) => {
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'workdir = Path(payload.get("workdir") or ".").resolve()',
+      'eng = WakeupEngine(load_config())',
+      'state = eng.store.load_state()',
+      'cid = eng.store.get_active_chat(workdir, state)',
+      'out = eng.run_handoff(workdir, cid, state, use_ollama=True)',
+      'print(json.dumps({',
+      '    "ok": True,',
+      '    "available": True,',
+      '    "new_chat_id": out.new_chat_id,',
+      '    "summary": out.summary,',
+      '    "tokens_before": out.tokens_before,',
+      '    "tokens_after": out.tokens_after,',
+      '    "used_ollama": out.used_ollama,',
+      '}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, { workdir: __dirname }, 30000);
+    if (!result.ok) {
+      res.json({
+        ok: false,
+        available: false,
+        summary: '',
+        tokens_before: 0,
+        tokens_after: 0,
+        used_ollama: false,
+        reason: result.reason,
+      });
+      return;
+    }
+    res.json(result.data);
   });
 
   // RAT Local Python CLI Bridge (rat.cli/1 envelope + exit code 0/1/2/3 preservation)
@@ -338,13 +769,17 @@ async function startServer() {
     }
   });
 
-  // External Heavy-Reasoning Harness Boundary Proxy + Deterministic Local Stub
+  // External Heavy-Reasoning Harness Boundary Proxy + Deterministic Local Stub (docs/CONTRACT.md)
   app.post('/api/harness/run', async (req, res) => {
     const startedAt = Date.now();
     const body = (req.body ?? {}) as {
       objective?: string;
       prompt?: string;
       targetAgent?: string;
+      case_brief?: {
+        case_id?: string;
+        question?: string;
+      };
       state?: {
         docCount?: number;
         docNames?: string[];
@@ -368,11 +803,18 @@ async function startServer() {
       };
     };
 
-    const objective = (body.objective || body.prompt || '').trim().slice(0, 2000);
+    const objective = (body.objective || body.case_brief?.question || body.prompt || '')
+      .trim()
+      .slice(0, 2000);
     if (!objective) {
       res.status(400).json({ error: 'Objective or prompt is required for harness escalation.' });
       return;
     }
+
+    const caseId =
+      typeof body.case_brief?.case_id === 'string' && body.case_brief.case_id.trim()
+        ? body.case_brief.case_id.trim()
+        : `case-${Date.now().toString(36)}`;
 
     const rawDocNames = Array.isArray(body.state?.docNames)
       ? body.state.docNames
@@ -418,6 +860,33 @@ async function startServer() {
       boundary,
     };
 
+    const buildServerCaseReport = (opts: {
+      agentName: string;
+      agentVersion: string;
+      status: 'solved' | 'partial' | 'failed';
+      answer: string;
+      verdict: 'verified' | 'low' | 'rejected';
+      unsupported: string[];
+      tokens?: number;
+    }) => ({
+      case_id: caseId,
+      status: opts.status,
+      answer: opts.answer,
+      claims: evidence.map((ev, idx) => ({
+        text: `Đối chiếu trích đoạn ${ev.docName} (tr.${ev.pageNumber}).`,
+        evidence_refs: [`${ev.docName}#p${ev.pageNumber}`, `brief:${caseId}:ev${idx + 1}`],
+      })),
+      cost: {
+        tokens: opts.tokens ?? 0,
+        seconds: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+        agents: [{ name: opts.agentName, version: opts.agentVersion }],
+      },
+      verifier_verdict: {
+        status: opts.verdict,
+        unsupported_claims: opts.unsupported,
+      },
+    });
+
     const externalUrlRaw = process.env.HARNESS_API_URL?.trim();
     if (externalUrlRaw) {
       const targetUrl = validateExternalHarnessUrl(externalUrlRaw);
@@ -432,6 +901,7 @@ async function startServer() {
             headers,
             body: JSON.stringify({
               ...handoffPayload,
+              case_brief: body.case_brief,
               prompt: objective,
               context: handoffPayload.state,
             }),
@@ -439,16 +909,28 @@ async function startServer() {
           });
           if (upstream.ok) {
             const payload = (await upstream.json()) as Record<string, unknown>;
+            const resolvedName =
+              (typeof payload.targetAgent === 'string' && payload.targetAgent) ||
+              targetAgent ||
+              'external-harness';
             res.json({
               ...payload,
               mode: 'external-harness',
-              targetAgent:
-                (typeof payload.targetAgent === 'string' && payload.targetAgent) ||
-                targetAgent ||
-                'external-harness',
+              targetAgent: resolvedName,
               status: 'completed',
               endpoint: targetUrl.origin,
               elapsedMs: Date.now() - startedAt,
+              case_report:
+                payload.case_report ??
+                buildServerCaseReport({
+                  agentName: resolvedName,
+                  agentVersion: 'external',
+                  status: 'solved',
+                  answer:
+                    (typeof payload.summary === 'string' && payload.summary) || objective,
+                  verdict: evidence.length > 0 ? 'verified' : 'low',
+                  unsupported: [],
+                }),
             });
             return;
           }
@@ -512,15 +994,28 @@ async function startServer() {
         });
 
         const parsed = JSON.parse((response.text ?? '{}').trim());
+        const resolvedName = targetAgent || 'gemini-harness';
+        const summaryText = typeof parsed.summary === 'string' ? parsed.summary : '';
         res.json({
           mode: 'local-adapter',
-          targetAgent: targetAgent || 'gemini-harness',
+          targetAgent: resolvedName,
           status: 'completed',
           endpoint: 'local://harness-adapter (gemini)',
           elapsedMs: Date.now() - startedAt,
-          summary: parsed.summary,
+          summary: summaryText,
           rationale: Array.isArray(parsed.rationale) ? parsed.rationale : [],
           actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+          case_report: buildServerCaseReport({
+            agentName: resolvedName,
+            agentVersion: MODEL,
+            status: 'solved',
+            answer: summaryText,
+            verdict: evidence.length > 0 ? 'verified' : 'low',
+            unsupported:
+              evidence.length === 0
+                ? ['Không có tệp bằng chứng đính kèm — kết quả chỉ dựa trên ngữ cảnh hội thoại.']
+                : [],
+          }),
         });
         return;
       } catch {
@@ -537,6 +1032,7 @@ async function startServer() {
       `## Mục tiêu bàn giao`,
       objective,
       '',
+      `- Case ID: \`${caseId}\``,
       `- Trạng thái kho: ${docCount} tệp${selectedDoc ? ` (đang chọn: ${selectedDoc})` : ''}, ${noteCount} ghi chú`,
       `- Bằng chứng đính kèm: ${evidence.length} trích đoạn`,
       ...(evidence.length > 0
@@ -548,20 +1044,31 @@ async function startServer() {
         : []),
     ];
 
+    const stubSummary = `Đã đóng gói case_brief "${objective.slice(0, 110)}" cùng ${docCount} tệp và ${evidence.length} bằng chứng ở chế độ local stub.`;
+    const stubAgent = targetAgent || 'local-harness-stub';
+
     res.json({
       mode: 'local-stub',
-      targetAgent: targetAgent || 'local-harness-stub',
+      targetAgent: stubAgent,
       status: 'fallback',
       endpoint: 'local://harness-stub (deterministic)',
       elapsedMs: Date.now() - startedAt,
       fallback: true,
-      summary: `Đã đóng gói yêu cầu "${objective.slice(0, 110)}" cùng ${docCount} tệp và ${evidence.length} trích đoạn bằng chứng. Chưa cấu hình HARNESS_API_URL nên hệ thống trả về kế hoạch cục bộ an toàn.`,
+      summary: stubSummary,
       rationale: [
         `Biên bàn giao: chỉ đọc (${boundary.readOnly ? 'read-only' : 'rw'}), tối đa ${boundary.maxActions} hành động cụ thể.`,
         evidence.length > 0
           ? `Trích dẫn ưu tiên: ${evidence[0].docName} (trang ${evidence[0].pageNumber}).`
           : 'Chưa có trích đoạn khớp sẵn — nên kiểm tra kho tài liệu hoặc lưu kế hoạch vào sổ tay.',
       ],
+      case_report: buildServerCaseReport({
+        agentName: stubAgent,
+        agentVersion: 'stub-v0',
+        status: 'partial',
+        answer: stubSummary,
+        verdict: 'low',
+        unsupported: ['Chưa kết nối HARNESS_API_URL hoặc rat_core runner — trả về kế hoạch cục bộ.'],
+      }),
       actions: [
         {
           id: 'act-save-handoff',
@@ -1066,10 +1573,10 @@ async function startServer() {
         contents: `User message: ${message.trim()}\nWorkspace state: ${docCount} files loaded (${filesSummary}).`,
         config: {
           systemInstruction:
-            'You are Chuột, the warm, crisp, zero-friction study & document companion inside RAT Desk. ' +
+            'You are Chuột, the warm, crisp, zero-friction desktop & agent companion inside RAT. ' +
             'Reply in the same language as the user (Vietnamese or English), natural and concise (2-3 sentences max, no emojis). ' +
             'Decide which workspace module best fits what the user wants next: ' +
-            '"translate" (En<->Vi translation), "quiz" (study questions from docs), "notes" (smart notes), "library" (uploading/managing files), or "desk" (general chat / document Q&A). ' +
+            '"extension" (running rat_core agents/race/vitals/history), "notes" (smart Markdown notes), "translate" (En<->Vi translation), "library" (uploading/managing files), or "desk" (general chat / file Q&A). ' +
             'Return strictly valid JSON.',
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1079,7 +1586,7 @@ async function startServer() {
               reply: { type: Type.STRING },
               suggestedModule: {
                 type: Type.STRING,
-                enum: ['desk', 'translate', 'quiz', 'notes', 'library'],
+                enum: ['desk', 'translate', 'extension', 'notes', 'library'],
               },
               suggestedLabel: { type: Type.STRING },
             },
@@ -1094,77 +1601,7 @@ async function startServer() {
         title: parsed.title || 'Chuột nghe đây',
         reply: parsed.reply || '',
         suggestedModule: parsed.suggestedModule || 'desk',
-        suggestedLabel: parsed.suggestedLabel || 'thêm tệp PDF / MD / TXT',
-      });
-    } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ error: formatted.message });
-    }
-  });
-
-  // Page-Cited Study Quiz Generator
-  app.post('/api/quiz', async (req, res) => {
-    try {
-      const { docName, topic = '', count = 4, pages = [] } = req.body as {
-        docName?: string;
-        topic?: string;
-        count?: number;
-        pages?: Array<{ pageNumber: number; heading?: string; text: string }>;
-      };
-
-      if (!Array.isArray(pages) || pages.length === 0) {
-        res.status(400).json({ error: 'Document pages are required to generate a quiz.' });
-        return;
-      }
-
-      const clampedCount = Math.max(1, Math.min(8, Number(count) || 4));
-      const ai = getAiClient();
-      const pageContext = pages
-        .slice(0, 12)
-        .map(
-          (p) =>
-            `[Page ${p.pageNumber}${p.heading ? ` | ${p.heading}` : ''}]\n${p.text.slice(0, 1600)}`
-        )
-        .join('\n\n---\n\n');
-
-      const response = await ai.models.generateContent({
-        model: MODEL,
-        contents: `Document: ${docName || 'Uploaded Document'}\nFocus topic: ${topic.trim() || 'Key concepts across the document'}\nGenerate ${clampedCount} multiple-choice study questions grounded strictly in these pages:\n\n${pageContext}`,
-        config: {
-          systemInstruction:
-            'You are RAT Desk study quiz generator. Create accurate multiple-choice questions strictly grounded in the provided pages. ' +
-            'Each question must have exactly 4 distinct options, a 0-based correctIndex (0..3), a concise explanation, and the exact integer sourcePage number. ' +
-            'Match the document language (Vietnamese or English). No emojis. Return strictly valid JSON.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    question: { type: Type.STRING },
-                    options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    correctIndex: { type: Type.INTEGER },
-                    explanation: { type: Type.STRING },
-                    sourcePage: { type: Type.INTEGER },
-                  },
-                  required: ['question', 'options', 'correctIndex', 'explanation', 'sourcePage'],
-                },
-              },
-            },
-            required: ['title', 'questions'],
-          },
-        },
-      });
-
-      const raw = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(raw);
-      res.json({
-        title: parsed.title || `Ôn tập: ${docName || 'Tài liệu'}`,
-        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+        suggestedLabel: parsed.suggestedLabel || 'mở bảng agent',
       });
     } catch (err) {
       const formatted = formatApiError(err);

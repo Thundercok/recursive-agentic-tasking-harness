@@ -143,24 +143,6 @@ export interface TranslationRecord {
   createdAt: string;
 }
 
-export interface QuizQuestion {
-  id: string;
-  question: string;
-  options: string[];
-  correctIndex: number;
-  explanation: string;
-  sourcePage: number;
-}
-
-export interface QuizSet {
-  id: string;
-  docId: string;
-  docName: string;
-  title: string;
-  questions: QuizQuestion[];
-  createdAt: string;
-}
-
 export interface SmartNote {
   id: string;
   title: string;
@@ -194,7 +176,6 @@ export interface ActiveRoute {
 export type RoutedIntent =
   | { type: 'command'; command: string }
   | { type: 'translate'; text: string; direction: 'en-vi' | 'vi-en' }
-  | { type: 'quiz'; topic: string }
   | { type: 'extension'; extensionId: string; payload: string }
   | { type: 'note'; action: 'open' | 'create'; content: string }
   | { type: 'library' }

@@ -2,7 +2,6 @@ import type { ActiveRoute, RoutedIntent } from '../types';
 import { foldVietnamese } from './hybridSearch';
 import { resolveExtension } from './extensions';
 import type { ExtensionContext } from './extensions';
-import './quizExtension';
 import './harnessExtension';
 import './libraryExtension';
 
@@ -18,20 +17,24 @@ export function detectLanguageDirection(text: string): 'en-vi' | 'vi-en' {
 
 /**
  * Single straightforward intent router mapping prefixes/commands
- * ("dịch", "ghi chú", "ôn tập", "/rat tools", etc.) or plain chat text
+ * ("dịch", "ghi chú", "agent:", "/handoff", "/rat tools", etc.) or plain chat text
  * into a unified ActiveRoute state.
  */
 export function routeInput(rawInput: string, ctx?: Partial<ExtensionContext>): ActiveRoute {
   const trimmed = rawInput.trim();
   const folded = foldVietnamese(trimmed);
 
-  // 1. Slash commands (/rat tools, /rat status, /rat debug, /tools, /debug, etc.)
-  if (/^\/rat(\s|$)/i.test(trimmed) || /^\/(status|search|dedup|tools|help|debug)(\s|$)/i.test(trimmed)) {
+  // 1. Slash commands (/rat ..., /status, /handoff, /vitals, /history, /evolve, /race, /debug)
+  if (
+    /^\/rat(\s|$)/i.test(trimmed) ||
+    /^\/(status|search|dedup|tools|help|debug|handoff|vitals|history|evolve|race)(\s|$)/i.test(trimmed)
+  ) {
     const command = trimmed.startsWith('/rat') ? trimmed : `/rat ${trimmed.slice(1)}`;
+    const isCoreSubView = /^\/rat\s+(handoff|vitals|history|evolve|race)(\s|$)/i.test(command);
     return {
       kind: 'tools',
-      tab: 'desk',
-      toolTag: 'kernel_cli',
+      tab: isCoreSubView ? 'extension' : 'desk',
+      toolTag: isCoreSubView ? 'rat_core' : 'kernel_cli',
       label: `lệnh ${command}`,
       rawInput: trimmed,
       payload: command,
@@ -182,9 +185,6 @@ export function routeComposerIntent(rawInput: string): RoutedIntent {
         content: route.payload,
       };
     case 'extension':
-      if (route.extensionId === 'quiz') {
-        return { type: 'quiz', topic: route.payload };
-      }
       if (route.extensionId === 'library') {
         return { type: 'library' };
       }

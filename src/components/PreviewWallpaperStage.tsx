@@ -62,6 +62,7 @@ export function PreviewWallpaperStage({
 }: PreviewWallpaperStageProps) {
   const dragOffsetRef = useRef<{ dx: number; dy: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [stripExpanded, setStripExpanded] = useState(false);
 
   useEffect(() => {
     if (!dragging) return;
@@ -114,71 +115,86 @@ export function PreviewWallpaperStage({
   }
 
   const isBehindMode = companionState.mode === 'behind_window';
+  const showFullStrip = stripExpanded || companionState.mode !== 'desk_center' || mockWindowVisible;
 
   return (
     <>
-      {/* Subtle, low-contrast desktop wallpaper stage strip (preview/debug only) */}
+      {/* Quiet expandable desktop stage controls (preview/debug only) */}
       <nav
         aria-label="Preview desktop companion states"
         data-testid="wallpaper-stage-strip"
-        className="fixed left-1/2 top-3 z-40 flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--hairline)_75%,transparent)] bg-[color-mix(in_srgb,var(--paper)_56%,transparent)] px-2 py-1 font-sans text-[11px] text-[var(--muted)] backdrop-blur-md transition-opacity duration-200 hover:bg-[color-mix(in_srgb,var(--paper)_82%,transparent)]"
+        className={`fixed top-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--hairline)_75%,transparent)] bg-[color-mix(in_srgb,var(--paper)_62%,transparent)] px-2 py-1 font-sans text-[11px] text-[var(--muted)] backdrop-blur-md transition-all duration-200 hover:bg-[color-mix(in_srgb,var(--paper)_86%,transparent)] ${
+          showFullStrip ? 'left-1/2 w-max -translate-x-1/2 justify-center' : 'right-3.5'
+        }`}
       >
-        <span className="hidden items-center gap-1 px-1.5 font-mono-tabular text-[10px] tracking-wide opacity-75 md:inline-flex">
+        <button
+          type="button"
+          data-testid="stage-toggle-btn"
+          aria-expanded={showFullStrip}
+          onClick={() => setStripExpanded((v) => !v)}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-0.5 font-mono-tabular text-[10.5px] tracking-wide text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
+          title="Mở/thu gọn thanh thử nghiệm vị trí Chuột"
+        >
           <Layers className="h-3 w-3" />
           <span>stage</span>
-        </span>
+        </button>
 
-        {STAGE_BUTTONS.map((btn) => {
-          const active = companionState.mode === btn.mode;
-          return (
+        {showFullStrip && (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--hairline)] opacity-70" />
+
+            {STAGE_BUTTONS.map((btn) => {
+              const active = companionState.mode === btn.mode;
+              return (
+                <button
+                  key={btn.mode}
+                  type="button"
+                  data-testid={`stage-btn-${btn.mode}`}
+                  aria-pressed={active}
+                  onClick={() => onSelectMode(btn.mode)}
+                  className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-0.5 transition-colors ${
+                    active
+                      ? 'bg-[color-mix(in_srgb,var(--accent)_18%,var(--paper))] font-medium text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--accent)_45%,transparent)]'
+                      : 'text-[var(--muted)] hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <span className="hidden sm:inline">{btn.label}</span>
+                  <span className="sm:hidden">{btn.shortLabel}</span>
+                </button>
+              );
+            })}
+
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--hairline)] opacity-70" />
+
             <button
-              key={btn.mode}
               type="button"
-              data-testid={`stage-btn-${btn.mode}`}
-              aria-pressed={active}
-              onClick={() => onSelectMode(btn.mode)}
-              className={`cursor-pointer rounded-full px-2.5 py-1 transition-colors ${
-                active
-                  ? 'bg-[color-mix(in_srgb,var(--accent)_18%,var(--paper))] font-medium text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--accent)_45%,transparent)]'
+              data-testid="stage-btn-nudge"
+              onClick={onSendNudge}
+              className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[var(--muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]"
+            >
+              <Bell className="h-3 w-3 text-[var(--accent)]" />
+              <span>Send Nudge</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="stage-btn-mock-window"
+              aria-pressed={mockWindowVisible}
+              onClick={onToggleMockWindow}
+              title="Bật/tắt cửa sổ ứng dụng mô phỏng để kéo thử"
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 transition-colors ${
+                mockWindowVisible
+                  ? 'bg-[color-mix(in_srgb,var(--ink)_10%,transparent)] text-[var(--ink)]'
                   : 'text-[var(--muted)] hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]'
               }`}
             >
-              <span className="hidden sm:inline">{btn.label}</span>
-              <span className="sm:hidden">{btn.shortLabel}</span>
+              <AppWindow className="h-3 w-3" />
+              <span className="hidden lg:inline">App Window</span>
             </button>
-          );
-        })}
+          </>
+        )}
 
-        <span
-          aria-hidden="true"
-          className="mx-0.5 h-3.5 w-px bg-[var(--hairline)] opacity-70"
-        />
-
-        <button
-          type="button"
-          data-testid="stage-btn-nudge"
-          onClick={onSendNudge}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[var(--muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]"
-        >
-          <Bell className="h-3 w-3 text-[var(--accent)]" />
-          <span>Send Nudge</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="stage-btn-mock-window"
-          aria-pressed={mockWindowVisible}
-          onClick={onToggleMockWindow}
-          title="Bật/tắt cửa sổ ứng dụng mô phỏng để kéo thử"
-          className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 transition-colors ${
-            mockWindowVisible
-              ? 'bg-[color-mix(in_srgb,var(--ink)_10%,transparent)] text-[var(--ink)]'
-              : 'text-[var(--muted)] hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]'
-          }`}
-        >
-          <AppWindow className="h-3 w-3" />
-          <span className="hidden lg:inline">App Window</span>
-        </button>
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--hairline)] opacity-70" />
 
         <button
           type="button"
@@ -186,7 +202,7 @@ export function PreviewWallpaperStage({
           onClick={onOpenQuickHelp}
           aria-label="Mở bảng phím tắt Quick Help (?)"
           title="Phím tắt (?)"
-          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[var(--muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-1.5 py-0.5 text-[var(--muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--sticker)_70%,transparent)] hover:text-[var(--ink)]"
         >
           <HelpCircle className="h-3.5 w-3.5" />
           <span className="font-mono-tabular text-[10.5px]">?</span>

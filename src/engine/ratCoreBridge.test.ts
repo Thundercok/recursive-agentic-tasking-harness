@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeOverallHealth,
+  formatQuotaCompact,
+  formatTokensCompact,
+  formatVitalsCompact,
+  mapVitalsLevelToHealth,
+  normalizeRatCoreEvolve,
+  normalizeRatCoreHistory,
+  normalizeRatCoreStatus,
+  normalizeRatCoreVitals,
+  resolveActiveRuntime,
+  validateRaceLanes,
+} from './ratCoreBridge';
+
+test('maps vitals levels to explicit ok/drifting/rot health states', () => {
+  assert.equal(mapVitalsLevelToHealth('green'), 'ok');
+  assert.equal(mapVitalsLevelToHealth('yellow'), 'drifting');
+  assert.equal(mapVitalsLevelToHealth('red'), 'rot');
+
+  assert.equal(
+    computeOverallHealth([
+      {
+        source: 'claude',
+        context_tokens: 40000,
+        context_limit: 200000,
+        context_pct: 20,
+        remaining_pct: 80,
+        compactions: 0,
+        corrections: 0,
+        level: 'green',
+      },
+      {
+        source: 'antigravity',
+        context_tokens: 420000,
+        context_limit: 640000,
+        context_pct: 65.6,
+        remaining_pct: 34.4,
+        compactions: 1,
+        corrections: 2,
+        level: 'yellow',
+      },
+    ]),
+    'drifting'
+  );
+});
+
+test('formats quota strings accurately for exact, estimated, local unlimited, and offline runtimes', () => {
+  assert.equal(
+    formatQuotaCompact({
+      name: 'claude',
+      available: true,
+      healthy: true,
+      note: 'ready',
+      d7_rem: 82,
+      h5_rem: 91,
+      quota_source: 'exact',
+      quota_age_seconds: 120,
+    }),
+    '7d 82% · 5h 91%'
+  );
+
+  assert.equal(
+    formatQuotaCompact({
+      name: 'agy-claude',
+      available: true,
+      healthy: true,
+      note: 'ready',
+      d7_rem: 64.4,
+      h5_rem: null,
+      quota_source: 'estimated',
+      quota_age_seconds: 300,
+    }),
+    '7d ~64%'
+  );
+
+  assert.equal(
+    formatQuotaCompact({
+      name: 'ollama',
+      available: true,
+      healthy: true,
+      note: '∞ local',
+      d7_rem: null,
+      h5_rem: null,
+      quota_source: 'unlimited',
+      quota_age_seconds: null,
+    }),
+    '∞ local'
+  );
+
+  assert.equal(
+    formatQuotaCompact({
+      name: 'gemini',
+      available: false,
+      healthy: false,
+      note: 'not installed',
+      d7_rem: null,
+      h5_rem: null,
+      quota_source: 'none',
+      quota_age_seconds: null,
+    }),
+    'off'
+  );
+});
+
+test('validates race lane allowlist and minimum/maximum bounds', () => {
+  const ok = validateRaceLanes(['agy-claude', 'ollama', 'ollama']);
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.deepEqual(ok.lanes, ['agy-claude', 'ollama']);
+  }
+
+  const tooFew = validateRaceLanes(['ollama']);
+  assert.equal(tooFew.ok, false);
+
+  const badLane = validateRaceLanes(['ollama', 'rm -rf /']);
+  assert.equal(badLane.ok, false);
+});
+
+test('normalizes status, vitals, history, and evolve payloads safely with honest offline defaults', () => {
+  const offline = normalizeRatCoreStatus(null);
+  assert.equal(offline.available, false);
+  assert.equal(offline.runtimes.length, 0);
+
+  const status = normalizeRatCoreStatus({
+    available: true,
+    auto_triage: true,
+    local_model: 'qwen2.5:7b',
+    route: { agent: 'agy-claude', reason: 'auto', triaged_local: false },
+    runtimes: [
+      {
+        name: 'agy-claude',
+        available: true,
+        healthy: true,
+        note: '7d ~72%',
+        d7_rem: 72,
+        h5_rem: 85,
+        quota_source: 'estimated',
+      },
+      {
+        name: 'ollama',
+        available: true,
+        healthy: true,
+        note: '∞ local',
+        quota_source: 'unlimited',
+      },
+    ],
+  });
+  assert.equal(resolveActiveRuntime(status, 'auto')?.name, 'agy-claude');
+  assert.equal(resolveActiveRuntime(status, 'ollama')?.name, 'ollama');
+
+  const vitals = normalizeRatCoreVitals({
+    available: true,
+    sessions: [
+      {
+        source: 'claude',
+        context_tokens: 102000,
+        context_limit: 200000,
+        context_pct: 51,
+        remaining_pct: 49,
+        compactions: 0,
+        corrections: 1,
+        level: 'green',
+      },
+    ],
+  });
+  assert.equal(formatVitalsCompact(vitals), 'C:49%');
+  assert.equal(vitals.overall, 'ok');
+
+  const hist = normalizeRatCoreHistory({
+    available: true,
+    entries: [
+      {
+        task_id: 'wakeup-ollama-abc123',
+        agent: 'ollama',
+        version: 'qwen2.5:7b',
+        tokens: 1420,
+        seconds: 3.4,
+        verdict: 'verified',
+        raw_log_paths: ['/tmp/wakeup-ollama-abc123.json'],
+        timestamp: '2026-12-04T09:00:00Z',
+      },
+    ],
+  });
+  assert.equal(hist.entries.length, 1);
+  assert.equal(formatTokensCompact(hist.entries[0].tokens), '1.4k');
+
+  const evolve = normalizeRatCoreEvolve({
+    available: true,
+    total_runs: 5,
+    by_agent: {
+      ollama: { runs: 3, verified_pct: 100, rejected: 0, avg_seconds: 2.1, avg_tokens: 900 },
+    },
+    corrected_count: 1,
+    wasted_cloud_count: 0,
+    recommendations: ['Keep auto-triage ON'],
+  });
+  assert.equal(evolve.by_agent.length, 1);
+  assert.equal(evolve.by_agent[0].agent, 'ollama');
+  assert.equal(evolve.by_agent[0].verified_pct, 100);
+});

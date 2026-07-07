@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { routeComposerIntent, routeInput } from './goalRouter';
 
-test('routeInput maps /rat tools and slash commands to tools route', () => {
+test('routeInput maps /rat tools and rat_core slash commands cleanly', () => {
   const r1 = routeInput('/rat tools');
   assert.equal(r1.kind, 'tools');
   assert.equal(r1.tab, 'desk');
@@ -16,12 +16,29 @@ test('routeInput maps /rat tools and slash commands to tools route', () => {
   assert.equal(r3.kind, 'tools');
   assert.equal(r3.payload, '/rat debug');
 
-  const r4 = routeInput('/rat debug');
+  const r4 = routeInput('/handoff');
   assert.equal(r4.kind, 'tools');
-  assert.equal(r4.payload, '/rat debug');
+  assert.equal(r4.tab, 'extension');
+  assert.equal(r4.toolTag, 'rat_core');
+  assert.equal(r4.payload, '/rat handoff');
+
+  const r5 = routeInput('/vitals');
+  assert.equal(r5.kind, 'tools');
+  assert.equal(r5.tab, 'extension');
+  assert.equal(r5.payload, '/rat vitals');
+
+  const r6 = routeInput('/history');
+  assert.equal(r6.kind, 'tools');
+  assert.equal(r6.tab, 'extension');
+  assert.equal(r6.payload, '/rat history');
+
+  const r7 = routeInput('/evolve');
+  assert.equal(r7.kind, 'tools');
+  assert.equal(r7.tab, 'extension');
+  assert.equal(r7.payload, '/rat evolve');
 });
 
-test('routeInput maps dịch, ghi chú, ôn tập prefixes to their dedicated routes', () => {
+test('routeInput maps dịch, ghi chú, and agent prefixes to their dedicated routes', () => {
   const tr = routeInput('dịch: Modular agents stay calm');
   assert.equal(tr.kind, 'translate');
   assert.equal(tr.tab, 'translate');
@@ -41,18 +58,18 @@ test('routeInput maps dịch, ghi chú, ôn tập prefixes to their dedicated ro
   assert.equal(noteBare.kind, 'notes');
   assert.equal(noteBare.payload, '');
 
-  const quiz = routeInput('ôn tập: Cây đỏ-đen');
-  assert.equal(quiz.kind, 'extension');
-  assert.equal(quiz.extensionId, 'quiz');
-  assert.equal(quiz.tab, 'extension');
-  assert.equal(quiz.payload, 'Cây đỏ-đen');
+  const agent = routeInput('agent: kiểm tra quota các lane');
+  assert.equal(agent.kind, 'extension');
+  assert.equal(agent.extensionId, 'harness');
+  assert.equal(agent.tab, 'extension');
+  assert.equal(agent.payload, 'kiểm tra quota các lane');
 });
 
 test('routeInput maps plain chat text to chat route and preserves ROADMAP 0.1 search guards', () => {
-  const chat = routeInput('chào Chuột, hôm nay học gì?');
+  const chat = routeInput('chào Chuột, hôm nay làm gì?');
   assert.equal(chat.kind, 'chat');
   assert.equal(chat.tab, 'desk');
-  assert.equal(chat.payload, 'chào Chuột, hôm nay học gì?');
+  assert.equal(chat.payload, 'chào Chuột, hôm nay làm gì?');
 
   assert.equal(routeInput('AI ethics report').kind, 'search');
   assert.equal(routeInput('sao chép file').kind, 'search');
@@ -66,7 +83,7 @@ test('routeComposerIntent stays compatible with routeInput', () => {
   assert.equal(explicit.direction, 'vi-en');
 
   const pastedParagraph = routeComposerIntent(
-    'Local processing is the default for supported workflows in this desktop assistant toolkit because students prefer keeping coursework documents private on their own machines without uploading sensitive project files.'
+    'Local processing is the default for supported workflows in this desktop assistant toolkit because engineers prefer keeping repository artifacts private on their own machines without uploading sensitive project files.'
   );
   assert.equal(pastedParagraph.type, 'translate');
   assert.equal(pastedParagraph.direction, 'en-vi');
