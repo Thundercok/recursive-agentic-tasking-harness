@@ -1,11 +1,12 @@
 """Slash command table, fzf pickers, and cross-project session switcher for wakeup."""
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from rich.console import Console
@@ -15,11 +16,11 @@ from rich.panel import Panel
 from rat_core.engine import WakeupEngine, diff_stats, format_age, smooth_bar
 from rat_core.ledger import StateEvent
 from rat_core.models import models_for_agent
-from rat_core.picker import inline_agent_palette_async, inline_select, inline_select_async
+from rat_core.picker import inline_agent_palette_async, inline_multiselect_async, inline_select, inline_select_async
 from rat_core.runlog import read_entries
 from rat_core.runtime import ExecutionManager, format_step_phrase
 from rat_core.session import SessionConfig, SessionManager, session_key
-from rat_core.token_diet import format_diet_report
+from rat_core.token_diet import format_diet_report, scout_candidate_targets
 from rat_core.ui import (
     AGENT_MODES,
     EFFORT_LEVELS,
@@ -50,6 +51,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/steps", "expand the last turn's activity tree"),
     ("/apply", "preview and apply changes from an isolated worktree"),
     ("/assist", "toggle human-assist token-saver pre-flight (on/off)"),
+    ("/pin", "open multi-select Smart Context Tray (/pin [prompt] or ^G)"),
     ("/lean", "toggle lean mode (--disable-slash-commands, on/off)"),
     ("/diet", "show cumulative token savings ledger"),
     ("/status", "compact runtime, quota & active session summary"),
@@ -204,6 +206,27 @@ def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
     return files
 
 
+def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
+    """Return `(symbol_name, Lstart-end)` pairs for top-level defs/classes and methods."""
+    try:
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return []
+    out: list[tuple[str, str]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+            out.append((node.name, f"L{node.lineno}-{e_ln}"))
+        elif isinstance(node, ast.ClassDef):
+            e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+            out.append((node.name, f"L{node.lineno}-{e_ln}"))
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    se = int(getattr(sub, "end_lineno", sub.lineno) or sub.lineno)
+                    out.append((f"{node.name}.{sub.name}", f"L{sub.lineno}-{se}"))
+    return out
+
+
 def _build_completer():
     from prompt_toolkit.completion import Completer, Completion
 
@@ -218,8 +241,18 @@ def _build_completer():
                 return
             word = document.get_word_before_cursor(WORD=True)
             if word.startswith("@"):
-                query = word[1:].lower()
                 cwd = Path.cwd().resolve()
+                raw_at = word[1:]
+                if "#" in raw_at:
+                    rel_part, sym_q = raw_at.split("#", 1)
+                    py_file = (cwd / rel_part).resolve()
+                    if py_file.is_file() and py_file.suffix.lower() == ".py":
+                        sym_q_low = sym_q.lower()
+                        for sym, span in _list_python_symbols(py_file):
+                            if not sym_q_low or sym_q_low in sym.lower():
+                                yield Completion(f"@{rel_part}#{sym}", start_position=-len(word), display_meta=span)
+                    return
+                query = raw_at.lower()
                 for rel in _list_repo_files(cwd):
                     if not query or query in rel.lower():
                         yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
@@ -305,6 +338,7 @@ class CommandContext:
     cwd: Path
     chat_id: str
     confirm_exit: bool = False
+    dismissed_rot_chats: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -323,6 +357,130 @@ async def pick_agent_or_setting_async(ctx: CommandContext) -> None:
     _invalidate_toolbar_cache()
     m_lbl = f" · {new_cfg.model}" if new_cfg.model else ""
     print(f"\033[36m  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]\033[0m")
+
+
+async def run_doctor_async(ctx: CommandContext) -> None:
+    """Guided 1-key recovery for bloat, sludge, spinning, or thrashing."""
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
+    print(f"  \033[{col}m♥ {h.score}% ({h.syndrome})\033[0m \033[2m· {h.reason}\033[0m")
+
+    all_opts: dict[str, tuple[str, str]] = {
+        "trim": ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
+        "rewind": ("rewind", "Rewind last turn (/rewind 1 · clear from model memory)"),
+        "plan": ("plan", "Switch to read-only plan mode (/plan)"),
+        "handoff": ("handoff", "Full /handoff to fresh chat"),
+        "keep": ("keep", "Keep chatting as-is"),
+    }
+    order = ["trim", "rewind", "plan", "handoff", "keep"]
+    if h.syndrome in ("spinning", "thrashing"):
+        order = ["rewind", "plan", "trim", "handoff", "keep"]
+    elif h.syndrome == "bloat":
+        order = ["handoff", "trim", "rewind", "plan", "keep"]
+
+    opts = [all_opts[k] for k in order]
+    pick_h, _ = await inline_select_async(f"doctor · {h.syndrome}", opts)
+    if not pick_h or pick_h == "keep":
+        return
+    if pick_h == "trim":
+        before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+        ctx.dismissed_rot_chats.discard(skey)
+        _invalidate_toolbar_cache()
+        print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
+    elif pick_h == "rewind":
+        dispatch_command("/rewind 1", ctx)
+    elif pick_h == "plan":
+        ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
+        _invalidate_toolbar_cache()
+        print("\033[33m  mode ▸ plan (read-only)\033[0m")
+    elif pick_h == "handoff":
+        pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
+        ctx.chat_id = pkt.new_chat_id
+        ctx.dismissed_rot_chats.discard(skey)
+        ctx.engine.store.record_diet_savings(
+            ctx.sessions.state,
+            "handoff_saved_tokens",
+            max(0, pkt.tokens_before - pkt.tokens_after),
+        )
+        _invalidate_toolbar_cache()
+        print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+
+
+async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_draft: bool = False) -> str | None:
+    """Multi-select Smart Context Tray (`/pin [prompt]` or `Ctrl+G` on live draft)."""
+    clean = raw_prompt.strip()
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=2)
+    recent_err = turns[-1].response if turns else ""
+    hits = scout_candidate_targets(
+        clean,
+        ctx.cwd,
+        max_hits=6,
+        recent_error_text=recent_err,
+        include_ambient=True,
+    )
+    if not hits:
+        if for_draft:
+            print("\033[2m  (no matching symbols, git diffs, or tracebacks found)\033[0m")
+            return None
+        print("\033[2m  (no matching repo symbols found — sending raw prompt)\033[0m")
+        return clean or None
+
+    badges = {
+        "traceback": "\033[31m[err]\033[0m ",
+        "diff": "\033[33m[diff]\033[0m",
+        "caller": "\033[35m[call]\033[0m",
+        "symbol": "\033[36m[sym]\033[0m ",
+        "file": "\033[2m[file]\033[0m",
+    }
+    by_key: dict[str, object] = {}
+    choices: list[tuple[str, str]] = []
+    pre: set[str] = set()
+    for idx_h, h in enumerate(hits):
+        k = f"hit:{idx_h}"
+        by_key[k] = h
+        sym_s = f"#{h.symbol}" if h.symbol else ""
+        b = badges.get(h.source, "\033[2m[ref]\033[0m ")
+        prev_s = f"  \033[2m{h.preview[:42]}\033[0m" if h.preview else ""
+        choices.append((k, f"{b} @{h.rel_path}{sym_s} \033[2m(L{h.start_line}-{h.end_line})\033[0m{prev_s}"))
+        if h.score >= 12 and len(pre) < 2:
+            pre.add(k)
+    if not for_draft:
+        choices.append(("__RAW__", "Send raw prompt (let agent search)"))
+
+    picked_keys = await inline_multiselect_async("⚡ smart context tray", choices, preselected=pre)
+    if not picked_keys:
+        return None
+    if picked_keys == ["__RAW__"]:
+        return clean or None
+
+    refs: list[str] = []
+    est_save = 0
+    for pk in picked_keys:
+        h = by_key.get(pk)
+        if h is None:
+            continue
+        ref = f"@{h.rel_path}:{h.start_line}-{h.end_line}"  # type: ignore[attr-defined]
+        if ref not in refs and ref not in raw_prompt:
+            refs.append(ref)
+            est_save += int(h.est_saved_tokens)  # type: ignore[attr-defined]
+
+    if not refs:
+        return clean or None
+
+    if for_draft:
+        new_draft = (raw_prompt.rstrip() + " " + " ".join(refs)).strip()
+        ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, new_draft)
+        print(f"  \033[36m+ pinned into draft:\033[0m {' '.join(refs)}")
+        return new_draft
+
+    ctx.engine.store.record_diet_savings(ctx.sessions.state, "slice_saved_tokens", est_save)
+    return (
+        f"{clean} {' '.join(refs)}\n"
+        "[PINNED SCOPE: Focus on attached slices first; skip broad repo search unless needed.]"
+    ).strip()
 
 
 async def pick_and_switch_session_async(ctx: CommandContext) -> None:
@@ -458,6 +616,130 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
     _invalidate_toolbar_cache()
     m_lbl = f" · {new_cfg.model}" if new_cfg.model else ""
     print(f"\033[36m  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]\033[0m")
+
+
+async def run_doctor_async(ctx: CommandContext) -> None:
+    """Guided 1-key recovery for bloat, sludge, spinning, or thrashing."""
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
+    print(f"  \033[{col}m♥ {h.score}% ({h.syndrome})\033[0m \033[2m· {h.reason}\033[0m")
+
+    all_opts: dict[str, tuple[str, str]] = {
+        "trim": ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
+        "rewind": ("rewind", "Rewind last turn (/rewind 1 · clear from model memory)"),
+        "plan": ("plan", "Switch to read-only plan mode (/plan)"),
+        "handoff": ("handoff", "Full /handoff to fresh chat"),
+        "keep": ("keep", "Keep chatting as-is"),
+    }
+    order = ["trim", "rewind", "plan", "handoff", "keep"]
+    if h.syndrome in ("spinning", "thrashing"):
+        order = ["rewind", "plan", "trim", "handoff", "keep"]
+    elif h.syndrome == "bloat":
+        order = ["handoff", "trim", "rewind", "plan", "keep"]
+
+    opts = [all_opts[k] for k in order]
+    pick_h, _ = await inline_select_async(f"doctor · {h.syndrome}", opts)
+    if not pick_h or pick_h == "keep":
+        return
+    if pick_h == "trim":
+        before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+        ctx.dismissed_rot_chats.discard(skey)
+        _invalidate_toolbar_cache()
+        print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
+    elif pick_h == "rewind":
+        dispatch_command("/rewind 1", ctx)
+    elif pick_h == "plan":
+        ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
+        _invalidate_toolbar_cache()
+        print("\033[33m  mode ▸ plan (read-only)\033[0m")
+    elif pick_h == "handoff":
+        pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
+        ctx.chat_id = pkt.new_chat_id
+        ctx.dismissed_rot_chats.discard(skey)
+        ctx.engine.store.record_diet_savings(
+            ctx.sessions.state,
+            "handoff_saved_tokens",
+            max(0, pkt.tokens_before - pkt.tokens_after),
+        )
+        _invalidate_toolbar_cache()
+        print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+
+
+async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_draft: bool = False) -> str | None:
+    """Multi-select Smart Context Tray (`/pin [prompt]` or `Ctrl+G` on live draft)."""
+    clean = raw_prompt.strip()
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=2)
+    recent_err = turns[-1].response if turns else ""
+    hits = scout_candidate_targets(
+        clean,
+        ctx.cwd,
+        max_hits=6,
+        recent_error_text=recent_err,
+        include_ambient=True,
+    )
+    if not hits:
+        if for_draft:
+            print("\033[2m  (no matching symbols, git diffs, or tracebacks found)\033[0m")
+            return None
+        print("\033[2m  (no matching repo symbols found — sending raw prompt)\033[0m")
+        return clean or None
+
+    badges = {
+        "traceback": "\033[31m[err]\033[0m ",
+        "diff": "\033[33m[diff]\033[0m",
+        "caller": "\033[35m[call]\033[0m",
+        "symbol": "\033[36m[sym]\033[0m ",
+        "file": "\033[2m[file]\033[0m",
+    }
+    by_key: dict[str, object] = {}
+    choices: list[tuple[str, str]] = []
+    pre: set[str] = set()
+    for idx_h, h in enumerate(hits):
+        k = f"hit:{idx_h}"
+        by_key[k] = h
+        sym_s = f"#{h.symbol}" if h.symbol else ""
+        b = badges.get(h.source, "\033[2m[ref]\033[0m ")
+        prev_s = f"  \033[2m{h.preview[:42]}\033[0m" if h.preview else ""
+        choices.append((k, f"{b} @{h.rel_path}{sym_s} \033[2m(L{h.start_line}-{h.end_line})\033[0m{prev_s}"))
+        if h.score >= 12 and len(pre) < 2:
+            pre.add(k)
+    if not for_draft:
+        choices.append(("__RAW__", "Send raw prompt (let agent search)"))
+
+    picked_keys = await inline_multiselect_async("⚡ smart context tray", choices, preselected=pre)
+    if not picked_keys:
+        return None
+    if picked_keys == ["__RAW__"]:
+        return clean or None
+
+    refs: list[str] = []
+    est_save = 0
+    for pk in picked_keys:
+        h = by_key.get(pk)
+        if h is None:
+            continue
+        ref = f"@{h.rel_path}:{h.start_line}-{h.end_line}"  # type: ignore[attr-defined]
+        if ref not in refs and ref not in raw_prompt:
+            refs.append(ref)
+            est_save += int(h.est_saved_tokens)  # type: ignore[attr-defined]
+
+    if not refs:
+        return clean or None
+
+    if for_draft:
+        new_draft = (raw_prompt.rstrip() + " " + " ".join(refs)).strip()
+        ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, new_draft)
+        print(f"  \033[36m+ pinned into draft:\033[0m {' '.join(refs)}")
+        return new_draft
+
+    ctx.engine.store.record_diet_savings(ctx.sessions.state, "slice_saved_tokens", est_save)
+    return (
+        f"{clean} {' '.join(refs)}\n"
+        "[PINNED SCOPE: Focus on attached slices first; skip broad repo search unless needed.]"
+    ).strip()
 
 
 def pick_and_switch_session(ctx: CommandContext) -> None:
@@ -717,6 +999,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
 
     if line in ("/new", "/reset") or line.startswith("/new "):
         title = line[4:].strip() or None if line.startswith("/new ") else None
+        ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
         ctx.chat_id = store.create_chat(ctx.cwd, ctx.sessions.state, title=title)
         _invalidate_toolbar_cache()
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
@@ -726,6 +1009,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         if not store.load_turns(ctx.cwd, chat_id=ctx.chat_id):
             print("\033[2m  nothing to handoff yet\033[0m")
             return CommandResult()
+        ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
         print("\033[2m  · running handoff [ollama]...\033[0m")
         pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
         ctx.chat_id = pkt.new_chat_id
@@ -919,6 +1203,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print("\033[2m  nothing to trim yet\033[0m")
             return CommandResult()
         before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+        ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
         _invalidate_toolbar_cache()
         print(f"\033[32m  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept)\033[0m")
         return CommandResult()
@@ -931,6 +1216,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print("\033[2m  no turns to rewind\033[0m")
             return CommandResult()
         skey = session_key(ctx.cwd, ctx.chat_id)
+        ctx.dismissed_rot_chats.discard(skey)
         ctx.engine.warm_pool.close_session(skey)
         store.clear_conversation_ids_for_chat(ctx.cwd, ctx.sessions.state, chat_id=ctx.chat_id)
         _invalidate_toolbar_cache()
@@ -1223,7 +1509,28 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
         print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
         print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
-        print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^P proj · ^O switch · ^N new · ^X archive · ^R history · ^Z suspend · Alt+Enter newline\033[0m")
+        print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · ^Z suspend · Alt+Enter newline\033[0m")
         return CommandResult()
+
+    if line == "/doctor":
+        turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+        h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+        if not turns or h.level == "ok":
+            print(f"\033[32m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
+        else:
+            print(f"\033[33m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
+            print(f"\033[2m  prescription: {h.prescription}\033[0m")
+        return CommandResult()
+
+    if line == "/pin" or line.startswith("/pin "):
+        raw_p = line[4:].strip()
+        if not raw_p:
+            print("\033[2m  usage: /pin <prompt>  (or type @file#Symbol / @file:start-end inline; Tab completes both)\033[0m")
+            return CommandResult()
+        hits = scout_candidate_targets(raw_p, ctx.cwd)
+        if hits:
+            top_refs = " ".join(f"@{h.rel_path}:{h.start_line}-{h.end_line}" for h in hits[:3])
+            return CommandResult(handled=True, inline_prompt=f"{raw_p} {top_refs}")
+        return CommandResult(handled=True, inline_prompt=raw_p)
 
     return CommandResult(handled=False)

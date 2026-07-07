@@ -1300,3 +1300,62 @@ def test_surgical_recovery_rewind_and_inplace_trim(tmp_path: Path) -> None:
     # /rewind pops last turn cleanly
     popped = eng.store.pop_turns(tmp_path, count=1, chat_id=cid)
     assert len(popped) == 1 and popped[0].agent == "trim"
+
+
+def test_conversational_prompts_never_match_substring_symbols_or_hijack_submit(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.document import Document
+    from rich.console import Console
+    from rat_core.commands import CommandContext, _build_completer
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.runtime import ExecutionManager
+    from rat_core.session import SessionManager
+    from rat_core.shell import _assist_and_submit_async
+    from rat_core.token_diet import detect_local_action, scout_candidate_targets
+    from rat_core.ui import ShellEventView
+
+    # Reproduce exact verified-document-intake symbols that triggered substring false positives
+    (tmp_path / "audits" / "real_handwriting").mkdir(parents=True)
+    (tmp_path / "audits" / "verifier_coverage").mkdir(parents=True)
+    (tmp_path / "audits" / "verifier_eval").mkdir(parents=True)
+    (tmp_path / "audits" / "real_handwriting" / "analyze_real.py").write_text("def synthetic_side_b():\n    return 1\n")
+    (tmp_path / "audits" / "verifier_coverage" / "audit.py").write_text("def best_strength():\n    return 2\n")
+    (tmp_path / "audits" / "verifier_eval" / "run.py").write_text("def _other_date():\n    return 3\n\ndef _other_digits():\n    return 4\n")
+
+    assert scout_candidate_targets("idk, làm the best", tmp_path) == []
+    assert scout_candidate_targets("what is the other option", tmp_path) == []
+    hits = scout_candidate_targets("fix synthetic_side_b", tmp_path)
+    assert hits and hits[0].symbol == "synthetic_side_b"
+
+    # Ambiguous single words must NOT hijack normal chat as local commands
+    assert detect_local_action("status") is None
+    assert detect_local_action("test") is None
+    assert detect_local_action("git status") is not None
+    assert detect_local_action("run pytest") is not None
+
+    # @file#Symbol Tab-completion works on .py files
+    monkeypatch.chdir(tmp_path)
+    comp = _build_completer()
+    doc = Document("@audits/real_handwriting/analyze_real.py#syn")
+    completions = list(comp.get_completions(doc, CompleteEvent()))
+    assert [c.text for c in completions] == ["@audits/real_handwriting/analyze_real.py#synthetic_side_b"]
+
+    # _assist_and_submit_async must submit normal & code prompts directly without inline_select_async
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store)
+    rt = ExecutionManager(eng, sm)
+    view = ShellEventView(eng, sm, rt)
+    ctx = CommandContext(eng, sm, rt, view, Console(), tmp_path, "c1")
+
+    submitted: list[str] = []
+    monkeypatch.setattr(rt, "submit", lambda _cwd, _cid, prompt, **_kw: (submitted.append(prompt) or ("started", None, [])))
+
+    async def fail_select(*_a, **_kw):
+        raise AssertionError("inline_select_async should not be called on normal chat submit")
+
+    monkeypatch.setattr("rat_core.shell.inline_select_async", fail_select)
+    asyncio.run(_assist_and_submit_async(ctx, "idk, làm the best"))
+    asyncio.run(_assist_and_submit_async(ctx, "fix synthetic_side_b"))
+    assert submitted == ["idk, làm the best", "fix synthetic_side_b"]

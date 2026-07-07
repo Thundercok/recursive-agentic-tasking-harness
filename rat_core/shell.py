@@ -17,12 +17,14 @@ from rat_core.commands import (
     pick_agent_or_setting_async,
     pick_and_switch_session_async,
     pick_project_async,
+    pin_prompt_slices_async,
+    run_doctor_async,
 )
-from rat_core.engine import WakeupEngine, classify_intent, diff_stats
+from rat_core.engine import WakeupEngine, diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
 from rat_core.session import SessionConfig, SessionManager, session_key
-from rat_core.token_diet import detect_local_action, scout_candidate_targets
+from rat_core.token_diet import detect_local_action
 from rat_core.ui import (
     ShellEventView,
     TerminalPrompter,
@@ -125,6 +127,8 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 "⚡ local assist (save ~25k tok)",
                 [("local", desc), ("cloud", "Send to cloud agent anyway")],
             )
+            if pick is None:
+                return
             if pick == "local":
                 ctx.engine.store.record_diet_savings(ctx.sessions.state, "local_intercept_saved_tokens", 25_000)
                 res = dispatch_command(local_cmd, ctx)
@@ -135,7 +139,9 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
         turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
         health = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
-        if health.level == "rot":
+        if health.level == "rot" and (
+            skey not in ctx.dismissed_rot_chats or health.last_tokens >= int(health.token_cap * 0.95)
+        ):
             opts: list[tuple[str, str]] = [
                 ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
                 ("rewind", "Rewind last bad turn (/rewind 1)"),
@@ -147,8 +153,11 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 f"⚡ health {health.score}% ({health.syndrome}) — recover first?",
                 opts,
             )
+            if pick_h is None:
+                return
             if pick_h == "trim":
                 before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+                ctx.dismissed_rot_chats.discard(skey)
                 _invalidate_toolbar_cache()
                 print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
             elif pick_h == "rewind":
@@ -161,39 +170,15 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
             elif pick_h == "handoff":
                 pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
                 ctx.chat_id = pkt.new_chat_id
+                ctx.dismissed_rot_chats.discard(skey)
                 ctx.engine.store.record_diet_savings(
                     ctx.sessions.state,
                     "handoff_saved_tokens",
                     max(0, pkt.tokens_before - pkt.tokens_after),
                 )
                 print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
-
-        if classify_intent(prompt_text) == "repo" and "@" not in prompt_text:
-            hits = scout_candidate_targets(prompt_text, ctx.cwd)
-            if hits:
-                top_refs = " ".join(f"@{h.rel_path}:{h.start_line}-{h.end_line}" for h in hits[:3])
-                est_save = sum(h.est_saved_tokens for h in hits[:3])
-                choices: list[tuple[str, str]] = [
-                    ("all", f"Pin top {min(3, len(hits))} slice(s): {top_refs} (~{max(1, est_save // 1000)}k tok saved)"),
-                ]
-                for idx_h, h in enumerate(hits):
-                    sym_s = f"#{h.symbol}" if h.symbol else ""
-                    choices.append((f"one:{idx_h}", f"Pin @{h.rel_path}{sym_s} (L{h.start_line}-{h.end_line})"))
-                choices.append(("raw", "Send raw prompt (let agent search)"))
-                pick_s, _ = await inline_select_async("⚡ pin target slice", choices)
-                if pick_s == "all":
-                    ctx.engine.store.record_diet_savings(ctx.sessions.state, "slice_saved_tokens", est_save)
-                    prompt_text = (
-                        f"{prompt_text} {top_refs}\n"
-                        "[PINNED SCOPE: Focus on attached slices first; skip broad repo search unless needed.]"
-                    )
-                elif pick_s and pick_s.startswith("one:"):
-                    h = hits[int(pick_s.split(":", 1)[1])]
-                    ctx.engine.store.record_diet_savings(ctx.sessions.state, "slice_saved_tokens", h.est_saved_tokens)
-                    prompt_text = (
-                        f"{prompt_text} @{h.rel_path}:{h.start_line}-{h.end_line}\n"
-                        "[PINNED SCOPE: Focus on attached slice first; skip broad repo search unless needed.]"
-                    )
+            elif pick_h == "send":
+                ctx.dismissed_rot_chats.add(skey)
 
     _submit_prompt(ctx, prompt_text)
 
@@ -268,6 +253,14 @@ async def _run_interactive(ctx: CommandContext) -> int:
             continue
         if line == "/agent":
             await pick_agent_or_setting_async(ctx)
+            continue
+        if line == "/doctor":
+            await run_doctor_async(ctx)
+            continue
+        if line == "/pin" or line.startswith("/pin "):
+            pinned = await pin_prompt_slices_async(ctx, line[4:].strip())
+            if pinned:
+                _submit_prompt(ctx, pinned)
             continue
 
         res = dispatch_command(line, ctx)

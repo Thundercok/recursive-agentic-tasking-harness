@@ -12,9 +12,37 @@ _AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
 _SLICE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 _SYM_RE = re.compile(r"^(.+?)#([A-Za-z_][A-Za-z0-9_.]*)$")
-_IDENT_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]{2,}\b")
+_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]{2,}(?![A-Za-z0-9_])")
+_ASCII_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_./-]{2,}(?![A-Za-z0-9_])")
+_BACKTICK_RE = re.compile(r"`([A-Za-z0-9_./:-]{2,})`")
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 _CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go"}
+_STOPWORDS: frozenset[str] = frozenset({
+    "the", "and", "for", "that", "this", "with", "from", "have", "has", "had",
+    "what", "when", "where", "which", "who", "why", "how", "will", "would",
+    "should", "could", "can", "may", "might", "must", "make", "made", "does",
+    "did", "done", "doing", "best", "better", "good", "bad", "worse", "worst",
+    "more", "most", "less", "least", "some", "any", "all", "both", "each",
+    "other", "another", "such", "only", "own", "same", "than", "too", "very",
+    "just", "now", "then", "here", "there", "into", "onto", "upon", "over",
+    "under", "again", "further", "once", "about", "above", "below", "between",
+    "through", "during", "before", "after", "still", "also", "even", "well",
+    "back", "way", "want", "need", "like", "know", "think", "look", "see",
+    "use", "used", "using", "work", "works", "working", "try", "trying",
+    "let", "lets", "please", "pls", "idk", "imo", "tbh", "yeah", "yes",
+    "nope", "nah", "okay", "sure", "fine", "right", "wrong", "fix", "check",
+    "run", "test", "tests", "code", "file", "files", "func", "function",
+    "functions", "class", "classes", "method", "methods", "module", "repo",
+    "project", "thing", "things", "stuff", "something", "anything",
+    "everything", "nothing", "issue", "bug", "error", "change", "changes",
+    "update", "add", "remove", "delete", "create", "build", "keep", "stop",
+    "start", "help", "next", "last", "first",
+    "lam", "cho", "cua", "nay", "nhu", "nao", "anh", "xem", "sua", "chay",
+    "thu", "giup", "luon", "khong", "duoc", "vao", "len", "xuong", "mot",
+    "hai", "cac", "nhung", "trong", "ngoai", "hon", "nhat", "het", "xong",
+    "tiep", "lai", "nua", "sao", "vay", "roi", "viec", "cai", "con", "phan",
+    "ben",
+})
 
 
 @dataclass(frozen=True)
@@ -191,10 +219,38 @@ def expand_surgical_attachments(
     )
 
 
+def _split_ident_segments(name: str) -> set[str]:
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return {seg.lower() for seg in re.split(r"[^A-Za-z0-9]+", camel_split) if seg}
+
+
+def _extract_query_terms(prompt: str) -> tuple[set[str], set[str]]:
+    explicit_code_terms: set[str] = set()
+    plain_keywords: set[str] = set()
+
+    for m in _BACKTICK_RE.finditer(prompt):
+        tok = m.group(1).strip(".,:;!?'\"").lower()
+        if tok:
+            explicit_code_terms.add(tok)
+
+    for m in _ASCII_TOKEN_RE.finditer(prompt):
+        raw = m.group(0).strip(".,:;!?'\"").rstrip("/")
+        if not raw:
+            continue
+        low = raw.lower()
+        is_camel = any(c.isupper() for c in raw[1:]) and any(c.islower() for c in raw)
+        if "_" in raw or "/" in raw or "." in raw or is_camel:
+            explicit_code_terms.add(low)
+        elif low.isalpha() and len(low) >= 5 and low not in _STOPWORDS:
+            plain_keywords.add(low)
+
+    return explicit_code_terms, plain_keywords
+
+
 def scout_candidate_targets(prompt: str, workdir: Path, max_hits: int = 4) -> list[CandidateTarget]:
-    """Zero-token local scout (<25ms) matching prompt keywords to files and Python symbols."""
-    words = [w.lower() for w in _IDENT_RE.findall(prompt) if len(w) >= 3]
-    if not words:
+    """Zero-token local scout (<25ms) matching code/path terms to files and Python symbols."""
+    explicit_terms, plain_keywords = _extract_query_terms(prompt)
+    if not explicit_terms and not plain_keywords:
         return []
 
     rel_files: list[str] = []
@@ -228,33 +284,86 @@ def scout_candidate_targets(prompt: str, workdir: Path, max_hits: int = 4) -> li
         p = workdir / rel
         if p.suffix.lower() not in _CODE_EXTS or not p.is_file():
             continue
-        low_rel = rel.lower()
-        file_score = sum(3 for w in words if w in low_rel)
+        path_l = rel.lower()
+        name_l = p.name.lower()
+        stem_l = p.stem.lower()
+        path_segs = _split_ident_segments(rel)
+
+        file_score = 0
+        for ct in explicit_terms:
+            ct_segs = _split_ident_segments(ct)
+            if ct == path_l or ct == name_l or ct == stem_l or ("/" in ct and path_l.endswith(ct)):
+                file_score += 8
+            elif (len(ct_segs) >= 2 and ct_segs <= path_segs) or ct in path_segs:
+                file_score += 4
+        for kw in plain_keywords:
+            if kw == stem_l or kw in path_segs:
+                file_score += 3
+
         if p.suffix.lower() == ".py":
             try:
                 src = p.read_text(encoding="utf-8", errors="ignore")
                 total_toks = max(50, len(src) // 4)
                 tree = ast.parse(src)
+                py_sym_hits = 0
+                candidates: list[tuple[str, int, int]] = []
                 for node in tree.body:
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                        n_low = node.name.lower()
-                        sym_score = file_score + sum(5 for w in words if w in n_low)
-                        if sym_score >= 5:
-                            e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
-                            slice_toks = max(20, (e_ln - node.lineno + 1) * 10)
-                            hits.append(
-                                CandidateTarget(
-                                    rel_path=rel,
-                                    symbol=node.name,
-                                    start_line=int(node.lineno),
-                                    end_line=e_ln,
-                                    score=sym_score,
-                                    est_saved_tokens=max(0, total_toks - slice_toks),
-                                )
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+                        candidates.append((node.name, int(node.lineno), e_ln))
+                    elif isinstance(node, ast.ClassDef):
+                        e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+                        candidates.append((node.name, int(node.lineno), e_ln))
+                        for sub in node.body:
+                            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                se = int(getattr(sub, "end_lineno", sub.lineno) or sub.lineno)
+                                candidates.append((f"{node.name}.{sub.name}", int(sub.lineno), se))
+
+                for sym_name, s_ln, e_ln in candidates:
+                    n_low = sym_name.lower()
+                    sym_segs = _split_ident_segments(sym_name)
+                    sym_only = 0
+                    for ct in explicit_terms:
+                        ct_segs = _split_ident_segments(ct)
+                        if ct == n_low:
+                            sym_only += 12
+                        elif ct_segs and ct_segs <= sym_segs:
+                            sym_only += 8
+                        elif ct in sym_segs and ct not in _STOPWORDS:
+                            sym_only += 5
+                    for kw in plain_keywords:
+                        if kw == n_low:
+                            sym_only += 7
+                        elif kw in sym_segs:
+                            sym_only += 4
+                    if sym_only >= 6 or (sym_only >= 4 and file_score >= 3):
+                        slice_toks = max(20, (e_ln - s_ln + 1) * 10)
+                        hits.append(
+                            CandidateTarget(
+                                rel_path=rel,
+                                symbol=sym_name,
+                                start_line=s_ln,
+                                end_line=e_ln,
+                                score=file_score + sym_only,
+                                est_saved_tokens=max(0, total_toks - slice_toks),
                             )
+                        )
+                        py_sym_hits += 1
+                if py_sym_hits == 0 and file_score >= 7:
+                    line_count = len(src.splitlines()) or 80
+                    hits.append(
+                        CandidateTarget(
+                            rel_path=rel,
+                            symbol="",
+                            start_line=1,
+                            end_line=min(line_count, 80),
+                            score=file_score,
+                            est_saved_tokens=max(0, total_toks - 600),
+                        )
+                    )
             except Exception:
                 pass
-        elif file_score >= 3:
+        elif file_score >= 6:
             hits.append(CandidateTarget(rel_path=rel, symbol="", start_line=1, end_line=80, score=file_score, est_saved_tokens=500))
 
     hits.sort(key=lambda h: h.score, reverse=True)
@@ -264,15 +373,15 @@ def scout_candidate_targets(prompt: str, workdir: Path, max_hits: int = 4) -> li
 def detect_local_action(prompt: str) -> tuple[str, str] | None:
     """Detect direct git/test chores that can run locally for 0 cloud tokens."""
     low = re.sub(r"\s+", " ", prompt.strip().lower()).rstrip(".!?")
-    if low in ("git status", "status", "check git status", "gs"):
+    if low in ("git status", "check git status"):
         return "!git status -s", "run `git status -s` locally (0 tok)"
-    if low in ("git diff", "diff", "show diff"):
+    if low in ("git diff", "show git diff"):
         return "/diff", "show local git diff (0 tok)"
-    if low in ("git push", "push"):
+    if low in ("git push",):
         return "!git push", "run `git push` locally (0 tok)"
-    if low in ("commit push", "commit and push", "git commit push"):
+    if low in ("git commit", "commit push", "commit and push", "git commit push"):
         return "/commit", "draft commit via local Ollama (0 cloud tok)"
-    if low in ("run pytest", "pytest", "run tests", "test", "chạy pytest"):
+    if low in ("pytest", "run pytest", "chạy pytest"):
         return "!.venv/bin/python -m pytest -q tests/test_rat_core.py", "run pytest locally (0 tok)"
     return None
 
