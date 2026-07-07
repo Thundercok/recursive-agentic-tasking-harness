@@ -14,13 +14,13 @@ RUNTIME_BINARIES: dict[str, str] = {
 }
 
 DEFAULT_ORDER: tuple[str, ...] = ("agy-claude", "agy-gemini", "agy-orch", "claude", "ollama")
-DEFAULT_CHAT_TOKEN_CAP = 300_000
+DEFAULT_CHAT_TOKEN_CAP = 180_000
 LANE_CHAT_CAPS: dict[str, int] = {
-    "agy-claude": 300_000,
-    "agy-gemini": 300_000,
-    "agy-orch": 300_000,
-    "agy-cheap": 300_000,
-    "claude": 200_000,
+    "agy-claude": 180_000,
+    "agy-gemini": 180_000,
+    "agy-orch": 180_000,
+    "agy-cheap": 180_000,
+    "claude": 180_000,
     "ollama": 32_000,
 }
 DEFAULT_QUOTA_FLOOR_PCT = 15

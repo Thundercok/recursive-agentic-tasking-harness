@@ -114,6 +114,7 @@ class WarmAgySession:
         clean_response = ""
         reported_claims: list[str] = []
         turn_total_tokens: int | None = None
+        turn_uncached_tokens: int | None = None
         turn_cache_read = 0
         exit_code = 0
 
@@ -190,7 +191,8 @@ class WarmAgySession:
                                 self.prev_cum_tokens = cum_tot
                                 self.prev_cum_cache_read = cum_cr
                                 turn_cache_read = delta_cr
-                                turn_total_tokens = max(0, delta_tot - delta_cr) or delta_tot
+                                turn_total_tokens = delta_tot
+                                turn_uncached_tokens = max(0, delta_tot - delta_cr)
                         resp = res_obj.get("response")
                         if isinstance(resp, str) and resp.strip():
                             clean_response = resp.strip()
@@ -221,6 +223,8 @@ class WarmAgySession:
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
                 tokens=turn_total_tokens,
+                uncached_tokens=turn_uncached_tokens,
+                cache_read_tokens=turn_cache_read,
                 wall_seconds=wall,
                 agent_name=self.agent_name,
                 agent_version="warm",

@@ -30,6 +30,14 @@ EN_PATTERNS = (
     "you forgot",
     "i said",
     "again?",
+    "broken",
+    "didn't fix",
+    "did not fix",
+    "regression",
+    "wrong file",
+    "revert",
+    "wtf",
+    "broke ",
 )
 VI_PATTERNS_ACCENTED = (
     "vẫn sai",
@@ -41,6 +49,10 @@ VI_PATTERNS_ACCENTED = (
     "làm lại",
     "vẫn chưa",
     "không chạy",
+    "vẫn lỗi",
+    "hỏng rồi",
+    "sửa lại",
+    "lỗi rồi",
 )
 VI_PATTERNS_PLAIN = (
     "van sai",
@@ -52,6 +64,10 @@ VI_PATTERNS_PLAIN = (
     "lam lai",
     "van chua",
     "khong chay",
+    "van loi",
+    "hong roi",
+    "sua lai",
+    "loi roi",
 )
 _DIACRITIC_RE = re.compile(r"[^\x00-\x7f]")
 

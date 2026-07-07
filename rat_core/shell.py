@@ -21,7 +21,7 @@ from rat_core.commands import (
 from rat_core.engine import WakeupEngine, classify_intent, diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
-from rat_core.session import SessionManager, session_key
+from rat_core.session import SessionConfig, SessionManager, session_key
 from rat_core.token_diet import detect_local_action, scout_candidate_targets
 from rat_core.ui import (
     ShellEventView,
@@ -135,15 +135,30 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
         turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
         health = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
-        if health.last_tokens >= 120_000:
+        if health.level == "rot":
+            opts: list[tuple[str, str]] = [
+                ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
+                ("rewind", "Rewind last bad turn (/rewind 1)"),
+                ("plan", "Switch to read-only plan mode"),
+                ("handoff", "Full /handoff to fresh chat"),
+                ("send", "Send anyway in current chat"),
+            ]
             pick_h, _ = await inline_select_async(
-                f"⚡ chat at {health.last_tokens // 1000}k tok — compact first?",
-                [
-                    ("handoff", "Compact via /handoff (0 quota) & run in fresh chat"),
-                    ("send", "Send in current chat"),
-                ],
+                f"⚡ health {health.score}% ({health.syndrome}) — recover first?",
+                opts,
             )
-            if pick_h == "handoff":
+            if pick_h == "trim":
+                before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+                _invalidate_toolbar_cache()
+                print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
+            elif pick_h == "rewind":
+                dispatch_command("/rewind 1", ctx)
+                return
+            elif pick_h == "plan":
+                ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
+                _invalidate_toolbar_cache()
+                print("\033[33m  mode ▸ plan (read-only)\033[0m")
+            elif pick_h == "handoff":
                 pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
                 ctx.chat_id = pkt.new_chat_id
                 ctx.engine.store.record_diet_savings(

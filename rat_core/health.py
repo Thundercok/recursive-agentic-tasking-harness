@@ -1,0 +1,244 @@
+"""5-signal Chat Health diagnostics, vitality scoring, and surgical recovery prescriptions."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from rat_core.store import SessionTurn
+from rat_core.vitals import estimate_tokens, is_correction
+
+ChatHealthLevel = Literal["ok", "drifting", "rot"]
+Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic_shift"]
+
+_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
+_KW_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_./-]{3,}\b")
+
+
+@dataclass(frozen=True)
+class ChatHealth:
+    level: ChatHealthLevel
+    turns: int
+    corrections: int
+    recent_corrections: int
+    verifier_flags: int
+    last_tokens: int
+    total_tokens: int
+    token_cap: int
+    remaining_tokens: int
+    tokens_exact: bool
+    reason: str
+    score: int = 100
+    syndrome: Syndrome = "healthy"
+    burn_per_turn: int = 0
+    est_turns_left: int | None = None
+    signal_pct: int = 100
+    cache_hit_pct: int = 0
+    thrash_file: str = ""
+    thrash_count: int = 0
+    prescription: str = ""
+    recommended_cmd: str = ""
+
+    @property
+    def remaining_pct(self) -> float:
+        return max(0.0, min(100.0, (self.remaining_tokens / max(1, self.token_cap)) * 100.0))
+
+    def short_badge(self) -> str:
+        glyph = {"ok": "●", "drifting": "◐", "rot": "✕"}[self.level]
+        tilde = "" if self.tokens_exact else "~"
+        rem_k = f"{tilde}{self.remaining_tokens // 1000}k left"
+        used_k = f"{tilde}{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
+        fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
+        if self.level == "rot":
+            return f"{glyph} {rem_k} ({used_k}){fix_s} · /handoff"
+        if self.level == "drifting":
+            return f"{glyph} {rem_k} ({used_k}){fix_s}"
+        if self.last_tokens == 0:
+            return f"{glyph} {self.token_cap // 1000}k cap"
+        return f"{glyph} {rem_k} ({used_k}){fix_s}"
+
+    def pulse_badge(self) -> str:
+        """Compact, high-signal vitality pulse for the bottom toolbar."""
+        cap_k = f"{self.token_cap // 1000}k"
+        if self.turns == 0:
+            return f"\033[32m♥ 100%\033[0m \033[2m· {cap_k} cap\033[0m"
+        tilde = "" if self.tokens_exact else "~"
+        used_k = f"{tilde}{self.last_tokens // 1000}k/{cap_k}"
+        if self.level == "ok":
+            rw = f" · ~{self.est_turns_left}t" if self.est_turns_left is not None else ""
+            ca = f" · ⚡{self.cache_hit_pct}%" if self.cache_hit_pct >= 20 else ""
+            return f"\033[32m♥ {self.score}%\033[0m \033[2m· {used_k}{rw}{ca}\033[0m"
+        if self.level == "drifting":
+            cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else ""
+            return f"\033[33m◐ {self.score}% ({self.syndrome})\033[0m \033[33m· {used_k}{cmd}\033[0m"
+        cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else " · /doctor"
+        return f"\033[31m✕ {self.score}% ({self.syndrome})\033[0m \033[31m· {used_k}{cmd}\033[0m"
+
+
+def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
+    n = len(turns)
+    if n == 0:
+        return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, True, "fresh chat", score=100, syndrome="healthy")
+
+    corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
+    recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
+    recent_failures = sum(1 for t in turns[-3:] if t.verdict in ("cancelled", "rejected"))
+    verifier_flags = sum(1 for t in turns if t.verdict and t.verdict != "verified")
+
+    token_vals = [t.tokens for t in turns if isinstance(t.tokens, int) and t.tokens > 0]
+    if token_vals:
+        last_tokens = token_vals[-1]
+        total_tokens = sum(token_vals)
+        tokens_exact = True
+    else:
+        est = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
+        last_tokens = est
+        total_tokens = est
+        tokens_exact = False
+
+    remaining = max(0, cap - last_tokens)
+    used_ratio = last_tokens / max(1, cap)
+
+    # Burn rate & runway
+    burn_per_turn = 0
+    if len(token_vals) >= 2:
+        deltas = [max(0, token_vals[i] - token_vals[i - 1]) for i in range(1, len(token_vals))]
+        recent_deltas = deltas[-4:]
+        burn_per_turn = sum(recent_deltas) // max(1, len(recent_deltas))
+    elif last_tokens > 0:
+        burn_per_turn = last_tokens // max(1, n)
+    est_turns_left = (remaining // max(4_000, burn_per_turn)) if last_tokens > 0 else None
+
+    # Cache hit % on latest turn
+    cache_hit_pct = 0
+    last_cr = turns[-1].cache_read_tokens if turns else None
+    if isinstance(last_cr, int) and last_cr > 0 and last_tokens > 0:
+        cache_hit_pct = min(100, int((last_cr / last_tokens) * 100))
+
+    # Signal vs tool sludge
+    dialogue_toks = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
+    signal_pct = min(100, int((dialogue_toks / max(1, last_tokens)) * 100)) if last_tokens > 0 else 100
+
+    # File edit thrashing across last 4 turns
+    file_counts: dict[str, int] = {}
+    for t in turns[-4:]:
+        seen_in_turn: set[str] = set()
+        for m in _DIFF_FILE_RE.finditer(t.diff or ""):
+            fp = m.group(1).strip()
+            if fp and fp != "/dev/null" and fp not in seen_in_turn:
+                seen_in_turn.add(fp)
+                file_counts[fp] = file_counts.get(fp, 0) + 1
+    thrash_file = ""
+    thrash_count = 0
+    if file_counts:
+        thrash_file, thrash_count = max(file_counts.items(), key=lambda kv: kv[1])
+
+    # Topic shift check
+    topic_shifted = False
+    if n >= 6 and last_tokens >= 85_000:
+        early_kw = set(_KW_RE.findall(" ".join(t.prompt for t in turns[:2]).lower()))
+        late_kw = set(_KW_RE.findall(" ".join(t.prompt for t in turns[-2:]).lower()))
+        if early_kw and late_kw:
+            jaccard = len(early_kw & late_kw) / max(1, len(early_kw | late_kw))
+            if jaccard < 0.05:
+                topic_shifted = True
+
+    # Score (0..100)
+    penalty = min(65, int(used_ratio * 65))
+    penalty += recent_corrections * 18 + recent_failures * 15
+    if thrash_count >= 3:
+        penalty += 15
+    if n >= 4 and last_tokens >= 95_000 and signal_pct < 15:
+        penalty += 15
+    if topic_shifted:
+        penalty += 10
+    score = max(0, min(100, 100 - penalty))
+
+    # Classify rot / drifting / ok + primary syndrome + prescription
+    rot_reasons: list[str] = []
+    syndrome: Syndrome = "healthy"
+    rec_cmd = ""
+    prescription = ""
+
+    if recent_corrections >= 2 or (recent_corrections >= 1 and recent_failures >= 1) or recent_failures >= 2 or corrections >= 4:
+        rot_reasons.append(f"{recent_corrections} corrections / {recent_failures} failures recently")
+        syndrome = "spinning"
+        rec_cmd = "/rewind 1"
+        prescription = "Run /rewind 1 to undo the bad turn, or /doctor to switch to plan mode"
+    if thrash_count >= 3 and (recent_corrections >= 1 or recent_failures >= 1 or thrash_count >= 4):
+        rot_reasons.append(f"thrashing {thrash_file} {thrash_count}x")
+        if syndrome == "healthy":
+            syndrome = "thrashing"
+            rec_cmd = "/doctor"
+            prescription = f"Repeatedly editing {thrash_file} — run /doctor to pause & plan"
+    if used_ratio >= 0.85:
+        rot_reasons.append(f"near {cap // 1000}k cap ({last_tokens // 1000}k ctx)")
+        if syndrome == "healthy":
+            syndrome = "bloat"
+            rec_cmd = "/handoff"
+            prescription = "Run /handoff (or /trim in-place) to reset context"
+    if n >= 4 and last_tokens >= 125_000 and signal_pct < 12:
+        rot_reasons.append(f"only {signal_pct}% dialogue signal (tool sludge)")
+        if syndrome == "healthy":
+            syndrome = "sludge"
+            rec_cmd = "/trim"
+            prescription = "Run /trim to drop hidden tool sludge in-place (0 quota)"
+    if verifier_flags >= 3:
+        rot_reasons.append(f"{verifier_flags} unverified turns")
+
+    if rot_reasons:
+        return ChatHealth(
+            "rot", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens,
+            cap, remaining, tokens_exact, "; ".join(rot_reasons),
+            score=min(score, 39), syndrome=syndrome, burn_per_turn=burn_per_turn,
+            est_turns_left=est_turns_left, signal_pct=signal_pct, cache_hit_pct=cache_hit_pct,
+            thrash_file=thrash_file, thrash_count=thrash_count,
+            prescription=prescription or "Run /doctor for guided recovery",
+            recommended_cmd=rec_cmd or "/doctor",
+        )
+
+    warn: list[str] = []
+    if n >= 4 and last_tokens >= 95_000 and signal_pct < 15:
+        warn.append(f"low signal ({signal_pct}%)")
+        syndrome, rec_cmd = "sludge", "/trim"
+        prescription = "Run /trim to clear tool sludge in-place"
+    if used_ratio >= 0.65:
+        warn.append(f"{int(used_ratio * 100)}% of {cap // 1000}k cap")
+        if syndrome == "healthy":
+            syndrome, rec_cmd = "bloat", "/handoff"
+            prescription = "Consider /trim or /handoff soon"
+    if thrash_count == 3:
+        warn.append(f"editing {thrash_file} 3x")
+        if syndrome == "healthy":
+            syndrome, rec_cmd = "thrashing", "/doctor"
+            prescription = f"Editing {thrash_file} repeatedly — consider /plan"
+    if topic_shifted:
+        warn.append("topic shifted")
+        if syndrome == "healthy":
+            syndrome, rec_cmd = "topic_shift", "/new"
+            prescription = "New topic detected — /new keeps context sharp"
+    if corrections >= 2 or n >= 12 or verifier_flags >= 1:
+        if corrections >= 2:
+            warn.append(f"{corrections} corrections")
+        if n >= 12:
+            warn.append(f"{n} turns")
+        if verifier_flags >= 1:
+            warn.append(f"{verifier_flags} unverified turn")
+
+    if warn:
+        return ChatHealth(
+            "drifting", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens,
+            cap, remaining, tokens_exact, "; ".join(warn),
+            score=min(score, 74), syndrome=syndrome, burn_per_turn=burn_per_turn,
+            est_turns_left=est_turns_left, signal_pct=signal_pct, cache_hit_pct=cache_hit_pct,
+            thrash_file=thrash_file, thrash_count=thrash_count,
+            prescription=prescription, recommended_cmd=rec_cmd,
+        )
+
+    return ChatHealth(
+        "ok", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens,
+        cap, remaining, tokens_exact, "healthy",
+        score=max(score, 75), syndrome="healthy", burn_per_turn=burn_per_turn,
+        est_turns_left=est_turns_left, signal_pct=signal_pct, cache_hit_pct=cache_hit_pct,
+        thrash_file=thrash_file, thrash_count=thrash_count,
+    )

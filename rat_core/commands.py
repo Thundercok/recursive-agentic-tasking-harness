@@ -58,7 +58,10 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/review", "review current git diff for bugs and edge cases"),
     ("/commit", "draft commit message from staged diff via local Ollama (0 quota)"),
     ("/state", "view/edit SLSC session ledger (+rule, +dec, +task, done)"),
-    ("/health", "inspect chat health, token budget, and deprecation status"),
+    ("/health", "5-signal chat health, burn rate, signal% & recovery prescription"),
+    ("/trim", "drop hidden tool sludge in-place (0 quota, keep this chat)"),
+    ("/rewind", "pop last N turns & clear from model memory (/rewind [N])"),
+    ("/doctor", "guided 1-key recovery for bloat, sludge, spinning, or thrashing"),
     ("/bg", "run prompt in background worktree (/bg <prompt>) or list bg jobs"),
     ("/verify", "SLSC k=3 local self-consistency check (0 cloud quota)"),
     ("/handoff", "replay ledger + distill state via local Ollama -> new chat"),
@@ -910,22 +913,55 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         print("\033[36m  ▸ started in background worktree\033[0m")
         return CommandResult()
 
+    if line == "/trim":
+        turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+        if not turns:
+            print("\033[2m  nothing to trim yet\033[0m")
+            return CommandResult()
+        before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
+        _invalidate_toolbar_cache()
+        print(f"\033[32m  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept)\033[0m")
+        return CommandResult()
+
+    if line == "/rewind" or line.startswith("/rewind "):
+        arg = line[7:].strip()
+        n_pop = int(arg) if arg.isdigit() and int(arg) > 0 else 1
+        popped = store.pop_turns(ctx.cwd, count=n_pop, chat_id=ctx.chat_id)
+        if not popped:
+            print("\033[2m  no turns to rewind\033[0m")
+            return CommandResult()
+        skey = session_key(ctx.cwd, ctx.chat_id)
+        ctx.engine.warm_pool.close_session(skey)
+        store.clear_conversation_ids_for_chat(ctx.cwd, ctx.sessions.state, chat_id=ctx.chat_id)
+        _invalidate_toolbar_cache()
+        print(f"\033[33m  ↺ rewound {len(popped)} turn(s) & cleared upstream memory\033[0m")
+        diffs = [t.diff for t in popped if t.diff.strip()]
+        if diffs and (ctx.cwd / ".git").exists():
+            if input("  Revert file changes from rewound turn(s)? [y/N] ").strip().lower() == "y":
+                for d_txt in reversed(diffs):
+                    undo_patch(ctx.cwd, d_txt, apply=True)
+                print("\033[32m  ✓ reverted file changes\033[0m")
+        return CommandResult()
+
     if line == "/health":
         turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
         h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
         col = {"ok": "green", "drifting": "yellow", "rot": "red"}[h.level]
         pfx = "" if h.tokens_exact else "~"
         used_pct = min(100, int((h.last_tokens / max(1, h.token_cap)) * 100))
+        rw_s = f" (+{h.burn_per_turn // 1000}k/turn · ~{h.est_turns_left}t left)" if h.est_turns_left is not None else ""
+        ca_s = f"\nKV Cache: [bold]{h.cache_hit_pct}%[/bold] cached on last turn" if h.cache_hit_pct > 0 else ""
+        thr_s = f" · thrashing [red]{h.thrash_file} ×{h.thrash_count}[/red]" if h.thrash_count >= 3 else ""
+        rx_s = f"\nPrescription: [bold]{h.prescription}[/bold]" if h.prescription else ""
         body = (
-            f"[bold {col}]Status: {h.level.upper()}[/bold {col}]  [dim]({h.reason})[/dim]\n"
-            f"Turns: [bold]{h.turns}[/bold]  ·  Corrections: [bold]{h.corrections}[/bold] (recent: {h.recent_corrections})  ·  Unverified: [bold]{h.verifier_flags}[/bold]\n"
-            f"Context: [bold]{pfx}{h.last_tokens:,}[/bold] / {h.token_cap:,} tokens ({used_pct}% used, {pfx}{h.remaining_tokens:,} remaining)"
+            f"[bold {col}]Vitality: ♥ {h.score}% ({h.syndrome.upper()})[/bold {col}]  [dim]({h.reason})[/dim]\n"
+            f"Window: [bold]{pfx}{h.last_tokens:,}[/bold] / {h.token_cap:,} ({used_pct}%){rw_s}\n"
+            f"Signal vs Noise: [bold]{h.signal_pct}%[/bold] dialogue/code"
+            f"{ca_s}\n"
+            f"Stability: [bold]{h.corrections}[/bold] corrections · [bold]{h.verifier_flags}[/bold] flags{thr_s}"
+            f"{rx_s}"
         )
-        if h.level == "rot":
-            body += "\n[red]Recommendation:[/red] chat is deprecating — run [bold]/handoff[/bold] (local distill) or [bold]/new[/bold]."
-        elif h.level == "drifting":
-            body += "\n[yellow]Recommendation:[/yellow] keep an eye on context; consider [bold]/handoff[/bold] soon."
-        ctx.console.print(Panel(body, title="Chat Health", border_style=col, expand=False))
+        ctx.console.print(Panel(body, title="Chat Health (5-Signal)", border_style=col, expand=False))
         return CommandResult()
 
     if line == "/log" or line.startswith("/log "):

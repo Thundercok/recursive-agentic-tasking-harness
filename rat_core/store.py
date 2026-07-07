@@ -58,6 +58,7 @@ class SessionTurn:
     verdict: str
     diff: str = ""
     tokens: int | None = None
+    cache_read_tokens: int | None = None
 
     @classmethod
     def make(
@@ -68,6 +69,7 @@ class SessionTurn:
         verdict: str,
         diff: str = "",
         tokens: int | None = None,
+        cache_read_tokens: int | None = None,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -77,6 +79,7 @@ class SessionTurn:
             verdict=verdict,
             diff=diff,
             tokens=tokens,
+            cache_read_tokens=cache_read_tokens,
         )
 
 
@@ -414,6 +417,7 @@ class WorkspaceStore:
                         verdict=str(d.get("verdict", "")),
                         diff=str(d.get("diff", "")),
                         tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
+                        cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
                     )
                 )
             except Exception:
@@ -427,6 +431,40 @@ class WorkspaceStore:
             with fp.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
             return fp
+
+    def pop_turns(self, project_dir: Path, count: int = 1, chat_id: str = "default") -> list[SessionTurn]:
+        if count <= 0:
+            return []
+        with self._lock:
+            turns = self.load_turns(project_dir, chat_id=chat_id, limit=0)
+            if not turns:
+                return []
+            n_pop = min(count, len(turns))
+            kept = turns[:-n_pop]
+            popped = turns[-n_pop:]
+            fp = self._chat_file(project_dir, chat_id)
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(
+                "".join(json.dumps(asdict(t), ensure_ascii=False) + "\n" for t in kept),
+                encoding="utf-8",
+            )
+            # Trim ledger events beyond remaining turn count
+            from rat_core.ledger import save_ledger_events
+
+            evs = [e for e in self.load_ledger(project_dir, chat_id=chat_id) if e.turn <= len(kept)]
+            save_ledger_events(self._ledger_file(project_dir, chat_id), evs)
+            return popped
+
+    def clear_conversation_ids_for_chat(self, project_dir: Path, state: WakeupState, chat_id: str = "default") -> None:
+        pfx = f"{project_slug(project_dir)}:{chat_id}:"
+        with self._lock:
+            if state.conversation_ids:
+                state.conversation_ids = {k: v for k, v in state.conversation_ids.items() if not k.startswith(pfx)}
+            if state.conversation_turn_counts:
+                state.conversation_turn_counts = {
+                    k: v for k, v in state.conversation_turn_counts.items() if not k.startswith(pfx)
+                }
+            self.save_state(state)
 
     def get_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> str | None:
         key = f"{project_slug(project_dir)}:{chat_id}:{agent}"

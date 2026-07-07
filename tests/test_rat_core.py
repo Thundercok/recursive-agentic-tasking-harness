@@ -336,17 +336,17 @@ def test_chat_health_300k_cap_and_handoff(tmp_path: Path) -> None:
     proj = tmp_path / "demo-repo"
     proj.mkdir()
 
-    # Lean healthy chat: uses last_tokens (70k/300k), NOT sum
+    # Lean healthy chat: uses last_tokens (70k/180k), NOT sum
     t1 = SessionTurn.make("agy-claude", "Add health badge", "Done.", "verified", tokens=60_000)
     t2 = SessionTurn.make("agy-claude", "Now add tests", "Added 3 tests.", "verified", tokens=70_000)
     h1 = eng.assess_chat_health([t1, t2])
-    assert h1.level == "ok" and h1.last_tokens == 70_000 and h1.remaining_tokens == 230_000 and h1.tokens_exact is True
+    assert h1.level == "ok" and h1.last_tokens == 70_000 and h1.remaining_tokens == 110_000 and h1.tokens_exact is True
 
     # Per-lane honest caps: ollama uses 32k cap & marks estimated tokens with `~`
     ol_turn = SessionTurn.make("ollama", "explain recursion", "A function calling itself.", "verified", tokens=None)
     h_ol = eng.assess_chat_health([ol_turn], lane="ollama")
     assert h_ol.token_cap == 32_000 and h_ol.tokens_exact is False and "~" in h_ol.short_badge()
-    assert eng.assess_chat_health([], lane="claude").token_cap == 200_000
+    assert eng.assess_chat_health([], lane="claude").token_cap == 180_000
 
     # Approaching 300k cap (>=255k) triggers rot
     t3 = SessionTurn.make("agy-claude", "Check edge cases", "Checked.", "verified", tokens=260_000)
@@ -1188,7 +1188,7 @@ def test_warm_agy_session_multi_turn_delta_and_cache_tokens(tmp_path: Path, monk
         "    if turn == 1:\n"
         "        usage = {'total_tokens': 30000, 'cache_read_tokens': 0}\n"
         "    else:\n"
-        "        usage = {'total_tokens': 30300, 'cache_read_tokens': 29900}\n"
+        "        usage = {'total_tokens': 60300, 'cache_read_tokens': 29900}\n"
         "    print(json.dumps({'event': 'result', 'result': {'conversation_id': 'warm-conv-1', 'status': 'SUCCESS', 'response': f'pid={os.getpid()} turn={turn}', 'usage': usage}}), flush=True)\n",
         encoding="utf-8",
     )
@@ -1200,7 +1200,7 @@ def test_warm_agy_session_multi_turn_delta_and_cache_tokens(tmp_path: Path, monk
         r1, cr1 = pool.run_turn("s1", "agy", "agy-claude", tmp_path, None, None, "build", True, None, "hi", Budget())
         r2, cr2 = pool.run_turn("s1", "agy", "agy-claude", tmp_path, None, None, "build", True, "warm-conv-1", "next", Budget())
         assert r1.tokens == 30000 and cr1 == 0
-        assert cr2 == 29900 and r2.tokens == 300  # delta 300, not cumulative 30300!
+        assert cr2 == 29900 and r2.tokens == 30300 and r2.uncached_tokens == 400
         assert r1.response_text.split()[0] == r2.response_text.split()[0]  # same PID
     finally:
         pool.close_all()
@@ -1245,3 +1245,58 @@ def test_activity_tree_formatting_and_same_repo_worktree_isolation(tmp_path: Pat
     assert verb == "run" and h_sum == "Check CLI flags" and raw_d == "agy --help"
     assert format_step_phrase(verb, h_sum, True) == "Running check CLI flags"
     assert format_step_phrase(verb, h_sum, False) == "Ran check CLI flags"
+
+
+def test_five_signal_chat_health_syndromes() -> None:
+    from rat_core.health import evaluate_chat_health
+    from rat_core.store import SessionTurn
+
+    # 1. Thrashing: same file edited 3x in last 4 turns with a correction
+    d_app = "diff --git a/app.py b/app.py\n+++ b/app.py\n+x\n"
+    t_thrash = [
+        SessionTurn.make("agy-claude", "edit app.py", "done", "verified", diff=d_app, tokens=30_000),
+        SessionTurn.make("agy-claude", "fix app.py", "done", "verified", diff=d_app, tokens=38_000),
+        SessionTurn.make("agy-claude", "still wrong, fix app.py", "done", "verified", diff=d_app, tokens=46_000),
+    ]
+    h_th = evaluate_chat_health(t_thrash, cap=180_000)
+    assert h_th.level == "rot" and h_th.syndrome == "thrashing" and h_th.thrash_file == "app.py"
+
+    # 2. Sludge: 4+ short turns carrying 135k hidden tool context
+    t_sludge = [
+        SessionTurn.make("agy-claude", "hi", "ok", "verified", tokens=40_000),
+        SessionTurn.make("agy-claude", "check", "ok", "verified", tokens=75_000),
+        SessionTurn.make("agy-claude", "more", "ok", "verified", tokens=105_000),
+        SessionTurn.make("agy-claude", "next", "ok", "verified", tokens=135_000),
+    ]
+    h_sl = evaluate_chat_health(t_sludge, cap=180_000)
+    assert h_sl.level == "rot" and h_sl.syndrome == "sludge" and h_sl.recommended_cmd == "/trim"
+    assert h_sl.burn_per_turn > 0 and h_sl.est_turns_left is not None
+    assert "sludge" in h_sl.pulse_badge()
+
+
+def test_surgical_recovery_rewind_and_inplace_trim(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.store import SessionTurn
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    st = eng.store.load_state()
+    cid = eng.store.create_chat(tmp_path, st, title="recovery")
+    eng.store.set_conversation_id(tmp_path, "agy-claude", "conv-old-1", st, chat_id=cid)
+    for i in range(4):
+        eng.store.append_turn(
+            tmp_path,
+            SessionTurn.make("agy-claude", f"p{i}", f"r{i}", "verified", tokens=40_000 + i * 32_000),
+            chat_id=cid,
+        )
+
+    # /trim keeps same chat_id, clears upstream conv_id, and restores health to ok
+    before_t, after_t = eng.trim_chat(tmp_path, cid, st)
+    assert before_t == 136_000 and after_t < 5_000
+    assert eng.store.get_conversation_id(tmp_path, "agy-claude", st, chat_id=cid) is None
+    h_after = eng.assess_chat_health(eng.store.load_turns(tmp_path, chat_id=cid))
+    assert h_after.level == "ok" and h_after.score >= 85
+
+    # /rewind pops last turn cleanly
+    popped = eng.store.pop_turns(tmp_path, count=1, chat_id=cid)
+    assert len(popped) == 1 and popped[0].agent == "trim"

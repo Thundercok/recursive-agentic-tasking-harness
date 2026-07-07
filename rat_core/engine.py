@@ -15,6 +15,7 @@ from typing import Literal
 from rat_core.adapters import get_adapter
 from rat_core.adapters.base import AgentResult, Budget
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
+from rat_core.health import ChatHealth, ChatHealthLevel, evaluate_chat_health
 from rat_core.token_diet import expand_surgical_attachments
 from rat_core.warm_pool import WarmProcessPool
 from rat_core.ledger import (
@@ -26,7 +27,7 @@ from rat_core.ledger import (
     replay_ledger,
 )
 from rat_core.runlog import RunLogEntry, append_entry
-from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
+from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.verifier import VerificationReport, verify_result
 from rat_core.vitals import estimate_tokens, is_correction
 from rat_core.worktree import cleanup_worktree, create_worktree, diff_between, snapshot_tree
@@ -448,54 +449,36 @@ class WakeupEngine:
 
     def assess_chat_health(self, turns: list[SessionTurn], lane: str | None = None) -> ChatHealth:
         eff_lane = lane or (turns[-1].agent if turns else None)
-        cap = self.cfg.chat_cap_for(eff_lane)
-        n = len(turns)
-        if n == 0:
-            return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, True, "fresh chat")
+        return evaluate_chat_health(turns, self.cfg.chat_cap_for(eff_lane))
 
-        corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
-        recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
-        verifier_flags = sum(1 for t in turns if t.verdict and t.verdict != "verified")
+    def trim_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> tuple[int, int]:
+        """Drop hidden upstream tool sludge in-place while keeping the exact same chat_id."""
+        proj = project_dir.resolve()
+        turns = self.store.load_turns(proj, chat_id=chat_id)
+        health = self.assess_chat_health(turns)
+        tokens_before = health.last_tokens
+        skey = f"{project_slug(proj)}:{chat_id}"
+        self.warm_pool.close_session(skey)
+        self.store.clear_conversation_ids_for_chat(proj, state, chat_id=chat_id)
 
-        token_vals = [t.tokens for t in turns if isinstance(t.tokens, int) and t.tokens > 0]
-        if token_vals:
-            last_tokens = token_vals[-1]
-            total_tokens = sum(token_vals)
-            tokens_exact = True
-        else:
-            est = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
-            last_tokens = est
-            total_tokens = est
-            tokens_exact = False
-
-        remaining = max(0, cap - last_tokens)
-        used_ratio = last_tokens / max(1, cap)
-
-        rot_reasons: list[str] = []
-        if used_ratio >= 0.85:
-            rot_reasons.append(f"near {cap // 1000}k cap ({last_tokens // 1000}k ctx)")
-        if recent_corrections >= 2:
-            rot_reasons.append(f"{recent_corrections} corrections in last 4 turns")
-        if corrections >= 4:
-            rot_reasons.append(f"{corrections} total corrections")
-        if verifier_flags >= 3:
-            rot_reasons.append(f"{verifier_flags} unverified turns")
-        if rot_reasons:
-            return ChatHealth("rot", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "; ".join(rot_reasons))
-
-        warn: list[str] = []
-        if used_ratio >= 0.65:
-            warn.append(f"{int(used_ratio * 100)}% of {cap // 1000}k cap")
-        if corrections >= 2:
-            warn.append(f"{corrections} corrections")
-        if n >= 12:
-            warn.append(f"{n} turns")
-        if verifier_flags >= 1:
-            warn.append(f"{verifier_flags} unverified turn")
-        if warn:
-            return ChatHealth("drifting", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "; ".join(warn))
-
-        return ChatHealth("ok", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "healthy")
+        st_led = self.store.get_session_state(proj, chat_id=chat_id)
+        summary_block = render_state_block(st_led, proj.name) or f"Trimmed {len(turns)} turns in {proj.name}."
+        est_after = max(400, estimate_tokens(summary_block))
+        self.store.append_turn(
+            proj,
+            SessionTurn.make(
+                agent="trim",
+                prompt="[TRIMMED: dropped hidden tool sludge in-place]",
+                response=summary_block,
+                verdict="verified",
+                tokens=est_after,
+            ),
+            chat_id=chat_id,
+        )
+        saved = max(0, tokens_before - est_after)
+        if saved > 0:
+            self.store.record_diet_savings(state, "handoff_saved_tokens", saved)
+        return tokens_before, est_after
 
     def run_handoff(
         self,
@@ -621,6 +604,7 @@ class WakeupEngine:
         cancel_event=None,
         lean_mode: bool = True,
         warm_key: str | None = None,
+        diet_state: WakeupState | None = None,
     ) -> TurnOutcome:
         b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
         task_id = f"heyrat-{agent}-{uuid.uuid4().hex[:6]}"
@@ -674,7 +658,7 @@ class WakeupEngine:
                     cancel_event=cancel_event,
                 )
                 if cache_read_tok > 0:
-                    self.store.record_diet_savings(self.store.load_state(), "cache_read_tokens", cache_read_tok)
+                    self.store.record_diet_savings(diet_state or self.store.load_state(), "cache_read_tokens", cache_read_tok)
             elif (on_delta is not None or on_tool is not None or on_step is not None) and agent in ("agy", "agy-claude", "agy-gemini", "agy-orch", "agy-cheap", "claude", "claude_code"):
                 res = adp.run(
                     prompt,
@@ -733,13 +717,16 @@ class WakeupEngine:
                     raw_log_paths=[str(raw_out)],
                 ),
             )
-            if agent in ("agy-claude", "agy-gemini") and res.tokens:
-                self.store.record_agy_usage(agent, res.tokens)
-            elif agent == "agy-orch" and res.tokens:
-                self.store.record_agy_usage("agy-gemini", res.tokens)
-            elif agent == "agy-cheap" and res.tokens:
+            billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
+            if billable == 0 and res.cache_read_tokens > 0:
+                billable = max(1, res.cache_read_tokens // 10)
+            if agent in ("agy-claude", "agy-gemini") and billable:
+                self.store.record_agy_usage(agent, billable)
+            elif agent == "agy-orch" and billable:
+                self.store.record_agy_usage("agy-gemini", billable)
+            elif agent == "agy-cheap" and billable:
                 lane_key = "agy-claude" if (eff_model or "").startswith("claude") else "agy-gemini"
-                self.store.record_agy_usage(lane_key, res.tokens)
+                self.store.record_agy_usage(lane_key, billable)
 
             # Never silently discard generated changes in an isolated worktree.
             if wt is not None and (keep_worktree or bool(res.diff.strip())):
@@ -842,6 +829,8 @@ class WakeupEngine:
             on_step=on_step,
             cancel_event=cancel_event,
             lean_mode=getattr(state, "lean_mode", True),
+            warm_key=f"{project_slug(workdir.resolve())}:{chat_id}" if not use_worktree else None,
+            diet_state=state,
         )
 
         cancelled = bool(cancel_event is not None and cancel_event.is_set())
@@ -928,6 +917,7 @@ class WakeupEngine:
                 verdict=outcome.verdict.status,
                 diff=outcome.result.diff,
                 tokens=outcome.result.tokens,
+                cache_read_tokens=outcome.result.cache_read_tokens or None,
             ),
             chat_id=chat_id,
         )

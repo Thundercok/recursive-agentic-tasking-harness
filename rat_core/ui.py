@@ -258,11 +258,7 @@ def _format_toolbar(
         m_col = MODE_COLORS.get(mode, "32")
         eff_tag = f"·{effort}" if effort and effort != "medium" else ""
         mode_pill = f" \033[{m_col}m[{mode}{eff_tag}]\033[0m"
-        ct = "" if health.tokens_exact else "~"
-        rem_k = f"{ct}{health.remaining_tokens // 1000}k/{health.token_cap // 1000}k"
-        chat_part = f"\033[{h_code}mchat {health.turns}t · {rem_k}\033[0m" + (
-            " \033[31m/handoff\033[0m" if health.level == "rot" else ""
-        )
+        chat_part = health.pulse_badge()
         ctitle = engine.store.get_chat_title(cwd, chat_id, turns=turns) or chat_id[:8]
         loc = f"\033[2m{cwd.name}/{ctitle[:16]}\033[0m"
         base_line = f"{loc}  \033[2m│\033[0m  \033[36m● {active_lbl}\033[0m{mode_pill}  \033[2m│\033[0m  {chat_part}"
