@@ -12,6 +12,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+// This server can run local commands and has no login, so only this machine may reach it by default.
+const HOST = process.env.HOST?.trim() || '127.0.0.1';
 const MODEL = 'gemini-4-hydrogen';
 
 const ALLOWED_RAT_COMMANDS = new Set([
@@ -738,8 +740,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`RAT host listening on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`RAT host listening on http://${HOST}:${PORT}`);
   });
 }
 
