@@ -698,23 +698,188 @@ def test_execute_once_preserves_nonempty_worktree(tmp_path: Path, monkeypatch) -
 
 def test_toolbar_cache_avoids_repeated_probes(tmp_path: Path, monkeypatch) -> None:
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RuntimeStatus, WakeupEngine
+    from rat_core.engine import WakeupEngine
     from rat_core.shell import _format_toolbar, _invalidate_toolbar_cache
 
     _invalidate_toolbar_cache()
     monkeypatch.chdir(tmp_path)
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     calls = 0
+    orig_load_turns = eng.store.load_turns
 
-    def fake_probe():
+    def counted_load_turns(*args, **kwargs):
         nonlocal calls
         calls += 1
-        return (RuntimeStatus("ollama", True, "/usr/bin/ollama", True, "local"),)
+        return orig_load_turns(*args, **kwargs)
 
-    monkeypatch.setattr(eng, "probe_runtimes", fake_probe)
+    monkeypatch.setattr(eng.store, "load_turns", counted_load_turns)
     t1 = _format_toolbar(eng, "ollama", "default")
     t2 = _format_toolbar(eng, "ollama", "default")
     assert t1 == t2 and calls == 1
     _invalidate_toolbar_cache()
     _format_toolbar(eng, "ollama", "default")
     assert calls == 2
+
+
+def test_enforced_modes_effort_and_action_intent_routing(tmp_path: Path) -> None:
+    from rat_core.adapters import AgyAdapter, ClaudeCodeAdapter, get_adapter
+    from rat_core.adapters.agy import agy_cli_mode, summarize_tool_call
+    from rat_core.engine import classify_intent
+    from rat_core.shell import _cycle_mode, _diff_changed_files, _is_inside_project
+
+    ag_plan = get_adapter("agy-claude", effort="high", mode="plan")
+    assert isinstance(ag_plan, AgyAdapter)
+    assert ag_plan.effort == "high" and agy_cli_mode(ag_plan.mode) == "plan"
+
+    ag_arch = get_adapter("agy-gemini", effort="xhigh", mode="architect")
+    assert isinstance(ag_arch, AgyAdapter)
+    assert ag_arch.effort == "xhigh" and agy_cli_mode(ag_arch.mode) == "plan"
+
+    ag_build = get_adapter("agy-claude", mode="build")
+    assert isinstance(ag_build, AgyAdapter) and agy_cli_mode(ag_build.mode) == "auto"
+
+    cl_plan = get_adapter("claude", effort="max", mode="ask")
+    assert isinstance(cl_plan, ClaudeCodeAdapter)
+    assert cl_plan.effort == "max" and cl_plan.mode == "ask"
+
+    # Short coding follow-ups must NOT hijack to tool-less local Ollama
+    assert classify_intent("fix it") == "repo"
+    assert classify_intent("run tests") == "repo"
+    assert classify_intent("do that") == "repo"
+    assert classify_intent("explain this repo") == "repo"
+    assert classify_intent("hi") == "local"
+    assert classify_intent("thanks!") == "local"
+
+    # Structured tool summary extraction
+    (tmp_path / "src").mkdir()
+    f_path = tmp_path / "src" / "app.py"
+    f_path.write_text("x = 1\n")
+    v1, d1 = summarize_tool_call(
+        "read_file",
+        {"tool_info": {"parameters": {"Path": str(f_path), "StartLine": 10, "EndLine": 30}}},
+        tmp_path,
+    )
+    assert v1 == "read" and d1 == "src/app.py:10-30"
+    v2, d2 = summarize_tool_call("edit_file", {"tool_info": {"parameters": {"Path": str(f_path)}}}, tmp_path)
+    assert v2 == "edit" and d2 == "src/app.py"
+    v3, d3 = summarize_tool_call("run_command", {"tool_info": {"parameters": {"CommandLine": "pytest -q tests/"}}}, tmp_path)
+    assert v3 == "run" and d3 == "pytest -q tests/"
+
+    # Mode cycling, project detection, and diff file list
+    assert _cycle_mode("build") == "plan"
+    assert _cycle_mode("plan") == "architect"
+    assert _cycle_mode("architect") == "ask"
+    assert _cycle_mode("ask") == "build"
+
+    repo_sub = tmp_path / "myrepo" / "pkg"
+    (tmp_path / "myrepo" / ".git").mkdir(parents=True)
+    repo_sub.mkdir(parents=True)
+    assert _is_inside_project(repo_sub, []) is True
+    assert _is_inside_project(Path.home(), []) is False
+
+    sample_diff = "diff --git a/rat_core/shell.py b/rat_core/shell.py\n+++ b/rat_core/shell.py\n+x\n"
+    assert _diff_changed_files(sample_diff) == ["rat_core/shell.py"]
+
+
+def test_cancel_watcher_kills_subprocess_and_records_undoable_diff(tmp_path: Path) -> None:
+    import sys
+    import threading
+    import time
+    from rat_core.adapters.base import start_cancel_watcher
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.worktree import undo_patch
+
+    # 1. Real OS subprocess group killed promptly on cancel_event.set()
+    cancel_ev = threading.Event()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    stop_w = start_cancel_watcher(proc, cancel_ev)
+    try:
+        t0 = time.monotonic()
+        cancel_ev.set()
+        proc.wait(timeout=2.0)
+        assert (time.monotonic() - t0) < 1.0
+    finally:
+        stop_w.set()
+
+    # 2. Aborted chat turn with partial file edits records a cancelled turn so /undo works
+    repo = _git_repo(tmp_path)
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    state = eng.store.load_state()
+    cid = eng.store.create_chat(repo, state)
+    turn_cancel = threading.Event()
+
+    class PartialAbortAdapter:
+        name = "agy-claude"
+
+        def run(self, _task, workdir: Path, _budget, cancel_event=None, **_kw):
+            (workdir / "a.py").write_text("a = 1\nb = 999\nc = 3\n")
+            if cancel_event is not None:
+                cancel_event.set()
+            return AgentResult(stdout="", stderr="", exit_code=130, diff="", agent_name="agy-claude", agent_version="1.0")
+
+    orig_get = __import__("rat_core.engine", fromlist=["get_adapter"]).get_adapter
+    import rat_core.engine as eng_mod
+
+    eng_mod.get_adapter = lambda *_a, **_kw: PartialAbortAdapter()  # type: ignore[assignment]
+    try:
+        out = eng.execute_chat_turn(
+            "refactor a.py",
+            repo,
+            cid,
+            state,
+            pinned_agent="agy-claude",
+            cancel_event=turn_cancel,
+        )
+    finally:
+        eng_mod.get_adapter = orig_get  # type: ignore[assignment]
+
+    assert turn_cancel.is_set()
+    assert "b = 999" in out.result.diff
+    turns = eng.store.load_turns(repo, chat_id=cid)
+    assert len(turns) == 1 and turns[0].verdict == "cancelled"
+    ok, _ = undo_patch(repo, turns[-1].diff, apply=True)
+    assert ok and (repo / "a.py").read_text() == "a = 1\nb = 2\nc = 3\n"
+
+
+def test_agy_stream_separates_tools_from_markdown_and_preserves_indentation(tmp_path: Path) -> None:
+    import sys
+    from rat_core.adapters.agy import AgyAdapter
+
+    fake_agy = tmp_path / "fake_agy.py"
+    fake_agy.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('1.2.0'); sys.exit(0)\n"
+        "events = [\n"
+        "    {'event': 'init', 'conversation_id': 'conv-123'},\n"
+        "    {'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'ACTIVE', 'tool_name': 'read_file', 'tool_info': {'parameters': {'Path': 'hello.py'}}}},\n"
+        "    {'event': 'step_update', 'step_update': {'step_type': 'agent_response', 'text_delta': '```python\\ndef f():\\n    return 42\\n```'}},\n"
+        "    {'event': 'result', 'result': {'conversation_id': 'conv-123', 'usage': {'total_tokens': 1234}, 'response': '```python\\ndef f():\\n    return 42\\n```'}},\n"
+        "]\n"
+        "for e in events:\n"
+        "    print(json.dumps(e), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_agy.chmod(0o755)
+
+    deltas: list[str] = []
+    tools: list[tuple[str, str]] = []
+    adp = AgyAdapter(binary=str(fake_agy), mode="plan", effort="high")
+    res = adp.run(
+        "inspect hello.py",
+        tmp_path,
+        Budget(),
+        on_delta=deltas.append,
+        on_tool=lambda _i, verb, det, *_rest: tools.append((verb, det)),
+    )
+    streamed = "".join(deltas)
+    assert "\033" not in streamed
+    assert "    return 42" in streamed
+    assert "    return 42" in res.response_text
+    assert tools == [("read", "hello.py")]
+    assert res.tokens == 1234 and res.conversation_id == "conv-123"

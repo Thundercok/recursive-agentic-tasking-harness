@@ -3,10 +3,17 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from rat_core.adapters.base import AgentAdapter, AgentResult, Budget
+from rat_core.adapters.base import (
+    AgentAdapter,
+    AgentResult,
+    Budget,
+    start_cancel_watcher,
+    terminate_process_group,
+)
 from rat_core.worktree import capture_diff
 
 
@@ -32,7 +39,14 @@ class OllamaAdapter(AgentAdapter):
         ver = (proc.stdout or proc.stderr).strip() or "unknown"
         return f"{ver} ({self.model})"
 
-    def run(self, task: str, workdir: Path, budget: Budget, on_delta=None) -> AgentResult:
+    def run(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        on_delta=None,
+        cancel_event: threading.Event | None = None,
+    ) -> AgentResult:
         exe = self._resolve_bin()
         cmd = [exe, "run", self.model, task]
 
@@ -47,36 +61,59 @@ class OllamaAdapter(AgentAdapter):
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                start_new_session=True,
             )
+            stop_watch = start_cancel_watcher(proc, cancel_event)
             try:
                 assert proc.stdout is not None
                 while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        terminate_process_group(proc)
+                        break
                     ch = proc.stdout.read(24)
                     if not ch:
                         break
                     chunks.append(ch)
                     on_delta(ch)
                 proc.wait(timeout=budget.max_seconds)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc)
+                proc.wait()
             except KeyboardInterrupt:
-                proc.kill()
+                terminate_process_group(proc)
                 proc.wait()
                 raise
+            finally:
+                stop_watch.set()
             stdout_text = "".join(chunks)
             stderr_text = proc.stderr.read() if proc.stderr else ""
-            exit_code = proc.returncode or 0
+            exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc.returncode or 0)
         else:
-            proc_r = subprocess.run(
+            proc_r = subprocess.Popen(
                 cmd,
                 cwd=str(workdir),
                 stdin=subprocess.DEVNULL,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=budget.max_seconds,
-                check=False,
+                start_new_session=True,
             )
-            stdout_text, stderr_text, exit_code = proc_r.stdout, proc_r.stderr, proc_r.returncode
+            stop_watch = start_cancel_watcher(proc_r, cancel_event)
+            try:
+                stdout_text, stderr_text = proc_r.communicate(timeout=budget.max_seconds)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc_r)
+                stdout_text, stderr_text = proc_r.communicate()
+            except KeyboardInterrupt:
+                terminate_process_group(proc_r)
+                proc_r.wait()
+                raise
+            finally:
+                stop_watch.set()
+            exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc_r.returncode or 0)
 
         wall = round(time.perf_counter() - t0, 3)
+        clean_response = stdout_text.strip()
         reported_claims = [ln.strip() for ln in stdout_text.splitlines() if ln.strip()]
         return AgentResult(
             stdout=stdout_text,
@@ -88,4 +125,5 @@ class OllamaAdapter(AgentAdapter):
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),
+            response_text=clean_response,
         )

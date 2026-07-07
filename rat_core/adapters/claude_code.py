@@ -10,19 +10,34 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from rat_core.adapters.base import AgentAdapter, AgentResult, Budget
+from rat_core.adapters.base import (
+    AgentAdapter,
+    AgentResult,
+    Budget,
+    start_cancel_watcher,
+    terminate_process_group,
+)
 from rat_core.worktree import capture_diff
 
 
 class ClaudeCodeAdapter(AgentAdapter):
     name = "claude_code"
 
-    def __init__(self, binary: str = "claude", model: str | None = None) -> None:
+    def __init__(
+        self,
+        binary: str = "claude",
+        model: str | None = None,
+        effort: str | None = None,
+        mode: str = "build",
+    ) -> None:
         self.binary = binary
         self.model = model
+        self.effort = effort
+        self.mode = mode
 
     def _resolve_bin(self) -> str:
         resolved = shutil.which(self.binary)
@@ -35,29 +50,54 @@ class ClaudeCodeAdapter(AgentAdapter):
         proc = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
         return (proc.stdout or proc.stderr).strip() or "unknown"
 
-    def run(self, task: str, workdir: Path, budget: Budget) -> AgentResult:
+    def run(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        cancel_event: threading.Event | None = None,
+    ) -> AgentResult:
         exe = self._resolve_bin()
         cmd = [exe, "-p", "--output-format", "json", "--no-session-persistence"]
+        if (self.mode or "build").strip().lower() in ("plan", "ask", "architect"):
+            cmd.extend(["--permission-mode", "plan"])
         if self.model:
             cmd.extend(["--model", self.model])
+        if self.effort:
+            cmd.extend(["--effort", self.effort])
         cmd.append(task)
 
         t0 = time.perf_counter()
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=budget.max_seconds,
-            check=False,
+            start_new_session=True,
         )
+        stop_watch = start_cancel_watcher(proc, cancel_event)
+        try:
+            stdout_str, stderr_str = proc.communicate(timeout=budget.max_seconds)
+        except subprocess.TimeoutExpired:
+            terminate_process_group(proc)
+            stdout_str, stderr_str = proc.communicate()
+        except KeyboardInterrupt:
+            terminate_process_group(proc)
+            proc.wait()
+            raise
+        finally:
+            stop_watch.set()
         wall = round(time.perf_counter() - t0, 3)
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        exit_code = 130 if cancelled else (proc.returncode or 0)
 
         tokens: int | None = None
         reported_claims: list[str] = []
+        clean_response = ""
         try:
-            payload = json.loads(proc.stdout)
+            payload = json.loads(stdout_str)
             if isinstance(payload, dict):
                 rl = payload.get("rate_limits")
                 if isinstance(rl, dict):
@@ -85,18 +125,20 @@ class ClaudeCodeAdapter(AgentAdapter):
                         tokens = total
                 result_text = payload.get("result")
                 if isinstance(result_text, str) and result_text.strip():
+                    clean_response = result_text.strip()
                     reported_claims = [ln.strip() for ln in result_text.splitlines() if ln.strip()]
         except json.JSONDecodeError:
             pass
 
         return AgentResult(
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            exit_code=proc.returncode,
+            stdout=stdout_str,
+            stderr=stderr_str,
+            exit_code=exit_code,
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),
+            response_text=clean_response,
         )

@@ -69,6 +69,10 @@ def diff_stats(diff_text: str) -> tuple[int, int, int]:
     return len(files), adds, dels
 
 
+_GREETING_RE = re.compile(
+    r"^(?:hi|hello|hey|yo|sup|ping|thanks|thank\s+you|thx|xin\s+chào|chào(?:\s+bạn)?|cảm\s+ơn|cam\s+on)[!?.]*$",
+    re.IGNORECASE,
+)
 _CONCEPT_QA_RE = re.compile(
     r"^(?:what\s+is|what\s+are|explain|how\s+does|how\s+do|why\s+does|difference\s+between|define|giải\s+thích)\b|"
     r"\b(?:là\s+gì|khác\s+nhau\s+thế\s+nào)\b",
@@ -78,28 +82,35 @@ _LIGHT_LOCAL_RE = re.compile(
     r"^(?:summarize|summarise|translate|rephrase|draft\s+(?:a\s+)?commit|commit\s+message|regex\s+for|tóm\s+tắt|dịch)\b",
     re.IGNORECASE,
 )
-_FILE_REF_RE = re.compile(r"\.[a-z]{1,5}\b|/|\\", re.IGNORECASE)
+_REPO_REF_RE = re.compile(
+    r"\.[a-z]{1,5}\b|/|\\|`|\b(?:this|that|it|here|our|my|repo|repository|project|codebase|file|files|pytest|traceback)\b",
+    re.IGNORECASE,
+)
 
 
 def classify_intent(prompt: str) -> IntentKind:
-    """Return "local" for short general/lightweight questions, otherwise "repo".
+    """Return "local" for standalone general/concept questions, otherwise "repo".
 
-    A prompt is "local" only if it is a single line under 240 characters, mentions no file
-    or path, and is either a greeting-sized message (up to 3 words), a concept question,
-    or a lightweight text task (commit message, summarize, translate, regex).
+    Action commands ("fix it", "run tests", "do that") and any repo/context references
+    stay on the coding agent so conversation state and tools are never split.
     """
     text = prompt.strip()
     if not text:
         return "local"
-    if "\n" in text or len(text) >= 240 or _FILE_REF_RE.search(text):
+    if _GREETING_RE.match(text):
+        return "local"
+    if "\n" in text or len(text) >= 240 or _REPO_REF_RE.search(text):
         return "repo"
-    if len(text.split()) <= 3 or _CONCEPT_QA_RE.search(text) or _LIGHT_LOCAL_RE.search(text):
+    if _CONCEPT_QA_RE.search(text) or _LIGHT_LOCAL_RE.search(text):
         return "local"
     return "repo"
 
 
 _AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
+
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 def expand_file_attachments(
@@ -137,6 +148,10 @@ def expand_file_attachments(
         if p in seen or not p.is_file():
             continue
         seen.add(p)
+        if p.suffix.lower() in _IMAGE_EXTS:
+            blocks.append(f"[IMAGE: {p}]")
+            attached.append((p, 0, False))
+            continue
         try:
             raw_bytes = p.read_bytes()
             if b"\x00" in raw_bytes[:1024]:
@@ -640,6 +655,10 @@ class WakeupEngine:
         on_delta=None,
         base_ctx_tokens: int = 0,
         on_progress=None,
+        effort: str | None = None,
+        mode: str = "build",
+        on_tool=None,
+        cancel_event=None,
     ) -> TurnOutcome:
         b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
         task_id = f"heyrat-{agent}-{uuid.uuid4().hex[:6]}"
@@ -654,8 +673,14 @@ class WakeupEngine:
             eff_model = model or (
                 self.cfg.local_model if agent == "ollama" else (self._cheap_agy_model() if agent == "agy-cheap" else None)
             )
-            adp = get_adapter(agent, model=eff_model, conversation_id=conversation_id)
-            if on_delta is not None and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap"):
+            adp = get_adapter(
+                agent,
+                model=eff_model,
+                conversation_id=conversation_id,
+                effort=effort,
+                mode=mode,
+            )
+            if (on_delta is not None or on_tool is not None) and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap"):
                 res = adp.run(
                     prompt,
                     run_dir,
@@ -663,13 +688,21 @@ class WakeupEngine:
                     on_delta=on_delta,
                     base_ctx_tokens=base_ctx_tokens,
                     on_progress=on_progress,
+                    on_tool=on_tool,
+                    cancel_event=cancel_event,
                 )  # type: ignore[call-arg]
             elif on_delta is not None and agent == "ollama":
-                res = adp.run(prompt, run_dir, b, on_delta=on_delta)  # type: ignore[call-arg]
+                res = adp.run(prompt, run_dir, b, on_delta=on_delta, cancel_event=cancel_event)  # type: ignore[call-arg]
+            elif cancel_event is not None and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap", "claude", "claude_code", "ollama"):
+                res = adp.run(prompt, run_dir, b, cancel_event=cancel_event)  # type: ignore[call-arg]
             else:
                 res = adp.run(prompt, run_dir, b)
             verdict = verify_result(res)
-            resp_text = "\n".join(res.reported_claims) if res.reported_claims else res.stdout.strip()
+            resp_text = (
+                res.response_text
+                if res.response_text
+                else ("\n".join(res.reported_claims) if res.reported_claims else res.stdout.strip())
+            )
 
             raw_out.write_text(
                 json.dumps(
@@ -742,24 +775,36 @@ class WakeupEngine:
         on_progress=None,
         auto_escalate: bool = True,
         extract_state: bool = True,
+        use_worktree: bool = False,
+        on_tool=None,
+        cancel_event=None,
     ) -> TurnOutcome:
-        decision = self.choose_agent(prompt=prompt, preferred=pinned_agent)
+        recent_turns = self.store.load_turns(workdir, chat_id=chat_id, limit=5)
+        has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
+        decision = self.choose_agent(
+            prompt=prompt,
+            preferred=pinned_agent,
+            allow_local_triage=not has_cloud_thread,
+        )
         agent = decision.agent
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if agent.startswith("agy") else None
-        recent_turns = self.store.load_turns(workdir, chat_id=chat_id, limit=5)
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
         full_prompt = prompt if conv_id else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
         if mode == "plan":
-            full_prompt = f"[MODE: PLAN — Analyze and propose a concrete plan. Do NOT modify files.]\n\n{full_prompt}"
+            full_prompt = f"[MODE: PLAN — Read-only planning mode. Analyze and propose a concrete step-by-step plan. Do NOT modify files.]\n\n{full_prompt}"
         elif mode == "ask":
-            full_prompt = f"[MODE: ASK — Answer in read-only Q&A mode. Do NOT modify files.]\n\n{full_prompt}"
+            full_prompt = f"[MODE: ASK — Read-only Q&A mode. Answer concisely with file references. Do NOT modify files.]\n\n{full_prompt}"
         elif mode == "architect":
-            full_prompt = f"[MODE: ARCHITECT — Focus on system design, interfaces, and trade-offs before any edits.]\n\n{full_prompt}"
+            full_prompt = f"[MODE: ARCHITECT — Read-only architecture mode. Focus on system design, interfaces, and trade-offs. Switch to build mode when ready to edit.]\n\n{full_prompt}"
         if effort and effort != "medium":
             full_prompt = f"[EFFORT: {effort.upper()}]\n\n{full_prompt}"
-        full_prompt = f"[STYLE: BITE-SIZED — Keep responses short, concise, and scannable. No walls of text.]\n\n{full_prompt}"
+        full_prompt = (
+            "[STYLE: BITE-SIZED — Keep responses short, concise, and scannable. No walls of text.]\n"
+            "[EXECUTION: Execute immediately when the request is clear and actionable; only ask for context when critical details are genuinely missing or ambiguous.]\n\n"
+            f"{full_prompt}"
+        )
 
         snapshot_before = snapshot_tree(workdir)
         outcome = self.execute_once(
@@ -767,19 +812,24 @@ class WakeupEngine:
             prompt=full_prompt,
             workdir=workdir,
             model=model,
-            use_worktree=False,
+            use_worktree=use_worktree,
             conversation_id=conv_id,
             triaged_local=decision.triaged_local,
             on_delta=on_delta,
             base_ctx_tokens=base_ctx,
             on_progress=on_progress,
+            effort=effort,
+            mode=mode,
+            on_tool=on_tool,
+            cancel_event=cancel_event,
         )
 
+        cancelled = bool(cancel_event is not None and cancel_event.is_set())
         ep_label: Literal["verified", "low", ""] = ""
         ep_note = ""
         escalated_from: str | None = None
 
-        if decision.triaged_local and agent == "ollama":
+        if not cancelled and decision.triaged_local and agent == "ollama":
             ep_label, ep_note = assess_local_confidence(prompt, outcome.response_text)
             if ep_label == "low" and auto_escalate:
                 try:
@@ -803,6 +853,10 @@ class WakeupEngine:
                             conversation_id=c_conv,
                             triaged_local=False,
                             on_delta=on_delta,
+                            effort=effort,
+                            mode=mode,
+                            on_tool=on_tool,
+                            cancel_event=cancel_event,
                         )
                     except Exception as exc:  # keep the local result; report the failure
                         cloud_outcome = None
@@ -824,6 +878,22 @@ class WakeupEngine:
 
         if outcome.result.conversation_id and agent.startswith("agy"):
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
+
+        if cancelled:
+            if outcome.result.diff.strip():
+                self.store.append_turn(
+                    workdir,
+                    SessionTurn.make(
+                        agent=outcome.result.agent_name,
+                        prompt=prompt,
+                        response=outcome.response_text or "(cancelled)",
+                        verdict="cancelled",
+                        diff=outcome.result.diff,
+                        tokens=outcome.result.tokens,
+                    ),
+                    chat_id=chat_id,
+                )
+            return outcome
 
         self.store.append_turn(
             workdir,

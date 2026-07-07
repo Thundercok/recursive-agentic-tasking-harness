@@ -7,32 +7,47 @@ bottom status bar (transparent `bottom_toolbar` while typing + live spinner whil
 from __future__ import annotations
 
 import os
+import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
+import termios
 import threading
 import time
+import tty
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.rule import Rule
 
 from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, format_age, smooth_bar
 from rat_core.ledger import StateEvent, extract_diff_events
 from rat_core.runlog import read_entries
 from rat_core.store import WakeupState
-from rat_core.worktree import undo_patch
+from rat_core.worktree import capture_diff, undo_patch
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "codex", "ollama"]
 EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+MODE_ORDER: tuple[str, ...] = ("build", "plan", "architect", "ask")
 AGENT_MODES: tuple[tuple[str, str], ...] = (
-    ("build", "full read/write & shell execution (default)"),
-    ("plan", "read-only analysis & step-by-step plan"),
-    ("ask", "read-only Q&A, no file edits"),
-    ("architect", "system design & trade-offs before edits"),
+    ("build", "read/write & shell execution (default)"),
+    ("plan", "read-only analysis & step-by-step plan (enforced)"),
+    ("architect", "read-only system design & trade-offs (enforced)"),
+    ("ask", "read-only Q&A, no file edits (enforced)"),
 )
+MODE_COLORS: dict[str, str] = {
+    "build": "32",
+    "plan": "33",
+    "architect": "35",
+    "ask": "34",
+}
 RUNTIME_MODELS: dict[str, list[str]] = {
     "agy-claude": ["default", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low"],
     "agy-gemini": ["default", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"],
@@ -81,15 +96,77 @@ def _list_models_for_agent(agent: str, state: WakeupState) -> list[str]:
     return out
 
 
+def _short_model_name(model: str | None) -> str:
+    if not model or model == "default":
+        return ""
+    m = model.strip()
+    for pfx in ("claude-",):
+        if m.startswith(pfx):
+            m = m[len(pfx) :]
+    for sfx in ("-medium", "-low", "-high"):
+        if m.endswith(sfx):
+            m = m[: -len(sfx)]
+    return m.replace("-5-5", "-5.5")
+
+
+def _mode_badge(mode: str | None, show_build: bool = False) -> str:
+    m = (mode or "build").strip().lower()
+    if m == "build" and not show_build:
+        return ""
+    col = MODE_COLORS.get(m, "36")
+    return f"\033[{col}m[{m}]\033[0m"
+
+
+def _cycle_mode(cur_mode: str | None) -> str:
+    cur = (cur_mode or "build").strip().lower()
+    if cur not in MODE_ORDER:
+        return "build"
+    return MODE_ORDER[(MODE_ORDER.index(cur) + 1) % len(MODE_ORDER)]
+
+
+def _pick_mode(state: WakeupState) -> str | None:
+    mode_items = [
+        (m, f"{'▸ ' if state.mode == m else '  '}{m:<10} {desc}")
+        for m, desc in AGENT_MODES
+    ]
+    picked, _ = _fzf_pick("mode (Shift+Tab cycles inline)", mode_items)
+    return picked
+
+
+def _pick_effort(state: WakeupState) -> str | None:
+    eff_items = [
+        (e, f"{'▸ ' if state.effort == e else '  '}{e}")
+        for e in EFFORT_LEVELS
+    ]
+    picked, _ = _fzf_pick("reasoning effort", eff_items)
+    return picked
+
+
+def _pick_model(agent: str | None, state: WakeupState) -> str | None:
+    eff_agent = agent or "agy-claude"
+    m_list = _list_models_for_agent(eff_agent, state)
+    cur = state.pinned_model or "default"
+    m_items = [
+        (m, f"{'▸ ' if cur == m else '  '}{m}")
+        for m in m_list
+    ]
+    m_items.append(("__CUSTOM__", "  custom... (type model id)"))
+    picked, _ = _fzf_pick(f"model ({eff_agent})", m_items)
+    if picked == "__CUSTOM__":
+        custom = input("  model id: ").strip()
+        val = custom or None
+        _remember_model(state, eff_agent, val)
+        return val or "default"
+    return picked
+
+
 def _pick_agent_config(engine: WakeupEngine, state: WakeupState) -> tuple[str | None, str | None, str, str] | None:
-    """Interactive 3-axis selector: Runtime/Agent -> Model -> Mode -> Effort."""
+    """Flat 1-step quick switcher: pick an agent directly, or jump to mode/model/effort."""
     probed = engine.probe_runtimes()
     cur_agent = state.pinned_agent
+    cur_model = state.pinned_model or "default"
     items: list[tuple[str, str]] = [
-        (
-            "auto",
-            f"{'▸ ' if cur_agent is None else '  '}auto        smart triage (local + cloud)",
-        )
+        ("auto", f"{'▸ ' if cur_agent is None else '  '}auto         smart triage (sticky coding chat + local Q&A)"),
     ]
     for r in probed:
         if r.name == "gemini":
@@ -97,49 +174,35 @@ def _pick_agent_config(engine: WakeupEngine, state: WakeupState) -> tuple[str | 
         mark = "▸ " if cur_agent == r.name else "  "
         st = "ready" if r.available else "down "
         q = f" · {r.d7_rem:.0f}% 7d" if r.d7_rem is not None else ""
-        items.append((r.name, f"{mark}{r.name:<11} [{st}]{q}"))
+        items.append((f"agent:{r.name}", f"{mark}{r.name:<12} [{st}]{q}"))
 
-    picked_agent, _ = _fzf_pick("1/4 · runtime / agent", items)
-    if not picked_agent:
+    items.extend([
+        ("__MODE__", f"  ⚙ mode       [{state.mode}]  — build vs read-only plan/architect/ask"),
+        ("__MODEL__", f"  ⚙ model      [{cur_model}]  — pin model override"),
+        ("__EFFORT__", f"  ⚙ effort     [{state.effort}]  — low / medium / high / xhigh / max"),
+    ])
+
+    picked, _ = _fzf_pick("switch agent or setting", items)
+    if not picked:
         return None
-    new_agent = None if picked_agent == "auto" else picked_agent
-
-    # 2. Model
-    new_model = state.pinned_model
-    if new_agent is not None:
-        m_list = _list_models_for_agent(new_agent, state)
-        m_items = [
-            (m, f"{'▸ ' if (new_model or 'default') == m else '  '}{m}")
-            for m in m_list
-        ]
-        m_items.append(("__CUSTOM__", "  custom... (type model id)"))
-        picked_model, _ = _fzf_pick(f"2/4 · model ({new_agent})", m_items)
-        if picked_model == "__CUSTOM__":
-            custom = input("  model id: ").strip()
-            new_model = custom or None
-            _remember_model(state, new_agent, new_model)
-        elif picked_model:
-            new_model = None if picked_model == "default" else picked_model
-    else:
-        new_model = None
-
-    # 3. Mode
-    mode_items = [
-        (m, f"{'▸ ' if state.mode == m else '  '}{m:<10} {desc}")
-        for m, desc in AGENT_MODES
-    ]
-    picked_mode, _ = _fzf_pick("3/4 · mode", mode_items)
-    new_mode = picked_mode or state.mode
-
-    # 4. Effort
-    eff_items = [
-        (e, f"{'▸ ' if state.effort == e else '  '}{e}")
-        for e in EFFORT_LEVELS
-    ]
-    picked_eff, _ = _fzf_pick("4/4 · reasoning effort", eff_items)
-    new_eff = picked_eff or state.effort
-
-    return new_agent, new_model, new_mode, new_eff
+    if picked == "auto":
+        return None, None, state.mode, state.effort
+    if picked.startswith("agent:"):
+        new_ag = picked.split(":", 1)[1]
+        new_mod = state.pinned_model if new_ag == cur_agent else None
+        return new_ag, new_mod, state.mode, state.effort
+    if picked == "__MODE__":
+        pm = _pick_mode(state)
+        return (cur_agent, state.pinned_model, pm, state.effort) if pm else None
+    if picked == "__MODEL__":
+        pmod = _pick_model(cur_agent, state)
+        if pmod is None:
+            return None
+        return cur_agent, (None if pmod == "default" else pmod), state.mode, state.effort
+    if picked == "__EFFORT__":
+        peff = _pick_effort(state)
+        return (cur_agent, state.pinned_model, state.mode, peff) if peff else None
+    return None
 
 
 def _short_cwd() -> str:
@@ -210,11 +273,13 @@ def _fzf_pick(
 
 
 class _LiveSpinner:
-    """Draws a 1-line live spinner in normal Terminal while an agent is thinking."""
+    """Thread-safe 1-line live spinner in normal Terminal with clean scrollback printing."""
 
     def __init__(self, label: str) -> None:
         self._label = label
         self._stop = threading.Event()
+        self._paused = False
+        self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._t0 = 0.0
 
@@ -225,25 +290,56 @@ class _LiveSpinner:
             self._thread.start()
         return self
 
+    def _draw_locked(self, frame: str) -> None:
+        if self._paused or self._stop.is_set() or not sys.stdout.isatty():
+            return
+        el = time.perf_counter() - self._t0
+        sys.stdout.write(f"\r\033[2K  \033[36m{frame} {self._label}\033[0m \033[2m· {el:.1f}s\033[0m")
+        sys.stdout.flush()
+
     def _run(self) -> None:
         i = 0
         while not self._stop.wait(0.15):
-            el = time.perf_counter() - self._t0
-            frame = SPINNER_FRAMES[i % len(SPINNER_FRAMES)]
-            sys.stdout.write(f"\r\033[2K  \033[36m{frame} {self._label}\033[0m \033[2m· {el:.1f}s\033[0m")
-            sys.stdout.flush()
+            with self._lock:
+                self._draw_locked(SPINNER_FRAMES[i % len(SPINNER_FRAMES)])
             i += 1
 
     def set_label(self, label: str) -> None:
-        self._label = label
+        with self._lock:
+            self._label = label
+
+    def pause(self) -> None:
+        with self._lock:
+            if not self._paused and sys.stdout.isatty():
+                sys.stdout.write("\r\033[2K")
+                sys.stdout.flush()
+            self._paused = True
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = False
+
+    def println(self, line: str) -> None:
+        """Print a permanent status line cleanly above the active spinner."""
+        with self._lock:
+            if sys.stdout.isatty() and not self._stop.is_set():
+                sys.stdout.write(f"\r\033[2K{line}\n")
+                if not self._paused:
+                    self._draw_locked(SPINNER_FRAMES[0])
+                else:
+                    sys.stdout.flush()
+            else:
+                print(line)
 
     def stop(self) -> None:
         if not self._stop.is_set():
             self._stop.set()
             if self._thread is not None:
                 self._thread.join(timeout=0.5)
-                sys.stdout.write("\r\033[2K")
-                sys.stdout.flush()
+            with self._lock:
+                if sys.stdout.isatty():
+                    sys.stdout.write("\r\033[2K")
+                    sys.stdout.flush()
 
     def __exit__(self, *_) -> None:
         self.stop()
@@ -257,63 +353,40 @@ def _invalidate_toolbar_cache() -> None:
     _TOOLBAR_CACHE["key"] = None
 
 
-def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str) -> str:
+def _format_toolbar(
+    engine: WakeupEngine,
+    pinned_agent: str | None,
+    chat_id: str,
+    mode: str = "build",
+    model: str | None = None,
+    effort: str = "medium",
+) -> str:
     cwd = Path.cwd().resolve()
     now = time.monotonic()
-    cache_key = (id(engine), str(cwd), pinned_agent, chat_id)
+    cache_key = (id(engine), str(cwd), pinned_agent, chat_id, mode, model, effort)
     if _TOOLBAR_CACHE["key"] == cache_key and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS:
         return str(_TOOLBAR_CACHE["text"])
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
     health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
     active_lbl = pinned_agent or "auto"
+    m_short = _short_model_name(model)
+    if m_short:
+        active_lbl = f"{active_lbl}·{m_short}"
+    m_col = MODE_COLORS.get(mode, "32")
+    eff_tag = f"·{effort}" if effort and effort != "medium" else ""
+    mode_pill = f" \033[{m_col}m[{mode}{eff_tag}]\033[0m"
 
-    runtimes = {r.name: r for r in engine.probe_runtimes()}
-    ac = runtimes.get("agy-claude")
-    ag = runtimes.get("agy-gemini")
-    cl = runtimes.get("claude")
-
-    # Honest bar matching the active lane:
-    # - ollama -> ∞ local + 32k chat health bar
-    # - cloud/auto -> weekly credits (7d) bar with `~` for estimated vs exact
-    if pinned_agent == "ollama":
-        bar_str = f"\033[32m∞ local\033[0m  chat {health.remaining_pct:.0f}% \033[{h_code}m{smooth_bar(health.remaining_pct, 10)}\033[0m \033[2m({health.token_cap // 1000}k)\033[0m"
-        chat_part = " \033[31m/handoff\033[0m" if health.level == "rot" else ""
-        bar_lane = "ollama"
-    else:
-        bar_lane = pinned_agent if pinned_agent in ("agy-claude", "agy-gemini", "claude") else "agy-claude"
-        rt = runtimes.get(bar_lane)
-        if rt and rt.d7_rem is not None:
-            if rt.d7_rem <= 0.0:
-                cred = engine.store.read_credits()
-                c_tag = f"~{cred} cr" if cred is not None else "credits"
-                bar_str = f"\033[31m0% · {c_tag}\033[0m"
-            else:
-                q_col = "31" if rt.d7_rem < 15 else ("33" if rt.d7_rem < 40 else "32")
-                t = "~" if rt.quota_source == "estimated" else ""
-                bar_str = f"7d {t}{rt.d7_rem:.0f}% \033[{q_col}m{smooth_bar(rt.d7_rem, 10)}\033[0m"
-                if rt.h5_rem is not None:
-                    bar_str += f" \033[2m5h {t}{rt.h5_rem:.0f}%\033[0m"
-        else:
-            bar_str = "\033[2m7d n/a\033[0m"
-        ct = "" if health.tokens_exact else "~"
-        rem_k = f"{ct}{health.remaining_tokens // 1000}k/{health.token_cap // 1000}k"
-        chat_part = f"  \033[2m│\033[0m  \033[{h_code}mchat {rem_k}\033[0m" + (" \033[31m/handoff\033[0m" if health.level == "rot" else "")
-
-    others: list[str] = []
-    if bar_lane != "agy-claude" and ac and ac.d7_rem is not None:
-        others.append(f"agy-c ~{ac.d7_rem:.0f}%")
-    if bar_lane != "agy-gemini" and ag and ag.d7_rem is not None:
-        others.append(f"agy-g ~{ag.d7_rem:.0f}%")
-    if bar_lane != "claude" and cl and cl.d7_rem is not None:
-        others.append(f"cl {cl.d7_rem:.0f}%")
-    o_str = (" · " + " · ".join(others)) if others else ""
-    st_badge = engine.store.get_session_state(cwd, chat_id=chat_id).badge()
-    st_part = f"  \033[2m│  state {st_badge}\033[0m" if st_badge else ""
+    ct = "" if health.tokens_exact else "~"
+    rem_k = f"{ct}{health.remaining_tokens // 1000}k/{health.token_cap // 1000}k"
+    chat_part = f"\033[{h_code}mchat {health.turns}t · {rem_k}\033[0m" + (" \033[31m/handoff\033[0m" if health.level == "rot" else "")
+    bg_part = _bg_toolbar_part()
+    q_cnt = len(getattr(engine.store.load_state(), "queued_messages", None) or [])
+    q_part = f"  \033[33m· queued {q_cnt}\033[0m" if q_cnt else ""
 
     rendered = (
-        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}\033[0m{chat_part}{st_part}"
-        f"  \033[2m│  ^P proj  ^O chats  ^A agent  ^X arch\033[0m"
+        f"\033[36m● {active_lbl}\033[0m{mode_pill}  \033[2m│\033[0m  {chat_part}{bg_part}{q_part}"
+        f"  \033[2m│  ^A agent  ⇧Tab mode  /? help\033[0m"
     )
     _TOOLBAR_CACHE["key"] = cache_key
     _TOOLBAR_CACHE["ts"] = now
@@ -322,13 +395,24 @@ def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str
 
 
 SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("/state", "view/edit SLSC session ledger (+rule, +dec, +task, done)"),
-    ("/verify", "SLSC k=3 local self-consistency check (0 cloud quota)"),
-    ("/handoff", "replay ledger + distill state via local Ollama -> new chat"),
+    ("/build", "switch to build mode (or `/build <prompt>` to execute immediately)"),
+    ("/plan", "switch to enforced read-only plan mode (or `/plan <prompt>`)"),
+    ("/architect", "switch to enforced read-only architect mode (or `/architect <prompt>`)"),
+    ("/ask", "switch to enforced read-only Q&A mode (or `/ask <prompt>`)"),
+    ("/mode", "pick session mode (build / plan / architect / ask; Shift+Tab cycles)"),
+    ("/model", "pick or pin model for active agent"),
+    ("/effort", "pick reasoning effort (low / medium / high / xhigh / max)"),
+    ("/agent", "quick-switch runtime, mode, model, or effort (^A)"),
     ("/diff", "colorized git diff from last turn (or working tree)"),
+    ("/undo", "revert files modified in the last turn"),
     ("/review", "review current git diff for bugs and edge cases"),
     ("/commit", "draft commit message from staged diff via local Ollama (0 quota)"),
-    ("/undo", "revert files modified in the last turn"),
+    ("/state", "view/edit SLSC session ledger (+rule, +dec, +task, done)"),
+    ("/health", "inspect chat health, token budget, and deprecation status"),
+    ("/bg", "run prompt in background worktree (/bg <prompt>) or list bg jobs"),
+    ("/queue", "inspect or remove queued messages (/queue, /queue rm N, /queue clear)"),
+    ("/verify", "SLSC k=3 local self-consistency check (0 cloud quota)"),
+    ("/handoff", "replay ledger + distill state via local Ollama -> new chat"),
     ("/new", "start a fresh chat in current project"),
     ("/p", "switch project or browse folders (fzf)"),
     ("/p add", "add current folder (or given path) to project list"),
@@ -339,14 +423,157 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/archive", "archive current chat (non-destructive)"),
     ("/unarchive", "restore last archived chat"),
     ("/rename", "rename current chat"),
-    ("/agent", "pin runtime or return to auto-triage"),
     ("/quota", "calibrate Antigravity 7d/5h % or AI credits"),
     ("/log", "read earlier turns of this chat in full (/log N, default 10; q to quit)"),
     ("/history", "show recent verified runs"),
     ("/clear", "clear screen"),
+    ("/reload", "restart wakeup cleanly"),
     ("/help", "show shortcuts, detailed quotas, and commands"),
     ("/quit", "exit wakeup"),
 )
+
+
+_FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
+
+
+@dataclass
+class _BgJob:
+    chat_id: str
+    title: str
+    agent: str
+    status: str = "running"
+    summary: str = ""
+
+
+_BG_JOBS: dict[str, _BgJob] = {}
+_BG_LOCK = threading.Lock()
+
+
+def _watch_turn_keys(done_event: threading.Event, cancel_event: threading.Event) -> str:
+    """Wait for `done_event`; return `'done'`, `'bg'` (Ctrl+B), or `'cancel'` (Ctrl+C)."""
+    if not sys.stdin.isatty():
+        done_event.wait()
+        return "done"
+    fd = sys.stdin.fileno()
+    try:
+        old_attrs = termios.tcgetattr(fd)
+    except Exception:
+        done_event.wait()
+        return "done"
+    try:
+        tty.setcbreak(fd)
+        while not done_event.is_set():
+            r, _, _ = select.select([fd], [], [], 0.06)
+            if r:
+                ch = os.read(fd, 1)
+                if ch == b"\x02":  # Ctrl+B -> detach
+                    return "bg"
+                if ch == b"\x03":  # Ctrl+C (when ISIG disabled) -> abort
+                    cancel_event.set()
+                    return "cancel"
+        return "done"
+    except KeyboardInterrupt:
+        cancel_event.set()
+        return "cancel"
+    except Exception:
+        done_event.wait()
+        return "done"
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        except Exception:
+            pass
+
+
+def _diff_changed_files(diff_text: str) -> list[str]:
+    """Extract ordered relative filenames from unified `git diff` output."""
+    seen: set[str] = set()
+    files: list[str] = []
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            parts = ln.split()
+            if len(parts) >= 4:
+                b_path = parts[3]
+                if b_path.startswith("b/"):
+                    b_path = b_path[2:]
+                if b_path and b_path != "/dev/null" and b_path not in seen:
+                    seen.add(b_path)
+                    files.append(b_path)
+    return files
+
+
+def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
+    """True when `cur` is inside a git repo (below $HOME) or matches a saved project."""
+    resolved = cur.resolve()
+    home = Path.home().resolve()
+    if resolved == home:
+        return False
+    if resolved in saved:
+        return True
+    p = resolved
+    while p != p.parent and p != home:
+        if (p / ".git").exists():
+            return True
+        p = p.parent
+    return False
+
+
+def _bg_toolbar_part() -> str:
+    with _BG_LOCK:
+        jobs = list(_BG_JOBS.values())
+    if not jobs:
+        return ""
+    running = sum(1 for j in jobs if j.status == "running")
+    done = sum(1 for j in jobs if j.status == "done")
+    err = sum(1 for j in jobs if j.status == "error")
+    bits: list[str] = []
+    if running:
+        bits.append(f"\033[33m{running} run\033[0m")
+    if done:
+        bits.append(f"\033[32m{done} ✓\033[0m")
+    if err:
+        bits.append(f"\033[31m{err} ✕\033[0m")
+    return "  \033[2m│  bg " + " ".join(bits) + "\033[0m"
+
+
+def _graceful_exit(
+    store,
+    state: WakeupState,
+    engine: WakeupEngine | None = None,
+    cwd: Path | None = None,
+    chat_id: str | None = None,
+    pinned_agent: str | None = None,
+) -> int:
+    """Persist state, restore terminal, and print a clean exit summary."""
+    sys.stdout.write("\r\033[K\033[0m\033[?25h")
+    sys.stdout.flush()
+    try:
+        store.save_state(state)
+    except Exception:
+        pass
+    parts = ["state saved"]
+    if engine is not None and cwd is not None and chat_id is not None:
+        try:
+            turns = store.load_turns(cwd, chat_id=chat_id)
+            h = engine.assess_chat_health(turns, lane=pinned_agent)
+            parts.append(f"{h.turns}t")
+            parts.append(f"{h.remaining_tokens // 1000}k/{h.token_cap // 1000}k")
+        except Exception:
+            pass
+    if cwd is not None:
+        try:
+            nf, _, _ = diff_stats(capture_diff(cwd))
+            if nf:
+                parts.append(f"{nf} files modified")
+        except Exception:
+            pass
+    print(f"\033[2m  ── bye ({' · '.join(parts)}) ──\033[0m\n")
+    return 0
+
+
+def _clean_markdown(text: str) -> str:
+    """Strip verbose file:// URIs from markdown links so terminal output stays scannable."""
+    return _FILE_LINK_RE.sub(r"`\1`", text)
 
 
 def _print_color_diff(diff_text: str) -> None:
@@ -482,18 +709,92 @@ def _short_cwd_for(p: Path) -> str:
         return str(p)
 
 
-def _print_header(engine: WakeupEngine, chat_id: str, pinned_agent: str | None) -> None:
+def _compose_while_running(
+    session,
+    done_ev: threading.Event,
+    cancel_ev: threading.Event,
+    state: WakeupState,
+    store: WakeupStore,
+    cwd: Path,
+    chat_id: str,
+    pinned_agent: str | None,
+) -> str:
+    """Allow composing and queuing follow-up messages while an agent turn is running."""
+    from prompt_toolkit.formatted_text import ANSI
+    from prompt_toolkit.patch_stdout import patch_stdout
+
+    def _wake_on_done() -> None:
+        done_ev.wait()
+        try:
+            if session.app and session.app.is_running:
+                session.app.exit(result="__TURN_DONE__")
+        except Exception:
+            pass
+
+    watcher = threading.Thread(target=_wake_on_done, daemon=True)
+    watcher.start()
+
+    with patch_stdout(raw=True):
+        while not done_ev.is_set() and not cancel_ev.is_set():
+            try:
+                q_n = len(state.queued_messages or [])
+                q_lbl = f"\033[33m(queued {q_n})\033[0m " if q_n else ""
+                txt = session.prompt(
+                    lambda: ANSI(f"\n\033[2mcompose\033[0m {q_lbl}\033[36m▸\033[0m ")
+                )
+            except KeyboardInterrupt:
+                cancel_ev.set()
+                return "cancel"
+            except EOFError:
+                return ""
+            if txt == "__TURN_DONE__":
+                return ""
+            clean = txt.strip()
+            if not clean:
+                continue
+            q = list(state.queued_messages or [])
+            q.append({
+                "prompt": clean,
+                "project": str(cwd),
+                "chat_id": chat_id,
+                "agent": pinned_agent,
+                "model": state.pinned_model,
+                "effort": state.effort,
+                "mode": state.mode,
+            })
+            state.queued_messages = q
+            store.save_state(state)
+            _invalidate_toolbar_cache()
+            prev = clean.splitlines()[0][:56]
+            print(f"  \033[36m+ queued ({len(q)}):\033[0m {prev}")
+    return ""
+
+
+def _print_header(
+    engine: WakeupEngine,
+    chat_id: str,
+    pinned_agent: str | None,
+    state: WakeupState | None = None,
+) -> None:
+    print()
     cwd = Path.cwd().resolve()
     ctitle = engine.store.get_chat_title(cwd, chat_id)
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
     health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
-    mode = pinned_agent or "auto (triage: on)"
-    print(f"\033[1;97m{cwd.name}\033[0m \033[37m/ {ctitle}\033[0m   \033[{h_code}m{health.short_badge()}\033[0m   \033[36m▸ {mode}\033[0m")
+    route_lbl = pinned_agent or "auto"
+    cur_mode = state.mode if state is not None else "build"
+    cur_model = _short_model_name(state.pinned_model if state is not None else None)
+    cur_eff = state.effort if state is not None else "medium"
+    if cur_model:
+        route_lbl = f"{route_lbl} · {cur_model}"
+    m_badge = _mode_badge(cur_mode, show_build=True)
+    eff_part = f" \033[2m({cur_eff})\033[0m" if cur_eff != "medium" else ""
+    print(
+        f"\033[1;97m{cwd.name}\033[0m \033[37m/ {ctitle}\033[0m   "
+        f"\033[36m▸ {route_lbl}\033[0m {m_badge}{eff_part}"
+    )
     print("\033[90m" + ("─" * 78) + "\033[0m")
-    if turns:
-        last_p = turns[-1].prompt.strip().splitlines()[0][:64]
-        print(f'  \033[37mLast: "{last_p}" ({len(turns)} turns · /log to read)\033[0m')
 
 
 def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
@@ -506,51 +807,54 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         os.chdir(initial_project)
         store.record_project_visit(initial_project, state)
     elif sys.stdin.isatty() and sys.stdout.isatty():
-        # Clean startup chooser screen before entering the prompt
         cur = Path.cwd().resolve()
         saved = store.discover_projects(state)
-        items: list[tuple[str, str]] = [
-            (str(cur), f"▸ Current folder: {cur.name}"),
-            ("__BROWSE__", "+ Browse folders..."),
-        ]
-        for p in saved:
-            if p != cur:
-                n_chats = len(store.list_chats(p))
-                c_tag = f" ({n_chats} chats)" if n_chats else ""
-                items.append((str(p), f"  {p.name}{c_tag}"))
-        preview = (
-            'p={1}; '
-            'if [ "$p" = "__BROWSE__" ]; then echo "Browse filesystem folders..."; '
-            'elif [ -d "$p" ]; then '
-            '  echo "$(basename "$p")"; echo "────────────────────────"; '
-            '  if [ -d "$p/.git" ]; then '
-            '    br=$(git -C "$p" branch --show-current 2>/dev/null); '
-            '    mod=$(git -C "$p" status --porcelain 2>/dev/null | grep -c "^ M\\|^M" || true); '
-            '    echo "branch: ${br:-detached} (${mod} modified)"; echo ""; '
-            '    git -C "$p" log -3 --format="%h %s" 2>/dev/null; '
-            '  else '
-            '    ls -1 "$p" 2>/dev/null | head -n 8; '
-            '  fi; '
-            'fi'
-        )
-        picked, _ = _fzf_pick("wakeup · choose workspace", items, preview_cmd=preview)
-        if picked is None:
-            return 0
-        if picked == "__BROWSE__":
-            chosen = _browse_folders(cur)
-            if chosen is None:
+        if _is_inside_project(cur, saved):
+            store.record_project_visit(cur, state)
+        else:
+            # Only prompt with workspace chooser when launched outside a project (e.g. ~)
+            items: list[tuple[str, str]] = [
+                (str(cur), f"▸ Current folder: {cur.name}"),
+                ("__BROWSE__", "+ Browse folders..."),
+            ]
+            for p in saved:
+                if p != cur:
+                    n_chats = len(store.list_chats(p))
+                    c_tag = f" ({n_chats} chats)" if n_chats else ""
+                    items.append((str(p), f"  {p.name}{c_tag}"))
+            preview = (
+                'p={1}; '
+                'if [ "$p" = "__BROWSE__" ]; then echo "Browse filesystem folders..."; '
+                'elif [ -d "$p" ]; then '
+                '  echo "$(basename "$p")"; echo "────────────────────────"; '
+                '  if [ -d "$p/.git" ]; then '
+                '    br=$(git -C "$p" branch --show-current 2>/dev/null); '
+                '    mod=$(git -C "$p" status --porcelain 2>/dev/null | grep -c "^ M\\|^M" || true); '
+                '    echo "branch: ${br:-detached} (${mod} modified)"; echo ""; '
+                '    git -C "$p" log -3 --format="%h %s" 2>/dev/null; '
+                '  else '
+                '    ls -1 "$p" 2>/dev/null | head -n 8; '
+                '  fi; '
+                'fi'
+            )
+            picked, _ = _fzf_pick("wakeup · choose workspace", items, preview_cmd=preview)
+            if picked is None:
                 return 0
-            picked = str(chosen)
-        if Path(picked).is_dir():
-            os.chdir(picked)
-            store.record_project_visit(Path(picked), state)
+            if picked == "__BROWSE__":
+                chosen = _browse_folders(cur)
+                if chosen is None:
+                    return 0
+                picked = str(chosen)
+            if Path(picked).is_dir():
+                os.chdir(picked)
+                store.record_project_visit(Path(picked), state)
     elif (Path.cwd() / ".git").exists():
         store.record_project_visit(Path.cwd(), state)
 
     pinned_agent: str | None = state.pinned_agent
     chat_id = store.get_active_chat(Path.cwd().resolve(), state)
 
-    _print_header(engine, chat_id, pinned_agent)
+    _print_header(engine, chat_id, pinned_agent, state=state)
 
     session = None
     if sys.stdin.isatty() and sys.stdout.isatty():
@@ -560,7 +864,15 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             from prompt_toolkit.key_binding import KeyBindings
             from prompt_toolkit.styles import Style
 
+            def _toggle_mode_key(ev) -> None:
+                state.mode = _cycle_mode(state.mode)
+                store.save_state(state)
+                _invalidate_toolbar_cache()
+                ev.app.invalidate()
+
             kb = KeyBindings()
+            kb.add("s-tab")(_toggle_mode_key)
+            kb.add("c-t")(_toggle_mode_key)
             kb.add("c-p")(lambda ev: ev.app.exit(result="__PICK_PROJECT__"))
             kb.add("c-o")(lambda ev: ev.app.exit(result="__PICK_CHAT__"))
             kb.add("c-n")(lambda ev: ev.app.exit(result="/new"))
@@ -595,21 +907,69 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         proj = cwd.name if cwd != Path.home().resolve() else "~"
         ct = store.get_chat_title(cwd, chat_id)
         suffix = f"/{ct[:18]}" if ct and ct not in ("default", "new chat") else ""
-        active_lbl = pinned_agent or "auto"
+
+        def _prompt_ansi() -> str:
+            if state.mode != "build":
+                p_col = MODE_COLORS.get(state.mode, "33")
+                return f"\n\033[{p_col}m{state.mode}\033[0m \033[36m▸\033[0m "
+            return "\n\033[36m▸\033[0m "
+
+        if state.queued_messages:
+            q_list = list(state.queued_messages)
+            match_idx = next(
+                (i for i, it in enumerate(q_list) if it.get("project") == str(cwd) and it.get("chat_id") == chat_id),
+                None,
+            )
+            if match_idx is not None:
+                q_item = q_list.pop(match_idx)
+                state.queued_messages = q_list
+                store.save_state(state)
+                _invalidate_toolbar_cache()
+                line = str(q_item.get("prompt") or "").strip()
+                if line:
+                    pinned_agent = q_item.get("agent")
+                    state.pinned_agent = pinned_agent
+                    state.pinned_model = q_item.get("model")
+                    state.effort = str(q_item.get("effort") or "medium")
+                    state.mode = str(q_item.get("mode") or "build")
+                    prev = line.splitlines()[0][:64]
+                    print(f"\n\033[2m▸ running queued:\033[0m {prev}")
+                    raw = line
+                    # Jump straight to execution without prompting
+                    if session is not None or True:
+                        pass
+                else:
+                    continue
+        if not (state.queued_messages is not None and "raw" in locals() and raw == line and line):
+            pass
 
         try:
-            if session is not None:
+            if "q_item" in locals() and q_item is not None:
+                raw = str(q_item.get("prompt") or "")
+                q_item = None
+            elif session is not None:
                 from prompt_toolkit.formatted_text import ANSI
 
                 raw = session.prompt(
-                    ANSI(f"\n\033[1;36m{active_lbl}\033[0m \033[37m{proj}{suffix}\033[0m \033[36m▸\033[0m "),
-                    bottom_toolbar=lambda: ANSI(_format_toolbar(engine, pinned_agent, chat_id)),
+                    lambda: ANSI(_prompt_ansi()),
+                    bottom_toolbar=lambda: ANSI(
+                        _format_toolbar(
+                            engine,
+                            pinned_agent,
+                            chat_id,
+                            mode=state.mode,
+                            model=state.pinned_model,
+                            effort=state.effort,
+                        )
+                    ),
                 )
             else:
-                raw = input(f"\n{active_lbl} {proj}{suffix} ▸ ")
+                active_lbl = pinned_agent or "auto"
+                m_tag = f" [{state.mode}]" if state.mode != "build" else ""
+                raw = input(f"\n{active_lbl}{m_tag} {proj}{suffix} ▸ ")
         except EOFError:
             print()
-            return 0
+            return _graceful_exit(store, state, engine, cwd, chat_id, pinned_agent)
         except KeyboardInterrupt:
             print("^C")
             continue
@@ -638,10 +998,10 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             continue
 
         if line in ("/q", "/quit", "/exit", "exit", "quit"):
-            return 0
+            return _graceful_exit(store, state, engine, cwd, chat_id, pinned_agent)
         if line in ("/clear", "/cls", "clear", "cls"):
             print("\033[2J\033[H", end="", flush=True)
-            _print_header(engine, chat_id, pinned_agent)
+            _print_header(engine, chat_id, pinned_agent, state=state)
             continue
 
         if line.startswith("/cd "):
@@ -650,7 +1010,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 resolved = store.add_project(target, state)
                 os.chdir(resolved)
                 chat_id = store.get_active_chat(resolved, state)
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             else:
                 print(f"\033[31m  not a directory: {target}\033[0m")
             continue
@@ -667,7 +1027,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 os.chdir(picked)
                 store.record_project_visit(Path(picked), state)
                 chat_id = store.get_active_chat(Path(picked), state)
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             continue
 
         if line.startswith("/p ") or line.startswith("/project "):
@@ -680,7 +1040,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     os.chdir(added)
                     chat_id = store.get_active_chat(added, state)
                     print(f"\033[36m  + added project ▸ {added.name} ({_short_cwd()})\033[0m")
-                    _print_header(engine, chat_id, pinned_agent)
+                    _print_header(engine, chat_id, pinned_agent, state=state)
                 except FileNotFoundError as exc:
                     print(f"\033[31m  {exc}\033[0m")
                 continue
@@ -697,7 +1057,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 os.chdir(target)
                 store.record_project_visit(target, state)
                 chat_id = store.get_active_chat(target, state)
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             else:
                 print("\033[31m  project not found (use `/p add <path>` to add one)\033[0m")
             continue
@@ -713,21 +1073,21 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 old_t = store.get_chat_title(cwd, picked)
                 chat_id = store.archive_chat(cwd, picked, state)
                 print(f"\033[33m  archived ▸ {old_t}  (/unarchive to restore)\033[0m")
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             elif picked == "__NEW__":
                 chat_id = store.create_chat(cwd, state)
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             elif picked:
                 chat_id = picked
                 store.set_active_chat(cwd, picked, state)
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             continue
 
         if line == "/archive":
             old_t = store.get_chat_title(cwd, chat_id)
             chat_id = store.archive_chat(cwd, chat_id, state)
             print(f"\033[33m  archived ▸ {old_t}  (/unarchive to restore)\033[0m")
-            _print_header(engine, chat_id, pinned_agent)
+            _print_header(engine, chat_id, pinned_agent, state=state)
             continue
 
         if line == "/unarchive":
@@ -735,7 +1095,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             if restored:
                 chat_id = restored
                 print(f"\033[36m  restored ▸ {store.get_chat_title(cwd, chat_id)}\033[0m")
-                _print_header(engine, chat_id, pinned_agent)
+                _print_header(engine, chat_id, pinned_agent, state=state)
             else:
                 print("\033[2m  no archived chats in this project\033[0m")
             continue
@@ -746,11 +1106,43 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 pinned_agent, state.pinned_model, state.mode, state.effort = sel
                 state.pinned_agent = pinned_agent
                 store.save_state(state)
+                _invalidate_toolbar_cache()
                 m_lbl = f" · {state.pinned_model}" if state.pinned_model else ""
                 print(
                     f"\033[36m  route ▸ {pinned_agent or 'auto'}{m_lbl} "
                     f"[{state.mode} · {state.effort}]\033[0m"
                 )
+            continue
+
+        if line.startswith("/queue") or line == "/q" or line.startswith("/q "):
+            parts = line.split(maxsplit=2)
+            q = list(state.queued_messages or [])
+            sub = parts[1].lower() if len(parts) > 1 else ""
+            if not sub:
+                if not q:
+                    print("\033[2m  queue is empty\033[0m")
+                else:
+                    for idx_q, item in enumerate(q, 1):
+                        prev = str(item.get("prompt", "")).splitlines()[0][:64]
+                        m_tag = item.get("mode") or "build"
+                        print(f"  \033[33m[{idx_q}]\033[0m {prev} \033[2m({m_tag})\033[0m")
+            elif sub == "clear":
+                state.queued_messages = []
+                store.save_state(state)
+                _invalidate_toolbar_cache()
+                print("\033[36m  cleared message queue\033[0m")
+            elif sub in ("rm", "del", "remove") and len(parts) > 2 and parts[2].isdigit():
+                idx_rm = int(parts[2]) - 1
+                if 0 <= idx_rm < len(q):
+                    removed = q.pop(idx_rm)
+                    state.queued_messages = q
+                    store.save_state(state)
+                    _invalidate_toolbar_cache()
+                    print(f"\033[36m  removed [{idx_rm + 1}]:\033[0m {str(removed.get('prompt', ''))[:48]}")
+                else:
+                    print(f"\033[33m  invalid index {parts[2]} (1..{len(q)})\033[0m")
+            else:
+                print("\033[2m  usage: /queue | /queue rm <N> | /queue clear\033[0m")
             continue
 
         if line in ("/reload", "/restart"):
@@ -760,7 +1152,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         if line in ("/new", "/reset") or line.startswith("/new "):
             title = line[4:].strip() or None if line.startswith("/new ") else None
             chat_id = store.create_chat(cwd, state, title=title)
-            _print_header(engine, chat_id, pinned_agent)
+            _print_header(engine, chat_id, pinned_agent, state=state)
             continue
 
         if line in ("/handoff", "/compact"):
@@ -883,7 +1275,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                         review_prompt, cwd, chat_id, state, pinned_agent=pinned_agent
                     )
                 if out.response_text:
-                    console.print(Markdown(out.response_text))
+                    console.print(Markdown(_clean_markdown(out.response_text)))
                 elif out.result.stderr.strip():
                     print(f"\033[31m{out.result.stderr.strip()}\033[0m")
             except KeyboardInterrupt:
@@ -955,6 +1347,70 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             print("\033[33m  ↺ reverted last turn\033[0m" if ok else f"\033[31m  undo failed: {msg}\033[0m")
             continue
 
+        if line == "/bg" or line.startswith("/bg "):
+            bg_prompt = line[3:].strip()
+            if not bg_prompt:
+                with _BG_LOCK:
+                    jobs = list(_BG_JOBS.values())
+                if not jobs:
+                    print("\033[2m  no background jobs (/bg <prompt> to start one)\033[0m")
+                else:
+                    for j in jobs:
+                        ic = "\033[33m◐\033[0m" if j.status == "running" else ("\033[32m✓\033[0m" if j.status == "done" else "\033[31m✕\033[0m")
+                        tail = f" — {j.summary}" if j.summary else ""
+                        print(f"  {ic} [{j.agent}] {j.title}{tail}")
+                continue
+            expanded_bg, _ = expand_file_attachments(bg_prompt, cwd)
+            dec_bg = engine.choose_agent(prompt=expanded_bg, preferred=pinned_agent)
+            title_bg = store.get_chat_title(cwd, chat_id) or chat_id[:8]
+            job = _BgJob(chat_id=chat_id, title=title_bg, agent=dec_bg.agent, status="running")
+            with _BG_LOCK:
+                _BG_JOBS[chat_id] = job
+
+            def _run_bg(cid: str = chat_id, p_txt: str = expanded_bg, j: _BgJob = job) -> None:
+                try:
+                    out_bg = engine.execute_chat_turn(
+                        p_txt,
+                        cwd,
+                        cid,
+                        state,
+                        pinned_agent=pinned_agent,
+                        model=state.pinned_model,
+                        effort=state.effort,
+                        mode=state.mode,
+                        use_worktree=True,
+                    )
+                    first_line = (out_bg.response_text or "").strip().splitlines()[0][:60] if out_bg.response_text else ""
+                    with _BG_LOCK:
+                        j.status = "done" if out_bg.result.exit_code == 0 else "error"
+                        j.summary = first_line or f"exit {out_bg.result.exit_code}"
+                except Exception as exc:
+                    with _BG_LOCK:
+                        j.status = "error"
+                        j.summary = str(exc)[:60]
+
+            threading.Thread(target=_run_bg, daemon=True).start()
+            print(f"\033[36m  ▸ started in background worktree [{dec_bg.agent}] ({title_bg})\033[0m")
+            continue
+
+        if line == "/health":
+            turns = store.load_turns(cwd, chat_id=chat_id)
+            h = engine.assess_chat_health(turns, lane=pinned_agent)
+            col = {"ok": "green", "drifting": "yellow", "rot": "red"}[h.level]
+            pfx = "" if h.tokens_exact else "~"
+            used_pct = min(100, int((h.last_tokens / max(1, h.token_cap)) * 100))
+            body = (
+                f"[bold {col}]Status: {h.level.upper()}[/bold {col}]  [dim]({h.reason})[/dim]\n"
+                f"Turns: [bold]{h.turns}[/bold]  ·  Corrections: [bold]{h.corrections}[/bold] (recent: {h.recent_corrections})  ·  Unverified: [bold]{h.verifier_flags}[/bold]\n"
+                f"Context: [bold]{pfx}{h.last_tokens:,}[/bold] / {h.token_cap:,} tokens ({used_pct}% used, {pfx}{h.remaining_tokens:,} remaining)"
+            )
+            if h.level == "rot":
+                body += "\n[red]Recommendation:[/red] chat is deprecating — run [bold]/handoff[/bold] (local distill) or [bold]/new[/bold]."
+            elif h.level == "drifting":
+                body += "\n[yellow]Recommendation:[/yellow] keep an eye on context; consider [bold]/handoff[/bold] soon."
+            console.print(Panel(body, title="Chat Health", border_style=col, expand=False))
+            continue
+
         if line == "/log" or line.startswith("/log "):
             arg = line[4:].strip().lower()
             all_turns = store.load_turns(cwd, chat_id=chat_id)
@@ -1004,6 +1460,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     pinned_agent, state.pinned_model, state.mode, state.effort = sel
                     state.pinned_agent = pinned_agent
                     store.save_state(state)
+                    _invalidate_toolbar_cache()
                     m_lbl = f" · {state.pinned_model}" if state.pinned_model else ""
                     print(
                         f"\033[36m  route ▸ {pinned_agent or 'auto'}{m_lbl} "
@@ -1021,39 +1478,77 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     continue
             state.pinned_agent = pinned_agent
             store.save_state(state)
+            _invalidate_toolbar_cache()
             print(f"\033[36m  route ▸ {pinned_agent or 'auto (triage: on)'}\033[0m")
             continue
 
-        if line.startswith("/model"):
+        if line == "/model" or line.startswith("/model "):
             parts = line.split(maxsplit=1)
             if len(parts) < 2:
-                print(f"\033[2m  model: {state.pinned_model or 'default'}\033[0m")
+                picked_m = _pick_model(pinned_agent, state)
+                if picked_m is not None:
+                    state.pinned_model = None if picked_m in ("default", "none", "auto") else picked_m
+                    store.save_state(state)
+                    _invalidate_toolbar_cache()
+                    print(f"\033[36m  model ▸ {state.pinned_model or 'default'}\033[0m")
             else:
                 val = parts[1].strip()
                 state.pinned_model = None if val in ("default", "none", "auto") else val
+                _remember_model(state, pinned_agent, state.pinned_model)
                 store.save_state(state)
+                _invalidate_toolbar_cache()
                 print(f"\033[36m  model ▸ {state.pinned_model or 'default'}\033[0m")
             continue
 
-        if line.startswith("/mode"):
+        if line == "/mode" or line.startswith("/mode "):
             parts = line.split(maxsplit=1)
             valid_modes = {m for m, _ in AGENT_MODES}
             if len(parts) < 2:
-                print(f"\033[2m  mode: {state.mode} ({', '.join(sorted(valid_modes))})\033[0m")
+                picked_md = _pick_mode(state)
+                if picked_md:
+                    state.mode = picked_md
+                    store.save_state(state)
+                    _invalidate_toolbar_cache()
+                    ro = " (read-only enforced)" if state.mode != "build" else " (read/write)"
+                    print(f"\033[36m  mode ▸ {state.mode}\033[0m\033[2m{ro}\033[0m")
             else:
                 val = parts[1].strip().lower()
                 if val not in valid_modes:
-                    print(f"\033[33m  unknown mode `{val}` (choose: {', '.join(sorted(valid_modes))})\033[0m")
+                    print(f"\033[33m  unknown mode `{val}` (choose: {', '.join(MODE_ORDER)})\033[0m")
                 else:
                     state.mode = val
                     store.save_state(state)
-                    print(f"\033[36m  mode ▸ {state.mode}\033[0m")
+                    _invalidate_toolbar_cache()
+                    ro = " (read-only enforced)" if state.mode != "build" else " (read/write)"
+                    print(f"\033[36m  mode ▸ {state.mode}\033[0m\033[2m{ro}\033[0m")
             continue
 
-        if line.startswith("/effort"):
+        # Direct 1-word mode shortcuts: `/build`, `/plan`, `/architect`, `/ask` (optionally with inline prompt!)
+        matched_shortcut_mode: str | None = None
+        for m_cand in MODE_ORDER:
+            if line == f"/{m_cand}" or line.startswith(f"/{m_cand} "):
+                matched_shortcut_mode = m_cand
+                break
+        if matched_shortcut_mode is not None:
+            inline_rest = line[len(matched_shortcut_mode) + 1 :].strip()
+            state.mode = matched_shortcut_mode
+            store.save_state(state)
+            _invalidate_toolbar_cache()
+            ro = " (read-only enforced)" if state.mode != "build" else " (read/write)"
+            print(f"\033[36m  mode ▸ {state.mode}\033[0m\033[2m{ro}\033[0m")
+            if not inline_rest:
+                continue
+            line = inline_rest
+
+        if line == "/effort" or line.startswith("/effort "):
             parts = line.split(maxsplit=1)
             if len(parts) < 2:
-                print(f"\033[2m  effort: {state.effort} ({', '.join(EFFORT_LEVELS)})\033[0m")
+                picked_ef = _pick_effort(state)
+                if picked_ef:
+                    state.effort = picked_ef
+                    store.save_state(state)
+                    _invalidate_toolbar_cache()
+                    print(f"\033[36m  effort ▸ {state.effort}\033[0m")
             else:
                 val = parts[1].strip().lower()
                 if val not in EFFORT_LEVELS:
@@ -1061,6 +1556,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 else:
                     state.effort = val
                     store.save_state(state)
+                    _invalidate_toolbar_cache()
                     print(f"\033[36m  effort ▸ {state.effort}\033[0m")
             continue
 
@@ -1098,73 +1594,193 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
             print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
             print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
-            print("\033[2m  Hotkeys:     ^Z suspend (fg resumes) · ^D quit · ^C clear line · ^R search history · ^P proj · ^O chats · ^N new · ^X archive · ^A agent · Alt+Enter newline\033[0m")
+            print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^P proj · ^O chats · ^N new · ^X archive · ^R history · ^Z suspend · Alt+Enter newline\033[0m")
             continue
 
-        # Execute turn via WakeupEngine (live streaming + @file attachment + Ctrl+C cancel)
+        # Execute turn via WakeupEngine (clean transient streaming + tool visibility + real Ctrl+C process abort)
         try:
             expanded_prompt, attached = expand_file_attachments(line, cwd)
             for fp, n_lines, trunc in attached:
                 rel = str(fp.relative_to(cwd)) if fp.is_relative_to(cwd) else fp.name
-                t_note = " (truncated)" if trunc else ""
-                print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
+                if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+                    sz_kb = max(1, fp.stat().st_size // 1024)
+                    print(f"  \033[36m+ attached image {rel}\033[0m \033[2m({sz_kb} KB)\033[0m")
+                else:
+                    t_note = " (truncated)" if trunc else ""
+                    print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
 
-            dec = engine.choose_agent(prompt=expanded_prompt, preferred=pinned_agent)
-            streamed = False
-            stream_buf: list[str] = []
+            recent_t = store.load_turns(cwd, chat_id=chat_id, limit=5)
+            has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
+            dec = engine.choose_agent(
+                prompt=expanded_prompt,
+                preferred=pinned_agent,
+                allow_local_triage=not has_cloud_t,
+            )
+            mode_tag = f" · {state.mode}" if state.mode != "build" else ""
+            spinner = _LiveSpinner(f"{dec.agent}{mode_tag} (^C stop · ^B bg)")
+
+            stream_lock = threading.Lock()
+            streamed_any = False
+            seg_buf: list[str] = []
             live: Live | None = None
-            spinner = _LiveSpinner(f"running [{dec.agent}] (^C abort)")
+            detached = False
+            cancel_ev = threading.Event()
+            done_ev = threading.Event()
+            turn_box: dict[str, object] = {}
+
+            def _flush_segment_locked() -> None:
+                nonlocal live
+                if live is not None:
+                    live.stop()
+                    live = None
+                if seg_buf:
+                    seg_txt = "".join(seg_buf).strip()
+                    seg_buf.clear()
+                    if seg_txt:
+                        console.print(Markdown(_clean_markdown(seg_txt)))
+                spinner.resume()
 
             def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
                 pfx = "" if exact else "~"
                 k_s = f"{pfx}{tok_n / 1000:.0f}k" if tok_n >= 1000 else f"{pfx}{tok_n}"
-                st_s = f" step {step_i}" if step_i > 0 else ""
-                spinner.set_label(f"running [{dec.agent}] {k_s}{st_s} (^C abort)")
+                st_s = f" · step {step_i}" if step_i > 0 else ""
+                spinner.set_label(f"{dec.agent}{mode_tag} · {k_s}{st_s} (^C stop · ^B bg)")
+
+            def _on_tool(step_i: int, verb: str, detail: str, tok_n: int, exact: bool, el: float) -> None:
+                if detached or cancel_ev.is_set():
+                    return
+                with stream_lock:
+                    _flush_segment_locked()
+                    pfx = "" if exact else "~"
+                    k_s = f"{pfx}{tok_n / 1000:.0f}k" if tok_n >= 1000 else f"{pfx}{tok_n}"
+                    if verb in ("edit", "write"):
+                        head = f"\033[33m✎ {verb}\033[0m"
+                        det = f" \033[37m{detail}\033[0m" if detail else ""
+                    elif verb == "run":
+                        head = "\033[36m$ run\033[0m"
+                        det = f" \033[37m{detail}\033[0m" if detail else ""
+                    elif verb == "search":
+                        head = "\033[2m⌕ search\033[0m"
+                        det = f" \033[2m{detail}\033[0m" if detail else ""
+                    else:
+                        head = f"\033[2m· {verb}\033[0m"
+                        det = f" \033[2m{detail}\033[0m" if detail else ""
+                    warn = "  \033[33m(^C to stop)\033[0m" if tok_n >= 100_000 else ""
+                    spinner.println(f"  {head}{det}  \033[2m{k_s} · {el:.1f}s\033[0m{warn}")
 
             def _on_delta(chunk: str) -> None:
-                nonlocal streamed, live
-                if not chunk:
+                nonlocal streamed_any, live
+                if detached or cancel_ev.is_set() or not chunk:
                     return
-                if not streamed:
-                    if not chunk.strip():
+                with stream_lock:
+                    if not seg_buf and not chunk.strip():
                         return
-                    spinner.stop()
-                    streamed = True
-                    print()
-                    live = Live(Markdown(""), console=console, refresh_per_second=12)
-                    live.start()
-                stream_buf.append(chunk)
-                if live is not None:
-                    live.update(Markdown("".join(stream_buf)))
+                    if live is None:
+                        spinner.pause()
+                        if not streamed_any:
+                            print()
+                        streamed_any = True
+                        live = Live(
+                            Markdown(""),
+                            console=console,
+                            refresh_per_second=12,
+                            transient=True,
+                            vertical_overflow="ellipsis",
+                        )
+                        live.start()
+                    seg_buf.append(chunk)
+                    live.update(Markdown(_clean_markdown("".join(seg_buf))))
 
+            def _fg_worker() -> None:
+                try:
+                    res_out = engine.execute_chat_turn(
+                        expanded_prompt,
+                        cwd,
+                        chat_id,
+                        state,
+                        pinned_agent=pinned_agent,
+                        model=state.pinned_model,
+                        effort=state.effort,
+                        mode=state.mode,
+                        on_delta=_on_delta if sys.stdout.isatty() else None,
+                        on_progress=_on_progress if sys.stdout.isatty() else None,
+                        on_tool=_on_tool if sys.stdout.isatty() else None,
+                        cancel_event=cancel_ev,
+                    )
+                    turn_box["out"] = res_out
+                    if detached:
+                        first_line = (res_out.response_text or "").strip().splitlines()[0][:60] if res_out.response_text else ""
+                        with _BG_LOCK:
+                            job_ref = _BG_JOBS.get(chat_id)
+                            if job_ref is not None:
+                                job_ref.status = "done" if res_out.result.exit_code == 0 else "error"
+                                job_ref.summary = first_line or f"exit {res_out.result.exit_code}"
+                except Exception as exc:
+                    turn_box["err"] = exc
+                    if detached:
+                        with _BG_LOCK:
+                            job_ref = _BG_JOBS.get(chat_id)
+                            if job_ref is not None:
+                                job_ref.status = "error"
+                                job_ref.summary = str(exc)[:60]
+                finally:
+                    done_ev.set()
+
+            worker_t = threading.Thread(target=_fg_worker, daemon=True)
             with spinner:
-                out = engine.execute_chat_turn(
-                    expanded_prompt,
-                    cwd,
-                    chat_id,
-                    state,
-                    pinned_agent=pinned_agent,
-                    model=state.pinned_model,
-                    effort=state.effort,
-                    mode=state.mode,
-                    on_delta=_on_delta if sys.stdout.isatty() else None,
-                    on_progress=_on_progress if sys.stdout.isatty() else None,
-                )
+                worker_t.start()
+                if session is not None and sys.stdin.isatty() and sys.stdout.isatty():
+                    key_action = _compose_while_running(
+                        session, done_ev, cancel_ev, state, store, cwd, chat_id, pinned_agent
+                    )
+                else:
+                    key_action = _watch_turn_keys(done_ev, cancel_ev)
+                if key_action == "bg":
+                    detached = True
+                elif key_action == "cancel":
+                    cancel_ev.set()
+                    worker_t.join(timeout=2.0)
 
-            if live is not None:
-                live.stop()
-                print()
-            elif streamed:
-                print()
-            if not streamed:
+            with stream_lock:
+                _flush_segment_locked()
+            spinner.stop()
+
+            if detached:
+                title_bg = store.get_chat_title(cwd, chat_id) or chat_id[:8]
+                with _BG_LOCK:
+                    _BG_JOBS[chat_id] = _BgJob(chat_id=chat_id, title=title_bg, agent=dec.agent, status="running")
+                print(f"\n\033[36m  ▸ detached to background [{dec.agent}] ({title_bg})\033[0m")
+                continue
+
+            if cancel_ev.is_set():
+                print("\n\033[33m  ✕ stopped agent process\033[0m")
+                out_c = turn_box.get("out")
+                if out_c is not None and getattr(out_c, "result", None) and out_c.result.diff.strip():
+                    c_files = _diff_changed_files(out_c.result.diff)
+                    nf, ins, dels = diff_stats(out_c.result.diff)
+                    f_str = ", ".join(c_files[:4]) + (f" +{len(c_files) - 4} more" if len(c_files) > 4 else "")
+                    print(
+                        f"  \033[33m! {nf} file(s) modified before stop:\033[0m {f_str} "
+                        f"\033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/undo to revert · /diff to inspect)\033[0m"
+                    )
+                _invalidate_toolbar_cache()
+                continue
+
+            if "err" in turn_box:
+                raise turn_box["err"]  # type: ignore[misc]
+            out = turn_box["out"]  # type: ignore[assignment]
+
+            if not streamed_any:
                 if out.response_text:
                     print()
-                    console.print(Markdown(out.response_text))
-                    print()
+                    console.print(Markdown(_clean_markdown(out.response_text)))
+                    console.print(Rule(style="dim"))
                 elif out.result.stderr.strip():
                     print(f"\033[31m{out.result.stderr.strip()}\033[0m")
-            elif out.result.exit_code != 0 and out.result.stderr.strip():
-                print(f"\033[31m{out.result.stderr.strip()}\033[0m")
+            else:
+                if out.result.exit_code != 0 and out.result.stderr.strip():
+                    print(f"\033[31m{out.result.stderr.strip()}\033[0m")
+                console.print(Rule(style="dim"))
 
             ic = "\033[32m✓\033[0m" if out.verdict.status == "verified" else ("\033[33m◐\033[0m" if out.verdict.status == "low" else "\033[31m✕\033[0m")
             if out.escalated_from:
@@ -1181,8 +1797,13 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             if "escalation" in out.epistemic_note and not out.escalated_from:
                 print(f"  \033[33m! {out.epistemic_note}\033[0m")
             if out.result.diff.strip():
+                changed_files = _diff_changed_files(out.result.diff)
                 nf, ins, dels = diff_stats(out.result.diff)
-                print(f"  \033[2m{nf} files changed\033[0m \033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff · /undo)\033[0m")
+                f_preview = ", ".join(changed_files[:4]) + (f" (+{len(changed_files) - 4} more)" if len(changed_files) > 4 else "")
+                print(
+                    f"  \033[33m✎\033[0m \033[37m{f_preview or f'{nf} files'}\033[0m  "
+                    f"\033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff · /undo)\033[0m"
+                )
             _invalidate_toolbar_cache()
         except KeyboardInterrupt:
             print("\n\033[33m  ✕ cancelled current turn\033[0m")

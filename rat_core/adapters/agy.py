@@ -4,11 +4,130 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from rat_core.adapters.base import AgentAdapter, AgentResult, Budget
+from rat_core.adapters.base import (
+    AgentAdapter,
+    AgentResult,
+    Budget,
+    start_cancel_watcher,
+    terminate_process_group,
+)
 from rat_core.worktree import capture_diff
+
+
+def agy_cli_mode(mode: str | None) -> str:
+    """Map wakeup session mode to enforced `agy --mode` flag."""
+    m = (mode or "build").strip().lower()
+    if m in ("plan", "ask", "architect"):
+        return "plan"
+    if m == "accept-edits":
+        return "accept-edits"
+    return "auto"
+
+
+def _shorten_path(raw_path: str, workdir: Path) -> str:
+    try:
+        wd = workdir.resolve()
+        cand = Path(raw_path).expanduser()
+        p = cand.resolve() if cand.is_absolute() else (wd / cand).resolve()
+        if p.is_relative_to(wd):
+            rel = str(p.relative_to(wd))
+            return "." if rel == "" else rel
+        home = Path.home().resolve()
+        if p.is_relative_to(home):
+            return "~/" + str(p.relative_to(home))
+        return p.name or raw_path
+    except Exception:
+        return raw_path
+
+
+def summarize_tool_call(tool_name: str, step_update: dict, workdir: Path) -> tuple[str, str]:
+    """Extract a concise `(verb, detail)` pair from an `agy` tool step_update."""
+    low = tool_name.strip().lower()
+    if low in ("read_file", "view_file", "read_resource", "list_dir", "find_by_name"):
+        verb = "read"
+    elif low in ("write_file", "create_file"):
+        verb = "write"
+    elif low in ("edit_file", "replace_file_content", "multi_replace_file_content", "delete_file"):
+        verb = "edit"
+    elif low in ("run_command", "bash", "execute_command", "manage_task"):
+        verb = "run"
+    elif low in ("grep_search", "grep", "search_web", "codebase_search", "glob"):
+        verb = "search"
+    elif low == "update_steps":
+        verb = "plan"
+    elif low in ("invoke_subagent", "run_workflow"):
+        verb = "agent"
+    else:
+        verb = low.replace("_", " ")
+
+    ti = step_update.get("tool_info")
+    params: dict = {}
+    if isinstance(ti, dict):
+        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
+        if isinstance(cand, str):
+            try:
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict):
+                    params = parsed
+            except Exception:
+                pass
+        elif isinstance(cand, dict):
+            params = cand
+    if not params:
+        for k in ("parameters", "args", "input"):
+            v = step_update.get(k)
+            if isinstance(v, dict):
+                params = v
+                break
+
+    detail = ""
+    for pk in ("Path", "path", "file_path", "TargetFile", "ScriptPath", "Directory", "SearchPath"):
+        val = params.get(pk)
+        if isinstance(val, str) and val.strip():
+            detail = _shorten_path(val.strip(), workdir)
+            s_ln, e_ln = params.get("StartLine"), params.get("EndLine")
+            if isinstance(s_ln, int) and isinstance(e_ln, int):
+                detail += f":{s_ln}-{e_ln}"
+            elif isinstance(s_ln, int):
+                detail += f":{s_ln}"
+            break
+
+    if not detail:
+        for ck in ("CommandLine", "command", "cmd"):
+            val = params.get(ck)
+            if isinstance(val, str) and val.strip():
+                one_line = " ".join(val.strip().split())
+                detail = one_line if len(one_line) <= 58 else one_line[:55] + "…"
+                break
+
+    if not detail:
+        for qk in ("Query", "query", "Pattern", "pattern"):
+            val = params.get(qk)
+            if isinstance(val, str) and val.strip():
+                q = " ".join(val.strip().split())
+                detail = f'"{q[:48]}…"' if len(q) > 48 else f'"{q}"'
+                break
+
+    if not detail and low == "update_steps":
+        steps = params.get("steps")
+        if isinstance(steps, list):
+            for st in steps:
+                if isinstance(st, dict) and st.get("status") == "in_progress" and isinstance(st.get("title"), str):
+                    detail = st["title"].strip()
+                    break
+
+    if not detail:
+        for sk in ("Role", "toolSummary", "Description", "TypeName"):
+            val = params.get(sk)
+            if isinstance(val, str) and val.strip():
+                detail = val.strip()[:56]
+                break
+
+    return verb, detail
 
 
 class AgyAdapter(AgentAdapter):
@@ -53,26 +172,31 @@ class AgyAdapter(AgentAdapter):
         on_delta=None,
         base_ctx_tokens: int = 0,
         on_progress=None,
+        on_tool=None,
+        cancel_event: threading.Event | None = None,
     ) -> AgentResult:
         exe = self._resolve_bin()
-        fmt = "stream-json" if on_delta is not None else "json"
-        cmd = [exe, "--output-format", fmt, "--mode", self.mode]
+        streaming = on_delta is not None or on_tool is not None
+        fmt = "stream-json" if streaming else "json"
+        cli_mode = agy_cli_mode(self.mode)
+        cmd = [exe, "--output-format", fmt, "--mode", cli_mode]
         if self.conversation_id:
             cmd.extend(["--conversation", self.conversation_id])
         else:
             cmd.extend(["--new-project", "--add-dir", str(workdir.resolve())])
         if self.model:
             cmd.extend(["--model", self.model])
-        if self.effort:
+        if self.effort and not (self.model or "").endswith(("-low", "-medium", "-high", "-xhigh", "-max")):
             cmd.extend(["--effort", self.effort])
         cmd.extend(["-p", task])
 
         t0 = time.perf_counter()
         tokens: int | None = None
         reported_claims: list[str] = []
+        clean_response = ""
         conv_id: str | None = self.conversation_id
 
-        if on_delta is not None:
+        if streaming:
             raw_lines: list[str] = []
             streamed_parts: list[str] = []
             step_idx = 0
@@ -86,12 +210,6 @@ class AgyAdapter(AgentAdapter):
                 step_overhead = step_idx * max(3_500, base_est // 8)
                 return base_est + step_overhead + (streamed_chars // 4), False
 
-            def _fmt_burn(tok_n: int, exact: bool) -> str:
-                pfx = "" if exact else "~"
-                k_s = f"{pfx}{tok_n / 1000:.0f}k tok" if tok_n >= 1000 else f"{pfx}{tok_n} tok"
-                col = "31" if tok_n >= 140_000 else ("33" if tok_n >= 80_000 else "2")
-                return f"\033[{col}m{k_s}\033[0m"
-
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(workdir),
@@ -100,10 +218,15 @@ class AgyAdapter(AgentAdapter):
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                start_new_session=True,
             )
+            stop_watch = start_cancel_watcher(proc, cancel_event)
             try:
                 assert proc.stdout is not None
                 for ln in proc.stdout:
+                    if cancel_event is not None and cancel_event.is_set():
+                        terminate_process_group(proc)
+                        break
                     raw_lines.append(ln)
                     s = ln.strip()
                     if not s:
@@ -115,7 +238,6 @@ class AgyAdapter(AgentAdapter):
                     if not isinstance(ev, dict):
                         continue
                     et = ev.get("event")
-                    # Capture any mid-stream exact usage if agy emits it
                     for container in (ev, ev.get("step_update")):
                         if isinstance(container, dict):
                             u = container.get("usage")
@@ -131,7 +253,8 @@ class AgyAdapter(AgentAdapter):
                                 delta = su["text_delta"]
                                 streamed_parts.append(delta)
                                 streamed_chars += len(delta)
-                                on_delta(delta)
+                                if on_delta is not None:
+                                    on_delta(delta)
                                 if on_progress is not None:
                                     b_tok, b_ex = _current_burn()
                                     on_progress(b_tok, b_ex, step_idx)
@@ -143,8 +266,9 @@ class AgyAdapter(AgentAdapter):
                                     el = time.perf_counter() - t0
                                     if on_progress is not None:
                                         on_progress(b_tok, b_ex, step_idx)
-                                    warn_hint = "  \033[33m(^C to stop)\033[0m" if b_tok >= 100_000 else ""
-                                    on_delta(f"\033[2m· [{step_idx}] {tname:<14}\033[0m {_fmt_burn(b_tok, b_ex)} \033[2m· {el:.1f}s\033[0m{warn_hint}\n")
+                                    if on_tool is not None:
+                                        verb, detail = summarize_tool_call(tname, su, workdir)
+                                        on_tool(step_idx, verb, detail, b_tok, b_ex, el)
                     elif et == "result":
                         res_obj = ev.get("result") or {}
                         if isinstance(res_obj, dict):
@@ -157,19 +281,26 @@ class AgyAdapter(AgentAdapter):
                                     tokens = tot
                             resp = res_obj.get("response")
                             if isinstance(resp, str) and resp.strip():
+                                clean_response = resp.strip()
                                 reported_claims = [x.strip() for x in resp.splitlines() if x.strip()]
                 proc.wait(timeout=budget.max_seconds)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc)
+                proc.wait()
             except KeyboardInterrupt:
-                proc.kill()
+                terminate_process_group(proc)
                 proc.wait()
                 raise
+            finally:
+                stop_watch.set()
             stderr_text = proc.stderr.read() if proc.stderr else ""
             stdout_text = "".join(raw_lines)
-            exit_code = proc.returncode or 0
-            if not reported_claims and streamed_parts:
-                full = "".join(streamed_parts).strip()
-                if full:
-                    reported_claims = [x.strip() for x in full.splitlines() if x.strip()]
+            cancelled = bool(cancel_event and cancel_event.is_set())
+            exit_code = 130 if cancelled else (proc.returncode or 0)
+            if not clean_response and streamed_parts:
+                clean_response = "".join(streamed_parts).strip()
+            if not reported_claims and clean_response:
+                reported_claims = [x.strip() for x in clean_response.splitlines() if x.strip()]
             wall = round(time.perf_counter() - t0, 3)
             return AgentResult(
                 stdout=stdout_text,
@@ -182,21 +313,36 @@ class AgyAdapter(AgentAdapter):
                 agent_name=self.name,
                 agent_version=self.version(),
                 conversation_id=conv_id,
+                response_text=clean_response,
             )
 
-        proc = subprocess.run(
+        proc_sync = subprocess.Popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=budget.max_seconds,
-            check=False,
+            start_new_session=True,
         )
+        stop_watch = start_cancel_watcher(proc_sync, cancel_event)
+        try:
+            out_s, err_s = proc_sync.communicate(timeout=budget.max_seconds)
+        except subprocess.TimeoutExpired:
+            terminate_process_group(proc_sync)
+            out_s, err_s = proc_sync.communicate()
+        except KeyboardInterrupt:
+            terminate_process_group(proc_sync)
+            proc_sync.wait()
+            raise
+        finally:
+            stop_watch.set()
         wall = round(time.perf_counter() - t0, 3)
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        exit_code = 130 if cancelled else (proc_sync.returncode or 0)
 
         try:
-            payload = json.loads(proc.stdout)
+            payload = json.loads(out_s)
             if isinstance(payload, dict):
                 if isinstance(payload.get("conversation_id"), str) and payload["conversation_id"]:
                     conv_id = payload["conversation_id"]
@@ -216,16 +362,18 @@ class AgyAdapter(AgentAdapter):
                 for key in ("result", "response", "text", "output"):
                     val = payload.get(key)
                     if isinstance(val, str) and val.strip():
+                        clean_response = val.strip()
                         reported_claims = [ln.strip() for ln in val.splitlines() if ln.strip()]
                         break
         except json.JSONDecodeError:
-            if proc.stdout.strip():
-                reported_claims = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+            if out_s.strip():
+                clean_response = out_s.strip()
+                reported_claims = [ln.strip() for ln in out_s.splitlines() if ln.strip()]
 
         return AgentResult(
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            exit_code=proc.returncode,
+            stdout=out_s,
+            stderr=err_s,
+            exit_code=exit_code,
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
@@ -233,4 +381,5 @@ class AgyAdapter(AgentAdapter):
             agent_name=self.name,
             agent_version=self.version(),
             conversation_id=conv_id,
+            response_text=clean_response,
         )

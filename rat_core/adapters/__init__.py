@@ -32,23 +32,31 @@ def get_adapter(
     name: str,
     model: str | None = None,
     conversation_id: str | None = None,
+    effort: str | None = None,
+    mode: str = "build",
 ) -> AgentAdapter:
     key = name.strip().lower()
     if key == "agy-claude":
         return AgyAdapter(
             model=model or DEFAULT_AGY_CLAUDE_MODEL,
+            effort=effort,
+            mode=mode,
             name_override="agy-claude",
             conversation_id=conversation_id,
         )
     if key == "agy-gemini":
         return AgyAdapter(
             model=model or DEFAULT_AGY_GEMINI_MODEL,
+            effort=effort,
+            mode=mode,
             name_override="agy-gemini",
             conversation_id=conversation_id,
         )
     if key == "agy-cheap":
         return AgyAdapter(
             model=model or DEFAULT_AGY_CHEAP_MODEL,
+            effort=effort,
+            mode=mode,
             name_override="agy-cheap",
             conversation_id=conversation_id,
         )
@@ -57,11 +65,13 @@ def get_adapter(
         known = ", ".join(sorted({"agy-claude", "agy-gemini", "agy-cheap", "claude", "gemini", "ollama", "codex"}))
         raise ValueError(f"Unknown agent `{name}`. Known agents: {known}")
     if cls is AgyAdapter:
-        return AgyAdapter(model=model, conversation_id=conversation_id)
+        return AgyAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
+    if cls is ClaudeCodeAdapter:
+        return ClaudeCodeAdapter(model=model, effort=effort, mode=mode)
     if model is not None:
         if cls is OllamaAdapter:
             return OllamaAdapter(model=model)
-        if cls in (ClaudeCodeAdapter, GeminiAdapter):
+        if cls is GeminiAdapter:
             return cls(model=model)  # type: ignore[call-arg]
     return cls()
 

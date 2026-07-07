@@ -27,6 +27,7 @@ class WakeupState:
     effort: str = "medium"
     mode: str = "build"
     recent_models: dict[str, list[str]] | None = None
+    queued_messages: list[dict[str, str | None]] | None = None
     recent_projects: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
@@ -111,6 +112,7 @@ class WorkspaceStore:
                 effort=str(data.get("effort") or "medium"),
                 mode=str(data.get("mode") or "build"),
                 recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
+                queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
@@ -128,6 +130,7 @@ class WorkspaceStore:
                 "effort": state.effort,
                 "mode": state.mode,
                 "recent_models": state.recent_models or {},
+                "queued_messages": state.queued_messages or [],
                 "recent_projects": (state.recent_projects or [])[:12],
                 "active_chats": state.active_chats or {},
                 "conversation_ids": state.conversation_ids or {},
