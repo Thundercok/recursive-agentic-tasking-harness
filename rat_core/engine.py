@@ -210,6 +210,14 @@ class TurnOutcome:
     worktree_branch: str | None = None
 
 
+# Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
+DEFAULT_REPLY_STYLE = (
+    "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
+    "No preamble, no recap of every step. Skip narration between tool calls. "
+    "Offer details instead of including them, unless asked."
+)
+
+
 def _denied_dicts(outcome: "TurnOutcome") -> list[dict]:
     return [{"action": d.action, "target": d.target, "rules": d.rules} for d in parse_denials(outcome.result.stdout or "")]
 
@@ -814,6 +822,9 @@ class WakeupEngine:
             full_prompt = f"[MODE: ASK — Read-only Q&A mode. Answer concisely with file references. Do NOT modify files.]\n\n{full_prompt}"
         elif mode == "architect":
             full_prompt = f"[MODE: ARCHITECT — Read-only architecture mode. Focus on system design, interfaces, and trade-offs. Switch to build mode when ready to edit.]\n\n{full_prompt}"
+        reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip()
+        if reply_style:
+            full_prompt = f"[REPLY STYLE: {reply_style}]\n\n{full_prompt}"
 
         radar_saved = 0
         if getattr(state, "assist_mode", True) and os.environ.get("WAKEUP_NO_ASSIST") != "1" and agent != "ollama":
