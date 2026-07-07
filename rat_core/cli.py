@@ -105,6 +105,9 @@ def cmd_vitals(engine: WakeupEngine) -> int:
 
 def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
+    piped = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
+    if piped:
+        task = f"{task}\n\nStdin:\n{piped}" if task else piped
     if not task:
         print("Missing task prompt.", file=sys.stderr)
         return 2
@@ -159,9 +162,6 @@ def main(argv: list[str] | None = None) -> int:
     p_shell = sub.add_parser("shell", help="Open native Terminal session (default)")
     p_shell.add_argument("-p", "--project", default=None, help="Jump straight into a git project")
 
-    p_tui = sub.add_parser("tui", help="Optional full-screen Textual TUI")
-    p_tui.add_argument("-p", "--project", default=None, help="Jump straight into a git project")
-
     sub.add_parser("status", help="Show runtimes, weekly quota bars, and default route")
     sub.add_parser("vitals", help="Show Claude Code + Antigravity session context vitals")
 
@@ -189,19 +189,18 @@ def main(argv: list[str] | None = None) -> int:
 
     args = p.parse_args(argv)
 
-    if args.cmd in (None, "shell", "tui"):
+    if args.cmd in (None, "shell"):
         proj: Path | None = None
         proj_q = getattr(args, "project", None)
         if proj_q:
             proj = engine.store.resolve_project(proj_q, engine.store.load_state())
             if proj is None:
+                cand = Path(proj_q).expanduser()
+                if cand.is_dir():
+                    proj = cand.resolve()
+            if proj is None:
                 print(f"project not found: {proj_q}", file=sys.stderr)
                 return 2
-        if args.cmd == "tui":
-            from rat_core.tui import WakeupTUI
-
-            WakeupTUI(engine=engine, initial_project=proj).run()
-            return 0
         from rat_core.shell import run_shell
 
         return run_shell(engine, initial_project=proj)

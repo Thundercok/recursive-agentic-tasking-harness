@@ -74,22 +74,26 @@ _CONCEPT_QA_RE = re.compile(
     r"\b(?:là\s+gì|khác\s+nhau\s+thế\s+nào)\b",
     re.IGNORECASE,
 )
+_LIGHT_LOCAL_RE = re.compile(
+    r"^(?:summarize|summarise|translate|rephrase|draft\s+(?:a\s+)?commit|commit\s+message|regex\s+for|tóm\s+tắt|dịch)\b",
+    re.IGNORECASE,
+)
 _FILE_REF_RE = re.compile(r"\.[a-z]{1,5}\b|/|\\", re.IGNORECASE)
 
 
 def classify_intent(prompt: str) -> IntentKind:
-    """Return "local" for short general questions, otherwise "repo".
+    """Return "local" for short general/lightweight questions, otherwise "repo".
 
     A prompt is "local" only if it is a single line under 240 characters, mentions no file
-    or path, and is either a greeting-sized message (up to 3 words) or starts like a
-    concept question ("what is", "explain", "là gì", ...). Everything else needs a real agent.
+    or path, and is either a greeting-sized message (up to 3 words), a concept question,
+    or a lightweight text task (commit message, summarize, translate, regex).
     """
     text = prompt.strip()
     if not text:
         return "local"
     if "\n" in text or len(text) >= 240 or _FILE_REF_RE.search(text):
         return "repo"
-    if len(text.split()) <= 3 or _CONCEPT_QA_RE.search(text):
+    if len(text.split()) <= 3 or _CONCEPT_QA_RE.search(text) or _LIGHT_LOCAL_RE.search(text):
         return "local"
     return "repo"
 

@@ -371,47 +371,6 @@ def test_chat_health_300k_cap_and_handoff(tmp_path: Path) -> None:
     assert len(eng.store.load_turns(proj, chat_id=pkt.new_chat_id)) == 1
 
 
-def test_wakeup_tui_mounts_and_handles_hotkeys(tmp_path: Path) -> None:
-    import asyncio
-    from textual.widgets import Input, Static
-    from rat_core.config import WakeupConfig
-    from rat_core.engine import WakeupEngine
-    from rat_core.tui import FuzzyPickerModal, WakeupTUI
-
-    proj = tmp_path / "demo-proj"
-    (proj / ".git").mkdir(parents=True)
-    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state", project_roots=(tmp_path,)))
-
-    async def _run() -> None:
-        app = WakeupTUI(engine=eng, initial_project=proj)
-        async with app.run_test(size=(120, 32)) as pilot:
-            assert proj.name in str(app.query_one("#top-bar", Static).render())
-
-            before = app._pinned_agent
-            await pilot.press("ctrl+a")
-            assert app._pinned_agent != before
-
-            await pilot.press("ctrl+p")
-            assert isinstance(app.screen, FuzzyPickerModal)
-            await pilot.press("escape")
-            assert not isinstance(app.screen, FuzzyPickerModal)
-
-            await pilot.press("ctrl+o")
-            assert isinstance(app.screen, FuzzyPickerModal)
-            await pilot.press("escape")
-
-            old_chat = app._chat_id
-            await pilot.press("ctrl+n")
-            assert app._chat_id != old_chat
-
-            inp = app.query_one("#prompt-input", Input)
-            inp.value = "clear"
-            await pilot.press("enter")
-            assert app._busy is False
-
-    asyncio.run(_run())
-
-
 def test_evolve_detects_wasted_cloud_and_corrections(tmp_path: Path) -> None:
     from rat_core.config import WakeupConfig
     from rat_core.evolve import analyze_runs

@@ -208,6 +208,8 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/verify", "SLSC k=3 local self-consistency check (0 cloud quota)"),
     ("/handoff", "replay ledger + distill state via local Ollama -> new chat"),
     ("/diff", "colorized git diff from last turn (or working tree)"),
+    ("/review", "review current git diff for bugs and edge cases"),
+    ("/commit", "draft commit message from staged diff via local Ollama (0 quota)"),
     ("/undo", "revert files modified in the last turn"),
     ("/new", "start a fresh chat in current project"),
     ("/p", "switch project or browse folders (fzf)"),
@@ -369,15 +371,11 @@ def _print_header(engine: WakeupEngine, chat_id: str, pinned_agent: str | None) 
     health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
     mode = pinned_agent or "auto (triage: on)"
-    print(f"\033[1m{cwd.name}\033[0m \033[2m/ {ctitle}\033[0m   \033[{h_code}m{health.short_badge()}\033[0m   \033[36m▸ {mode}\033[0m")
-    print("\033[2m" + ("─" * 78) + "\033[0m")
+    print(f"\033[1;97m{cwd.name}\033[0m \033[37m/ {ctitle}\033[0m   \033[{h_code}m{health.short_badge()}\033[0m   \033[36m▸ {mode}\033[0m")
+    print("\033[90m" + ("─" * 78) + "\033[0m")
     if turns:
-        for t in turns[-2:]:
-            p_s = t.prompt.strip().splitlines()[0][:72]
-            r_s = (t.response.strip().splitlines()[0][:72] if t.response.strip() else "")
-            print(f"  \033[2m> {p_s}\033[0m")
-            if r_s:
-                print(f"  \033[2m  {t.agent}: {r_s}\033[0m")
+        last_p = turns[-1].prompt.strip().splitlines()[0][:64]
+        print(f'  \033[37mLast: "{last_p}" ({len(turns)} turns · /log to read)\033[0m')
 
 
 def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
@@ -448,6 +446,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 key_bindings=kb,
                 enable_suspend=True,  # Ctrl+Z backgrounds wakeup; `fg` in your terminal resumes it
                 style=Style.from_dict({
+                    "": "ansibrightcyan",
                     "bottom-toolbar": "bg:default noreverse",
                     "completion-menu.completion": "bg:default",
                     "completion-menu.completion.current": "reverse bold",
@@ -470,7 +469,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 from prompt_toolkit.formatted_text import ANSI
 
                 raw = session.prompt(
-                    ANSI(f"\n\033[36m{active_lbl}\033[0m \033[2m{proj}{suffix} ▸\033[0m "),
+                    ANSI(f"\n\033[1;36m{active_lbl}\033[0m \033[37m{proj}{suffix}\033[0m \033[36m▸\033[0m "),
                     bottom_toolbar=lambda: ANSI(_format_toolbar(engine, pinned_agent, chat_id)),
                 )
             else:
@@ -721,6 +720,81 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print("\033[2m  no diff in last turn or working tree\033[0m")
             continue
 
+        if line == "/review":
+            if not (cwd / ".git").exists():
+                print("\033[33m  /review requires a git repository\033[0m")
+                continue
+            proc = subprocess.run(["git", "diff", "HEAD"], cwd=str(cwd), capture_output=True, text=True, check=False)
+            diff_txt = proc.stdout.strip()
+            if not diff_txt:
+                print("\033[2m  no changes to review\033[0m")
+                continue
+            review_prompt = (
+                "Review this git diff concisely for bugs, edge cases, and regressions. "
+                "Bullet points only, max 150 words.\n\n```diff\n"
+                + diff_txt[:12000]
+                + "\n```"
+            )
+            try:
+                with _LiveSpinner("reviewing diff"):
+                    out = engine.execute_chat_turn(
+                        review_prompt, cwd, chat_id, state, pinned_agent=pinned_agent
+                    )
+                if out.response_text:
+                    console.print(Markdown(out.response_text))
+                elif out.result.stderr.strip():
+                    print(f"\033[31m{out.result.stderr.strip()}\033[0m")
+            except KeyboardInterrupt:
+                print("\n\033[33m  ✕ cancelled review\033[0m")
+            except Exception as exc:
+                print(f"\033[31m  review failed: {exc}\033[0m")
+            continue
+
+        if line == "/commit":
+            if not (cwd / ".git").exists():
+                print("\033[33m  /commit requires a git repository\033[0m")
+                continue
+            proc = subprocess.run(["git", "diff", "--staged"], cwd=str(cwd), capture_output=True, text=True, check=False)
+            staged = proc.stdout.strip()
+            if not staged:
+                print("\033[2m  nothing staged (use `!git add ...` first)\033[0m")
+                continue
+            if not shutil.which("ollama"):
+                print("\033[33m  ollama not found on PATH\033[0m")
+                continue
+            msg_prompt = (
+                "Write a single-line conventional git commit message (max 72 chars, no quotes, no preamble) "
+                "for this staged diff:\n\n" + staged[:8000]
+            )
+            try:
+                with _LiveSpinner("drafting commit [ollama]"):
+                    draft = subprocess.run(
+                        ["ollama", "run", engine.cfg.local_model, msg_prompt],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=30.0,
+                        check=False,
+                    )
+                commit_msg = (draft.stdout.strip().splitlines()[0] if draft.stdout.strip() else "").strip("`\"' ")
+                if not commit_msg:
+                    print("\033[33m  could not draft commit message\033[0m")
+                    continue
+                print(f"  \033[36mcommit:\033[0m {commit_msg}")
+                if input("  Commit with this message? [y/N] ").strip().lower() == "y":
+                    res = subprocess.run(["git", "commit", "-m", commit_msg], cwd=str(cwd), capture_output=True, text=True, check=False)
+                    if res.returncode == 0:
+                        print("\033[32m  ✓ committed\033[0m")
+                    else:
+                        print(f"\033[31m  commit failed: {res.stderr.strip()}\033[0m")
+                else:
+                    print("\033[2m  commit cancelled\033[0m")
+            except KeyboardInterrupt:
+                print("\n\033[33m  ✕ cancelled commit\033[0m")
+            except Exception as exc:
+                print(f"\033[31m  commit failed: {exc}\033[0m")
+            continue
+
         if line == "/undo":
             if not (cwd / ".git").exists():
                 print("\033[33m  /undo requires a git repository\033[0m")
@@ -740,19 +814,17 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             continue
 
         if line == "/log" or line.startswith("/log "):
-            arg = line[4:].strip()
-            count = int(arg) if arg.isdigit() and int(arg) > 0 else 10
+            arg = line[4:].strip().lower()
             all_turns = store.load_turns(cwd, chat_id=chat_id)
             if not all_turns:
                 print("\033[2m  this chat has no turns yet (/chats to open another)\033[0m")
                 continue
+            count = len(all_turns) if arg == "all" else (int(arg) if arg.isdigit() and int(arg) > 0 else 5)
             first = max(0, len(all_turns) - count) + 1
-            with console.pager(styles=True):
-                for n, t in enumerate(all_turns[first - 1 :], start=first):
-                    console.print(f"[dim]── turn {n}/{len(all_turns)} · {t.timestamp} · {t.agent} · {t.verdict} ──[/dim]")
-                    console.print(f"[bold]> {t.prompt.strip()}[/bold]")
-                    console.print(Markdown(t.response.strip() or "_(no response)_"))
-                    console.print()
+            for n, t in enumerate(all_turns[first - 1 :], start=first):
+                print(f"\n\033[90m── turn {n}/{len(all_turns)} · {t.agent} · {t.verdict} ──\033[0m")
+                print(f"\033[1;36m>\033[0m \033[1m{t.prompt.strip()}\033[0m")
+                console.print(Markdown(t.response.strip() or "_(no response)_"))
             continue
 
         if line in ("/h", "/history"):
@@ -848,13 +920,13 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
             dec = engine.choose_agent(prompt=expanded_prompt, preferred=pinned_agent)
             streamed = False
-            spinner = _LiveSpinner(f"{dec.agent} (^C cancel)")
+            spinner = _LiveSpinner(f"running [{dec.agent}] (^C abort)")
 
             def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
                 pfx = "" if exact else "~"
-                k_s = f"{pfx}{tok_n / 1000:.0f}k tok" if tok_n >= 1000 else f"{pfx}{tok_n} tok"
-                st_s = f" · step {step_i}" if step_i > 0 else ""
-                spinner.set_label(f"{dec.agent} · {k_s}{st_s} (^C cancel)")
+                k_s = f"{pfx}{tok_n / 1000:.0f}k" if tok_n >= 1000 else f"{pfx}{tok_n}"
+                st_s = f" step {step_i}" if step_i > 0 else ""
+                spinner.set_label(f"running [{dec.agent}] {k_s}{st_s} (^C abort)")
 
             def _on_delta(chunk: str) -> None:
                 nonlocal streamed
@@ -871,7 +943,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     chat_id,
                     state,
                     pinned_agent=pinned_agent,
-                    on_delta=_on_delta if sys.stdout.isatty() else None,
+                    on_delta=None,
                     on_progress=_on_progress if sys.stdout.isatty() else None,
                 )
 
@@ -892,7 +964,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 tag = " \033[2m(local)\033[0m"
             else:
                 tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
-            print(f"  {ic} \033[2m{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m")
+            print(f"  {ic} \033[37m{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m")
             for u in out.verdict.unsupported_claims:
                 print(f"  \033[33m! unverified: {u}\033[0m")
             if out.verdict.status != "verified":
