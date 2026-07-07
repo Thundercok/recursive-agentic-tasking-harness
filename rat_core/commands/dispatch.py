@@ -589,6 +589,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
                 print("\033[31m  invalid percentage\033[0m")
         else:
             print("\033[33m  usage: /quota <agy-claude|agy-gemini|agy-orch> <7d%> [5h%]  or  /quota credits <amount>\033[0m")
+        _invalidate_toolbar_cache()
         return CommandResult()
 
     if line == "/status":

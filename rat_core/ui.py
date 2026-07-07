@@ -79,7 +79,8 @@ _MD_THEME = Theme({
     "markdown.hr": "#4e4e4e",
 })
 _TOOLBAR_TTL_SECONDS = 2.0
-_TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None, "score": 100}
+_QUOTA_TTL_SECONDS = 30.0
+_TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None, "score": 100, "quota_key": None, "quota_ts": 0.0, "quota_row": ""}
 _STEPS_EXPANDED: bool = True
 _LAST_TERM_TITLE: str = ""
 
@@ -152,6 +153,9 @@ def _invalidate_toolbar_cache() -> None:
     _TOOLBAR_CACHE["ts"] = 0.0
     _TOOLBAR_CACHE["base"] = None
     _TOOLBAR_CACHE["score"] = 100
+    _TOOLBAR_CACHE["quota_key"] = None
+    _TOOLBAR_CACHE["quota_ts"] = 0.0
+    _TOOLBAR_CACHE["quota_row"] = ""
 
 
 def _clean_markdown(text: str) -> str:
@@ -394,7 +398,21 @@ def _format_toolbar(
     else:
         set_terminal_title(f"wakeup · {cwd.name} · ♥ {health_score}%")
 
+    if (
+        _TOOLBAR_CACHE.get("quota_key") == id(engine)
+        and (now - float(_TOOLBAR_CACHE.get("quota_ts") or 0.0)) < _QUOTA_TTL_SECONDS
+        and _TOOLBAR_CACHE.get("quota_row")
+    ):
+        quota_row = str(_TOOLBAR_CACHE["quota_row"])
+    else:
+        quota_row = _dock_quota_row(engine)
+        _TOOLBAR_CACHE["quota_key"] = id(engine)
+        _TOOLBAR_CACHE["quota_ts"] = now
+        _TOOLBAR_CACHE["quota_row"] = quota_row
+
     rows = [repo_row, ctx_row]
+    if quota_row:
+        rows.append(quota_row)
     if why_row:
         rows.append(why_row)
     sess = _dock_sessions_row(wc, uc, qc)
@@ -495,6 +513,44 @@ def _dock_context_row(health) -> str:
     elif health.est_turns_left is not None:
         tail = f"  {C_MUTED}~{health.est_turns_left} turns left\033[0m"
     return f" {C_MUTED}context\033[0m {bar} {C_TEXT}{used}\033[0m  {state}{tail}"
+
+
+def _dock_quota_row(engine: WakeupEngine) -> str:
+    """Compact live 7d/5h remaining quota row for active lanes (cached 30s, refreshed on turn/sync)."""
+    parts: list[str] = []
+
+    def _pct_col(v: float) -> str:
+        return C_DANGER if v < 15 else (C_WARN if v < 40 else C_OK)
+
+    def _fmt(name: str, d7: float | None, h5: float | None, tilde: str = "") -> str | None:
+        if d7 is None and h5 is None:
+            return None
+        vals = [v for v in (d7, h5) if v is not None]
+        col = _pct_col(min(vals))
+        d7_s = f"{tilde}{d7:.0f}%" if d7 is not None else "—"
+        h5_s = f"{tilde}{h5:.0f}%" if h5 is not None else "—"
+        return f"{C_TEXT}{name}\033[0m {col}{d7_s}/{h5_s}\033[0m"
+
+    for lane in ("agy-claude", "agy-gemini"):
+        try:
+            d7, h5 = engine.store.effective_agy_quota(lane)
+        except Exception:
+            d7, h5 = None, None
+        item = _fmt(lane, d7, h5, "~")
+        if item:
+            parts.append(item)
+
+    try:
+        h5_c, d7_c = engine.store.read_claude_limits()
+    except Exception:
+        h5_c, d7_c = None, None
+    c_item = _fmt("claude", d7_c, h5_c)
+    if c_item:
+        parts.append(c_item)
+
+    if not parts:
+        return f" {C_MUTED}quota   not synced yet  (/quota sync)\033[0m"
+    return f" {C_MUTED}quota\033[0m   {C_MUTED}7d/5h\033[0m  " + f" {C_MUTED}·\033[0m ".join(parts) + f"  {C_MUTED}(/quota sync)\033[0m"
 
 
 def _dock_why_row(health) -> str:
