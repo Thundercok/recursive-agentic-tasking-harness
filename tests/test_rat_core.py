@@ -334,7 +334,13 @@ def test_chat_health_300k_cap_and_handoff(tmp_path: Path) -> None:
     t1 = SessionTurn.make("agy-claude", "Add health badge", "Done.", "verified", tokens=60_000)
     t2 = SessionTurn.make("agy-claude", "Now add tests", "Added 3 tests.", "verified", tokens=70_000)
     h1 = eng.assess_chat_health([t1, t2])
-    assert h1.level == "ok" and h1.last_tokens == 70_000 and h1.remaining_tokens == 230_000
+    assert h1.level == "ok" and h1.last_tokens == 70_000 and h1.remaining_tokens == 230_000 and h1.tokens_exact is True
+
+    # Per-lane honest caps: ollama uses 32k cap & marks estimated tokens with `~`
+    ol_turn = SessionTurn.make("ollama", "explain recursion", "A function calling itself.", "verified", tokens=None)
+    h_ol = eng.assess_chat_health([ol_turn], lane="ollama")
+    assert h_ol.token_cap == 32_000 and h_ol.tokens_exact is False and "~" in h_ol.short_badge()
+    assert eng.assess_chat_health([], lane="claude").token_cap == 200_000
 
     # Approaching 300k cap (>=255k) triggers rot
     t3 = SessionTurn.make("agy-claude", "Check edge cases", "Checked.", "verified", tokens=260_000)

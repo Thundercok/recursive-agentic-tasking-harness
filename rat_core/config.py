@@ -15,6 +15,13 @@ RUNTIME_BINARIES: dict[str, str] = {
 
 DEFAULT_ORDER: tuple[str, ...] = ("agy-claude", "agy-gemini", "claude", "gemini", "ollama")
 DEFAULT_CHAT_TOKEN_CAP = 300_000
+LANE_CHAT_CAPS: dict[str, int] = {
+    "agy-claude": 300_000,
+    "agy-gemini": 300_000,
+    "claude": 200_000,
+    "gemini": 300_000,
+    "ollama": 32_000,
+}
 DEFAULT_QUOTA_FLOOR_PCT = 15
 DEFAULT_TOKENS_PER_PCT_7D = 1_500_000
 DEFAULT_TOKENS_PER_PCT_5H = 300_000
@@ -59,6 +66,14 @@ class WakeupConfig:
     @property
     def claude_limits_file(self) -> Path:
         return self.state_dir / "claude_limits.json"
+
+    def chat_cap_for(self, lane: str | None) -> int:
+        if lane and lane in LANE_CHAT_CAPS:
+            if lane == "ollama":
+                return LANE_CHAT_CAPS["ollama"]
+            if lane == "claude":
+                return min(self.chat_token_cap, LANE_CHAT_CAPS["claude"])
+        return self.chat_token_cap
 
 
 def load_config() -> WakeupConfig:

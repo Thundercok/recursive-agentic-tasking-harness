@@ -140,6 +140,8 @@ class RuntimeStatus:
     note: str
     d7_rem: float | None = None
     h5_rem: float | None = None
+    quota_source: Literal["exact", "estimated", "unlimited", "none"] = "none"
+    quota_age_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,7 @@ class ChatHealth:
     total_tokens: int
     token_cap: int
     remaining_tokens: int
+    tokens_exact: bool
     reason: str
 
     @property
@@ -169,8 +172,9 @@ class ChatHealth:
 
     def short_badge(self) -> str:
         glyph = {"ok": "●", "drifting": "◐", "rot": "✕"}[self.level]
-        rem_k = f"{self.remaining_tokens // 1000}k left"
-        used_k = f"{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
+        tilde = "" if self.tokens_exact else "~"
+        rem_k = f"{tilde}{self.remaining_tokens // 1000}k left"
+        used_k = f"{tilde}{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
         fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
         if self.level == "rot":
             return f"{glyph} {rem_k} ({used_k}){fix_s} · /handoff"
@@ -179,6 +183,18 @@ class ChatHealth:
         if self.last_tokens == 0:
             return f"{glyph} {self.token_cap // 1000}k cap"
         return f"{glyph} {rem_k} ({used_k}){fix_s}"
+
+
+def format_age(seconds: int | None) -> str:
+    if seconds is None or seconds < 0:
+        return ""
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    if seconds < 86400:
+        return f"{seconds // 3600}h ago"
+    return f"{seconds // 86400}d ago"
 
 
 @dataclass(frozen=True)
@@ -242,7 +258,20 @@ class WakeupEngine:
     # ── Runtime probing & routing ───────────────────────────────────────────
 
     def probe_runtimes(self) -> tuple[RuntimeStatus, ...]:
+        import time
+
         h5_c, d7_c = self.store.read_claude_limits()
+        agy_raw = self.store.read_agy_limits()
+        now = int(time.time())
+        claude_age: int | None = None
+        if self.cfg.claude_limits_file.is_file():
+            try:
+                cd = json.loads(self.cfg.claude_limits_file.read_text(encoding="utf-8"))
+                if isinstance(cd.get("updated_at"), int):
+                    claude_age = max(0, now - int(cd["updated_at"]))
+            except Exception:
+                pass
+
         floor = self.cfg.quota_floor_pct
         out: list[RuntimeStatus] = []
 
@@ -256,22 +285,32 @@ class WakeupEngine:
             note = "ready"
             d7_rem: float | None = None
             h5_rem: float | None = None
+            q_src: Literal["exact", "estimated", "unlimited", "none"] = "none"
+            q_age: int | None = None
 
             if name in ("agy-claude", "agy-gemini"):
                 d7_rem, h5_rem = self.store.effective_agy_quota(name)
+                if d7_rem is not None:
+                    q_src = "estimated"
+                    upd = (agy_raw.get(name) or {}).get("updated_at")
+                    if isinstance(upd, (int, float)):
+                        q_age = max(0, now - int(upd))
                 low: list[str] = []
                 if d7_rem is not None and d7_rem < floor:
                     healthy = False
-                    low.append(f"7d {d7_rem:.0f}%")
+                    low.append(f"7d ~{d7_rem:.0f}%")
                 if h5_rem is not None and h5_rem < floor:
                     healthy = False
-                    low.append(f"5h {h5_rem:.0f}%")
+                    low.append(f"5h ~{h5_rem:.0f}%")
                 if low:
                     note = "quota low (" + ", ".join(low) + ")"
                 elif d7_rem is not None:
-                    note = f"7d {d7_rem:.0f}%" + (f" · 5h {h5_rem:.0f}%" if h5_rem is not None else "")
+                    note = f"7d ~{d7_rem:.0f}%" + (f" · 5h ~{h5_rem:.0f}%" if h5_rem is not None else "")
             elif name == "claude":
                 d7_rem, h5_rem = d7_c, h5_c
+                if d7_rem is not None or h5_rem is not None:
+                    q_src = "exact"
+                    q_age = claude_age
                 low = []
                 if d7_rem is not None and d7_rem < floor:
                     healthy = False
@@ -288,9 +327,10 @@ class WakeupEngine:
                     healthy = False
                     note = "needs GEMINI_API_KEY"
             elif name == "ollama":
-                note = f"local · 0 quota · {self.cfg.local_model}"
+                q_src = "unlimited"
+                note = f"∞ local · 0 quota · {self.cfg.local_model}"
 
-            out.append(RuntimeStatus(name, True, path, healthy, note, d7_rem=d7_rem, h5_rem=h5_rem))
+            out.append(RuntimeStatus(name, True, path, healthy, note, d7_rem=d7_rem, h5_rem=h5_rem, quota_source=q_src, quota_age_seconds=q_age))
         return tuple(out)
 
     def choose_agent(
@@ -344,11 +384,12 @@ class WakeupEngine:
 
     # ── Chat Health & Zero-Quota Handoff ────────────────────────────────────
 
-    def assess_chat_health(self, turns: list[SessionTurn]) -> ChatHealth:
-        cap = self.cfg.chat_token_cap
+    def assess_chat_health(self, turns: list[SessionTurn], lane: str | None = None) -> ChatHealth:
+        eff_lane = lane or (turns[-1].agent if turns else None)
+        cap = self.cfg.chat_cap_for(eff_lane)
         n = len(turns)
         if n == 0:
-            return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, "fresh chat")
+            return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, True, "fresh chat")
 
         corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
         recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
@@ -358,10 +399,12 @@ class WakeupEngine:
         if token_vals:
             last_tokens = token_vals[-1]
             total_tokens = sum(token_vals)
+            tokens_exact = True
         else:
             est = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
             last_tokens = est
             total_tokens = est
+            tokens_exact = False
 
         remaining = max(0, cap - last_tokens)
         used_ratio = last_tokens / max(1, cap)
@@ -376,7 +419,7 @@ class WakeupEngine:
         if verifier_flags >= 3:
             rot_reasons.append(f"{verifier_flags} unverified turns")
         if rot_reasons:
-            return ChatHealth("rot", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "; ".join(rot_reasons))
+            return ChatHealth("rot", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "; ".join(rot_reasons))
 
         warn: list[str] = []
         if used_ratio >= 0.65:
@@ -388,9 +431,9 @@ class WakeupEngine:
         if verifier_flags >= 1:
             warn.append(f"{verifier_flags} unverified turn")
         if warn:
-            return ChatHealth("drifting", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "; ".join(warn))
+            return ChatHealth("drifting", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "; ".join(warn))
 
-        return ChatHealth("ok", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "healthy")
+        return ChatHealth("ok", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, tokens_exact, "healthy")
 
     def run_handoff(
         self,

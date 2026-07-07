@@ -17,7 +17,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.markdown import Markdown
 
-from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, smooth_bar
+from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, format_age, smooth_bar
 from rat_core.runlog import read_entries
 from rat_core.store import WakeupState
 
@@ -129,46 +129,48 @@ class _LiveSpinner:
 def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str) -> str:
     cwd = Path.cwd().resolve()
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
-    health = engine.assess_chat_health(turns)
+    health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
     active_lbl = pinned_agent or "auto"
 
-    ac7, ac5 = engine.store.effective_agy_quota("agy-claude")
-    ag7, ag5 = engine.store.effective_agy_quota("agy-gemini")
-    h5_c, d7_c = engine.store.read_claude_limits()
+    runtimes = {r.name: r for r in engine.probe_runtimes()}
+    ac = runtimes.get("agy-claude")
+    ag = runtimes.get("agy-gemini")
+    cl = runtimes.get("claude")
 
-    # Main progress bar shows weekly credits (7d) of the active/primary cloud lane
-    bar_lane = pinned_agent if pinned_agent in ("agy-claude", "agy-gemini", "claude") else "agy-claude"
-    if bar_lane == "agy-claude" and ac7 is not None:
-        q_pct, q_5h = ac7, ac5
-    elif bar_lane == "agy-gemini" and ag7 is not None:
-        q_pct, q_5h = ag7, ag5
-    elif bar_lane == "claude" and d7_c is not None:
-        q_pct, q_5h = d7_c, h5_c
+    # Honest bar matching the active lane:
+    # - ollama -> ∞ local + 32k chat health bar
+    # - cloud/auto -> weekly credits (7d) bar with `~` for estimated vs exact
+    if pinned_agent == "ollama":
+        bar_str = f"\033[32m∞ local\033[0m  chat {health.remaining_pct:.0f}% \033[{h_code}m{smooth_bar(health.remaining_pct, 10)}\033[0m \033[2m({health.token_cap // 1000}k)\033[0m"
+        chat_part = " \033[31m/handoff\033[0m" if health.level == "rot" else ""
+        bar_lane = "ollama"
     else:
-        q_pct, q_5h = ac7, ac5
-
-    if q_pct is not None:
-        q_col = "31" if q_pct < 15 else ("33" if q_pct < 40 else "32")
-        bar_str = f"7d {q_pct:.0f}% \033[{q_col}m{smooth_bar(q_pct, 10)}\033[0m"
-        if q_5h is not None:
-            bar_str += f" \033[2m5h {q_5h:.0f}%\033[0m"
-    else:
-        bar_str = "\033[32mlocal · 0 quota\033[0m"
+        bar_lane = pinned_agent if pinned_agent in ("agy-claude", "agy-gemini", "claude") else "agy-claude"
+        rt = runtimes.get(bar_lane)
+        if rt and rt.d7_rem is not None:
+            q_col = "31" if rt.d7_rem < 15 else ("33" if rt.d7_rem < 40 else "32")
+            t = "~" if rt.quota_source == "estimated" else ""
+            bar_str = f"7d {t}{rt.d7_rem:.0f}% \033[{q_col}m{smooth_bar(rt.d7_rem, 10)}\033[0m"
+            if rt.h5_rem is not None:
+                bar_str += f" \033[2m5h {t}{rt.h5_rem:.0f}%\033[0m"
+        else:
+            bar_str = "\033[2m7d n/a\033[0m"
+        ct = "" if health.tokens_exact else "~"
+        rem_k = f"{ct}{health.remaining_tokens // 1000}k/{health.token_cap // 1000}k"
+        chat_part = f"  \033[2m│\033[0m  \033[{h_code}mchat {rem_k}\033[0m" + (" \033[31m/handoff\033[0m" if health.level == "rot" else "")
 
     others: list[str] = []
-    if bar_lane != "agy-claude" and ac7 is not None:
-        others.append(f"agy-c {ac7:.0f}%")
-    if bar_lane != "agy-gemini" and ag7 is not None:
-        others.append(f"agy-g {ag7:.0f}%")
-    if bar_lane != "claude" and d7_c is not None:
-        others.append(f"cl {d7_c:.0f}%")
+    if bar_lane != "agy-claude" and ac and ac.d7_rem is not None:
+        others.append(f"agy-c ~{ac.d7_rem:.0f}%")
+    if bar_lane != "agy-gemini" and ag and ag.d7_rem is not None:
+        others.append(f"agy-g ~{ag.d7_rem:.0f}%")
+    if bar_lane != "claude" and cl and cl.d7_rem is not None:
+        others.append(f"cl {cl.d7_rem:.0f}%")
     o_str = (" · " + " · ".join(others)) if others else ""
 
-    rem_k = f"{health.remaining_tokens // 1000}k"
-    chat_s = f"\033[{h_code}mchat {rem_k}\033[0m" + (" \033[31m/handoff\033[0m" if health.level == "rot" else "")
     return (
-        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}  │\033[0m  {chat_s}"
+        f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}\033[0m{chat_part}"
         f"  \033[2m│  ^P proj  ^O chats  ^A agent  ^X arch\033[0m"
     )
 
@@ -259,7 +261,7 @@ def _print_header(engine: WakeupEngine, chat_id: str, pinned_agent: str | None) 
     cwd = Path.cwd().resolve()
     ctitle = engine.store.get_chat_title(cwd, chat_id)
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
-    health = engine.assess_chat_health(turns)
+    health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
     mode = pinned_agent or "auto (triage: on)"
     print(f"\033[1m{cwd.name}\033[0m \033[2m/ {ctitle}\033[0m   \033[{h_code}m{health.short_badge()}\033[0m   \033[36m▸ {mode}\033[0m")
@@ -534,26 +536,30 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             continue
 
         if line in ("/help", "/?"):
-            print("\033[1mQuotas & Runtimes\033[0m")
-            print("\033[2m" + ("─" * 74) + "\033[0m")
+            print("\033[1mQuotas & Runtimes\033[0m  \033[2m(no ~ = exact API · ~ = estimated from calibration + live tokens)\033[0m")
+            print("\033[2m" + ("─" * 78) + "\033[0m")
             agy_raw = store.read_agy_limits()
             for r in engine.probe_runtimes():
                 dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
                 if r.d7_rem is not None:
                     q_col = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
-                    h5_part = f"  5h {r.h5_rem:>3.0f}%" if r.h5_rem is not None else ""
+                    t = "~" if r.quota_source == "estimated" else " "
+                    h5_part = f"  5h {t}{r.h5_rem:>3.0f}%" if r.h5_rem is not None else ""
+                    age = format_age(r.quota_age_seconds)
+                    src_tag = f"{r.quota_source}" + (f", {age}" if age else "")
                     spent = int((agy_raw.get(r.name) or {}).get("spent_tokens") or 0)
-                    sp_part = f"  \033[2m(+{spent // 1000}k tracked)\033[0m" if spent > 0 else ""
-                    print(f"  {dot} {r.name:<11} 7d {r.d7_rem:>3.0f}% \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}{sp_part}")
+                    sp_part = f" · +{spent // 1000}k" if spent > 0 else ""
+                    print(f"  {dot} {r.name:<11} 7d {t}{r.d7_rem:>3.0f}% \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}  \033[2m({src_tag}{sp_part})\033[0m")
                 else:
                     print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
 
             turns = store.load_turns(cwd, chat_id=chat_id)
-            h = engine.assess_chat_health(turns)
+            h = engine.assess_chat_health(turns, lane=pinned_agent)
             h_col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
+            exact_tag = "exact API tokens" if h.tokens_exact else "estimated tokens"
             print(
                 f"\n\033[1mChat Health\033[0m  \033[{h_col}m{h.short_badge()}\033[0m  "
-                f"\033[2m· turns {h.turns} · fix {h.corrections} · flags {h.verifier_flags} · {h.reason}\033[0m"
+                f"\033[2m· {exact_tag} · turns {h.turns} · fix {h.corrections} · flags {h.verifier_flags}\033[0m"
             )
 
             print("\n\033[1mCommands & Hotkeys\033[0m")
