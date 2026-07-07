@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from rat_core.commands.open_file import changed_files, editor_command
+from rat_core.commands.open_file import changed_files, diff_first_lines, editor_command, editor_command_many
 
 _DIFF = "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x\n+y\n"
 
@@ -33,3 +33,11 @@ def test_no_editor_uses_macos_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.delenv("EDITOR", raising=False)
     assert editor_command("notes.md:3", tmp_path) == ["open", "notes.md"]
+
+
+def test_diff_first_lines_and_many(tmp_path: Path, monkeypatch) -> None:
+    diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -10,2 +42,3 @@\n+x\n"
+    assert diff_first_lines(diff) == {"a.py": 42}
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.setenv("EDITOR", "nvim")
+    assert editor_command_many(["a.py", "b.py"], tmp_path, first_line=42) == ["nvim", "+42", "a.py", "b.py"]
