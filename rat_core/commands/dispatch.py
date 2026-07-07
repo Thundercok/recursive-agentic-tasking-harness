@@ -776,39 +776,21 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         return CommandResult()
 
     if line in ("/help", "/?"):
-        print("\033[1mQuotas & Runtimes\033[0m  \033[2m(no ~ = exact API · ~ = estimated from calibration + live tokens)\033[0m")
-        print("\033[2m" + ("─" * 78) + "\033[0m")
-        agy_raw = store.read_agy_limits()
-        for r in ctx.engine.probe_runtimes():
-            dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
-            if r.d7_rem is not None:
-                q_col = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
-                t = "~" if r.quota_source == "estimated" else ""
-                d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
-                h5_part = f"  5h {(t + f'{r.h5_rem:.0f}%').rjust(4)}" if r.h5_rem is not None else "          "
-                age = format_age(r.quota_age_seconds)
-                src_tag = f"{r.quota_source}" + (f", {age}" if age else "")
-                spent = int((agy_raw.get(r.name) or {}).get("spent_tokens") or 0)
-                sp_part = f" · +{spent // 1000}k" if spent > 0 else ""
-                print(f"  {dot} {r.name:<11} 7d {d7_col} \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}  \033[2m({src_tag}{sp_part})\033[0m")
-            else:
-                print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
+        from rat_core.commands.table import EVERYDAY_HELP
 
-        turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
-        h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
-        h_col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
-        exact_tag = "exact API tokens" if h.tokens_exact else "estimated tokens"
-        print(
-            f"\n\033[1mChat Health\033[0m  \033[{h_col}m{h.short_badge()}\033[0m  "
-            f"\033[2m· {exact_tag} · turns {h.turns} · fix {h.corrections} · flags {h.verifier_flags}\033[0m"
-        )
-        print("\n\033[1mCommands & Hotkeys\033[0m")
-        print("\033[2m" + ("─" * 74) + "\033[0m")
+        for group, items in EVERYDAY_HELP:
+            print(f"\n  \033[1m{group}\033[0m")
+            for key, desc in items:
+                print(f"    \033[36m{key:<10}\033[0m \033[2m{desc}\033[0m")
+        print("\n  \033[2m/help all for every command · /status for quotas\033[0m")
+        return CommandResult()
+
+    if line == "/help all":
         for cmd, desc in SLASH_COMMANDS:
             print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
         print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
         print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
-        print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · ^Z suspend · Alt+Enter newline\033[0m")
+        print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · Alt+Enter newline\033[0m")
         return CommandResult()
 
     if line == "/doctor":

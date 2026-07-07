@@ -59,3 +59,30 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/help", "show shortcuts, detailed quotas, and commands"),
     ("/quit", "exit wakeup"),
 )
+
+# What plain /help shows, grouped by when you reach for it. `/help all` prints SLASH_COMMANDS.
+EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Talk", (
+        ("⇧Tab", "cycle mode: build → plan → architect → ask"),
+        ("^A", "switch agent / model / effort"),
+        ("/retry", "run the last prompt again"),
+    )),
+    ("After a turn", (
+        ("/open", "open a changed file in your editor"),
+        ("/diff", "see what changed"),
+        ("/undo", "revert the last turn's edits"),
+        ("/why", "full text of unverified claims"),
+        ("/allow", "grant what the agent was blocked from"),
+    )),
+    ("Chat getting heavy", (
+        ("/trim", "drop tool output from context, keep the chat"),
+        ("/handoff", "carry a summary into a fresh chat"),
+        ("/doctor", "guided fix when the dock says unhealthy"),
+    )),
+    ("Moving around", (
+        ("^O", "switch chats · ^N new chat · ^P project"),
+        ("/log", "read earlier turns"),
+        ("!cmd", "run a shell command (!git status)"),
+        ("/status", "quotas and runtimes"),
+    )),
+)
