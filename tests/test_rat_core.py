@@ -421,3 +421,18 @@ def test_evolve_detects_wasted_cloud_and_corrections(tmp_path: Path) -> None:
     assert len(rep.wasted_cloud_turns) == 1
     assert len(rep.corrected_examples) == 1
     assert any("auto-triage" in r for r in rep.recommendations)
+
+
+def test_shell_slash_and_at_file_completer(tmp_path: Path, monkeypatch) -> None:
+    from prompt_toolkit.document import Document
+    from rat_core.shell import _build_completer
+
+    (tmp_path / "alpha.py").write_text("print(1)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    comp = _build_completer()
+
+    slash_hits = [c.text for c in comp.get_completions(Document("/ha"), None)]
+    assert "/handoff" in slash_hits
+
+    file_hits = [c.text for c in comp.get_completions(Document("check @alp"), None)]
+    assert "@alpha.py" in file_hits
