@@ -94,6 +94,46 @@ def _atomic_write_json(path: Path, payload: object) -> None:
         os.replace(tmp, path)
 
 
+def _antigravity_brain_roots() -> list[Path]:
+    """Every Antigravity surface keeps transcripts under its own `brain/` dir; scan all that exist.
+
+    Override with RAT_ANTIGRAVITY_BRAIN_DIRS (os.pathsep-separated) for tests or custom installs.
+    """
+    override = os.environ.get("RAT_ANTIGRAVITY_BRAIN_DIRS")
+    if override:
+        candidates = [Path(p).expanduser() for p in override.split(os.pathsep) if p]
+    else:
+        base = Path.home() / ".gemini"
+        candidates = [base / name / "brain" for name in ("antigravity", "antigravity-cli", "antigravity-ide")]
+    return [p for p in candidates if p.is_dir()]
+
+
+def read_claude_limits_file(path: Path) -> tuple[float | None, float | None]:
+    """Return (five_hour_rem%, seven_day_rem%) from the cached Claude snapshot at `path`.
+
+    The cache is point-in-time: once a window has rolled over, the stored value is wrong,
+    so a 5h reading older than 5h counts as fully reset and a 7d reading older than 7d is dropped.
+    """
+    if not path.is_file():
+        return None, None
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        h5 = d.get("five_hour_used")
+        d7 = d.get("seven_day_used")
+        age = max(0, int(time.time()) - int(d["updated_at"])) if d.get("updated_at") else 0
+        if age >= 7 * 86400:
+            return None, None
+        if age >= 5 * 3600 and h5 is not None:
+            h5 = 0.0
+        h5_r = max(0.0, 100.0 - float(h5)) if h5 is not None else None
+        d7_r = max(0.0, 100.0 - float(d7)) if d7 is not None else None
+        if h5_r is not None and d7_r is not None and d7_r <= 0:
+            h5_r = 0.0  # exhausted week pauses the session regardless of the 5h meter
+        return h5_r, d7_r
+    except Exception:
+        return None, None
+
+
 def project_slug(project_dir: Path) -> str:
     digest = hashlib.sha1(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:8]
     raw = f"{project_dir.name}_{digest}"
@@ -560,18 +600,7 @@ class WorkspaceStore:
 
     def read_claude_limits(self) -> tuple[float | None, float | None]:
         """Return (five_hour_rem%, seven_day_rem%) from cached Claude rate limits."""
-        p = self.cfg.claude_limits_file
-        if not p.is_file():
-            return None, None
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            h5 = d.get("five_hour_used")
-            d7 = d.get("seven_day_used")
-            h5_r = max(0.0, 100.0 - float(h5)) if h5 is not None else None
-            d7_r = max(0.0, 100.0 - float(d7)) if d7 is not None else None
-            return h5_r, d7_r
-        except Exception:
-            return None, None
+        return read_claude_limits_file(self.cfg.claude_limits_file)
 
     def read_agy_limits(self) -> dict[str, dict[str, int | float]]:
         p = self.cfg.agy_limits_file
@@ -585,13 +614,15 @@ class WorkspaceStore:
 
     def _scan_ide_tokens(self) -> tuple[dict[str, int], dict[str, int]]:
         """Scan Antigravity IDE transcript.jsonl files (last 7d) for per-file token totals by family."""
-        root = Path.home() / ".gemini" / "antigravity" / "brain"
-        if not root.is_dir():
-            return {}, {}
         cutoff = time.time() - 7 * 86400
         claude_map: dict[str, int] = {}
         gemini_map: dict[str, int] = {}
-        for fp in root.glob("*/.system_generated/logs/transcript.jsonl"):
+        transcripts = (
+            fp
+            for root in _antigravity_brain_roots()
+            for fp in root.glob("*/.system_generated/logs/transcript.jsonl")
+        )
+        for fp in transcripts:
             try:
                 if fp.stat().st_mtime < cutoff:
                     continue

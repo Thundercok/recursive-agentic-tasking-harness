@@ -1,0 +1,253 @@
+"""fzf pickers, folder browsing, completion, and model-list helpers."""
+from __future__ import annotations
+
+import ast
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from rat_core.commands.table import SLASH_COMMANDS
+from rat_core.session import SessionManager
+from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, RUNTIME_MODELS
+
+
+def _short_cwd_for(p: Path) -> str:
+    home = Path.home().resolve()
+    if p == home:
+        return "~"
+    try:
+        return "~/" + str(p.relative_to(home))
+    except ValueError:
+        return str(p)
+
+
+def _fzf_pick(
+    prompt_label: str,
+    items: list[tuple[str, str]],
+    expect_keys: tuple[str, ...] = (),
+    preview_cmd: str | None = None,
+) -> tuple[str | None, str]:
+    """Use native `fzf --height 40% --reverse`; returns (selected_key, pressed_key)."""
+    if not items:
+        return None, ""
+    if shutil.which("fzf"):
+        lines = [f"{k}\t{lbl}" for k, lbl in items]
+        cmd = [
+            "fzf",
+            "--height=45%",
+            "--reverse",
+            "--border=rounded",
+            "--ansi",
+            "--with-nth=2..",
+            "--delimiter=\t",
+            f"--prompt={prompt_label} ▸ ",
+        ]
+        if preview_cmd:
+            cmd.extend(["--preview", preview_cmd, "--preview-window=right:50%:wrap"])
+        if expect_keys:
+            cmd.append("--expect=" + ",".join(expect_keys))
+        proc = subprocess.run(
+            cmd,
+            input="\n".join(lines),
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            out_lines = proc.stdout.splitlines()
+            if expect_keys and len(out_lines) >= 2:
+                pressed = out_lines[0].strip()
+                sel = out_lines[1].split("\t", 1)[0]
+                return sel, pressed
+            sel = out_lines[-1].split("\t", 1)[0]
+            return sel, ""
+        return None, ""
+
+    # Fallback: prompt_toolkit fuzzy completer
+    from prompt_toolkit import prompt as pt_prompt
+    from prompt_toolkit.completion import FuzzyWordCompleter
+    from prompt_toolkit.formatted_text import ANSI
+
+    label_to_key = {lbl: k for k, lbl in items}
+    comp = FuzzyWordCompleter(list(label_to_key.keys()))
+    try:
+        ans = pt_prompt(ANSI(f"\033[36m{prompt_label} ▸\033[0m "), completer=comp).strip()
+        return label_to_key.get(ans), ""
+    except (EOFError, KeyboardInterrupt):
+        return None, ""
+
+
+def _browse_folders(start_dir: Path) -> Path | None:
+    cur = start_dir.expanduser().resolve()
+    while True:
+        items: list[tuple[str, str]] = [("__SELECT__", f"✓ Open here: {cur.name} ({_short_cwd_for(cur)})")]
+        if cur.parent != cur:
+            items.append(("__UP__", "  .. (parent folder)"))
+        try:
+            subdirs = sorted(
+                (p for p in cur.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                key=lambda p: (0 if (p / ".git").exists() else 1, p.name.lower()),
+            )
+        except PermissionError:
+            subdirs = []
+        for d in subdirs:
+            tag = "● " if (d / ".git").exists() else "  "
+            items.append((str(d), f"{tag}{d.name}/"))
+
+        picked, _ = _fzf_pick(f"browse · {_short_cwd_for(cur)}", items)
+        if picked is None:
+            return None
+        if picked == "__SELECT__":
+            return cur
+        if picked == "__UP__":
+            cur = cur.parent
+            continue
+        nxt = Path(picked)
+        if nxt.is_dir():
+            cur = nxt
+
+
+def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
+    if (cwd / ".git").exists():
+        proc = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
+    files: list[str] = []
+    skip = {".git", ".venv", "node_modules", "__pycache__", ".build"}
+    for root, dirs, fnames in os.walk(cwd):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for fn in fnames:
+            rel = os.path.relpath(os.path.join(root, fn), cwd)
+            files.append(rel)
+            if len(files) >= limit:
+                return files
+    return files
+
+
+def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
+    """Return `(symbol_name, Lstart-end)` pairs for top-level defs/classes and methods."""
+    try:
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return []
+    out: list[tuple[str, str]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+            out.append((node.name, f"L{node.lineno}-{e_ln}"))
+        elif isinstance(node, ast.ClassDef):
+            e_ln = int(getattr(node, "end_lineno", node.lineno) or node.lineno)
+            out.append((node.name, f"L{node.lineno}-{e_ln}"))
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    se = int(getattr(sub, "end_lineno", sub.lineno) or sub.lineno)
+                    out.append((f"{node.name}.{sub.name}", f"L{sub.lineno}-{se}"))
+    return out
+
+
+def _build_completer():
+    from prompt_toolkit.completion import Completer, Completion
+
+    class _WakeupCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            if text.startswith("/"):
+                low = text.lower()
+                for cmd, desc in SLASH_COMMANDS:
+                    if cmd.startswith(low):
+                        yield Completion(cmd, start_position=-len(text), display_meta=desc)
+                return
+            word = document.get_word_before_cursor(WORD=True)
+            if word.startswith("@"):
+                cwd = Path.cwd().resolve()
+                raw_at = word[1:]
+                if "#" in raw_at:
+                    rel_part, sym_q = raw_at.split("#", 1)
+                    py_file = (cwd / rel_part).resolve()
+                    if py_file.is_file() and py_file.suffix.lower() == ".py":
+                        sym_q_low = sym_q.lower()
+                        for sym, span in _list_python_symbols(py_file):
+                            if not sym_q_low or sym_q_low in sym.lower():
+                                yield Completion(f"@{rel_part}#{sym}", start_position=-len(word), display_meta=span)
+                    return
+                query = raw_at.lower()
+                for rel in _list_repo_files(cwd):
+                    if not query or query in rel.lower():
+                        yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
+
+    return _WakeupCompleter()
+
+
+def _list_ollama_models() -> list[str]:
+    if not shutil.which("ollama"):
+        return []
+    try:
+        out = subprocess.check_output(["ollama", "list"], text=True, timeout=2.0)
+        models: list[str] = []
+        for line in out.splitlines()[1:]:
+            parts = line.split()
+            if parts and not parts[0].startswith("embedding"):
+                models.append(parts[0])
+        return models
+    except Exception:
+        return []
+
+
+def _remember_model(sessions: SessionManager, agent: str | None, model: str | None) -> None:
+    if not agent or not model or model == "default":
+        return
+    rm = sessions.state.recent_models if isinstance(sessions.state.recent_models, dict) else {}
+    cur = [m for m in rm.get(agent, []) if m != model]
+    cur.insert(0, model)
+    rm[agent] = cur[:10]
+    sessions.state.recent_models = rm
+    sessions.store.save_state(sessions.state)
+
+
+def _list_models_for_agent(agent: str, sessions: SessionManager) -> list[str]:
+    seen: set[str] = {"default"}
+    out = ["default"]
+    dynamic = _list_ollama_models() if agent == "ollama" else []
+    recent = (sessions.state.recent_models or {}).get(agent, [])
+    for m in [*dynamic, *recent, *RUNTIME_MODELS.get(agent, [])]:
+        if m and m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
+def _pick_mode(cur_mode: str) -> str | None:
+    mode_items = [
+        (m, f"{'▸ ' if cur_mode == m else '  '}{m:<10} {desc}")
+        for m, desc in AGENT_MODES
+    ]
+    picked, _ = _fzf_pick("mode (Shift+Tab cycles inline)", mode_items)
+    return picked
+
+
+def _pick_effort(cur_effort: str) -> str | None:
+    eff_items = [(e, f"{'▸ ' if cur_effort == e else '  '}{e}") for e in EFFORT_LEVELS]
+    picked, _ = _fzf_pick("reasoning effort", eff_items)
+    return picked
+
+
+def _pick_model(agent: str | None, cur_model: str | None, sessions: SessionManager) -> str | None:
+    eff_agent = agent or "agy-claude"
+    m_list = _list_models_for_agent(eff_agent, sessions)
+    cur = cur_model or "default"
+    m_items = [(m, f"{'▸ ' if cur == m else '  '}{m}") for m in m_list]
+    m_items.append(("__CUSTOM__", "  custom... (type model id)"))
+    picked, _ = _fzf_pick(f"model ({eff_agent})", m_items)
+    if picked == "__CUSTOM__":
+        custom = input("  model id: ").strip()
+        val = custom or None
+        _remember_model(sessions, eff_agent, val)
+        return val or "default"
+    return picked

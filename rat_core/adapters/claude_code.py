@@ -59,7 +59,9 @@ def _save_claude_limits(rl: dict) -> None:
     if h5_raw is None and d7_raw is None:
         return
     try:
-        cache_p = Path.home() / ".local" / "state" / "rat" / "claude_limits.json"
+        from rat_core.config import load_config
+
+        cache_p = load_config().claude_limits_file
         cache_p.parent.mkdir(parents=True, exist_ok=True)
         cache_p.write_text(
             json.dumps({

@@ -73,7 +73,7 @@ _MD_THEME = Theme({
     "markdown.h1": "bold #87d7ff",
     "markdown.h2": "bold #87d7ff",
     "markdown.h3": "bold #ffd75f",
-    "markdown.code": "bold #7ee787 on #1f2937",
+    "markdown.code": "#a5d6ff",
     "markdown.item.bullet": "bold #5fd7ff",
     "markdown.block_quote": "italic #9ca3af",
     "markdown.hr": "#4e4e4e",
@@ -288,6 +288,22 @@ def format_tool_line(ev: ToolEvent) -> str:
     return f"  {head}{det}  \033[2m{k_s} · {ev.elapsed:.1f}s\033[0m{warn}"
 
 
+# Full unsupported-claim strings from the most recent turn footer, shown by /why.
+# In-memory only: lost on restart, and the last finished session overwrites it.
+LAST_UNVERIFIED: list[str] = []
+
+
+def _short_unverified(u: str, max_len: int = 60) -> str:
+    """'reason(arg): long claim' -> 'reason(arg) — "preview…"' for the compact footer."""
+    reason, sep, claim = u.partition(": ")
+    if not sep:
+        reason, claim = "", u
+    claim = " ".join(claim.replace("**", "").replace("`", "").split())
+    if len(claim) > max_len:
+        claim = claim[: max_len - 1].rstrip() + "…"
+    return f'{reason} — "{claim}"' if reason else f'"{claim}"'
+
+
 def format_turn_footer(out: TurnOutcome) -> str:
     lines: list[str] = []
     ic = (
@@ -307,10 +323,12 @@ def format_turn_footer(out: TurnOutcome) -> str:
         if ca_pct >= 10:
             ca_tag = f" · {C_OK}⚡{ca_pct}% cached\033[0m"
     lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m{ca_tag}")
+    LAST_UNVERIFIED[:] = list(out.verdict.unsupported_claims)
     for u in out.verdict.unsupported_claims:
-        lines.append(f"  {C_WARN}! unverified: {u}\033[0m")
+        lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}\033[0m")
     if out.verdict.status != "verified":
-        lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m")
+        why = f"  {C_MUTED}(/why)\033[0m" if out.verdict.unsupported_claims else ""
+        lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m{why}")
     if "escalation" in out.epistemic_note and not out.escalated_from:
         lines.append(f"  {C_WARN}! {out.epistemic_note}\033[0m")
     if out.result.diff.strip():

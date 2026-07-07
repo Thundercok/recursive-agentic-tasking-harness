@@ -1,6 +1,6 @@
 import { FileText, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useState } from 'react';
-import type { BridgeHealth } from '../state/workspaceStore';
+import type { BridgeHealth } from '../state/useWorkspaceStore';
 import type { UiModuleDefinition } from '../types/moduleContract';
 import type { WorkspaceDocument } from '../types/viewSpec';
 import { createCustomDeveloperModule } from './ExternalModuleDemo';

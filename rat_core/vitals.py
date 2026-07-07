@@ -291,18 +291,11 @@ def find_latest_sessions() -> dict[SessionSource, Path | None]:
 
 
 def _read_cached_limits() -> tuple[str | None, str | None]:
-    p = Path.home() / ".local" / "state" / "rat" / "claude_limits.json"
-    if not p.is_file():
-        return None, None
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-        h5 = d.get("five_hour_used")
-        d7 = d.get("seven_day_used")
-        h5_s = f"{max(0, 100 - int(float(h5)))}%" if h5 is not None else None
-        d7_s = f"{max(0, 100 - int(float(d7)))}%" if d7 is not None else None
-        return h5_s, d7_s
-    except Exception:
-        return None, None
+    from rat_core.config import load_config
+    from rat_core.store import read_claude_limits_file
+
+    h5, d7 = read_claude_limits_file(load_config().claude_limits_file)
+    return (f"{int(h5)}%" if h5 is not None else None, f"{int(d7)}%" if d7 is not None else None)
 
 
 def format_compact_status() -> str:

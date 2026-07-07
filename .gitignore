@@ -35,3 +35,11 @@ results/*.jsonl
 !/docs/mock/rat_desk_v8_qml_plan.md
 
 node_modules/
+
+# Local runtime state & caches
+.rat_prepaid_quota.json
+.ruff_cache/
+.claude/
+
+# Personal documents (keep out of the repo)
+*.docx

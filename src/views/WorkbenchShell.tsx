@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseUploadedFile } from '../engine/pdfParser';
 import { brickRegistry } from '../state/brickRegistry';
 import { useChatStore } from '../state/chatStore';
-import { useWorkspaceStore } from '../state/workspaceStore';
+import { useWorkspaceStore } from '../state/useWorkspaceStore';
 import { createHarnessViewSpec, runHarnessJob } from '../transport/harnessClient';
 import {
   executeRatCommand,
