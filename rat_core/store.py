@@ -8,7 +8,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,6 +59,10 @@ class SessionTurn:
     diff: str = ""
     tokens: int | None = None
     cache_read_tokens: int | None = None
+    # Verifier claims it couldn't back with evidence (shown by /why).
+    unsupported_claims: list[str] = field(default_factory=list)
+    # Actions agy soft-denied in headless mode: [{"action", "target", "rules"}] (granted via /allow).
+    denied: list[dict] = field(default_factory=list)
 
     @classmethod
     def make(
@@ -70,6 +74,8 @@ class SessionTurn:
         diff: str = "",
         tokens: int | None = None,
         cache_read_tokens: int | None = None,
+        unsupported_claims: list[str] | None = None,
+        denied: list[dict] | None = None,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -80,6 +86,8 @@ class SessionTurn:
             diff=diff,
             tokens=tokens,
             cache_read_tokens=cache_read_tokens,
+            unsupported_claims=list(unsupported_claims or []),
+            denied=list(denied or []),
         )
 
 
@@ -503,6 +511,8 @@ class WorkspaceStore:
                         diff=str(d.get("diff", "")),
                         tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
                         cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
+                        unsupported_claims=[str(x) for x in d.get("unsupported_claims") or []],
+                        denied=[x for x in d.get("denied") or [] if isinstance(x, dict)],
                     )
                 )
             except Exception:

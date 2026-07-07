@@ -115,15 +115,23 @@ def _is_self_escalation(rule: str, settings: Path) -> bool:
         return True
 
 
-def is_denied(rule: str, path: Path | None = None) -> bool:
-    """True if the exact rule sits in permissions.deny (Deny always wins; /allow won't override it)."""
+def rule_state(rule: str, path: Path | None = None) -> str | None:
+    """Which list holds this exact rule: "deny", "ask", "allow", or None. Deny > Ask > Allow."""
     path = path or settings_path()
     if not path.is_file():
-        return False
+        return None
     try:
-        return rule in json.loads(path.read_text(encoding="utf-8")).get("permissions", {}).get("deny", [])
+        perms = json.loads(path.read_text(encoding="utf-8")).get("permissions", {})
     except (json.JSONDecodeError, OSError):
-        return False
+        return None
+    for key in ("deny", "ask", "allow"):
+        if rule in perms.get(key, []):
+            return key
+    return None
+
+
+def is_denied(rule: str, path: Path | None = None) -> bool:
+    return rule_state(rule, path) == "deny"
 
 
 def add_allow_rules(rules: list[str], path: Path | None = None) -> list[str]:

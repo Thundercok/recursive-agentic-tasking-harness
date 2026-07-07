@@ -338,12 +338,12 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         return CommandResult()
 
     if line == "/why":
-        from rat_core.ui import LAST_UNVERIFIED
-
-        if not LAST_UNVERIFIED:
+        last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+        claims = last[-1].unsupported_claims if last else []
+        if not claims:
             print("\033[2m  no unverified claims in the last turn\033[0m")
             return CommandResult()
-        for n, u in enumerate(LAST_UNVERIFIED, start=1):
+        for n, u in enumerate(claims, start=1):
             reason, sep, claim = u.partition(": ")
             if not sep:
                 reason, claim = "unverified", u
@@ -352,28 +352,31 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         return CommandResult()
 
     if line == "/allow":
-        from rat_core.permissions import add_allow_rules, is_denied, settings_path
-        from rat_core.ui import LAST_DENIALS
+        from rat_core.permissions import add_allow_rules, rule_state, settings_path
 
-        if not LAST_DENIALS:
+        last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+        denied = last[-1].denied if last else []
+        if not denied:
             print("\033[2m  nothing was blocked in the last turn\033[0m")
             return CommandResult()
         granted: list[str] = []
-        for d in LAST_DENIALS:
-            print(f"\n  \033[31m⛔ {d.label()}\033[0m")
-            if not d.rules:
+        for d in denied:
+            print(f"\n  \033[31m⛔ {d.get('target') or d.get('action', 'tool') + ' (target not reported)'}\033[0m")
+            rules = d.get("rules") or []
+            if not rules:
                 print(f"\033[2m  agy didn't report the target; add a rule by hand in {settings_path()}\033[0m")
                 continue
-            for rule in d.rules:
-                if is_denied(rule):
+            for rule in rules:
+                state = rule_state(rule)
+                if state == "deny":
                     print(f"\033[2m  {rule} is in your deny list; edit {settings_path()} to change that\033[0m")
-                    continue
-                if input(f"  Always allow {rule}? [y/N] ").strip().lower() == "y":
+                elif state == "allow":
+                    print(f"\033[2m  {rule} is already allowed\033[0m")
+                elif input(f"  Always allow {rule}? [y/N] ").strip().lower() == "y":
                     granted += add_allow_rules([rule])
         if granted:
             print(f"\033[32m  ✓ added to {settings_path()}: {', '.join(granted)}\033[0m")
             print("\033[2m  /retry to rerun the turn with the new rules\033[0m")
-            LAST_DENIALS.clear()
         return CommandResult()
 
     if line == "/review":

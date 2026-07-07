@@ -288,13 +288,6 @@ def format_tool_line(ev: ToolEvent) -> str:
     return f"  {head}{det}  \033[2m{k_s} · {ev.elapsed:.1f}s\033[0m{warn}"
 
 
-# Full unsupported-claim strings from the most recent turn footer, shown by /why.
-# In-memory only: lost on restart, and the last finished session overwrites it.
-LAST_UNVERIFIED: list[str] = []
-# Actions agy soft-denied in the most recent turn, granted via /allow. Same in-memory caveat.
-LAST_DENIALS: list = []
-
-
 def _short_unverified(u: str, max_len: int = 60) -> str:
     """'reason(arg): long claim' -> 'reason(arg) — "preview…"' for the compact footer."""
     reason, sep, claim = u.partition(": ")
@@ -325,7 +318,6 @@ def format_turn_footer(out: TurnOutcome) -> str:
         if ca_pct >= 10:
             ca_tag = f" · {C_OK}⚡{ca_pct}% cached\033[0m"
     lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m{ca_tag}")
-    LAST_UNVERIFIED[:] = list(out.verdict.unsupported_claims)
     for u in out.verdict.unsupported_claims:
         lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}\033[0m")
     if out.verdict.status != "verified":
@@ -333,8 +325,7 @@ def format_turn_footer(out: TurnOutcome) -> str:
         lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m{why}")
     from rat_core.permissions import parse_denials
 
-    LAST_DENIALS[:] = parse_denials(out.result.stdout or "")
-    for d in LAST_DENIALS:
+    for d in parse_denials(out.result.stdout or ""):
         lbl = " ".join(d.label().split())
         lbl = lbl if len(lbl) <= 70 else lbl[:69] + "…"
         lines.append(f"  {C_DANGER}⛔ blocked: {lbl}\033[0m  {C_MUTED}(/allow)\033[0m")

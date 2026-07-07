@@ -29,6 +29,7 @@ from rat_core.ledger import (
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.verifier import VerificationReport, verify_result
+from rat_core.permissions import parse_denials
 from rat_core.vitals import estimate_tokens, is_correction
 from rat_core.worktree import cleanup_worktree, create_worktree, diff_between, snapshot_tree
 
@@ -207,6 +208,10 @@ class TurnOutcome:
     ledger_added: int = 0
     worktree_path: Path | None = None
     worktree_branch: str | None = None
+
+
+def _denied_dicts(outcome: "TurnOutcome") -> list[dict]:
+    return [{"action": d.action, "target": d.target, "rules": d.rules} for d in parse_denials(outcome.result.stdout or "")]
 
 
 _UNCERTAINTY_RE = re.compile(
@@ -911,6 +916,7 @@ class WakeupEngine:
                         verdict="cancelled",
                         diff=outcome.result.diff,
                         tokens=outcome.result.tokens,
+                        denied=_denied_dicts(outcome),
                     ),
                     chat_id=chat_id,
                 )
@@ -926,6 +932,8 @@ class WakeupEngine:
                 diff=outcome.result.diff,
                 tokens=outcome.result.tokens,
                 cache_read_tokens=outcome.result.cache_read_tokens or None,
+                unsupported_claims=outcome.verdict.unsupported_claims,
+                denied=_denied_dicts(outcome),
             ),
             chat_id=chat_id,
         )

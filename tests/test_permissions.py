@@ -65,3 +65,33 @@ def test_refuses_rules_that_let_agent_edit_its_own_settings(tmp_path: Path) -> N
     p = tmp_path / "antigravity-cli" / "settings.json"
     bad = [f"write_file({p.parent})", f"write_file({p})", f"write_file({tmp_path})", "write_file(*)"]
     assert add_allow_rules(bad + [f"write_file({tmp_path / 'other'})"], p) == [f"write_file({tmp_path / 'other'})"]
+
+
+def test_turn_keeps_claims_and_denials_across_reload(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.store import SessionTurn, WorkspaceStore
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state", project_roots=(tmp_path,))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    denied = [{"action": "command", "target": "git push", "rules": ["command(git push)"]}]
+    WorkspaceStore(cfg).append_turn(
+        proj, SessionTurn.make("agy", "p", "r", "low", unsupported_claims=["file_not_in_diff(x): c"], denied=denied), chat_id="c1"
+    )
+    t = WorkspaceStore(cfg).load_turns(proj, chat_id="c1")[-1]  # fresh store = simulated restart
+    assert t.unsupported_claims == ["file_not_in_diff(x): c"]
+    assert t.denied == denied
+
+
+def test_old_turn_lines_without_new_fields_still_load(tmp_path: Path) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.store import SessionTurn, WorkspaceStore
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state", project_roots=(tmp_path,))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = WorkspaceStore(cfg)
+    fp = store.append_turn(proj, SessionTurn.make("agy", "p", "r", "verified"), chat_id="c1")
+    fp.write_text(json.dumps({"timestamp": "t", "agent": "agy", "prompt": "p", "response": "r", "verdict": "verified"}) + "\n")
+    t = store.load_turns(proj, chat_id="c1")[-1]
+    assert t.unsupported_claims == [] and t.denied == []
