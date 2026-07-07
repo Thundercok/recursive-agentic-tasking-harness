@@ -1427,3 +1427,48 @@ def test_multi_signal_scout_traceback_diff_callgraph_and_silent_radar(tmp_path: 
 
     eng.execute_chat_turn("idk, làm the best", repo, "c_casual", st, pinned_agent="agy-claude")
     assert "[REPO RADAR" not in seen_prompts[-1]
+
+
+def test_ui_translucent_toolbar_markdown_ledger_strip_and_git_branch(tmp_path: Path, monkeypatch) -> None:
+    import os
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.ledger import SessionState, render_state_block
+    from rat_core.session import SessionConfig
+    from rat_core.store import SessionTurn
+    from rat_core.ui import (
+        _format_toolbar,
+        _invalidate_toolbar_cache,
+        _read_git_branch,
+        format_header,
+        render_markdown_ansi,
+    )
+
+    repo = _git_repo(tmp_path)
+    sub = repo / "nested" / "pkg"
+    sub.mkdir(parents=True)
+    assert _read_git_branch(repo) == "main"
+    assert _read_git_branch(sub) == "main"
+
+    # Ledger block has blank line before closing tag and Markdown renderer strips internal tags
+    st_block = render_state_block(SessionState(facts={"goal": "ship ui"}), "repo")
+    assert st_block.startswith("[SESSION STATE LEDGER")
+    assert "\n\n[/SESSION STATE LEDGER]" in st_block
+    rendered = render_markdown_ansi("- item [/SESSION STATE LEDGER]\n\n[SESSION STATE LEDGER — repo]\n- ok")
+    assert "SESSION STATE LEDGER" not in rendered
+
+    # Responsive header & translucent-glass toolbar
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_a, **_kw: os.terminal_size((140, 24)))
+    monkeypatch.chdir(repo)
+    _invalidate_toolbar_cache()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    eng.store.append_turn(repo, SessionTurn.make("agy-claude", "hi", "ok", "verified", tokens=72_000), chat_id="default")
+
+    hdr = format_header(eng, repo, "default", SessionConfig(agent="agy-claude", mode="build"))
+    assert "⎇ main" in hdr
+    assert ("─" * 130) in hdr
+
+    bar = _format_toolbar(eng, "agy-claude", "default", project_dir=repo)
+    assert "⎇ main" in bar
+    assert "♥" in bar and "━" in bar
+    assert "\033[2m" not in bar

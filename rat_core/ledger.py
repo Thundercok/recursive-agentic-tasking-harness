@@ -154,6 +154,7 @@ def render_state_block(state: SessionState, project_name: str = "") -> str:
         lines.append("Confirmed Facts:")
         for k, v in list(state.facts.items())[-6:]:
             lines.append(f"  - {k}: {v}" if k.lower() != v.lower() else f"  - {v}")
+    lines.append("")
     lines.append("[/SESSION STATE LEDGER]")
     return "\n".join(lines)
 

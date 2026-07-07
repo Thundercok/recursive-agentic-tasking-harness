@@ -15,6 +15,7 @@ from typing import Callable, Literal
 
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.theme import Theme
 
 from rat_core.engine import TurnOutcome, WakeupEngine, diff_stats
 from rat_core.runtime import (
@@ -38,11 +39,22 @@ AGENT_MODES: tuple[tuple[str, str], ...] = (
     ("architect", "read-only system design & trade-offs (enforced)"),
     ("ask", "read-only Q&A, no file edits (enforced)"),
 )
+C_BRIGHT = "\033[97m"
+C_TEXT = "\033[38;5;252m"
+C_MUTED = "\033[38;5;245m"
+C_RULE = "\033[38;5;239m"
+C_ACCENT = "\033[38;5;81m"
+C_OK = "\033[38;5;114m"
+C_WARN = "\033[38;5;221m"
+C_DANGER = "\033[1;38;5;203m"
+C_ARCH = "\033[38;5;183m"
+C_ASK = "\033[38;5;117m"
+
 MODE_COLORS: dict[str, str] = {
-    "build": "32",
-    "plan": "33",
-    "architect": "35",
-    "ask": "34",
+    "build": "38;5;114",
+    "plan": "38;5;221",
+    "architect": "38;5;183",
+    "ask": "38;5;117",
 }
 RUNTIME_MODELS: dict[str, list[str]] = {
     "agy-claude": ["default", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low"],
@@ -54,9 +66,78 @@ RUNTIME_MODELS: dict[str, list[str]] = {
 }
 
 _FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
+_ANSI_VIS_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_INTERNAL_TAG_LINE_RE = re.compile(r"^\s*\[/?SESSION STATE LEDGER[^\]]*\]\s*$", re.MULTILINE)
+_INLINE_LEDGER_TAG_RE = re.compile(r"\s*\[/?SESSION STATE LEDGER[^\]]*\]\s*")
+_MD_THEME = Theme({
+    "markdown.h1": "bold #87d7ff",
+    "markdown.h2": "bold #87d7ff",
+    "markdown.h3": "bold #ffd75f",
+    "markdown.code": "bold #7ee787 on #1f2937",
+    "markdown.item.bullet": "bold #5fd7ff",
+    "markdown.block_quote": "italic #9ca3af",
+    "markdown.hr": "#4e4e4e",
+})
 _TOOLBAR_TTL_SECONDS = 2.0
-_TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None}
+_TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None, "score": 100}
 _STEPS_EXPANDED: bool = True
+_LAST_TERM_TITLE: str = ""
+
+
+def _vis_len(s: str) -> int:
+    return len(_ANSI_VIS_RE.sub("", s))
+
+
+def _read_git_branch(cwd: Path) -> str:
+    try:
+        p = cwd.resolve()
+        home = Path.home().resolve()
+        while True:
+            dot_git = p / ".git"
+            if dot_git.exists():
+                git_dir = dot_git
+                if dot_git.is_file():
+                    raw = dot_git.read_text(encoding="utf-8", errors="ignore").strip()
+                    if raw.startswith("gitdir:"):
+                        gd = Path(raw[7:].strip())
+                        git_dir = gd if gd.is_absolute() else (p / gd).resolve()
+                head_f = git_dir / "HEAD"
+                if head_f.is_file():
+                    head = head_f.read_text(encoding="utf-8", errors="ignore").strip()
+                    if head.startswith("ref: refs/heads/"):
+                        return head[len("ref: refs/heads/") :][:22]
+                    if head:
+                        return head[:7]
+                return ""
+            if p == p.parent or p == home:
+                break
+            p = p.parent
+    except Exception:
+        pass
+    return ""
+
+
+def set_terminal_title(title: str) -> None:
+    global _LAST_TERM_TITLE
+    if os.environ.get("WAKEUP_NO_TITLE") == "1":
+        return
+    out = getattr(sys, "__stdout__", None)
+    if out is None or not out.isatty():
+        return
+    if title == _LAST_TERM_TITLE:
+        return
+    _LAST_TERM_TITLE = title
+    try:
+        out.write(f"\033]0;{title}\007")
+        out.flush()
+    except Exception:
+        pass
+
+
+def strip_internal_tags(text: str) -> str:
+    cleaned = _INTERNAL_TAG_LINE_RE.sub("", text)
+    cleaned = _INLINE_LEDGER_TAG_RE.sub(" ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
 def _format_duration(secs: float) -> str:
@@ -70,10 +151,11 @@ def _invalidate_toolbar_cache() -> None:
     _TOOLBAR_CACHE["key"] = None
     _TOOLBAR_CACHE["ts"] = 0.0
     _TOOLBAR_CACHE["base"] = None
+    _TOOLBAR_CACHE["score"] = 100
 
 
 def _clean_markdown(text: str) -> str:
-    return _FILE_LINK_RE.sub(r"`\1`", text)
+    return _FILE_LINK_RE.sub(r"`\1`", strip_internal_tags(text))
 
 
 def _short_model_name(model: str | None) -> str:
@@ -153,24 +235,37 @@ def _print_color_diff(diff_text: str) -> None:
 
 def render_markdown_ansi(text: str, width: int | None = None) -> str:
     """Render Markdown to ANSI string once for append-only scrollback."""
-    cols = width or shutil.get_terminal_size((88, 24)).columns
+    cols = width or shutil.get_terminal_size((100, 24)).columns
     buf = io.StringIO()
-    c = Console(file=buf, force_terminal=True, color_system="truecolor", width=max(40, cols - 2))
-    c.print(Markdown(_clean_markdown(text)))
+    c = Console(file=buf, force_terminal=True, color_system="truecolor", width=max(40, cols - 2), theme=_MD_THEME)
+    c.print(Markdown(_clean_markdown(text), code_theme="monokai"))
     return buf.getvalue().rstrip()
 
 
 def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: SessionConfig) -> str:
     cwd = project_dir.resolve()
-    ctitle = engine.store.get_chat_title(cwd, chat_id)
+    cols = shutil.get_terminal_size((100, 24)).columns
+    target_w = max(52, cols - 2)
+    turns = engine.store.load_turns(cwd, chat_id=chat_id)
+    ctitle_raw = " ".join((engine.store.get_chat_title(cwd, chat_id, turns=turns) or chat_id[:8]).split())
+    max_t = max(20, min(44, target_w - 46))
+    ctitle = (ctitle_raw[: max_t - 1] + "…") if len(ctitle_raw) > max_t else ctitle_raw
+    branch = _read_git_branch(cwd)
+
     route_lbl = cfg.agent or "auto"
     cur_model = _short_model_name(cfg.model)
     if cur_model:
         route_lbl = f"{route_lbl} · {cur_model}"
     m_badge = _mode_badge(cfg.mode, show_build=True)
-    eff_part = f" \033[2m({cfg.effort})\033[0m" if cfg.effort and cfg.effort != "medium" else ""
-    top = f"\n\033[1;97m{cwd.name}\033[0m \033[37m/ {ctitle}\033[0m   \033[36m▸ {route_lbl}\033[0m {m_badge}{eff_part}"
-    rule = "\033[90m" + ("─" * 78) + "\033[0m"
+    eff_part = f" {C_MUTED}({cfg.effort})\033[0m" if cfg.effort and cfg.effort != "medium" else ""
+    turns_part = f" {C_MUTED}· {len(turns)}t\033[0m" if turns else ""
+
+    branch_s = f" {C_MUTED}⎇ {branch}\033[0m" if branch else ""
+    left = f"{C_BRIGHT}\033[1m{cwd.name}\033[0m{branch_s} {C_MUTED}/{C_TEXT} {ctitle}\033[0m"
+    right = f"{C_ACCENT}▸ {route_lbl}\033[0m {m_badge}{eff_part}{turns_part}"
+    gap = max(2, target_w - _vis_len(left) - _vis_len(right))
+    top = f"\n{left}{' ' * gap}{right}"
+    rule = f"{C_RULE}{'─' * target_w}\033[0m"
     return f"{top}\n{rule}"
 
 
@@ -196,23 +291,28 @@ def format_tool_line(ev: ToolEvent) -> str:
 def format_turn_footer(out: TurnOutcome) -> str:
     lines: list[str] = []
     ic = (
-        "\033[32m✓\033[0m"
+        f"{C_OK}✓\033[0m"
         if out.verdict.status == "verified"
-        else ("\033[33m◐\033[0m" if out.verdict.status == "low" else "\033[31m✕\033[0m")
+        else (f"{C_WARN}◐\033[0m" if out.verdict.status == "low" else f"{C_DANGER}✕\033[0m")
     )
     if out.escalated_from:
-        tag = f" \033[33m(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
+        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
     elif out.triaged_local:
-        tag = " \033[2m(local)\033[0m"
+        tag = f" {C_MUTED}(local)\033[0m"
     else:
         tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
-    lines.append(f"  {ic} \033[37m{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m")
+    ca_tag = ""
+    if out.result.cache_read_tokens > 0 and out.result.tokens > 0:
+        ca_pct = min(100, int((out.result.cache_read_tokens / max(1, out.result.tokens)) * 100))
+        if ca_pct >= 10:
+            ca_tag = f" · {C_OK}⚡{ca_pct}% cached\033[0m"
+    lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m{ca_tag}")
     for u in out.verdict.unsupported_claims:
-        lines.append(f"  \033[33m! unverified: {u}\033[0m")
+        lines.append(f"  {C_WARN}! unverified: {u}\033[0m")
     if out.verdict.status != "verified":
-        lines.append(f"  \033[33m  check: {out.verdict.summary}\033[0m")
+        lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m")
     if "escalation" in out.epistemic_note and not out.escalated_from:
-        lines.append(f"  \033[33m! {out.epistemic_note}\033[0m")
+        lines.append(f"  {C_WARN}! {out.epistemic_note}\033[0m")
     if out.result.diff.strip():
         changed_files = _diff_changed_files(out.result.diff)
         nf, ins, dels = diff_stats(out.result.diff)
@@ -220,10 +320,14 @@ def format_turn_footer(out: TurnOutcome) -> str:
             f" (+{len(changed_files) - 4} more)" if len(changed_files) > 4 else ""
         )
         lines.append(
-            f"  \033[33m✎\033[0m \033[37m{f_preview or f'{nf} files'}\033[0m  "
-            f"\033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff · /undo)\033[0m"
+            f"  {C_WARN}✎\033[0m {C_TEXT}{f_preview or f'{nf} files'}\033[0m  "
+            f"{C_OK}+{ins}\033[0m {C_DANGER}-{dels}\033[0m  {C_MUTED}(/diff · /undo)\033[0m"
         )
     return "\n".join(lines)
+
+
+def _keycap(k: str, lbl: str) -> str:
+    return f"{C_TEXT}{k}\033[0m {C_MUTED}{lbl}\033[0m"
 
 
 def _format_toolbar(
@@ -240,6 +344,7 @@ def _format_toolbar(
 ) -> str:
     cwd = (project_dir or Path.cwd()).resolve()
     now = time.monotonic()
+    cols = shutil.get_terminal_size((100, 24)).columns
     cache_key = (id(engine), str(cwd), pinned_agent, chat_id, mode, model, effort)
     if (
         _TOOLBAR_CACHE["key"] == cache_key
@@ -247,42 +352,71 @@ def _format_toolbar(
         and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS
     ):
         base_line = str(_TOOLBAR_CACHE["base"])
+        health_score = int(_TOOLBAR_CACHE.get("score") or 100)  # type: ignore[arg-type]
     else:
         turns = engine.store.load_turns(cwd, chat_id=chat_id)
         health = engine.assess_chat_health(turns, lane=pinned_agent)
-        h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
+        health_score = health.score
         active_lbl = pinned_agent or "auto"
         m_short = _short_model_name(model)
         if m_short:
             active_lbl = f"{active_lbl}·{m_short}"
-        m_col = MODE_COLORS.get(mode, "32")
+        m_col = MODE_COLORS.get(mode, "38;5;114")
         eff_tag = f"·{effort}" if effort and effort != "medium" else ""
         mode_pill = f" \033[{m_col}m[{mode}{eff_tag}]\033[0m"
         chat_part = health.pulse_badge()
-        ctitle = engine.store.get_chat_title(cwd, chat_id, turns=turns) or chat_id[:8]
-        loc = f"\033[2m{cwd.name}/{ctitle[:16]}\033[0m"
-        base_line = f"{loc}  \033[2m│\033[0m  \033[36m● {active_lbl}\033[0m{mode_pill}  \033[2m│\033[0m  {chat_part}"
+        branch = _read_git_branch(cwd)
+        branch_s = f" {C_MUTED}⎇ {branch}\033[0m" if branch else ""
+        loc = f"{C_BRIGHT}\033[1m{cwd.name}\033[0m{branch_s}"
+        sep = f"  {C_RULE}│\033[0m  "
+        base_line = f" {loc}{sep}{C_ACCENT}● {active_lbl}\033[0m{mode_pill}{sep}{chat_part}"
         _TOOLBAR_CACHE["key"] = cache_key
         _TOOLBAR_CACHE["ts"] = now
         _TOOLBAR_CACHE["base"] = base_line
+        _TOOLBAR_CACHE["score"] = health_score
 
     dyn: list[str] = []
     skey = session_key(cwd, chat_id)
-    if runtime is not None:
-        wc = runtime.working_count()
-        if wc > 0:
-            dyn.append(f"\033[36m{wc} working\033[0m")
+    wc = runtime.working_count() if runtime is not None else 0
+    if wc > 0:
+        dyn.append(f"{C_ACCENT}{wc} working\033[0m")
+    uc = sessions.unread_count() if sessions is not None else 0
+    if uc > 0:
+        dyn.append(f"{C_OK}{uc} unread\033[0m")
     if sessions is not None:
-        uc = sessions.unread_count()
-        if uc > 0:
-            dyn.append(f"\033[32m{uc} unread\033[0m")
         qc = len(sessions.list_queue(cwd, chat_id))
         if qc > 0:
-            dyn.append(f"\033[33mqueued {qc}\033[0m")
+            dyn.append(f"{C_WARN}queued {qc}\033[0m")
 
-    dyn_part = ("  \033[2m·\033[0m " + " \033[2m·\033[0m ".join(dyn)) if dyn else ""
-    bottom = f"{base_line}{dyn_part}  \033[2m│  ^O switch  ^A agent  ^G pin  ⇧Tab mode  /? help\033[0m"
+    if wc > 0:
+        set_terminal_title(f"wakeup · {cwd.name} · ● {wc} working")
+    elif uc > 0:
+        set_terminal_title(f"wakeup · {cwd.name} · ◆ {uc} unread")
+    else:
+        set_terminal_title(f"wakeup · {cwd.name} · ♥ {health_score}%")
 
+    dyn_part = (f"  {C_MUTED}·\033[0m " + f" {C_MUTED}·\033[0m ".join(dyn)) if dyn else ""
+    left_bar = f"{base_line}{dyn_part}"
+    rem_cols = cols - _vis_len(left_bar)
+    sep_r = f"  {C_RULE}│\033[0m  "
+    full_hints = "  ".join([
+        _keycap("^G", "pin"),
+        _keycap("^O", "switch"),
+        _keycap("^A", "agent"),
+        _keycap("⇧Tab", "mode"),
+        _keycap("/?", "help"),
+    ])
+    med_hints = "  ".join([_keycap("^G", "pin"), _keycap("^O", "switch"), _keycap("^A", "agent"), _keycap("/?", "")])
+    if rem_cols >= _vis_len(sep_r + full_hints) + 1:
+        bottom = f"{left_bar}{sep_r}{full_hints}"
+    elif rem_cols >= _vis_len(sep_r + med_hints) + 1:
+        bottom = f"{left_bar}{sep_r}{med_hints}"
+    elif rem_cols >= 12:
+        bottom = f"{left_bar}{sep_r}{_keycap('/?', 'help')}"
+    else:
+        bottom = left_bar
+
+    top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}\033[0m"
     if runtime is not None:
         snap = runtime.get_snapshot(skey)
         if snap is not None:
@@ -299,17 +433,20 @@ def _format_toolbar(
                 headline = f"Thinking [{snap.agent}]…"
 
             tree_lines: list[str] = [
-                f"  \033[36m{spin}\033[0m \033[37m{headline}\033[0m  \033[2m{el_fmt} {arrow}  (^E steps · ^C stop)\033[0m"
+                f"  {C_ACCENT}{spin}\033[0m {C_BRIGHT}\033[1m{headline}\033[0m  {C_MUTED}{el_fmt} {arrow}  (^E steps · ^C stop)\033[0m"
             ]
             if _STEPS_EXPANDED and snap.steps:
-                for st in snap.steps[-4:]:
+                vis_steps = snap.steps[-4:]
+                has_preview = bool(snap.preview and snap.preview != "thinking…")
+                for idx_s, st in enumerate(vis_steps):
                     phrase = format_step_phrase(st.verb, st.summary, st.status == "running")
-                    col = "\033[37m" if st.status == "running" else "\033[2m"
-                    tree_lines.append(f"    {col}{phrase} ›\033[0m")
+                    col = C_TEXT if st.status == "running" else C_MUTED
+                    conn = "└─" if (idx_s == len(vis_steps) - 1 and not has_preview) else "├─"
+                    tree_lines.append(f"  {C_RULE}{conn}\033[0m {col}{phrase} ›\033[0m")
             if snap.preview and snap.preview != "thinking…":
-                tree_lines.append(f"    \033[36m▸\033[0m \033[2m{snap.preview}\033[0m")
-            return "\n".join(tree_lines) + "\n" + bottom
-    return bottom
+                tree_lines.append(f"  {C_RULE}└─\033[0m {C_ACCENT}▸\033[0m {C_TEXT}{snap.preview}\033[0m")
+            return top_rule + "\n" + "\n".join(tree_lines) + "\n" + bottom
+    return f"{top_rule}\n{bottom}"
 
 
 class ShellEventView:
@@ -422,7 +559,14 @@ class ShellEventView:
 
         write_fn(f"\n{format_turn_footer(out)}")
 
-    def enter_session(self, project_dir: Path, chat_id: str, write_fn: Callable[[str], None]) -> None:
+    def enter_session(
+        self,
+        project_dir: Path,
+        chat_id: str,
+        write_fn: Callable[[str], None],
+        *,
+        show_recap: bool = True,
+    ) -> None:
         skey = session_key(project_dir, chat_id)
         cfg = self.sessions.get_config(project_dir, chat_id)
         write_fn(format_header(self.engine, project_dir, chat_id, cfg))
@@ -441,12 +585,22 @@ class ShellEventView:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns and turns[-1].response.strip():
                     write_fn(f"\n{render_markdown_ansi(turns[-1].response)}")
-                    write_fn(f"\n  \033[32m✓\033[0m \033[37m{turns[-1].agent}\033[0m")
+                    write_fn(f"\n  {C_OK}✓\033[0m {C_TEXT}{turns[-1].agent}\033[0m")
+        elif show_recap:
+            last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
+            if last_turns and last_turns[-1].response.strip():
+                cols = shutil.get_terminal_size((100, 24)).columns
+                max_c = min(86, max(40, cols - 32))
+                raw_r = strip_internal_tags(last_turns[-1].response)
+                first_ln = next((ln.strip().lstrip("#*-•> ").strip() for ln in raw_r.splitlines() if ln.strip()), "")
+                if first_ln:
+                    recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
+                    write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):\033[0m {C_TEXT}{recap}\033[0m  {C_MUTED}(/log history)\033[0m")
 
         if not self.runtime.is_running(skey):
             qn = len(self.sessions.list_queue(project_dir, chat_id))
             if qn > 0:
-                write_fn(f"  \033[33m· {qn} queued message(s) waiting\033[0m \033[2m(/queue · /queue run · /queue clear)\033[0m")
+                write_fn(f"  {C_WARN}· {qn} queued message(s) waiting\033[0m {C_MUTED}(/queue · /queue run · /queue clear)\033[0m")
 
 
 @dataclass
@@ -537,14 +691,17 @@ class TerminalPrompter:
             complete_while_typing=True,
             key_bindings=kb,
             enable_suspend=True,
+            erase_when_done=True,
             refresh_interval=0.12,
             style=Style.from_dict({
-                "": "ansibrightcyan",
-                "bottom-toolbar": "bg:default noreverse",
-                "completion-menu.completion": "bg:default",
-                "completion-menu.completion.current": "reverse bold",
-                "completion-menu.meta.completion": "bg:default #888888",
-                "completion-menu.meta.completion.current": "reverse",
+                "": "#f0f4f8",
+                "placeholder": "#6e7681 italic",
+                "bottom-toolbar": "bg:default #d0d7de noreverse",
+                "completion-menu": "bg:#1c2128 #e6edf3",
+                "completion-menu.completion": "bg:#1c2128 #e6edf3",
+                "completion-menu.completion.current": "bg:#2d333b #5fd7ff bold",
+                "completion-menu.meta.completion": "bg:#1c2128 #8b949e",
+                "completion-menu.meta.completion.current": "bg:#2d333b #d0d7de",
             }),
         )
 
@@ -560,9 +717,16 @@ class TerminalPrompter:
         def _prompt_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
             if cfg.mode != "build":
-                p_col = MODE_COLORS.get(cfg.mode, "33")
-                return ANSI(f"\n\033[{p_col}m{cfg.mode}\033[0m \033[36m▸\033[0m ")
-            return ANSI("\n\033[36m▸\033[0m ")
+                p_col = MODE_COLORS.get(cfg.mode, "38;5;221")
+                return ANSI(f"\n\033[{p_col}m{cfg.mode}\033[0m {C_ACCENT}\033[1m❯\033[0m ")
+            return ANSI(f"\n{C_ACCENT}\033[1m❯\033[0m ")
+
+        def _placeholder_ansi() -> ANSI:
+            if self.runtime.is_running(skey):
+                return ANSI("\033[38;5;242mQueue a follow-up while agent works… (^C stop · ^E toggle steps)\033[0m")
+            if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
+                return ANSI("\033[38;5;242mBackground worktree diff ready — /apply to merge, or ask anything…\033[0m")
+            return ANSI("\033[38;5;242mAsk anything · @file#Symbol to slice · ^G smart tray · /? help\033[0m")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
@@ -602,6 +766,7 @@ class TerminalPrompter:
                 res = await self.session.prompt_async(
                     _prompt_ansi,
                     default=draft,
+                    placeholder=_placeholder_ansi,
                     bottom_toolbar=_toolbar_ansi,
                 )
             except EOFError:

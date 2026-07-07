@@ -406,7 +406,9 @@ async def run_doctor_async(ctx: CommandContext) -> None:
             max(0, pkt.tokens_before - pkt.tokens_after),
         )
         _invalidate_toolbar_cache()
-        print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
+        print(f"\033[38;5;114m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+        print(render_markdown_ansi(pkt.summary))
 
 
 async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_draft: bool = False) -> str | None:
@@ -665,7 +667,9 @@ async def run_doctor_async(ctx: CommandContext) -> None:
             max(0, pkt.tokens_before - pkt.tokens_after),
         )
         _invalidate_toolbar_cache()
-        print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
+        print(f"\033[38;5;114m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+        print(render_markdown_ansi(pkt.summary))
 
 
 async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_draft: bool = False) -> str | None:
@@ -828,6 +832,7 @@ def pick_project(ctx: CommandContext) -> None:
 def _run_inline_shell(cmd_str: str, cwd: Path) -> None:
     if not cmd_str:
         return
+    print(f"\n  \033[38;5;245m$ {cmd_str}\033[0m")
     try:
         proc = subprocess.run(cmd_str, cwd=str(cwd), shell=True)
         if proc.returncode != 0:
@@ -1007,15 +1012,17 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
 
     if line in ("/handoff", "/compact"):
         if not store.load_turns(ctx.cwd, chat_id=ctx.chat_id):
-            print("\033[2m  nothing to handoff yet\033[0m")
+            print("\033[38;5;245m  nothing to handoff yet\033[0m")
             return CommandResult()
         ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
-        print("\033[2m  · running handoff [ollama]...\033[0m")
+        print("\033[38;5;245m  · running handoff [ollama]...\033[0m")
         pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
         ctx.chat_id = pkt.new_chat_id
+        _invalidate_toolbar_cache()
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
         src = "local Ollama (0 quota)" if pkt.used_ollama else "deterministic"
-        print(f"\033[32m  ✓ Clean handoff via {src}: ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
-        ctx.console.print(Markdown(pkt.summary))
+        print(f"\033[38;5;114m  ✓ Clean handoff via {src}: ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m\n")
+        print(render_markdown_ansi(pkt.summary))
         return CommandResult()
 
     if line.startswith("/rename "):

@@ -58,21 +58,30 @@ class ChatHealth:
         return f"{glyph} {rem_k} ({used_k}){fix_s}"
 
     def pulse_badge(self) -> str:
-        """Compact, high-signal vitality pulse for the bottom toolbar."""
+        """Compact, high-contrast vitality pulse + 5-cell fuel gauge for the bottom HUD."""
+        c_ok = "\033[38;5;114m"
+        c_warn = "\033[38;5;221m"
+        c_rot = "\033[1;38;5;203m"
+        c_muted = "\033[38;5;245m"
+        c_bar_bg = "\033[38;5;239m"
+        rst = "\033[0m"
         cap_k = f"{self.token_cap // 1000}k"
         if self.turns == 0:
-            return f"\033[32m♥ 100%\033[0m \033[2m· {cap_k} cap\033[0m"
+            return f"{c_ok}♥ 100%{rst} {c_muted}· {cap_k} cap{rst}"
         tilde = "" if self.tokens_exact else "~"
         used_k = f"{tilde}{self.last_tokens // 1000}k/{cap_k}"
+        filled = max(0, min(5, round((self.last_tokens / max(1, self.token_cap)) * 5)))
+        bar_col = c_rot if self.level == "rot" else (c_warn if self.level == "drifting" else c_ok)
+        fuel = f"{bar_col}{'━' * filled}{c_bar_bg}{'─' * (5 - filled)}{rst}"
         if self.level == "ok":
             rw = f" · ~{self.est_turns_left}t" if self.est_turns_left is not None else ""
             ca = f" · ⚡{self.cache_hit_pct}%" if self.cache_hit_pct >= 20 else ""
-            return f"\033[32m♥ {self.score}%\033[0m \033[2m· {used_k}{rw}{ca}\033[0m"
+            return f"{c_ok}♥ {self.score}%{rst} {fuel} {c_muted}{used_k}{rw}{ca}{rst}"
         if self.level == "drifting":
             cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else ""
-            return f"\033[33m◐ {self.score}% ({self.syndrome})\033[0m \033[33m· {used_k}{cmd}\033[0m"
+            return f"{c_warn}◐ {self.score}% ({self.syndrome}){rst} {fuel} {c_warn}{used_k}{cmd}{rst}"
         cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else " · /doctor"
-        return f"\033[31m✕ {self.score}% ({self.syndrome})\033[0m \033[31m· {used_k}{cmd}\033[0m"
+        return f"{c_rot}✕ {self.score}% ({self.syndrome}){rst} {fuel} {c_rot}{used_k}{cmd}{rst}"
 
 
 def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:

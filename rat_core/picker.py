@@ -20,6 +20,9 @@ from rat_core.session import SessionConfig, SessionManager
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 _MODES: tuple[str, ...] = ("build", "plan", "architect", "ask")
+_C_MUTED = "\033[38;5;245m"
+_C_RULE = "\033[38;5;239m"
+_C_ACCENT = "\033[38;5;81m"
 
 
 def _strip_ansi(s: str) -> str:
@@ -65,7 +68,8 @@ async def inline_select_async(
             idx = 0
 
         lines: list[str] = [
-            f"  \033[36m{title}\033[0m \033[2m▸\033[0m {q}\033[7m \033[0m  \033[2m(↑↓ · Enter · Esc)\033[0m"
+            f"  {_C_RULE}{'─' * 68}\033[0m",
+            f"  {_C_ACCENT}{title}\033[0m {_C_MUTED}▸\033[0m {q}\033[7m \033[0m  {_C_MUTED}(↑↓ · Enter · Esc)\033[0m",
         ]
         if not vis:
             lines.append("  \033[2m  no matches\033[0m")
@@ -193,8 +197,9 @@ async def inline_multiselect_async(
             idx = 0
 
         lines: list[str] = [
-            f"  \033[36m{title}\033[0m \033[2m▸\033[0m {q}\033[7m \033[0m  "
-            f"\033[2m(Space toggle · ^A all · Enter apply · Esc)\033[0m"
+            f"  {_C_RULE}{'─' * 68}\033[0m",
+            f"  {_C_ACCENT}{title}\033[0m {_C_MUTED}▸\033[0m {q}\033[7m \033[0m  "
+            f"{_C_MUTED}(Space toggle · ^A all · Enter apply · Esc)\033[0m",
         ]
         if not vis:
             lines.append("  \033[2m  no matches\033[0m")
@@ -390,9 +395,10 @@ async def inline_agent_palette_async(
             idx = 0
 
         header = (
-            f"  \033[36mswitch\033[0m \033[2m▸\033[0m  "
-            f"mode: \033[33m[{m}]\033[0m \033[2m(Tab)\033[0m  ·  "
-            f"effort: \033[35m[{ef}]\033[0m \033[2m(←/→)\033[0m  ·  "
+            f"  {_C_RULE}{'─' * 68}\033[0m\n"
+            f"  {_C_ACCENT}switch\033[0m {_C_MUTED}▸\033[0m  "
+            f"mode: \033[38;5;221m[{m}]\033[0m {_C_MUTED}(Tab)\033[0m  ·  "
+            f"effort: \033[38;5;183m[{ef}]\033[0m {_C_MUTED}(←/→)\033[0m  ·  "
             f"filter: {q}\033[7m \033[0m"
         )
         lines = [header]

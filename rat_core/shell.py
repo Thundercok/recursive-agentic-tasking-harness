@@ -26,6 +26,9 @@ from rat_core.runtime import ExecutionManager
 from rat_core.session import SessionConfig, SessionManager, session_key
 from rat_core.token_diet import build_repo_radar, detect_local_action
 from rat_core.ui import (
+    C_ACCENT,
+    C_BRIGHT,
+    C_MUTED,
     ShellEventView,
     TerminalPrompter,
     _cycle_mode,
@@ -33,6 +36,9 @@ from rat_core.ui import (
     _format_toolbar,
     _invalidate_toolbar_cache,
     _is_inside_project,
+    _mode_badge,
+    render_markdown_ansi,
+    set_terminal_title,
 )
 from rat_core.worktree import capture_diff
 
@@ -70,7 +76,8 @@ def _graceful_exit(ctx: CommandContext) -> int:
             parts.append(f"{nf} files modified")
     except Exception:
         pass
-    print(f"\033[2m  ── bye ({' · '.join(parts)}) ──\033[0m\n")
+    set_terminal_title("")
+    print(f"{C_MUTED}  ── bye ({' · '.join(parts)}) ──\033[0m\n")
     return 0
 
 
@@ -176,24 +183,31 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                     "handoff_saved_tokens",
                     max(0, pkt.tokens_before - pkt.tokens_after),
                 )
-                print(f"\033[32m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+                _invalidate_toolbar_cache()
+                ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
+                print(f"\033[38;5;114m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+                print(render_markdown_ansi(pkt.summary))
             elif pick_h == "send":
                 ctx.dismissed_rot_chats.add(skey)
 
-    _submit_prompt(ctx, prompt_text)
+    _submit_prompt(ctx, prompt_text, echo_user=True)
 
 
-def _submit_prompt(ctx: CommandContext, prompt_text: str) -> None:
+def _submit_prompt(ctx: CommandContext, prompt_text: str, *, echo_user: bool = False) -> None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    if echo_user:
+        vis_p = prompt_text.split("\n[PINNED SCOPE:", 1)[0].strip()
+        m_b = f"{_mode_badge(cfg.mode)} " if cfg.mode != "build" else ""
+        print(f"\n{m_b}{C_ACCENT}\033[1m❯\033[0m {C_BRIGHT}\033[1m{vis_p}\033[0m")
     status, qmsg, attached = ctx.runtime.submit(ctx.cwd, ctx.chat_id, prompt_text, config=cfg)
     for fp, n_lines, trunc in attached:
         rel = str(fp.relative_to(ctx.cwd)) if fp.is_relative_to(ctx.cwd) else fp.name
         if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
             sz_kb = max(1, fp.stat().st_size // 1024)
-            print(f"  \033[36m+ attached image {rel}\033[0m \033[2m({sz_kb} KB)\033[0m")
+            print(f"  {C_ACCENT}+ attached image {rel}\033[0m {C_MUTED}({sz_kb} KB)\033[0m")
         else:
             t_note = " (truncated)" if trunc else ""
-            print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
+            print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note})\033[0m")
     if status == "started" and ctx.sessions.state.assist_mode and "@" not in prompt_text:
         _, radar_hits, _ = build_repo_radar(
             prompt_text,
@@ -205,11 +219,11 @@ def _submit_prompt(ctx: CommandContext, prompt_text: str) -> None:
                 f"{h.rel_path}#{h.symbol}" if h.symbol else f"{h.rel_path}:{h.start_line}-{h.end_line}"
                 for h in radar_hits
             )
-            print(f"  \033[2m⊹ radar ▸ {labels}\033[0m")
+            print(f"  {C_MUTED}⊹ radar ▸ {labels}\033[0m")
     if status == "queued" and qmsg is not None:
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         prev = qmsg.prompt.splitlines()[0][:56]
-        print(f"  \033[33m⋯ queued #{qn}:\033[0m {prev}  \033[2m(/queue rm {qn} to cancel)\033[0m")
+        print(f"  \033[38;5;221m⋯ queued #{qn}:\033[0m {prev}  {C_MUTED}(/queue rm {qn} to cancel)\033[0m")
     _invalidate_toolbar_cache()
 
 
@@ -275,7 +289,7 @@ async def _run_interactive(ctx: CommandContext) -> int:
         if line == "/pin" or line.startswith("/pin "):
             pinned = await pin_prompt_slices_async(ctx, line[4:].strip())
             if pinned:
-                _submit_prompt(ctx, pinned)
+                _submit_prompt(ctx, pinned, echo_user=True)
             continue
 
         res = dispatch_command(line, ctx)
