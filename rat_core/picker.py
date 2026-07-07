@@ -16,13 +16,11 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from rat_core.engine import WakeupEngine
 from rat_core.models import list_ollama_models
 from rat_core.session import SessionConfig, SessionManager
+from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_RULE, C_WARN, RESET, REVERSE
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 _MODES: tuple[str, ...] = ("build", "plan", "architect", "ask")
-_C_MUTED = "\033[38;5;245m"
-_C_RULE = "\033[38;5;239m"
-_C_ACCENT = "\033[38;5;81m"
 
 
 def _strip_ansi(s: str) -> str:
@@ -68,18 +66,18 @@ async def inline_select_async(
             idx = 0
 
         lines: list[str] = [
-            f"  {_C_RULE}{'─' * 68}\033[0m",
-            f"  {_C_ACCENT}{title}\033[0m {_C_MUTED}▸\033[0m {q}\033[7m \033[0m  {_C_MUTED}(↑↓ · Enter · Esc)\033[0m",
+            f"  {C_RULE}{'─' * 68}{RESET}",
+            f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {q}{REVERSE} {RESET}  {C_MUTED}(↑↓ · Enter · Esc){RESET}",
         ]
         if not vis:
-            lines.append("  \033[2m  no matches\033[0m")
+            lines.append(f"  {C_MUTED}  no matches{RESET}")
         else:
             start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
             window = vis[start : start + max_visible]
             for offset, (_k, lbl) in enumerate(window):
                 real_i = start + offset
                 if real_i == idx:
-                    lines.append(f"  \033[1;36m▸\033[0m \033[1m{lbl}\033[0m")
+                    lines.append(f"  {BOLD}{C_ACCENT}▸{RESET} {BOLD}{lbl}{RESET}")
                 else:
                     lines.append(f"    {lbl}")
         return ANSI("\n".join(lines))
@@ -197,23 +195,23 @@ async def inline_multiselect_async(
             idx = 0
 
         lines: list[str] = [
-            f"  {_C_RULE}{'─' * 68}\033[0m",
-            f"  {_C_ACCENT}{title}\033[0m {_C_MUTED}▸\033[0m {q}\033[7m \033[0m  "
-            f"{_C_MUTED}(Space toggle · ^A all · Enter apply · Esc)\033[0m",
+            f"  {C_RULE}{'─' * 68}{RESET}",
+            f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {q}{REVERSE} {RESET}  "
+            f"{C_MUTED}(Space toggle · ^A all · Enter apply · Esc){RESET}",
         ]
         if not vis:
-            lines.append("  \033[2m  no matches\033[0m")
+            lines.append(f"  {C_MUTED}  no matches{RESET}")
         else:
             start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
             window = vis[start : start + max_visible]
             for offset, (k, lbl) in enumerate(window):
                 real_i = start + offset
-                cur = "\033[1;36m▸\033[0m" if real_i == idx else " "
+                cur = f"{BOLD}{C_ACCENT}▸{RESET}" if real_i == idx else " "
                 if k == "__RAW__":
                     lines.append(f"  {cur}     {lbl}")
                 else:
-                    mark = "\033[32m[✓]\033[0m" if k in checked else "\033[2m[ ]\033[0m"
-                    txt = f"\033[1m{lbl}\033[0m" if real_i == idx else lbl
+                    mark = f"{C_OK}[✓]{RESET}" if k in checked else f"{C_MUTED}[ ]{RESET}"
+                    txt = f"{BOLD}{lbl}{RESET}" if real_i == idx else lbl
                     lines.append(f"  {cur} {mark} {txt}")
         return ANSI("\n".join(lines))
 
@@ -328,40 +326,40 @@ async def inline_agent_palette_async(
         if not r:
             return ""
         if not r.available:
-            return " \033[31m[off]\033[0m"
+            return f" {C_ERROR}[off]{RESET}"
         if r.d7_rem is not None:
-            return f" \033[2m· {r.d7_rem:.0f}% 7d\033[0m"
+            return f" {C_MUTED}· {r.d7_rem:.0f}% 7d{RESET}"
         return ""
 
     entries: list[tuple[tuple[str | None, str | None], str]] = [
-        ((None, None), "auto          \033[2msmart triage (sticky coding chat + local Q&A)\033[0m"),
-        (("agy-claude", None), f"agy-claude    \033[2mdefault (Sonnet 5.5)\033[0m{_status_tag('agy-claude')}"),
+        ((None, None), f"auto          {C_MUTED}smart triage (sticky coding chat + local Q&A){RESET}"),
+        (("agy-claude", None), f"agy-claude    {C_MUTED}default (Sonnet 5.5){RESET}{_status_tag('agy-claude')}"),
         (("agy-claude", "claude-opus-5-5-high"), "agy-claude    Claude Opus 5.5 (High)"),
         (("agy-claude", "claude-opus-5-5-medium"), "agy-claude    Claude Opus 5.5 (Medium)"),
         (("agy-claude", "claude-sonnet-5-5-high"), "agy-claude    Claude Sonnet 5.5 (High)"),
         (("agy-orch", "gemini-pro-orchestrator-neon"), f"agy-orch      Orchestrator (Neon){_status_tag('agy-orch')}"),
         (("agy-orch", "gemini-pro-orchestrator"), "agy-orch      Orchestrator (Carbon)"),
         (("agy-orch", "gemini-pro-orchestrator-argon"), "agy-orch      Orchestrator (Argon)"),
-        (("agy-gemini", None), f"agy-gemini    \033[2mdefault (Carbon)\033[0m{_status_tag('agy-gemini')}"),
+        (("agy-gemini", None), f"agy-gemini    {C_MUTED}default (Carbon){RESET}{_status_tag('agy-gemini')}"),
         (("agy-gemini", "gemini-4-neon-high"), "agy-gemini    Gemini 4 Neon (High)"),
         (("agy-gemini", "gemini-4-neon-xhigh"), "agy-gemini    Gemini 4 Neon (XHigh)"),
         (("agy-gemini", "gemini-4-hydrogen-low"), "agy-gemini    Gemini 4 Hydrogen (Low)"),
-        (("claude", None), f"claude        \033[2mdefault\033[0m{_status_tag('claude')}"),
+        (("claude", None), f"claude        {C_MUTED}default{RESET}{_status_tag('claude')}"),
         (("claude", "opus"), "claude        Claude Opus (latest)"),
         (("claude", "sonnet"), "claude        Claude Sonnet (latest)"),
         (("claude", "haiku"), "claude        Claude Haiku (fast)"),
     ]
     for om in list_ollama_models() or ["qwen3:4b-instruct"]:
-        entries.append((("ollama", om), f"ollama        {om} \033[2m(local · ∞)\033[0m"))
+        entries.append((("ollama", om), f"ollama        {om} {C_MUTED}(local · ∞){RESET}"))
 
     seen_pairs = {pair for pair, _ in entries}
     for ag_k, rec_list in (sessions.state.recent_models or {}).items():
         for rm in rec_list:
             if (ag_k, rm) not in seen_pairs:
                 seen_pairs.add((ag_k, rm))
-                entries.append(((ag_k, rm), f"{ag_k:<13} {rm} \033[2m(recent)\033[0m"))
+                entries.append(((ag_k, rm), f"{ag_k:<13} {rm} {C_MUTED}(recent){RESET}"))
 
-    entries.append((("__CUSTOM__", "__CUSTOM__"), "custom...     \033[2mtype model id for active lane\033[0m"))
+    entries.append((("__CUSTOM__", "__CUSTOM__"), f"custom...     {C_MUTED}type model id for active lane{RESET}"))
 
     plain_entries = [(pair, lbl, _strip_ansi(lbl).lower()) for pair, lbl in entries]
     state: dict[str, object] = {
@@ -395,15 +393,15 @@ async def inline_agent_palette_async(
             idx = 0
 
         header = (
-            f"  {_C_RULE}{'─' * 68}\033[0m\n"
-            f"  {_C_ACCENT}switch\033[0m {_C_MUTED}▸\033[0m  "
-            f"mode: \033[38;5;221m[{m}]\033[0m {_C_MUTED}(Tab)\033[0m  ·  "
-            f"effort: \033[38;5;183m[{ef}]\033[0m {_C_MUTED}(←/→)\033[0m  ·  "
-            f"filter: {q}\033[7m \033[0m"
+            f"  {C_RULE}{'─' * 68}{RESET}\n"
+            f"  {C_ACCENT}switch{RESET} {C_MUTED}▸{RESET}  "
+            f"mode: {C_WARN}[{m}]{RESET} {C_MUTED}(Tab){RESET}  ·  "
+            f"effort: {C_ARCH}[{ef}]{RESET} {C_MUTED}(←/→){RESET}  ·  "
+            f"filter: {q}{REVERSE} {RESET}"
         )
         lines = [header]
         if not vis:
-            lines.append("  \033[2m  no matches\033[0m")
+            lines.append(f"  {C_MUTED}  no matches{RESET}")
         else:
             max_vis = 11
             start = max(0, idx - max_vis + 1) if idx >= max_vis else 0
@@ -411,7 +409,7 @@ async def inline_agent_palette_async(
                 real_i = start + offset
                 cur_mark = "*" if pair == (cur.agent, cur.model) else " "
                 if real_i == idx:
-                    lines.append(f"  \033[1;36m▸\033[0m{cur_mark}\033[1m{lbl}\033[0m")
+                    lines.append(f"  {BOLD}{C_ACCENT}▸{RESET}{cur_mark}{BOLD}{lbl}{RESET}")
                 else:
                     lines.append(f"   {cur_mark}{lbl}")
         return ANSI("\n".join(lines))

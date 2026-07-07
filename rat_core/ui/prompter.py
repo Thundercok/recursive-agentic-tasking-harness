@@ -15,7 +15,8 @@ from rat_core.ui import dock
 from rat_core.ui.dock import _format_toolbar, _invalidate_toolbar_cache
 from rat_core.ui.events import ShellEventView
 from rat_core.ui.text import _cycle_mode, _short_model_name
-from rat_core.ui.theme import C_ACCENT, C_MUTED, MODE_COLORS
+from rat_core.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES
+from rat_core.style import BOLD, C_FAINT, RESET
 
 @dataclass
 class PromptAction:
@@ -169,17 +170,17 @@ class TerminalPrompter:
 
         def _prompt_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
-            p_col = MODE_COLORS.get(cfg.mode, "38;5;114")
+            p_col = MODE_STYLES.get(cfg.mode, C_OK)
             who = _short_model_name(cfg.model) or cfg.agent or "auto"
             eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
-            return ANSI(f"\n\033[{p_col}m{cfg.mode}{eff}\033[0m {C_MUTED}· {who}\033[0m {C_ACCENT}\033[1m❯\033[0m ")
+            return ANSI(f"\n{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):
-                return ANSI("\033[38;5;242mQueue a follow-up while agent works… (^C stop · ^E toggle steps)\033[0m")
+                return ANSI(f"{C_FAINT}Queue a follow-up while agent works… (^C stop · ^E toggle steps){RESET}")
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
-                return ANSI("\033[38;5;242mBackground worktree diff ready — /apply to merge, or ask anything…\033[0m")
-            return ANSI("\033[38;5;242mAsk anything · ⇧Tab mode · ^A agent · ^O chats · ^G pin · /? help\033[0m")
+                return ANSI(f"{C_FAINT}Background worktree diff ready — /apply to merge, or ask anything…{RESET}")
+            return ANSI(f"{C_FAINT}Ask anything · ⇧Tab mode · ^A agent · ^O chats · ^G pin · /? help{RESET}")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)

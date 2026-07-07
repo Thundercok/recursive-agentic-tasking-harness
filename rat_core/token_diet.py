@@ -7,6 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESET
 
 _AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
@@ -741,15 +742,15 @@ def format_diet_report(stats: dict[str, int] | None) -> str:
     ho = int(d.get("handoff_saved_tokens") or 0)
     tot = lean + cache + slc + rad + loc + ho
     lines = [
-        "\033[1mToken Diet Ledger\033[0m",
-        "\033[2m" + ("─" * 48) + "\033[0m",
-        f"  \033[36mlean skill strip:\033[0m    {lean:>9,} tok",
-        f"  \033[32mkv cache hits:\033[0m       {cache:>9,} tok",
-        f"  \033[33msurgical slicing:\033[0m    {slc:>9,} tok",
-        f"  \033[36mrepo radar:\033[0m          {rad:>9,} tok",
-        f"  \033[35mlocal intercepts:\033[0m    {loc:>9,} tok",
-        f"  \033[34mhandoff compactions:\033[0m {ho:>9,} tok",
-        "\033[2m" + ("─" * 48) + "\033[0m",
-        f"  \033[1;32mtotal saved:\033[0m         {tot:>9,} tok",
+        f"{BOLD}Token Diet Ledger{RESET}",
+        f"{C_MUTED}" + ("─" * 48) + f"{RESET}",
+        f"  {C_ACCENT}lean skill strip:{RESET}    {lean:>9,} tok",
+        f"  {C_OK}kv cache hits:{RESET}       {cache:>9,} tok",
+        f"  {C_WARN}surgical slicing:{RESET}    {slc:>9,} tok",
+        f"  {C_ACCENT}repo radar:{RESET}          {rad:>9,} tok",
+        f"  {C_ARCH}local intercepts:{RESET}    {loc:>9,} tok",
+        f"  {C_ASK}handoff compactions:{RESET} {ho:>9,} tok",
+        f"{C_MUTED}" + ("─" * 48) + f"{RESET}",
+        f"  {BOLD}{C_OK}total saved:{RESET}         {tot:>9,} tok",
     ]
     return "\n".join(lines)

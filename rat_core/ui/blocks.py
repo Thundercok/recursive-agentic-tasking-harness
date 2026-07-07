@@ -19,6 +19,7 @@ from rat_core.ui.theme import (
     C_WARN,
     _vis_len,
 )
+from rat_core.style import BOLD, RESET
 
 def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: SessionConfig) -> str:
     cwd = project_dir.resolve()
@@ -35,15 +36,15 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     if cur_model:
         route_lbl = f"{route_lbl} · {cur_model}"
     m_badge = _mode_badge(cfg.mode, show_build=True)
-    eff_part = f" {C_MUTED}({cfg.effort})\033[0m" if cfg.effort and cfg.effort != "medium" else ""
-    turns_part = f" {C_MUTED}· {len(turns)}t\033[0m" if turns else ""
+    eff_part = f" {C_MUTED}({cfg.effort}){RESET}" if cfg.effort and cfg.effort != "medium" else ""
+    turns_part = f" {C_MUTED}· {len(turns)}t{RESET}" if turns else ""
 
-    branch_s = f" {C_MUTED}⎇ {branch}\033[0m" if branch else ""
-    left = f"{C_BRIGHT}\033[1m{cwd.name}\033[0m{branch_s} {C_MUTED}/{C_TEXT} {ctitle}\033[0m"
-    right = f"{C_ACCENT}▸ {route_lbl}\033[0m {m_badge}{eff_part}{turns_part}"
+    branch_s = f" {C_MUTED}⎇ {branch}{RESET}" if branch else ""
+    left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{C_TEXT} {ctitle}{RESET}"
+    right = f"{C_ACCENT}▸ {route_lbl}{RESET} {m_badge}{eff_part}{turns_part}"
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
     top = f"\n{left}{' ' * gap}{right}"
-    rule = f"{C_RULE}{'─' * target_w}\033[0m"
+    rule = f"{C_RULE}{'─' * target_w}{RESET}"
     return f"{top}\n{rule}"
 
 
@@ -51,53 +52,53 @@ def format_tool_line(ev: ToolEvent) -> str:
     pfx = "" if ev.exact else "~"
     k_s = f"{pfx}{ev.tokens / 1000:.0f}k" if ev.tokens >= 1000 else f"{pfx}{ev.tokens}"
     if ev.verb in ("edit", "write"):
-        head = f"\033[33m✎ {ev.verb}\033[0m"
-        det = f" \033[37m{ev.detail}\033[0m" if ev.detail else ""
+        head = f"{C_WARN}✎ {ev.verb}{RESET}"
+        det = f" {C_TEXT}{ev.detail}{RESET}" if ev.detail else ""
     elif ev.verb == "run":
-        head = "\033[36m$ run\033[0m"
-        det = f" \033[37m{ev.detail}\033[0m" if ev.detail else ""
+        head = f"{C_ACCENT}$ run{RESET}"
+        det = f" {C_TEXT}{ev.detail}{RESET}" if ev.detail else ""
     elif ev.verb == "search":
-        head = "\033[2m⌕ search\033[0m"
-        det = f" \033[2m{ev.detail}\033[0m" if ev.detail else ""
+        head = f"{C_MUTED}⌕ search{RESET}"
+        det = f" {C_MUTED}{ev.detail}{RESET}" if ev.detail else ""
     else:
-        head = f"\033[2m· {ev.verb}\033[0m"
-        det = f" \033[2m{ev.detail}\033[0m" if ev.detail else ""
-    warn = "  \033[33m(^C to stop)\033[0m" if ev.tokens >= 100_000 else ""
-    return f"  {head}{det}  \033[2m{k_s} · {ev.elapsed:.1f}s\033[0m{warn}"
+        head = f"{C_MUTED}· {ev.verb}{RESET}"
+        det = f" {C_MUTED}{ev.detail}{RESET}" if ev.detail else ""
+    warn = f"  {C_WARN}(^C to stop){RESET}" if ev.tokens >= 100_000 else ""
+    return f"  {head}{det}  {C_MUTED}{k_s} · {ev.elapsed:.1f}s{RESET}{warn}"
 
 
 def format_turn_footer(out: TurnOutcome) -> str:
     lines: list[str] = []
     ic = (
-        f"{C_OK}✓\033[0m"
+        f"{C_OK}✓{RESET}"
         if out.verdict.status == "verified"
-        else (f"{C_WARN}◐\033[0m" if out.verdict.status == "low" else f"{C_DANGER}✕\033[0m")
+        else (f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}")
     )
     if out.escalated_from:
-        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
+        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {out.result.agent_name}){RESET}"
     elif out.triaged_local:
-        tag = f" {C_MUTED}(local)\033[0m"
+        tag = f" {C_MUTED}(local){RESET}"
     else:
         tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
     ca_tag = ""
     if out.result.cache_read_tokens > 0 and out.result.tokens > 0:
         ca_pct = min(100, int((out.result.cache_read_tokens / max(1, out.result.tokens)) * 100))
         if ca_pct >= 10:
-            ca_tag = f" · {C_OK}⚡{ca_pct}% cached\033[0m"
-    lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m{ca_tag}")
+            ca_tag = f" · {C_OK}⚡{ca_pct}% cached{RESET}"
+    lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}{RESET}{ca_tag}")
     for u in out.verdict.unsupported_claims:
-        lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}\033[0m")
+        lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}{RESET}")
     if out.verdict.status != "verified":
-        why = f"  {C_MUTED}(/why)\033[0m" if out.verdict.unsupported_claims else ""
-        lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m{why}")
+        why = f"  {C_MUTED}(/why){RESET}" if out.verdict.unsupported_claims else ""
+        lines.append(f"  {C_WARN}  check: {out.verdict.summary}{RESET}{why}")
     from rat_core.permissions import parse_denials
 
     for d in parse_denials(out.result.stdout or ""):
         lbl = " ".join(d.label().split())
         lbl = lbl if len(lbl) <= 70 else lbl[:69] + "…"
-        lines.append(f"  {C_DANGER}⛔ blocked: {lbl}\033[0m  {C_MUTED}(/allow)\033[0m")
+        lines.append(f"  {C_DANGER}⛔ blocked: {lbl}{RESET}  {C_MUTED}(/allow){RESET}")
     if "escalation" in out.epistemic_note and not out.escalated_from:
-        lines.append(f"  {C_WARN}! {out.epistemic_note}\033[0m")
+        lines.append(f"  {C_WARN}! {out.epistemic_note}{RESET}")
     if out.result.diff.strip():
         changed_files = _diff_changed_files(out.result.diff)
         nf, ins, dels = diff_stats(out.result.diff)
@@ -105,7 +106,7 @@ def format_turn_footer(out: TurnOutcome) -> str:
             f" (+{len(changed_files) - 4} more)" if len(changed_files) > 4 else ""
         )
         lines.append(
-            f"  {C_WARN}✎\033[0m {C_TEXT}{f_preview or f'{nf} files'}\033[0m  "
-            f"{C_OK}+{ins}\033[0m {C_DANGER}-{dels}\033[0m  {C_MUTED}(/open · /diff · /undo)\033[0m"
+            f"  {C_WARN}✎{RESET} {C_TEXT}{f_preview or f'{nf} files'}{RESET}  "
+            f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}  {C_MUTED}(/open · /diff · /undo){RESET}"
         )
     return "\n".join(lines)

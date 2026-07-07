@@ -1,0 +1,53 @@
+"""The shell's only color palette. Every terminal color in rat_core comes from here.
+
+Styles are named by role, not by color, so a restyle is a change to this file alone:
+
+    C_TEXT    body text            C_OK      success, verified, additions
+    C_BRIGHT  titles, names        C_WARN    warnings, low confidence, queued
+    C_MUTED   hints, meta, dim     C_ERROR   errors, deletions
+    C_FAINT   placeholders         C_DANGER  blocked, stop-the-line (bold)
+    C_RULE    separators           C_ACCENT  the active thing, prompts, info
+    C_ARCH / C_ASK                 mode colors, reused for secondary labels
+
+Set NO_COLOR (https://no-color.org) to turn every style into an empty string.
+This module imports nothing from rat_core, so anything (health.py, token_diet.py) can use it.
+"""
+from __future__ import annotations
+
+import os
+
+ENABLED: bool = not os.environ.get("NO_COLOR")
+
+
+def _sgr(code: str) -> str:
+    return f"\033[{code}m" if ENABLED else ""
+
+
+RESET = _sgr("0")
+BOLD = _sgr("1")
+REVERSE = _sgr("7")
+
+C_BRIGHT = _sgr("97")
+C_TEXT = _sgr("38;5;252")
+C_MUTED = _sgr("38;5;245")
+C_FAINT = _sgr("38;5;242")
+C_RULE = _sgr("38;5;239")
+C_ACCENT = _sgr("38;5;81")
+C_OK = _sgr("38;5;114")
+C_WARN = _sgr("38;5;221")
+C_ERROR = _sgr("38;5;203")
+C_DANGER = _sgr("1;38;5;203")
+C_ARCH = _sgr("38;5;183")
+C_ASK = _sgr("38;5;117")
+
+MODE_STYLES: dict[str, str] = {
+    "build": C_OK,
+    "plan": C_WARN,
+    "architect": C_ARCH,
+    "ask": C_ASK,
+}
+
+
+def paint(text: str, style: str) -> str:
+    """`style` + text + reset; plain text when colors are off."""
+    return f"{style}{text}{RESET}" if style else text

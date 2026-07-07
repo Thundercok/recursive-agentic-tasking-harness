@@ -11,14 +11,15 @@ from rat_core.config import load_config
 from rat_core.engine import WakeupEngine, smooth_bar
 from rat_core.runlog import read_entries
 from rat_core.vitals import find_latest_sessions, inspect_antigravity_session, inspect_claude_session
+from rat_core.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, paint
 
 
 def _use_color() -> bool:
     return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 
 
-def _c(text: str, code: str) -> str:
-    return f"\033[{code}m{text}\033[0m" if _use_color() else text
+def _c(text: str, style: str) -> str:
+    return paint(text, style) if _use_color() else text
 
 
 def _short_cwd() -> str:
@@ -38,38 +39,38 @@ def cmd_status(engine: WakeupEngine) -> int:
     left = f"wakeup · {_short_cwd()}"
     right = f"route ▸ {dec.agent}" + (" (triage: on)" if engine.cfg.auto_triage else "")
     gap = max(2, width - len(left) - len(right))
-    print(_c(left, "1") + (" " * gap) + _c(right, "36"))
-    print(_c("─" * width, "2"))
+    print(_c(left, BOLD) + (" " * gap) + _c(right, C_ACCENT))
+    print(_c("─" * width, C_MUTED))
 
     for r in runtimes:
         if r.available and r.healthy:
-            glyph, state = _c("●", "32"), ("local" if r.name == "ollama" else "ready")
+            glyph, state = _c("●", C_OK), ("local" if r.name == "ollama" else "ready")
         elif r.available:
             if r.d7_rem is not None and r.d7_rem <= 0.0:
-                glyph, state = _c("✕", "31"), "credits"
+                glyph, state = _c("✕", C_ERROR), "credits"
             else:
-                glyph, state = _c("◐", "33"), ("no key" if r.name == "gemini" else "quota low")
+                glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "quota low")
         else:
-            glyph, state = _c("○", "2"), "off"
+            glyph, state = _c("○", C_MUTED), "off"
 
         detail = ""
         if r.d7_rem is not None and r.d7_rem <= 0.0:
-            detail = _c(r.note, "31")
+            detail = _c(r.note, C_ERROR)
         elif r.d7_rem is not None:
-            bc = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
+            bc = C_ERROR if r.d7_rem < 15 else (C_WARN if r.d7_rem < 40 else C_OK)
             t = "~" if r.quota_source == "estimated" else ""
             d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
             detail = f"7d {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
             if r.h5_rem is not None:
                 h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
-                detail += _c(f"  5h {h5_col}", "2")
-            detail += _c(f"  ({r.quota_source})", "2")
+                detail += _c(f"  5h {h5_col}", C_MUTED)
+            detail += _c(f"  ({r.quota_source})", C_MUTED)
         elif r.available:
-            detail = _c(r.note, "2")
+            detail = _c(r.note, C_MUTED)
 
-        mark = _c("▸", "36") if r.name == dec.agent else " "
-        name_col = _c(f"{r.name:<11}", "1") if r.name == dec.agent else f"{r.name:<11}"
-        st_col = _c(f"{state:<10}", "33" if state in ("quota low", "no key") else "2")
+        mark = _c("▸", C_ACCENT) if r.name == dec.agent else " "
+        name_col = _c(f"{r.name:<11}", BOLD) if r.name == dec.agent else f"{r.name:<11}"
+        st_col = _c(f"{state:<10}", C_WARN if state in ("quota low", "no key") else C_MUTED)
         print(f"{mark} {glyph} {name_col} {st_col} {detail}".rstrip())
     return 0
 
@@ -77,12 +78,12 @@ def cmd_status(engine: WakeupEngine) -> int:
 def cmd_history(engine: WakeupEngine, limit: int) -> int:
     entries = read_entries(engine.cfg.runlog_file)
     if not entries:
-        print(_c(f"no runs logged yet ({engine.cfg.runlog_file})", "2"))
+        print(_c(f"no runs logged yet ({engine.cfg.runlog_file})", C_MUTED))
         return 0
     for e in entries[-limit:]:
-        ic = _c("✓", "32") if e.verdict == "verified" else (_c("◐", "33") if e.verdict == "low" else _c("✕", "31"))
+        ic = _c("✓", C_OK) if e.verdict == "verified" else (_c("◐", C_WARN) if e.verdict == "low" else _c("✕", C_ERROR))
         tok = f"{e.tokens} tok" if e.tokens is not None else "-"
-        print(f"  {ic} {e.task_id:<24} {e.agent:<11} {e.seconds:>5.1f}s  {tok:<10} {_c(e.timestamp, '2')}")
+        print(f"  {ic} {e.task_id:<24} {e.agent:<11} {e.seconds:>5.1f}s  {tok:<10} {_c(e.timestamp, C_MUTED)}")
     return 0
 
 
@@ -119,17 +120,17 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         if len(agents) < 2:
             print("--race requires at least 2 agents, e.g. --race agy-claude,ollama", file=sys.stderr)
             return 2
-        print(_c(f"racing {agents} on isolated worktrees...", "2"))
+        print(_c(f"racing {agents} on isolated worktrees...", C_MUTED))
         outcomes, winner = engine.execute_race(agents, task, workdir, budget=budget)
-        print(_c("─" * 56, "2"))
+        print(_c("─" * 56, C_MUTED))
         for o in outcomes:
-            ic = _c("✓", "32") if o.verdict.status == "verified" else (_c("◐", "33") if o.verdict.status == "low" else _c("✕", "31"))
+            ic = _c("✓", C_OK) if o.verdict.status == "verified" else (_c("◐", C_WARN) if o.verdict.status == "low" else _c("✕", C_ERROR))
             print(f"  {ic} {o.result.agent_name:<11} {o.verdict.status:<9} exit={o.result.exit_code}  {o.result.wall_seconds}s")
-        print(_c(f"\n▸ winner: {winner.result.agent_name} ({winner.task_id})", "36"))
+        print(_c(f"\n▸ winner: {winner.result.agent_name} ({winner.task_id})", C_ACCENT))
         out = winner
     else:
         dec = engine.choose_agent(prompt=task, preferred=args.agent, local_only=args.local)
-        print(_c(f"▸ {dec.agent} ({dec.reason})", "36"))
+        print(_c(f"▸ {dec.agent} ({dec.reason})", C_ACCENT))
         out = engine.execute_once(
             agent=dec.agent,
             prompt=task,
@@ -140,17 +141,17 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
             keep_worktree=args.keep_worktree,
             triaged_local=dec.triaged_local,
         )
-        print(_c(f"[{out.task_id}] {out.verdict.status} · exit={out.result.exit_code} · {out.result.wall_seconds}s · tok={out.result.tokens}", "2"))
+        print(_c(f"[{out.task_id}] {out.verdict.status} · exit={out.result.exit_code} · {out.result.wall_seconds}s · tok={out.result.tokens}", C_MUTED))
 
     if out.verdict.unsupported_claims:
         for u in out.verdict.unsupported_claims:
-            print(_c(f"  ! unverified: {u}", "33"))
+            print(_c(f"  ! unverified: {u}", C_WARN))
     if out.response_text:
         print(out.response_text)
     elif out.result.stderr.strip():
-        print(_c(out.result.stderr.strip(), "31"))
+        print(_c(out.result.stderr.strip(), C_ERROR))
     if out.result.diff.strip():
-        print(_c(f"\n── diff ({len(out.result.diff.splitlines())} lines · raw: {out.raw_path})", "2"))
+        print(_c(f"\n── diff ({len(out.result.diff.splitlines())} lines · raw: {out.raw_path})", C_MUTED))
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 
@@ -223,21 +224,21 @@ def main(argv: list[str] | None = None) -> int:
         from rat_core.evolve import analyze_runs, draft_proposal_with_ollama
 
         rep = analyze_runs(engine.cfg)
-        print(_c(f"wakeup evolve · {rep.total_runs} logged runs", "1"))
-        print(_c("─" * 64, "2"))
+        print(_c(f"wakeup evolve · {rep.total_runs} logged runs", BOLD))
+        print(_c("─" * 64, C_MUTED))
         for ag, st in rep.by_agent.items():
             print(f"  {ag:<12} runs={st['runs']:<3} verified={st['verified_pct']:>5.1f}%  avg={st['avg_seconds']}s  tok={st['avg_tokens']}")
-        print(_c("\nFindings & Recommendations:", "36"))
+        print(_c("\nFindings & Recommendations:", C_ACCENT))
         for r in rep.recommendations:
             print(f"  · {r}")
         if args.propose:
-            print(_c("\nDrafting 1 minimal proposal via local Ollama (0 quota)...", "2"))
+            print(_c("\nDrafting 1 minimal proposal via local Ollama (0 quota)...", C_MUTED))
             out = draft_proposal_with_ollama(rep, engine.cfg)
             if out:
-                print(_c(f"  ✓ saved proposal: {out}", "32"))
+                print(_c(f"  ✓ saved proposal: {out}", C_OK))
                 print(out.read_text(encoding="utf-8"))
             else:
-                print(_c("  could not draft proposal (check ollama)", "33"))
+                print(_c("  could not draft proposal (check ollama)", C_WARN))
         return 0
     if args.cmd == "run":
         return cmd_run(engine, args)

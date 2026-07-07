@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
+from rat_core.style import C_ACCENT, C_ERROR, C_MUTED, RESET
 
 _LINE_SUFFIX = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::\d+)?$")
 _HUNK_LINE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -70,7 +71,7 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
     if not target:
         files = changed_files(last_diff, cwd)
         if not files:
-            print("\033[2m  no changed files; try /open <path>\033[0m")
+            print(f"{C_MUTED}  no changed files; try /open <path>{RESET}")
             return
         if len(files) == 1:
             f0 = files[0]
@@ -78,16 +79,16 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
         else:
             for i, f in enumerate(files[:20], start=1):
                 ln_tag = f":{hunk_lines[f]}" if f in hunk_lines else ""
-                print(f"  \033[36m{i:>2}\033[0m  {f}{ln_tag}")
+                print(f"  {C_ACCENT}{i:>2}{RESET}  {f}{ln_tag}")
             pick = input("  open which? [number, 'a' for all, Enter to cancel] ").strip().lower()
             if pick in ("a", "all"):
                 cmd = editor_command_many(files[:20], cwd, first_line=hunk_lines.get(files[0]))
                 try:
                     subprocess.run(cmd, cwd=str(cwd), check=False)
                 except FileNotFoundError:
-                    print(f"\033[31m  editor not found: {cmd[0]} (set $EDITOR)\033[0m")
+                    print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
                     return
-                print(f"\033[2m  back in wakeup · {len(files[:20])} files\033[0m")
+                print(f"{C_MUTED}  back in wakeup · {len(files[:20])} files{RESET}")
                 return
             if not pick.isdigit() or not 1 <= int(pick) <= min(20, len(files)):
                 return
@@ -97,6 +98,6 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
     try:
         subprocess.run(cmd, cwd=str(cwd), check=False)
     except FileNotFoundError:
-        print(f"\033[31m  editor not found: {cmd[0]} (set $EDITOR)\033[0m")
+        print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
         return
-    print(f"\033[2m  back in wakeup · {target}\033[0m")
+    print(f"{C_MUTED}  back in wakeup · {target}{RESET}")

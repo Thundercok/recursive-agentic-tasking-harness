@@ -7,6 +7,7 @@ from typing import Literal
 
 from rat_core.store import SessionTurn
 from rat_core.vitals import estimate_tokens, is_correction
+from rat_core.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
 Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic_shift"]
@@ -59,12 +60,12 @@ class ChatHealth:
 
     def pulse_badge(self) -> str:
         """Compact, high-contrast vitality pulse + 5-cell fuel gauge for the bottom HUD."""
-        c_ok = "\033[38;5;114m"
-        c_warn = "\033[38;5;221m"
-        c_rot = "\033[1;38;5;203m"
-        c_muted = "\033[38;5;245m"
-        c_bar_bg = "\033[38;5;239m"
-        rst = "\033[0m"
+        c_ok = f"{C_OK}"
+        c_warn = f"{C_WARN}"
+        c_rot = f"{C_DANGER}"
+        c_muted = f"{C_MUTED}"
+        c_bar_bg = f"{C_RULE}"
+        rst = f"{RESET}"
         cap_k = f"{self.token_cap // 1000}k"
         if self.turns == 0:
             return f"{c_ok}♥ 100%{rst} {c_muted}· {cap_k} cap{rst}"

@@ -9,7 +9,8 @@ from pathlib import Path
 from rich.console import Console
 from rich.markdown import Markdown
 
-from rat_core.ui.theme import MODE_COLORS, MODE_ORDER, _INLINE_LEDGER_TAG_RE, _INTERNAL_TAG_LINE_RE, _MD_THEME
+from rat_core.ui.theme import C_ACCENT, MODE_ORDER, MODE_STYLES, paint, _INLINE_LEDGER_TAG_RE, _INTERNAL_TAG_LINE_RE, _MD_THEME
+from rat_core.style import BOLD, C_ERROR, C_MUTED, C_OK, RESET
 
 _FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
 
@@ -74,8 +75,7 @@ def _mode_badge(mode: str | None, show_build: bool = False) -> str:
     m = (mode or "build").strip().lower()
     if m == "build" and not show_build:
         return ""
-    col = MODE_COLORS.get(m, "36")
-    return f"\033[{col}m[{m}]\033[0m"
+    return paint(f"[{m}]", MODE_STYLES.get(m, C_ACCENT))
 
 
 def _cycle_mode(cur_mode: str | None) -> str:
@@ -117,15 +117,15 @@ def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
 def _print_color_diff(diff_text: str) -> None:
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
-            print(f"\033[1m{ln}\033[0m")
+            print(f"{BOLD}{ln}{RESET}")
         elif ln.startswith("@@"):
-            print(f"\033[36m{ln}\033[0m")
+            print(f"{C_ACCENT}{ln}{RESET}")
         elif ln.startswith("+") and not ln.startswith("+++"):
-            print(f"\033[32m{ln}\033[0m")
+            print(f"{C_OK}{ln}{RESET}")
         elif ln.startswith("-") and not ln.startswith("---"):
-            print(f"\033[31m{ln}\033[0m")
+            print(f"{C_ERROR}{ln}{RESET}")
         else:
-            print(f"\033[2m{ln}\033[0m")
+            print(f"{C_MUTED}{ln}{RESET}")
 
 
 def render_markdown_ansi(text: str, width: int | None = None) -> str:

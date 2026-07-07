@@ -1,9 +1,29 @@
-"""Colors, layout constants and width helpers shared by every shell surface."""
+"""Layout constants and width helpers shared by every shell surface; re-exports the palette."""
 from __future__ import annotations
 
 import re
 
 from rich.theme import Theme
+
+from rat_core.style import (  # noqa: F401  (re-exported: the palette lives in rat_core.style)
+    BOLD,
+    C_ACCENT,
+    C_ARCH,
+    C_ASK,
+    C_BRIGHT,
+    C_DANGER,
+    C_ERROR,
+    C_FAINT,
+    C_MUTED,
+    C_OK,
+    C_RULE,
+    C_TEXT,
+    C_WARN,
+    MODE_STYLES,
+    RESET,
+    REVERSE,
+    paint,
+)
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "codex", "ollama"]
@@ -15,23 +35,7 @@ AGENT_MODES: tuple[tuple[str, str], ...] = (
     ("architect", "read-only system design & trade-offs (enforced)"),
     ("ask", "read-only Q&A, no file edits (enforced)"),
 )
-C_BRIGHT = "\033[97m"
-C_TEXT = "\033[38;5;252m"
-C_MUTED = "\033[38;5;245m"
-C_RULE = "\033[38;5;239m"
-C_ACCENT = "\033[38;5;81m"
-C_OK = "\033[38;5;114m"
-C_WARN = "\033[38;5;221m"
-C_DANGER = "\033[1;38;5;203m"
-C_ARCH = "\033[38;5;183m"
-C_ASK = "\033[38;5;117m"
-
-MODE_COLORS: dict[str, str] = {
-    "build": "38;5;114",
-    "plan": "38;5;221",
-    "architect": "38;5;183",
-    "ask": "38;5;117",
-}
+MODE_COLORS = MODE_STYLES  # old name, kept for importers
 RUNTIME_MODELS: dict[str, list[str]] = {
     "agy-claude": ["default", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low"],
     "agy-gemini": ["default", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"],

@@ -42,6 +42,7 @@ from rat_core.ui import (
     set_terminal_title,
 )
 from rat_core.worktree import capture_diff
+from rat_core.style import BOLD, C_OK, C_WARN, RESET
 
 __all__ = [
     "SLASH_COMMANDS",
@@ -56,7 +57,7 @@ __all__ = [
 
 
 def _graceful_exit(ctx: CommandContext) -> int:
-    sys.stdout.write("\r\033[K\033[0m\033[?25h")
+    sys.stdout.write(f"\r\033[K{RESET}\033[?25h")
     sys.stdout.flush()
     try:
         ctx.engine.store.save_state(ctx.sessions.state)
@@ -78,7 +79,7 @@ def _graceful_exit(ctx: CommandContext) -> int:
     except Exception:
         pass
     set_terminal_title("")
-    print(f"{C_MUTED}  ── bye ({' · '.join(parts)}) ──\033[0m\n")
+    print(f"{C_MUTED}  ── bye ({' · '.join(parts)}) ──{RESET}\n")
     return 0
 
 
@@ -167,14 +168,14 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
                 ctx.dismissed_rot_chats.discard(skey)
                 _invalidate_toolbar_cache()
-                print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
+                print(f"{C_OK}  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok{RESET}")
             elif pick_h == "rewind":
                 dispatch_command("/rewind 1", ctx)
                 return
             elif pick_h == "plan":
                 ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
                 _invalidate_toolbar_cache()
-                print("\033[33m  mode ▸ plan (read-only)\033[0m")
+                print(f"{C_WARN}  mode ▸ plan (read-only){RESET}")
             elif pick_h == "handoff":
                 pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
                 ctx.chat_id = pkt.new_chat_id
@@ -186,7 +187,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 )
                 _invalidate_toolbar_cache()
                 ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
-                print(f"\033[38;5;114m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+                print(f"{C_OK}  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok{RESET}")
                 print(render_markdown_ansi(pkt.summary))
             elif pick_h == "send":
                 ctx.dismissed_rot_chats.add(skey)
@@ -199,16 +200,16 @@ def _submit_prompt(ctx: CommandContext, prompt_text: str, *, echo_user: bool = F
     if echo_user:
         vis_p = prompt_text.split("\n[PINNED SCOPE:", 1)[0].strip()
         m_b = f"{_mode_badge(cfg.mode)} " if cfg.mode != "build" else ""
-        print(f"\n{m_b}{C_ACCENT}\033[1m❯\033[0m {C_BRIGHT}\033[1m{vis_p}\033[0m")
+        print(f"\n{m_b}{C_ACCENT}{BOLD}❯{RESET} {C_BRIGHT}{BOLD}{vis_p}{RESET}")
     status, qmsg, attached = ctx.runtime.submit(ctx.cwd, ctx.chat_id, prompt_text, config=cfg)
     for fp, n_lines, trunc in attached:
         rel = str(fp.relative_to(ctx.cwd)) if fp.is_relative_to(ctx.cwd) else fp.name
         if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
             sz_kb = max(1, fp.stat().st_size // 1024)
-            print(f"  {C_ACCENT}+ attached image {rel}\033[0m {C_MUTED}({sz_kb} KB)\033[0m")
+            print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({sz_kb} KB){RESET}")
         else:
             t_note = " (truncated)" if trunc else ""
-            print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note})\033[0m")
+            print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note}){RESET}")
     if status == "started" and ctx.sessions.state.assist_mode and "@" not in prompt_text:
         _, radar_hits, _ = build_repo_radar(
             prompt_text,
@@ -220,11 +221,11 @@ def _submit_prompt(ctx: CommandContext, prompt_text: str, *, echo_user: bool = F
                 f"{h.rel_path}#{h.symbol}" if h.symbol else f"{h.rel_path}:{h.start_line}-{h.end_line}"
                 for h in radar_hits
             )
-            print(f"  {C_MUTED}⊹ radar ▸ {labels}\033[0m")
+            print(f"  {C_MUTED}⊹ radar ▸ {labels}{RESET}")
     if status == "queued" and qmsg is not None:
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         prev = qmsg.prompt.splitlines()[0][:56]
-        print(f"  \033[38;5;221m⋯ queued #{qn}:\033[0m {prev}  {C_MUTED}(/queue rm {qn} to cancel)\033[0m")
+        print(f"  {C_WARN}⋯ queued #{qn}:{RESET} {prev}  {C_MUTED}(/queue rm {qn} to cancel){RESET}")
     _invalidate_toolbar_cache()
 
 
@@ -240,7 +241,7 @@ async def _run_interactive(ctx: CommandContext) -> int:
             wc = ctx.runtime.working_count()
             if wc > 0 and not ctx.confirm_exit:
                 ctx.confirm_exit = True
-                print(f"\n\033[33m  {wc} session(s) still working — press ^D again or /quit to stop & exit\033[0m")
+                print(f"\n{C_WARN}  {wc} session(s) still working — press ^D again or /quit to stop & exit{RESET}")
                 continue
             ctx.runtime.cancel_all()
             print()

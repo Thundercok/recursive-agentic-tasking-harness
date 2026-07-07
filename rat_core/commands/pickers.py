@@ -11,6 +11,7 @@ from rat_core.picker import inline_agent_palette_async, inline_multiselect_async
 from rat_core.session import SessionConfig, session_key
 from rat_core.token_diet import scout_candidate_targets
 from rat_core.ui import _invalidate_toolbar_cache, _short_model_name, render_markdown_ansi
+from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
 async def pick_agent_or_setting_async(ctx: CommandContext) -> None:
@@ -21,7 +22,7 @@ async def pick_agent_or_setting_async(ctx: CommandContext) -> None:
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, new_cfg)
     _invalidate_toolbar_cache()
     m_lbl = f" · {new_cfg.model}" if new_cfg.model else ""
-    print(f"\033[36m  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]\033[0m")
+    print(f"{C_ACCENT}  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]{RESET}")
 
 
 async def run_doctor_async(ctx: CommandContext) -> None:
@@ -30,8 +31,8 @@ async def run_doctor_async(ctx: CommandContext) -> None:
     turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
     h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
     skey = session_key(ctx.cwd, ctx.chat_id)
-    col = {"ok": "32", "drifting": "33", "rot": "31"}[h.level]
-    print(f"  \033[{col}m♥ {h.score}% ({h.syndrome})\033[0m \033[2m· {h.reason}\033[0m")
+    col = {"ok": C_OK, "drifting": C_WARN, "rot": C_ERROR}[h.level]
+    print(f"  {col}♥ {h.score}% ({h.syndrome}){RESET} {C_MUTED}· {h.reason}{RESET}")
 
     all_opts: dict[str, tuple[str, str]] = {
         "trim": ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
@@ -54,7 +55,7 @@ async def run_doctor_async(ctx: CommandContext) -> None:
         before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
         ctx.dismissed_rot_chats.discard(skey)
         _invalidate_toolbar_cache()
-        print(f"\033[32m  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok\033[0m")
+        print(f"{C_OK}  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok{RESET}")
     elif pick_h == "rewind":
         from rat_core.commands.dispatch import dispatch_command
 
@@ -62,7 +63,7 @@ async def run_doctor_async(ctx: CommandContext) -> None:
     elif pick_h == "plan":
         ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
         _invalidate_toolbar_cache()
-        print("\033[33m  mode ▸ plan (read-only)\033[0m")
+        print(f"{C_WARN}  mode ▸ plan (read-only){RESET}")
     elif pick_h == "handoff":
         pkt = ctx.engine.run_handoff(ctx.cwd, ctx.chat_id, ctx.sessions.state, use_ollama=True)
         ctx.chat_id = pkt.new_chat_id
@@ -74,7 +75,7 @@ async def run_doctor_async(ctx: CommandContext) -> None:
         )
         _invalidate_toolbar_cache()
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
-        print(f"\033[38;5;114m  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok\033[0m")
+        print(f"{C_OK}  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok{RESET}")
         print(render_markdown_ansi(pkt.summary))
 
 
@@ -92,17 +93,17 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
     )
     if not hits:
         if for_draft:
-            print("\033[2m  (no matching symbols, git diffs, or tracebacks found)\033[0m")
+            print(f"{C_MUTED}  (no matching symbols, git diffs, or tracebacks found){RESET}")
             return None
-        print("\033[2m  (no matching repo symbols found — sending raw prompt)\033[0m")
+        print(f"{C_MUTED}  (no matching repo symbols found — sending raw prompt){RESET}")
         return clean or None
 
     badges = {
-        "traceback": "\033[31m[err]\033[0m ",
-        "diff": "\033[33m[diff]\033[0m",
-        "caller": "\033[35m[call]\033[0m",
-        "symbol": "\033[36m[sym]\033[0m ",
-        "file": "\033[2m[file]\033[0m",
+        "traceback": f"{C_ERROR}[err]{RESET} ",
+        "diff": f"{C_WARN}[diff]{RESET}",
+        "caller": f"{C_ARCH}[call]{RESET}",
+        "symbol": f"{C_ACCENT}[sym]{RESET} ",
+        "file": f"{C_MUTED}[file]{RESET}",
     }
     by_key: dict[str, object] = {}
     choices: list[tuple[str, str]] = []
@@ -111,9 +112,9 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
         k = f"hit:{idx_h}"
         by_key[k] = h
         sym_s = f"#{h.symbol}" if h.symbol else ""
-        b = badges.get(h.source, "\033[2m[ref]\033[0m ")
-        prev_s = f"  \033[2m{h.preview[:42]}\033[0m" if h.preview else ""
-        choices.append((k, f"{b} @{h.rel_path}{sym_s} \033[2m(L{h.start_line}-{h.end_line})\033[0m{prev_s}"))
+        b = badges.get(h.source, f"{C_MUTED}[ref]{RESET} ")
+        prev_s = f"  {C_MUTED}{h.preview[:42]}{RESET}" if h.preview else ""
+        choices.append((k, f"{b} @{h.rel_path}{sym_s} {C_MUTED}(L{h.start_line}-{h.end_line}){RESET}{prev_s}"))
         if h.score >= 12 and len(pre) < 2:
             pre.add(k)
     if not for_draft:
@@ -142,7 +143,7 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
     if for_draft:
         new_draft = (raw_prompt.rstrip() + " " + " ".join(refs)).strip()
         ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, new_draft)
-        print(f"  \033[36m+ pinned into draft:\033[0m {' '.join(refs)}")
+        print(f"  {C_ACCENT}+ pinned into draft:{RESET} {' '.join(refs)}")
         return new_draft
 
     ctx.engine.store.record_diet_savings(ctx.sessions.state, "slice_saved_tokens", est_save)
@@ -162,19 +163,19 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         by_key[s.session_key] = s
         mark = "▸" if s.session_key == cur_skey else " "
         badge = {
-            "working": "\033[36m● working\033[0m",
-            "unread": "\033[32m◆ unread \033[0m",
-            "error": "\033[31m✕ error  \033[0m",
-            "ready": "\033[2m○ ready  \033[0m",
+            "working": f"{C_ACCENT}● working{RESET}",
+            "unread": f"{C_OK}◆ unread {RESET}",
+            "error": f"{C_ERROR}✕ error  {RESET}",
+            "ready": f"{C_MUTED}○ ready  {RESET}",
         }[s.status]
         ag = s.config.agent or "auto"
         ms = _short_model_name(s.config.model)
         ag_lbl = f"{ag}·{ms}" if ms else ag
-        q_lbl = f" · \033[33mq:{s.queued_count}\033[0m" if s.queued_count else ""
+        q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
         items.append(
             (
                 s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  \033[2m{ag_lbl} [{s.config.mode}] · {s.turns}t\033[0m{q_lbl}",
+                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
             )
         )
 
@@ -182,7 +183,7 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
     if arch_list:
         items.append((
             "__ARCHIVED__",
-            f"  📦 Archived chats ({len(arch_list)})  \033[38;5;245mbrowse, restore, or pull context\033[0m",
+            f"  📦 Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
         ))
 
     picked, pressed = await inline_select_async("switch session (^X archive)", items, expect_keys=("ctrl-x",))
@@ -201,11 +202,11 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         return
     if pressed == "ctrl-x":
         if ctx.runtime.is_running(sel.session_key):  # type: ignore[attr-defined]
-            print("\033[33m  cannot archive a working session — stop it first with ^C\033[0m")
+            print(f"{C_WARN}  cannot archive a working session — stop it first with ^C{RESET}")
             return
         old_t = ctx.engine.store.get_chat_title(sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
         next_cid = ctx.engine.store.archive_chat(sel.project_dir, sel.chat_id, ctx.sessions.state)  # type: ignore[attr-defined]
-        print(f"\033[33m  archived ▸ {old_t}  (/unarchive to restore)\033[0m")
+        print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
         if sel.session_key == cur_skey:  # type: ignore[attr-defined]
             ctx.chat_id = next_cid
             ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
@@ -228,10 +229,10 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
     store = ctx.engine.store
     arch = store.list_archived_chats(ctx.cwd)
     if not arch:
-        print("\033[38;5;245m  no archived chats in this project\033[0m")
+        print(f"{C_MUTED}  no archived chats in this project{RESET}")
         return
     items = [
-        (c.chat_id, f"  {c.title[:36]:<36}  \033[38;5;245m{c.turns}t · {c.last_agent or '—'} · {c.chat_id}\033[0m")
+        (c.chat_id, f"  {c.title[:36]:<36}  {C_MUTED}{c.turns}t · {c.last_agent or '—'} · {c.chat_id}{RESET}")
         for c in arch
     ]
     cid, _ = await inline_select_async(f"archived chats ({len(arch)})", items)
@@ -252,7 +253,7 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
         store.unarchive_chat(ctx.cwd, cid, ctx.sessions.state)
         ctx.chat_id = cid
         _invalidate_toolbar_cache()
-        print(f"\033[38;5;114m  ✓ restored ▸ {title}\033[0m")
+        print(f"{C_OK}  ✓ restored ▸ {title}{RESET}")
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
         return
     if act == "pull":
@@ -263,13 +264,13 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
             [StateEvent(turn_n, "fact", f"archived:{cid}", pkt[:180], "user")],
             chat_id=ctx.chat_id,
         )
-        print(f"\033[38;5;114m  ✓ pulled context from archived `{title}` into current chat ledger\033[0m")
+        print(f"{C_OK}  ✓ pulled context from archived `{title}` into current chat ledger{RESET}")
         return
     if act == "log":
         turns = store.load_turns(ctx.cwd, chat_id=cid, limit=5)
         for n, t in enumerate(turns, 1):
-            print(f"\n\033[38;5;245m── archived {title[:24]} · turn {n}/{len(turns)} · {t.agent} ──\033[0m")
-            print(f"\033[38;5;81m❯\033[0m \033[1m{t.prompt.strip()}\033[0m")
+            print(f"\n{C_MUTED}── archived {title[:24]} · turn {n}/{len(turns)} · {t.agent} ──{RESET}")
+            print(f"{C_ACCENT}❯{RESET} {BOLD}{t.prompt.strip()}{RESET}")
             print(render_markdown_ansi(t.response.strip() or "_(no response)_"))
 
 
@@ -344,7 +345,7 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, new_cfg)
     _invalidate_toolbar_cache()
     m_lbl = f" · {new_cfg.model}" if new_cfg.model else ""
-    print(f"\033[36m  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]\033[0m")
+    print(f"{C_ACCENT}  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]{RESET}")
 
 
 def pick_and_switch_session(ctx: CommandContext) -> None:
@@ -357,19 +358,19 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
         by_key[s.session_key] = s
         mark = "▸" if s.session_key == cur_skey else " "
         badge = {
-            "working": "\033[36m● working\033[0m",
-            "unread": "\033[32m◆ unread \033[0m",
-            "error": "\033[31m✕ error  \033[0m",
-            "ready": "\033[2m○ ready  \033[0m",
+            "working": f"{C_ACCENT}● working{RESET}",
+            "unread": f"{C_OK}◆ unread {RESET}",
+            "error": f"{C_ERROR}✕ error  {RESET}",
+            "ready": f"{C_MUTED}○ ready  {RESET}",
         }[s.status]
         ag = s.config.agent or "auto"
         ms = _short_model_name(s.config.model)
         ag_lbl = f"{ag}·{ms}" if ms else ag
-        q_lbl = f" · \033[33mq:{s.queued_count}\033[0m" if s.queued_count else ""
+        q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
         items.append(
             (
                 s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  \033[2m{ag_lbl} [{s.config.mode}] · {s.turns}t\033[0m{q_lbl}",
+                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
             )
         )
 
@@ -390,11 +391,11 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
         return
     if pressed == "ctrl-x":
         if ctx.runtime.is_running(sel.session_key):  # type: ignore[attr-defined]
-            print("\033[33m  cannot archive a working session — stop it first with ^C\033[0m")
+            print(f"{C_WARN}  cannot archive a working session — stop it first with ^C{RESET}")
             return
         old_t = ctx.engine.store.get_chat_title(sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
         next_cid = ctx.engine.store.archive_chat(sel.project_dir, sel.chat_id, ctx.sessions.state)  # type: ignore[attr-defined]
-        print(f"\033[33m  archived ▸ {old_t}  (/unarchive to restore)\033[0m")
+        print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
         if sel.session_key == cur_skey:  # type: ignore[attr-defined]
             ctx.chat_id = next_cid
             ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)

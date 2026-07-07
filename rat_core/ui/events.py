@@ -20,6 +20,7 @@ from rat_core.ui.blocks import format_header, format_turn_footer
 from rat_core.ui.dock import _invalidate_toolbar_cache
 from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags
 from rat_core.ui.theme import C_MUTED, C_OK, C_TEXT, C_WARN, _format_duration
+from rat_core.style import C_ERROR, RESET
 
 class ShellEventView:
     """Drains RuntimeEvents on the main thread into append-only scrollback."""
@@ -54,7 +55,7 @@ class ShellEventView:
             if isinstance(ev, TurnStartedEvent):
                 if ev.from_queue:
                     prev = ev.prompt.strip().splitlines()[0][:60]
-                    msg = f"\n\033[2m▸ running queued:\033[0m {prev}"
+                    msg = f"\n{C_MUTED}▸ running queued:{RESET} {prev}"
                     self._record(ev.session_key, msg)
                     if is_active:
                         write_fn(msg)
@@ -88,7 +89,7 @@ class ShellEventView:
                         el_tot = p_steps[-1].elapsed
                         self.last_steps[ev.session_key] = (el_tot, p_steps)
                         if is_active:
-                            write_fn(f"\n  \033[2m▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}  (/steps to expand)\033[0m")
+                            write_fn(f"\n  {C_MUTED}▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}  (/steps to expand){RESET}")
                 self.in_flight_rendered.pop(ev.session_key, None)
                 _invalidate_toolbar_cache()
 
@@ -100,7 +101,7 @@ class ShellEventView:
                         self.unread_finished[ev.session_key] = ev
                         tag = "failed" if ev.error else "ready"
                         write_fn(
-                            f"\n  \033[2m· [{ev.project_dir.name}/{ev.title[:28]}] {tag} · ^O to switch\033[0m"
+                            f"\n  {C_MUTED}· [{ev.project_dir.name}/{ev.title[:28]}] {tag} · ^O to switch{RESET}"
                         )
         return had_any
 
@@ -131,31 +132,31 @@ class ShellEventView:
             room = max(20, cols - len(head) - 8)
             cap = " ".join(re.sub(r"[`*_]", "", caption).split())
             cap = cap if len(cap) <= room else cap[: room - 1] + "…"
-            line = f"\n  \033[2m{head} — {cap}\033[0m"
+            line = f"\n  {C_MUTED}{head} — {cap}{RESET}"
         else:
-            line = f"\n  \033[2m{head}  (/steps to expand)\033[0m"
+            line = f"\n  {C_MUTED}{head}  (/steps to expand){RESET}"
         self._record(skey, line)
         if is_active:
             write_fn(line)
 
     def _emit_finished(self, ev: TurnFinishedEvent, write_fn: Callable[[str], None]) -> None:
         if ev.cancelled:
-            write_fn("\n\033[33m  ✕ stopped agent process\033[0m")
+            write_fn(f"\n{C_WARN}  ✕ stopped agent process{RESET}")
             if ev.outcome is not None and ev.outcome.result.diff.strip():
                 c_files = _diff_changed_files(ev.outcome.result.diff)
                 nf, ins, dels = diff_stats(ev.outcome.result.diff)
                 f_str = ", ".join(c_files[:4]) + (f" +{len(c_files) - 4} more" if len(c_files) > 4 else "")
                 write_fn(
-                    f"  \033[33m! {nf} file(s) modified before stop:\033[0m {f_str} "
-                    f"\033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/undo to revert · /diff to inspect)\033[0m"
+                    f"  {C_WARN}! {nf} file(s) modified before stop:{RESET} {f_str} "
+                    f"{C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}  {C_MUTED}(/undo to revert · /diff to inspect){RESET}"
                 )
             qn = len(self.sessions.list_queue(ev.project_dir, ev.chat_id))
             if qn > 0:
-                write_fn(f"  \033[2m· {qn} message(s) still queued (/queue · /queue run · /queue clear)\033[0m")
+                write_fn(f"  {C_MUTED}· {qn} message(s) still queued (/queue · /queue run · /queue clear){RESET}")
             return
 
         if ev.error:
-            write_fn(f"\n\033[31m  error: {ev.error}\033[0m")
+            write_fn(f"\n{C_ERROR}  error: {ev.error}{RESET}")
             return
 
         out = ev.outcome
@@ -165,9 +166,9 @@ class ShellEventView:
             if out.response_text:
                 write_fn(f"\n{render_markdown_ansi(out.response_text)}")
             elif out.result.stderr.strip():
-                write_fn(f"\033[31m{out.result.stderr.strip()}\033[0m")
+                write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
         elif out.result.exit_code != 0 and out.result.stderr.strip():
-            write_fn(f"\033[31m{out.result.stderr.strip()}\033[0m")
+            write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
 
         write_fn(f"\n{format_turn_footer(out)}")
 
@@ -197,7 +198,7 @@ class ShellEventView:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns and turns[-1].response.strip():
                     write_fn(f"\n{render_markdown_ansi(turns[-1].response)}")
-                    write_fn(f"\n  {C_OK}✓\033[0m {C_TEXT}{turns[-1].agent}\033[0m")
+                    write_fn(f"\n  {C_OK}✓{RESET} {C_TEXT}{turns[-1].agent}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
             if last_turns and last_turns[-1].response.strip():
@@ -215,9 +216,9 @@ class ShellEventView:
                 )
                 if first_ln:
                     recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
-                    write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):\033[0m {C_TEXT}{recap}\033[0m  {C_MUTED}(/log history)\033[0m")
+                    write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):{RESET} {C_TEXT}{recap}{RESET}  {C_MUTED}(/log history){RESET}")
 
         if not self.runtime.is_running(skey):
             qn = len(self.sessions.list_queue(project_dir, chat_id))
             if qn > 0:
-                write_fn(f"  {C_WARN}· {qn} queued message(s) waiting\033[0m {C_MUTED}(/queue · /queue run · /queue clear)\033[0m")
+                write_fn(f"  {C_WARN}· {qn} queued message(s) waiting{RESET} {C_MUTED}(/queue · /queue run · /queue clear){RESET}")

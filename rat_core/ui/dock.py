@@ -25,6 +25,7 @@ from rat_core.ui.theme import (
     _fit,
     _format_duration,
 )
+from rat_core.style import BOLD, RESET
 
 _TOOLBAR_TTL_SECONDS = 2.0
 _QUOTA_TTL_SECONDS = 30.0
@@ -61,7 +62,7 @@ def _invalidate_toolbar_cache() -> None:
 
 
 def _keycap(k: str, lbl: str) -> str:
-    return f"{C_TEXT}{k}\033[0m {C_MUTED}{lbl}\033[0m"
+    return f"{C_TEXT}{k}{RESET} {C_MUTED}{lbl}{RESET}"
 
 
 def _quiet_hint(quiet_s: float, elapsed_s: float) -> str:
@@ -161,7 +162,7 @@ def _format_toolbar(
         rows.append(sess)
     rows = [_fit(r, cols - 1) for r in rows]
 
-    top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}\033[0m"
+    top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}{RESET}"
     if runtime is not None:
         snap = runtime.get_snapshot(skey)
         if snap is not None:
@@ -176,8 +177,8 @@ def _format_toolbar(
                 headline = f"Thinking [{snap.agent}]…"
 
             tree_lines: list[str] = [
-                f"  {C_ACCENT}{spin}\033[0m {C_BRIGHT}\033[1m{headline}\033[0m  "
-                f"{C_MUTED}{_run_meter(snap, now)} {arrow}  (^E steps · ^C stop)\033[0m"
+                f"  {C_ACCENT}{spin}{RESET} {C_BRIGHT}{BOLD}{headline}{RESET}  "
+                f"{C_MUTED}{_run_meter(snap, now)} {arrow}  (^E steps · ^C stop){RESET}"
             ]
             if _STEPS_EXPANDED and snap.steps:
                 vis_steps = snap.steps[-4:]
@@ -186,9 +187,9 @@ def _format_toolbar(
                     phrase = format_step_phrase(st.verb, st.summary, st.status == "running")
                     col = C_TEXT if st.status == "running" else C_MUTED
                     conn = "└─" if (idx_s == len(vis_steps) - 1 and not has_preview) else "├─"
-                    tree_lines.append(f"  {C_RULE}{conn}\033[0m {col}{phrase} ›\033[0m")
+                    tree_lines.append(f"  {C_RULE}{conn}{RESET} {col}{phrase} ›{RESET}")
             if snap.preview and snap.preview != "thinking…":
-                tree_lines.append(f"  {C_RULE}└─\033[0m {C_ACCENT}▸\033[0m {C_TEXT}{snap.preview}\033[0m")
+                tree_lines.append(f"  {C_RULE}└─{RESET} {C_ACCENT}▸{RESET} {C_TEXT}{snap.preview}{RESET}")
             tree_lines = [_fit(t, cols - 1) for t in tree_lines]
             return top_rule + "\n" + "\n".join(tree_lines + rows)
     return top_rule + "\n" + "\n".join(rows)
@@ -214,38 +215,38 @@ def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
 
 def _dock_repo_row(cwd: Path) -> str:
     branch = _read_git_branch(cwd)
-    loc = f" {C_BRIGHT}\033[1m{cwd.name}\033[0m"
+    loc = f" {C_BRIGHT}{BOLD}{cwd.name}{RESET}"
     if not branch:
         return loc
-    row = f"{loc} {C_MUTED}⎇ {branch}\033[0m"
+    row = f"{loc} {C_MUTED}⎇ {branch}{RESET}"
     ch = _git_changes(cwd)
     if ch is None:
         return row
     files, ins, dels = ch
     if files == 0:
-        return f"{row}  {C_MUTED}· clean\033[0m"
-    return f"{row}  {C_MUTED}·\033[0m {C_TEXT}{files} changed\033[0m {C_OK}+{ins}\033[0m {C_DANGER}−{dels}\033[0m  {C_MUTED}(/diff)\033[0m"
+        return f"{row}  {C_MUTED}· clean{RESET}"
+    return f"{row}  {C_MUTED}·{RESET} {C_TEXT}{files} changed{RESET} {C_OK}+{ins}{RESET} {C_DANGER}−{dels}{RESET}  {C_MUTED}(/diff){RESET}"
 
 
 def _dock_context_row(health) -> str:
     cap_k = f"{health.token_cap // 1000}k"
     if health.turns == 0:
-        return f" {C_MUTED}context\033[0m {C_OK}fresh chat\033[0m {C_MUTED}· {cap_k} cap\033[0m"
+        return f" {C_MUTED}context{RESET} {C_OK}fresh chat{RESET} {C_MUTED}· {cap_k} cap{RESET}"
     tilde = "" if health.tokens_exact else "~"
     filled = max(0, min(10, round((health.last_tokens / max(1, health.token_cap)) * 10)))
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
-    bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}\033[0m"
+    bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}{RESET}"
     used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
     state_lbl = health.syndrome if health.syndrome != "healthy" else health.level
-    state = f"{col}♥ {health.score}%\033[0m" + (f" {col}{state_lbl}\033[0m" if health.level != "ok" else "")
+    state = f"{col}♥ {health.score}%{RESET}" + (f" {col}{state_lbl}{RESET}" if health.level != "ok" else "")
     tail = ""
     if health.level != "ok":
         cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
         if cmd:
-            tail = f"  {C_WARN}→ {cmd}\033[0m"
+            tail = f"  {C_WARN}→ {cmd}{RESET}"
     elif health.est_turns_left is not None:
-        tail = f"  {C_MUTED}~{health.est_turns_left} turns left\033[0m"
-    return f" {C_MUTED}context\033[0m {bar} {C_TEXT}{used}\033[0m  {state}{tail}"
+        tail = f"  {C_MUTED}~{health.est_turns_left} turns left{RESET}"
+    return f" {C_MUTED}context{RESET} {bar} {C_TEXT}{used}{RESET}  {state}{tail}"
 
 
 def _dock_quota_row(engine: WakeupEngine) -> str:
@@ -262,7 +263,7 @@ def _dock_quota_row(engine: WakeupEngine) -> str:
         col = _pct_col(min(vals))
         d7_s = f"{tilde}{d7:.0f}%" if d7 is not None else "—"
         h5_s = f"{tilde}{h5:.0f}%" if h5 is not None else "—"
-        return f"{C_TEXT}{name}\033[0m {col}{d7_s}/{h5_s}\033[0m"
+        return f"{C_TEXT}{name}{RESET} {col}{d7_s}/{h5_s}{RESET}"
 
     raw_agy = engine.store.read_agy_limits()
     now_s = time.time()
@@ -290,8 +291,8 @@ def _dock_quota_row(engine: WakeupEngine) -> str:
         parts.append(c_item)
 
     if not parts:
-        return f" {C_MUTED}quota   not synced yet  (/quota sync)\033[0m"
-    return f" {C_MUTED}quota\033[0m   {C_MUTED}7d/5h\033[0m  " + f" {C_MUTED}·\033[0m ".join(parts) + f"  {C_MUTED}(/quota sync)\033[0m"
+        return f" {C_MUTED}quota   not synced yet  (/quota sync){RESET}"
+    return f" {C_MUTED}quota{RESET}   {C_MUTED}7d/5h{RESET}  " + f" {C_MUTED}·{RESET} ".join(parts) + f"  {C_MUTED}(/quota sync){RESET}"
 
 
 def _dock_why_row(health) -> str:
@@ -300,15 +301,15 @@ def _dock_why_row(health) -> str:
         return ""
     reasons = [r.strip() for r in health.reason.split(";") if r.strip()]
     col = C_DANGER if health.level == "rot" else C_WARN
-    return f" {C_MUTED}why\033[0m     {col}" + f"\033[0m {C_MUTED}·\033[0m {col}".join(reasons) + "\033[0m"
+    return f" {C_MUTED}why{RESET}     {col}" + f"{RESET} {C_MUTED}·{RESET} {col}".join(reasons) + f"{RESET}"
 
 
 def _dock_sessions_row(working: int, unread: int, queued: int) -> str:
     parts = []
     if working:
-        parts.append(f"{C_ACCENT}● {working} working\033[0m")
+        parts.append(f"{C_ACCENT}● {working} working{RESET}")
     if unread:
-        parts.append(f"{C_OK}◆ {unread} unread\033[0m  {C_MUTED}(^O)\033[0m")
+        parts.append(f"{C_OK}◆ {unread} unread{RESET}  {C_MUTED}(^O){RESET}")
     if queued:
-        parts.append(f"{C_WARN}{queued} queued\033[0m  {C_MUTED}(/queue)\033[0m")
-    return (" " + f"  {C_MUTED}·\033[0m  ".join(parts)) if parts else ""
+        parts.append(f"{C_WARN}{queued} queued{RESET}  {C_MUTED}(/queue){RESET}")
+    return (" " + f"  {C_MUTED}·{RESET}  ".join(parts)) if parts else ""

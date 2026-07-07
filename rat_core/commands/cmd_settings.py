@@ -12,6 +12,7 @@ from rat_core.session import SessionConfig, session_key
 from rat_core.token_diet import format_diet_report, scout_candidate_targets
 from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, MODE_ORDER, _invalidate_toolbar_cache
 from rat_core.commands.registry import command
+from rat_core.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
 @command("/trim")
@@ -19,12 +20,12 @@ def _cmd_trim(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
     if not turns:
-        print("\033[2m  nothing to trim yet\033[0m")
+        print(f"{C_MUTED}  nothing to trim yet{RESET}")
         return CommandResult()
     before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
     ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
     _invalidate_toolbar_cache()
-    print(f"\033[32m  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept)\033[0m")
+    print(f"{C_OK}  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept){RESET}")
     return CommandResult()
 
 
@@ -64,29 +65,29 @@ def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
             saved = sync_to_store(store)
         except Exception as e:  # agy missing / timeout
             saved = {}
-            print(f"\033[31m  sync failed: {e}\033[0m")
+            print(f"{C_ERROR}  sync failed: {e}{RESET}")
         for lane, (d7, h5) in saved.items():
-            print(f"\033[36m  synced {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + "\033[0m")
+            print(f"{C_ACCENT}  synced {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + f"{RESET}")
         if not saved:
-            print("\033[33m  no quota lines parsed from `agy -p /usage`\033[0m")
+            print(f"{C_WARN}  no quota lines parsed from `agy -p /usage`{RESET}")
     elif len(parts) >= 3 and parts[1] == "credits":
         try:
             c_val = int(parts[2])
             store.write_credits(c_val)
-            print(f"\033[36m  saved AI credits: {c_val}\033[0m")
+            print(f"{C_ACCENT}  saved AI credits: {c_val}{RESET}")
         except ValueError:
-            print("\033[31m  invalid credit number\033[0m")
+            print(f"{C_ERROR}  invalid credit number{RESET}")
     elif len(parts) >= 3 and parts[1] in ("agy-claude", "agy-gemini", "agy-orch"):
         lane = "agy-gemini" if parts[1] == "agy-orch" else parts[1]
         try:
             d7 = int(parts[2].rstrip("%"))
             h5 = int(parts[3].rstrip("%")) if len(parts) >= 4 else None
             store.write_agy_limit(lane, d7, h5)
-            print(f"\033[36m  saved {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + "\033[0m")
+            print(f"{C_ACCENT}  saved {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + f"{RESET}")
         except ValueError:
-            print("\033[31m  invalid percentage\033[0m")
+            print(f"{C_ERROR}  invalid percentage{RESET}")
     else:
-        print("\033[33m  usage: /quota <agy-claude|agy-gemini|agy-orch> <7d%> [5h%]  or  /quota credits <amount>\033[0m")
+        print(f"{C_WARN}  usage: /quota <agy-claude|agy-gemini|agy-orch> <7d%> [5h%]  or  /quota credits <amount>{RESET}")
     _invalidate_toolbar_cache()
     return CommandResult()
 
@@ -94,13 +95,13 @@ def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/status")
 def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
     for r in ctx.engine.probe_runtimes():
-        dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
-        print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
+        dot = f"{C_OK}●{RESET}" if (r.available and r.healthy) else (f"{C_WARN}◐{RESET}" if r.available else f"{C_MUTED}○{RESET}")
+        print(f"  {dot} {r.name:<11} {C_MUTED}{r.note}{RESET}")
     wc = ctx.runtime.working_count()
     uc = ctx.sessions.unread_count()
     qc = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
     if wc or uc or qc:
-        print(f"  \033[2msessions: {wc} working · {uc} unread · {qc} queued here\033[0m")
+        print(f"  {C_MUTED}sessions: {wc} working · {uc} unread · {qc} queued here{RESET}")
     return CommandResult()
 
 
@@ -115,7 +116,7 @@ def _cmd_assist(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         ctx.sessions.state.assist_mode = not ctx.sessions.state.assist_mode
     store.save_state(ctx.sessions.state)
-    print(f"\033[36m  assist ▸ {'on' if ctx.sessions.state.assist_mode else 'off'}\033[0m")
+    print(f"{C_ACCENT}  assist ▸ {'on' if ctx.sessions.state.assist_mode else 'off'}{RESET}")
     return CommandResult()
 
 
@@ -130,7 +131,7 @@ def _cmd_lean(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         ctx.sessions.state.lean_mode = not ctx.sessions.state.lean_mode
     store.save_state(ctx.sessions.state)
-    print(f"\033[36m  lean ▸ {'on' if ctx.sessions.state.lean_mode else 'off'} (--disable-slash-commands)\033[0m")
+    print(f"{C_ACCENT}  lean ▸ {'on' if ctx.sessions.state.lean_mode else 'off'} (--disable-slash-commands){RESET}")
     return CommandResult()
 
 
@@ -154,11 +155,11 @@ def _cmd_agent(line: str, ctx: CommandContext) -> CommandResult | None:
         try:
             new_ag = ctx.engine.choose_agent(preferred=choice).agent
         except Exception as exc:
-            print(f"\033[31m  {exc}\033[0m")
+            print(f"{C_ERROR}  {exc}{RESET}")
             return CommandResult()
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(new_ag, cfg.model, cfg.mode, cfg.effort))
     _invalidate_toolbar_cache()
-    print(f"\033[36m  route ▸ {new_ag or 'auto (triage: on)'}\033[0m")
+    print(f"{C_ACCENT}  route ▸ {new_ag or 'auto (triage: on)'}{RESET}")
     return CommandResult()
 
 
@@ -177,7 +178,7 @@ def _cmd_model(line: str, ctx: CommandContext) -> CommandResult | None:
         _remember_model(ctx.sessions, cfg.agent, new_m)
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, new_m, cfg.mode, cfg.effort))
     _invalidate_toolbar_cache()
-    print(f"\033[36m  model ▸ {new_m or 'default'}\033[0m")
+    print(f"{C_ACCENT}  model ▸ {new_m or 'default'}{RESET}")
     return CommandResult()
 
 
@@ -194,7 +195,7 @@ def _cmd_mode(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         val = parts[1].strip().lower()
         if val not in valid_modes:
-            print(f"\033[33m  unknown mode `{val}` (choose: {', '.join(MODE_ORDER)})\033[0m")
+            print(f"{C_WARN}  unknown mode `{val}` (choose: {', '.join(MODE_ORDER)}){RESET}")
             return CommandResult()
         new_md = val
     _set_mode(ctx, new_md)
@@ -206,7 +207,7 @@ def _set_mode(ctx: CommandContext, mode: str) -> None:
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, mode, cfg.effort))
     _invalidate_toolbar_cache()
     ro = " (read-only enforced)" if mode != "build" else " (read/write)"
-    print(f"\033[36m  mode ▸ {mode}\033[0m\033[2m{ro}\033[0m")
+    print(f"{C_ACCENT}  mode ▸ {mode}{RESET}{C_MUTED}{ro}{RESET}")
 
 
 @command(*(f"/{m}" for m in MODE_ORDER), args=tuple(f"/{m}" for m in MODE_ORDER))
@@ -229,12 +230,12 @@ def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         val = parts[1].strip().lower()
         if val not in EFFORT_LEVELS:
-            print(f"\033[33m  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)})\033[0m")
+            print(f"{C_WARN}  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)}){RESET}")
             return CommandResult()
         new_ef = val
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, cfg.mode, new_ef))
     _invalidate_toolbar_cache()
-    print(f"\033[36m  effort ▸ {new_ef}\033[0m")
+    print(f"{C_ACCENT}  effort ▸ {new_ef}{RESET}")
     return CommandResult()
 
 
@@ -243,20 +244,20 @@ def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat_core.commands.table import EVERYDAY_HELP
 
     for group, items in EVERYDAY_HELP:
-        print(f"\n  \033[1m{group}\033[0m")
+        print(f"\n  {BOLD}{group}{RESET}")
         for key, desc in items:
-            print(f"    \033[36m{key:<10}\033[0m \033[2m{desc}\033[0m")
-    print("\n  \033[2m/help all for every command · /status for quotas\033[0m")
+            print(f"    {C_ACCENT}{key:<10}{RESET} {C_MUTED}{desc}{RESET}")
+    print(f"\n  {C_MUTED}/help all for every command · /status for quotas{RESET}")
     return CommandResult()
 
 
 @command("/help all")
 def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
     for cmd, desc in SLASH_COMMANDS:
-        print(f"  \033[36m{cmd:<12}\033[0m \033[2m{desc}\033[0m")
-    print("\033[2m  !<cmd>       run shell command inline (!git status, !pytest)\033[0m")
-    print("\033[2m  @file        attach file contents (Tab completes repo files)\033[0m")
-    print("\033[2m  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · Alt+Enter newline\033[0m")
+        print(f"  {C_ACCENT}{cmd:<12}{RESET} {C_MUTED}{desc}{RESET}")
+    print(f"{C_MUTED}  !<cmd>       run shell command inline (!git status, !pytest){RESET}")
+    print(f"{C_MUTED}  @file        attach file contents (Tab completes repo files){RESET}")
+    print(f"{C_MUTED}  Hotkeys:     ⇧Tab/^T mode · ^A agent · ^G pin · ^P proj · ^O switch · ^N new · ^X archive · ^R history · Alt+Enter newline{RESET}")
     return CommandResult()
 
 
@@ -267,10 +268,10 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
     h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
     if not turns or h.level == "ok":
-        print(f"\033[32m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
+        print(f"{C_OK}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
     else:
-        print(f"\033[33m  ♥ {h.score}% ({h.syndrome}) · {h.reason}\033[0m")
-        print(f"\033[2m  prescription: {h.prescription}\033[0m")
+        print(f"{C_WARN}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
+        print(f"{C_MUTED}  prescription: {h.prescription}{RESET}")
     return CommandResult()
 
 
@@ -278,7 +279,7 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_pin(line: str, ctx: CommandContext) -> CommandResult | None:
     raw_p = line[4:].strip()
     if not raw_p:
-        print("\033[2m  usage: /pin <prompt>  (or type @file#Symbol / @file:start-end inline; Tab completes both)\033[0m")
+        print(f"{C_MUTED}  usage: /pin <prompt>  (or type @file#Symbol / @file:start-end inline; Tab completes both){RESET}")
         return CommandResult()
     hits = scout_candidate_targets(raw_p, ctx.cwd)
     if hits:

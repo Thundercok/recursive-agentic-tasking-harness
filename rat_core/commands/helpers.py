@@ -10,6 +10,7 @@ from pathlib import Path
 from rat_core.commands.table import SLASH_COMMANDS
 from rat_core.session import SessionManager
 from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, RUNTIME_MODELS
+from rat_core.style import C_ACCENT, RESET
 
 
 def _short_cwd_for(p: Path) -> str:
@@ -72,7 +73,7 @@ def _fzf_pick(
     label_to_key = {lbl: k for k, lbl in items}
     comp = FuzzyWordCompleter(list(label_to_key.keys()))
     try:
-        ans = pt_prompt(ANSI(f"\033[36m{prompt_label} ▸\033[0m "), completer=comp).strip()
+        ans = pt_prompt(ANSI(f"{C_ACCENT}{prompt_label} ▸{RESET} "), completer=comp).strip()
         return label_to_key.get(ans), ""
     except (EOFError, KeyboardInterrupt):
         return None, ""
