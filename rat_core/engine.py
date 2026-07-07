@@ -1,0 +1,604 @@
+"""Pure headless multi-agent engine: auto-triage, routing, chat health, handoff, execution."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from rat_core.adapters import get_adapter
+from rat_core.adapters.base import AgentResult, Budget
+from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
+from rat_core.runlog import RunLogEntry, append_entry
+from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
+from rat_core.verifier import VerificationReport, verify_result
+from rat_core.vitals import estimate_tokens, is_correction
+from rat_core.worktree import cleanup_worktree, create_worktree
+
+ChatHealthLevel = Literal["ok", "drifting", "rot"]
+IntentKind = Literal["local", "repo"]
+
+_SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
+_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
+_REPO_SIGNAL_RE = re.compile(
+    r"(\.[a-z]{1,5}\b|/|\\|\b(?:git|commit|push|pull|diff|branch|merge|rebase|pytest|test|tests|"
+    r"fix|bug|error|traceback|refactor|implement|edit|modify|create|delete|build|run|install|"
+    r"deploy|script|function|class|module|file|folder|repo|code|patch|audit|benchmark|kaggle|"
+    r"sửa|viết|chạy|tạo|xóa|kiểm tra|lỗi|cập nhật|đẩy|gộp|tối ưu|code)\b)",
+    re.IGNORECASE,
+)
+
+
+def smooth_bar(remaining_pct: float, width: int = 10) -> str:
+    """80-step sub-block progress bar (visibly moves on every ~1.25% change)."""
+    clamped = max(0.0, min(100.0, remaining_pct))
+    eighths = round((clamped / 100.0) * width * 8)
+    full, rem = divmod(eighths, 8)
+    if full >= width:
+        return "█" * width
+    if rem > 0:
+        return ("█" * full) + _SUB_BLOCKS[rem] + ("░" * (width - full - 1))
+    return ("█" * full) + ("░" * (width - full))
+
+
+def diff_stats(diff_text: str) -> tuple[int, int, int]:
+    """Return (files_changed, insertions, deletions) from a unified git diff."""
+    files: set[str] = set()
+    adds = dels = 0
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            files.add(ln)
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            adds += 1
+        elif ln.startswith("-") and not ln.startswith("---"):
+            dels += 1
+    return len(files), adds, dels
+
+
+def classify_intent(prompt: str) -> IntentKind:
+    """Deterministic zero-cost triage: lightweight Q&A -> local Ollama; repo/code -> cloud agent."""
+    text = prompt.strip()
+    if not text:
+        return "local"
+    if len(text) >= 180 or "\n" in text:
+        return "repo"
+    if _REPO_SIGNAL_RE.search(text):
+        return "repo"
+    return "local"
+
+
+_AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
+_ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
+
+
+def expand_file_attachments(
+    prompt: str,
+    workdir: Path,
+    max_bytes_per_file: int = 24_000,
+    max_files: int = 4,
+) -> tuple[str, list[tuple[Path, int, bool]]]:
+    """Resolve `@rel/path` or dragged `/abs/path` tokens and attach bounded file contents.
+
+    Returns (expanded_prompt, [(path, line_count, truncated), ...]).
+    """
+    candidates: list[str] = []
+    for m in _AT_FILE_RE.finditer(prompt):
+        candidates.append(m.group(1))
+    for m in _ABS_PATH_RE.finditer(prompt):
+        candidates.append(m.group(1))
+
+    if not candidates:
+        return prompt, []
+
+    attached: list[tuple[Path, int, bool]] = []
+    blocks: list[str] = []
+    seen: set[Path] = set()
+
+    for raw in candidates:
+        if len(attached) >= max_files:
+            break
+        cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
+        p = Path(cleaned).expanduser()
+        if not p.is_absolute():
+            p = (workdir / p).resolve()
+        else:
+            p = p.resolve()
+        if p in seen or not p.is_file():
+            continue
+        seen.add(p)
+        try:
+            raw_bytes = p.read_bytes()
+            if b"\x00" in raw_bytes[:1024]:
+                continue  # skip binary files
+            truncated = len(raw_bytes) > max_bytes_per_file
+            text = raw_bytes[:max_bytes_per_file].decode("utf-8", errors="replace")
+            lines = text.splitlines()
+            rel = str(p.relative_to(workdir)) if p.is_relative_to(workdir) else str(p)
+            note = " (truncated)" if truncated else ""
+            blocks.append(f"--- File: {rel}{note} ---\n{text}")
+            attached.append((p, len(lines), truncated))
+        except Exception:
+            continue
+
+    if not blocks:
+        return prompt, []
+    return f"{prompt}\n\nAttached files:\n" + "\n\n".join(blocks), attached
+
+
+@dataclass(frozen=True)
+class RuntimeStatus:
+    name: str
+    available: bool
+    binary: str | None
+    healthy: bool
+    note: str
+    d7_rem: float | None = None
+    h5_rem: float | None = None
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    agent: str
+    reason: str
+    runtimes: tuple[RuntimeStatus, ...]
+    triaged_local: bool = False
+
+
+@dataclass(frozen=True)
+class ChatHealth:
+    level: ChatHealthLevel
+    turns: int
+    corrections: int
+    recent_corrections: int
+    verifier_flags: int
+    last_tokens: int
+    total_tokens: int
+    token_cap: int
+    remaining_tokens: int
+    reason: str
+
+    @property
+    def remaining_pct(self) -> float:
+        return max(0.0, min(100.0, (self.remaining_tokens / max(1, self.token_cap)) * 100.0))
+
+    def short_badge(self) -> str:
+        glyph = {"ok": "●", "drifting": "◐", "rot": "✕"}[self.level]
+        rem_k = f"{self.remaining_tokens // 1000}k left"
+        used_k = f"{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
+        fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
+        if self.level == "rot":
+            return f"{glyph} {rem_k} ({used_k}){fix_s} · /handoff"
+        if self.level == "drifting":
+            return f"{glyph} {rem_k} ({used_k}){fix_s}"
+        if self.last_tokens == 0:
+            return f"{glyph} {self.token_cap // 1000}k cap"
+        return f"{glyph} {rem_k} ({used_k}){fix_s}"
+
+
+@dataclass(frozen=True)
+class TurnOutcome:
+    task_id: str
+    result: AgentResult
+    verdict: VerificationReport
+    raw_path: Path
+    response_text: str
+    triaged_local: bool = False
+
+
+@dataclass(frozen=True)
+class HandoffOutcome:
+    new_chat_id: str
+    summary: str
+    tokens_before: int
+    tokens_after: int
+    used_ollama: bool
+
+
+def build_contextual_prompt(user_prompt: str, recent_turns: list[SessionTurn], max_chars: int = 2400) -> str:
+    if not recent_turns:
+        return user_prompt
+    blocks: list[str] = []
+    used = 0
+    for t in reversed(recent_turns[-5:]):
+        resp_snip = t.response.strip()
+        if len(resp_snip) > 500:
+            resp_snip = resp_snip[:500] + "..."
+        chunk = f"User: {t.prompt.strip()}\nAssistant ({t.agent}): {resp_snip}"
+        if used + len(chunk) > max_chars and blocks:
+            break
+        blocks.append(chunk)
+        used += len(chunk)
+    blocks.reverse()
+    return (
+        "Conversation context from earlier turns in this project:\n"
+        f"{'\n\n'.join(blocks)}\n\n"
+        f"Current user request:\n{user_prompt}"
+    )
+
+
+def score_candidate(outcome: TurnOutcome) -> tuple[int, int, int, float]:
+    rank = {"verified": 2, "low": 1, "rejected": 0}.get(outcome.verdict.status, 0)
+    return (
+        rank,
+        1 if outcome.result.exit_code == 0 else 0,
+        -len(outcome.verdict.unsupported_claims),
+        -outcome.result.wall_seconds,
+    )
+
+
+class WakeupEngine:
+    """Single headless engine powering both `wakeup` CLI subcommands and 2-pane TUI."""
+
+    def __init__(self, cfg: WakeupConfig | None = None, store: WorkspaceStore | None = None) -> None:
+        self.cfg = cfg or load_config()
+        self.store = store or WorkspaceStore(self.cfg)
+
+    # ── Runtime probing & routing ───────────────────────────────────────────
+
+    def probe_runtimes(self) -> tuple[RuntimeStatus, ...]:
+        h5_c, d7_c = self.store.read_claude_limits()
+        floor = self.cfg.quota_floor_pct
+        out: list[RuntimeStatus] = []
+
+        for name, bin_name in RUNTIME_BINARIES.items():
+            path = shutil.which(bin_name)
+            if not path:
+                out.append(RuntimeStatus(name, False, None, False, "not installed"))
+                continue
+
+            healthy = True
+            note = "ready"
+            d7_rem: float | None = None
+            h5_rem: float | None = None
+
+            if name in ("agy-claude", "agy-gemini"):
+                d7_rem, h5_rem = self.store.effective_agy_quota(name)
+                low: list[str] = []
+                if d7_rem is not None and d7_rem < floor:
+                    healthy = False
+                    low.append(f"7d {d7_rem:.0f}%")
+                if h5_rem is not None and h5_rem < floor:
+                    healthy = False
+                    low.append(f"5h {h5_rem:.0f}%")
+                if low:
+                    note = "quota low (" + ", ".join(low) + ")"
+                elif d7_rem is not None:
+                    note = f"7d {d7_rem:.0f}%" + (f" · 5h {h5_rem:.0f}%" if h5_rem is not None else "")
+            elif name == "claude":
+                d7_rem, h5_rem = d7_c, h5_c
+                low = []
+                if d7_rem is not None and d7_rem < floor:
+                    healthy = False
+                    low.append(f"7d {d7_rem:.0f}%")
+                if h5_rem is not None and h5_rem < floor:
+                    healthy = False
+                    low.append(f"5h {h5_rem:.0f}%")
+                if low:
+                    note = "quota low (" + ", ".join(low) + ")"
+                elif d7_rem is not None or h5_rem is not None:
+                    note = f"7d {d7_rem:.0f}% · 5h {h5_rem:.0f}%" if (d7_rem is not None and h5_rem is not None) else "ready"
+            elif name == "gemini":
+                if not os.environ.get("GEMINI_API_KEY"):
+                    healthy = False
+                    note = "needs GEMINI_API_KEY"
+            elif name == "ollama":
+                note = f"local · 0 quota · {self.cfg.local_model}"
+
+            out.append(RuntimeStatus(name, True, path, healthy, note, d7_rem=d7_rem, h5_rem=h5_rem))
+        return tuple(out)
+
+    def choose_agent(
+        self,
+        prompt: str = "",
+        preferred: str | None = None,
+        local_only: bool = False,
+        runtimes: tuple[RuntimeStatus, ...] | None = None,
+    ) -> RouteDecision:
+        probed = runtimes if runtimes is not None else self.probe_runtimes()
+        by_name = {r.name: r for r in probed}
+
+        if preferred:
+            aliases = {"agy": "agy-claude", "antigravity": "agy-claude", "claude_code": "claude", "local": "ollama"}
+            key = aliases.get(preferred.strip().lower(), preferred.strip().lower())
+            st = by_name.get(key)
+            if st is None:
+                raise ValueError(f"Unknown agent `{preferred}` (known: {', '.join(by_name)})")
+            if not st.available:
+                raise RuntimeError(f"Agent `{key}` not found on PATH.")
+            return RouteDecision(agent=key, reason=f"pinned ({st.note})", runtimes=probed)
+
+        if local_only:
+            st = by_name.get("ollama")
+            if not st or not st.available:
+                raise RuntimeError("`ollama` not found on PATH for --local.")
+            return RouteDecision(agent="ollama", reason="forced --local (0 quota)", runtimes=probed, triaged_local=True)
+
+        # Auto-triage lightweight non-repo prompts to local Ollama (0 cloud quota!)
+        if prompt and self.cfg.auto_triage and classify_intent(prompt) == "local":
+            st = by_name.get("ollama")
+            if st and st.available:
+                return RouteDecision(
+                    agent="ollama",
+                    reason="auto-triage (light Q&A -> 0 quota local)",
+                    runtimes=probed,
+                    triaged_local=True,
+                )
+
+        for name in self.cfg.default_order:
+            st = by_name.get(name)
+            if st and st.available and st.healthy:
+                return RouteDecision(agent=name, reason=f"auto ({st.note})", runtimes=probed)
+
+        for name in self.cfg.default_order:
+            st = by_name.get(name)
+            if st and st.available:
+                return RouteDecision(agent=name, reason=f"fallback ({st.note})", runtimes=probed)
+
+        raise RuntimeError("No supported agent CLI found on PATH.")
+
+    # ── Chat Health & Zero-Quota Handoff ────────────────────────────────────
+
+    def assess_chat_health(self, turns: list[SessionTurn]) -> ChatHealth:
+        cap = self.cfg.chat_token_cap
+        n = len(turns)
+        if n == 0:
+            return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, "fresh chat")
+
+        corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
+        recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
+        verifier_flags = sum(1 for t in turns if t.verdict and t.verdict != "verified")
+
+        token_vals = [t.tokens for t in turns if isinstance(t.tokens, int) and t.tokens > 0]
+        if token_vals:
+            last_tokens = token_vals[-1]
+            total_tokens = sum(token_vals)
+        else:
+            est = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
+            last_tokens = est
+            total_tokens = est
+
+        remaining = max(0, cap - last_tokens)
+        used_ratio = last_tokens / max(1, cap)
+
+        rot_reasons: list[str] = []
+        if used_ratio >= 0.85:
+            rot_reasons.append(f"near {cap // 1000}k cap ({last_tokens // 1000}k ctx)")
+        if recent_corrections >= 2:
+            rot_reasons.append(f"{recent_corrections} corrections in last 4 turns")
+        if corrections >= 4:
+            rot_reasons.append(f"{corrections} total corrections")
+        if verifier_flags >= 3:
+            rot_reasons.append(f"{verifier_flags} unverified turns")
+        if rot_reasons:
+            return ChatHealth("rot", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "; ".join(rot_reasons))
+
+        warn: list[str] = []
+        if used_ratio >= 0.65:
+            warn.append(f"{int(used_ratio * 100)}% of {cap // 1000}k cap")
+        if corrections >= 2:
+            warn.append(f"{corrections} corrections")
+        if n >= 12:
+            warn.append(f"{n} turns")
+        if verifier_flags >= 1:
+            warn.append(f"{verifier_flags} unverified turn")
+        if warn:
+            return ChatHealth("drifting", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "; ".join(warn))
+
+        return ChatHealth("ok", n, corrections, recent_corrections, verifier_flags, last_tokens, total_tokens, cap, remaining, "healthy")
+
+    def run_handoff(
+        self,
+        project_dir: Path,
+        old_chat_id: str,
+        state: WakeupState,
+        use_ollama: bool = True,
+        timeout: float = 25.0,
+    ) -> HandoffOutcome:
+        turns = self.store.load_turns(project_dir, chat_id=old_chat_id)
+        health = self.assess_chat_health(turns)
+        tokens_before = max(health.last_tokens, sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns))
+
+        files: list[str] = []
+        seen_f: set[str] = set()
+        for t in turns:
+            for m in _DIFF_FILE_RE.finditer(t.diff or ""):
+                p = m.group(1).strip()
+                if p and p != "/dev/null" and p not in seen_f:
+                    seen_f.add(p)
+                    files.append(p)
+
+        used_ollama = False
+        summary = ""
+        if turns and use_ollama and shutil.which("ollama"):
+            snippets = [
+                f"[{i}] User: {t.prompt.strip()[:220]}\nAgent ({t.agent}, {t.verdict}): {t.response.strip()[:260]}"
+                for i, t in enumerate(turns[-10:], 1)
+            ]
+            prompt = (
+                "Distill this coding session into a CLEAN, FACTUAL handoff for a fresh chat.\n"
+                "STRICT RULES:\n"
+                "- DROP failed attempts, apologies, dead ends, and user corrections.\n"
+                "- Keep ONLY 4 short bullet lines: Goal, Confirmed State, Files, Next Step.\n"
+                "- Max 120 words total. No preamble.\n\n"
+                f"Project: {project_dir.name}\n"
+                f"Diff files: {', '.join(files[:8]) if files else 'none'}\n\n"
+                + "\n\n".join(snippets)
+            )
+            try:
+                proc = subprocess.run(
+                    ["ollama", "run", self.cfg.local_model, prompt],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+                if proc.returncode == 0 and len(proc.stdout.strip()) >= 20:
+                    summary = proc.stdout.strip()
+                    used_ollama = True
+            except Exception:
+                pass
+
+        if not summary:
+            goal = turns[0].prompt.strip().splitlines()[0][:140] if turns else "(none)"
+            verified = [t for t in turns if t.verdict == "verified" and t.response.strip()]
+            last_good = verified[-1].response.strip().splitlines()[0][:180] if verified else "(none)"
+            summary = (
+                f"Project: {project_dir.name}\n"
+                f"Goal: {goal}\n"
+                f"State: {last_good}\n"
+                f"Files: {', '.join(files[:8]) if files else '(none)'}"
+            )
+
+        tokens_after = estimate_tokens(summary)
+        old_title = self.store.get_chat_title(project_dir, old_chat_id)
+        new_cid = self.store.create_chat(project_dir, state, title=f"handoff: {old_title[:24]}")
+        self.store.append_turn(
+            project_dir,
+            SessionTurn.make(
+                agent="handoff",
+                prompt="[State Handoff from previous chat]",
+                response=summary,
+                verdict="verified",
+                tokens=tokens_after,
+            ),
+            chat_id=new_cid,
+        )
+        return HandoffOutcome(new_cid, summary, tokens_before, tokens_after, used_ollama)
+
+    # ── Task Execution (single turn & parallel race) ────────────────────────
+
+    def execute_once(
+        self,
+        agent: str,
+        prompt: str,
+        workdir: Path,
+        budget: Budget | None = None,
+        model: str | None = None,
+        use_worktree: bool = True,
+        keep_worktree: bool = False,
+        conversation_id: str | None = None,
+        triaged_local: bool = False,
+        on_delta=None,
+    ) -> TurnOutcome:
+        b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
+        task_id = f"wakeup-{agent}-{uuid.uuid4().hex[:6]}"
+        is_git = (workdir / ".git").exists()
+        wt = create_worktree(workdir, task_id) if (is_git and use_worktree) else None
+        run_dir = wt.path if wt else workdir
+        self.cfg.raw_dir.mkdir(parents=True, exist_ok=True)
+        raw_out = self.cfg.raw_dir / f"{task_id}.json"
+
+        try:
+            eff_model = model or (self.cfg.local_model if agent == "ollama" else None)
+            adp = get_adapter(agent, model=eff_model, conversation_id=conversation_id)
+            if on_delta is not None and agent in ("agy", "agy-claude", "agy-gemini", "ollama"):
+                res = adp.run(prompt, run_dir, b, on_delta=on_delta)  # type: ignore[call-arg]
+            else:
+                res = adp.run(prompt, run_dir, b)
+            verdict = verify_result(res)
+            resp_text = "\n".join(res.reported_claims) if res.reported_claims else res.stdout.strip()
+
+            raw_out.write_text(
+                json.dumps(
+                    {
+                        "task_id": task_id,
+                        "agent": res.agent_name,
+                        "version": res.agent_version,
+                        "workdir": str(workdir),
+                        "task": prompt,
+                        "exit_code": res.exit_code,
+                        "stdout": res.stdout,
+                        "stderr": res.stderr,
+                        "diff": res.diff,
+                        "verdict": verdict.status,
+                        "unsupported_claims": verdict.unsupported_claims,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            append_entry(
+                self.cfg.runlog_file,
+                RunLogEntry(
+                    task_id=task_id,
+                    agent=res.agent_name,
+                    version=res.agent_version,
+                    budget={"max_steps": b.max_steps, "max_seconds": b.max_seconds, "max_tokens": b.max_tokens},
+                    tokens=res.tokens,
+                    seconds=res.wall_seconds,
+                    verdict=verdict.status,
+                    raw_log_paths=[str(raw_out)],
+                ),
+            )
+            if agent in ("agy-claude", "agy-gemini") and res.tokens:
+                self.store.record_agy_usage(agent, res.tokens)
+
+            return TurnOutcome(task_id, res, verdict, raw_out, resp_text, triaged_local=triaged_local)
+        finally:
+            if wt is not None and not keep_worktree:
+                cleanup_worktree(wt)
+
+    def execute_chat_turn(
+        self,
+        prompt: str,
+        workdir: Path,
+        chat_id: str,
+        state: WakeupState,
+        pinned_agent: str | None = None,
+        on_delta=None,
+    ) -> TurnOutcome:
+        decision = self.choose_agent(prompt=prompt, preferred=pinned_agent)
+        agent = decision.agent
+        conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if agent.startswith("agy") else None
+        full_prompt = prompt if conv_id else build_contextual_prompt(prompt, self.store.load_turns(workdir, chat_id=chat_id, limit=5))
+
+        outcome = self.execute_once(
+            agent=agent,
+            prompt=full_prompt,
+            workdir=workdir,
+            use_worktree=False,
+            conversation_id=conv_id,
+            triaged_local=decision.triaged_local,
+            on_delta=on_delta,
+        )
+        if outcome.result.conversation_id and agent.startswith("agy"):
+            self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
+
+        self.store.append_turn(
+            workdir,
+            SessionTurn.make(
+                agent=outcome.result.agent_name,
+                prompt=prompt,
+                response=outcome.response_text,
+                verdict=outcome.verdict.status,
+                diff=outcome.result.diff,
+                tokens=outcome.result.tokens,
+            ),
+            chat_id=chat_id,
+        )
+        self.store.set_active_chat(workdir, chat_id, state)
+        return outcome
+
+    def execute_race(
+        self,
+        agents: list[str],
+        prompt: str,
+        workdir: Path,
+        budget: Budget | None = None,
+    ) -> tuple[list[TurnOutcome], TurnOutcome]:
+        with ThreadPoolExecutor(max_workers=len(agents)) as pool:
+            futs = [
+                pool.submit(self.execute_once, ag, prompt, workdir, budget, None, True, False, None, False)
+                for ag in agents
+            ]
+            outcomes = [f.result() for f in futs]
+        winner = max(outcomes, key=score_candidate)
+        return outcomes, winner

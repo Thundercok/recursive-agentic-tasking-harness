@@ -1,0 +1,89 @@
+"""Deterministic v0 raw-evidence verifier for rat_core.
+
+Never trusts an agent's self-report. Checks:
+  (a) Claimed tests were actually executed and passed in raw stdout/stderr (no failures/errors).
+  (b) Claimed file paths actually appear in the git diff.
+  (c) Numbers cited in reported_claims appear verbatim in the raw logs.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Literal
+
+from rat_core.adapters.base import AgentResult
+
+VerdictStatus = Literal["verified", "low", "rejected"]
+
+_TEST_CLAIM_RE = re.compile(r"\b(all\s+tests?\s+pass\w*|tests?\s+pass\w*|pytest\s+pass\w*)\b", re.IGNORECASE)
+_TEST_PASS_RAW_RE = re.compile(r"\b\d+\s+passed\b|\bOK\b", re.IGNORECASE)
+_TEST_FAIL_RAW_RE = re.compile(r"\b\d+\s+failed\b|\bFAILED\b|\bERROR\b|\bAssertionError\b")
+_FILE_REF_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.(?:py|md|json|yaml|yml|toml|txt|sh))\b")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_./-])")
+_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
+
+
+@dataclass
+class VerificationReport:
+    status: VerdictStatus
+    unsupported_claims: list[str] = field(default_factory=list)
+    checks: dict[str, bool] = field(default_factory=dict)
+
+
+def _extract_diff_files(diff_text: str) -> set[str]:
+    files: set[str] = set()
+    for m in _DIFF_FILE_RE.finditer(diff_text):
+        p = m.group(1).strip()
+        if p and p != "/dev/null":
+            files.add(p)
+    return files
+
+
+def verify_result(result: AgentResult) -> VerificationReport:
+    """Verify an AgentResult strictly against raw stdout/stderr and git diff."""
+    raw_log = f"{result.stdout}\n{result.stderr}"
+    diff_files = _extract_diff_files(result.diff)
+    unsupported: list[str] = []
+
+    tests_checked = True
+    files_checked = True
+    numbers_checked = True
+
+    has_raw_test_pass = bool(_TEST_PASS_RAW_RE.search(raw_log))
+    has_raw_test_fail = bool(_TEST_FAIL_RAW_RE.search(raw_log)) or (result.exit_code != 0)
+
+    for claim in result.reported_claims:
+        # (a) Test-pass claim check
+        if _TEST_CLAIM_RE.search(claim):
+            if has_raw_test_fail or not has_raw_test_pass:
+                tests_checked = False
+                unsupported.append(f"test_claim_contradicted: {claim}")
+
+        # (b) Claimed file paths must exist in git diff
+        for fref in _FILE_REF_RE.findall(claim):
+            if not any(df == fref or df.endswith("/" + fref) or fref.endswith("/" + df) for df in diff_files):
+                files_checked = False
+                unsupported.append(f"file_not_in_diff({fref}): {claim}")
+
+        # (c) Numbers in claim must appear in raw logs
+        for num in _NUMBER_RE.findall(claim):
+            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])", raw_log):
+                numbers_checked = False
+                unsupported.append(f"number_not_in_raw_log({num}): {claim}")
+
+    if unsupported:
+        status: VerdictStatus = "rejected" if (not tests_checked or result.exit_code != 0) else "low"
+    elif result.exit_code != 0:
+        status = "rejected"
+    else:
+        status = "verified"
+
+    return VerificationReport(
+        status=status,
+        unsupported_claims=unsupported,
+        checks={
+            "tests_passed_in_raw": tests_checked,
+            "files_in_diff": files_checked,
+            "numbers_in_raw": numbers_checked,
+        },
+    )

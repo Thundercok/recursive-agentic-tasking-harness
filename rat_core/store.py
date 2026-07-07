@@ -1,0 +1,504 @@
+"""Atomic single-source-of-truth persistence for projects, chats, turns, and quotas."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rat_core.config import (
+    DEFAULT_TOKENS_PER_PCT_5H,
+    DEFAULT_TOKENS_PER_PCT_7D,
+    WakeupConfig,
+    load_config,
+)
+
+
+@dataclass
+class WakeupState:
+    last_project: str | None = None
+    pinned_agent: str | None = None
+    recent_projects: list[str] | None = None
+    active_chats: dict[str, str] | None = None
+    conversation_ids: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class ChatMeta:
+    chat_id: str
+    title: str
+    updated_at: str
+    turns: int
+    last_agent: str = ""
+
+
+@dataclass
+class SessionTurn:
+    timestamp: str
+    agent: str
+    prompt: str
+    response: str
+    verdict: str
+    diff: str = ""
+    tokens: int | None = None
+
+    @classmethod
+    def make(
+        cls,
+        agent: str,
+        prompt: str,
+        response: str,
+        verdict: str,
+        diff: str = "",
+        tokens: int | None = None,
+    ) -> "SessionTurn":
+        return cls(
+            timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            agent=agent,
+            prompt=prompt,
+            response=response,
+            verdict=verdict,
+            diff=diff,
+            tokens=tokens,
+        )
+
+
+def _atomic_write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def project_slug(project_dir: Path) -> str:
+    digest = hashlib.sha1(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:8]
+    raw = f"{project_dir.name}_{digest}"
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
+
+
+class WorkspaceStore:
+    """Cohesive store for wakeup workspace state, multi-chat threads, and quota caches."""
+
+    def __init__(self, cfg: WakeupConfig | None = None) -> None:
+        self.cfg = cfg or load_config()
+
+    # ── Global workspace state ──────────────────────────────────────────────
+
+    def load_state(self) -> WakeupState:
+        p = self.cfg.state_file
+        if not p.is_file():
+            return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
+            recent = data.get("recent_projects")
+            ac = data.get("active_chats")
+            cids = data.get("conversation_ids")
+            return WakeupState(
+                last_project=data.get("last_project"),
+                pinned_agent=data.get("pinned_agent"),
+                recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
+                active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
+                conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
+            )
+        except Exception:
+            return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
+
+    def save_state(self, state: WakeupState) -> None:
+        _atomic_write_json(
+            self.cfg.state_file,
+            {
+                "last_project": state.last_project,
+                "pinned_agent": state.pinned_agent,
+                "recent_projects": (state.recent_projects or [])[:12],
+                "active_chats": state.active_chats or {},
+                "conversation_ids": state.conversation_ids or {},
+            },
+        )
+
+    def record_project_visit(self, project_dir: Path, state: WakeupState) -> WakeupState:
+        resolved = str(project_dir.resolve())
+        recent = [p for p in (state.recent_projects or []) if p != resolved]
+        recent.insert(0, resolved)
+        state.last_project = resolved
+        state.recent_projects = recent[:12]
+        self.save_state(state)
+        return state
+
+    # ── Project list (explicitly added/visited only — never dumps ~/Documents/Github) ──
+
+    def discover_projects(self, state: WakeupState | None = None) -> list[Path]:
+        st = state if state is not None else self.load_state()
+        seen: set[Path] = set()
+        repos: list[Path] = []
+        for raw in st.recent_projects or []:
+            p = Path(raw).expanduser()
+            if p.is_dir():
+                res = p.resolve()
+                if res not in seen:
+                    seen.add(res)
+                    repos.append(res)
+        return repos
+
+    def add_project(self, project_dir: Path, state: WakeupState) -> Path:
+        resolved = project_dir.expanduser().resolve()
+        if not resolved.is_dir():
+            raise FileNotFoundError(f"Directory not found: {resolved}")
+        self.record_project_visit(resolved, state)
+        return resolved
+
+    def remove_project(self, query: str, state: WakeupState) -> Path | None:
+        target = self.resolve_project(query, state)
+        if target is None:
+            return None
+        t_str = str(target.resolve())
+        state.recent_projects = [p for p in (state.recent_projects or []) if p != t_str]
+        if state.last_project == t_str:
+            state.last_project = state.recent_projects[0] if state.recent_projects else None
+        self.save_state(state)
+        return target
+
+    def resolve_project(self, query: str, state: WakeupState | None = None) -> Path | None:
+        q = query.strip()
+        if not q:
+            return None
+        direct = Path(q).expanduser()
+        if direct.is_dir():
+            return direct.resolve()
+        pool = self.discover_projects(state)
+        if q.isdigit():
+            idx = int(q) - 1
+            return pool[idx] if 0 <= idx < len(pool) else None
+        low = q.lower()
+        exact = [p for p in pool if p.name.lower() == low]
+        if exact:
+            return exact[0]
+        partial = [p for p in pool if low in p.name.lower()]
+        return partial[0] if partial else None
+
+    # ── Multi-chat per project ──────────────────────────────────────────────
+
+    def _project_dir(self, project_dir: Path) -> Path:
+        slug = project_slug(project_dir)
+        d = self.cfg.sessions_dir / slug
+        legacy = self.cfg.sessions_dir / f"{slug}.jsonl"
+        if legacy.is_file():
+            d.mkdir(parents=True, exist_ok=True)
+            dest = d / "default.jsonl"
+            if not dest.exists():
+                legacy.rename(dest)
+        return d
+
+    def _titles_file(self, project_dir: Path) -> Path:
+        return self._project_dir(project_dir) / "_chats.json"
+
+    def _archived_file(self, project_dir: Path) -> Path:
+        return self._project_dir(project_dir) / "_archived.json"
+
+    def _load_archived(self, project_dir: Path) -> list[str]:
+        af = self._archived_file(project_dir)
+        if not af.is_file():
+            return []
+        try:
+            d = json.loads(af.read_text(encoding="utf-8"))
+            return [str(x) for x in d] if isinstance(d, list) else []
+        except Exception:
+            return []
+
+    def archive_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> str:
+        """Archive a chat (non-destructive) and switch active chat to another or a fresh one."""
+        arch = self._load_archived(project_dir)
+        if chat_id not in arch:
+            arch.append(chat_id)
+            _atomic_write_json(self._archived_file(project_dir), arch)
+        remaining = self.list_chats(project_dir)
+        next_cid = remaining[0].chat_id if remaining else self.create_chat(project_dir, state)
+        self.set_active_chat(project_dir, next_cid, state)
+        return next_cid
+
+    def unarchive_last_chat(self, project_dir: Path, state: WakeupState) -> str | None:
+        """Restore the most recently archived chat in `project_dir`."""
+        arch = self._load_archived(project_dir)
+        if not arch:
+            return None
+        restored = arch.pop()
+        _atomic_write_json(self._archived_file(project_dir), arch)
+        self.set_active_chat(project_dir, restored, state)
+        return restored
+
+    def _load_titles(self, project_dir: Path) -> dict[str, str]:
+        tf = self._titles_file(project_dir)
+        if not tf.is_file():
+            return {}
+        try:
+            d = json.loads(tf.read_text(encoding="utf-8"))
+            return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _chat_file(self, project_dir: Path, chat_id: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
+        return self._project_dir(project_dir) / f"{safe}.jsonl"
+
+    def list_chats(self, project_dir: Path, include_archived: bool = False) -> list[ChatMeta]:
+        pdir = self._project_dir(project_dir)
+        if not pdir.is_dir():
+            return []
+        archived = set() if include_archived else set(self._load_archived(project_dir))
+        titles = self._load_titles(project_dir)
+        chats: list[ChatMeta] = []
+        for fp in pdir.glob("*.jsonl"):
+            cid = fp.stem
+            if cid in archived:
+                continue
+            turns = self.load_turns(project_dir, chat_id=cid, limit=0)
+            title = titles.get(cid) or (turns[0].prompt.strip().splitlines()[0][:52] if turns else cid)
+            updated = (
+                turns[-1].timestamp
+                if turns
+                else datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
+            )
+            chats.append(ChatMeta(cid, title, updated, len(turns), turns[-1].agent if turns else ""))
+        seen = {c.chat_id for c in chats}
+        for cid, title in titles.items():
+            if cid not in seen and cid not in archived:
+                chats.append(ChatMeta(cid, title, "", 0, ""))
+        chats.sort(key=lambda c: c.updated_at, reverse=True)
+        return chats
+
+    def create_chat(self, project_dir: Path, state: WakeupState, title: str | None = None) -> str:
+        cid = f"c-{uuid.uuid4().hex[:6]}"
+        if title and title.strip():
+            titles = self._load_titles(project_dir)
+            titles[cid] = title.strip()[:60]
+            _atomic_write_json(self._titles_file(project_dir), titles)
+        self.set_active_chat(project_dir, cid, state)
+        return cid
+
+    def rename_chat(self, project_dir: Path, chat_id: str, new_title: str) -> None:
+        titles = self._load_titles(project_dir)
+        titles[chat_id] = new_title.strip()[:60]
+        _atomic_write_json(self._titles_file(project_dir), titles)
+
+    def get_active_chat(self, project_dir: Path, state: WakeupState) -> str:
+        slug = project_slug(project_dir)
+        if state.active_chats and slug in state.active_chats:
+            return state.active_chats[slug]
+        chats = self.list_chats(project_dir)
+        return chats[0].chat_id if chats else "default"
+
+    def set_active_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> None:
+        if state.active_chats is None:
+            state.active_chats = {}
+        state.active_chats[project_slug(project_dir)] = chat_id
+        self.save_state(state)
+
+    def get_chat_title(self, project_dir: Path, chat_id: str) -> str:
+        titles = self._load_titles(project_dir)
+        if chat_id in titles:
+            return titles[chat_id]
+        turns = self.load_turns(project_dir, chat_id=chat_id, limit=0)
+        if turns:
+            return turns[0].prompt.strip().splitlines()[0][:40]
+        return "new chat" if chat_id.startswith("c-") else chat_id
+
+    # ── Turns & Conversation IDs ────────────────────────────────────────────
+
+    def load_turns(self, project_dir: Path, chat_id: str = "default", limit: int = 0) -> list[SessionTurn]:
+        fp = self._chat_file(project_dir, chat_id)
+        if not fp.is_file():
+            return []
+        turns: list[SessionTurn] = []
+        for ln in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                d = json.loads(ln)
+                turns.append(
+                    SessionTurn(
+                        timestamp=str(d.get("timestamp", "")),
+                        agent=str(d.get("agent", "")),
+                        prompt=str(d.get("prompt", "")),
+                        response=str(d.get("response", "")),
+                        verdict=str(d.get("verdict", "")),
+                        diff=str(d.get("diff", "")),
+                        tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
+                    )
+                )
+            except Exception:
+                continue
+        return turns[-limit:] if limit > 0 else turns
+
+    def append_turn(self, project_dir: Path, turn: SessionTurn, chat_id: str = "default") -> Path:
+        fp = self._chat_file(project_dir, chat_id)
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        with fp.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
+        return fp
+
+    def get_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> str | None:
+        key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
+        return (state.conversation_ids or {}).get(key)
+
+    def set_conversation_id(
+        self,
+        project_dir: Path,
+        agent: str,
+        conversation_id: str,
+        state: WakeupState,
+        chat_id: str = "default",
+    ) -> None:
+        if state.conversation_ids is None:
+            state.conversation_ids = {}
+        state.conversation_ids[f"{project_slug(project_dir)}:{chat_id}:{agent}"] = conversation_id
+        self.save_state(state)
+
+    # ── Quotas (Claude cache + Adaptive Antigravity tracker) ────────────────
+
+    def read_claude_limits(self) -> tuple[float | None, float | None]:
+        """Return (five_hour_rem%, seven_day_rem%) from cached Claude rate limits."""
+        p = self.cfg.claude_limits_file
+        if not p.is_file():
+            return None, None
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            h5 = d.get("five_hour_used")
+            d7 = d.get("seven_day_used")
+            h5_r = max(0.0, 100.0 - float(h5)) if h5 is not None else None
+            d7_r = max(0.0, 100.0 - float(d7)) if d7 is not None else None
+            return h5_r, d7_r
+        except Exception:
+            return None, None
+
+    def read_agy_limits(self) -> dict[str, dict[str, int | float]]:
+        p = self.cfg.agy_limits_file
+        if not p.is_file():
+            return {}
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _scan_ide_tokens(self) -> tuple[dict[str, int], dict[str, int]]:
+        """Scan Antigravity IDE transcript.jsonl files (last 7d) for per-file token totals by family."""
+        root = Path.home() / ".gemini" / "antigravity" / "brain"
+        if not root.is_dir():
+            return {}, {}
+        cutoff = time.time() - 7 * 86400
+        claude_map: dict[str, int] = {}
+        gemini_map: dict[str, int] = {}
+        for fp in root.glob("*/.system_generated/logs/transcript.jsonl"):
+            try:
+                if fp.stat().st_mtime < cutoff:
+                    continue
+                c_sum = g_sum = 0
+                for ln in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if "PLANNER_RESPONSE" not in ln:
+                        continue
+                    try:
+                        o = json.loads(ln)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(o, dict) or o.get("type") != "PLANNER_RESPONSE":
+                        continue
+                    # Weighted effective tokens (cache_read weighted 0.1x to reflect actual quota burn)
+                    tok = int(o.get("input_tokens") or 0) + int(o.get("output_tokens") or 0) + int((o.get("cache_read_tokens") or 0) * 0.1)
+                    if tok <= 0:
+                        continue
+                    m = str(o.get("model") or "").lower()
+                    if "claude" in m or "gpt" in m:
+                        c_sum += tok
+                    else:
+                        g_sum += tok
+                if c_sum:
+                    claude_map[str(fp)] = c_sum
+                if g_sum:
+                    gemini_map[str(fp)] = g_sum
+            except Exception:
+                continue
+        return claude_map, gemini_map
+
+    def write_agy_limit(self, lane: str, seven_day_rem: int, five_hour_rem: int | None = None) -> None:
+        data = self.read_agy_limits()
+        prev = data.get(lane) if isinstance(data.get(lane), dict) else {}
+        new_7d = max(0, min(100, int(seven_day_rem)))
+        new_5h = max(0, min(100, int(five_hour_rem))) if five_hour_rem is not None else None
+
+        tpp_7d = int(prev.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D)
+        tpp_5h = int(prev.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H)
+        spent = int(prev.get("spent_tokens") or 0)
+
+        prev_7d = prev.get("seven_day_rem")
+        if isinstance(prev_7d, (int, float)) and spent >= 50_000 and prev_7d > new_7d:
+            tpp_7d = max(50_000, int(spent / (prev_7d - new_7d)))
+        prev_5h = prev.get("five_hour_rem")
+        if new_5h is not None and isinstance(prev_5h, (int, float)) and spent >= 50_000 and prev_5h > new_5h:
+            tpp_5h = max(20_000, int(spent / (prev_5h - new_5h)))
+
+        c_map, g_map = self._scan_ide_tokens()
+        ide_baseline = c_map if lane == "agy-claude" else g_map
+
+        entry: dict[str, object] = {
+            "seven_day_rem": new_7d,
+            "spent_tokens": 0,
+            "tokens_per_pct_7d": tpp_7d,
+            "tokens_per_pct_5h": tpp_5h,
+            "ide_baseline": ide_baseline,
+            "updated_at": int(time.time()),
+        }
+        if new_5h is not None:
+            entry["five_hour_rem"] = new_5h
+        elif isinstance(prev_5h, (int, float)):
+            entry["five_hour_rem"] = int(prev_5h)
+
+        data[lane] = entry  # type: ignore[assignment]
+        _atomic_write_json(self.cfg.agy_limits_file, data)
+
+    def record_agy_usage(self, lane: str, tokens: int | None) -> None:
+        if not tokens or tokens <= 0 or lane not in ("agy-claude", "agy-gemini"):
+            return
+        data = self.read_agy_limits()
+        entry = data.get(lane)
+        if not isinstance(entry, dict):
+            return
+        entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
+        data[lane] = entry
+        _atomic_write_json(self.cfg.agy_limits_file, data)
+
+    def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:
+        data = self.read_agy_limits()
+        entry = data.get(lane)
+        if not isinstance(entry, dict):
+            return None, None
+        base_7d = entry.get("seven_day_rem")
+        base_5h = entry.get("five_hour_rem")
+        spent = int(entry.get("spent_tokens") or 0)
+
+        # Auto-sync delta tokens spent in Antigravity IDE since calibration watermark
+        ide_base = entry.get("ide_baseline")
+        if isinstance(ide_base, dict):
+            c_map, g_map = self._scan_ide_tokens()
+            cur_map = c_map if lane == "agy-claude" else g_map
+            ide_delta = sum(max(0, tok - int(ide_base.get(fp, 0))) for fp, tok in cur_map.items())
+            spent += ide_delta
+
+        tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
+        tpp_5h = max(1, int(entry.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H))
+        age_s = max(0, int(time.time()) - int(entry.get("updated_at") or 0))
+
+        eff_7d = (
+            max(0.0, min(100.0, float(base_7d) - (spent / tpp_7d)))
+            if isinstance(base_7d, (int, float))
+            else None
+        )
+        eff_5h: float | None = None
+        if isinstance(base_5h, (int, float)):
+            eff_5h = 100.0 if age_s >= 5 * 3600 else max(0.0, min(100.0, float(base_5h) - (spent / tpp_5h)))
+        return eff_7d, eff_5h

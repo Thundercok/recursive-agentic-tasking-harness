@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Thundercok/deterministic-local-assistant/schemas/case_brief.schema.json",
+  "title": "RAT Case Brief",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "case_id",
+    "created_at",
+    "source",
+    "question",
+    "evidence",
+    "attempts_tried",
+    "budget",
+    "consent"
+  ],
+  "properties": {
+    "case_id": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "source": { "type": "string", "enum": ["rat_ui", "cli"] },
+    "question": { "type": "string", "minLength": 1 },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "excerpt", "score"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "excerpt": { "type": "string" },
+          "score": { "type": "number" }
+        }
+      }
+    },
+    "attempts_tried": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_steps", "max_seconds", "max_tokens"],
+      "properties": {
+        "max_steps": { "type": "integer", "minimum": 1 },
+        "max_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_tokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approved_by_user", "preview_hash"],
+      "properties": {
+        "approved_by_user": { "type": "boolean" },
+        "preview_hash": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
