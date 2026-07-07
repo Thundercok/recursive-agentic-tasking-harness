@@ -4,28 +4,47 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Copy,
+  FileDiff,
   FileText,
   Image as ImageIcon,
   Layers,
   Loader2,
+  RotateCcw,
+  Swords,
   Terminal,
+  Trophy,
   XCircle,
 } from 'lucide-react';
-import type { ConversationMessage } from '../engine/workspaceStore';
+import { computeDiffStats, type RatCoreRunResponse } from '../engine/ratCoreBridge';
+import {
+  CORE_TASK_PHASES,
+  formatElapsedSeconds,
+  getCorePhaseShort,
+  getLaneAccent,
+  type ActiveCoreTask,
+} from '../engine/raceProgress';
+import type { ConversationMessage, MessageUndoState } from '../engine/workspaceStore';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface ConversationViewProps {
   projectName: string;
   messages: ConversationMessage[];
+  activeTask: ActiveCoreTask | null;
+  raceMode: boolean;
   selectedTraceMessageId: string | null;
   onInspectMessage: (messageId: string) => void;
   onSaveToNote: (title: string, content: string, tags?: string[]) => void;
   onOpenPage: (docId: string, pageNumber: number, highlightTerms?: string[]) => void;
   onRunQuickPrompt: (prompt: string) => void;
-  onOpenWorkbench: () => void;
+  onOpenPalette: () => void;
+  onToggleRaceMode: () => void;
+  onOpenVitals: () => void;
   onOpenKnowledge: (tab?: 'documents' | 'notes' | 'translate') => void;
+  onCheckUndoPatch: (messageId: string, patch: string) => void;
+  onApplyUndoPatch: (messageId: string, patch: string) => void;
   hasGeminiKey: boolean;
   docCount: number;
 }
@@ -33,13 +52,19 @@ interface ConversationViewProps {
 export function ConversationView({
   projectName,
   messages,
+  activeTask,
+  raceMode,
   selectedTraceMessageId,
   onInspectMessage,
   onSaveToNote,
   onOpenPage,
   onRunQuickPrompt,
-  onOpenWorkbench,
+  onOpenPalette,
+  onToggleRaceMode,
+  onOpenVitals,
   onOpenKnowledge,
+  onCheckUndoPatch,
+  onApplyUndoPatch,
   hasGeminiKey,
   docCount,
 }: ConversationViewProps) {
@@ -49,7 +74,7 @@ export function ConversationView({
   const [savedId, setSavedId] = useState<string | null>(null);
 
   const lastMessage = messages[messages.length - 1];
-  const scrollSignal = `${messages.length}-${lastMessage?.content.length ?? 0}-${lastMessage?.streaming ? '1' : '0'}`;
+  const scrollSignal = `${messages.length}-${lastMessage?.content.length ?? 0}-${lastMessage?.streaming ? '1' : '0'}-${activeTask ? activeTask.phase : 'idle'}`;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -78,8 +103,8 @@ export function ConversationView({
     window.setTimeout(() => setSavedId((prev) => (prev === msg.id ? null : prev)), 1800);
   }
 
-  /* Calm, clean handmade idle surface — warm paper, sage accent, zero visual clutter */
-  if (messages.length === 0) {
+  /* Calm, coding-first handmade idle surface — warm paper, sage accent, zero tab clutter */
+  if (messages.length === 0 && !activeTask) {
     return (
       <div
         ref={scrollRef}
@@ -88,37 +113,20 @@ export function ConversationView({
         <div className="space-y-4">
           <div className="space-y-1.5">
             <p className="text-[12px] text-[var(--muted)]">
-              Chuột · {hasGeminiKey ? 'Local + Gemini ready' : 'Local mode'}
+              Chuột · {hasGeminiKey ? 'Local + Gemini ready' : 'Local-first coding'}
               {projectName ? ` · ${projectName}` : ''}
-              {docCount > 0 ? ` · ${docCount} doc${docCount === 1 ? '' : 's'} ready` : ''}
+              {docCount > 0 ? ` · ${docCount} doc${docCount === 1 ? '' : 's'} indexed` : ''}
             </p>
 
-            <h1 className="flex items-center gap-2 font-hand text-[24px] text-[var(--ink)] sm:text-[26px]">
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 20 20"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0"
-              >
-                <path
-                  d="M10 2 L11.9 7.6 L17.5 10 L11.9 12.4 L10 18 L8.1 12.4 L2.5 10 L8.1 7.6 Z"
-                  fill="var(--accent-subtle)"
-                  stroke="var(--accent)"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span>Chuột is ready to open the right tool for you</span>
+            <h1 className="font-hand text-[24px] text-[var(--ink)] sm:text-[26px]">
+              One calm thread for code, races, and verified diffs
             </h1>
 
             <p className="max-w-[64ch] text-[13.5px] leading-[1.65] text-[var(--ink-secondary)]">
-              Open the Agent workbench (rat_core) to inspect quotas, run diffs, or race lanes; type{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">ghi chú: ...</code>,{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">dịch: ...</code>,{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/rat status</code>,{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/handoff</code>, or drop PDF/MD/TXT files here.
+              Press <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">⌘K</kbd> to jump between projects, threads, and agent lanes, toggle{' '}
+              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">race</code> in the dock to run isolated git worktrees, or type{' '}
+              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/rat status</code> and{' '}
+              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">/handoff</code>.
             </p>
           </div>
 
@@ -126,38 +134,24 @@ export function ConversationView({
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
-              onClick={onOpenWorkbench}
-              className="rat-hand-btn rat-hand-btn-soft px-4 py-1.5 font-hand text-[15.5px]"
+              onClick={onOpenPalette}
+              className="rat-hand-btn rat-hand-btn-soft px-3.5 py-1 font-hand text-[15px]"
             >
-              open agent (rat_core)
+              ⌘K jump
+            </button>
+            <button
+              type="button"
+              onClick={onToggleRaceMode}
+              className="rat-hand-btn px-3.5 py-1 font-hand text-[15px]"
+            >
+              {raceMode ? 'race armed' : 'parallel --race'}
             </button>
             <button
               type="button"
               onClick={() => onRunQuickPrompt('/rat status')}
-              className="rat-hand-btn px-4 py-1.5 font-hand text-[15.5px]"
+              className="rat-hand-btn px-3.5 py-1 font-hand text-[15px]"
             >
-              run /rat status
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenKnowledge('notes')}
-              className="rat-hand-btn px-4 py-1.5 font-hand text-[15.5px]"
-            >
-              open notes
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenKnowledge('documents')}
-              className="rat-hand-btn px-4 py-1.5 font-hand text-[15.5px]"
-            >
-              add PDF / MD / TXT
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenKnowledge('translate')}
-              className="rat-hand-btn px-4 py-1.5 font-hand text-[15.5px]"
-            >
-              translate
+              /rat status
             </button>
           </div>
         </div>
@@ -291,12 +285,12 @@ export function ConversationView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {!msg.streaming && msg.content && (
                     <button
                       type="button"
                       onClick={() => handleCopy(msg)}
-                      className="rat-hand-btn h-7 px-2.5 font-hand text-[14px]"
+                      className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       {copiedId === msg.id ? (
                         <>
@@ -317,8 +311,10 @@ export function ConversationView({
                       type="button"
                       data-testid="inspect-execution-btn"
                       onClick={() => onInspectMessage(msg.id)}
-                      className={`rat-hand-btn h-7 px-2.5 font-hand text-[14px] ${
-                        isInspected ? 'rat-hand-btn-primary' : ''
+                      className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors cursor-pointer ${
+                        isInspected
+                          ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent)]'
+                          : 'text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
                       }`}
                     >
                       <Layers className="h-3 w-3" />
@@ -338,8 +334,8 @@ export function ConversationView({
                 </div>
               )}
 
-              {/* Primary Markdown answer */}
-              {msg.content && (
+              {/* Primary Markdown answer (skip duplicating identical error copy) */}
+              {msg.content && (!msg.error || msg.content.trim() !== msg.error.trim()) && (
                 <div className="min-w-0">
                   <MarkdownPreview content={msg.content} />
                   {msg.streaming && (
@@ -349,6 +345,17 @@ export function ConversationView({
                     />
                   )}
                 </div>
+              )}
+
+              {/* Inline Verified Run & Diff Card (when a rat_core coding task or race ran in flow) */}
+              {msg.coreRun && !msg.streaming && (
+                <InlineVerifiedDiffCard
+                  messageId={msg.id}
+                  run={msg.coreRun}
+                  undoState={msg.undoState}
+                  onCheckUndoPatch={onCheckUndoPatch}
+                  onApplyUndoPatch={onApplyUndoPatch}
+                />
               )}
 
               {/* Structured CLI ViewSpec Table (when /rat command ran) */}
@@ -495,7 +502,282 @@ export function ConversationView({
             </article>
           );
         })}
+
+        {/* Live Multi-Agent Race / Worktree Execution Card inline in the single-flow stream */}
+        {activeTask && <InlineLiveRaceCard task={activeTask} />}
       </div>
+    </div>
+  );
+}
+
+function InlineLiveRaceCard({ task }: { task: ActiveCoreTask }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const currentIdx = CORE_TASK_PHASES.indexOf(task.phase);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 200);
+    return () => window.clearInterval(id);
+  }, [task.startedAt]);
+
+  return (
+    <section
+      data-testid="inline-live-race-card"
+      aria-live="polite"
+      className="workspace-fade-in space-y-3 rounded-2xl border-[1.5px] border-[var(--line)] bg-[var(--sticker)] p-3.5 shadow-[0_2px_0_rgba(58,49,39,0.1)]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="relative inline-flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+            <span className="rat-verify-ripple absolute inset-0 rounded-full bg-[var(--accent)]" />
+            <span className="relative h-2 w-2 rounded-full border border-[var(--line)] bg-[var(--marigold)]" />
+          </span>
+          <Swords className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <span className="font-hand text-[18px] leading-none text-[var(--ink)]">
+            {task.isRace
+              ? `Live Multi-Agent Race (${task.lanes.length} lanes)`
+              : `Running ${task.lanes[0]}`}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
+          <span>{getCorePhaseShort(task.phase)}…</span>
+          <span>·</span>
+          <span>{formatElapsedSeconds(task.startedAt, nowMs)}</span>
+        </div>
+      </div>
+
+      {/* 3-stage pipeline */}
+      <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[10.5px]">
+        {CORE_TASK_PHASES.map((phase, idx) => {
+          const isDone = idx < currentIdx;
+          const isCurrent = idx === currentIdx;
+          return (
+            <div key={phase} className="inline-flex items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+                  isCurrent
+                    ? 'border-[var(--line)] bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
+                    : isDone
+                      ? 'border-[var(--ok)]/45 bg-[var(--ok-subtle)] text-[var(--ok)]'
+                      : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--muted)]'
+                }`}
+              >
+                <span>{idx + 1}.</span>
+                <span>{getCorePhaseShort(phase)}</span>
+              </span>
+              {idx < CORE_TASK_PHASES.length - 1 && (
+                <span aria-hidden="true" className="text-[var(--muted)]">
+                  →
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Per-lane wavy racing rails */}
+      <div className="space-y-1.5">
+        {task.lanes.map((lane, idx) => {
+          const accent = getLaneAccent(idx);
+          return (
+            <div
+              key={lane}
+              className="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono-tabular text-[11px]"
+            >
+              <span className="inline-flex w-24 shrink-0 items-center gap-1.5 truncate font-medium text-[var(--ink)]">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full border border-[var(--line)]/65"
+                  style={{ backgroundColor: accent.dot }}
+                />
+                <span className="truncate">{lane}</span>
+              </span>
+              <div className="relative h-3.5 flex-1 overflow-hidden" aria-hidden="true">
+                <svg
+                  viewBox="0 0 180 14"
+                  preserveAspectRatio="none"
+                  className="h-full w-full"
+                  fill="none"
+                >
+                  <line
+                    x1="2"
+                    y1="7"
+                    x2="178"
+                    y2="7"
+                    stroke="var(--border-ink)"
+                    strokeWidth="1.8"
+                    strokeDasharray="2 7"
+                  />
+                  <path
+                    d="M 2 7 Q 12 2, 22 7 T 42 7 T 62 7 T 82 7 T 102 7 T 122 7 T 142 7 T 162 7 T 178 7"
+                    stroke={accent.stroke}
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    className="rat-wave-flow"
+                    style={{ animationDelay: `${idx * 220}ms` }}
+                  />
+                </svg>
+                <div
+                  className="rat-race-beacon pointer-events-none absolute inset-y-0 left-1 right-6 flex items-center"
+                  style={{ animationDelay: `${idx * 220}ms` }}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full border border-[var(--line)]"
+                    style={{ backgroundColor: accent.stroke }}
+                  />
+                </div>
+              </div>
+              <span className="shrink-0 text-[10.5px]" style={{ color: accent.badgeText }}>
+                {getCorePhaseShort(task.phase)}…
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function InlineVerifiedDiffCard({
+  messageId,
+  run,
+  undoState,
+  onCheckUndoPatch,
+  onApplyUndoPatch,
+}: {
+  messageId: string;
+  run: RatCoreRunResponse;
+  undoState?: MessageUndoState;
+  onCheckUndoPatch: (messageId: string, patch: string) => void;
+  onApplyUndoPatch: (messageId: string, patch: string) => void;
+}) {
+  const [diffExpanded, setDiffExpanded] = useState(true);
+  const diffText = run.winner?.diff ?? '';
+  const stats = computeDiffStats(diffText);
+  const hasDiff = Boolean(diffText.trim());
+  const status = undoState?.status ?? 'idle';
+
+  return (
+    <div
+      data-testid="inline-verified-diff-card"
+      className="space-y-2.5 rounded-2xl border border-[var(--border-ink)] bg-[var(--sticker)] p-3.5 text-[12px]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
+          <Trophy className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+          <span className="font-medium text-[var(--ink)]">
+            {run.winner?.agent || run.candidates?.[0]?.agent || 'rat_core'}
+          </span>
+          {run.winner?.verdict && (
+            <span
+              className={
+                run.winner.verdict === 'verified'
+                  ? 'text-[var(--ok)]'
+                  : run.winner.verdict === 'rejected'
+                    ? 'text-[var(--danger)]'
+                    : 'text-[var(--warn)]'
+              }
+            >
+              · {run.winner.verdict}
+            </span>
+          )}
+          {hasDiff && (
+            <span className="text-[var(--muted)]">
+              · {stats.files}f{' '}
+              <span className="text-[var(--ok)]">+{stats.additions}</span>{' '}
+              <span className="text-[var(--danger)]">-{stats.deletions}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasDiff && (
+            <button
+              type="button"
+              onClick={() => setDiffExpanded((v) => !v)}
+              className="rat-soft-chip inline-flex items-center gap-1 px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              <FileDiff className="h-3 w-3 text-[var(--accent)]" />
+              <span>{diffExpanded ? 'hide diff' : 'show diff'}</span>
+              <ChevronDown
+                className={`h-3 w-3 transition-transform ${diffExpanded ? 'rotate-180' : ''}`}
+              />
+            </button>
+          )}
+
+          {hasDiff && status !== 'reverted' && (
+            status === 'confirm' ? (
+              <button
+                type="button"
+                data-testid="confirm-undo-patch-btn"
+                onClick={() => onApplyUndoPatch(messageId, diffText)}
+                className="rat-hand-btn rat-hand-btn-primary h-7 px-3 font-mono-tabular text-[11px]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Confirm Undo</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="check-undo-patch-btn"
+                disabled={status === 'checking'}
+                onClick={() => onCheckUndoPatch(messageId, diffText)}
+                className="rat-hand-btn h-7 px-3 font-mono-tabular text-[11px]"
+              >
+                {status === 'checking' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3 w-3 text-[var(--accent)]" />
+                )}
+                <span>Undo patch</span>
+              </button>
+            )
+          )}
+
+          {status === 'reverted' && (
+            <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] text-[var(--ok)]">
+              <Check className="h-3 w-3" />
+              <span>reverted</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Candidate summary strip when multi-agent race ran */}
+      {run.candidates && run.candidates.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-[var(--muted)]">
+          <span>lanes:</span>
+          {run.candidates.map((c, idx) => (
+            <span
+              key={c.task_id || `${c.agent}-${idx}`}
+              className={c.is_winner ? 'font-medium text-[var(--ink)]' : ''}
+            >
+              {c.agent} ({c.verdict}){idx < run.candidates!.length - 1 ? ' ·' : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {undoState?.message && (
+        <p
+          className={`rounded-xl border px-2.5 py-1.5 font-mono-tabular text-[11px] ${
+            status === 'conflict'
+              ? 'border-[var(--danger)]/35 bg-[var(--danger-subtle)] text-[var(--danger)]'
+              : status === 'reverted'
+                ? 'border-[var(--ok)]/35 bg-[var(--ok-subtle)] text-[var(--ok)]'
+                : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]'
+          }`}
+        >
+          {undoState.message}
+        </p>
+      )}
+
+      {hasDiff && diffExpanded && (
+        <div className="max-h-[260px] overflow-auto rounded-xl border border-[var(--border)] bg-[var(--bg-code)]">
+          <MarkdownPreview content={`\`\`\`diff\n${diffText}\n\`\`\``} />
+        </div>
+      )}
     </div>
   );
 }

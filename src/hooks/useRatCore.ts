@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  fetchPrepaidQuota,
   normalizeRatCoreEvolve,
   normalizeRatCoreHistory,
   normalizeRatCoreRunResponse,
   normalizeRatCoreStatus,
   normalizeRatCoreVitals,
+  updatePrepaidQuota,
   type AgentSubView,
+  type PrepaidQuotaSnapshot,
   type RatCoreEvolveReport,
   type RatCoreHandoffResponse,
   type RatCoreHistoryResponse,
@@ -26,10 +29,13 @@ export interface UseRatCoreReturn {
 
   status: RatCoreStatus | null;
   vitals: RatCoreVitals | null;
+  prepaidQuota: PrepaidQuotaSnapshot | null;
   history: RatCoreHistoryResponse | null;
   evolve: RatCoreEvolveReport | null;
 
   loadingStatus: boolean;
+  loadingQuota: boolean;
+  quotaError: string | null;
   loadingHistory: boolean;
   loadingEvolve: boolean;
   runningTask: boolean;
@@ -46,6 +52,12 @@ export interface UseRatCoreReturn {
   loadingRaw: boolean;
 
   refreshStatusAndVitals: () => Promise<void>;
+  refreshPrepaidQuota: () => Promise<void>;
+  mutatePrepaidQuota: (payload: {
+    balanceTokens?: number;
+    topUpTokens?: number;
+    resetUsage?: boolean;
+  }) => Promise<void>;
   refreshHistory: () => Promise<void>;
   refreshEvolve: () => Promise<void>;
   inspectRawLog: (taskId: string) => Promise<void>;
@@ -65,10 +77,13 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
 
   const [status, setStatus] = useState<RatCoreStatus | null>(null);
   const [vitals, setVitals] = useState<RatCoreVitals | null>(null);
+  const [prepaidQuota, setPrepaidQuota] = useState<PrepaidQuotaSnapshot | null>(null);
   const [history, setHistory] = useState<RatCoreHistoryResponse | null>(null);
   const [evolve, setEvolve] = useState<RatCoreEvolveReport | null>(null);
 
   const [loadingStatus, setLoadingStatus] = useState(false);
+  const [loadingQuota, setLoadingQuota] = useState(false);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingEvolve, setLoadingEvolve] = useState(false);
   const [runningTask, setRunningTask] = useState(false);
@@ -87,17 +102,57 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const hasLoadedInitialRef = useRef(false);
   const phaseTimersRef = useRef<number[]>([]);
 
+  const refreshPrepaidQuota = useCallback(async () => {
+    setLoadingQuota(true);
+    try {
+      const snap = await fetchPrepaidQuota();
+      if (snap) {
+        setPrepaidQuota(snap);
+        setQuotaError(null);
+      } else {
+        setQuotaError('quota offline');
+      }
+    } finally {
+      setLoadingQuota(false);
+    }
+  }, []);
+
+  const mutatePrepaidQuota = useCallback(
+    async (payload: { balanceTokens?: number; topUpTokens?: number; resetUsage?: boolean }) => {
+      setLoadingQuota(true);
+      try {
+        const snap = await updatePrepaidQuota(payload);
+        if (snap) {
+          setPrepaidQuota(snap);
+          setQuotaError(null);
+        }
+      } finally {
+        setLoadingQuota(false);
+      }
+    },
+    []
+  );
+
   const refreshStatusAndVitals = useCallback(async () => {
     setLoadingStatus(true);
+    setLoadingQuota(true);
     try {
-      const [statusRes, vitalsRes] = await Promise.all([
+      const [statusRes, vitalsRes, quotaSnap] = await Promise.all([
         fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null),
         fetch('/api/rat-core/vitals').then((r) => r.json()).catch(() => null),
+        fetchPrepaidQuota(),
       ]);
       setStatus(normalizeRatCoreStatus(statusRes));
       setVitals(normalizeRatCoreVitals(vitalsRes));
+      if (quotaSnap) {
+        setPrepaidQuota(quotaSnap);
+        setQuotaError(null);
+      } else {
+        setQuotaError('quota offline');
+      }
     } finally {
       setLoadingStatus(false);
+      setLoadingQuota(false);
     }
   }, []);
 
@@ -291,9 +346,12 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     setActiveSubView,
     status,
     vitals,
+    prepaidQuota,
     history,
     evolve,
     loadingStatus,
+    loadingQuota,
+    quotaError,
     loadingHistory,
     loadingEvolve,
     runningTask,
@@ -307,6 +365,8 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     rawPreview,
     loadingRaw,
     refreshStatusAndVitals,
+    refreshPrepaidQuota,
+    mutatePrepaidQuota,
     refreshHistory,
     refreshEvolve,
     inspectRawLog,

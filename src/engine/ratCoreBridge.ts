@@ -22,8 +22,38 @@ export interface RuntimeStatusItem {
   note: string;
   d7_rem: number | null;
   h5_rem: number | null;
-  quota_source: 'exact' | 'estimated' | 'unlimited' | 'none';
+  quota_source: 'exact' | 'estimated' | 'unlimited' | 'api' | 'none';
   quota_age_seconds: number | null;
+}
+
+export interface PrepaidQuotaEvent {
+  timestamp: string;
+  source: 'chat' | 'agent' | 'qa' | 'translate' | 'harness';
+  tokens: number;
+  model: string;
+}
+
+export interface PrepaidQuotaSnapshot {
+  ok: boolean;
+  usedTokens: number;
+  balanceTokens: number;
+  remainingTokens: number;
+  usagePct: number;
+  level: 'healthy' | 'warning' | 'critical';
+  creditsRemaining: number | null;
+  model: string;
+  hasGeminiKey: boolean;
+  breakdown: {
+    chat: number;
+    agent: number;
+    qa: number;
+    translate: number;
+    harness: number;
+  };
+  recentEvents: PrepaidQuotaEvent[];
+  cycleStartedAt: string;
+  updatedAt: string;
+  error?: string;
 }
 
 export interface RatCoreStatus {
@@ -151,6 +181,68 @@ export interface RatCoreProposalResponse {
   proposal_path?: string;
   content?: string;
   reason?: string;
+}
+
+export interface DiffStats {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface RatCoreUndoResponse {
+  ok: boolean;
+  applied: boolean;
+  message: string;
+}
+
+export function computeDiffStats(diffText: string | null | undefined): DiffStats {
+  if (!diffText || !diffText.trim()) {
+    return { files: 0, additions: 0, deletions: 0 };
+  }
+  const files = new Set<string>();
+  let additions = 0;
+  let deletions = 0;
+  for (const line of diffText.split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) {
+      const match = /^diff --git a\/.+ b\/(.+)$/.exec(line);
+      files.add(match ? match[1] : line);
+    } else if (line.startsWith('+++ b/')) {
+      files.add(line.slice(6));
+    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+      additions += 1;
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      deletions += 1;
+    }
+  }
+  return { files: files.size, additions, deletions };
+}
+
+export async function requestUndoPatch(
+  patch: string,
+  apply: boolean
+): Promise<RatCoreUndoResponse> {
+  try {
+    const resp = await fetch('/api/rat-core/undo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch, apply }),
+    });
+    const data = (await resp.json().catch(() => null)) as Partial<RatCoreUndoResponse> | null;
+    if (!data) {
+      return { ok: false, applied: false, message: `HTTP ${resp.status}` };
+    }
+    return {
+      ok: Boolean(data.ok),
+      applied: Boolean(data.applied),
+      message: typeof data.message === 'string' && data.message ? data.message : 'Undo request failed.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      applied: false,
+      message: err instanceof Error ? err.message : 'Could not reach local undo bridge.',
+    };
+  }
 }
 
 const VALID_LANES_SET = new Set<string>(RAT_CORE_LANES);
@@ -470,4 +562,90 @@ export function normalizeRatCoreRunResponse(raw: unknown): RatCoreRunResponse {
         winner?.agent || 'rat_core'
       ) ?? undefined,
   };
+}
+
+export function normalizePrepaidQuota(raw: unknown): PrepaidQuotaSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.ok === false) {
+    return null;
+  }
+  const balanceTokens = Math.max(10_000, Math.round(Number(obj.balanceTokens) || 250_000));
+  const usedTokens = Math.max(0, Math.round(Number(obj.usedTokens) || 0));
+  const remainingTokens = Math.max(0, balanceTokens - usedTokens);
+  const usagePct = Math.min(100, Number(((usedTokens / balanceTokens) * 100).toFixed(1)));
+  const level: 'healthy' | 'warning' | 'critical' =
+    obj.level === 'critical' || usagePct >= 88
+      ? 'critical'
+      : obj.level === 'warning' || usagePct >= 65
+        ? 'warning'
+        : 'healthy';
+  const rawBreakdown =
+    obj.breakdown && typeof obj.breakdown === 'object'
+      ? (obj.breakdown as Record<string, unknown>)
+      : {};
+  const recentEvents = Array.isArray(obj.recentEvents)
+    ? obj.recentEvents
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          timestamp: typeof e.timestamp === 'string' ? e.timestamp : '',
+          source: (
+            ['chat', 'agent', 'qa', 'translate', 'harness'].includes(String(e.source))
+              ? String(e.source)
+              : 'chat'
+          ) as PrepaidQuotaEvent['source'],
+          tokens: Math.max(0, Math.round(Number(e.tokens) || 0)),
+          model: typeof e.model === 'string' ? e.model : 'gemini-4-hydrogen',
+        }))
+    : [];
+
+  return {
+    ok: true,
+    usedTokens,
+    balanceTokens,
+    remainingTokens,
+    usagePct,
+    level,
+    creditsRemaining: asNumberOrNull(obj.creditsRemaining),
+    model: typeof obj.model === 'string' ? obj.model : 'gemini-4-hydrogen',
+    hasGeminiKey: Boolean(obj.hasGeminiKey),
+    breakdown: {
+      chat: Math.max(0, Math.round(Number(rawBreakdown.chat) || 0)),
+      agent: Math.max(0, Math.round(Number(rawBreakdown.agent) || 0)),
+      qa: Math.max(0, Math.round(Number(rawBreakdown.qa) || 0)),
+      translate: Math.max(0, Math.round(Number(rawBreakdown.translate) || 0)),
+      harness: Math.max(0, Math.round(Number(rawBreakdown.harness) || 0)),
+    },
+    recentEvents,
+    cycleStartedAt: typeof obj.cycleStartedAt === 'string' ? obj.cycleStartedAt : '',
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+  };
+}
+
+export async function fetchPrepaidQuota(): Promise<PrepaidQuotaSnapshot | null> {
+  try {
+    const resp = await fetch('/api/quota/prepaid');
+    if (!resp.ok) return null;
+    return normalizePrepaidQuota(await resp.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function updatePrepaidQuota(payload: {
+  balanceTokens?: number;
+  topUpTokens?: number;
+  resetUsage?: boolean;
+}): Promise<PrepaidQuotaSnapshot | null> {
+  try {
+    const resp = await fetch('/api/quota/prepaid', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) return null;
+    return normalizePrepaidQuota(await resp.json());
+  } catch {
+    return null;
+  }
 }

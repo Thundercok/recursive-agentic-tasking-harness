@@ -2,11 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
-  ChevronDown,
   Folder,
-  Moon,
   Search,
-  Sun,
   Swords,
 } from 'lucide-react';
 import type {
@@ -39,9 +36,15 @@ import {
   type ExecutionTrace,
   type KnowledgeSubTab,
   type MessageAttachment,
-  type WorkspaceSection,
+  type QuietDrawerKind,
   type WorkspaceSnapshot,
 } from './engine/workspaceStore';
+import {
+  requestUndoPatch,
+  type AgentSubView,
+  type RatCoreAgentName,
+} from './engine/ratCoreBridge';
+import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { useRatCore } from './hooks/useRatCore';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { ConversationView } from './components/ConversationView';
@@ -53,27 +56,16 @@ import { DiagnosticsView, type ServerHealthInfo } from './components/Diagnostics
 import { computeWorkspaceContextHealth } from './engine/contextHealth';
 import { QuietStatusBar } from './components/QuietStatusBar';
 import { PageReaderPane } from './components/PageReaderPane';
-import { QuickHelpModal } from './components/QuickHelpModal';
+import { CommandPalette } from './components/CommandPalette';
+import { QuietSlideDrawer } from './components/QuietSlideDrawer';
 import { BotanicalDeskBackdrop } from './components/BotanicalDeskBackdrop';
 import { resolveShowWallpaper } from './engine/shellEnv';
-import type { ChuotMood } from './components/ChuotMark';
 
 const CHUOT_POKE_LINES = [
-  'ears perked! what are we building next?',
-  'ready when you are — try /rat status or drop a file.',
+  'ears perked! press ⌘K to jump anywhere.',
+  'toggle race in the dock to verify 2–4 agents on worktrees.',
   'local-first and listening quietly.',
-  'need a second opinion? try Agent Workbench or /vitals.',
-];
-
-const NAV_ITEMS: Array<{
-  id: WorkspaceSection;
-  label: string;
-  icon: typeof Search;
-}> = [
-  { id: 'workspace', label: 'Workspace', icon: Search },
-  { id: 'agent', label: 'Agent', icon: Swords },
-  { id: 'knowledge', label: 'Knowledge', icon: BookOpen },
-  { id: 'diagnostics', label: 'Vitals', icon: Activity },
+  'try /rat status, /handoff, or drop a file.',
 ];
 
 const STORAGE_DOCS_KEY = 'rat_desk_custom_docs_v1';
@@ -100,14 +92,16 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function computeRouteHint(input: string): string | null {
+function computeRouteHint(input: string, raceMode: boolean, raceLaneCount: number): string | null {
   const trimmed = input.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return raceMode ? `rat_core · parallel race (${raceLaneCount} lanes)` : null;
   if (/^\/handoff\b/i.test(trimmed)) return 'rat_core · handoff';
-  if (/^\/vitals\b/i.test(trimmed)) return 'diagnostics · vitals';
-  if (/^\/evolve\b/i.test(trimmed)) return 'workbench · evolve';
-  if (/^\/history\b/i.test(trimmed)) return 'workbench · history';
-  if (/^\/race\b/i.test(trimmed)) return 'workbench · race';
+  if (/^\/vitals\b/i.test(trimmed)) return 'drawer · vitals';
+  if (/^\/evolve\b/i.test(trimmed)) return 'drawer · evolve';
+  if (/^\/history\b/i.test(trimmed)) return 'drawer · history';
+  if (/^\/race\b/i.test(trimmed) || raceMode) {
+    return `rat_core · parallel race (${raceLaneCount} lanes)`;
+  }
   const route = routeInput(trimmed);
   if (route.kind === 'tools') return 'local CLI bridge';
   if (route.kind === 'extension') return 'agent harness · case_brief';
@@ -127,19 +121,22 @@ export default function App() {
     }
   });
 
-  // Layout overlays (opens folded as the calm centered Chuột companion; unfolds on submit or click)
+  // Layout overlays (opens folded as the calm centered Chuột companion; unfolds into single-flow sheet + quiet drawers)
   const [sheetOpen, setSheetOpen] = useState(false);
   const showWallpaper = useMemo(() => resolveShowWallpaper(), []);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [quickHelpOpen, setQuickHelpOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<WorkspaceSection>('workspace');
+  const [activeDrawer, setActiveDrawer] = useState<QuietDrawerKind>('none');
+  const [vitalsDrawerTab, setVitalsDrawerTab] = useState<'vitals' | 'agent'>('vitals');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
   const [knowledgeTab, setKnowledgeTab] = useState<KnowledgeSubTab>('documents');
 
-  // Companion mood & quiet whisper line
+  // Inline parallel --race state right from the composer dock
+  const [raceMode, setRaceMode] = useState(false);
+  const [raceLanes, setRaceLanes] = useState<RatCoreAgentName[]>(['agy-claude', 'ollama']);
+
+  // Companion quiet whisper line
   const [pokeIndex, setPokeIndex] = useState(0);
   const [companionNote, setCompanionNote] = useState<string | null>(null);
-  const [chuotMood, setChuotMood] = useState<ChuotMood>('idle');
   const moodTimerRef = useRef<number | null>(null);
 
   // Workspace projects & conversations
@@ -189,14 +186,12 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
-  const flashMood = useCallback((mood: ChuotMood, line?: string, durationMs = 2600) => {
-    setChuotMood(mood);
+  const flashMood = useCallback((_mood: string, line?: string, durationMs = 2600) => {
     if (line) setCompanionNote(line);
     if (moodTimerRef.current) {
       window.clearTimeout(moodTimerRef.current);
     }
     moodTimerRef.current = window.setTimeout(() => {
-      setChuotMood('idle');
       if (line) setCompanionNote(null);
     }, durationMs);
   }, []);
@@ -237,7 +232,10 @@ export default function App() {
     [documents, pageReader]
   );
 
-  const routeHint = useMemo(() => computeRouteHint(composerText), [composerText]);
+  const routeHint = useMemo(
+    () => computeRouteHint(composerText, raceMode, raceLanes.length),
+    [composerText, raceLanes.length, raceMode]
+  );
 
   // Sync dark/light class
   useEffect(() => {
@@ -495,6 +493,106 @@ export default function App() {
     setIsBusy(false);
   }, []);
 
+  const openPalette = useCallback((scope: PaletteScope = 'all') => {
+    setPaletteScope(scope);
+    setPaletteOpen(true);
+  }, []);
+
+  const openDrawer = useCallback(
+    (
+      drawer: QuietDrawerKind,
+      opts?: {
+        knowledgeTab?: KnowledgeSubTab;
+        vitalsTab?: 'vitals' | 'agent';
+        agentSubView?: AgentSubView;
+      }
+    ) => {
+      setActiveDrawer(drawer);
+      if (drawer === 'knowledge' && opts?.knowledgeTab) {
+        setKnowledgeTab(opts.knowledgeTab);
+      }
+      if (drawer === 'vitals') {
+        const nextTab = opts?.vitalsTab ?? 'vitals';
+        setVitalsDrawerTab(nextTab);
+        void refreshHealth();
+        void ratCore.refreshStatusAndVitals();
+        if (opts?.agentSubView) {
+          ratCore.setActiveSubView(opts.agentSubView);
+          if (opts.agentSubView === 'history') {
+            void ratCore.refreshHistory();
+          } else if (opts.agentSubView === 'evolve') {
+            void ratCore.refreshEvolve();
+          }
+        }
+      }
+    },
+    [ratCore, refreshHealth]
+  );
+
+  const handleToggleRaceLane = useCallback(
+    (lane: RatCoreAgentName) => {
+      setRaceLanes((prev) => {
+        const exists = prev.includes(lane);
+        if (exists) {
+          if (prev.length <= 2) {
+            showToast('Parallel --race needs at least 2 lanes.');
+            return prev;
+          }
+          return prev.filter((item) => item !== lane);
+        }
+        if (prev.length >= 4) {
+          showToast('Parallel --race supports up to 4 lanes.');
+          return prev;
+        }
+        return [...prev, lane];
+      });
+    },
+    [showToast]
+  );
+
+  const handleCheckUndoPatch = useCallback(
+    async (messageId: string, patch: string) => {
+      const convId = activeConversation.id;
+      patchMessageInConversation(convId, messageId, (m) => ({
+        ...m,
+        undoState: { status: 'checking', message: 'Running git apply -R --check…' },
+      }));
+      const res = await requestUndoPatch(patch, false);
+      patchMessageInConversation(convId, messageId, (m) => ({
+        ...m,
+        undoState: res.ok
+          ? { status: 'confirm', message: res.message }
+          : { status: 'conflict', message: res.message },
+      }));
+    },
+    [activeConversation.id, patchMessageInConversation]
+  );
+
+  const handleApplyUndoPatch = useCallback(
+    async (messageId: string, patch: string) => {
+      const convId = activeConversation.id;
+      patchMessageInConversation(convId, messageId, (m) => ({
+        ...m,
+        undoState: { status: 'checking', message: 'Reversing verified diff cleanly…' },
+      }));
+      const res = await requestUndoPatch(patch, true);
+      if (res.ok && res.applied) {
+        patchMessageInConversation(convId, messageId, (m) => ({
+          ...m,
+          undoState: { status: 'reverted', message: res.message },
+        }));
+        showToast('Patch safely reversed');
+        flashMood('happy', 'cleanly reversed without touching newer edits!');
+      } else {
+        patchMessageInConversation(convId, messageId, (m) => ({
+          ...m,
+          undoState: { status: 'conflict', message: res.message },
+        }));
+      }
+    },
+    [activeConversation.id, flashMood, patchMessageInConversation, showToast]
+  );
+
   // Main message submission & real routing pipeline
   const submitPrompt = useCallback(
     async (rawText: string, attachedItems: MessageAttachment[] = []) => {
@@ -502,28 +600,26 @@ export default function App() {
       if (!trimmed && attachedItems.length === 0) return;
       if (isBusy) return;
 
-      // Direct view shortcuts that navigate immediately
+      // Direct drawer shortcuts that open immediately without cluttering the thread
       if (/^\/vitals\b/i.test(trimmed)) {
-        setActiveSection('diagnostics');
-        void refreshHealth();
-        void ratCore.refreshStatusAndVitals();
+        openDrawer('vitals', { vitalsTab: 'vitals' });
         return;
       }
       if (/^\/history\b/i.test(trimmed)) {
-        setActiveSection('agent');
-        ratCore.setActiveSubView('history');
-        void ratCore.refreshHistory();
+        openDrawer('vitals', { vitalsTab: 'agent', agentSubView: 'history' });
         return;
       }
       if (/^\/evolve\b/i.test(trimmed)) {
-        setActiveSection('agent');
-        ratCore.setActiveSubView('evolve');
-        void ratCore.refreshEvolve();
+        openDrawer('vitals', { vitalsTab: 'agent', agentSubView: 'evolve' });
         return;
       }
-      if (/^\/race(?:\s|$)/i.test(trimmed)) {
-        setActiveSection('agent');
-        ratCore.setActiveSubView('run');
+
+      // Bare "/race" arms parallel race mode right in the dock
+      const isSlashRace = /^\/race(?:\s|$)/i.test(trimmed);
+      if (isSlashRace && !trimmed.replace(/^\/race\s*/i, '').trim()) {
+        setRaceMode(true);
+        showToast(`Parallel --race armed (${raceLanes.join(' vs ')}) — describe your coding task.`);
+        window.setTimeout(() => composerRef.current?.focus(), 20);
         return;
       }
 
@@ -539,9 +635,106 @@ export default function App() {
       const assistantMsgId = makeId('msg-a');
       const autoTitle = deriveConversationTitle(userMsg.content);
 
-      setActiveSection('workspace');
+      setSheetOpen(true);
       setIsBusy(true);
       const startedAt = performance.now();
+
+      // 0. Inline Parallel --race execution (from composer toggle or "/race <task>")
+      if (raceMode || isSlashRace) {
+        const racePrompt = isSlashRace ? trimmed.replace(/^\/race\s*/i, '').trim() : trimmed;
+        const placeholder: ConversationMessage = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          createdAt: now,
+          streaming: true,
+          execution: {
+            agent: raceLanes.join(' vs '),
+            routeKind: 'rat_core:race',
+            routeReason: `Parallel isolated git worktree race (${raceLanes.length} lanes)`,
+            escalated: true,
+            escalationNote: `Racing ${raceLanes.join(', ')} with deterministic verifier`,
+            stage: 'executing',
+            processStatus: 'running',
+            verification: {
+              status: 'unverified',
+              label: `Racing ${raceLanes.length} lanes on isolated worktrees…`,
+            },
+            steps: raceLanes.map((lane, idx) => ({
+              id: `lane-${idx}`,
+              label: `Spawn worktree · ${lane}`,
+              status: 'running',
+            })),
+          },
+        };
+        appendMessagesToConversation(convId, [userMsg, placeholder], autoTitle);
+        setSelectedTraceMessageId(assistantMsgId);
+
+        const res = await ratCore.runCoreTask({
+          prompt: racePrompt,
+          raceAgents: raceLanes,
+        });
+        const elapsed = Number(((performance.now() - startedAt) / 1000).toFixed(2));
+        const winnerObj = res.winner ?? null;
+        const winnerName = winnerObj?.agent || res.candidates?.[0]?.agent || raceLanes[0];
+        const isVerified = winnerObj?.verdict === 'verified';
+        const candidates = res.candidates ?? [];
+        const summaryBody = res.ok
+          ? isVerified
+            ? `**${winnerName}** won the parallel race and passed verification${res.reason ? ` (${res.reason})` : ''}. Review the verified diff below or safely undo it in one step.`
+            : `Race finished (**${winnerName}**) with verdict \`${winnerObj?.verdict ?? res.mode}\`${res.reason ? `: ${res.reason}` : '.'}`
+          : res.reason || 'Parallel race could not run because local agent runtimes are offline.';
+
+        patchMessageInConversation(convId, assistantMsgId, (m) => ({
+          ...m,
+          content: summaryBody,
+          streaming: false,
+          coreRun: res,
+          error: res.ok ? undefined : res.reason,
+          execution: {
+            agent: winnerName,
+            routeKind: 'rat_core:race',
+            routeReason: `Parallel worktree race (${raceLanes.join(' vs ')})`,
+            escalated: true,
+            escalationNote: res.reason || undefined,
+            stage: res.ok ? 'completed' : 'failed',
+            processStatus: res.ok ? (isVerified ? 'ok' : 'refused') : 'error',
+            diff: winnerObj?.diff || undefined,
+            taskId: winnerObj?.task_id || undefined,
+            verification: {
+              status: isVerified ? 'verified' : res.ok ? 'low' : 'rejected',
+              label: isVerified
+                ? `Winner ${winnerName} verified on isolated worktree`
+                : res.reason || 'Race unverified',
+              unsupportedClaims: winnerObj?.unsupported_claims,
+            },
+            seconds: winnerObj?.seconds || elapsed,
+            tokens: winnerObj?.tokens ?? undefined,
+            steps:
+              candidates.length > 0
+                ? candidates.map((cand, idx) => ({
+                    id: cand.task_id || `cand-${idx}`,
+                    label: `${cand.agent} (${cand.seconds.toFixed(1)}s)`,
+                    detail: cand.verdict,
+                    status: cand.verdict === 'verified' ? 'done' : 'missed',
+                  }))
+                : [
+                    {
+                      id: 'race',
+                      label: 'POST /api/rat-core/run',
+                      detail: res.ok ? res.mode : 'unavailable',
+                      status: res.ok ? 'done' : 'missed',
+                    },
+                  ],
+          },
+        }));
+
+        if (isVerified) {
+          flashMood('happy', `${winnerName} won and verified cleanly!`);
+        }
+        setIsBusy(false);
+        return;
+      }
 
       // 1. /handoff -> real rat_core handoff endpoint
       if (/^\/handoff\b/i.test(trimmed)) {
@@ -687,8 +880,7 @@ export default function App() {
       // 3. Notes prefix ("ghi chú: ..." / "note: ...")
       if (route.kind === 'notes') {
         if (!route.payload) {
-          setActiveSection('knowledge');
-          setKnowledgeTab('notes');
+          openDrawer('knowledge', { knowledgeTab: 'notes' });
           setIsBusy(false);
           return;
         }
@@ -721,8 +913,7 @@ export default function App() {
       if (route.kind === 'translate') {
         const direction = route.direction ?? 'en-vi';
         if (!route.payload) {
-          setActiveSection('knowledge');
-          setKnowledgeTab('translate');
+          openDrawer('knowledge', { knowledgeTab: 'translate' });
           setTranslateDirection(direction);
           setIsBusy(false);
           return;
@@ -1169,17 +1360,28 @@ export default function App() {
       setIsStreaming(true);
 
       try {
+        const userMessageText = trimmed || 'Inspect the attached file(s) and summarize key findings.';
+        const streamMessages = [
+          ...historyPayload,
+          { role: 'user', content: userMessageText },
+        ];
+        const streamAttachments = [
+          ...imagePayload,
+          ...excerptPayload.map((e) => ({ name: e.name, textExcerpt: e.excerpt })),
+        ];
+
         const resp = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
-            message: trimmed || 'Inspect the attached file(s) and summarize key findings.',
-            history: historyPayload,
-            projectName: activeProject.name,
-            docNames: documents.map((d) => d.name),
-            images: imagePayload,
-            textExcerpts: excerptPayload,
+            messages: streamMessages,
+            attachments: streamAttachments,
+            projectContext: {
+              projectName: activeProject.name,
+              docNames: documents.map((d) => d.name),
+              activeLane: ratCore.pinnedLane,
+            },
           }),
         });
 
@@ -1189,13 +1391,11 @@ export default function App() {
           const isUnconfigured = resp.status === 503 || errBody.code === 'NO_GEMINI_KEY';
           const honestReply = isUnconfigured
             ? [
-                'Streaming chat requires `GEMINI_API_KEY` on the server, which is currently not configured.',
+                'Streaming chat uses your free-tier `GEMINI_API_KEY` (`gemini-4-hydrogen` / `gemini-3.1-flash-lite`) or a local free/prepaid CLI runtime (`ollama`, `claude`, `gemini`), none of which are active on this server yet.',
                 '',
-                'Local deterministic workflows are active right now:',
-                '- Run `/rat status`, `/rat doctor`, or `/rat search <terms>` for local CLI & index queries.',
-                '- Prefix with `agent: <task>` to package a `case_brief` and verify through the harness.',
-                '- Prefix with `ghi chú: <text>` to save Markdown notes, or upload PDFs/Markdown into **Knowledge** for offline hybrid search.',
-                '- Open **Diagnostics** to inspect local agent runtimes, quotas, and session vitals.',
+                'To enable live replies without a paid billing plan:',
+                '- Add a free `GEMINI_API_KEY` in **Settings > Secrets** (or local `.env`), or run locally with your prepaid CLI / free Ollama.',
+                '- Local deterministic tools work right now: `/rat status`, `/rat search <terms>`, `ghi chú: <text>`, and **Knowledge** offline search.',
               ].join('\n')
             : errBody.error || `Chat stream failed with HTTP ${resp.status}.`;
 
@@ -1239,47 +1439,64 @@ export default function App() {
         const decoder = new TextDecoder();
         let buffer = '';
         let accumulated = '';
-        let streamModel = health?.model || 'gemini';
+        let streamModel = health?.model || 'gemini-4-hydrogen';
+
+        const processFrame = (frame: string) => {
+          const dataLines = frame
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .filter(Boolean);
+          if (dataLines.length === 0) return;
+          const rawJson = dataLines.join('\n');
+          try {
+            const event = JSON.parse(rawJson) as {
+              type?: string;
+              text?: string;
+              delta?: string;
+              done?: boolean;
+              model?: string;
+              error?: string;
+              message?: string;
+            };
+            if (event.type === 'error' || event.error) {
+              throw new Error(event.message || event.error || 'Stream error');
+            }
+            if (event.model) {
+              streamModel = event.model;
+            }
+            const chunkText = event.text ?? event.delta;
+            if (chunkText) {
+              accumulated += chunkText;
+              patchMessageInConversation(convId, assistantMsgId, (m) => ({
+                ...m,
+                content: accumulated,
+              }));
+            }
+          } catch (parseErr) {
+            if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
+              throw parseErr;
+            }
+          }
+        };
 
         while (true) {
           const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            const line = frame
-              .split('\n')
-              .find((l) => l.startsWith('data:'));
-            if (!line) continue;
-            const rawJson = line.slice(5).trim();
-            if (!rawJson) continue;
-            try {
-              const event = JSON.parse(rawJson) as {
-                delta?: string;
-                done?: boolean;
-                model?: string;
-                error?: string;
-              };
-              if (event.error) {
-                throw new Error(event.error);
-              }
-              if (event.model) {
-                streamModel = event.model;
-              }
-              if (event.delta) {
-                accumulated += event.delta;
-                patchMessageInConversation(convId, assistantMsgId, (m) => ({
-                  ...m,
-                  content: accumulated,
-                }));
-              }
-            } catch (parseErr) {
-              if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
-                throw parseErr;
-              }
+          if (value) {
+            buffer += decoder.decode(value, { stream: !done });
+            const frames = buffer.split(/\r?\n\r?\n/);
+            buffer = frames.pop() ?? '';
+            for (const frame of frames) {
+              processFrame(frame);
             }
+          }
+          if (done) {
+            const tail = decoder.decode();
+            if (tail) buffer += tail;
+            if (buffer.trim()) {
+              processFrame(buffer);
+            }
+            break;
           }
         }
 
@@ -1303,6 +1520,7 @@ export default function App() {
             ],
           },
         }));
+        void ratCore.refreshPrepaidQuota();
       } catch (err) {
         const elapsed = Number(((performance.now() - startedAt) / 1000).toFixed(2));
         const aborted = err instanceof DOMException && err.name === 'AbortError';
@@ -1342,13 +1560,17 @@ export default function App() {
       activeProject.name,
       appendMessagesToConversation,
       documents,
+      flashMood,
       handleCreateNote,
       health,
       isBusy,
       notes,
+      openDrawer,
       patchMessageInConversation,
+      raceLanes,
+      raceMode,
       ratCore,
-      refreshHealth,
+      showToast,
     ]
   );
 
@@ -1360,7 +1582,87 @@ export default function App() {
     void submitPrompt(text, atts);
   }, [attachments, composerText, submitPrompt]);
 
-  // Global keyboard shortcuts
+  const handleExecutePaletteItem = useCallback(
+    (item: PaletteItem) => {
+      setPaletteOpen(false);
+      const act = item.action;
+      switch (act.type) {
+        case 'select-project':
+          setWorkspace((prev) => switchProject(prev, act.projectId));
+          setSelectedTraceMessageId(null);
+          setSheetOpen(true);
+          showToast(`Switched project to ${item.title}`);
+          break;
+        case 'create-project':
+          openDrawer('notebooks');
+          break;
+        case 'select-thread': {
+          const targetConv = workspace.conversations.find((c) => c.id === act.conversationId);
+          setWorkspace((prev) => ({
+            ...prev,
+            activeProjectId: targetConv ? targetConv.projectId : prev.activeProjectId,
+            activeConversationId: act.conversationId,
+          }));
+          setSelectedTraceMessageId(null);
+          setSheetOpen(true);
+          window.setTimeout(() => composerRef.current?.focus(), 20);
+          break;
+        }
+        case 'create-thread':
+          setWorkspace((prev) => createConversation(prev));
+          setSelectedTraceMessageId(null);
+          setSheetOpen(true);
+          window.setTimeout(() => composerRef.current?.focus(), 20);
+          break;
+        case 'select-lane':
+          ratCore.setPinnedLane(act.lane);
+          showToast(`Agent lane set to ${act.lane}`);
+          flashMood('happy', `routed to ${act.lane}!`);
+          break;
+        case 'toggle-race':
+          setRaceMode((prev) => {
+            const next = !prev;
+            showToast(
+              next
+                ? `Parallel --race armed (${raceLanes.join(' vs ')})`
+                : 'Parallel --race turned off'
+            );
+            return next;
+          });
+          window.setTimeout(() => composerRef.current?.focus(), 20);
+          break;
+        case 'run-handoff':
+          setSheetOpen(true);
+          void submitPrompt('/handoff', []);
+          break;
+        case 'toggle-sheet':
+          setSheetOpen((v) => !v);
+          break;
+        case 'toggle-theme':
+          setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+          break;
+        case 'open-drawer':
+          if (act.drawer === 'vitals') {
+            if (act.subTab === 'history' || act.subTab === 'evolve' || act.subTab === 'run') {
+              openDrawer('vitals', { vitalsTab: 'agent', agentSubView: act.subTab });
+            } else {
+              openDrawer('vitals', { vitalsTab: 'vitals' });
+            }
+          } else if (act.drawer === 'knowledge') {
+            openDrawer('knowledge', {
+              knowledgeTab:
+                act.subTab === 'notes' || act.subTab === 'translate' ? act.subTab : 'documents',
+            });
+          } else {
+            openDrawer(act.drawer);
+          }
+          break;
+      }
+    },
+    [flashMood, openDrawer, raceLanes, ratCore, showToast, submitPrompt, workspace.conversations]
+  );
+
+  // Global keyboard shortcuts (⌘K all · ⌘P projects · ⌘O threads · ⌘B notebooks · ⌘I inspector)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -1372,45 +1674,55 @@ export default function App() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setActiveSection('workspace');
-        window.setTimeout(() => composerRef.current?.focus(), 20);
+        setPaletteScope('all');
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        openPalette('projects');
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        openPalette('threads');
         return;
       }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        setActiveDrawer((prev) => (prev === 'notebooks' ? 'none' : 'notebooks'));
         return;
       }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
         e.preventDefault();
-        setInspectorOpen((v) => !v);
+        setActiveDrawer((prev) => (prev === 'inspector' ? 'none' : 'inspector'));
         return;
       }
 
       if (e.key === '?' && !isEditing && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        setQuickHelpOpen((v) => !v);
+        openPalette('actions');
         return;
       }
 
       if (e.key === 'Escape') {
-        if (quickHelpOpen) {
-          setQuickHelpOpen(false);
+        if (paletteOpen) {
+          setPaletteOpen(false);
         } else if (pageReader) {
           setPageReader(null);
-        } else if (sidebarOpen) {
-          setSidebarOpen(false);
-        } else if (inspectorOpen) {
-          setInspectorOpen(false);
+        } else if (activeDrawer !== 'none') {
+          setActiveDrawer('none');
         }
       }
     }
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectorOpen, pageReader, quickHelpOpen, sidebarOpen]);
+  }, [activeDrawer, openPalette, pageReader, paletteOpen]);
 
   const activeProjectConversationsCount = useMemo(
     () =>
@@ -1430,8 +1742,14 @@ export default function App() {
   );
 
   const companionLine = useMemo(() => {
+    if (ratCore.activeTask) {
+      return `Chuột is racing ${ratCore.activeTask.lanes.join(' vs ')} on isolated worktrees…`;
+    }
     if (isBusy) return 'Chuột is working through your request…';
     if (companionNote) return companionNote;
+    if (raceMode) {
+      return `parallel --race armed (${raceLanes.join(' vs ')}) — describe your coding task.`;
+    }
     if (attachments.length > 0) {
       return `${attachments.length} file${attachments.length === 1 ? '' : 's'} ready — ask Chuột anything!`;
     }
@@ -1439,27 +1757,25 @@ export default function App() {
       return `document tools are ready for ${documents[0].name} — ask Chuột now.`;
     }
     if (activeConversation.messages.length > 0) {
-      return 'what should we explore or verify next?';
+      return 'what should we verify or build next?';
     }
-    return 'what are we building today? ask Chuột or drop a file.';
-  }, [activeConversation.messages.length, attachments.length, companionNote, documents, isBusy]);
+    return 'what are we building today? press ⌘K or toggle race.';
+  }, [
+    activeConversation.messages.length,
+    attachments.length,
+    companionNote,
+    documents,
+    isBusy,
+    raceLanes,
+    raceMode,
+    ratCore.activeTask,
+  ]);
 
   const activeDocLabel = useMemo(() => {
     if (attachments.length > 0) return `file: ${attachments[0].name}`;
     if (documents.length > 0) return `doc: ${documents[0].name}`;
     return null;
   }, [attachments, documents]);
-
-  function handleSelectSection(sec: WorkspaceSection) {
-    setSheetOpen(true);
-    setActiveSection(sec);
-    if (sec === 'diagnostics') {
-      void refreshHealth();
-      void ratCore.refreshStatusAndVitals();
-    } else if (sec === 'agent') {
-      void ratCore.refreshStatusAndVitals();
-    }
-  }
 
   return (
     <div
@@ -1471,13 +1787,13 @@ export default function App() {
 
       {/* Compact Centered Floating Handmade Widget Stack */}
       <div
-        className={`relative z-10 flex w-full flex-col gap-4 transition-[max-width] duration-200 ease-out ${
+        className={`relative z-10 flex w-full flex-col gap-4 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           sheetOpen ? 'max-w-[780px]' : 'max-w-[650px]'
         }`}
       >
         {/* Top Unfolded Warm Paper Sheet (cleanly foldable!) */}
         {sheetOpen && (
-          <div className="rat-sheet-unfold relative">
+          <div className="rat-sheet-unfold relative z-20">
             {/* Subtle tucked back-sheet slip */}
             <div
               aria-hidden="true"
@@ -1487,124 +1803,107 @@ export default function App() {
               data-testid="rat-unfolded-sheet"
               className="rat-sheet relative z-10 flex max-h-[72vh] flex-col"
             >
-              {/* Compact Handmade Header — rat desk · inline mode pills · Sun/Moon · library & fold */}
-              <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-t-[24px] px-4 pt-3 pb-2.5 sm:flex-nowrap sm:px-5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectSection('workspace')}
-                  className="order-1 inline-flex shrink-0 items-center gap-1.5 transition-opacity hover:opacity-80 cursor-pointer sm:order-none"
-                  title="Workspace"
-                >
-                  <span className="font-hand text-[24px] leading-none text-[var(--ink)]">
-                    rat desk
+              {/* Minimal Unboxed Header — desk / project · quiet ⌘K, Knowledge, Vitals ghost buttons */}
+              <header className="flex shrink-0 items-center justify-between gap-2 rounded-t-[24px] px-4 pt-3 pb-2 sm:px-5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 font-hand text-[23px] leading-none text-[var(--ink)]">
+                    desk
                   </span>
-                  <span className="hidden rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2 py-0.5 font-hand text-[12px] leading-none text-[var(--ink-secondary)] md:inline-block">
-                    by chuột
+                  <span aria-hidden="true" className="text-[var(--muted)]/50">
+                    /
                   </span>
-                </button>
-
-                {/* Compact Inline Mode Navigation Track */}
-                <nav
-                  aria-label="Primary workspace navigation"
-                  className="rat-nav-track order-3 flex w-full items-center justify-between gap-0.5 p-0.5 sm:order-none sm:w-auto sm:justify-start"
-                >
-                  {NAV_ITEMS.map((item) => {
-                    const active = activeSection === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`nav-${item.id}`}
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => handleSelectSection(item.id)}
-                        className={`flex-1 rounded-full px-2.5 py-1 text-center font-hand text-[14.5px] leading-none transition-colors whitespace-nowrap cursor-pointer sm:flex-none sm:px-3 ${
-                          active
-                            ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
-                            : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                {/* Right: Sun/Moon pill · library (N) · fold */}
-                <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-none">
-                  <button
-                    type="button"
-                    data-testid="theme-toggle"
-                    onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                    aria-label={
-                      theme === 'light'
-                        ? 'Switch to Lantern Evening dark theme'
-                        : 'Switch to Linen Paper light theme'
-                    }
-                    title={
-                      theme === 'light'
-                        ? 'Linen Paper (switch to Lantern)'
-                        : 'Lantern Evening (switch to Linen)'
-                    }
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] p-0.5 transition-colors hover:border-[var(--line)] cursor-pointer"
-                  >
-                    <span
-                      className={`inline-flex h-5.5 w-5.5 items-center justify-center rounded-full transition-colors ${
-                        theme === 'light'
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      <Sun className="h-3 w-3" />
-                    </span>
-                    <span
-                      className={`inline-flex h-5.5 w-5.5 items-center justify-center rounded-full transition-colors ${
-                        theme === 'dark'
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      <Moon className="h-3 w-3" />
-                    </span>
-                  </button>
-
                   <button
                     type="button"
                     data-testid="toggle-sidebar-btn"
-                    onClick={() => setSidebarOpen((v) => !v)}
-                    aria-expanded={sidebarOpen}
+                    onClick={() =>
+                      setActiveDrawer((prev) => (prev === 'notebooks' ? 'none' : 'notebooks'))
+                    }
+                    aria-expanded={activeDrawer === 'notebooks'}
                     aria-label="Open notebooks and projects"
                     title={`${activeProject.name} · Projects & threads (⌘B)`}
-                    className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 text-[12px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                    className={`inline-flex h-7 max-w-[160px] items-center gap-1.5 rounded-full px-2 text-[12.5px] transition-colors cursor-pointer sm:max-w-[200px] ${
+                      activeDrawer === 'notebooks'
+                        ? 'bg-[var(--accent-subtle)] text-[var(--ink)]'
+                        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                    }`}
                   >
-                    <Folder className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span className="font-mono-tabular text-[11px]">
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="truncate font-medium">{activeProject.name}</span>
+                    <span className="shrink-0 font-mono-tabular text-[10.5px] text-[var(--muted)]">
                       {activeProjectConversationsCount}
                     </span>
+                  </button>
+                </div>
+
+                {/* Right: 3 quiet borderless ghost controls (⌘K · Knowledge · Vitals) */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="header-palette-trigger"
+                    onClick={() => openPalette('all')}
+                    title="Jump to threads, projects, agent lanes, or actions (⌘K)"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono-tabular text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>⌘K</span>
                   </button>
 
                   <button
                     type="button"
-                    data-testid="header-fold-btn"
-                    onClick={() => setSheetOpen(false)}
-                    title="Fold sheet"
-                    className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 font-hand text-[14px] leading-none text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                    data-testid="open-knowledge-drawer"
+                    onClick={() =>
+                      activeDrawer === 'knowledge'
+                        ? setActiveDrawer('none')
+                        : openDrawer('knowledge')
+                    }
+                    aria-expanded={activeDrawer === 'knowledge'}
+                    aria-label="Open Knowledge drawer (Documents, Notes, Translate)"
+                    title="Knowledge (Docs, Notes, Translate)"
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      activeDrawer === 'knowledge'
+                        ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+                        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                    }`}
                   >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">fold</span>
+                    <BookOpen className="h-3.5 w-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="open-vitals-drawer"
+                    onClick={() =>
+                      activeDrawer === 'vitals'
+                        ? setActiveDrawer('none')
+                        : openDrawer('vitals', { vitalsTab: 'vitals' })
+                    }
+                    aria-expanded={activeDrawer === 'vitals'}
+                    aria-label="Open Vitals, Run History & Evolve drawer"
+                    title="Vitals, Run History & Evolve"
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      activeDrawer === 'vitals'
+                        ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+                        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Activity className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </header>
 
-              {/* Quiet Status Bar with Context Health stepped meter & live race verification pulse */}
+              {/* Quiet Status Bar with backend Prepaid Quota Consumption Bar & live race pulse */}
               <QuietStatusBar
                 pinnedLane={ratCore.pinnedLane}
                 onChangeLane={ratCore.setPinnedLane}
                 status={ratCore.status}
                 contextHealth={contextHealth}
+                prepaidQuota={ratCore.prepaidQuota}
+                loadingQuota={ratCore.loadingQuota}
+                quotaError={ratCore.quotaError}
+                onUpdatePrepaidQuota={(payload) => void ratCore.mutatePrepaidQuota(payload)}
                 activeTask={ratCore.activeTask}
                 lastRun={ratCore.lastRun}
                 runningHandoff={ratCore.runningHandoff}
-                refreshing={ratCore.loadingStatus || loadingHealth}
+                refreshing={ratCore.loadingStatus || ratCore.loadingQuota || loadingHealth}
                 onRunHandoff={() => void submitPrompt('/handoff', [])}
                 onRefresh={() => {
                   void refreshHealth();
@@ -1613,118 +1912,60 @@ export default function App() {
                 onNewConversation={() => {
                   setWorkspace((prev) => createConversation(prev));
                   setSelectedTraceMessageId(null);
-                  setActiveSection('workspace');
                   window.setTimeout(() => composerRef.current?.focus(), 20);
                 }}
-                onOpenVitals={() => handleSelectSection('diagnostics')}
-                onOpenAgentRun={() => {
-                  setActiveSection('agent');
-                  ratCore.setActiveSubView('run');
-                }}
+                onOpenVitals={() => openDrawer('vitals', { vitalsTab: 'vitals' })}
+                onOpenAgentRun={() =>
+                  openDrawer('vitals', { vitalsTab: 'agent', agentSubView: 'run' })
+                }
               />
 
-            {/* Active View Body inside Unified Paper Sheet */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[24px]">
-              {activeSection === 'workspace' && (
-                <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <ConversationView
-                    projectName={activeProject.name}
-                    messages={activeConversation.messages}
-                    selectedTraceMessageId={inspectorOpen ? inspectedMessage?.id ?? null : null}
-                    onInspectMessage={(msgId) => {
-                      setSelectedTraceMessageId(msgId);
-                      setInspectorOpen(true);
-                    }}
-                    onSaveToNote={handleCreateNote}
-                    onOpenPage={(docId, pageNumber, terms = []) =>
-                      setPageReader({ docId, pageNumber, highlightTerms: terms })
-                    }
-                    onRunQuickPrompt={(prompt) => {
-                      setSheetOpen(true);
-                      void submitPrompt(prompt, []);
-                    }}
-                    onOpenWorkbench={() => handleSelectSection('agent')}
-                    onOpenKnowledge={(tab) => {
-                      if (tab) setKnowledgeTab(tab);
-                      handleSelectSection('knowledge');
-                    }}
-                    hasGeminiKey={Boolean(health?.hasGeminiKey)}
-                    docCount={documents.length}
-                  />
-                </main>
-              )}
-
-              {activeSection === 'agent' && (
-                <AgentWorkbench
-                  core={ratCore}
-                  onSaveToNote={handleCreateNote}
-                  onOpenDiagnostics={() => handleSelectSection('diagnostics')}
-                />
-              )}
-
-              {activeSection === 'knowledge' && (
-                <KnowledgeView
-                  activeTab={knowledgeTab}
-                  onChangeTab={setKnowledgeTab}
-                  documents={documents}
-                  uploading={uploadingDocs}
-                  uploadError={uploadError}
-                  onUploadFiles={(files) => void handleUploadDocuments(files)}
-                  onDeleteDocument={(docId) => {
-                    setDocuments((prev) => prev.filter((d) => d.id !== docId));
-                    if (pageReader?.docId === docId) setPageReader(null);
-                    showToast('Document removed from index');
-                  }}
-                  onOpenPage={(docId, pageNumber) =>
-                    setPageReader({ docId, pageNumber, highlightTerms: [] })
+              {/* Single-Flow Coding & Orchestration Stream */}
+              <main className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[24px]">
+                <ConversationView
+                  projectName={activeProject.name}
+                  messages={activeConversation.messages}
+                  activeTask={ratCore.activeTask}
+                  raceMode={raceMode}
+                  selectedTraceMessageId={
+                    activeDrawer === 'inspector' ? inspectedMessage?.id ?? null : null
                   }
-                  onAskAboutDocument={(doc) => {
-                    setActiveSection('workspace');
-                    setComposerText(`Summarize key points in ${doc.name}`);
+                  onInspectMessage={(msgId) => {
+                    setSelectedTraceMessageId(msgId);
+                    setActiveDrawer('inspector');
+                  }}
+                  onSaveToNote={handleCreateNote}
+                  onOpenPage={(docId, pageNumber, terms = []) =>
+                    setPageReader({ docId, pageNumber, highlightTerms: terms })
+                  }
+                  onRunQuickPrompt={(prompt) => {
+                    setSheetOpen(true);
+                    void submitPrompt(prompt, []);
+                  }}
+                  onOpenPalette={() => openPalette('all')}
+                  onToggleRaceMode={() => {
+                    setRaceMode((prev) => {
+                      const next = !prev;
+                      showToast(
+                        next
+                          ? `Parallel --race armed (${raceLanes.join(' vs ')})`
+                          : 'Parallel --race turned off'
+                      );
+                      return next;
+                    });
                     window.setTimeout(() => composerRef.current?.focus(), 20);
                   }}
-                  notes={notes}
-                  onCreateNote={handleCreateNote}
-                  onUpdateNote={handleUpdateNote}
-                  onDeleteNote={handleDeleteNote}
-                  translateSource={translateSource}
-                  translateDirection={translateDirection}
-                  onChangeTranslateSource={setTranslateSource}
-                  onChangeTranslateDirection={setTranslateDirection}
-                  onTranslate={(text, dir) => handleRunTranslateTab(text, dir)}
-                  translateLoading={translateLoading}
-                  translateError={translateError}
-                  activeTranslation={activeTranslation}
-                  translateHistory={translateHistory}
-                  onSelectTranslationHistory={(rec) => {
-                    setActiveTranslation(rec);
-                    setTranslateDirection(rec.direction);
-                    setTranslateSource(rec.sourceText);
-                  }}
-                  onSaveTranslationToNotes={(rec) => {
-                    handleCreateNote(
-                      `Translation (${rec.direction.toUpperCase()})`,
-                      `${rec.translatedText}\n\n---\n\n> Source:\n> ${rec.sourceText}`,
-                      ['Translation']
-                    );
-                  }}
+                  onOpenVitals={() => openDrawer('vitals', { vitalsTab: 'vitals' })}
+                  onOpenKnowledge={(tab) =>
+                    openDrawer('knowledge', { knowledgeTab: tab ?? 'documents' })
+                  }
+                  onCheckUndoPatch={(msgId, patch) => void handleCheckUndoPatch(msgId, patch)}
+                  onApplyUndoPatch={(msgId, patch) => void handleApplyUndoPatch(msgId, patch)}
+                  hasGeminiKey={Boolean(health?.hasGeminiKey)}
+                  docCount={documents.length}
                 />
-              )}
-
-              {activeSection === 'diagnostics' && (
-                <DiagnosticsView
-                  core={ratCore}
-                  health={health}
-                  loadingHealth={loadingHealth}
-                  onRefreshAll={() => {
-                    void refreshHealth();
-                    void ratCore.refreshStatusAndVitals();
-                  }}
-                  onSaveToNote={handleCreateNote}
-                />
-              )}
+              </main>
             </div>
-          </div>
           </div>
         )}
 
@@ -1749,45 +1990,60 @@ export default function App() {
           }
           routeHint={routeHint}
           companionLine={companionLine}
-          chuotMood={chuotMood}
           onPokeChuot={handlePokeChuot}
           sheetOpen={sheetOpen}
           onToggleSheet={() => setSheetOpen((v) => !v)}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          raceMode={raceMode}
+          raceLanes={raceLanes}
+          runtimes={ratCore.status?.runtimes ?? []}
+          onToggleRaceMode={() => {
+            setRaceMode((prev) => {
+              const next = !prev;
+              showToast(
+                next
+                  ? `Parallel --race armed (${raceLanes.join(' vs ')})`
+                  : 'Parallel --race turned off'
+              );
+              return next;
+            });
+          }}
+          onToggleRaceLane={handleToggleRaceLane}
           activeDocLabel={activeDocLabel}
-          onOpenShortcuts={() => setQuickHelpOpen(true)}
+          onOpenPalette={() => openPalette('all')}
           textareaRef={composerRef}
         />
       </div>
 
       {/* Floating Left Notebook Pocket Drawer (Projects & Conversations) */}
       <WorkspaceSidebar
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
+        open={activeDrawer === 'notebooks'}
+        onClose={() => setActiveDrawer('none')}
         projects={workspace.projects}
         activeProject={activeProject}
         onSelectProject={(projectId) => {
           setWorkspace((prev) => switchProject(prev, projectId));
           setSelectedTraceMessageId(null);
+          setSheetOpen(true);
         }}
         onCreateProject={(name) => {
           setWorkspace((prev) => createProject(prev, name));
-          setActiveSection('workspace');
           setSelectedTraceMessageId(null);
+          setSheetOpen(true);
           showToast(`Created project "${name}"`);
         }}
         conversations={workspace.conversations}
         activeConversationId={activeConversation.id}
         onSelectConversation={(convId) => {
           setWorkspace((prev) => ({ ...prev, activeConversationId: convId }));
-          setActiveSection('workspace');
           setSelectedTraceMessageId(null);
+          setSheetOpen(true);
         }}
         onCreateConversation={() => {
           setWorkspace((prev) => createConversation(prev));
-          setActiveSection('workspace');
           setSelectedTraceMessageId(null);
+          setSheetOpen(true);
         }}
         onRenameConversation={(convId, title) => {
           setWorkspace((prev) => renameConversation(prev, convId, title));
@@ -1803,10 +2059,137 @@ export default function App() {
         }}
       />
 
+      {/* Quiet Right Slide-In Drawer: Knowledge (Documents, Notes, Translate) */}
+      <QuietSlideDrawer
+        open={activeDrawer === 'knowledge'}
+        title="knowledge"
+        subtitle={`${documents.length} docs · ${notes.length} notes`}
+        icon={<BookOpen className="h-4 w-4 text-[var(--accent)]" />}
+        testId="knowledge-drawer"
+        onClose={() => setActiveDrawer('none')}
+      >
+        <KnowledgeView
+          activeTab={knowledgeTab}
+          onChangeTab={setKnowledgeTab}
+          documents={documents}
+          uploading={uploadingDocs}
+          uploadError={uploadError}
+          onUploadFiles={(files) => void handleUploadDocuments(files)}
+          onDeleteDocument={(docId) => {
+            setDocuments((prev) => prev.filter((d) => d.id !== docId));
+            if (pageReader?.docId === docId) setPageReader(null);
+            showToast('Document removed from index');
+          }}
+          onOpenPage={(docId, pageNumber) =>
+            setPageReader({ docId, pageNumber, highlightTerms: [] })
+          }
+          onAskAboutDocument={(doc) => {
+            setActiveDrawer('none');
+            setSheetOpen(true);
+            setComposerText(`Summarize key points in ${doc.name}`);
+            window.setTimeout(() => composerRef.current?.focus(), 20);
+          }}
+          notes={notes}
+          onCreateNote={handleCreateNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
+          translateSource={translateSource}
+          translateDirection={translateDirection}
+          onChangeTranslateSource={setTranslateSource}
+          onChangeTranslateDirection={setTranslateDirection}
+          onTranslate={(text, dir) => handleRunTranslateTab(text, dir)}
+          translateLoading={translateLoading}
+          translateError={translateError}
+          activeTranslation={activeTranslation}
+          translateHistory={translateHistory}
+          onSelectTranslationHistory={(rec) => {
+            setActiveTranslation(rec);
+            setTranslateDirection(rec.direction);
+            setTranslateSource(rec.sourceText);
+          }}
+          onSaveTranslationToNotes={(rec) => {
+            handleCreateNote(
+              `Translation (${rec.direction.toUpperCase()})`,
+              `${rec.translatedText}\n\n---\n\n> Source:\n> ${rec.sourceText}`,
+              ['Translation']
+            );
+          }}
+        />
+      </QuietSlideDrawer>
+
+      {/* Quiet Right Slide-In Drawer: Vitals, Run History & Evolve */}
+      <QuietSlideDrawer
+        open={activeDrawer === 'vitals'}
+        title="vitals & history"
+        subtitle="live quotas · worktree logs · evolve"
+        icon={<Activity className="h-4 w-4 text-[var(--accent)]" />}
+        testId="vitals-drawer"
+        onClose={() => setActiveDrawer('none')}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-4 py-2 sm:px-5">
+          <div className="rat-nav-track inline-flex items-center gap-0.5 p-0.5">
+            <button
+              type="button"
+              data-testid="vitals-drawer-tab-vitals"
+              onClick={() => {
+                setVitalsDrawerTab('vitals');
+                void refreshHealth();
+                void ratCore.refreshStatusAndVitals();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-hand text-[14.5px] leading-none transition-colors cursor-pointer ${
+                vitalsDrawerTab === 'vitals'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>Vitals</span>
+            </button>
+            <button
+              type="button"
+              data-testid="vitals-drawer-tab-agent"
+              onClick={() => {
+                setVitalsDrawerTab('agent');
+                void ratCore.refreshHistory();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-hand text-[14.5px] leading-none transition-colors cursor-pointer ${
+                vitalsDrawerTab === 'agent'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <Swords className="h-3.5 w-3.5" />
+              <span>Workbench &amp; History</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {vitalsDrawerTab === 'vitals' ? (
+            <DiagnosticsView
+              core={ratCore}
+              health={health}
+              loadingHealth={loadingHealth}
+              onRefreshAll={() => {
+                void refreshHealth();
+                void ratCore.refreshStatusAndVitals();
+              }}
+              onSaveToNote={handleCreateNote}
+            />
+          ) : (
+            <AgentWorkbench
+              core={ratCore}
+              onSaveToNote={handleCreateNote}
+              onOpenDiagnostics={() => setVitalsDrawerTab('vitals')}
+            />
+          )}
+        </div>
+      </QuietSlideDrawer>
+
       {/* Floating Right Execution Transparency Inspector */}
       <ExecutionInspector
-        open={inspectorOpen}
-        onClose={() => setInspectorOpen(false)}
+        open={activeDrawer === 'inspector'}
+        onClose={() => setActiveDrawer('none')}
         message={inspectedMessage}
         status={ratCore.status}
         pinnedLane={ratCore.pinnedLane}
@@ -1827,14 +2210,14 @@ export default function App() {
           onClose={() => setPageReader(null)}
           onAskAboutPage={(doc, pageNum) => {
             setPageReader(null);
-            setActiveSection('workspace');
+            setActiveDrawer('none');
+            setSheetOpen(true);
             setComposerText(`What does ${doc.name} page ${pageNum} say about `);
             window.setTimeout(() => composerRef.current?.focus(), 20);
           }}
           onTranslatePage={(text, docName, pageNum) => {
             setPageReader(null);
-            setActiveSection('knowledge');
-            setKnowledgeTab('translate');
+            openDrawer('knowledge', { knowledgeTab: 'translate' });
             setTranslateSource(text);
             void handleRunTranslateTab(text, translateDirection, { docName, page: pageNum });
           }}
@@ -1846,8 +2229,25 @@ export default function App() {
         />
       )}
 
-      {/* Floating Keyboard Shortcuts Modal */}
-      <QuickHelpModal open={quickHelpOpen} onClose={() => setQuickHelpOpen(false)} />
+      {/* Live Fuzzy ⌘K Command Palette */}
+      <CommandPalette
+        open={paletteOpen}
+        initialScope={paletteScope}
+        onClose={() => setPaletteOpen(false)}
+        onExecute={handleExecutePaletteItem}
+        projects={workspace.projects}
+        activeProjectId={activeProject.id}
+        conversations={workspace.conversations}
+        activeConversationId={activeConversation.id}
+        pinnedLane={ratCore.pinnedLane}
+        status={ratCore.status}
+        raceMode={raceMode}
+        raceLanes={raceLanes}
+        sheetOpen={sheetOpen}
+        theme={theme}
+        docCount={documents.length}
+        noteCount={notes.length}
+      />
 
       {/* Quiet Warm Paper Toast */}
       {toast && (

@@ -1,7 +1,14 @@
 import type { CitationSource, SearchHit, ViewSpec } from '../types';
+import type { RatCoreRunResponse } from './ratCoreBridge';
 
 export type WorkspaceSection = 'workspace' | 'agent' | 'knowledge' | 'diagnostics';
 export type KnowledgeSubTab = 'documents' | 'notes' | 'translate';
+export type QuietDrawerKind = 'none' | 'notebooks' | 'knowledge' | 'vitals' | 'inspector';
+
+export interface MessageUndoState {
+  status: 'idle' | 'checking' | 'confirm' | 'reverted' | 'conflict';
+  message?: string;
+}
 
 export interface MessageAttachment {
   id: string;
@@ -65,6 +72,8 @@ export interface ConversationMessage {
   searchHits?: SearchHit[];
   commandSpec?: ViewSpec;
   execution?: ExecutionTrace;
+  coreRun?: RatCoreRunResponse;
+  undoState?: MessageUndoState;
 }
 
 export interface WorkspaceConversation {
