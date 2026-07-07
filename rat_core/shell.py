@@ -289,6 +289,22 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
     if initial_project is not None and initial_project.is_dir():
         os.chdir(initial_project)
         store.record_project_visit(initial_project, state)
+    elif sys.stdin.isatty() and sys.stdout.isatty():
+        # Clean startup chooser screen before entering the prompt
+        cur = Path.cwd().resolve()
+        saved = store.discover_projects(state)
+        items: list[tuple[str, str]] = [(str(cur), f"▸ Current folder: {cur.name}")]
+        for p in saved:
+            if p != cur:
+                n_chats = len(store.list_chats(p))
+                c_tag = f" ({n_chats} chats)" if n_chats else ""
+                items.append((str(p), f"  {p.name}{c_tag}"))
+        picked, _ = _fzf_pick("wakeup · choose workspace", items)
+        if picked is None:
+            return 0
+        if Path(picked).is_dir():
+            os.chdir(picked)
+            store.record_project_visit(Path(picked), state)
     elif (Path.cwd() / ".git").exists():
         store.record_project_visit(Path.cwd(), state)
 
@@ -555,13 +571,14 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 dot = "\033[32m●\033[0m" if (r.available and r.healthy) else ("\033[33m◐\033[0m" if r.available else "\033[2m○\033[0m")
                 if r.d7_rem is not None:
                     q_col = "31" if r.d7_rem < 15 else ("33" if r.d7_rem < 40 else "32")
-                    t = "~" if r.quota_source == "estimated" else " "
-                    h5_part = f"  5h {t}{r.h5_rem:>3.0f}%" if r.h5_rem is not None else ""
+                    t = "~" if r.quota_source == "estimated" else ""
+                    d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
+                    h5_part = f"  5h {(t + f'{r.h5_rem:.0f}%').rjust(4)}" if r.h5_rem is not None else "          "
                     age = format_age(r.quota_age_seconds)
                     src_tag = f"{r.quota_source}" + (f", {age}" if age else "")
                     spent = int((agy_raw.get(r.name) or {}).get("spent_tokens") or 0)
                     sp_part = f" · +{spent // 1000}k" if spent > 0 else ""
-                    print(f"  {dot} {r.name:<11} 7d {t}{r.d7_rem:>3.0f}% \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}  \033[2m({src_tag}{sp_part})\033[0m")
+                    print(f"  {dot} {r.name:<11} 7d {d7_col} \033[{q_col}m{smooth_bar(r.d7_rem, 10)}\033[0m{h5_part}  \033[2m({src_tag}{sp_part})\033[0m")
                 else:
                     print(f"  {dot} {r.name:<11} \033[2m{r.note}\033[0m")
 
