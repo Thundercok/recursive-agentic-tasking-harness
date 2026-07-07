@@ -676,3 +676,86 @@ def test_verifier_ignores_incidental_words_and_checks_runner_output() -> None:
     assert verify_result(res("done", "Done", code=1)).status == "rejected"
     ok = verify_result(AgentResult(stdout="hi", stderr="", exit_code=0, diff=""))
     assert ok.status == "verified" and "not independently verified" in ok.summary
+
+
+def test_undo_handles_created_deleted_and_renamed_files(tmp_path: Path) -> None:
+    from rat_core.worktree import diff_between, snapshot_tree, undo_patch
+
+    repo = _git_repo(tmp_path)
+    (repo / "to_delete.py").write_text("del_me = 1\n")
+    (repo / "to_rename.py").write_text("rename_me = 1\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "more files"], cwd=repo, check=True, capture_output=True)
+
+    before = snapshot_tree(repo)
+    assert before is not None
+
+    # Agent creates an untracked file, deletes a file, and renames a file
+    (repo / "created.py").write_text("new_file = True\n")
+    (repo / "to_delete.py").unlink()
+    (repo / "to_rename.py").rename(repo / "renamed.py")
+
+    after = snapshot_tree(repo)
+    assert after is not None
+    patch = diff_between(repo, before, after)
+    assert "created.py" in patch
+
+    ok, msg = undo_patch(repo, patch, apply=True)
+    assert ok, msg
+    assert not (repo / "created.py").exists()
+    assert (repo / "to_delete.py").read_text() == "del_me = 1\n"
+    assert (repo / "to_rename.py").read_text() == "rename_me = 1\n"
+    assert not (repo / "renamed.py").exists()
+
+
+def test_execute_once_preserves_nonempty_worktree(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.worktree import TaskWorktree, cleanup_worktree
+
+    repo = _git_repo(tmp_path)
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+
+    class FakeAdapter:
+        name = "fake"
+
+        def run(self, _task, workdir: Path, _budget):
+            (workdir / "generated.txt").write_text("kept\n")
+            return AgentResult(
+                stdout="done",
+                stderr="",
+                exit_code=0,
+                diff="diff --git a/generated.txt b/generated.txt\n+kept\n",
+                agent_name="fake",
+                agent_version="0.1",
+            )
+
+    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: FakeAdapter())
+    out = eng.execute_once("fake", "make file", repo, use_worktree=True, keep_worktree=False)
+    assert out.worktree_path is not None and out.worktree_path.exists()
+    assert (out.worktree_path / "generated.txt").read_text() == "kept\n"
+    cleanup_worktree(TaskWorktree(repo, out.worktree_path, out.worktree_branch or ""))
+
+
+def test_toolbar_cache_avoids_repeated_probes(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import RuntimeStatus, WakeupEngine
+    from rat_core.shell import _format_toolbar, _invalidate_toolbar_cache
+
+    _invalidate_toolbar_cache()
+    monkeypatch.chdir(tmp_path)
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    calls = 0
+
+    def fake_probe():
+        nonlocal calls
+        calls += 1
+        return (RuntimeStatus("ollama", True, "/usr/bin/ollama", True, "local"),)
+
+    monkeypatch.setattr(eng, "probe_runtimes", fake_probe)
+    t1 = _format_toolbar(eng, "ollama", "default")
+    t2 = _format_toolbar(eng, "ollama", "default")
+    assert t1 == t2 and calls == 1
+    _invalidate_toolbar_cache()
+    _format_toolbar(eng, "ollama", "default")
+    assert calls == 2

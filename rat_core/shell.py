@@ -131,8 +131,20 @@ class _LiveSpinner:
         self.stop()
 
 
+_TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "text": ""}
+_TOOLBAR_TTL_SECONDS = 5.0
+
+
+def _invalidate_toolbar_cache() -> None:
+    _TOOLBAR_CACHE["key"] = None
+
+
 def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str) -> str:
     cwd = Path.cwd().resolve()
+    now = time.monotonic()
+    cache_key = (id(engine), str(cwd), pinned_agent, chat_id)
+    if _TOOLBAR_CACHE["key"] == cache_key and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS:
+        return str(_TOOLBAR_CACHE["text"])
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
     health = engine.assess_chat_health(turns, lane=pinned_agent)
     h_code = {"ok": "32", "drifting": "33", "rot": "31"}[health.level]
@@ -181,10 +193,14 @@ def _format_toolbar(engine: WakeupEngine, pinned_agent: str | None, chat_id: str
     st_badge = engine.store.get_session_state(cwd, chat_id=chat_id).badge()
     st_part = f"  \033[2m│  state {st_badge}\033[0m" if st_badge else ""
 
-    return (
+    rendered = (
         f"\033[36m● {active_lbl}\033[0m  {bar_str}\033[2m{o_str}\033[0m{chat_part}{st_part}"
         f"  \033[2m│  ^P proj  ^O chats  ^A agent  ^X arch\033[0m"
     )
+    _TOOLBAR_CACHE["key"] = cache_key
+    _TOOLBAR_CACHE["ts"] = now
+    _TOOLBAR_CACHE["text"] = rendered
+    return rendered
 
 
 SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
@@ -420,10 +436,9 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             kb.add("c-x")(lambda ev: ev.app.exit(result="/archive"))
             kb.add("c-a")(lambda ev: ev.app.exit(result="__CYCLE_AGENT__"))
             kb.add("c-l")(lambda ev: ev.app.exit(result="/clear"))
-            # Enter submits; Alt+Enter (Esc then Enter) inserts a newline for multiline code/prompts
+            # Enter submits; Alt+Enter (Esc then Enter) or Ctrl+J inserts a newline for multiline code/prompts
             kb.add("escape", "enter")(lambda ev: ev.current_buffer.insert_text("\n"))
-            # Ctrl+C clears the current line (like bash/zsh); Ctrl+D on an empty line quits.
-            kb.add("c-c")(lambda ev: ev.current_buffer.reset())
+            kb.add("c-j")(lambda ev: ev.current_buffer.insert_text("\n"))
 
             engine.cfg.state_dir.mkdir(parents=True, exist_ok=True)
             session = PromptSession(
@@ -460,9 +475,12 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 )
             else:
                 raw = input(f"\n{active_lbl} {proj}{suffix} ▸ ")
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             print()
             return 0
+        except KeyboardInterrupt:
+            print("^C")
+            continue
 
         line = raw.strip()
         if not line:
@@ -829,7 +847,6 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 print(f"  \033[2m+ attached {rel} ({n_lines} lines{t_note})\033[0m")
 
             dec = engine.choose_agent(prompt=expanded_prompt, preferred=pinned_agent)
-            print(f"  \033[2m· agent: {dec.agent} — {dec.reason}\033[0m")
             streamed = False
             spinner = _LiveSpinner(f"{dec.agent} (^C cancel)")
 
@@ -860,20 +877,6 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
             if streamed:
                 print()
-            ic = "\033[32m✓\033[0m" if out.verdict.status == "verified" else ("\033[33m◐\033[0m" if out.verdict.status == "low" else "\033[31m✕\033[0m")
-            if out.escalated_from:
-                tag = f" \033[33m(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
-            elif out.triaged_local:
-                ep_s = " · verified" if out.epistemic_label == "verified" else (" · low conf" if out.epistemic_label == "low" else "")
-                tag = f" \033[32m(auto-triage · 0 quota{ep_s})\033[0m"
-            else:
-                tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
-            print(f"  {ic} \033[2mWorked for {out.result.wall_seconds:.1f}s · {out.result.agent_name}{tag}\033[0m")
-            for u in out.verdict.unsupported_claims:
-                print(f"  \033[33m! unverified: {u}\033[0m")
-            print(f"  \033[2m  check: {out.verdict.summary}\033[0m")
-            if "escalation" in out.epistemic_note and not out.escalated_from:
-                print(f"  \033[33m! {out.epistemic_note}\033[0m")
             if not streamed:
                 if out.response_text:
                     console.print(Markdown(out.response_text))
@@ -881,9 +884,25 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     print(f"\033[31m{out.result.stderr.strip()}\033[0m")
             elif out.result.exit_code != 0 and out.result.stderr.strip():
                 print(f"\033[31m{out.result.stderr.strip()}\033[0m")
+
+            ic = "\033[32m✓\033[0m" if out.verdict.status == "verified" else ("\033[33m◐\033[0m" if out.verdict.status == "low" else "\033[31m✕\033[0m")
+            if out.escalated_from:
+                tag = f" \033[33m(escalated: {out.escalated_from} -> {out.result.agent_name})\033[0m"
+            elif out.triaged_local:
+                tag = " \033[2m(local)\033[0m"
+            else:
+                tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
+            print(f"  {ic} \033[2m{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}\033[0m")
+            for u in out.verdict.unsupported_claims:
+                print(f"  \033[33m! unverified: {u}\033[0m")
+            if out.verdict.status != "verified":
+                print(f"  \033[33m  check: {out.verdict.summary}\033[0m")
+            if "escalation" in out.epistemic_note and not out.escalated_from:
+                print(f"  \033[33m! {out.epistemic_note}\033[0m")
             if out.result.diff.strip():
                 nf, ins, dels = diff_stats(out.result.diff)
                 print(f"  \033[2m{nf} files changed\033[0m \033[32m+{ins}\033[0m \033[31m-{dels}\033[0m  \033[2m(/diff · /undo)\033[0m")
+            _invalidate_toolbar_cache()
         except KeyboardInterrupt:
             print("\n\033[33m  ✕ cancelled current turn\033[0m")
         except Exception as exc:

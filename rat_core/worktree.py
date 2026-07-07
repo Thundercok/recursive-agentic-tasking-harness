@@ -1,8 +1,10 @@
 """Isolated git worktree management per task."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +35,11 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
 
 
 def capture_diff(workdir: Path) -> str:
-    """Capture unified git diff (tracked + staged) inside `workdir`."""
+    """Capture unified git diff (tracked, staged, and untracked) inside `workdir`."""
+    snap = snapshot_tree(workdir)
+    if snap is not None:
+        base = "HEAD" if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0 else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        return diff_between(workdir, base, snap)
     proc = subprocess.run(
         ["git", "diff", "HEAD"],
         cwd=str(workdir),
@@ -77,24 +83,62 @@ def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.Comp
 
 
 def snapshot_tree(workdir: Path) -> str | None:
-    """Return a commit-ish capturing tracked files as they are now (HEAD if clean). Never modifies the tree.
+    """Return a git tree SHA capturing tracked and untracked files as they are now.
 
-    Untracked files are not captured. Returns None outside a git repository or without commits.
+    Uses a temporary index file so the user's working tree and `.git/index` are never modified.
+    Returns None outside a git repository.
     """
-    if _git(workdir, "rev-parse", "--verify", "HEAD").returncode != 0:
+    if _git(workdir, "rev-parse", "--is-inside-work-tree").returncode != 0:
         return None
-    proc = _git(workdir, "stash", "create")
-    return proc.stdout.strip() or "HEAD"
+    fd, tmp_index = tempfile.mkstemp(prefix="heyrat-idx-")
+    os.close(fd)
+    # Remove empty file so git creates a valid index from scratch.
+    Path(tmp_index).unlink(missing_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=tmp_index)
+    try:
+        if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0:
+            subprocess.run(
+                ["git", "read-tree", "HEAD"],
+                cwd=str(workdir),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        add_proc = subprocess.run(
+            ["git", "add", "-A"],
+            cwd=str(workdir),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if add_proc.returncode != 0:
+            return None
+        tree_proc = subprocess.run(
+            ["git", "write-tree"],
+            cwd=str(workdir),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if tree_proc.returncode != 0:
+            return None
+        return tree_proc.stdout.strip() or None
+    finally:
+        Path(tmp_index).unlink(missing_ok=True)
 
 
 def diff_between(workdir: Path, before: str, after: str) -> str:
     """Unified diff of what changed between two snapshots (excludes changes that predate `before`)."""
-    return _git(workdir, "diff", "--binary", before, after).stdout
+    return _git(workdir, "diff", "--binary", "-M", before, after).stdout
 
 
 def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, str]:
     """Reverse-apply `patch`. With apply=False only checks. Returns (ok, git message).
 
+    Handles modified, created, deleted, and renamed files.
     Fails (ok=False) when the files changed since the patch was made, so unrelated edits are never discarded.
     """
     if not patch.strip():
