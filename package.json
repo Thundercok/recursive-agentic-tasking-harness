@@ -1,0 +1,15 @@
+{
+  "name": "rat-desk-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build",
+    "start": "NODE_ENV=production tsx server.ts",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/engine/*.test.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
