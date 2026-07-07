@@ -504,7 +504,8 @@ def _dock_context_row(health) -> str:
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
     bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}\033[0m"
     used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
-    state = f"{col}♥ {health.score}%\033[0m" + (f" {col}{health.syndrome}\033[0m" if health.level != "ok" else "")
+    state_lbl = health.syndrome if health.syndrome != "healthy" else health.level
+    state = f"{col}♥ {health.score}%\033[0m" + (f" {col}{state_lbl}\033[0m" if health.level != "ok" else "")
     tail = ""
     if health.level != "ok":
         cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
@@ -531,12 +532,20 @@ def _dock_quota_row(engine: WakeupEngine) -> str:
         h5_s = f"{tilde}{h5:.0f}%" if h5 is not None else "—"
         return f"{C_TEXT}{name}\033[0m {col}{d7_s}/{h5_s}\033[0m"
 
+    raw_agy = engine.store.read_agy_limits()
+    now_s = time.time()
     for lane in ("agy-claude", "agy-gemini"):
         try:
             d7, h5 = engine.store.effective_agy_quota(lane)
         except Exception:
             d7, h5 = None, None
-        item = _fmt(lane, d7, h5, "~")
+        entry = raw_agy.get(lane) if isinstance(raw_agy.get(lane), dict) else {}
+        fresh_exact = (
+            int(entry.get("spent_tokens") or 0) == 0
+            and isinstance(entry.get("updated_at"), (int, float))
+            and (now_s - float(entry["updated_at"])) < 600
+        )
+        item = _fmt(lane, d7, h5, "" if fresh_exact else "~")
         if item:
             parts.append(item)
 
@@ -901,7 +910,9 @@ class TerminalPrompter:
         def _on_resize() -> None:
             cols = shutil.get_terminal_size((100, 24)).columns
             if cols < last_cols[0]:
-                app.output.write_raw("\033[H\033[2J")
+                # Use ED 0 (\033[H\033[J), not ED 2 (\033[2J): macOS Terminal pushes the old
+                # screen into scrollback on \033[2J, stacking ghost docks on every drag tick.
+                app.output.write_raw("\033[H\033[J")
                 app.output.flush()
                 app.renderer.reset(leave_alternate_screen=False)
             last_cols[0] = cols
@@ -917,6 +928,20 @@ class TerminalPrompter:
         self._active_chat_id = chat_id
         skey = session_key(self._active_project, chat_id)
         draft = self.sessions.get_draft(self._active_project, chat_id)
+
+        from rat_core.agy_usage import maybe_sync_async
+
+        loop = asyncio.get_running_loop()
+
+        def _on_quota_synced() -> None:
+            _invalidate_toolbar_cache()
+            try:
+                if self.session.app and self.session.app.is_running:
+                    loop.call_soon_threadsafe(self.session.app.invalidate)
+            except Exception:
+                pass
+
+        maybe_sync_async(self.engine.store, on_done=_on_quota_synced)
 
         def _prompt_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)

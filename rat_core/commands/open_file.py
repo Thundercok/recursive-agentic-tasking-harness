@@ -8,6 +8,22 @@ import subprocess
 from pathlib import Path
 
 _LINE_SUFFIX = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::\d+)?$")
+_HUNK_LINE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def diff_first_lines(diff_text: str) -> dict[str, int]:
+    """Map each file in a unified diff to the start line of its first changed hunk."""
+    out: dict[str, int] = {}
+    cur_file = ""
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            parts = ln.split()
+            cur_file = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else (parts[3] if len(parts) >= 4 else "")
+        elif cur_file and cur_file not in out:
+            m = _HUNK_LINE.match(ln)
+            if m:
+                out[cur_file] = max(1, int(m.group(1)))
+    return out
 
 
 def changed_files(last_diff: str, cwd: Path) -> list[str]:
@@ -37,22 +53,46 @@ def editor_command(target: str, cwd: Path) -> list[str]:
     return cmd + [path]
 
 
+def editor_command_many(targets: list[str], cwd: Path, first_line: int | None = None) -> list[str]:
+    """Open multiple files in `$VISUAL`/`$EDITOR` (jumps to `first_line` on the first file)."""
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ""
+    if not editor:
+        return ["open", *targets]
+    cmd = shlex.split(editor)
+    if first_line and Path(cmd[0]).name in {"vi", "vim", "nvim", "nano", "emacs", "hx", "micro", "kak"}:
+        cmd.append(f"+{first_line}")
+    return cmd + targets
+
+
 def run_open(arg: str, last_diff: str, cwd: Path) -> None:
     target = arg.strip()
+    hunk_lines = diff_first_lines(last_diff) if last_diff.strip() else {}
     if not target:
         files = changed_files(last_diff, cwd)
         if not files:
             print("\033[2m  no changed files; try /open <path>\033[0m")
             return
         if len(files) == 1:
-            target = files[0]
+            f0 = files[0]
+            target = f"{f0}:{hunk_lines[f0]}" if f0 in hunk_lines else f0
         else:
             for i, f in enumerate(files[:20], start=1):
-                print(f"  \033[36m{i:>2}\033[0m  {f}")
-            pick = input("  open which? [number, Enter to cancel] ").strip()
+                ln_tag = f":{hunk_lines[f]}" if f in hunk_lines else ""
+                print(f"  \033[36m{i:>2}\033[0m  {f}{ln_tag}")
+            pick = input("  open which? [number, 'a' for all, Enter to cancel] ").strip().lower()
+            if pick in ("a", "all"):
+                cmd = editor_command_many(files[:20], cwd, first_line=hunk_lines.get(files[0]))
+                try:
+                    subprocess.run(cmd, cwd=str(cwd), check=False)
+                except FileNotFoundError:
+                    print(f"\033[31m  editor not found: {cmd[0]} (set $EDITOR)\033[0m")
+                    return
+                print(f"\033[2m  back in wakeup · {len(files[:20])} files\033[0m")
+                return
             if not pick.isdigit() or not 1 <= int(pick) <= min(20, len(files)):
                 return
-            target = files[int(pick) - 1]
+            f_pick = files[int(pick) - 1]
+            target = f"{f_pick}:{hunk_lines[f_pick]}" if f_pick in hunk_lines else f_pick
     cmd = editor_command(target, cwd)
     try:
         subprocess.run(cmd, cwd=str(cwd), check=False)

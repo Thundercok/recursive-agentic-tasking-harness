@@ -553,23 +553,16 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
     if line.startswith("/quota "):
         parts = line.split()
         if parts[1] == "sync":
-            from rat_core.agy_usage import fetch_usage
+            from rat_core.agy_usage import sync_to_store
 
             try:
-                usage = fetch_usage()
+                saved = sync_to_store(store)
             except Exception as e:  # agy missing / timeout
-                usage = {}
+                saved = {}
                 print(f"\033[31m  sync failed: {e}\033[0m")
-            for lane, v in usage.items():
-                d7 = v["seven_day_rem"]
-                if d7 is None:
-                    continue
-                h5 = v["five_hour_rem"]
-                if h5 is None and d7 == 0:
-                    h5 = 0  # exhausted week pauses the 5h window
-                store.write_agy_limit(lane, d7, h5)
+            for lane, (d7, h5) in saved.items():
                 print(f"\033[36m  synced {lane}: 7d {d7}%" + (f" · 5h {h5}%" if h5 is not None else "") + "\033[0m")
-            if not usage:
+            if not saved:
                 print("\033[33m  no quota lines parsed from `agy -p /usage`\033[0m")
         elif len(parts) >= 3 and parts[1] == "credits":
             try:
