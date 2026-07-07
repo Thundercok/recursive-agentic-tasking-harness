@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from rich.console import Console
+from rich.live import Live
 from rich.markdown import Markdown
 
 from rat_core.engine import WakeupEngine, diff_stats, expand_file_attachments, format_age, smooth_bar
@@ -24,7 +25,121 @@ from rat_core.store import WakeupState
 from rat_core.worktree import undo_patch
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "ollama"]
+CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "codex", "ollama"]
+EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+AGENT_MODES: tuple[tuple[str, str], ...] = (
+    ("build", "full read/write & shell execution (default)"),
+    ("plan", "read-only analysis & step-by-step plan"),
+    ("ask", "read-only Q&A, no file edits"),
+    ("architect", "system design & trade-offs before edits"),
+)
+RUNTIME_MODELS: dict[str, list[str]] = {
+    "agy-claude": ["default", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low"],
+    "agy-gemini": ["default", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"],
+    "agy-cheap": ["default", "gemini-4-hydrogen-low", "claude-sonnet-5-5-low"],
+    "claude": ["default", "sonnet", "opus", "haiku"],
+    "codex": ["default"],
+    "ollama": ["default", "qwen3:4b-instruct", "gemma4:e4b", "qwen3:4b", "qwen2.5:1.5b"],
+}
+
+
+def _list_ollama_models() -> list[str]:
+    """Return installed Ollama model names, or empty list on failure."""
+    if not shutil.which("ollama"):
+        return []
+    try:
+        out = subprocess.check_output(["ollama", "list"], text=True, timeout=2.0)
+        models: list[str] = []
+        for line in out.splitlines()[1:]:
+            parts = line.split()
+            if parts and not parts[0].startswith("embedding"):
+                models.append(parts[0])
+        return models
+    except Exception:
+        return []
+
+
+def _remember_model(state: WakeupState, agent: str | None, model: str | None) -> None:
+    if not agent or not model or model == "default":
+        return
+    rm = state.recent_models if isinstance(state.recent_models, dict) else {}
+    cur = [m for m in rm.get(agent, []) if m != model]
+    cur.insert(0, model)
+    rm[agent] = cur[:10]
+    state.recent_models = rm
+
+
+def _list_models_for_agent(agent: str, state: WakeupState) -> list[str]:
+    seen: set[str] = {"default"}
+    out = ["default"]
+    dynamic = _list_ollama_models() if agent == "ollama" else []
+    recent = (state.recent_models or {}).get(agent, [])
+    for m in [*dynamic, *recent, *RUNTIME_MODELS.get(agent, [])]:
+        if m and m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
+def _pick_agent_config(engine: WakeupEngine, state: WakeupState) -> tuple[str | None, str | None, str, str] | None:
+    """Interactive 3-axis selector: Runtime/Agent -> Model -> Mode -> Effort."""
+    probed = engine.probe_runtimes()
+    cur_agent = state.pinned_agent
+    items: list[tuple[str, str]] = [
+        (
+            "auto",
+            f"{'▸ ' if cur_agent is None else '  '}auto        smart triage (local + cloud)",
+        )
+    ]
+    for r in probed:
+        if r.name == "gemini":
+            continue
+        mark = "▸ " if cur_agent == r.name else "  "
+        st = "ready" if r.available else "down "
+        q = f" · {r.d7_rem:.0f}% 7d" if r.d7_rem is not None else ""
+        items.append((r.name, f"{mark}{r.name:<11} [{st}]{q}"))
+
+    picked_agent, _ = _fzf_pick("1/4 · runtime / agent", items)
+    if not picked_agent:
+        return None
+    new_agent = None if picked_agent == "auto" else picked_agent
+
+    # 2. Model
+    new_model = state.pinned_model
+    if new_agent is not None:
+        m_list = _list_models_for_agent(new_agent, state)
+        m_items = [
+            (m, f"{'▸ ' if (new_model or 'default') == m else '  '}{m}")
+            for m in m_list
+        ]
+        m_items.append(("__CUSTOM__", "  custom... (type model id)"))
+        picked_model, _ = _fzf_pick(f"2/4 · model ({new_agent})", m_items)
+        if picked_model == "__CUSTOM__":
+            custom = input("  model id: ").strip()
+            new_model = custom or None
+            _remember_model(state, new_agent, new_model)
+        elif picked_model:
+            new_model = None if picked_model == "default" else picked_model
+    else:
+        new_model = None
+
+    # 3. Mode
+    mode_items = [
+        (m, f"{'▸ ' if state.mode == m else '  '}{m:<10} {desc}")
+        for m, desc in AGENT_MODES
+    ]
+    picked_mode, _ = _fzf_pick("3/4 · mode", mode_items)
+    new_mode = picked_mode or state.mode
+
+    # 4. Effort
+    eff_items = [
+        (e, f"{'▸ ' if state.effort == e else '  '}{e}")
+        for e in EFFORT_LEVELS
+    ]
+    picked_eff, _ = _fzf_pick("4/4 · reasoning effort", eff_items)
+    new_eff = picked_eff or state.effort
+
+    return new_agent, new_model, new_mode, new_eff
 
 
 def _short_cwd() -> str:
@@ -41,6 +156,7 @@ def _fzf_pick(
     prompt_label: str,
     items: list[tuple[str, str]],
     expect_keys: tuple[str, ...] = (),
+    preview_cmd: str | None = None,
 ) -> tuple[str | None, str]:
     """Use native `fzf --height 40% --reverse`; returns (selected_key, pressed_key)."""
     if not items:
@@ -49,13 +165,15 @@ def _fzf_pick(
         lines = [f"{k}\t{lbl}" for k, lbl in items]
         cmd = [
             "fzf",
-            "--height=40%",
+            "--height=45%",
             "--reverse",
-            "--border=none",
+            "--border=rounded",
             "--with-nth=2..",
             "--delimiter=\t",
             f"--prompt={prompt_label} ▸ ",
         ]
+        if preview_cmd:
+            cmd.extend(["--preview", preview_cmd, "--preview-window=right:50%:wrap"])
         if expect_keys:
             cmd.append("--expect=" + ",".join(expect_keys))
         proc = subprocess.run(
@@ -400,7 +518,22 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 n_chats = len(store.list_chats(p))
                 c_tag = f" ({n_chats} chats)" if n_chats else ""
                 items.append((str(p), f"  {p.name}{c_tag}"))
-        picked, _ = _fzf_pick("wakeup · choose workspace", items)
+        preview = (
+            'p={1}; '
+            'if [ "$p" = "__BROWSE__" ]; then echo "Browse filesystem folders..."; '
+            'elif [ -d "$p" ]; then '
+            '  echo "$(basename "$p")"; echo "────────────────────────"; '
+            '  if [ -d "$p/.git" ]; then '
+            '    br=$(git -C "$p" branch --show-current 2>/dev/null); '
+            '    mod=$(git -C "$p" status --porcelain 2>/dev/null | grep -c "^ M\\|^M" || true); '
+            '    echo "branch: ${br:-detached} (${mod} modified)"; echo ""; '
+            '    git -C "$p" log -3 --format="%h %s" 2>/dev/null; '
+            '  else '
+            '    ls -1 "$p" 2>/dev/null | head -n 8; '
+            '  fi; '
+            'fi'
+        )
+        picked, _ = _fzf_pick("wakeup · choose workspace", items, preview_cmd=preview)
         if picked is None:
             return 0
         if picked == "__BROWSE__":
@@ -608,12 +741,21 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             continue
 
         if line == "__CYCLE_AGENT__":
-            idx = CYCLE_AGENTS.index(pinned_agent) if pinned_agent in CYCLE_AGENTS else 0
-            pinned_agent = CYCLE_AGENTS[(idx + 1) % len(CYCLE_AGENTS)]
-            state.pinned_agent = pinned_agent
-            store.save_state(state)
-            print(f"\033[36m  route ▸ {pinned_agent or 'auto (triage: on)'}\033[0m")
+            sel = _pick_agent_config(engine, state)
+            if sel is not None:
+                pinned_agent, state.pinned_model, state.mode, state.effort = sel
+                state.pinned_agent = pinned_agent
+                store.save_state(state)
+                m_lbl = f" · {state.pinned_model}" if state.pinned_model else ""
+                print(
+                    f"\033[36m  route ▸ {pinned_agent or 'auto'}{m_lbl} "
+                    f"[{state.mode} · {state.effort}]\033[0m"
+                )
             continue
+
+        if line in ("/reload", "/restart"):
+            print("\033[36m  reloading wakeup...\033[0m")
+            os.execv(sys.executable, [sys.executable, *sys.argv])
 
         if line in ("/new", "/reset") or line.startswith("/new "):
             title = line[4:].strip() or None if line.startswith("/new ") else None
@@ -857,7 +999,16 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
         if line.startswith("/agent") or line.startswith("/a "):
             parts = line.split(maxsplit=1)
             if len(parts) < 2:
-                print(f"\033[2m  active: {active_lbl} (Ctrl+A to cycle)\033[0m")
+                sel = _pick_agent_config(engine, state)
+                if sel is not None:
+                    pinned_agent, state.pinned_model, state.mode, state.effort = sel
+                    state.pinned_agent = pinned_agent
+                    store.save_state(state)
+                    m_lbl = f" · {state.pinned_model}" if state.pinned_model else ""
+                    print(
+                        f"\033[36m  route ▸ {pinned_agent or 'auto'}{m_lbl} "
+                        f"[{state.mode} · {state.effort}]\033[0m"
+                    )
                 continue
             choice = parts[1].strip().lower()
             if choice == "auto":
@@ -871,6 +1022,46 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
             state.pinned_agent = pinned_agent
             store.save_state(state)
             print(f"\033[36m  route ▸ {pinned_agent or 'auto (triage: on)'}\033[0m")
+            continue
+
+        if line.startswith("/model"):
+            parts = line.split(maxsplit=1)
+            if len(parts) < 2:
+                print(f"\033[2m  model: {state.pinned_model or 'default'}\033[0m")
+            else:
+                val = parts[1].strip()
+                state.pinned_model = None if val in ("default", "none", "auto") else val
+                store.save_state(state)
+                print(f"\033[36m  model ▸ {state.pinned_model or 'default'}\033[0m")
+            continue
+
+        if line.startswith("/mode"):
+            parts = line.split(maxsplit=1)
+            valid_modes = {m for m, _ in AGENT_MODES}
+            if len(parts) < 2:
+                print(f"\033[2m  mode: {state.mode} ({', '.join(sorted(valid_modes))})\033[0m")
+            else:
+                val = parts[1].strip().lower()
+                if val not in valid_modes:
+                    print(f"\033[33m  unknown mode `{val}` (choose: {', '.join(sorted(valid_modes))})\033[0m")
+                else:
+                    state.mode = val
+                    store.save_state(state)
+                    print(f"\033[36m  mode ▸ {state.mode}\033[0m")
+            continue
+
+        if line.startswith("/effort"):
+            parts = line.split(maxsplit=1)
+            if len(parts) < 2:
+                print(f"\033[2m  effort: {state.effort} ({', '.join(EFFORT_LEVELS)})\033[0m")
+            else:
+                val = parts[1].strip().lower()
+                if val not in EFFORT_LEVELS:
+                    print(f"\033[33m  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)})\033[0m")
+                else:
+                    state.effort = val
+                    store.save_state(state)
+                    print(f"\033[36m  effort ▸ {state.effort}\033[0m")
             continue
 
         if line in ("/help", "/?"):
@@ -920,6 +1111,8 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
             dec = engine.choose_agent(prompt=expanded_prompt, preferred=pinned_agent)
             streamed = False
+            stream_buf: list[str] = []
+            live: Live | None = None
             spinner = _LiveSpinner(f"running [{dec.agent}] (^C abort)")
 
             def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
@@ -929,12 +1122,20 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                 spinner.set_label(f"running [{dec.agent}] {k_s}{st_s} (^C abort)")
 
             def _on_delta(chunk: str) -> None:
-                nonlocal streamed
+                nonlocal streamed, live
+                if not chunk:
+                    return
                 if not streamed:
+                    if not chunk.strip():
+                        return
                     spinner.stop()
                     streamed = True
-                sys.stdout.write(chunk)
-                sys.stdout.flush()
+                    print()
+                    live = Live(Markdown(""), console=console, refresh_per_second=12)
+                    live.start()
+                stream_buf.append(chunk)
+                if live is not None:
+                    live.update(Markdown("".join(stream_buf)))
 
             with spinner:
                 out = engine.execute_chat_turn(
@@ -943,15 +1144,23 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
                     chat_id,
                     state,
                     pinned_agent=pinned_agent,
-                    on_delta=None,
+                    model=state.pinned_model,
+                    effort=state.effort,
+                    mode=state.mode,
+                    on_delta=_on_delta if sys.stdout.isatty() else None,
                     on_progress=_on_progress if sys.stdout.isatty() else None,
                 )
 
-            if streamed:
+            if live is not None:
+                live.stop()
+                print()
+            elif streamed:
                 print()
             if not streamed:
                 if out.response_text:
+                    print()
                     console.print(Markdown(out.response_text))
+                    print()
                 elif out.result.stderr.strip():
                     print(f"\033[31m{out.result.stderr.strip()}\033[0m")
             elif out.result.exit_code != 0 and out.result.stderr.strip():

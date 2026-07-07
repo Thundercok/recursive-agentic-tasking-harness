@@ -23,6 +23,10 @@ from rat_core.config import (
 class WakeupState:
     last_project: str | None = None
     pinned_agent: str | None = None
+    pinned_model: str | None = None
+    effort: str = "medium"
+    mode: str = "build"
+    recent_models: dict[str, list[str]] | None = None
     recent_projects: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
@@ -103,6 +107,10 @@ class WorkspaceStore:
             return WakeupState(
                 last_project=data.get("last_project"),
                 pinned_agent=data.get("pinned_agent"),
+                pinned_model=data.get("pinned_model"),
+                effort=str(data.get("effort") or "medium"),
+                mode=str(data.get("mode") or "build"),
+                recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
@@ -116,6 +124,10 @@ class WorkspaceStore:
             {
                 "last_project": state.last_project,
                 "pinned_agent": state.pinned_agent,
+                "pinned_model": state.pinned_model,
+                "effort": state.effort,
+                "mode": state.mode,
+                "recent_models": state.recent_models or {},
                 "recent_projects": (state.recent_projects or [])[:12],
                 "active_chats": state.active_chats or {},
                 "conversation_ids": state.conversation_ids or {},

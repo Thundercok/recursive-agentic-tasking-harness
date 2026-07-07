@@ -735,6 +735,9 @@ class WakeupEngine:
         chat_id: str,
         state: WakeupState,
         pinned_agent: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        mode: str = "build",
         on_delta=None,
         on_progress=None,
         auto_escalate: bool = True,
@@ -748,12 +751,22 @@ class WakeupEngine:
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
         full_prompt = prompt if conv_id else build_contextual_prompt(prompt, recent_turns, state_block=state_block)
+        if mode == "plan":
+            full_prompt = f"[MODE: PLAN — Analyze and propose a concrete plan. Do NOT modify files.]\n\n{full_prompt}"
+        elif mode == "ask":
+            full_prompt = f"[MODE: ASK — Answer in read-only Q&A mode. Do NOT modify files.]\n\n{full_prompt}"
+        elif mode == "architect":
+            full_prompt = f"[MODE: ARCHITECT — Focus on system design, interfaces, and trade-offs before any edits.]\n\n{full_prompt}"
+        if effort and effort != "medium":
+            full_prompt = f"[EFFORT: {effort.upper()}]\n\n{full_prompt}"
+        full_prompt = f"[STYLE: BITE-SIZED — Keep responses short, concise, and scannable. No walls of text.]\n\n{full_prompt}"
 
         snapshot_before = snapshot_tree(workdir)
         outcome = self.execute_once(
             agent=agent,
             prompt=full_prompt,
             workdir=workdir,
+            model=model,
             use_worktree=False,
             conversation_id=conv_id,
             triaged_local=decision.triaged_local,
