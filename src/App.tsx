@@ -13,7 +13,6 @@ import type {
   WorkspaceDocument,
   WorkspaceTab,
 } from './types';
-import { SEED_DOCUMENTS, SEED_NOTES, SEED_QUIZ } from './data/seedDocuments';
 import { hybridSearchPages, verifyAnswerAgainstEvidence } from './engine/hybridSearch';
 import { routeComposerIntent } from './engine/goalRouter';
 import { executeSlashCommand } from './engine/slashCommands';
@@ -41,45 +40,6 @@ const STORAGE_DOCS_KEY = 'rat_desk_custom_docs_v1';
 const STORAGE_NOTES_KEY = 'rat_desk_notes_v1';
 const STORAGE_MOOD_KEY = 'rat_desk_mood_v2';
 const STORAGE_CALM_KEY = 'rat_desk_calm_v1';
-
-const INITIAL_DESK_RESULT: DeskResult = {
-  id: 'seed-initial-answer',
-  kind: 'answer',
-  query: 'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình là gì?',
-  fileName: 'Quy chế học vụ 2026.pdf',
-  docId: 'doc-quy-che-2026',
-  pageNumber: 8,
-  title: 'Điều kiện công nhận tín chỉ',
-  bullets: [
-    { term: 'Điểm số tối thiểu', detail: 'học phần đạt từ điểm C trở lên (6.5/10 hoặc 2.0/4.0).' },
-    {
-      term: 'Tương đương chương trình',
-      detail: 'khối lượng kiến thức và đề cương chi tiết đạt tối thiểu 80% độ tương đồng.',
-    },
-    {
-      term: 'Thời hạn bảo lưu',
-      detail: 'không quá 5 năm tính đến thời điểm nộp hồ sơ xét chuyển đổi.',
-    },
-  ],
-  sources: [
-    {
-      docId: 'doc-quy-che-2026',
-      docName: 'Quy chế học vụ 2026.pdf',
-      pageNumber: 8,
-      section: 'mục 8 · chuyển đổi tín chỉ',
-      excerpt:
-        'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình đào tạo gồm 3 yêu cầu bắt buộc...',
-    },
-  ],
-  verification: {
-    passed: true,
-    matchRatio: 0.92,
-    matchedClaims: 18,
-    totalClaims: 20,
-    label: 'đạt kiểm tra',
-  },
-  createdAt: '2026-11-30',
-};
 
 const DONE_STEPS: StepState = { find: 'done', check: 'done', quote: 'done' };
 
@@ -144,10 +104,9 @@ export default function App() {
   // 3-tier non-intrusive floating visibility: full | whisper | pocket
   const [deskVisibility, setDeskVisibility] = useState<DeskVisibility>('full');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('desk');
-  const [documents, setDocuments] = useState<WorkspaceDocument[]>(() => {
-    const custom = loadStoredJson<WorkspaceDocument[]>(STORAGE_DOCS_KEY, []);
-    return [...custom, ...SEED_DOCUMENTS];
-  });
+  const [documents, setDocuments] = useState<WorkspaceDocument[]>(() =>
+    loadStoredJson<WorkspaceDocument[]>(STORAGE_DOCS_KEY, [])
+  );
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [windowDragActive, setWindowDragActive] = useState(false);
@@ -157,8 +116,8 @@ export default function App() {
   const hiddenUploadInputRef = useRef<HTMLInputElement>(null);
 
   // Desk state & navigation stack
-  const [deskHistory, setDeskHistory] = useState<DeskResult[]>([INITIAL_DESK_RESULT]);
-  const [steps, setSteps] = useState<StepState>(DONE_STEPS);
+  const [deskHistory, setDeskHistory] = useState<DeskResult[]>([]);
+  const [steps, setSteps] = useState<StepState>({ find: '', check: '', quote: '' });
   const [voiceLine, setVoiceLine] = useState('');
   const [isTypingVoice, setIsTypingVoice] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
@@ -179,17 +138,17 @@ export default function App() {
   const [activeTranslation, setActiveTranslation] = useState<TranslationRecord | null>(null);
 
   // Quiz state
-  const [activeQuiz, setActiveQuiz] = useState<QuizSet>(SEED_QUIZ);
+  const [activeQuiz, setActiveQuiz] = useState<QuizSet | null>(null);
   const [quizLoading, setQuizLoading] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
 
   // Notes state
   const [notes, setNotes] = useState<SmartNote[]>(() =>
-    loadStoredJson<SmartNote[]>(STORAGE_NOTES_KEY, SEED_NOTES)
+    loadStoredJson<SmartNote[]>(STORAGE_NOTES_KEY, [])
   );
   const [savedResultIds, setSavedResultIds] = useState<Set<string>>(new Set());
 
-  const currentResult = deskHistory[deskHistory.length - 1] ?? INITIAL_DESK_RESULT;
+  const currentResult = deskHistory[deskHistory.length - 1] ?? null;
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null;
 
   // Sync mood & calm attributes to <html> and desk state to <body>
@@ -214,11 +173,11 @@ export default function App() {
   useEffect(() => {
     const state = isWorking
       ? 'working'
-      : currentResult.kind === 'missed'
+      : currentResult?.kind === 'missed'
         ? 'missed'
         : 'done';
     document.body.dataset.deskState = state;
-  }, [isWorking, currentResult.kind]);
+  }, [isWorking, currentResult?.kind]);
 
   // Persist custom documents & notes
   useEffect(() => {
@@ -721,7 +680,7 @@ export default function App() {
       }
 
       if ((e.metaKey || e.ctrlKey) && ['1', '2', '3'].includes(e.key)) {
-        if (activeTab === 'desk' && currentResult.kind === 'search' && currentResult.searchHits) {
+        if (activeTab === 'desk' && currentResult?.kind === 'search' && currentResult.searchHits) {
           const idx = Number(e.key) - 1;
           const hit = currentResult.searchHits[idx];
           if (hit) {
@@ -736,6 +695,7 @@ export default function App() {
   }, [activeTab, currentResult, deskHistory.length, deskVisibility, libraryOpen, pageReader, handleOpenPage]);
 
   function handleCopyAnswer() {
+    if (!currentResult) return;
     let text = currentResult.query;
     if (currentResult.kind === 'answer') {
       const lines = (currentResult.bullets ?? []).map((b) => `- ${b.term}: ${b.detail}`);
@@ -1030,6 +990,7 @@ export default function App() {
                       setSelectedDocId(null);
                       setLibraryOpen(true);
                     }}
+                    onUploadClick={() => hiddenUploadInputRef.current?.click()}
                     onFocusComposer={() => composerInputRef.current?.focus()}
                     onRunSlashCommand={(cmd) => void runDeskQuery(cmd)}
                     onRetryQuery={(q) => void runDeskQuery(q)}
@@ -1064,6 +1025,7 @@ export default function App() {
                     generating={quizLoading}
                     error={quizError}
                     onOpenPage={(docId, page) => handleOpenPage(docId, page)}
+                    onUploadClick={() => hiddenUploadInputRef.current?.click()}
                   />
                 )}
 
@@ -1108,7 +1070,9 @@ export default function App() {
             scopeLabel={
               selectedDoc
                 ? `tệp: ${selectedDoc.name}`
-                : `toàn bộ ${documents.length} tệp`
+                : documents.length > 0
+                  ? `toàn bộ ${documents.length} tệp`
+                  : 'chưa có tệp · thêm tệp'
             }
             voiceLine={voiceLine}
             isTypingVoice={isTypingVoice}

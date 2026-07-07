@@ -12,7 +12,7 @@ import type { DeskResult, SearchHit, StepPhase, StepState } from '../types';
 import { DoodleStepIcon } from './DoodleIcons';
 
 interface ChuotCardProps {
-  result: DeskResult;
+  result: DeskResult | null;
   steps: StepState;
   isWorking: boolean;
   canGoBack: boolean;
@@ -24,6 +24,7 @@ interface ChuotCardProps {
   savedNoteIds: Set<string>;
   onAskAboutHit: (hit: SearchHit) => void;
   onPickDifferentFile: () => void;
+  onUploadClick: () => void;
   onFocusComposer: () => void;
   onRunSlashCommand: (command: string) => void;
   onRetryQuery: (query: string) => void;
@@ -48,11 +49,54 @@ export function ChuotCard({
   savedNoteIds,
   onAskAboutHit,
   onPickDifferentFile,
+  onUploadClick,
   onFocusComposer,
   onRunSlashCommand,
   onRetryQuery,
 }: ChuotCardProps) {
   const [questionOpen, setQuestionOpen] = useState(false);
+
+  if (!result) {
+    return (
+      <section
+        aria-label="Bàn giấy sẵn sàng của Chuột"
+        data-testid="chuot-empty-state"
+        className="font-hand w-full py-4 text-center"
+      >
+        <p className="text-[22px] leading-snug text-[var(--ink)]">
+          bàn giấy đang trống, thả tệp vào hoặc gõ lệnh bên dưới nhé.
+        </p>
+        <p className="mt-1 font-sans text-xs text-[var(--muted)]">
+          Hỗ trợ PDF, Markdown và TXT để hỏi đáp trích trang, tìm nhanh, dịch thuật và ôn tập.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onUploadClick}
+            className="die-cut die-cut-active inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[15.5px]"
+          >
+            <Paperclip className="h-3.5 w-3.5" />
+            <span>thêm tệp PDF / MD / TXT</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onRunSlashCommand('/rat tools')}
+            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            <span>/rat tools</span>
+          </button>
+          <button
+            type="button"
+            onClick={onFocusComposer}
+            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+          >
+            <span>hỏi Chuột ngay</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   const isSaved = savedNoteIds.has(result.id);
   const stepEntries: Array<{ key: keyof StepState; label: string; tilt: string }> = [

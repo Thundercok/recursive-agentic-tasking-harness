@@ -1,11 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SEED_DOCUMENTS } from '../data/seedDocuments';
+import type { WorkspaceDocument } from '../types';
 import {
   foldVietnamese,
   hybridSearchPages,
   verifyAnswerAgainstEvidence,
 } from './hybridSearch';
+
+const TEST_DOCS: WorkspaceDocument[] = [
+  {
+    id: 'doc-quy-che-2026',
+    name: 'Quy chế học vụ 2026.pdf',
+    kind: 'pdf',
+    sizeBytes: 122880,
+    addedAt: '2026-11-30',
+    category: 'Học vụ',
+    pages: [
+      {
+        pageNumber: 8,
+        heading: 'Mục 8 · Chuyển đổi tín chỉ',
+        text: 'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình: học phần đạt từ điểm C trở lên (6.5/10), độ tương đồng tối thiểu 80%, thời hạn bảo lưu không quá 5 năm.',
+      },
+    ],
+  },
+  {
+    id: 'doc-dsa-lectures',
+    name: 'Cấu trúc dữ liệu & Giải thuật.md',
+    kind: 'md',
+    sizeBytes: 46080,
+    addedAt: '2026-11-30',
+    category: 'Bài giảng',
+    pages: [
+      {
+        pageNumber: 7,
+        heading: 'Đường đi ngắn nhất',
+        text: 'Thuật toán Dijkstra tìm đường đi ngắn nhất cho đồ thị trọng số không âm. Khi đồ thị có cạnh trọng số âm, cần dùng Bellman-Ford.',
+      },
+    ],
+  },
+];
 
 test('foldVietnamese strips diacritics and maps đ to d', () => {
   assert.equal(foldVietnamese('Điều kiện công nhận tín chỉ'), 'dieu kien cong nhan tin chi');
@@ -14,7 +47,7 @@ test('foldVietnamese strips diacritics and maps đ to d', () => {
 
 test('hybridSearchPages retrieves page 8 for credit recognition query', () => {
   const hits = hybridSearchPages(
-    SEED_DOCUMENTS,
+    TEST_DOCS,
     'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình là gì?'
   );
   assert.ok(hits.length > 0, 'Expected at least one matching page');
@@ -23,7 +56,7 @@ test('hybridSearchPages retrieves page 8 for credit recognition query', () => {
 });
 
 test('hybridSearchPages retrieves Dijkstra page from DSA lecture notes', () => {
-  const hits = hybridSearchPages(SEED_DOCUMENTS, 'Dijkstra trọng số âm Bellman-Ford');
+  const hits = hybridSearchPages(TEST_DOCS, 'Dijkstra trọng số âm Bellman-Ford');
   assert.ok(hits.length > 0);
   assert.equal(hits[0].docId, 'doc-dsa-lectures');
   assert.equal(hits[0].pageNumber, 7);
@@ -31,14 +64,14 @@ test('hybridSearchPages retrieves Dijkstra page from DSA lecture notes', () => {
 
 test('hybridSearchPages enforces evidence gate and returns empty on out-of-scope query', () => {
   const hits1 = hybridSearchPages(
-    SEED_DOCUMENTS,
+    TEST_DOCS,
     'Giá cổ phiếu công ty dầu khí hôm nay tăng bao nhiêu?',
     { docId: 'doc-quy-che-2026' }
   );
   assert.equal(hits1.length, 0);
 
   const hits2 = hybridSearchPages(
-    SEED_DOCUMENTS,
+    TEST_DOCS,
     'Lịch thi cuối kỳ môn Kỹ thuật số là ngày nào?',
     { docId: 'doc-quy-che-2026' }
   );

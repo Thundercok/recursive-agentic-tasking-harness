@@ -4,11 +4,12 @@ import type { QuizSet, WorkspaceDocument } from '../types';
 
 interface QuizWorkspaceProps {
   documents: WorkspaceDocument[];
-  activeQuiz: QuizSet;
+  activeQuiz: QuizSet | null;
   onGenerateQuiz: (doc: WorkspaceDocument, topic: string, count: number) => Promise<void>;
   generating: boolean;
   error: string | null;
   onOpenPage: (docId: string, pageNumber: number) => void;
+  onUploadClick: () => void;
 }
 
 export function QuizWorkspace({
@@ -18,26 +19,31 @@ export function QuizWorkspace({
   generating,
   error,
   onOpenPage,
+  onUploadClick,
 }: QuizWorkspaceProps) {
-  const [selectedDocId, setSelectedDocId] = useState(activeQuiz.docId || documents[0]?.id || '');
+  const [selectedDocId, setSelectedDocId] = useState(activeQuiz?.docId || documents[0]?.id || '');
   const [topic, setTopic] = useState('');
   const [count, setCount] = useState(4);
   const [answers, setAnswers] = useState<Record<string, number>>({});
 
-  const [trackedQuizId, setTrackedQuizId] = useState(activeQuiz.id);
-  if (trackedQuizId !== activeQuiz.id) {
-    setTrackedQuizId(activeQuiz.id);
+  const effectiveDocId = documents.some((d) => d.id === selectedDocId)
+    ? selectedDocId
+    : (documents[0]?.id ?? '');
+
+  const [trackedQuizId, setTrackedQuizId] = useState(activeQuiz?.id ?? '');
+  if (trackedQuizId !== (activeQuiz?.id ?? '')) {
+    setTrackedQuizId(activeQuiz?.id ?? '');
     setAnswers({});
   }
 
   const answeredCount = Object.keys(answers).length;
-  const correctCount = activeQuiz.questions.reduce((acc, q) => {
+  const correctCount = (activeQuiz?.questions ?? []).reduce((acc, q) => {
     return acc + (answers[q.id] === q.correctIndex ? 1 : 0);
   }, 0);
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
-    const doc = documents.find((d) => d.id === selectedDocId) ?? documents[0];
+    const doc = documents.find((d) => d.id === effectiveDocId) ?? documents[0];
     if (!doc || generating) return;
     await onGenerateQuiz(doc, topic.trim(), count);
   }
@@ -52,15 +58,20 @@ export function QuizWorkspace({
           </label>
           <select
             id="quiz-doc-select"
-            value={selectedDocId}
+            value={effectiveDocId}
             onChange={(e) => setSelectedDocId(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-2.5 py-1.5 text-xs text-[var(--ink)]"
+            disabled={documents.length === 0}
+            className="mt-1 w-full rounded-xl border border-[var(--hairline)] bg-[var(--sticker)] px-2.5 py-1.5 text-xs text-[var(--ink)] disabled:opacity-60"
           >
-            {documents.map((doc) => (
-              <option key={doc.id} value={doc.id}>
-                {doc.name}
-              </option>
-            ))}
+            {documents.length === 0 ? (
+              <option value="">Chưa có tệp nào</option>
+            ) : (
+              documents.map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  {doc.name}
+                </option>
+              ))
+            )}
           </select>
         </div>
 
@@ -111,12 +122,33 @@ export function QuizWorkspace({
       )}
 
       {/* Active Quiz Questions */}
-      <section aria-label="Bài trắc nghiệm" className="border-t border-[var(--hairline)] pt-3.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
-          <div>
-            <h2 className="font-hand text-[22px] font-normal leading-tight text-[var(--ink)]">
-              {activeQuiz.title}
-            </h2>
+      {!activeQuiz ? (
+        <section
+          aria-label="Chưa có bài trắc nghiệm"
+          className="border-t border-[var(--hairline)] py-6 text-center"
+        >
+          <p className="font-hand text-[20px] text-[var(--ink)]">
+            {documents.length === 0
+              ? 'thêm ít nhất một tệp tài liệu để Chuột tạo đề ôn tập nhé.'
+              : 'chọn tài liệu phía trên rồi bấm "tạo đề" để bắt đầu ôn tập.'}
+          </p>
+          {documents.length === 0 && (
+            <button
+              type="button"
+              onClick={onUploadClick}
+              className="rat-hand-btn mt-3 px-3.5 py-1 font-hand text-[15px]"
+            >
+              thêm tệp tài liệu
+            </button>
+          )}
+        </section>
+      ) : (
+        <section aria-label="Bài trắc nghiệm" className="border-t border-[var(--hairline)] pt-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+            <div>
+              <h2 className="font-hand text-[22px] font-normal leading-tight text-[var(--ink)]">
+                {activeQuiz.title}
+              </h2>
             <p className="mt-0.5 text-xs text-[var(--muted)]">
               {activeQuiz.docName} · {activeQuiz.questions.length} câu trích trang
             </p>
@@ -228,8 +260,9 @@ export function QuizWorkspace({
               </article>
             );
           })}
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

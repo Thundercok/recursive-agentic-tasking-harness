@@ -21,19 +21,16 @@ interface DeskComposerProps {
 }
 
 const PLACEHOLDERS = [
-  'hỏi Chuột, gõ tìm: Dijkstra, dịch: ... hay /rat status',
-  'thử: thời hạn bảo lưu tín chỉ là bao lâu?',
+  'hỏi Chuột, gõ tìm: ..., dịch: ... hay /rat status',
+  'thả tệp PDF/MD/TXT vào bàn giấy để hỏi trích trang',
   'thử: /rat tools',
 ];
 
 const QUICK_PROMPTS = [
-  {
-    label: 'tín chỉ?',
-    query: 'Điều kiện chuyển tiếp và công nhận tín chỉ tương đương giữa hai chương trình là gì?',
-  },
-  { label: 'tìm: Dijkstra', query: 'tìm: Dijkstra' },
   { label: '/rat status', query: '/rat status' },
-  { label: 'thử ngoài tệp', query: 'Lịch thi cuối kỳ môn Kỹ thuật số là ngày nào?' },
+  { label: '/rat tools', query: '/rat tools' },
+  { label: '/rat dedup', query: '/rat dedup' },
+  { label: 'dịch nhanh', query: 'dịch: Modular agents route each task to the right tool.' },
 ];
 
 export function DeskComposer({
