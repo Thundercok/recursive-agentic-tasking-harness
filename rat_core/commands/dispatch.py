@@ -337,6 +337,13 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print("\033[2m  no diff in last turn or working tree\033[0m")
         return CommandResult()
 
+    if line == "/open" or line.startswith("/open "):
+        from rat_core.commands.open_file import run_open
+
+        last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+        run_open(line[5:], last[-1].diff if last else "", ctx.cwd)
+        return CommandResult()
+
     if line == "/why":
         last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
         claims = last[-1].unsupported_claims if last else []

@@ -25,6 +25,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/diet", "show cumulative token savings ledger"),
     ("/status", "compact runtime, quota & active session summary"),
     ("/diff", "colorized git diff from last turn (or working tree)"),
+    ("/open", "open a changed file in $EDITOR (/open path[:line])"),
     ("/undo", "revert files modified in the last turn"),
     ("/why", "show full text of the last turn's unverified claims"),
     ("/allow", "grant allow-rules for actions agy blocked in the last turn"),

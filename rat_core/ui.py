@@ -339,7 +339,7 @@ def format_turn_footer(out: TurnOutcome) -> str:
         )
         lines.append(
             f"  {C_WARN}✎\033[0m {C_TEXT}{f_preview or f'{nf} files'}\033[0m  "
-            f"{C_OK}+{ins}\033[0m {C_DANGER}-{dels}\033[0m  {C_MUTED}(/diff · /undo)\033[0m"
+            f"{C_OK}+{ins}\033[0m {C_DANGER}-{dels}\033[0m  {C_MUTED}(/open · /diff · /undo)\033[0m"
         )
     return "\n".join(lines)
 
