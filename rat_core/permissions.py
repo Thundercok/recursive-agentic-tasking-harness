@@ -1,0 +1,153 @@
+"""Detect actions agy soft-denied in headless mode, and let the user grant allow-rules for them.
+
+Headless `agy -p` cannot prompt. When a tool needs approval it is soft-denied and the turn
+continues. The stream-json output records it two ways (observed with agy 1.5.25):
+
+- a tool `step_update` with state "ERROR" whose error message reads
+  `permission check failed for ...: user denied permission ...` (has the exact command), and
+- `result.denied_actions`: [{"action": "command", "display_name": "Bash"}] (no target).
+
+Granting writes `permissions.allow` in agy's settings.json; agy applies Deny > Ask > Allow.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_DENIED_RE = re.compile(r"permission check failed|denied permission", re.IGNORECASE)
+_CHAIN_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
+# Tools whose second word is a subcommand worth scoping to (`git push`, not just `git`).
+_SUBCOMMAND_TOOLS = {"git", "npm", "pnpm", "yarn", "uv", "cargo", "docker", "pip", "brew", "go", "gh", "kubectl", "agy"}
+
+
+@dataclass
+class Denial:
+    action: str  # "command", "write_file", ... (agy permission action)
+    target: str  # full command line or path; "" when agy did not say
+    rules: list[str] = field(default_factory=list)  # suggested allow-rules
+
+    def label(self) -> str:
+        return self.target or f"{self.action} (target not reported)"
+
+
+def settings_path() -> Path:
+    env = os.environ.get("AGY_SETTINGS_FILE", "").strip()
+    return Path(env).expanduser() if env else Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+
+
+def _command_prefix(segment: str) -> str:
+    try:
+        toks = shlex.split(segment)
+    except ValueError:
+        toks = segment.split()
+    if not toks:
+        return ""
+    # Keep a subcommand (`git push`, `npm run`) but never a flag, path or quoted argument.
+    if len(toks) > 1 and toks[0] in _SUBCOMMAND_TOOLS and re.fullmatch(r"[a-z][a-z0-9_-]*", toks[1]):
+        return f"{toks[0]} {toks[1]}"
+    return toks[0]
+
+
+def suggest_rules(action: str, target: str) -> list[str]:
+    if not target:
+        return []
+    if action == "command":
+        out: list[str] = []
+        for seg in _CHAIN_RE.split(target):
+            p = _command_prefix(seg)
+            r = f"command({p})"
+            if p and r not in out:
+                out.append(r)
+        return out
+    if action == "write_file":
+        return [f"write_file({target})"]
+    return []
+
+
+def parse_denials(stdout: str) -> list[Denial]:
+    found: list[Denial] = []
+    fallback: list[Denial] = []
+    for ln in stdout.splitlines():
+        ln = ln.strip()
+        if not ln.startswith("{"):
+            continue
+        try:
+            ev = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        su = ev.get("step_update") or {}
+        if su.get("step_type") == "tool" and su.get("state") == "ERROR":
+            info = su.get("tool_info") or {}
+            msg = str((info.get("error") or {}).get("message", ""))
+            if not _DENIED_RE.search(msg):
+                continue
+            params = info.get("parameters") or {}
+            if "CommandLine" in params:
+                action, target = "command", str(params["CommandLine"])
+            else:
+                path = next((str(params[k]) for k in _PATH_KEYS if params.get(k)), "")
+                action, target = ("write_file", path) if path else (str(su.get("tool_name", "tool")), "")
+            found.append(Denial(action, target, suggest_rules(action, target)))
+        res = ev.get("result") or (ev if ev.get("denied_actions") else {})
+        for d in res.get("denied_actions") or []:
+            fallback.append(Denial(str(d.get("action", "tool")), ""))
+    # Prefer detailed step events; fall back to the target-less summary only if there were none.
+    return found or fallback
+
+
+def _is_self_escalation(rule: str, settings: Path) -> bool:
+    m = re.fullmatch(r"write_file\((.+)\)", rule)
+    if not m:
+        return False
+    target = m.group(1).strip()
+    if target == "*":
+        return True
+    try:
+        t = Path(target).expanduser().resolve()
+        cfg_dir = settings.parent.resolve()
+        return t == cfg_dir or cfg_dir.is_relative_to(t) or t.is_relative_to(cfg_dir)
+    except OSError:
+        return True
+
+
+def is_denied(rule: str, path: Path | None = None) -> bool:
+    """True if the exact rule sits in permissions.deny (Deny always wins; /allow won't override it)."""
+    path = path or settings_path()
+    if not path.is_file():
+        return False
+    try:
+        return rule in json.loads(path.read_text(encoding="utf-8")).get("permissions", {}).get("deny", [])
+    except (json.JSONDecodeError, OSError):
+        return False
+
+
+def add_allow_rules(rules: list[str], path: Path | None = None) -> list[str]:
+    """Append rules to permissions.allow. Returns the rules actually added.
+
+    Refuses any write_file rule that would let the agent edit agy's own settings,
+    since that would let it grant itself further permissions.
+    """
+    path = path or settings_path()
+    data: dict = {}
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    allow: list[str] = data.setdefault("permissions", {}).setdefault("allow", [])
+    ask: list[str] = data["permissions"].get("ask", [])
+    moved = [r for r in rules if r in ask and not _is_self_escalation(r, path)]
+    added = [r for r in rules if r not in allow and not _is_self_escalation(r, path)]
+    if not added and not moved:
+        return []
+    # Ask beats Allow in agy, and headless mode treats Ask as deny, so a granted rule leaves `ask`.
+    for r in moved:
+        ask.remove(r)
+    allow.extend(added)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return sorted(set(added) | set(moved), key=rules.index)

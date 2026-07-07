@@ -27,6 +27,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/diff", "colorized git diff from last turn (or working tree)"),
     ("/undo", "revert files modified in the last turn"),
     ("/why", "show full text of the last turn's unverified claims"),
+    ("/allow", "grant allow-rules for actions agy blocked in the last turn"),
     ("/review", "review current git diff for bugs and edge cases"),
     ("/commit", "draft commit message from staged diff via local Ollama (0 quota)"),
     ("/state", "view/edit SLSC session ledger (+rule, +dec, +task, done)"),

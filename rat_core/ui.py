@@ -291,6 +291,8 @@ def format_tool_line(ev: ToolEvent) -> str:
 # Full unsupported-claim strings from the most recent turn footer, shown by /why.
 # In-memory only: lost on restart, and the last finished session overwrites it.
 LAST_UNVERIFIED: list[str] = []
+# Actions agy soft-denied in the most recent turn, granted via /allow. Same in-memory caveat.
+LAST_DENIALS: list = []
 
 
 def _short_unverified(u: str, max_len: int = 60) -> str:
@@ -329,6 +331,13 @@ def format_turn_footer(out: TurnOutcome) -> str:
     if out.verdict.status != "verified":
         why = f"  {C_MUTED}(/why)\033[0m" if out.verdict.unsupported_claims else ""
         lines.append(f"  {C_WARN}  check: {out.verdict.summary}\033[0m{why}")
+    from rat_core.permissions import parse_denials
+
+    LAST_DENIALS[:] = parse_denials(out.result.stdout or "")
+    for d in LAST_DENIALS:
+        lbl = " ".join(d.label().split())
+        lbl = lbl if len(lbl) <= 70 else lbl[:69] + "…"
+        lines.append(f"  {C_DANGER}⛔ blocked: {lbl}\033[0m  {C_MUTED}(/allow)\033[0m")
     if "escalation" in out.epistemic_note and not out.escalated_from:
         lines.append(f"  {C_WARN}! {out.epistemic_note}\033[0m")
     if out.result.diff.strip():

@@ -351,6 +351,31 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             print(render_markdown_ansi(claim.strip()))
         return CommandResult()
 
+    if line == "/allow":
+        from rat_core.permissions import add_allow_rules, is_denied, settings_path
+        from rat_core.ui import LAST_DENIALS
+
+        if not LAST_DENIALS:
+            print("\033[2m  nothing was blocked in the last turn\033[0m")
+            return CommandResult()
+        granted: list[str] = []
+        for d in LAST_DENIALS:
+            print(f"\n  \033[31m⛔ {d.label()}\033[0m")
+            if not d.rules:
+                print(f"\033[2m  agy didn't report the target; add a rule by hand in {settings_path()}\033[0m")
+                continue
+            for rule in d.rules:
+                if is_denied(rule):
+                    print(f"\033[2m  {rule} is in your deny list; edit {settings_path()} to change that\033[0m")
+                    continue
+                if input(f"  Always allow {rule}? [y/N] ").strip().lower() == "y":
+                    granted += add_allow_rules([rule])
+        if granted:
+            print(f"\033[32m  ✓ added to {settings_path()}: {', '.join(granted)}\033[0m")
+            print("\033[2m  /retry to rerun the turn with the new rules\033[0m")
+            LAST_DENIALS.clear()
+        return CommandResult()
+
     if line == "/review":
         if not (ctx.cwd / ".git").exists():
             print("\033[33m  /review requires a git repository\033[0m")
