@@ -25,6 +25,45 @@ VERDICTS = {
 }
 
 
+def _diff_lines(diff: str) -> dict[str, tuple[set[str], set[str]]]:
+    """Per file: (added lines, removed lines), stripped, ignoring blank and trivial lines."""
+    out: dict[str, tuple[set[str], set[str]]] = {}
+    cur: tuple[set[str], set[str]] | None = None
+    for line in diff.splitlines():
+        m = DIFF_FILE_RE.match(line)
+        if m:
+            fp = m.group(1).strip()
+            cur = None if not fp or fp == "/dev/null" else out.setdefault(fp, (set(), set()))
+            continue
+        if cur is None or line.startswith(("+++", "---")):
+            continue
+        body = line[1:].strip()
+        if len(body) < 4:
+            continue
+        if line.startswith("+"):
+            cur[0].add(body)
+        elif line.startswith("-"):
+            cur[1].add(body)
+    return out
+
+
+def _thrash(window: list[SessionTurn], troubled: bool) -> tuple[str, int]:
+    """Most-touched file that is really going in circles, and how many turns touched it; ("", 0) if none."""
+    touches: dict[str, int] = {}
+    added: dict[str, set[str]] = {}
+    reverted: set[str] = set()
+    for t in window:
+        for fp, (plus, minus) in _diff_lines(t.diff or "").items():
+            touches[fp] = touches.get(fp, 0) + 1
+            if minus & added.get(fp, set()):
+                reverted.add(fp)
+            added.setdefault(fp, set()).update(plus)
+    real = {fp: c for fp, c in touches.items() if fp in reverted or troubled}
+    if not real:
+        return "", 0
+    return max(real.items(), key=lambda kv: kv[1])
+
+
 @dataclass(frozen=True)
 class ChatHealth:
     level: ChatHealthLevel
@@ -218,19 +257,10 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     dialogue_toks = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
     signal_pct = min(100, int((dialogue_toks / max(1, last_tokens)) * 100)) if last_tokens > 0 else 100
 
-    # File edit thrashing across last 4 turns
-    file_counts: dict[str, int] = {}
-    for t in turns[-4:]:
-        seen_in_turn: set[str] = set()
-        for m in DIFF_FILE_RE.finditer(t.diff or ""):
-            fp = m.group(1).strip()
-            if fp and fp != "/dev/null" and fp not in seen_in_turn:
-                seen_in_turn.add(fp)
-                file_counts[fp] = file_counts.get(fp, 0) + 1
-    thrash_file = ""
-    thrash_count = 0
-    if file_counts:
-        thrash_file, thrash_count = max(file_counts.items(), key=lambda kv: kv[1])
+    # File edit thrashing across last 4 turns. Touching the same file every turn is normal (notes, a file being
+    # built up step by step); it only counts as going in circles when a later turn takes back lines an earlier
+    # turn added, or the user is correcting / turns are failing.
+    thrash_file, thrash_count = _thrash(turns[-4:], recent_corrections >= 1 or recent_failures >= 1)
 
     # Topic shift check
     topic_shifted = False

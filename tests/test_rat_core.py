@@ -1560,3 +1560,29 @@ def test_per_model_effort_persistence_and_switching(tmp_path: Path, agent_bins) 
     reloaded = eng.store.load_state()
     assert get_model_effort(reloaded, "claude", "opus") == "max"
     assert get_model_effort(reloaded, "claude", "haiku") == "low"
+
+
+def test_thrashing_needs_reverted_lines_or_trouble() -> None:
+    from rat_core.health import evaluate_chat_health
+    from rat_core.store import SessionTurn
+
+    def d(plus: str, minus: str = "") -> str:
+        body = (f"-{minus}\n" if minus else "") + f"+{plus}\n"
+        return f"diff --git a/HANDOFF.md b/HANDOFF.md\n--- a/HANDOFF.md\n+++ b/HANDOFF.md\n{body}"
+
+    # Same notes file updated every turn, user agreeing, nothing taken back: not thrashing.
+    calm = [
+        SessionTurn.make("claude_code", f"step {i}, commit it", "done", "verified", diff=d(f"progress note {i}"))
+        for i in range(4)
+    ]
+    h = evaluate_chat_health(calm, cap=180_000)
+    assert h.syndrome != "thrashing" and h.thrash_count == 0
+
+    # A later turn removes a line an earlier turn added, three times over: real thrashing.
+    flip = [
+        SessionTurn.make("claude_code", "a", "done", "verified", diff=d("timeout = 30")),
+        SessionTurn.make("claude_code", "b", "done", "verified", diff=d("timeout = 60", "timeout = 30")),
+        SessionTurn.make("claude_code", "c", "done", "verified", diff=d("timeout = 30", "timeout = 60")),
+    ]
+    h2 = evaluate_chat_health(flip, cap=180_000)
+    assert h2.syndrome == "thrashing" and h2.thrash_file == "HANDOFF.md" and h2.thrash_count == 3
