@@ -8,7 +8,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from rat.bootstrap import initialize as initialize_core
 from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest, ExecutionResponse, EventHandler
@@ -166,7 +165,6 @@ class RatApplication:
 
 def main() -> int:
     """Process adapter for the existing Express bridge; stdout is a versioned event stream plus final JSON."""
-    initialize_core()
     try:
         payload = json.loads(sys.stdin.read() or "{}")
         race_agents = tuple(payload.get("raceAgents") or ())

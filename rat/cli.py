@@ -6,7 +6,6 @@ import os
 import sys
 from pathlib import Path
 
-from rat.bootstrap import initialize as initialize_core
 from rat.adapters.base import Budget
 from rat.config import load_config
 from rat.engine import WakeupEngine
@@ -158,7 +157,6 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    initialize_core()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv[:1] == ["job"]:
         from rat import jobs
