@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from rat_core.routing_log import error_report, read_routing
+from rat.routing_log import error_report, read_routing
 
 PATH = Path.home() / ".local" / "state" / "rat" / "routing.jsonl"
 

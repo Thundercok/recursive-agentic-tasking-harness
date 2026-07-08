@@ -46,7 +46,7 @@ test('supports (recommended), ← recommended, bullet options, and caps at 9 opt
     'Rebase onto release',
     'Cherry-pick only',
   ]);
-  // First recommended marker wins, matching rat_core/ask.py
+  // First recommended marker wins, matching rat/ask.py
   assert.equal(ask.recommended, 1);
 
   const manyLines = [

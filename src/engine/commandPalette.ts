@@ -212,7 +212,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
     }
   );
 
-  // 2. Agent Lanes (auto + all rat_core lanes with honest live quotas)
+  // 2. Agent Lanes (auto + all rat lanes with honest live quotas)
   const autoRouteAgent = input.status?.route?.agent;
   items.push({
     id: 'lane-auto',
@@ -340,7 +340,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       group: 'Drawers',
       scope: 'actions',
       title: 'Open Run History & Diffs',
-      subtitle: 'Browse previous rat_core worktree runs and raw execution logs',
+      subtitle: 'Browse previous rat worktree runs and raw execution logs',
       keywords: 'history diffs runs audit worktree',
       action: { type: 'open-drawer', drawer: 'vitals', subTab: 'history' },
     },

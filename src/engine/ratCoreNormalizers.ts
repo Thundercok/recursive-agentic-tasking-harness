@@ -276,7 +276,7 @@ export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
   if (!raw || typeof raw !== 'object') {
     return {
       available: false,
-      reason: 'rat_core did not respond',
+      reason: 'rat did not respond',
       auto_triage: true,
       local_model: 'qwen3:4b-instruct',
       credits: null,
@@ -493,7 +493,7 @@ export function normalizeRatCoreRunResponse(raw: unknown): RatCoreRunResponse {
       normalizeCaseReport(
         obj.case_report,
         winner?.task_id || `case-${Date.now().toString(36)}`,
-        winner?.agent || 'rat_core'
+        winner?.agent || 'rat'
       ) ?? undefined,
   };
 }

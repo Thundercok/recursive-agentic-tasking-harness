@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat_core.commands.cmd_changes import _cmd_steps
-from rat_core.commands.table import EVERYDAY_HELP, SLASH_COMMANDS
-from rat_core.ui import dock
+from rat.commands.cmd_changes import _cmd_steps
+from rat.commands.table import EVERYDAY_HELP, SLASH_COMMANDS
+from rat.ui import dock
 
 READLINE_KEYS = ("c-a", "c-e", "c-p", "c-n", "c-f", "c-g", "c-x")
 
@@ -18,7 +18,7 @@ def _prompter(tmp_path: Path):
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
 
-    from rat_core.ui.prompter import TerminalPrompter
+    from rat.ui.prompter import TerminalPrompter
 
     engine = SimpleNamespace(cfg=SimpleNamespace(state_dir=tmp_path / "state"))
     with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):

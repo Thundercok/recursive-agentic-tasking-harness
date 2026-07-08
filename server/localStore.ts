@@ -243,9 +243,9 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
     if (deps.hasRatCore) {
       const script = [
         'import json',
-        'from rat_core.config import load_config',
-        'from rat_core.runlog import read_entries',
-        'from rat_core.store import WorkspaceStore',
+        'from rat.config import load_config',
+        'from rat.runlog import read_entries',
+        'from rat.store import WorkspaceStore',
         'cfg = load_config()',
         'entries = read_entries(cfg.runlog_file)',
         'tokens = sum(int(e.tokens or 0) for e in entries if e.tokens)',

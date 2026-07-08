@@ -155,7 +155,7 @@ function RatDeskApp() {
   const [stubMode, setStubMode] = useState(false);
   const debugTerminalAvailable = import.meta.env.DEV && Boolean(serverHealth?.debugTerminalEnabled);
 
-  // rat_core runtime hook
+  // rat runtime hook
   const ratCore = useRatCore(expanded);
 
   // Persist theme & posture locally

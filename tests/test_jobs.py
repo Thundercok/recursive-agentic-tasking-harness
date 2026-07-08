@@ -2,7 +2,7 @@ import json
 import os
 import time
 
-from rat_core import jobs, lifeline
+from rat import jobs, lifeline
 
 
 def _wait(jobs_dir, timeout=20.0):

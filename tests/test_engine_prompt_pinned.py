@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from rat_core.adapters.base import AgentResult
-from rat_core.config import WakeupConfig
-from rat_core.outcomes import RouteDecision, TurnOutcome
-from rat_core.engine import WakeupEngine
-from rat_core.verifier import VerificationReport
+from rat.adapters.base import AgentResult
+from rat.config import WakeupConfig
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.engine import WakeupEngine
+from rat.verifier import VerificationReport
 
 STYLE = ("[REPLY STYLE: Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
          "No preamble, no recap of every step. Skip narration between tool calls. "
@@ -62,8 +62,8 @@ def test_context_and_missed_turns_prompts(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_resumed_thread_skips_unchanged_state_and_instructions(tmp_path: Path, monkeypatch) -> None:
-    from rat_core.ledger import StateEvent
-    from rat_core.prompt_cache import clear_session_fingerprints
+    from rat.ledger import StateEvent
+    from rat.prompt_cache import clear_session_fingerprints
 
     clear_session_fingerprints()
     (tmp_path / "AGENTS.md").write_text("Always run pytest before finishing.", encoding="utf-8")

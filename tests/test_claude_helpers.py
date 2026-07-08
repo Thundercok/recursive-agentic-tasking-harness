@@ -1,6 +1,6 @@
 import json
 
-from rat_core.adapters.claude_code import HELPER_AGENTS, _helper_args, summarize_claude_tool
+from rat.adapters.claude_code import HELPER_AGENTS, _helper_args, summarize_claude_tool
 
 
 def test_helpers_passed_as_agents_json(monkeypatch):

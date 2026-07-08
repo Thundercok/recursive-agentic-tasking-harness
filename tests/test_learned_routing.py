@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import github_ctx
-from rat_core.adapters.base import AgentResult
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.learned_router import WARMUP, LearnedRouter, format_stats, rows_from_runlog, token_cost
-from rat_core.outcomes import RouteDecision, RuntimeStatus, TurnOutcome
-from rat_core.runlog import RunLogEntry
-from rat_core.verifier import CheckResult, VerificationReport
+from rat import github_ctx
+from rat.adapters.base import AgentResult
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.learned_router import WARMUP, LearnedRouter, format_stats, rows_from_runlog, token_cost
+from rat.outcomes import RouteDecision, RuntimeStatus, TurnOutcome
+from rat.runlog import RunLogEntry
+from rat.verifier import CheckResult, VerificationReport
 
 
 @pytest.fixture(autouse=True)

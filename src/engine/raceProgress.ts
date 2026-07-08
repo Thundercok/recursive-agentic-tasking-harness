@@ -185,7 +185,7 @@ export function applyRaceProgressEvent(
 
   if (typeof event.lane === 'string' && event.lane.trim()) {
     const laneName = event.lane.trim();
-    // If single-lane task started as 'auto' and rat_core resolved concrete lane, replace cleanly
+    // If single-lane task started as 'auto' and rat resolved concrete lane, replace cleanly
     if (!task.isRace && nextLanes.length === 1 && nextLanes[0] === 'auto' && laneName !== 'auto') {
       delete nextLaneStates['auto'];
       nextLanes[0] = laneName;

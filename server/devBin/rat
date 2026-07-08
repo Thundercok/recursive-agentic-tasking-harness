@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dev-only launcher for `rat` (`p` is a symlink to it): the multi-agent terminal workspace `rat_core.cli`,
+# Dev-only launcher for `rat` (`p` is a symlink to it): the multi-agent terminal workspace `rat.cli`,
 # with seamless routing for `rat.cli` local file-finder subcommands).
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
@@ -35,12 +35,12 @@ if ! "$PY_BIN" -c "import rich, prompt_toolkit" >/dev/null 2>&1; then
 fi
 
 # Route local document-finder / research view subcommands to rat.cli;
-# default `rat` (no args) and all multi-agent workspace commands run rat_core.cli.
+# default `rat` (no args) and all multi-agent workspace commands run rat.cli.
 case "${1:-}" in
   index|search|ask|ask-file|dedup|review|doctor|runs|papers|label|labels|tool|ui)
     exec "$PY_BIN" -m rat.cli "$@"
     ;;
   *)
-    exec "$PY_BIN" -m rat_core.cli "$@"
+    exec "$PY_BIN" -m rat.cli "$@"
     ;;
 esac

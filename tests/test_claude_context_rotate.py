@@ -1,10 +1,10 @@
 """Claude context size counts cached input; long resumed chats rotate to a fresh one."""
 from __future__ import annotations
 
-from rat_core.adapters.claude_code import _context_size
-from rat_core.config import WakeupConfig
-from rat_core.subchat import parent_profile, sub_profile
-from rat_core.store import WakeupState, WorkspaceStore
+from rat.adapters.claude_code import _context_size
+from rat.config import WakeupConfig
+from rat.subchat import parent_profile, sub_profile
+from rat.store import WakeupState, WorkspaceStore
 
 
 def test_context_size_counts_cache_reads():
@@ -45,10 +45,10 @@ def test_clear_conversation_id_keeps_other_agents(tmp_path):
 
 
 def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
-    from rat_core.adapters.base import AgentResult
-    from rat_core.engine import WakeupEngine
-    from rat_core.outcomes import RouteDecision, TurnOutcome
-    from rat_core.verifier import VerificationReport
+    from rat.adapters.base import AgentResult
+    from rat.engine import WakeupEngine
+    from rat.outcomes import RouteDecision, TurnOutcome
+    from rat.verifier import VerificationReport
 
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.setenv("RAT_ROTATE_TOKENS", "100000")
@@ -76,7 +76,7 @@ def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
 
 
 def test_mcp_args_project_only(tmp_path, monkeypatch):
-    from rat_core.adapters.claude_code import _mcp_args
+    from rat.adapters.claude_code import _mcp_args
 
     monkeypatch.delenv("RAT_CLAUDE_MCP", raising=False)
     assert _mcp_args(tmp_path) == ["--strict-mcp-config"]
@@ -87,7 +87,7 @@ def test_mcp_args_project_only(tmp_path, monkeypatch):
 
 
 def test_agy_step_usage_is_context():
-    from rat_core.adapters.base import context_from_usage
+    from rat.adapters.base import context_from_usage
 
     # agy step_update usage: input is the uncached part; cached prompt is reported apart.
     u = {"input_tokens": 3040, "output_tokens": 286, "thinking_tokens": 152, "cache_read_tokens": 48620,
@@ -97,8 +97,8 @@ def test_agy_step_usage_is_context():
 
 
 def test_meter_hidden_when_size_unknown():
-    from rat_core.health import evaluate_chat_health
-    from rat_core.store import SessionTurn
+    from rat.health import evaluate_chat_health
+    from rat.store import SessionTurn
 
     turns = [SessionTurn.make("gemini", "hi", "ok", "verified", tokens=None)]
     h = evaluate_chat_health(turns, cap=180_000)
@@ -106,8 +106,8 @@ def test_meter_hidden_when_size_unknown():
 
 
 def test_trim_resets_known_size():
-    from rat_core.health import evaluate_chat_health
-    from rat_core.store import SessionTurn
+    from rat.health import evaluate_chat_health
+    from rat.store import SessionTurn
 
     turns = [
         SessionTurn.make("claude", "a", "ok", "verified", context_tokens=150_000),
@@ -119,7 +119,7 @@ def test_trim_resets_known_size():
 
 
 def test_new_chat_listed_while_first_turn_runs(tmp_path):
-    from rat_core.store import WakeupState, WorkspaceStore
+    from rat.store import WakeupState, WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
     proj = tmp_path / "proj"
@@ -135,10 +135,10 @@ def test_new_chat_listed_while_first_turn_runs(tmp_path):
 
 
 def test_background_turn_does_not_steal_active_chat(tmp_path, monkeypatch):
-    from rat_core.adapters.base import AgentResult
-    from rat_core.engine import WakeupEngine
-    from rat_core.outcomes import RouteDecision, TurnOutcome
-    from rat_core.verifier import VerificationReport
+    from rat.adapters.base import AgentResult
+    from rat.engine import WakeupEngine
+    from rat.outcomes import RouteDecision, TurnOutcome
+    from rat.verifier import VerificationReport
 
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.setenv("RAT_FIX_CHECK", "0")

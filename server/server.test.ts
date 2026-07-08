@@ -314,7 +314,7 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
 test('Web Desk execution bridge delegates to the shared application entry point', () => {
   const jsonScript = buildRatCoreRunScript(false);
   const streamScript = buildRatCoreRunScript(true);
-  assert.match(jsonScript, /from rat_core\.application import main/);
+  assert.match(jsonScript, /from rat\.application import main/);
   assert.match(streamScript, /RAT_EMIT_EVENTS/);
   assert.doesNotMatch(jsonScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);
   assert.doesNotMatch(streamScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);

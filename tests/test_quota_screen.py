@@ -5,9 +5,9 @@ import json
 import re
 import time
 
-from rat_core.config import WakeupConfig
-from rat_core.quota_screen import build_quota_report, fmt_duration, render_quota_screen
-from rat_core.store import WorkspaceStore
+from rat.config import WakeupConfig
+from rat.quota_screen import build_quota_report, fmt_duration, render_quota_screen
+from rat.store import WorkspaceStore
 
 T0 = int(time.time())  # whole seconds, and near the real clock the quota readers compare against
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")

@@ -228,7 +228,7 @@ function buildShellPtyEnv(
   }
   env.PATH = pathParts.join(':');
 
-  // Expose workspace root and any .venv site-packages on PYTHONPATH for `python3 -m rat_core.cli`
+  // Expose workspace root and any .venv site-packages on PYTHONPATH for `python3 -m rat.cli`
   const pyParts: string[] = [];
   const venvLibDir = path.join(venvDir, 'lib');
   if (fs.existsSync(venvLibDir)) {

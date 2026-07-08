@@ -1,4 +1,4 @@
-from rat_core.adapters.claude_code import _settings_args
+from rat.adapters.claude_code import _settings_args
 
 
 def test_user_settings_skipped_but_claude_md_kept(monkeypatch, tmp_path):

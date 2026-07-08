@@ -8,12 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat_core.commands import pickers
-from rat_core.commands.helpers import _browse_items, _browse_step
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.picker import _pt_key
-from rat_core.session import SessionManager
+from rat.commands import pickers
+from rat.commands.helpers import _browse_items, _browse_step
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.picker import _pt_key
+from rat.session import SessionManager
 
 
 @pytest.fixture

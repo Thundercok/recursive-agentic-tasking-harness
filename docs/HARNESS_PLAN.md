@@ -1,10 +1,10 @@
-# rat_core → agent harness: self-evaluation and plan
+# rat → agent harness: self-evaluation and plan
 
-Draft, 2026-12-08. **Parked** (see `docs/BACKLOG.md`): the harness is built in a separate repo; rat_core focuses on the agent TUI for now.
+Draft, 2026-12-08. **Parked** (see `docs/BACKLOG.md`): the harness is built in a separate repo; rat focuses on the agent TUI for now.
 
-## 1. Where rat_core stands today
+## 1. Where rat stands today
 
-rat_core is a **chat shell that routes prompts to other agents' loops**. It does not run its own loop.
+rat is a **chat shell that routes prompts to other agents' loops**. It does not run its own loop.
 
 | Area | What exists | Grade |
 |---|---|---|
@@ -18,7 +18,7 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 | Self-improve | `evolve.py` reads runlog, drafts a proposal with Ollama | Report only |
 | Contract | `docs/CONTRACT.md` + schemas for `case_brief`/`case_report` | **Only a test uses it.** The engine takes a raw prompt. |
 
-## 2. What a harness needs that rat_core lacks
+## 2. What a harness needs that rat lacks
 
 1. **A task, not a chat message.** A harness runs a spec: repo at a commit, goal, budget, and an *acceptance check* (a command it runs itself). Today the unit of work is a chat prompt and the contract is unused.
 2. **Acceptance it runs itself.** The verifier only checks whether claims are consistent with logs. "verified" means "exit 0 and nothing contradicted", not "the task is done". The harness should run the check command in the worktree after the agent stops and grade on that.
@@ -72,5 +72,5 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 
 ## 4. Questions for the owner
 1. What does "agent harness" mean for you here: (a) benchmark/compare agents, (b) hand off tasks and trust the result unattended, (c) run your own model loop with local models, or a mix?
-2. `~/github/wip-agent-harness` already exists for competition harnesses. Should rat_core share code with it, feed it, or stay separate?
+2. `~/github/wip-agent-harness` already exists for competition harnesses. Should rat share code with it, feed it, or stay separate?
 3. Is Phase 4 (evals) the right first big piece, or do you want Phase 2 (unattended task runs) first?

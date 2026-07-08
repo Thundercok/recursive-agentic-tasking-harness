@@ -9,15 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import model_ladder as ml
-from rat_core.adapters.agy import AgyAdapter
-from rat_core.adapters.base import AgentResult, Budget, billable_tokens_from_usage, turn_cap_hit
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.outcomes import RouteDecision, TurnOutcome
-from rat_core.store import project_slug
-from rat_core.verifier import CheckResult, VerificationReport
-from rat_core.warm_pool import WarmAgySession
+from rat import model_ladder as ml
+from rat.adapters.agy import AgyAdapter
+from rat.adapters.base import AgentResult, Budget, billable_tokens_from_usage, turn_cap_hit
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.store import project_slug
+from rat.verifier import CheckResult, VerificationReport
+from rat.warm_pool import WarmAgySession
 
 ON = ml.LadderSettings(enabled=True)
 SMALL = ml.LadderSettings(enabled=True, profile="small")
@@ -332,7 +332,7 @@ def test_failed_check_twice_becomes_an_offer_not_a_lane_switch(tmp_path: Path, m
 
 
 def test_ladder_command_and_table(tmp_path: Path) -> None:
-    from rat_core.commands.table import SLASH_COMMANDS
+    from rat.commands.table import SLASH_COMMANDS
 
     assert any(name == "/ladder" for name, _ in SLASH_COMMANDS)
     text = ml.format_settings(replace(SMALL, always_tiers=("complex",)))
@@ -346,7 +346,7 @@ def test_ladder_command_and_table(tmp_path: Path) -> None:
 def _ctx(tmp_path: Path, agent=None, model=None):
     from types import SimpleNamespace
 
-    from rat_core.session import SessionConfig
+    from rat.session import SessionConfig
 
     store = _Store(tmp_path)
     cfg = SessionConfig(agent, model, "build", "medium")
@@ -355,7 +355,7 @@ def _ctx(tmp_path: Path, agent=None, model=None):
 
 
 def _keys(monkeypatch, pressed: str, seen: list):
-    from rat_core import shell
+    from rat import shell
 
     async def fake_select(title, items, expect_keys=(), **_kw):
         seen.append((title, [k for k, _ in items], expect_keys))

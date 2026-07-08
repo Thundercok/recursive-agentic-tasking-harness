@@ -9,7 +9,7 @@ import type { AiRoutesDeps } from './aiRoutes.ts';
 import { buildRatCoreRunScript } from './ratCoreExecutors.ts';
 
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
-  // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat_core fallback)
+  // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat fallback)
   app.post('/api/chat/stream', async (req, res) => {
     const body = (req.body ?? {}) as {
       messages?: Array<{ role?: string; content?: string }>;
@@ -144,7 +144,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           res.setHeader('X-Accel-Buffering', 'no');
           res.flushHeaders?.();
 
-          const modelLabel = `${coreData.agent || 'rat_core'} (${coreData.version || 'prepaid'})`;
+          const modelLabel = `${coreData.agent || 'rat'} (${coreData.version || 'prepaid'})`;
           const text = coreData.response.trim();
           const billed =
             typeof coreData.tokens === 'number' && coreData.tokens > 0

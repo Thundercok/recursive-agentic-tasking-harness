@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import envfile, lifeline
+from rat import envfile, lifeline
 
 
 def test_parse_handles_export_quotes_and_comments() -> None:
@@ -75,9 +75,9 @@ def test_spawns_inside_a_project_get_its_env(tmp_path: Path) -> None:
 
 
 def test_engine_turns_run_inside_their_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import rat_core.engine as engine_mod
-    from rat_core.adapters import AgentAdapter, AgentResult
-    from rat_core.config import WakeupConfig
+    import rat.engine as engine_mod
+    from rat.adapters import AgentAdapter, AgentResult
+    from rat.config import WakeupConfig
 
     envfile.set_key(tmp_path, "RAT_T_SECRET", "s3cret")
     seen: dict = {}

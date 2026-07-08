@@ -12,15 +12,15 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from rat_core.commands import CommandContext, CommandResult
-from rat_core.commands import pickers
-from rat_core.commands.dispatch import dispatch_command_async
-from rat_core.commands.registry import find_async_handler, find_handler
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.runtime import ExecutionManager
-from rat_core.session import SessionManager
-from rat_core.ui import ShellEventView
+from rat.commands import CommandContext, CommandResult
+from rat.commands import pickers
+from rat.commands.dispatch import dispatch_command_async
+from rat.commands.registry import find_async_handler, find_handler
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.runtime import ExecutionManager
+from rat.session import SessionManager
+from rat.ui import ShellEventView
 
 PICKER_LINES = ["/c", "/chats", "/switch", "/archived", "/p", "/project", "/agent", "/doctor", "/pin", "/pin fix it"]
 
@@ -71,7 +71,7 @@ def test_async_router_falls_back_to_the_plain_registry(ctx) -> None:
 
 
 def test_shell_has_no_picker_intercepts() -> None:
-    from rat_core import shell
+    from rat import shell
 
     src = inspect.getsource(shell._run_interactive)
     for picker in ("pick_and_switch_session_async", "pick_archived_chat_async", "pick_project_async",

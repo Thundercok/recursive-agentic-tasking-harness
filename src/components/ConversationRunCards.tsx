@@ -153,7 +153,7 @@ export function InlineVerifiedDiffCard({
           <HardwareLed tone={verdictTone} size="xs" />
           <Trophy className="h-3.5 w-3.5 text-[#38e0dc]" aria-hidden="true" />
           <span className="font-semibold text-[var(--code-ink)]">
-            {run.winner?.agent || run.candidates?.[0]?.agent || 'rat_core'}
+            {run.winner?.agent || run.candidates?.[0]?.agent || 'rat'}
           </span>
           {run.winner?.verdict && (
             <span

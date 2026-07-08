@@ -4,12 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from rat_core import subchat
-from rat_core.commands.cmd_session import _cmd_sub
-from rat_core.config import WakeupConfig
-from rat_core.ledger import StateEvent
-from rat_core.session import SessionConfig, SessionManager
-from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
+from rat import subchat
+from rat.commands.cmd_session import _cmd_sub
+from rat.config import WakeupConfig
+from rat.ledger import StateEvent
+from rat.session import SessionConfig, SessionManager
+from rat.store import SessionTurn, WakeupState, WorkspaceStore
 
 
 def _store(tmp_path: Path) -> WorkspaceStore:
@@ -81,7 +81,7 @@ def test_sub_prefers_cheap_lane_when_agy_installed(tmp_path, monkeypatch):
 
 
 def test_result_delivered_to_parent(tmp_path):
-    from rat_core.runtime import ExecutionManager
+    from rat.runtime import ExecutionManager
 
     store, proj = _store(tmp_path), _proj(tmp_path)
     sub = subchat.create_subchat(store, proj, "c-main", "summarize the log")
@@ -113,7 +113,7 @@ def test_switcher_nests_subchat_under_parent(tmp_path):
 
 def test_subchat_prompt_gets_parent_notes_not_parent_chat(tmp_path, monkeypatch):
     """The engine gives a subchat its parent's state ledger, never the parent's turns."""
-    from rat_core import engine as eng_mod
+    from rat import engine as eng_mod
 
     store, proj = _store(tmp_path), _proj(tmp_path)
     store.append_turn(proj, SessionTurn.make("claude", "SECRET PARENT TALK", "a", "ok"), chat_id="c-main")

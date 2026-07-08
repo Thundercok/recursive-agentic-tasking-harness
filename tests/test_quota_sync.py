@@ -5,7 +5,7 @@ import json
 import time
 from pathlib import Path
 
-from rat_core.quota_store import _antigravity_brain_roots, read_claude_limits_file
+from rat.quota_store import _antigravity_brain_roots, read_claude_limits_file
 
 
 def _write_limits(path: Path, h5_used: float, d7_used: float, age_s: int) -> None:
@@ -64,8 +64,8 @@ def test_brain_roots_env_override(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_write_claude_limit_roundtrip(tmp_path: Path) -> None:
-    from rat_core.config import WakeupConfig
-    from rat_core.store import WorkspaceStore
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
     store.write_claude_limit(86, 68)
@@ -92,7 +92,7 @@ def _rate_limit_event(h5: float, d7: float, h5_reset: int, d7_reset: int) -> dic
 
 
 def test_claude_usage_from_new_rate_limit_event() -> None:
-    from rat_core.quota_store import claude_usage_from_event
+    from rat.quota_store import claude_usage_from_event
 
     snap = claude_usage_from_event(_rate_limit_event(0.06, 0.14, 111, 222))
     assert snap == {
@@ -104,7 +104,7 @@ def test_claude_usage_from_new_rate_limit_event() -> None:
 
 
 def test_claude_usage_from_legacy_rate_limits() -> None:
-    from rat_core.quota_store import claude_usage_from_event
+    from rat.quota_store import claude_usage_from_event
 
     legacy = {"rate_limits": {"five_hour": {"used_percentage": 32}, "seven_day": {"used_percentage": 20}}}
     assert claude_usage_from_event(legacy) == {"five_hour_used": 32.0, "seven_day_used": 20.0}
@@ -112,7 +112,7 @@ def test_claude_usage_from_legacy_rate_limits() -> None:
 
 
 def test_reader_resets_windows_at_exact_reset_time(tmp_path: Path) -> None:
-    from rat_core.quota_store import save_claude_usage_file
+    from rat.quota_store import save_claude_usage_file
 
     p = tmp_path / "claude_limits.json"
     now = int(time.time())
@@ -126,7 +126,7 @@ def test_reader_resets_windows_at_exact_reset_time(tmp_path: Path) -> None:
 
 
 def test_save_merges_missing_window(tmp_path: Path) -> None:
-    from rat_core.quota_store import save_claude_usage_file
+    from rat.quota_store import save_claude_usage_file
 
     p = tmp_path / "claude_limits.json"
     save_claude_usage_file(p, {"five_hour_used": 10.0, "seven_day_used": 30.0})
@@ -136,9 +136,9 @@ def test_save_merges_missing_window(tmp_path: Path) -> None:
 
 def test_sync_claude_to_store_reads_stream_event(tmp_path: Path, monkeypatch) -> None:
     import types
-    from rat_core import agy_usage
-    from rat_core.config import WakeupConfig
-    from rat_core.store import WorkspaceStore
+    from rat import agy_usage
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
     monkeypatch.setattr(agy_usage.shutil, "which", lambda name: "/opt/homebrew/bin/claude")
@@ -161,9 +161,9 @@ def test_sync_claude_to_store_reads_stream_event(tmp_path: Path, monkeypatch) ->
 
 
 def test_sync_claude_to_store_missing_binary(tmp_path: Path, monkeypatch) -> None:
-    from rat_core import agy_usage
-    from rat_core.config import WakeupConfig
-    from rat_core.store import WorkspaceStore
+    from rat import agy_usage
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
     monkeypatch.setattr(agy_usage.shutil, "which", lambda name: None)
@@ -174,9 +174,9 @@ def test_sync_claude_keeps_limits_when_the_probe_hits_max_turns(tmp_path: Path, 
     # Seen live: run inside a repo, haiku reached for a tool, hit --max-turns 1 and exited 1. The rate-limit event
     # had already arrived, but the sync threw it away and the dock kept a days-old reading.
     import types
-    from rat_core import agy_usage
-    from rat_core.config import WakeupConfig
-    from rat_core.store import WorkspaceStore
+    from rat import agy_usage
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
     monkeypatch.setattr(agy_usage.shutil, "which", lambda name: "/opt/homebrew/bin/claude")

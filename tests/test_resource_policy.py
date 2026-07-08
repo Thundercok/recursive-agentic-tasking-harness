@@ -12,17 +12,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat_core import engine as engine_mod
-from rat_core.adapters.base import AgentResult
-from rat_core.config import WakeupConfig
-from rat_core.efficiency import format_report, summarize
-from rat_core.engine import WakeupEngine
-from rat_core.outcomes import RuntimeStatus, TurnOutcome
-from rat_core.resource_policy import classify_task, quota_trust, skips_in_default_pass
-from rat_core.rolling_summary import SUMMARY_CAP, fold_turns
-from rat_core.runlog import RunLogEntry, append_entry, read_entries
-from rat_core.store import SessionTurn
-from rat_core.verifier import verify_result
+from rat import engine as engine_mod
+from rat.adapters.base import AgentResult
+from rat.config import WakeupConfig
+from rat.efficiency import format_report, summarize
+from rat.engine import WakeupEngine
+from rat.outcomes import RuntimeStatus, TurnOutcome
+from rat.resource_policy import classify_task, quota_trust, skips_in_default_pass
+from rat.rolling_summary import SUMMARY_CAP, fold_turns
+from rat.runlog import RunLogEntry, append_entry, read_entries
+from rat.store import SessionTurn
+from rat.verifier import verify_result
 
 LIGHT = "what is a closure?"
 ROUTINE = "fix the typo in README.md"
@@ -137,7 +137,7 @@ def test_only_stale_non_complex_lanes_are_passed_over() -> None:
 
 
 def test_probe_marks_an_old_claude_snapshot_stale(tmp_path: Path, monkeypatch) -> None:
-    from rat_core import probe
+    from rat import probe
 
     monkeypatch.setattr(probe.shutil, "which", lambda name: "/bin/claude" if name == "claude" else None)
     cfg = WakeupConfig(state_dir=tmp_path / "state")

@@ -241,7 +241,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     const res = await ratCore.runHandoff();
     const content = res.ok
       ? `### Context handoff complete\n\n- Tokens: **${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}**\n- Engine: \`${res.used_ollama ? 'local Ollama (0 cloud quota)' : 'deterministic ledger'}\`\n\n${res.summary || ''}`
-      : `Context handoff could not run: ${res.reason ?? 'rat_core unavailable'}.`;
+      : `Context handoff could not run: ${res.reason ?? 'rat unavailable'}.`;
     appendMessageToConversation(convId, {
       id: makeId('msg'),
       role: 'assistant',
@@ -250,7 +250,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       execution: {
         stage: res.ok ? 'completed' : 'failed',
         routeKind: 'agent',
-        agent: res.used_ollama ? 'ollama' : 'rat_core',
+        agent: res.used_ollama ? 'ollama' : 'rat',
         routeReason: '/handoff context compression',
         escalated: false,
         processStatus: res.ok ? 'ok' : 'error',
@@ -279,7 +279,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       ? res.saved > 0
         ? `### Session trimmed (0 quota)\n\nDropped **${res.saved.toLocaleString()}** hidden sludge tokens (${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}).`
         : `Session already clean — no removable tool sludge found (${res.tokens_after.toLocaleString()} tokens).`
-      : `Could not trim session: ${res.reason ?? 'rat_core unavailable'}.`;
+      : `Could not trim session: ${res.reason ?? 'rat unavailable'}.`;
     appendMessageToConversation(convId, {
       id: makeId('msg'),
       role: 'assistant',
@@ -288,7 +288,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       execution: {
         stage: res.ok ? 'completed' : 'failed',
         routeKind: 'agent',
-        agent: 'rat_core',
+        agent: 'rat',
         routeReason: '/trim in-place token diet',
         escalated: false,
         processStatus: res.ok ? 'ok' : 'error',
@@ -482,7 +482,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
-      // 6. Parallel multi-agent --race OR rat_core execution
+      // 6. Parallel multi-agent --race OR rat execution
       const isSlashRace = /^\/race\b/i.test(effectiveInput);
       const effectivePrompt = isSlashRace
         ? effectiveInput.replace(/^\/race\s*/i, '').trim()

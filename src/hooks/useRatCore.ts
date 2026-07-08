@@ -296,7 +296,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, []);
 
-  // Sync live model catalog from rat_core whenever active lane changes
+  // Sync live model catalog from rat whenever active lane changes
   const effectiveModelAgent =
     pinnedLane !== 'auto'
       ? pinnedLane
@@ -498,7 +498,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
             ? 'Run cancelled by user.'
             : err instanceof Error
               ? err.message
-              : 'Could not connect to rat_core.',
+              : 'Could not connect to rat.',
         };
         setLastRun(failed);
         return failed;

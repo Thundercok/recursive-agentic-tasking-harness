@@ -17,7 +17,7 @@ export interface PythonRunnerConfig {
 }
 
 export function hasRatCorePackage(): boolean {
-  return fs.existsSync(path.join(ROOT_DIR, 'rat_core', 'cli.py'));
+  return fs.existsSync(path.join(ROOT_DIR, 'rat', 'cli.py'));
 }
 
 export function detectPythonRunner(): PythonRunnerConfig | null {
@@ -152,7 +152,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
     timeoutMs = 12000
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
     if (!hasRatCore) {
-      return { ok: false, reason: 'rat_core package not present' };
+      return { ok: false, reason: 'rat package not present' };
     }
     const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
     return new Promise((resolve) => {
@@ -176,7 +176,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
 
         const timer = setTimeout(() => {
           child.kill('SIGTERM');
-          done({ ok: false, reason: 'rat_core timed out' });
+          done({ ok: false, reason: 'rat timed out' });
         }, timeoutMs);
 
         child.stdout.on('data', (chunk: Buffer) => {
@@ -203,7 +203,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           } catch {
             done({
               ok: false,
-              reason: stderr.trim().split(/\r?\n/).pop() || 'rat_core returned invalid JSON',
+              reason: stderr.trim().split(/\r?\n/).pop() || 'rat returned invalid JSON',
             });
           }
         });
@@ -211,7 +211,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));
         child.stdin.end();
       } catch (err) {
-        done({ ok: false, reason: err instanceof Error ? err.message : 'rat_core spawn error' });
+        done({ ok: false, reason: err instanceof Error ? err.message : 'rat spawn error' });
       }
     });
   }
@@ -224,7 +224,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
     signal?: AbortSignal
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
     if (!hasRatCore) {
-      return Promise.resolve({ ok: false, reason: 'rat_core package not present' });
+      return Promise.resolve({ ok: false, reason: 'rat package not present' });
     }
     const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
     return new Promise((resolve) => {
@@ -262,7 +262,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
 
         const timer = setTimeout(() => {
           child.kill('SIGTERM');
-          done({ ok: false, reason: 'rat_core timed out' });
+          done({ ok: false, reason: 'rat timed out' });
         }, timeoutMs);
 
         const processLine = (line: string) => {
@@ -310,7 +310,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           } catch {
             done({
               ok: false,
-              reason: stderr.trim().split(/\r?\n/).pop() || 'rat_core returned invalid JSON',
+              reason: stderr.trim().split(/\r?\n/).pop() || 'rat returned invalid JSON',
             });
           }
         });
@@ -318,7 +318,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));
         child.stdin.end();
       } catch (err) {
-        done({ ok: false, reason: err instanceof Error ? err.message : 'rat_core spawn error' });
+        done({ ok: false, reason: err instanceof Error ? err.message : 'rat spawn error' });
       }
     });
   }
@@ -330,7 +330,7 @@ export function buildRatCoreRunScript(emitEvents: boolean): string {
   return [
     'import os',
     ...(emitEvents ? ['os.environ["RAT_EMIT_EVENTS"] = "1"'] : []),
-    'from rat_core.application import main',
+    'from rat.application import main',
     'raise SystemExit(main())',
   ].join('\n');
 }

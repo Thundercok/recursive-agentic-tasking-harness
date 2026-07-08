@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-import rat_core.engine as engine_mod
-from rat_core.adapters import ADAPTER_ALIASES, AgentAdapter, AgentResult, Budget, adapter_class
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
+import rat.engine as engine_mod
+from rat.adapters import ADAPTER_ALIASES, AgentAdapter, AgentResult, Budget, adapter_class
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
 
 HOOKS = dict(on_delta=None, base_ctx_tokens=0, on_progress=None, on_tool=None, on_step=None, cancel_event=None)
 ADAPTER_CLASSES = sorted(set(ADAPTER_ALIASES.values()), key=lambda c: c.__name__)

@@ -72,8 +72,8 @@ export async function readMergedDietStatus(deps: LocalStoreDeps): Promise<TokenD
 
   const script = [
     'import json',
-    'from rat_core.config import load_config',
-    'from rat_core.store import WorkspaceStore',
+    'from rat.config import load_config',
+    'from rat.store import WorkspaceStore',
     'st = WorkspaceStore(load_config()).load_state()',
     'ds = st.diet_stats if isinstance(st.diet_stats, dict) else {}',
     'evs = st.diet_events if isinstance(st.diet_events, list) else []',
@@ -134,8 +134,8 @@ export function registerDietRoutes(app: Express, deps: LocalStoreDeps): void {
       if (deps.hasRatCore) {
         const pyScript = [
           'import json, sys',
-          'from rat_core.config import load_config',
-          'from rat_core.store import WorkspaceStore',
+          'from rat.config import load_config',
+          'from rat.store import WorkspaceStore',
           'payload = json.loads(sys.stdin.read() or "{}")',
           'store = WorkspaceStore(load_config())',
           'st = store.load_state()',

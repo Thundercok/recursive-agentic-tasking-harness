@@ -202,7 +202,7 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(evolve.by_agent[0].verified_pct, 100);
 });
 
-test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from synced rat_core', () => {
+test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from synced rat', () => {
   const raceCheck = validateRaceLanes(['agy-orch', 'ollama']);
   assert.equal(raceCheck.ok, true);
   if (raceCheck.ok) {

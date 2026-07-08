@@ -156,7 +156,7 @@ export function registerRatCoreExecutionRoutes(
     res.json(parsedData);
   });
 
-  // 1b. Live SSE streaming execution with real rat_core runtime feedback events
+  // 1b. Live SSE streaming execution with real rat runtime feedback events
   app.post('/api/rat-core/run/stream', async (req, res) => {
     const parsed = parseRatCoreRunBody(req.body);
     if (!parsed.ok) {
@@ -273,8 +273,8 @@ export function registerRatCoreExecutionRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from rat_core.config import load_config',
-      'from rat_core.engine import WakeupEngine',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
@@ -316,8 +316,8 @@ export function registerRatCoreExecutionRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from rat_core.config import load_config',
-      'from rat_core.engine import WakeupEngine',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
@@ -367,7 +367,7 @@ export function registerRatCoreExecutionRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from rat_core.worktree import undo_patch',
+      'from rat.worktree import undo_patch',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'patch = str(payload.get("patch") or "")',

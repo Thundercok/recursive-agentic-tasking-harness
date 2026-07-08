@@ -92,7 +92,7 @@ export function DiagnosticsView({
               detail="Local allowlisted /api/rat/exec runner"
             />
             <StatusTile
-              label="rat_core Harness"
+              label="rat Harness"
               ready={Boolean(health?.hasRatCore && core.status?.available)}
               value={
                 core.status?.available

@@ -4,22 +4,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from rat_core.adapters.base import AgentResult
-from rat_core.config import WakeupConfig
-from rat_core.context_controller import (
+from rat.adapters.base import AgentResult
+from rat.config import WakeupConfig
+from rat.context_controller import (
     ContextInputs,
     build_working_set_seed,
     decide_context,
     idle_seconds_for_lane,
     prompt_overlap_score,
 )
-from rat_core.engine import WakeupEngine
-from rat_core.health import ChatHealth
-from rat_core.ledger import StateEvent
-from rat_core.outcomes import RouteDecision, TurnOutcome
-from rat_core.prompt_cache import clear_session_fingerprints
-from rat_core.store import SessionTurn
-from rat_core.verifier import VerificationReport
+from rat.engine import WakeupEngine
+from rat.health import ChatHealth
+from rat.ledger import StateEvent
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.prompt_cache import clear_session_fingerprints
+from rat.store import SessionTurn
+from rat.verifier import VerificationReport
 
 
 def _health(
@@ -240,8 +240,8 @@ def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: P
 
 def test_agy_extracts_cache_read_and_uncached_tokens_streaming_and_sync(tmp_path: Path, monkeypatch) -> None:
     import json
-    from rat_core.adapters.agy import AgyAdapter
-    from rat_core.adapters.base import Budget
+    from rat.adapters.agy import AgyAdapter
+    from rat.adapters.base import Budget
 
     stub = tmp_path / "agy"
     stub.write_text(
@@ -275,8 +275,8 @@ def test_agy_extracts_cache_read_and_uncached_tokens_streaming_and_sync(tmp_path
 
 
 def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) -> None:
-    from rat_core.context_controller import default_turn_caps
-    from rat_core.ui.blocks import format_turn_footer
+    from rat.context_controller import default_turn_caps
+    from rat.ui.blocks import format_turn_footer
 
     monkeypatch.delenv("AGENT_P_TURN_TOKEN_CAP", raising=False)
     monkeypatch.delenv("AGENT_P_MAX_MODEL_CALLS", raising=False)
@@ -303,7 +303,7 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
                 stopped_reason="turn_cap", stopped_detail="model call cap 40 reached",
             )
 
-    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: _CapStubAdapter())
+    monkeypatch.setattr("rat.engine.get_adapter", lambda *_a, **_kw: _CapStubAdapter())
     eng.execute_once("agy-claude", "inspect module", tmp_path, use_worktree=False, mode="build")
     assert seen_budgets[0].turn_token_cap is None
     assert seen_budgets[0].max_model_calls == 8
@@ -357,8 +357,8 @@ def test_resumed_thread_deduplicates_repo_radar_targets(tmp_path: Path, monkeypa
 
 
 def test_warm_pool_respects_fresh_reset_and_cid_switch(tmp_path: Path, monkeypatch) -> None:
-    from rat_core.adapters.base import Budget
-    from rat_core.warm_pool import WarmProcessPool
+    from rat.adapters.base import Budget
+    from rat.warm_pool import WarmProcessPool
 
     fake_warm = tmp_path / "fake_warm_reset.py"
     fake_warm.write_text(
@@ -378,7 +378,7 @@ def test_warm_pool_respects_fresh_reset_and_cid_switch(tmp_path: Path, monkeypat
         encoding="utf-8",
     )
     fake_warm.chmod(0o755)
-    monkeypatch.setattr("rat_core.warm_pool.shutil.which", lambda _b: str(fake_warm))
+    monkeypatch.setattr("rat.warm_pool.shutil.which", lambda _b: str(fake_warm))
 
     pool = WarmProcessPool()
     try:
@@ -424,7 +424,7 @@ def test_engine_closes_warm_session_on_surgical_reset(tmp_path: Path, monkeypatc
 
 
 def test_ndjson_stdout_never_leaks_into_response_text_on_early_stop(tmp_path: Path, monkeypatch) -> None:
-    from rat_core.ui.blocks import format_turn_footer
+    from rat.ui.blocks import format_turn_footer
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     ndjson = (
@@ -439,7 +439,7 @@ def test_ndjson_stdout_never_leaks_into_response_text_on_early_stop(tmp_path: Pa
                 conversation_id="c-1", response_text="", stopped_reason="turn_cap",
             )
 
-    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: _NdjsonStub())
+    monkeypatch.setattr("rat.engine.get_adapter", lambda *_a, **_kw: _NdjsonStub())
     out = eng.execute_once("agy-gemini", "inspect", tmp_path, use_worktree=False, mode="build")
     assert out.response_text == ""
     footer = format_turn_footer(out)
@@ -448,9 +448,9 @@ def test_ndjson_stdout_never_leaks_into_response_text_on_early_stop(tmp_path: Pa
     assert "reply asks for" not in footer
 
     # ShellEventView suppresses agy interrupt/warning stderr on intentional turn_cap stops
-    from rat_core.runtime import ExecutionManager, TurnFinishedEvent
-    from rat_core.session import SessionManager
-    from rat_core.ui.events import ShellEventView
+    from rat.runtime import ExecutionManager, TurnFinishedEvent
+    from rat.session import SessionManager
+    from rat.ui.events import ShellEventView
 
     out_with_err = TurnOutcome(
         "t",

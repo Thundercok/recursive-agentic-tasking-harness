@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from rat_core.commands.cmd_session import _cmd_last, note_session
-from rat_core.config import WakeupConfig
-from rat_core.store import WakeupState, WorkspaceStore
+from rat.commands.cmd_session import _cmd_last, note_session
+from rat.config import WakeupConfig
+from rat.store import WakeupState, WorkspaceStore
 
 
 def _ctx(tmp_path: Path, proj: Path, chat: str):

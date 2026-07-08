@@ -12,7 +12,7 @@ export function registerRatCoreDiagnosticsRoutes(
 ): void {
   const { runRatCorePython } = executors;
 
-  // 1. Probe rat_core runtimes, quotas, 5-signal chat health & token diet savings
+  // 1. Probe rat runtimes, quotas, 5-signal chat health & token diet savings
   app.get('/api/rat-core/status', async (_req, res) => {
     if (isStubModeEnabled()) {
       res.json(buildStubCoreStatus(loadWebDietDisk()));
@@ -22,8 +22,8 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json',
       'from pathlib import Path',
-      'from rat_core.config import load_config',
-      'from rat_core.engine import WakeupEngine',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
       'cfg = load_config()',
       'eng = WakeupEngine(cfg)',
       'runtimes = eng.probe_runtimes()',
@@ -210,7 +210,7 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(data);
   });
 
-  // 1b. Live model catalog from rat_core.models
+  // 1b. Live model catalog from rat.models
   app.get('/api/rat-core/models', async (req, res) => {
     const rawAgent =
       typeof req.query.agent === 'string' ? req.query.agent.trim().toLowerCase() : 'agy-claude';
@@ -218,8 +218,8 @@ export function registerRatCoreDiagnosticsRoutes(
 
     const script = [
       'import json, sys',
-      'from rat_core.config import load_config',
-      'from rat_core.models import models_for_agent',
+      'from rat.config import load_config',
+      'from rat.models import models_for_agent',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'agent = str(payload.get("agent") or "agy-claude")',
       'cfg = load_config()',
@@ -239,9 +239,9 @@ export function registerRatCoreDiagnosticsRoutes(
   app.get('/api/rat-core/vitals', async (_req, res) => {
     const script = [
       'import json',
-      'from rat_core.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
-      'from rat_core.config import load_config',
-      'from rat_core.store import WorkspaceStore',
+      'from rat.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
       'latest = find_latest_sessions()',
       'sessions = []',
       'if latest.get("claude") is not None:',
@@ -269,8 +269,8 @@ export function registerRatCoreDiagnosticsRoutes(
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(80, Math.floor(rawLimit))) : 25;
     const script = [
       'import json, sys',
-      'from rat_core.config import load_config',
-      'from rat_core.runlog import read_entries',
+      'from rat.config import load_config',
+      'from rat.runlog import read_entries',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'limit = max(1, min(80, int(payload.get("limit") or 25)))',
       'cfg = load_config()',
@@ -306,7 +306,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from rat_core.config import load_config',
+      'from rat.config import load_config',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'task_id = str(payload.get("taskId") or "").strip()',
       'cfg = load_config()',
@@ -346,8 +346,8 @@ export function registerRatCoreDiagnosticsRoutes(
   app.get('/api/rat-core/evolve', async (_req, res) => {
     const script = [
       'import json',
-      'from rat_core.config import load_config',
-      'from rat_core.evolve import analyze_runs',
+      'from rat.config import load_config',
+      'from rat.evolve import analyze_runs',
       'rep = analyze_runs(load_config())',
       'print(json.dumps({',
       '    "available": True,',
@@ -378,8 +378,8 @@ export function registerRatCoreDiagnosticsRoutes(
   app.post('/api/rat-core/evolve/propose', async (_req, res) => {
     const script = [
       'import json',
-      'from rat_core.config import load_config',
-      'from rat_core.evolve import analyze_runs, draft_proposal_with_ollama',
+      'from rat.config import load_config',
+      'from rat.evolve import analyze_runs, draft_proposal_with_ollama',
       'cfg = load_config()',
       'rep = analyze_runs(cfg)',
       'out = draft_proposal_with_ollama(rep, cfg)',

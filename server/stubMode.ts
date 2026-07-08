@@ -556,7 +556,7 @@ function extractUserPromptFromFramed(raw: string): string {
   if (markerIdx >= 0) {
     text = text.slice(markerIdx + marker.length).trim();
   } else {
-    // Strip leading [REPLY STYLE: ...] and [MODE: ...] blocks injected by rat_core
+    // Strip leading [REPLY STYLE: ...] and [MODE: ...] blocks injected by rat
     while (/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]/.test(text)) {
       text = text.replace(/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]\s*/, '').trim();
     }

@@ -12,15 +12,15 @@ For the product overview see [README.md](README.md). For open risks between the 
 | Part | Directory | Language | What it is |
 |------|-----------|----------|------------|
 | Native desktop and CLI | `rat/`, `reasoning/`, `main.py` | Python, PyQt6 / Qt Quick | The original macOS app: file crawling and indexing, search, document Q&A, translation, the Qt Quick desk, tray/hotkey daemon, an MCP server. |
-| Core | `rat_core/` | Python | The multi-agent harness: routes a prompt to an agent CLI (Claude Code, Antigravity, Gemini, Ollama, Codex adapters), runs the turn, verifies, and keeps chats, quotas and run logs. Has its own terminal shell (`rat` / `wakeup`). |
+| Core | `rat/` | Python | The multi-agent harness: routes a prompt to an agent CLI (Claude Code, Antigravity, Gemini, Ollama, Codex adapters), runs the turn, verifies, and keeps chats, quotas and run logs. Has its own terminal shell (`rat` / `wakeup`). |
 | Web Desk | `server.ts`, `server/`, `src/` | TypeScript, React, Express 5 | Browser UI plus a local Express server. It runs Core and the desktop CLI as Python subprocesses. |
 
-### `rat/` vs `rat_core/`
+### `rat/` vs `rat/`
 
 The names are close but the packages are separate programs that share a repository:
 
-- `rat_core` never imports `rat` (no `from rat` / `import rat` anywhere under `rat_core/`).
-- `rat` imports `rat_core` in two places only: `rat/__init__.py` (a bare `import rat_core`) and
+- `rat` never imports `rat` (no `from rat` / `import rat` anywhere under `rat/`).
+- `rat` imports `rat` in two places only: `rat/__init__.py` (a bare `import rat`) and
   `rat/main.py` (the bootstrap, below).
 - So the dependency points one way: desktop → Core, and only for startup. Core has no knowledge of the desktop.
 
@@ -38,9 +38,9 @@ The names are close but the packages are separate programs that share a reposito
 | `ui/` | Qt Quick desk and assistant views (`ui/quick/*.qml`). |
 
 `reasoning/` (reasoning runtime and strategies) is used by the desktop only: it is imported from
-`rat/app/router.py`, `rat/ui/` and `rat/engine/`, and not from `rat_core/`.
+`rat/app/router.py`, `rat/ui/` and `rat/engine/`, and not from `rat/`.
 
-`rat_core/` layout:
+`rat/` layout:
 
 | Area | Files |
 |------|-------|
@@ -60,9 +60,9 @@ The names are close but the packages are separate programs that share a reposito
 |---------|------|-----------|
 | `python main.py [args]` | `main.py` → `rat.main.main()` → `rat.app.router.route_request(argv)` | `rat.main.main()` calls `initialize_core()` first |
 | `python -m rat.main [args]` | same as above (the Express server uses this for desktop CLI commands, `server/ratCoreExecutors.ts`) | same |
-| `rat`, `rat shell`, `rat run …`, `rat status`, … | `tools/rat-launcher.sh` → `python -m rat_core.cli` | `rat_core.cli.main()` calls `initialize_core()` first |
-| `rat job run -- <cmd>` | `rat_core.cli.main()` hands `job` to `rat_core.jobs.main()` | covered by the `cli.main()` call above |
-| Web Desk execution (single run or race) | Express spawns `python -u -c "from rat_core.application import main; …"` (`buildRatCoreRunScript` in `server/ratCoreExecutors.ts`) | `rat_core.application.main()` calls `initialize_core()` first |
+| `rat`, `rat shell`, `rat run …`, `rat status`, … | `tools/rat-launcher.sh` → `python -m rat.cli` | `rat.cli.main()` calls `initialize_core()` first |
+| `rat job run -- <cmd>` | `rat.cli.main()` hands `job` to `rat.jobs.main()` | covered by the `cli.main()` call above |
+| Web Desk execution (single run or race) | Express spawns `python -u -c "from rat.application import main; …"` (`buildRatCoreRunScript` in `server/ratCoreExecutors.ts`) | `rat.application.main()` calls `initialize_core()` first |
 | Web Desk diagnostics (`/api/rat-core/status` and similar) | Express spawns short `python -c` scripts that import Core modules directly (`server/ratCoreDiagnosticsRoutes.ts`) | none: they do not call `initialize` |
 | Web Desk server | `server.ts` | `server/legacyEnv.ts` copies `AGENT_P_*` to `RAT_*` in the Node process before other modules load |
 
@@ -75,17 +75,17 @@ from the repository root (or with it on `PYTHONPATH`, as `rat-launcher.sh` does)
 
 ## Startup bootstrap
 
-Importing `rat_core` does nothing. Process start-up work lives in one function:
+Importing `rat` does nothing. Process start-up work lives in one function:
 
 ```python
-# rat_core/bootstrap.py
+# rat/bootstrap.py
 def initialize(*, home: Path | None = None) -> list[str]:
     bridge_legacy_env()                       # copy AGENT_P_* to RAT_* when the RAT name is unset
     return run_startup_migrations(home=home)  # ~/.agent-p -> ~/.rat, ~/.local/state/agent-p -> .../rat
 ```
 
 - Each entry point imports it as `initialize_core` and calls it before loading config: `rat/main.py`,
-  `rat_core/cli.py`, `rat_core/application.py`.
+  `rat/cli.py`, `rat/application.py`.
 - `run_startup_migrations` skips a directory when its override (`RAT_STATE_DIR`, `WAKEUP_STATE_DIR`) is set,
   renames the old directory and leaves a symlink, reports instead of merging when both are real directories, and
   does nothing under pytest (`PYTEST_CURRENT_TEST`).
@@ -121,11 +121,11 @@ in that list (jobs, legacy migration, subchat, …), needs the full macOS enviro
 `detect-changes` turns the macOS job on when:
 
 - the run is a manual dispatch, or the push has no usable `before` commit;
-- any changed path matches `rat/`, `rat_core/`, `reasoning/`, `main.py`, `packaging/`, `pyproject.toml`,
+- any changed path matches `rat/`, `rat/`, `reasoning/`, `main.py`, `packaging/`, `pyproject.toml`,
   `uv.lock`, `tools/`, `pytest.ini`, `tests/conftest.py` or `.github/workflows/`;
 - a `tests/test_*.py` file outside the Linux fixed list changed.
 
-So a change that touches only the Web Desk, docs, or a test in the Linux list skips the macOS job. `rat_core/` is in
+So a change that touches only the Web Desk, docs, or a test in the Linux list skips the macOS job. `rat/` is in
 the trigger list because the Linux job covers only part of the Core tests (70bcd95).
 
 When you add a Core test that runs without desktop dependencies, add it to both the `python-core` file list and the

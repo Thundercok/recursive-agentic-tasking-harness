@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.prompting import check_fix_prompt
-from rat_core.verifier import CheckResult
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.prompting import check_fix_prompt
+from rat.verifier import CheckResult
 
 FAIL = CheckResult("pytest -q", 1, 2.0, "E   assert 1 == 2\n1 failed")
 PASS = CheckResult("pytest -q", 0, 2.0, "1 passed")

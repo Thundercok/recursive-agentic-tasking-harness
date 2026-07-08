@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rat_core import legacy
+from rat import legacy
 
 
 def test_bridge_copies_agent_p_env_when_rat_name_is_unset():
@@ -117,7 +117,7 @@ def test_package_import_is_passive_and_does_not_touch_legacy_state(tmp_path):
     script = """
 import os
 from pathlib import Path
-import rat_core
+import rat
 home = Path.home()
 assert "RAT_HOTKEY" not in os.environ
 assert (home / ".agent-p").is_dir() and not (home / ".agent-p").is_symlink()
@@ -137,7 +137,7 @@ assert not (home / ".local" / "state" / "rat").exists()
 
 
 def test_explicit_bootstrap_bridges_environment_and_migrates_state(tmp_path, monkeypatch):
-    from rat_core.bootstrap import initialize
+    from rat.bootstrap import initialize
 
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.delenv("RAT_STATE_DIR", raising=False)

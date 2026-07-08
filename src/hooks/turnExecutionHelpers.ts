@@ -43,19 +43,19 @@ export function computeRouteHint(
   enabledToolIds: ExternalToolId[]
 ): string | null {
   const trimmed = input.trim();
-  if (!trimmed) return raceMode ? `rat_core · parallel race (${raceLaneCount} lanes)` : null;
+  if (!trimmed) return raceMode ? `rat · parallel race (${raceLaneCount} lanes)` : null;
   if (/^\/(build|plan|architect|ask)\b/i.test(trimmed)) {
     const m = trimmed.slice(1).split(/\s+/)[0].toLowerCase();
-    return `rat_core · mode ${m}`;
+    return `rat · mode ${m}`;
   }
   if (/^\/raw\b/i.test(trimmed)) return 'raw turn · diet bypassed';
-  if (/^\/trim\b/i.test(trimmed)) return 'rat_core · /trim (0 quota)';
-  if (/^\/handoff\b/i.test(trimmed)) return 'rat_core · /handoff (0 quota)';
+  if (/^\/trim\b/i.test(trimmed)) return 'rat · /trim (0 quota)';
+  if (/^\/handoff\b/i.test(trimmed)) return 'rat · /handoff (0 quota)';
   if (/^\/vitals\b/i.test(trimmed)) return 'drawer · health & quotas';
   if (/^\/evolve\b/i.test(trimmed)) return 'drawer · evolve';
   if (/^\/history\b/i.test(trimmed)) return 'drawer · run history';
   if (/^\/race\b/i.test(trimmed) || raceMode) {
-    return `rat_core · parallel race (${raceLaneCount} lanes)`;
+    return `rat · parallel race (${raceLaneCount} lanes)`;
   }
   if (/^\/(?:rat|p)\b/i.test(trimmed)) return 'local CLI bridge';
 
@@ -69,7 +69,7 @@ export function computeRouteHint(
     return `external tool · ${tool?.shortLabel ?? toolMatch.toolId}`;
   }
 
-  return `rat_core · ${sessionMode}`;
+  return `rat · ${sessionMode}`;
 }
 
 export function buildCoreRunExecutionTrace(opts: {
@@ -85,7 +85,7 @@ export function buildCoreRunExecutionTrace(opts: {
     winner?.response ||
     runRes.case_report?.answer ||
     runRes.reason ||
-    'No output returned from rat_core.';
+    'No output returned from rat.';
 
   const verdictStatus =
     (winner?.verdict as 'verified' | 'low' | 'rejected' | 'unverified') ??
@@ -97,7 +97,7 @@ export function buildCoreRunExecutionTrace(opts: {
     agent: winner?.agent || pinnedLane,
     routeReason: shouldRunRace
       ? `Parallel worktree race (${raceLanes.join(' vs ')})`
-      : `rat_core · ${sessionMode} mode`,
+      : `rat · ${sessionMode} mode`,
     escalated: false,
     processStatus: runRes.ok ? 'ok' : 'error',
     exitCode: winner?.exit_code ?? (runRes.ok ? 0 : 1),

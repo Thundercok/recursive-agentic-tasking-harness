@@ -142,7 +142,7 @@ export function DeskDrawerStack({
       <QuietSlideDrawer
         open={drawer.kind === 'activity'}
         title="Activity & Telemetry"
-        subtitle="rat_core"
+        subtitle="rat"
         icon={<Activity className="h-4 w-4 text-[var(--accent)]" />}
         testId="vitals-drawer"
         onClose={() => setDrawer({ kind: 'none' })}

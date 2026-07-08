@@ -1,4 +1,4 @@
-"""Comprehensive tests for new TUI & backend features in rat_core."""
+"""Comprehensive tests for new TUI & backend features in rat."""
 from __future__ import annotations
 
 import asyncio
@@ -13,26 +13,26 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
-from rat_core.adapters.agy import summarize_tool_call_stats
-from rat_core.adapters.base import AgentResult, emit_tool_hook, line_diff_counts, normalize_tool_verb
-from rat_core.adapters.claude_code import ClaudeCodeAdapter, summarize_claude_tool_stats
-from rat_core.commands import CommandContext, dispatch_command
-from rat_core.commands.cmd_projects import is_blocked_secret_path
-from rat_core.commands.registry import find_async_handler, find_handler
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.ledger import StateEvent
-from rat_core.outcomes import RouteDecision, TurnOutcome
-from rat_core.picker import fuzzy_match_score, rank_filtered_items
-from rat_core.prompt_cache import load_project_instructions
-from rat_core.runtime import ExecutionManager, ToolEvent, TurnStartedEvent
-from rat_core.session import SessionConfig, SessionManager
-from rat_core.store import SessionTurn
-from rat_core.style import C_FAINT, C_MUTED, C_RULE
-from rat_core.ui import ShellEventView, dock
-from rat_core.ui.blocks import format_live_tool_line, format_turn_footer
-from rat_core.ui.theme import _ANSI_VIS_RE
-from rat_core.verifier import VerificationReport
+from rat.adapters.agy import summarize_tool_call_stats
+from rat.adapters.base import AgentResult, emit_tool_hook, line_diff_counts, normalize_tool_verb
+from rat.adapters.claude_code import ClaudeCodeAdapter, summarize_claude_tool_stats
+from rat.commands import CommandContext, dispatch_command
+from rat.commands.cmd_projects import is_blocked_secret_path
+from rat.commands.registry import find_async_handler, find_handler
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.ledger import StateEvent
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.picker import fuzzy_match_score, rank_filtered_items
+from rat.prompt_cache import load_project_instructions
+from rat.runtime import ExecutionManager, ToolEvent, TurnStartedEvent
+from rat.session import SessionConfig, SessionManager
+from rat.store import SessionTurn
+from rat.style import C_FAINT, C_MUTED, C_RULE
+from rat.ui import ShellEventView, dock
+from rat.ui.blocks import format_live_tool_line, format_turn_footer
+from rat.ui.theme import _ANSI_VIS_RE
+from rat.verifier import VerificationReport
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def test_emit_tool_hook_backward_compatible_and_greyed_live_lines() -> None:
 def test_shell_event_view_closes_live_rail_before_reply(env_ctx: CommandContext) -> None:
     out: list[str] = []
     view = env_ctx.view
-    from rat_core.session import session_key
+    from rat.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     env_ctx.runtime.event_queue.put(
@@ -125,7 +125,7 @@ def test_card_action_aliases_do_not_collide_with_agent(env_ctx: CommandContext) 
 
 def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext, monkeypatch) -> None:
     rt = env_ctx.runtime
-    from rat_core.session import session_key
+    from rat.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     # 1) Live steer when steer_queue is attached and active
@@ -140,7 +140,7 @@ def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext
     t = threading.Thread(target=slow_run, daemon=True)
     t.start()
     started.wait(timeout=1.0)
-    from rat_core.runtime import _ActiveRun
+    from rat.runtime import _ActiveRun
 
     rt._runs[skey] = _ActiveRun(
         session_key=skey,
@@ -239,13 +239,13 @@ def test_claude_stream_json_stdin_feeding(tmp_path: Path, monkeypatch) -> None:
         captured_cmd.extend(cmd)
         return _FakeProc()
 
-    monkeypatch.setattr("rat_core.adapters.claude_code.shutil.which", lambda _b: "/usr/bin/claude")
+    monkeypatch.setattr("rat.adapters.claude_code.shutil.which", lambda _b: "/usr/bin/claude")
     monkeypatch.setattr(adp, "version", lambda: "1.0.0")
-    monkeypatch.setattr("rat_core.adapters.claude_code.lifeline.popen", fake_popen)
-    monkeypatch.setattr("rat_core.adapters.claude_code.lifeline.release", lambda _p: None)
-    monkeypatch.setattr("rat_core.adapters.claude_code.capture_diff", lambda _w: "")
+    monkeypatch.setattr("rat.adapters.claude_code.lifeline.popen", fake_popen)
+    monkeypatch.setattr("rat.adapters.claude_code.lifeline.release", lambda _p: None)
+    monkeypatch.setattr("rat.adapters.claude_code.capture_diff", lambda _w: "")
 
-    from rat_core.adapters.base import Budget
+    from rat.adapters.base import Budget
 
     res = adp.run("initial prompt", tmp_path, Budget(10, 30, 4000), steer_queue=q)
     assert "--input-format" in captured_cmd and "stream-json" in captured_cmd
@@ -269,9 +269,9 @@ def test_steer_and_queue_commands_and_shell_choice(env_ctx: CommandContext, monk
     assert calls == [("steer", "tighten validation"), ("steer", "pivot now")]
 
     # Shell interactive prompt while active offers steer vs queue
-    from rat_core import shell
-    from rat_core.runtime import _ActiveRun
-    from rat_core.session import session_key
+    from rat import shell
+    from rat.runtime import _ActiveRun
+    from rat.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     env_ctx.runtime._runs[skey] = _ActiveRun(skey, env_ctx.cwd, env_ctx.chat_id, "t", "claude", "build", threading.Event())
@@ -433,7 +433,7 @@ def test_brainstorm_isolated_subchat_back_and_promote(env_ctx: CommandContext, c
     assert bid != parent_id and bid.startswith("b-")
     assert env_ctx.sessions.get_config(env_ctx.cwd, bid).mode == "architect"
 
-    from rat_core import subchat
+    from rat import subchat
 
     assert subchat.is_brainstorm(env_ctx.engine.store, env_ctx.cwd, bid) is True
     assert subchat.parent_of(env_ctx.engine.store, env_ctx.cwd, bid) is None  # no parent ledger leak

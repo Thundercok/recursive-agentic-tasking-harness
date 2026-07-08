@@ -1,6 +1,6 @@
 # RAT resource policy
 
-Scope: `rat_core`. Routing, quota, and run-log code only. No dashboard changes.
+Scope: `rat`. Routing, quota, and run-log code only. No dashboard changes.
 
 ## Chat turn path (before this change)
 
@@ -34,7 +34,7 @@ Scope: `rat_core`. Routing, quota, and run-log code only. No dashboard changes.
 | Quota trust | `fresh` / `estimated` / `stale` / `unknown` / `unlimited`; claude snapshot stale after 12h, agy after 7d | `resource_policy.py`, `probe.py` |
 | Routing | Stale readings are passed over on light and routine tasks; they remain a fallback. Complex tasks are unchanged. Pinned lanes are unchanged. | `engine.py` |
 | Run log | Per-call rows: turn id, role, route reason, tier, quota trust, actual vs estimated tokens, completion. Old rows still load. | `runlog.py`, `engine.py` |
-| Report | `python -m rat_core.cli efficiency`: calls, turns, escalations, retries, actual vs estimated tokens, completion, recent route reasons | `efficiency.py`, `cli.py` |
+| Report | `python -m rat.cli efficiency`: calls, turns, escalations, retries, actual vs estimated tokens, completion, recent route reasons | `efficiency.py`, `cli.py` |
 | Compaction | Decision and constraint lines are pinned in their own budget in the fallback summary | `rolling_summary.py` |
 | Quota scan | Transcript scan memoized for 30s; calibration always uses a fresh scan | `quota_store.py` |
 

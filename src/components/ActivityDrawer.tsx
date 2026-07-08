@@ -378,7 +378,7 @@ export function ActivityDrawer({
                         onSaveToNote(
                           `Evolve: ${core.lastProposal?.proposal_path || 'proposal'}`,
                           core.lastProposal?.content || '',
-                          ['Evolve', 'rat_core']
+                          ['Evolve', 'rat']
                         )
                       }
                       className="inline-flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline cursor-pointer"

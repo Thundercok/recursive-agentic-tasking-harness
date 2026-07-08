@@ -2,10 +2,10 @@ import json
 import time
 from datetime import datetime, timezone
 
-from rat_core import agy_usage
-from rat_core.agy_usage import parse_reset_time, parse_usage
-from rat_core.config import WakeupConfig
-from rat_core.store import WorkspaceStore
+from rat import agy_usage
+from rat.agy_usage import parse_reset_time, parse_usage
+from rat.config import WakeupConfig
+from rat.store import WorkspaceStore
 
 SAMPLE = """Quota:
 Gemini Models          Weekly Limit Remaining     48%       2026-12-13 11:02 +07
