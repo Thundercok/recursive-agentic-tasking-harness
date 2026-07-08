@@ -43,7 +43,7 @@ def build_contextual_prompt(
     """For a lane with no conversation of its own: cache-stable prefix + session turns, then volatile tail."""
     history_block = ""
     if recent_turns:
-        tuples = [(t.agent, t.prompt, t.response) for t in recent_turns[-5:]]
+        tuples = [(t.agent, t.prompt, t.response) for t in recent_turns]  # the caller picks the window
         if not bypass_diet:
             tuples, _ = deduplicate_history_turns(tuples)
         blocks: list[str] = []

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from rat_core.adapters.claude_code import _context_size
 from rat_core.config import WakeupConfig
-from rat_core.engine import _rotate_limit
+from rat_core.subchat import parent_profile, sub_profile
 from rat_core.store import WakeupState, WorkspaceStore
 
 
@@ -19,11 +19,15 @@ def test_context_size_handles_junk():
 
 def test_rotate_limit_env(monkeypatch):
     monkeypatch.delenv("RAT_ROTATE_TOKENS", raising=False)
-    assert _rotate_limit() == 80_000
+    monkeypatch.delenv("RAT_SUB_ROTATE_TOKENS", raising=False)
+    assert parent_profile().rotate_tokens == 120_000
+    assert sub_profile().rotate_tokens == 30_000
     monkeypatch.setenv("RAT_ROTATE_TOKENS", "0")
-    assert _rotate_limit() == 0
+    assert parent_profile().rotate_tokens == 0
     monkeypatch.setenv("RAT_ROTATE_TOKENS", "junk")
-    assert _rotate_limit() == 80_000
+    assert parent_profile().rotate_tokens == 120_000
+    monkeypatch.setenv("RAT_SUB_ROTATE_TOKENS", "5000")
+    assert sub_profile().rotate_tokens == 5000
 
 
 def test_clear_conversation_id_keeps_other_agents(tmp_path):

@@ -28,7 +28,8 @@ from rat_core.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, Turn
 from rat_core.log_compressor import estimate_tokens
 from rat_core.prompt_cache import clear_session_fingerprints, deduplicate_history_turns
 from rat_core.prompting import check_fix_prompt, edit_prompt_from_plan, build_contextual_prompt, frame_prompt, missed_turns_prompt
-from rat_core.rolling_summary import RECENT_WINDOW, fold_turns
+from rat_core.rolling_summary import fold_turns
+from rat_core import subchat
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.token_diet import build_repo_radar, is_diet_bypassed
@@ -62,18 +63,6 @@ def _prompt_breakdown(
 
 
 _FIX_DIFF_CAP = 6000  # chars of this turn's diff sent with a check-fix retry
-
-
-def _rotate_limit() -> int:
-    """Context size at which a resumed Claude chat restarts fresh (RAT_ROTATE_TOKENS, 0 = never).
-
-    Claude Code resends the whole resumed chat on every call; on real runs it reached 165-218k tokens (~$2 a turn)
-    while rat's own context for the same turn (recent turns, rolling summary, state block) stays under ~10k.
-    """
-    try:
-        return max(0, int(os.environ.get("RAT_ROTATE_TOKENS", "80000")))
-    except ValueError:
-        return 80000
 
 
 class WakeupEngine:
@@ -383,7 +372,8 @@ class WakeupEngine:
         lean: bool = False,
     ) -> TurnOutcome:
         all_turns = self.store.load_turns(workdir, chat_id=chat_id)
-        recent_turns = all_turns[-5:]
+        profile = subchat.profile_for(self.store, workdir, chat_id)
+        recent_turns = all_turns[-profile.recent_window:]
         eff_bypass = is_diet_bypassed(state, bypass_turn=bypass_diet)
         has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
         decision = self.choose_agent(
@@ -396,7 +386,7 @@ class WakeupEngine:
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         rotated_from = 0
-        limit = _rotate_limit()
+        limit = profile.rotate_tokens
         if conv_id and not lean and agent in ("claude", "claude_code") and limit and base_ctx >= limit:
             # Start a fresh CLI chat; the else-branch below rebuilds context from rat's own turns and summary.
             self.store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
@@ -405,6 +395,13 @@ class WakeupEngine:
             base_ctx = 0
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
+        parent_id = subchat.parent_of(self.store, workdir, chat_id)
+        if parent_id:
+            # A subchat sees its parent's project notes, never the parent's conversation.
+            parent_state = self.store.get_session_state(workdir, chat_id=parent_id)
+            if not parent_state.is_empty():
+                parent_block = render_state_block(parent_state, workdir.name)
+                state_block = f"{parent_block}\n\n{state_block}" if not session_state.is_empty() else parent_block
         dedup_history_saved = 0
         if lean:
             # Check-fix retry: the prompt already carries the check output and diff; skip history and state.
@@ -426,6 +423,7 @@ class WakeupEngine:
                 state_block=state_block,
                 bypass_diet=eff_bypass,
                 earlier_summary=earlier,
+                max_chars=profile.history_chars,
             )
 
         radar_block = ""
@@ -628,7 +626,7 @@ class WakeupEngine:
     def _refresh_rolling_summary(self, workdir: Path, chat_id: str) -> None:
         """Fold turns that left the prompt window into the summary, in the background."""
         turns = self.store.load_turns(workdir, chat_id=chat_id)
-        aged_end = len(turns) - RECENT_WINDOW
+        aged_end = len(turns) - subchat.profile_for(self.store, workdir, chat_id).recent_window
         covered, prev = self.store.get_rolling_summary(workdir, chat_id=chat_id)
         if covered > aged_end or aged_end <= covered:
             return

@@ -333,4 +333,29 @@ class SessionManager:
 
             summaries.sort(key=lambda s: s.updated_at, reverse=True)
             summaries.sort(key=_sort_key)
-            return summaries
+            return _nest_subchats(self.store, summaries)
+
+
+def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> list[SessionSummary]:
+    """Move each subchat right under its parent (subchat order kept); orphans stay where they were."""
+    from rat_core.subchat import load_links
+
+    parents: dict[str, str] = {}
+    for proj in {s.project_dir for s in summaries}:
+        for sid, link in load_links(store, proj).items():
+            if link.get("parent"):
+                parents[session_key(proj, sid)] = session_key(proj, str(link["parent"]))
+    keys = {s.session_key for s in summaries}
+    children: dict[str, list[SessionSummary]] = {}
+    for s in summaries:
+        pk = parents.get(s.session_key)
+        if pk and pk in keys:
+            children.setdefault(pk, []).append(s)
+    out: list[SessionSummary] = []
+    for s in summaries:
+        pk = parents.get(s.session_key)
+        if pk and pk in keys:
+            continue
+        out.append(s)
+        out.extend(children.get(s.session_key, []))
+    return out

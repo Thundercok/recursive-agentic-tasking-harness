@@ -497,6 +497,9 @@ class ExecutionManager:
                     if err_msg:
                         self._last_errors[skey] = err_msg[:80]
 
+                if not cancelled:
+                    self._deliver_subchat_result(project_dir, chat_id, title, outcome, err_msg)
+
                 self.event_queue.put(
                     TurnFinishedEvent(
                         session_key=skey,
@@ -523,6 +526,28 @@ class ExecutionManager:
         t = threading.Thread(target=_worker, daemon=True)
         run.thread = t
         t.start()
+
+    def _deliver_subchat_result(
+        self, project_dir: Path, chat_id: str, title: str, outcome: TurnOutcome | None, err_msg: str | None
+    ) -> None:
+        """When a subchat's turn ends, add its short result card to the parent as a turn."""
+        from rat_core import subchat
+        from rat_core.store import SessionTurn
+
+        store = self.engine.store
+        parent_id = subchat.parent_of(store, project_dir, chat_id)
+        if not parent_id:
+            return
+        ok = err_msg is None and outcome is not None and outcome.result.exit_code == 0
+        text = outcome.response_text if outcome is not None else ""
+        card = subchat.result_card(chat_id, title, text or (err_msg or ""), ok)
+        task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
+        store.append_turn(
+            project_dir,
+            SessionTurn.make(subchat.SUBCHAT_AGENT, f"/sub {task}".strip(), card, "ok" if ok else "failed"),
+            chat_id=parent_id,
+        )
+        subchat.set_status(store, project_dir, chat_id, "done" if ok else "failed")
 
     def cancel_session(self, skey: str, join_timeout: float = 1.5) -> bool:
         with self._lock:

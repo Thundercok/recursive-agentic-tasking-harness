@@ -10,7 +10,6 @@ import subprocess
 
 from rat_core.ask import plain_reply
 
-RECENT_WINDOW = 5  # turns kept verbatim in the prompt; older ones are folded into the summary
 SUMMARY_CAP = 1500  # chars; oldest content drops first
 
 
