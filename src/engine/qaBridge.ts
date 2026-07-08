@@ -43,7 +43,7 @@ export function normalizeQaSource(raw?: string): QaSource {
     normalized === 'local-slm' ||
     normalized === 'ollama' ||
     normalized === 'mlx' ||
-    normalized === 'rat-local'
+    normalized === 'agent-p-local'
     ? 'local'
     : 'gemini';
 }

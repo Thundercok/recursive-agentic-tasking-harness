@@ -1,4 +1,4 @@
-"""lifeline: a child started through it ends when rat_core ends, even on kill -9 or a closed terminal (SIGHUP)."""
+"""lifeline: a child started through it ends when agent_p_core ends, even on kill -9 or a closed terminal (SIGHUP)."""
 from __future__ import annotations
 
 import os
@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import lifeline
+from agent_p_core import lifeline
 
 REPO = Path(__file__).resolve().parent.parent
 
-# A stand-in for rat_core: starts `argv` through lifeline the way warm_pool starts agy, then idles.
+# A stand-in for agent_p_core: starts `argv` through lifeline the way warm_pool starts agy, then idles.
 PARENT = """
 import sys, time
-from rat_core import lifeline
+from agent_p_core import lifeline
 p = lifeline.popen(sys.argv[1:], start_new_session=True)
 print("child", p.pid, flush=True)
 time.sleep(60)
@@ -112,7 +112,7 @@ def test_release_of_a_still_running_child_keeps_it_watched(tmp_path: Path) -> No
     script = tmp_path / "release.py"
     script.write_text(
         "import sys, time\n"
-        "from rat_core import lifeline\n"
+        "from agent_p_core import lifeline\n"
         "p = lifeline.popen(['sleep', '60'], start_new_session=True)\n"
         "lifeline.release(p)\n"
         "print('child', p.pid, flush=True)\n"

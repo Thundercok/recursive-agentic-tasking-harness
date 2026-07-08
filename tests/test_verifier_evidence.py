@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from rat_core.adapters.base import AgentResult
-from rat_core.verifier import evidence_log, verify_result
+from agent_p_core.adapters.base import AgentResult
+from agent_p_core.verifier import evidence_log, verify_result
 
 CLAIM = "All tests pass: 12 passed"
 

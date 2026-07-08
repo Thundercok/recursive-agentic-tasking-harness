@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
-import type { RatCoreDietSavings } from '../engine/ratCoreBridge';
+import type { AgentPCoreDietSavings } from '../engine/agentPCoreBridge';
 import { computeDietSummary, type DietStrategyId } from '../engine/tokenDiet';
 
 interface TokenSavingsPopoverProps {
-  dietLedger: RatCoreDietSavings | null;
+  dietLedger: AgentPCoreDietSavings | null;
   usedTokens?: number;
   bypassNextTurn: boolean;
   loadingDiet: boolean;
@@ -142,7 +142,7 @@ export function TokenSavingsPopover({
           role="dialog"
           aria-label="Token diet savings breakdown"
           data-testid="token-diet-popover"
-          className="rat-paper-sheet rat-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(336px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
+          className="agent-p-paper-sheet agent-p-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(336px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
         >
           {/* Header */}
           <div className="flex items-baseline justify-between gap-2">

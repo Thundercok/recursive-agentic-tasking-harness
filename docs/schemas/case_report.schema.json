@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Thundercok/deterministic-local-assistant/schemas/case_report.schema.json",
-  "title": "RAT Case Report",
+  "$id": "https://github.com/Thundercok/agent-p/schemas/case_report.schema.json",
+  "title": "Agent-P Case Report",
   "type": "object",
   "additionalProperties": false,
   "required": [

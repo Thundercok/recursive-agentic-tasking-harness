@@ -16,7 +16,7 @@ export function SunMoonToggle({ theme, onChange, compact = false }: SunMoonToggl
       role="group"
       aria-label="Theme mode"
       data-testid="theme-toggle"
-      className="rat-sunmoon-toggle shrink-0"
+      className="agent-p-sunmoon-toggle shrink-0"
     >
       <button
         type="button"

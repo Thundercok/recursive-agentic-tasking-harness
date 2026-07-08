@@ -38,7 +38,7 @@ test('buildActiveCoreTask defaults to single-lane execution when fewer than 2 ra
   assert.equal(task.phase, 'worktree');
 });
 
-test('applyRaceProgressEvent syncs live rat_core lane feedback and advances progressRatio monotonically', () => {
+test('applyRaceProgressEvent syncs live agent_p_core lane feedback and advances progressRatio monotonically', () => {
   const initial = buildActiveCoreTask({
     prompt: 'optimize cache',
     raceAgents: ['agy-orch', 'ollama'],
@@ -49,7 +49,7 @@ test('applyRaceProgressEvent syncs live rat_core lane feedback and advances prog
     phase: 'running',
     lane: 'agy-orch',
     laneStatus: 'running',
-    detail: 'agy-orch: inspecting rat_core/engine.py',
+    detail: 'agy-orch: inspecting agent_p_core/engine.py',
     completedLanes: 0,
     totalLanes: 2,
   });
@@ -57,7 +57,7 @@ test('applyRaceProgressEvent syncs live rat_core lane feedback and advances prog
   assert.equal(running.liveFeedback, true);
   assert.equal(running.phase, 'running');
   assert.equal(running.laneStates['agy-orch']?.status, 'running');
-  assert.equal(running.phaseDetail, 'agy-orch: inspecting rat_core/engine.py');
+  assert.equal(running.phaseDetail, 'agy-orch: inspecting agent_p_core/engine.py');
   assert.ok(running.progressRatio > initial.progressRatio);
 
   const oneDone = applyRaceProgressEvent(running, {

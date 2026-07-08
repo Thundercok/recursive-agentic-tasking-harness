@@ -90,7 +90,7 @@ export function TranslateWorkspace({
                 onChangeDirection(sample.direction);
                 onChangeSource(sample.text);
               }}
-              className="rat-soft-chip px-3 py-1 text-[12px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--sticker)] hover:text-[var(--ink)] cursor-pointer"
+              className="agent-p-soft-chip px-3 py-1 text-[12px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--sticker)] hover:text-[var(--ink)] cursor-pointer"
             >
               {sample.label}
             </button>
@@ -101,7 +101,7 @@ export function TranslateWorkspace({
           type="button"
           onClick={handleSwap}
           aria-label="Swap translation direction"
-          className="rat-hand-btn px-3 py-1 text-[12px] font-medium"
+          className="agent-p-hand-btn px-3 py-1 text-[12px] font-medium"
         >
           <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>{dirLabel}</span>
@@ -110,11 +110,11 @@ export function TranslateWorkspace({
 
       {/* Input Form */}
       <form onSubmit={handleSubmit} className="space-y-2.5">
-        <label htmlFor="rat-translate-source" className="sr-only">
+        <label htmlFor="agent-p-translate-source" className="sr-only">
           Source text to translate
         </label>
         <textarea
-          id="rat-translate-source"
+          id="agent-p-translate-source"
           rows={4}
           value={sourceText}
           onChange={(e) => onChangeSource(e.target.value)}
@@ -133,7 +133,7 @@ export function TranslateWorkspace({
           <button
             type="submit"
             disabled={loading || !sourceText.trim()}
-            className="rat-hand-btn rat-hand-btn-primary px-4 py-1.5 font-hand text-[15.5px] disabled:opacity-45 disabled:cursor-not-allowed"
+            className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1.5 font-hand text-[15.5px] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{loading ? 'Translating…' : 'Translate'}</span>

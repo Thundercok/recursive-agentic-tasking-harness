@@ -5,9 +5,9 @@ import json
 import re
 import time
 
-from rat_core.config import WakeupConfig
-from rat_core.quota_screen import build_quota_report, fmt_duration, render_quota_screen
-from rat_core.store import WorkspaceStore
+from agent_p_core.config import WakeupConfig
+from agent_p_core.quota_screen import build_quota_report, fmt_duration, render_quota_screen
+from agent_p_core.store import WorkspaceStore
 
 T0 = int(time.time())  # whole seconds, and near the real clock the quota readers compare against
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -65,7 +65,7 @@ def test_weekly_block_without_stamp_has_unknown_recovery(tmp_path) -> None:
 
 
 def test_antigravity_5h_reopen_is_estimated_from_reading_age(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("RAT_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
+    monkeypatch.setenv("AGENT_P_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
     (tmp_path / "agy_limits.json").write_text(json.dumps({
         "agy-gemini": {"seven_day_rem": 60, "five_hour_rem": 0, "spent_tokens": 0,
                        "tokens_per_pct_7d": 1_500_000, "tokens_per_pct_5h": 300_000,

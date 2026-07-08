@@ -43,7 +43,7 @@ export function PaperTearTransition({ active, onComplete }: PaperTearTransitionP
       className="pointer-events-none fixed inset-0 z-40 overflow-hidden select-none"
     >
       {/* Left torn notebook leaf parting smoothly to the left */}
-      <div className="rat-tear-sheet-left absolute inset-y-0 left-0 w-1/2">
+      <div className="agent-p-tear-sheet-left absolute inset-y-0 left-0 w-1/2">
         <div
           className="h-full w-full"
           style={{
@@ -76,7 +76,7 @@ export function PaperTearTransition({ active, onComplete }: PaperTearTransitionP
       </div>
 
       {/* Right torn notebook leaf parting smoothly to the right */}
-      <div className="rat-tear-sheet-right absolute inset-y-0 right-0 w-1/2">
+      <div className="agent-p-tear-sheet-right absolute inset-y-0 right-0 w-1/2">
         <div
           className="h-full w-full"
           style={{
@@ -109,16 +109,16 @@ export function PaperTearTransition({ active, onComplete }: PaperTearTransitionP
       </div>
 
       {/* Soft warm linen glow parting down the center seam */}
-      <div className="rat-tear-seam-glow absolute inset-y-0 left-1/2 w-10" />
+      <div className="agent-p-tear-seam-glow absolute inset-y-0 left-1/2 w-10" />
 
       {/* Brief vertical perforation crease snapping open */}
-      <div className="rat-tear-seam-line absolute inset-y-0 left-1/2 w-[2px] border-l-2 border-dashed border-[var(--border-strong)]" />
+      <div className="agent-p-tear-seam-line absolute inset-y-0 left-1/2 w-[2px] border-l-2 border-dashed border-[var(--border-strong)]" />
 
       {/* Subtle torn cotton-paper flecks drifting from the seam */}
       {fiberFlecks.map((f, idx) => (
         <span
           key={idx}
-          className="rat-tear-fleck absolute left-1/2 rounded-[2px] border border-[var(--border-ink)] bg-[var(--sticker-rim)]"
+          className="agent-p-tear-fleck absolute left-1/2 rounded-[2px] border border-[var(--border-ink)] bg-[var(--sticker-rim)]"
           style={{
             top: f.top,
             width: `${f.size}px`,

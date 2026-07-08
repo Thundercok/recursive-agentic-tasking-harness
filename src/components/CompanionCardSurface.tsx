@@ -106,18 +106,18 @@ export function CompanionCardSurface({
           e.currentTarget.style.setProperty('--ink-x', '50%');
           e.currentTarget.style.setProperty('--ink-y', '50%');
         }}
-        className="rat-companion-shell rat-surface-expand w-full max-w-[720px]"
+        className="agent-p-companion-shell agent-p-surface-expand w-full max-w-[720px]"
       >
         <div
           aria-hidden="true"
           data-testid="companion-bleed"
-          className="rat-companion-bleed"
+          className="agent-p-companion-bleed"
         />
-        <div data-testid="companion-card" className="rat-companion-card w-full p-5 sm:p-6">
+        <div data-testid="companion-card" className="agent-p-companion-card w-full p-5 sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-dashed border-[var(--border-ink)]/65 pb-3.5">
             <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
               <span className="font-hand text-[24px] leading-normal text-[var(--ink)]">
-                rat desk
+                Agent-P desk
               </span>
               <span aria-hidden="true" className="text-[var(--border-ink)]">
                 ·
@@ -161,7 +161,7 @@ export function CompanionCardSurface({
                 onClick={onOpenShortcuts}
                 aria-label="Keyboard shortcuts (⌘/)"
                 title="Keyboard shortcuts (⌘/)"
-                className="rat-sticker-btn h-8 w-8 p-0"
+                className="agent-p-sticker-btn h-8 w-8 p-0"
               >
                 <Keyboard className="h-3.5 w-3.5 text-[var(--accent)]" />
               </button>
@@ -173,7 +173,7 @@ export function CompanionCardSurface({
                   onClick={onOpenDebugTerminal}
                   aria-label="Open Dev Debug Terminal"
                   title="Dev Debug Terminal (⌃` · dev only)"
-                  className="rat-sticker-btn h-8 w-8 p-0"
+                  className="agent-p-sticker-btn h-8 w-8 p-0"
                 >
                   <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
                 </button>
@@ -187,7 +187,7 @@ export function CompanionCardSurface({
                 onClick={onOpenSheet}
                 aria-label="Open Floating Desk Sheet"
                 title="Open focused Floating Desk Sheet (middle mode)"
-                className="rat-sticker-btn h-8 px-3"
+                className="agent-p-sticker-btn h-8 px-3"
               >
                 <BookOpen className="h-3 w-3 text-[var(--accent)]" />
                 <span className="inline-flex items-baseline gap-1 font-hand text-[15px] leading-normal">
@@ -206,7 +206,7 @@ export function CompanionCardSurface({
                 onClick={onExpand}
                 aria-label="Expand to Full-Screen Workbench"
                 title="Expand into Full-Screen Workbench with sidebar"
-                className="rat-sticker-btn rat-hand-btn-soft h-8 px-3"
+                className="agent-p-sticker-btn agent-p-hand-btn-soft h-8 px-3"
               >
                 <Maximize2 className="h-3 w-3 text-[var(--accent)]" />
                 <span className="font-hand text-[15px] leading-normal">Full</span>

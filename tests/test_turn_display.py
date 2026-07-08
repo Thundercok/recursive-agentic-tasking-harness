@@ -4,8 +4,8 @@ from __future__ import annotations
 import queue
 import re
 
-from rat_core.runtime import ParagraphEvent, ToolEvent
-from rat_core.ui import ShellEventView, _is_narration
+from agent_p_core.runtime import ParagraphEvent, ToolEvent
+from agent_p_core.ui import ShellEventView, _is_narration
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -71,12 +71,12 @@ def test_live_mode_prints_each_tool_as_it_happens() -> None:
     assert "│ $ cmd" in _ANSI.sub("", "".join(out))  # visible before the turn produces any text
 
     txt = _run(v, [
-        _edit(2, "rat_core/engine.py"),
+        _edit(2, "agent_p_core/engine.py"),
         ParagraphEvent("s", "Zsh is expanding the globs, so I'll quote them."),
         _tool(3),
         ParagraphEvent("s", "## Result\n\nAll good."),
     ])
-    assert "│ ✎ edit rat_core/engine.py" in txt
+    assert "│ ✎ edit agent_p_core/engine.py" in txt
     assert "│ ⋯ Zsh is expanding the globs" in txt  # narration becomes a caption above the next tool
     assert "Ran " not in txt  # no summary line: the steps are already on screen
     assert "All good." in txt
@@ -93,18 +93,18 @@ def test_live_tool_lines_in_one_run_have_no_blank_lines_between() -> None:
 
 
 def test_live_tool_line_is_cut_to_window_width() -> None:
-    from rat_core.ui.blocks import format_live_tool_line
+    from agent_p_core.ui.blocks import format_live_tool_line
 
     line = _ANSI.sub("", format_live_tool_line(ToolEvent("s", 1, "run", "x" * 300, 0, False, 1.0), 60))
     assert len(line) <= 59 and line.endswith("…")
 
 
 def test_live_read_line_keeps_the_path_and_dims_the_line_range() -> None:
-    from rat_core.ui.blocks import format_live_tool_line
-    from rat_core.ui.theme import C_MUTED
+    from agent_p_core.ui.blocks import format_live_tool_line
+    from agent_p_core.ui.theme import C_MUTED
 
-    raw = format_live_tool_line(ToolEvent("s", 1, "read", "rat_core/models.py:180-245", 0, False, 1.0), 100)
-    assert _ANSI.sub("", raw) == "  │ · read rat_core/models.py:180-245"
+    raw = format_live_tool_line(ToolEvent("s", 1, "read", "agent_p_core/models.py:180-245", 0, False, 1.0), 100)
+    assert _ANSI.sub("", raw) == "  │ · read agent_p_core/models.py:180-245"
     assert f"{C_MUTED}:180-245" in raw
 
 
@@ -118,10 +118,10 @@ def test_streamed_ask_block_is_hidden_and_split_across_paragraphs() -> None:
 
 
 def test_finished_turn_shows_box_and_sets_pending_ask(tmp_path) -> None:
-    from rat_core.adapters.base import AgentResult
-    from rat_core.outcomes import TurnOutcome
-    from rat_core.runtime import TurnFinishedEvent
-    from rat_core.verifier import VerificationReport
+    from agent_p_core.adapters.base import AgentResult
+    from agent_p_core.outcomes import TurnOutcome
+    from agent_p_core.runtime import TurnFinishedEvent
+    from agent_p_core.verifier import VerificationReport
 
     v = _view()
     v.sessions = type("S", (), {"list_queue": lambda *_a: []})()

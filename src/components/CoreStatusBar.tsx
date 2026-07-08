@@ -9,20 +9,20 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  RAT_CORE_LANES,
+  AGENT_P_CORE_LANES,
   formatQuotaCompact,
   formatVitalsCompact,
   resolveActiveRuntime,
-  type RatCoreLaneSelection,
-  type RatCoreStatus,
-  type RatCoreVitals,
-} from '../engine/ratCoreBridge';
+  type AgentPCoreLaneSelection,
+  type AgentPCoreStatus,
+  type AgentPCoreVitals,
+} from '../engine/agentPCoreBridge';
 
 interface CoreStatusBarProps {
-  status: RatCoreStatus | null;
-  vitals: RatCoreVitals | null;
-  pinnedLane: RatCoreLaneSelection;
-  onChangeLane: (lane: RatCoreLaneSelection) => void;
+  status: AgentPCoreStatus | null;
+  vitals: AgentPCoreVitals | null;
+  pinnedLane: AgentPCoreLaneSelection;
+  onChangeLane: (lane: AgentPCoreLaneSelection) => void;
   loading: boolean;
   runningHandoff: boolean;
   onRefresh: () => void;
@@ -62,7 +62,7 @@ export function CoreStatusBar({
 
   return (
     <div
-      aria-label="Trạng thái nhanh rat_core"
+      aria-label="Trạng thái nhanh agent_p_core"
       data-testid="core-status-bar"
       className="relative z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[var(--hairline)] py-1.5 font-mono-tabular text-[11px] text-[var(--muted)]"
     >
@@ -76,13 +76,13 @@ export function CoreStatusBar({
             aria-label="Chọn agent lane"
             data-testid="core-lane-select"
             value={pinnedLane}
-            onChange={(e) => onChangeLane(e.target.value as RatCoreLaneSelection)}
+            onChange={(e) => onChangeLane(e.target.value as AgentPCoreLaneSelection)}
             className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           >
             <option value="auto">
               auto{status?.route?.agent ? ` (${status.route.agent})` : ''}
             </option>
-            {RAT_CORE_LANES.map((lane) => {
+            {AGENT_P_CORE_LANES.map((lane) => {
               const rt = status?.runtimes.find(
                 (r) => r.name === (lane === 'agy-cheap' ? 'agy-gemini' : lane)
               );
@@ -172,7 +172,7 @@ export function CoreStatusBar({
           data-testid="core-refresh-btn"
           onClick={onRefresh}
           disabled={loading}
-          aria-label="Làm mới trạng thái rat_core"
+          aria-label="Làm mới trạng thái agent_p_core"
           title="Làm mới trạng thái runtimes & vitals"
           className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:text-[var(--ink)] disabled:opacity-50"
         >

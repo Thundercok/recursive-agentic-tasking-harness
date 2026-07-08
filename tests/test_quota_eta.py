@@ -1,8 +1,8 @@
 """Quota run-out time: recent samples of a pool's remaining % give a pace, and the pace a time left."""
 from __future__ import annotations
 
-from rat_core.config import WakeupConfig
-from rat_core.store import WorkspaceStore
+from agent_p_core.config import WakeupConfig
+from agent_p_core.store import WorkspaceStore
 
 T0 = 1_000_000.0
 
@@ -53,8 +53,8 @@ def test_repeated_values_are_stored_once(tmp_path) -> None:
 
 
 def test_dock_shows_run_out_time(tmp_path, monkeypatch) -> None:
-    from rat_core.engine import WakeupEngine
-    from rat_core.ui import dock
+    from agent_p_core.engine import WakeupEngine
+    from agent_p_core.ui import dock
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path))
     monkeypatch.setattr(dock, "_pool_quota", lambda _e, _p: (50.0, 30.0, True))

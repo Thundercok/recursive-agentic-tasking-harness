@@ -96,7 +96,7 @@ export interface HybridSearchOptions {
 }
 
 /**
- * Hybrid page retrieval mirroring RAT's BM25 + semantic similarity + RRF fusion.
+ * Hybrid page retrieval mirroring Agent-P's BM25 + semantic similarity + RRF fusion.
  * Enforces a lexical/semantic evidence gate so out-of-scope queries return [] cleanly.
  */
 export function hybridSearchPages(
@@ -283,7 +283,7 @@ export function hybridSearchPages(
 }
 
 /**
- * Deterministic verification check (mirrors RAT's verification.py literal/evidence guard).
+ * Deterministic verification check (mirrors Agent-P's verification.py literal/evidence guard).
  * Checks how many key tokens & numbers in the answer appear in the cited source excerpts.
  */
 export function verifyAnswerAgainstEvidence(

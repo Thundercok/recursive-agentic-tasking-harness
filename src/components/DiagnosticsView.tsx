@@ -10,21 +10,21 @@ import {
   Server,
   XCircle,
 } from 'lucide-react';
-import type { UseRatCoreReturn } from '../hooks/useRatCore';
+import type { UseAgentPCoreReturn } from '../hooks/useAgentPCore';
 import {
   formatQuotaCompact,
   formatQuotaEtaCompact,
   formatTokensCompact,
   mapVitalsLevelToHealth,
-  type RatCoreLaneSelection,
-} from '../engine/ratCoreBridge';
+  type AgentPCoreLaneSelection,
+} from '../engine/agentPCoreBridge';
 
 export interface ServerHealthInfo {
   ok: boolean;
   version?: string;
   hasGeminiKey: boolean;
   hasPythonBridge: boolean;
-  hasRatCore: boolean;
+  hasAgentPCore: boolean;
   pythonRunner: string | null;
   workspaceStorage?: string;
   model: string;
@@ -32,7 +32,7 @@ export interface ServerHealthInfo {
 }
 
 interface DiagnosticsViewProps {
-  core: UseRatCoreReturn;
+  core: UseAgentPCoreReturn;
   health: ServerHealthInfo | null;
   loadingHealth: boolean;
   onRefreshAll: () => void;
@@ -69,7 +69,7 @@ export function DiagnosticsView({
             data-testid="diagnostics-refresh-btn"
             disabled={isRefreshing}
             onClick={onRefreshAll}
-            className="rat-hand-btn shrink-0 px-3 py-1 font-hand text-[14.5px] disabled:opacity-50"
+            className="agent-p-hand-btn shrink-0 px-3 py-1 font-hand text-[14.5px] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -88,15 +88,15 @@ export function DiagnosticsView({
               label="Python CLI Bridge"
               ready={Boolean(health?.hasPythonBridge)}
               value={health?.hasPythonBridge ? health.pythonRunner || 'detected' : 'not detected'}
-              detail="Local allowlisted /api/rat/exec runner"
+              detail="Local allowlisted /api/agent-p/exec runner"
             />
             <StatusTile
-              label="rat_core Harness"
-              ready={Boolean(health?.hasRatCore && core.status?.available)}
+              label="agent_p_core Harness"
+              ready={Boolean(health?.hasAgentPCore && core.status?.available)}
               value={
                 core.status?.available
                   ? `auto-triage ${core.status.auto_triage ? 'on' : 'off'}`
-                  : health?.hasRatCore
+                  : health?.hasAgentPCore
                     ? 'package present'
                     : 'unavailable'
               }
@@ -219,7 +219,7 @@ export function DiagnosticsView({
                             type="button"
                             onClick={() =>
                               core.setPinnedLane(
-                                (isPinned ? 'auto' : rt.name) as RatCoreLaneSelection
+                                (isPinned ? 'auto' : rt.name) as AgentPCoreLaneSelection
                               )
                             }
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
@@ -265,7 +265,7 @@ export function DiagnosticsView({
               data-testid="diag-handoff-btn"
               disabled={core.runningHandoff}
               onClick={() => void core.runHandoff()}
-              className="rat-hand-btn px-3 py-1 font-mono-tabular text-[11.5px] disabled:opacity-50"
+              className="agent-p-hand-btn px-3 py-1 font-mono-tabular text-[11.5px] disabled:opacity-50"
             >
               {core.runningHandoff ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

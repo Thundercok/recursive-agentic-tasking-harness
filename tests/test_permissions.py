@@ -1,19 +1,19 @@
-"""Soft-denied action detection and allow-rule granting (rat_core.permissions)."""
+"""Soft-denied action detection and allow-rule granting (agent_p_core.permissions)."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from rat_core.permissions import add_allow_rules, is_denied, parse_denials, suggest_rules
+from agent_p_core.permissions import add_allow_rules, is_denied, parse_denials, suggest_rules
 
-# Shape copied from a real agy 1.5.25 stream (raw/heyrat-agy-gemini-37cf89.json), trimmed.
+# Shape copied from a real agy 1.5.25 stream (raw/agent-p-agy-gemini-37cf89.json), trimmed.
 _DENIED_STEP = json.dumps({
     "event": "step_update",
     "step_update": {
         "step_index": 20, "state": "ERROR", "step_type": "tool", "tool_name": "run_command",
         "tool_info": {
             "name": "run_command",
-            "parameters": {"CommandLine": 'git add rat_core/engine.py && git commit -m "msg" && git push'},
+            "parameters": {"CommandLine": 'git add agent_p_core/engine.py && git commit -m "msg" && git push'},
             "error": {"type": "TOOL_ERROR", "message": 'permission check failed for unsandboxed "git push": user denied permission to run command'},
         },
     },
@@ -76,8 +76,8 @@ def test_refuses_rules_that_let_agent_edit_its_own_settings(tmp_path: Path) -> N
 
 
 def test_turn_keeps_claims_and_denials_across_reload(tmp_path: Path) -> None:
-    from rat_core.config import WakeupConfig
-    from rat_core.store import SessionTurn, WorkspaceStore
+    from agent_p_core.config import WakeupConfig
+    from agent_p_core.store import SessionTurn, WorkspaceStore
 
     cfg = WakeupConfig(state_dir=tmp_path / "state", project_roots=(tmp_path,))
     proj = tmp_path / "proj"
@@ -92,8 +92,8 @@ def test_turn_keeps_claims_and_denials_across_reload(tmp_path: Path) -> None:
 
 
 def test_old_turn_lines_without_new_fields_still_load(tmp_path: Path) -> None:
-    from rat_core.config import WakeupConfig
-    from rat_core.store import SessionTurn, WorkspaceStore
+    from agent_p_core.config import WakeupConfig
+    from agent_p_core.store import SessionTurn, WorkspaceStore
 
     cfg = WakeupConfig(state_dir=tmp_path / "state", project_roots=(tmp_path,))
     proj = tmp_path / "proj"
@@ -118,7 +118,7 @@ def test_non_dict_step_update_is_ignored() -> None:
 def test_claude_code_permission_denials_become_claude_rules(tmp_path) -> None:
     import json
 
-    from rat_core.permissions import add_allow_rules, claude_settings_path, parse_denials, rule_state
+    from agent_p_core.permissions import add_allow_rules, claude_settings_path, parse_denials, rule_state
 
     result = {"type": "result", "result": "done", "permission_denials": [
         {"tool_name": "Bash", "tool_input": {"command": "git push origin main && ./aio-messenger --stop"}},
@@ -138,7 +138,7 @@ def test_blocked_turn_is_flagged_for_an_immediate_allow_prompt() -> None:
     import json
     from types import SimpleNamespace
 
-    from rat_core.ui.events import _was_blocked
+    from agent_p_core.ui.events import _was_blocked
 
     denied = json.dumps({"type": "result", "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "ls"}}]})
     mk = lambda out, cancelled=False: SimpleNamespace(cancelled=cancelled, outcome=SimpleNamespace(result=SimpleNamespace(stdout=out)))

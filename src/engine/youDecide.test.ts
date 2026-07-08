@@ -31,7 +31,7 @@ test('supports (recommended), ← recommended, bullet options, and caps at 9 opt
   const reply = [
     'Two branches found.',
     '<ASK>',
-    'Which branch should **rat** merge?',
+    'Which branch should **Agent-P** merge?',
     '- Keep `main`',
     '- Rebase onto release (recommended)',
     '- Cherry-pick only ← recommended',
@@ -40,13 +40,13 @@ test('supports (recommended), ← recommended, bullet options, and caps at 9 opt
 
   const { ask } = parseYouDecide(reply);
   assert.ok(ask);
-  assert.equal(ask.question, 'Which branch should rat merge?');
+  assert.equal(ask.question, 'Which branch should Agent-P merge?');
   assert.deepEqual(ask.options, [
     'Keep main',
     'Rebase onto release',
     'Cherry-pick only',
   ]);
-  // First recommended marker wins, matching rat_core/ask.py
+  // First recommended marker wins, matching agent_p_core/ask.py
   assert.equal(ask.recommended, 1);
 
   const manyLines = [

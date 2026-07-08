@@ -34,7 +34,7 @@ function writeSse(res: Response, event: string, payload: Record<string, unknown>
 function formatHelpText(): string {
   const cmds = Array.from(ALLOWED_DEBUG_BINARIES).sort().join(', ');
   return [
-    'RAT Dev Debug Terminal (development-only · excluded from production builds)',
+    'Agent-P Dev Debug Terminal (development-only · excluded from production builds)',
     '',
     'Built-ins: cd <dir>, pwd, clear, help',
     `Allowlisted commands: ${cmds}`,

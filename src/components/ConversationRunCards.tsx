@@ -8,7 +8,7 @@ import {
   Swords,
   Trophy,
 } from 'lucide-react';
-import { computeDiffStats, type RatCoreRunResponse } from '../engine/ratCoreBridge';
+import { computeDiffStats, type AgentPCoreRunResponse } from '../engine/agentPCoreBridge';
 import {
   CORE_TASK_PHASES,
   formatElapsedSeconds,
@@ -38,7 +38,7 @@ export function InlineLiveRaceCard({ task }: { task: ActiveCoreTask }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="relative inline-flex h-2.5 w-2.5 shrink-0 items-center justify-center">
-            <span className="rat-verify-ripple absolute inset-0 rounded-full bg-[var(--accent)]" />
+            <span className="agent-p-verify-ripple absolute inset-0 rounded-full bg-[var(--accent)]" />
             <span className="relative h-2 w-2 rounded-full border border-[var(--line)] bg-[var(--marigold)]" />
           </span>
           <Swords className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
@@ -123,12 +123,12 @@ export function InlineLiveRaceCard({ task }: { task: ActiveCoreTask }) {
                     stroke={accent.stroke}
                     strokeWidth="2.1"
                     strokeLinecap="round"
-                    className="rat-wave-flow"
+                    className="agent-p-wave-flow"
                     style={{ animationDelay: `${idx * 220}ms` }}
                   />
                 </svg>
                 <div
-                  className="rat-race-beacon pointer-events-none absolute inset-y-0 left-1 right-6 flex items-center"
+                  className="agent-p-race-beacon pointer-events-none absolute inset-y-0 left-1 right-6 flex items-center"
                   style={{ animationDelay: `${idx * 220}ms` }}
                 >
                   <span
@@ -156,7 +156,7 @@ export function InlineVerifiedDiffCard({
   onApplyUndoPatch,
 }: {
   messageId: string;
-  run: RatCoreRunResponse;
+  run: AgentPCoreRunResponse;
   undoState?: MessageUndoState;
   onCheckUndoPatch: (messageId: string, patch: string) => void;
   onApplyUndoPatch: (messageId: string, patch: string) => void;
@@ -176,7 +176,7 @@ export function InlineVerifiedDiffCard({
         <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
           <Trophy className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
           <span className="font-medium text-[var(--ink)]">
-            {run.winner?.agent || run.candidates?.[0]?.agent || 'rat_core'}
+            {run.winner?.agent || run.candidates?.[0]?.agent || 'agent_p_core'}
           </span>
           {run.winner?.verdict && (
             <span
@@ -205,7 +205,7 @@ export function InlineVerifiedDiffCard({
             <button
               type="button"
               onClick={() => setDiffExpanded((v) => !v)}
-              className="rat-soft-chip inline-flex items-center gap-1 px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              className="agent-p-soft-chip inline-flex items-center gap-1 px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
             >
               <FileDiff className="h-3 w-3 text-[var(--accent)]" />
               <span>{diffExpanded ? 'hide diff' : 'show diff'}</span>
@@ -221,7 +221,7 @@ export function InlineVerifiedDiffCard({
                 type="button"
                 data-testid="confirm-undo-patch-btn"
                 onClick={() => onApplyUndoPatch(messageId, diffText)}
-                className="rat-hand-btn rat-hand-btn-primary h-7 px-3 font-mono-tabular text-[11px]"
+                className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-3 font-mono-tabular text-[11px]"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Confirm Undo</span>
@@ -232,7 +232,7 @@ export function InlineVerifiedDiffCard({
                 data-testid="check-undo-patch-btn"
                 disabled={status === 'checking'}
                 onClick={() => onCheckUndoPatch(messageId, diffText)}
-                className="rat-hand-btn h-7 px-3 font-mono-tabular text-[11px]"
+                className="agent-p-hand-btn h-7 px-3 font-mono-tabular text-[11px]"
               >
                 {status === 'checking' ? (
                   <Loader2 className="h-3 w-3 animate-spin" />

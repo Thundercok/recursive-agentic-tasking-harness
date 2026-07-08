@@ -6,17 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.runtime import ActiveRunSnapshot, StepRecord
-from rat_core.ui import dock
-from rat_core.ui.theme import _ANSI_VIS_RE
+from agent_p_core.config import WakeupConfig
+from agent_p_core.engine import WakeupEngine
+from agent_p_core.runtime import ActiveRunSnapshot, StepRecord
+from agent_p_core.ui import dock
+from agent_p_core.ui.theme import _ANSI_VIS_RE
 
 
 class _Runtime:
     def __init__(self) -> None:
-        steps = (StepRecord(1, "read", "rat_core/a.py", "rat_core/a.py", "done", 1.0),
-                 StepRecord(2, "read", "rat_core/b.py", "rat_core/b.py", "running", 2.0))
+        steps = (StepRecord(1, "read", "agent_p_core/a.py", "agent_p_core/a.py", "done", 1.0),
+                 StepRecord(2, "read", "agent_p_core/b.py", "agent_p_core/b.py", "running", 2.0))
         self.snap = ActiveRunSnapshot("k", "agy-gemini", "build", time.monotonic(), 0, False, 2, "thinking…", steps=steps)
 
     def get_snapshot(self, _skey):
@@ -52,7 +52,7 @@ def test_inline_mode_moves_the_running_line_out_of_the_dock(tmp_path, monkeypatc
     out = _toolbar(tmp_path)
     assert "^C stop" not in out and "Read" not in out
     line = dock.running_line(_Runtime(), "k", 100)
-    assert "^C stop" in line and "rat_core/b.py" in line and "\n" not in line
+    assert "^C stop" in line and "agent_p_core/b.py" in line and "\n" not in line
 
 
 def test_running_line_is_empty_when_idle() -> None:
@@ -123,7 +123,7 @@ def test_healthy_chat_has_no_notices_line() -> None:
 
 
 def test_short_paths_drops_the_project_and_home_prefix(tmp_path, monkeypatch) -> None:
-    from rat_core.ui.text import short_paths
+    from agent_p_core.ui.text import short_paths
     monkeypatch.setenv("HOME", str(tmp_path))
     proj = tmp_path / "Documents" / "Github"
     assert short_paths(f"mkdir -p {proj}/messenger-bridge", proj) == "mkdir -p messenger-bridge"

@@ -1,10 +1,10 @@
-"""Project check: rat runs a command itself after build turns and folds the result into the verdict."""
+"""Project check: p runs a command itself after build turns and folds the result into the verdict."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-from rat_core.verifier import CheckResult, VerificationReport, apply_check, run_check
+from agent_p_core.verifier import CheckResult, VerificationReport, apply_check, run_check
 
 
 def test_run_check_reports_exit_code_and_tail(tmp_path: Path) -> None:
@@ -33,8 +33,8 @@ def test_passed_check_keeps_a_verified_turn_verified() -> None:
 
 
 def test_check_cmd_and_last_result_persist_per_project(tmp_path: Path) -> None:
-    from rat_core.config import WakeupConfig
-    from rat_core.store import WorkspaceStore
+    from agent_p_core.config import WakeupConfig
+    from agent_p_core.store import WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
     proj = tmp_path / "proj"

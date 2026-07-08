@@ -11,31 +11,31 @@ describe('caseContract (docs/CONTRACT.md)', () => {
   it('builds a schema-compliant case_brief with deterministic preview_hash', () => {
     const fixedDate = new Date('2026-12-04T08:00:00.000Z');
     const brief = buildCaseBrief({
-      question: 'Verify test coverage for rat_core verifier',
+      question: 'Verify test coverage for agent_p_core verifier',
       evidence: [
         {
-          path: 'rat_core/verifier.py:61',
+          path: 'agent_p_core/verifier.py:61',
           excerpt: 'verify_result checks raw stdout/stderr and git diff',
           score: 0.92,
         },
       ],
-      attemptsTried: ['pytest tests/test_rat_core.py'],
+      attemptsTried: ['pytest tests/test_agent_p_core.py'],
       now: fixedDate,
     });
 
-    assert.equal(brief.source, 'rat_ui');
+    assert.equal(brief.source, 'agent_p_ui');
     assert.equal(brief.created_at, '2026-12-04T08:00:00.000Z');
-    assert.equal(brief.question, 'Verify test coverage for rat_core verifier');
+    assert.equal(brief.question, 'Verify test coverage for agent_p_core verifier');
     assert.equal(brief.evidence.length, 1);
-    assert.equal(brief.evidence[0].path, 'rat_core/verifier.py:61');
-    assert.deepEqual(brief.attempts_tried, ['pytest tests/test_rat_core.py']);
+    assert.equal(brief.evidence[0].path, 'agent_p_core/verifier.py:61');
+    assert.deepEqual(brief.attempts_tried, ['pytest tests/test_agent_p_core.py']);
     assert.ok(brief.budget.max_steps >= 1);
     assert.ok(brief.budget.max_seconds > 0);
     assert.ok(brief.budget.max_tokens >= 1);
     assert.equal(brief.consent.approved_by_user, true);
     assert.equal(
       brief.consent.preview_hash,
-      computePreviewHash('Verify test coverage for rat_core verifier|rat_core/verifier.py:61')
+      computePreviewHash('Verify test coverage for agent_p_core verifier|agent_p_core/verifier.py:61')
     );
   });
 
@@ -74,7 +74,7 @@ describe('caseContract (docs/CONTRACT.md)', () => {
     assert.equal(formatVerifierLabel(report.verifier_verdict.status), 'verified');
   });
 
-  it('preserves rejected verdict and unsupported_claims from rat_core verifier', () => {
+  it('preserves rejected verdict and unsupported_claims from agent_p_core verifier', () => {
     const report = normalizeCaseReport(
       {
         case_id: 'case-bad',

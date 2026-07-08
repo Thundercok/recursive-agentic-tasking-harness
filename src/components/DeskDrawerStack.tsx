@@ -8,7 +8,7 @@ import {
   StickyNote,
   Terminal,
 } from 'lucide-react';
-import type { RatCoreAgentName } from '../engine/ratCoreBridge';
+import type { AgentPCoreAgentName } from '../engine/agentPCoreBridge';
 import type { PaletteItem, PaletteScope } from '../engine/commandPalette';
 import type { DeskPostureMode } from '../engine/deskPosture';
 import type { ShortcutActionId } from '../engine/keyboardShortcuts';
@@ -18,7 +18,7 @@ import type {
   WorkspaceProject,
 } from '../engine/workspaceStore';
 import type { SmartNote } from '../types';
-import type { UseRatCoreReturn } from '../hooks/useRatCore';
+import type { UseAgentPCoreReturn } from '../hooks/useAgentPCore';
 import type { RightDrawerState } from '../hooks/useTurnExecution';
 import {
   DEFAULT_EXTERNAL_TOOLS,
@@ -58,7 +58,7 @@ const DebugTerminalDrawer = import.meta.env.DEV
 interface DeskDrawerStackProps {
   drawer: RightDrawerState;
   setDrawer: (next: RightDrawerState) => void;
-  ratCore: UseRatCoreReturn;
+  agentPCore: UseAgentPCoreReturn;
   serverHealth: ServerHealthInfo | null;
   loadingHealth: boolean;
   onRefreshAll: () => void;
@@ -86,7 +86,7 @@ interface DeskDrawerStackProps {
   conversations: WorkspaceConversation[];
   activeConversationId: string;
   raceMode: boolean;
-  raceLanes: RatCoreAgentName[];
+  raceLanes: AgentPCoreAgentName[];
   postureMode: DeskPostureMode;
   theme: 'dark' | 'light';
   docCount: number;
@@ -96,7 +96,7 @@ interface DeskDrawerStackProps {
 export function DeskDrawerStack({
   drawer,
   setDrawer,
-  ratCore,
+  agentPCore,
   serverHealth,
   loadingHealth,
   onRefreshAll,
@@ -143,7 +143,7 @@ export function DeskDrawerStack({
       <QuietSlideDrawer
         open={drawer.kind === 'activity'}
         title="Activity & Telemetry"
-        subtitle="rat_core"
+        subtitle="agent_p_core"
         icon={<Activity className="h-4 w-4 text-[var(--accent)]" />}
         testId="vitals-drawer"
         onClose={() => setDrawer({ kind: 'none' })}
@@ -152,7 +152,7 @@ export function DeskDrawerStack({
           <ActivityDrawer
             activeTab={drawer.kind === 'activity' ? drawer.tab : 'health'}
             onSelectTab={(tab) => setDrawer({ kind: 'activity', tab })}
-            core={ratCore}
+            core={agentPCore}
             health={serverHealth}
             loadingHealth={loadingHealth}
             onRefreshAll={onRefreshAll}
@@ -253,11 +253,11 @@ export function DeskDrawerStack({
         open={drawer.kind === 'inspector'}
         onClose={() => setDrawer({ kind: 'none' })}
         message={inspectedMessage}
-        status={ratCore.status}
-        pinnedLane={ratCore.pinnedLane}
-        rawPreview={ratCore.rawPreview}
-        loadingRaw={ratCore.loadingRaw}
-        onFetchRawLog={(taskId) => void ratCore.inspectRawLog(taskId)}
+        status={agentPCore.status}
+        pinnedLane={agentPCore.pinnedLane}
+        rawPreview={agentPCore.rawPreview}
+        loadingRaw={agentPCore.loadingRaw}
+        onFetchRawLog={(taskId) => void agentPCore.inspectRawLog(taskId)}
       />
 
       {/* Development-Only Debug Terminal Drawer (omitted in production builds) */}
@@ -304,8 +304,8 @@ export function DeskDrawerStack({
         activeProjectId={activeProjectId}
         conversations={conversations}
         activeConversationId={activeConversationId}
-        pinnedLane={ratCore.pinnedLane}
-        status={ratCore.status}
+        pinnedLane={agentPCore.pinnedLane}
+        status={agentPCore.status}
         raceMode={raceMode}
         raceLanes={raceLanes}
         sheetOpen={postureMode !== 'companion'}

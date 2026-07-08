@@ -23,7 +23,7 @@ import type {
   WorkspaceConversation,
   WorkspaceProject,
 } from '../engine/workspaceStore';
-import type { RunLogEntryItem } from '../engine/ratCoreBridge';
+import type { RunLogEntryItem } from '../engine/agentPCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
 import type { ExternalToolId, ExternalToolManifest } from '../tools/registry';
 
@@ -134,7 +134,7 @@ export function WorkspaceSidebar({
       {/* Top Rail Header */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-3.5">
         <span className="font-hand text-[21px] leading-none text-[var(--ink)] whitespace-nowrap">
-          rat desk
+          Agent-P desk
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -142,7 +142,7 @@ export function WorkspaceSidebar({
             data-testid="sidebar-new-chat"
             onClick={onCreateConversation}
             title="New thread"
-            className="rat-hand-btn rat-hand-btn-primary h-7 px-2.5 text-[12px] font-medium"
+            className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-2.5 text-[12px] font-medium"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New</span>

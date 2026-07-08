@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dev-only launcher for `wakeup` (`rat_core.cli`) when not already installed on PATH.
+# Dev-only launcher for `wakeup` (`agent_p_core.cli`) when not already installed on PATH.
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 
@@ -33,4 +33,4 @@ if ! "$PY_BIN" -c "import rich, prompt_toolkit" >/dev/null 2>&1; then
   build_pypath
 fi
 
-exec "$PY_BIN" -m rat_core.cli "$@"
+exec "$PY_BIN" -m agent_p_core.cli "$@"

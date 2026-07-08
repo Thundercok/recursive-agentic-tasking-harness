@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from rat_core.secret_guard import find_secrets, redact
+from agent_p_core.secret_guard import find_secrets, redact
 
 # Fake values with real-looking shapes (not real keys).
 GOOGLE_AQ = "AQ.Ab8RN6Lzzzzzzzzzzz3HQ-9" + "zgZqqaLVYL0MxAJhAWcVW1N1yzz"
@@ -41,8 +41,8 @@ def test_generic_long_token_alone() -> None:
     "ok go on, what's next",
     "a3f9c2e1b4d5a6f7e8c9b0a1d2e3f4a5b6c7d8e9",  # git sha: hex only
     "123e4567-e89b-12d3-a456-426614174000",  # uuid
-    "/Users/me/Documents/Github/deterministic-local-assistant/rat_core",  # path
-    "rat_core/ui/dock.py",
+    "/Users/me/Documents/Github/deterministic-local-assistant/agent_p_core",  # path
+    "agent_p_core/ui/dock.py",
     "https://github.com/google-research/ple/tree/main/sample_submissions",
     "pe_last_exam/my_harness/submission_yaml_settings_file",  # snake case words
 ])
@@ -61,14 +61,14 @@ from pathlib import Path  # noqa: E402
 
 from rich.console import Console  # noqa: E402
 
-from rat_core import envfile  # noqa: E402
-from rat_core.commands import CommandContext, dispatch_command  # noqa: E402
-from rat_core.commands.cmd_env import guard_prompt  # noqa: E402
-from rat_core.config import WakeupConfig  # noqa: E402
-from rat_core.engine import WakeupEngine  # noqa: E402
-from rat_core.runtime import ExecutionManager  # noqa: E402
-from rat_core.session import SessionManager  # noqa: E402
-from rat_core.ui import ShellEventView  # noqa: E402
+from agent_p_core import envfile  # noqa: E402
+from agent_p_core.commands import CommandContext, dispatch_command  # noqa: E402
+from agent_p_core.commands.cmd_env import guard_prompt  # noqa: E402
+from agent_p_core.config import WakeupConfig  # noqa: E402
+from agent_p_core.engine import WakeupEngine  # noqa: E402
+from agent_p_core.runtime import ExecutionManager  # noqa: E402
+from agent_p_core.session import SessionManager  # noqa: E402
+from agent_p_core.ui import ShellEventView  # noqa: E402
 
 
 @pytest.fixture
@@ -116,7 +116,7 @@ def test_env_set_name_equals_value(ctx) -> None:
 
 
 def test_history_skips_lines_with_keys(tmp_path) -> None:
-    from rat_core.ui.prompter import _safe_history
+    from agent_p_core.ui.prompter import _safe_history
 
     path = tmp_path / "hist"
     h = _safe_history(str(path))

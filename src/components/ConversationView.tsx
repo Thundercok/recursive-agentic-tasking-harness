@@ -136,7 +136,7 @@ export function ConversationView({
             <button
               type="button"
               onClick={onOpenPalette}
-              className="rat-hand-btn rat-hand-btn-soft items-baseline px-4 py-1.5"
+              className="agent-p-hand-btn agent-p-hand-btn-soft items-baseline px-4 py-1.5"
             >
               <kbd className="font-mono-tabular text-[11px] leading-normal opacity-80">⌘K</kbd>
               <span className="font-hand text-[15.5px] leading-normal">Jump &amp; Commands</span>
@@ -144,7 +144,7 @@ export function ConversationView({
             <button
               type="button"
               onClick={onToggleRaceMode}
-              className="rat-hand-btn px-4 py-1.5"
+              className="agent-p-hand-btn px-4 py-1.5"
             >
               <span className="font-hand text-[15.5px] leading-normal">
                 {raceMode ? 'Race Armed' : 'Parallel Race'}
@@ -152,10 +152,10 @@ export function ConversationView({
             </button>
             <button
               type="button"
-              onClick={() => onRunQuickPrompt('/rat status')}
-              className="rat-hand-btn px-4 py-1.5 font-mono-tabular text-[12px]"
+              onClick={() => onRunQuickPrompt('/p status')}
+              className="agent-p-hand-btn px-4 py-1.5 font-mono-tabular text-[12px]"
             >
-              /rat status
+              /p status
             </button>
           </div>
         </div>
@@ -218,7 +218,7 @@ export function ConversationView({
                 <div className="flex items-start gap-2.5">
                   <div
                     data-testid="user-ask-slip"
-                    className="rat-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
+                    className="agent-p-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
                   >
                     <span className="mr-2.5 inline-block font-hand text-[15px] leading-none tracking-wide text-[var(--accent)]">
                       ASK
@@ -235,7 +235,7 @@ export function ConversationView({
           const { variant: stampVariant, label: stampLabel } = resolveMessageStamp(msg);
           const isSigned = stampVariant === 'signed';
           const stampTitle = isSigned
-            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'rat desk'}`
+            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'Agent-P desk'}`
             : undefined;
           const parsedDecide = msg.streaming
             ? { body: hideAskBlocks(msg.content), ask: null }
@@ -252,14 +252,14 @@ export function ConversationView({
               key={msg.id}
               data-testid={`assistant-message-${msg.id}`}
               data-rubber-stamped="true"
-              className="rat-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
+              className="agent-p-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
             >
               {/* Hand-labeled execution metadata header + dynamic editorial rubber stamp */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-ink)]/50 pb-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-[var(--muted)]">
                   <div className="flex flex-wrap items-baseline gap-1.5">
                     <span className="font-hand text-[17.5px] leading-normal text-[var(--ink)]">
-                      {exec?.agent || 'rat desk'}
+                      {exec?.agent || 'Agent-P desk'}
                     </span>
                     {exec?.escalated && (
                       <>
@@ -313,8 +313,8 @@ export function ConversationView({
                           : 'Mark as officially reviewed by agent (blue signed stamp)'
                       }
                       onClick={() => onToggleSignMessage(msg.id, exec?.agent)}
-                      className={`rat-sticker-btn h-6 px-2.5 ${
-                        isSigned ? 'rat-hand-btn-signed' : ''
+                      className={`agent-p-sticker-btn h-6 px-2.5 ${
+                        isSigned ? 'agent-p-hand-btn-signed' : ''
                       }`}
                     >
                       <Feather className="h-3 w-3" />
@@ -328,7 +328,7 @@ export function ConversationView({
                     <button
                       type="button"
                       onClick={() => handleCopy(msg)}
-                      className="rat-sticker-btn h-6 px-2.5"
+                      className="agent-p-sticker-btn h-6 px-2.5"
                     >
                       {copiedId === msg.id ? (
                         <>
@@ -349,8 +349,8 @@ export function ConversationView({
                       type="button"
                       data-testid="inspect-execution-btn"
                       onClick={() => onInspectMessage(msg.id)}
-                      className={`rat-sticker-btn h-6 px-2.5 ${
-                        isInspected ? 'rat-hand-btn-soft' : ''
+                      className={`agent-p-sticker-btn h-6 px-2.5 ${
+                        isInspected ? 'agent-p-hand-btn-soft' : ''
                       }`}
                     >
                       <Layers className="h-3 w-3" />
@@ -395,7 +395,7 @@ export function ConversationView({
                 />
               )}
 
-              {/* Inline Verified Run & Diff Card (when a rat_core coding task or race ran in flow) */}
+              {/* Inline Verified Run & Diff Card (when a agent_p_core coding task or race ran in flow) */}
               {msg.coreRun && !msg.streaming && (
                 <InlineVerifiedDiffCard
                   messageId={msg.id}
@@ -406,7 +406,7 @@ export function ConversationView({
                 />
               )}
 
-              {/* Structured CLI ViewSpec Table (when /rat command ran) */}
+              {/* Structured CLI ViewSpec Table (when /p command ran) */}
               {msg.commandSpec && (
                 <div className="space-y-2 rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/80 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">

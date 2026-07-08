@@ -83,7 +83,7 @@ export function PageReaderPane({
 
       <aside
         data-testid="page-reader-pane"
-        className="rat-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[460px] flex-col overflow-hidden"
+        className="agent-p-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[460px] flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
@@ -167,7 +167,7 @@ export function PageReaderPane({
           <button
             type="button"
             onClick={() => onAskAboutPage(doc, currentPage.pageNumber)}
-            className="rat-hand-btn rat-hand-btn-primary px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn agent-p-hand-btn-primary px-3 py-1 font-hand text-[15px]"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             <span>Ask about page</span>
@@ -175,7 +175,7 @@ export function PageReaderPane({
           <button
             type="button"
             onClick={() => onTranslatePage(currentPage.text, doc.name, currentPage.pageNumber)}
-            className="rat-hand-btn px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn px-3 py-1 font-hand text-[15px]"
           >
             <Languages className="h-3.5 w-3.5" />
             <span>Translate</span>
@@ -190,7 +190,7 @@ export function PageReaderPane({
                 currentPage.text
               )
             }
-            className="rat-hand-btn px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn px-3 py-1 font-hand text-[15px]"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
             <span>Save excerpt</span>

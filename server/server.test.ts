@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server.ts';
 import { resolveContainedPath } from './env.ts';
-import { parseRatCoreRunBody, sanitizeArgv } from './ratCoreExecutors.ts';
+import { parseAgentPCoreRunBody, sanitizeArgv } from './agentPCoreExecutors.ts';
 
 test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containment', () => {
   const valid = sanitizeArgv(['status', '--json']);
@@ -24,16 +24,16 @@ test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containme
   assert.equal(safeAskFile.ok, true);
 });
 
-test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and mode', () => {
-  assert.equal(parseRatCoreRunBody({}).ok, false);
-  assert.equal(parseRatCoreRunBody({ prompt: '   ' }).ok, false);
-  assert.equal(parseRatCoreRunBody({ prompt: 'fix bug', agent: 'evil-shell' }).ok, false);
+test('parseAgentPCoreRunBody validates agents, race lanes, model slugs, effort, and mode', () => {
+  assert.equal(parseAgentPCoreRunBody({}).ok, false);
+  assert.equal(parseAgentPCoreRunBody({ prompt: '   ' }).ok, false);
+  assert.equal(parseAgentPCoreRunBody({ prompt: 'fix bug', agent: 'evil-shell' }).ok, false);
   assert.equal(
-    parseRatCoreRunBody({ prompt: 'fix bug', raceAgents: ['claude', 'unknown-agent'] }).ok,
+    parseAgentPCoreRunBody({ prompt: 'fix bug', raceAgents: ['claude', 'unknown-agent'] }).ok,
     false
   );
 
-  const parsed = parseRatCoreRunBody({
+  const parsed = parseAgentPCoreRunBody({
     prompt: '  audit routes  ',
     agent: 'auto',
     raceAgents: ['Claude', 'gemini', 'claude'],
@@ -52,7 +52,7 @@ test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and
   }
 
   // Unsafe model slug is dropped cleanly rather than passed to subprocesses
-  const badModel = parseRatCoreRunBody({
+  const badModel = parseAgentPCoreRunBody({
     prompt: 'check',
     model: 'bad; rm -rf /',
     effort: 'invalid',
@@ -95,7 +95,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(healthJson.version, '1.0.0');
 
   // 2. Malformed JSON returns structured 400 JSON instead of HTML stack trace
-  const badJsonRes = await fetch(`${baseUrl}/api/rat/exec`, {
+  const badJsonRes = await fetch(`${baseUrl}/api/agent-p/exec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{"argv": [',
@@ -106,7 +106,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.match(badJsonBody.error, /invalid json/i);
 
   // 3. Disallowed CLI command rejected with 400
-  const execRes = await fetch(`${baseUrl}/api/rat/exec`, {
+  const execRes = await fetch(`${baseUrl}/api/agent-p/exec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ argv: ['sh', '-c', 'echo pwned'] }),
@@ -121,16 +121,16 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(execBody.exit_code, 2);
   assert.match(execBody.data.error, /allowlist/i);
 
-  // 4. rat-core run validation rejects empty prompt and unknown agent
-  const runBadRes = await fetch(`${baseUrl}/api/rat-core/run`, {
+  // 4. agent-p-core run validation rejects empty prompt and unknown agent
+  const runBadRes = await fetch(`${baseUrl}/api/agent-p-core/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: 'test', agent: 'not-allowed' }),
   });
   assert.equal(runBadRes.status, 400);
 
-  // 5. rat-core raw rejects unsafe taskId traversal
-  const rawBadRes = await fetch(`${baseUrl}/api/rat-core/raw?taskId=../secret`);
+  // 5. agent-p-core raw rejects unsafe taskId traversal
+  const rawBadRes = await fetch(`${baseUrl}/api/agent-p-core/raw?taskId=../secret`);
   assert.equal(rawBadRes.status, 400);
 
   // 6. Workspace endpoints validate reads & reject malformed writes
@@ -178,15 +178,15 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   });
   assert.equal(chatEmpty.status, 400);
 
-  // 8. rat-core undo rejects empty and oversized (>512KB) patches
-  const undoEmpty = await fetch(`${baseUrl}/api/rat-core/undo`, {
+  // 8. agent-p-core undo rejects empty and oversized (>512KB) patches
+  const undoEmpty = await fetch(`${baseUrl}/api/agent-p-core/undo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ patch: '   ' }),
   });
   assert.equal(undoEmpty.status, 400);
 
-  const undoOversized = await fetch(`${baseUrl}/api/rat-core/undo`, {
+  const undoOversized = await fetch(`${baseUrl}/api/agent-p-core/undo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ patch: 'a'.repeat(513 * 1024) }),

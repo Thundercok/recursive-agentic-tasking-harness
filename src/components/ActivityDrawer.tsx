@@ -14,16 +14,16 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { UseRatCoreReturn } from '../hooks/useRatCore';
+import type { UseAgentPCoreReturn } from '../hooks/useAgentPCore';
 import type { ActivityTab } from '../hooks/useTurnExecution';
-import { formatTokensCompact } from '../engine/ratCoreBridge';
+import { formatTokensCompact } from '../engine/agentPCoreBridge';
 import { DiagnosticsView, type ServerHealthInfo } from './DiagnosticsView';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface ActivityDrawerProps {
   activeTab: ActivityTab;
   onSelectTab: (tab: ActivityTab) => void;
-  core: UseRatCoreReturn;
+  core: UseAgentPCoreReturn;
   health: ServerHealthInfo | null;
   loadingHealth: boolean;
   onRefreshAll: () => void;
@@ -129,7 +129,7 @@ export function ActivityDrawer({
               type="button"
               disabled={core.loadingHistory}
               onClick={() => void core.refreshHistory()}
-              className="rat-sticker-btn h-8 px-2.5 text-[11.5px] font-medium disabled:opacity-50"
+              className="agent-p-sticker-btn h-8 px-2.5 text-[11.5px] font-medium disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${core.loadingHistory ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -214,7 +214,7 @@ export function ActivityDrawer({
           {core.selectedRawTaskId && (
             <div
               data-testid="raw-log-preview"
-              className="rat-paper-sheet space-y-3 rounded-xl p-4"
+              className="agent-p-paper-sheet space-y-3 rounded-xl p-4"
             >
               <div className="flex items-center justify-between gap-2 font-mono-tabular text-[12px]">
                 <span className="truncate font-medium text-[var(--ink)]">
@@ -288,7 +288,7 @@ export function ActivityDrawer({
           data-testid="activity-view-evolve"
           className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
         >
-          <div className="rat-paper-sheet flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
+          <div className="agent-p-paper-sheet flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
             <div className="space-y-0.5">
               <h2 className="font-hand text-[22px] leading-tight text-[var(--ink)]">
                 Evolve Analysis
@@ -303,7 +303,7 @@ export function ActivityDrawer({
               data-testid="evolve-propose-btn"
               disabled={core.draftingProposal}
               onClick={() => void core.draftEvolveProposal()}
-              className="rat-sticker-btn h-8 px-3 text-[12px] font-medium disabled:opacity-50"
+              className="agent-p-sticker-btn h-8 px-3 text-[12px] font-medium disabled:opacity-50"
             >
               {core.draftingProposal ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -352,7 +352,7 @@ export function ActivityDrawer({
           )}
 
           {core.evolve && core.evolve.recommendations.length > 0 && (
-            <div className="rat-paper-sheet space-y-2 rounded-xl p-4">
+            <div className="agent-p-paper-sheet space-y-2 rounded-xl p-4">
               <h3 className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-[var(--muted)]">
                 Recommendations
               </h3>
@@ -365,7 +365,7 @@ export function ActivityDrawer({
           )}
 
           {core.lastProposal && (
-            <div className="rat-paper-sheet space-y-2 rounded-xl p-4 text-[12.5px]">
+            <div className="agent-p-paper-sheet space-y-2 rounded-xl p-4 text-[12.5px]">
               {core.lastProposal.ok && core.lastProposal.content ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
@@ -378,7 +378,7 @@ export function ActivityDrawer({
                         onSaveToNote(
                           `Evolve: ${core.lastProposal?.proposal_path || 'proposal'}`,
                           core.lastProposal?.content || '',
-                          ['Evolve', 'rat_core']
+                          ['Evolve', 'agent_p_core']
                         )
                       }
                       className="inline-flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline cursor-pointer"

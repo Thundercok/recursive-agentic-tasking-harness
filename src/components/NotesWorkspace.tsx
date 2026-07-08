@@ -117,7 +117,7 @@ export function NotesWorkspace({
       role="group"
       aria-label="Markdown view mode"
       data-testid="notes-mode-switcher"
-      className="rat-nav-track inline-flex items-center gap-0.5 p-0.5 text-[11.5px]"
+      className="agent-p-nav-track inline-flex items-center gap-0.5 p-0.5 text-[11.5px]"
     >
       {EDITOR_MODES.map((m) => {
         const active = editorMode === m.id;
@@ -164,7 +164,7 @@ export function NotesWorkspace({
             onClick={() => setCreating(true)}
             aria-label="Create new note"
             title="New note"
-            className="rat-hand-btn rat-hand-btn-primary h-8 w-8 shrink-0 p-0"
+            className="agent-p-hand-btn agent-p-hand-btn-primary h-8 w-8 shrink-0 p-0"
           >
             <FilePlus2 className="h-3.5 w-3.5" />
           </button>
@@ -264,7 +264,7 @@ export function NotesWorkspace({
                     required
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
-                    placeholder="# Summary&#10;- Key **decision**&#10;- Command `/rat status`"
+                    placeholder="# Summary&#10;- Key **decision**&#10;- Command `/p status`"
                     className="min-h-[200px] w-full resize-y rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-code)] p-3 font-mono-tabular text-[12.5px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 )}
@@ -296,13 +296,13 @@ export function NotesWorkspace({
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="rat-hand-btn px-3.5 py-1 font-hand text-[14.5px]"
+                className="agent-p-hand-btn px-3.5 py-1 font-hand text-[14.5px]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rat-hand-btn rat-hand-btn-primary px-4 py-1 font-hand text-[15px]"
+                className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1 font-hand text-[15px]"
               >
                 Save Note
               </button>
@@ -430,7 +430,7 @@ export function NotesWorkspace({
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="rat-hand-btn rat-hand-btn-primary mt-3.5 px-4 py-1.5 font-hand text-[15.5px]"
+              className="agent-p-hand-btn agent-p-hand-btn-primary mt-3.5 px-4 py-1.5 font-hand text-[15.5px]"
             >
               Create first note
             </button>

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from rat_core.adapters.base import AgentResult
-from rat_core.config import WakeupConfig
-from rat_core.outcomes import RouteDecision, TurnOutcome
-from rat_core.engine import WakeupEngine
-from rat_core.verifier import VerificationReport
+from agent_p_core.adapters.base import AgentResult
+from agent_p_core.config import WakeupConfig
+from agent_p_core.outcomes import RouteDecision, TurnOutcome
+from agent_p_core.engine import WakeupEngine
+from agent_p_core.verifier import VerificationReport
 
 STYLE = ("[REPLY STYLE: Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
          "No preamble, no recap of every step. Skip narration between tool calls. "

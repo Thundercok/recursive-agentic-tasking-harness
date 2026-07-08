@@ -166,7 +166,7 @@ export function parseImportedWorkspace(
     if (!normalized) {
       return {
         ok: false,
-        error: 'Invalid RAT Desk backup file. Expected projects and conversations arrays.',
+        error: 'Invalid Agent-P Desk backup file. Expected projects and conversations arrays.',
       };
     }
     return { ok: true, bundle: normalized };

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from rat_core.log_compressor import compress_tool_output
+from agent_p_core.log_compressor import compress_tool_output
 
 
 def _failing_run(n_failures: int, chatter_per_failure: int = 8) -> str:

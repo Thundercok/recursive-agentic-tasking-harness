@@ -91,16 +91,16 @@ export function ChuotCard({
           </button>
           <button
             type="button"
-            onClick={() => onRunSlashCommand('/rat tools')}
-            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+            onClick={() => onRunSlashCommand('/p tools')}
+            className="agent-p-hand-btn px-3 py-1 text-[14.5px]"
           >
             <Terminal className="h-3.5 w-3.5" />
-            <span>/rat tools</span>
+            <span>/p tools</span>
           </button>
           <button
             type="button"
             onClick={onFocusComposer}
-            className="rat-hand-btn px-3 py-1 text-[14.5px]"
+            className="agent-p-hand-btn px-3 py-1 text-[14.5px]"
           >
             <span>hỏi Chuột ngay</span>
           </button>
@@ -132,7 +132,7 @@ export function ChuotCard({
             type="button"
             onClick={onGoBack}
             aria-label="Quay lại kết quả trước"
-            className="rat-hand-btn h-8 shrink-0 px-2.5 text-[14px]"
+            className="agent-p-hand-btn h-8 shrink-0 px-2.5 text-[14px]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>lùi</span>
@@ -156,7 +156,7 @@ export function ChuotCard({
         <button
           type="button"
           onClick={onCopyAnswer}
-          className="rat-hand-btn h-8 shrink-0 whitespace-nowrap px-3 text-[14.5px]"
+          className="agent-p-hand-btn h-8 shrink-0 whitespace-nowrap px-3 text-[14.5px]"
         >
           {copied ? 'đã chép' : 'sao chép'}
         </button>
@@ -177,7 +177,7 @@ export function ChuotCard({
                 : phase === 'done'
                   ? 'text-[var(--ok)] border-[var(--ok)] bg-[color-mix(in_srgb,var(--ok)_12%,var(--sticker))] step-done-pop'
                   : phase === 'working'
-                    ? 'text-[var(--accent)] border-[var(--accent)] rat-breathe'
+                    ? 'text-[var(--accent)] border-[var(--accent)] agent-p-breathe'
                     : 'text-[color-mix(in_srgb,var(--line)_40%,transparent)] opacity-55';
             const nextKey = stepEntries[idx + 1]?.key;
             const arrowMarching =
@@ -186,12 +186,12 @@ export function ChuotCard({
               <div key={entry.key} className="contents">
                 <div className="grid justify-items-center gap-1" data-step={entry.key} data-phase={phase}>
                   <span
-                    className={`rat-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-all duration-300 ${dotColor}`}
+                    className={`agent-p-sticker grid h-9 w-9 place-items-center rounded-[11px] transition-all duration-300 ${dotColor}`}
                   >
                     <DoodleStepIcon kind={entry.key} phase={phase} />
                   </span>
                   <span
-                    className={`rat-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] transition-opacity duration-300 ${entry.tilt} ${
+                    className={`agent-p-sticker whitespace-nowrap px-2.5 pb-[2px] pt-[1px] text-[14.5px] leading-[1.2] transition-opacity duration-300 ${entry.tilt} ${
                       phase === '' ? 'opacity-60' : ''
                     }`}
                   >
@@ -251,7 +251,7 @@ export function ChuotCard({
                 onOpenPage(result.docId, result.pageNumber);
               }
             }}
-            className="rat-sticker cursor-pointer whitespace-nowrap px-2.5 pb-[1px] text-[14.5px] text-[var(--ink)] hover:bg-[color-mix(in_srgb,var(--accent)_14%,var(--sticker))]"
+            className="agent-p-sticker cursor-pointer whitespace-nowrap px-2.5 pb-[1px] text-[14.5px] text-[var(--ink)] hover:bg-[color-mix(in_srgb,var(--accent)_14%,var(--sticker))]"
           >
             trang {result.pageNumber}
           </button>
@@ -273,7 +273,7 @@ export function ChuotCard({
         {result.verification && !isWorking && (
           <span
             key={result.id}
-            className={`rat-stamp ml-auto whitespace-nowrap rounded-[8px] border-[1.75px] px-2.5 pb-[1px] text-[14px] ${
+            className={`agent-p-stamp ml-auto whitespace-nowrap rounded-[8px] border-[1.75px] px-2.5 pb-[1px] text-[14px] ${
               result.verification.passed
                 ? 'border-[var(--ok)] bg-[color-mix(in_srgb,var(--ok)_12%,var(--sticker))] text-[var(--ok)]'
                 : 'border-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_14%,var(--sticker))] text-[var(--warn)]'
@@ -321,7 +321,7 @@ export function ChuotCard({
                   className={`stagger-item cursor-pointer whitespace-nowrap px-3.5 py-1 text-[15px] ${
                     idx === 0
                       ? 'die-cut die-cut-active rounded-full'
-                      : 'rat-hand-btn'
+                      : 'agent-p-hand-btn'
                   }`}
                 >
                   {act.label}
@@ -386,7 +386,7 @@ export function ChuotCard({
                   onClick={() => onSaveToNotes(result)}
                   aria-label={isSaved ? 'Đã lưu vào sổ tay' : 'Lưu vào sổ tay'}
                   title={isSaved ? 'Đã lưu vào sổ tay' : 'Lưu vào sổ tay'}
-                  className="rat-hand-btn h-8 w-8"
+                  className="agent-p-hand-btn h-8 w-8"
                 >
                   {isSaved ? (
                     <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
@@ -405,7 +405,7 @@ export function ChuotCard({
                   }
                   aria-label={`Mở trang ${primarySource.pageNumber}`}
                   title={`Mở trang ${primarySource.pageNumber}`}
-                  className="rat-hand-btn h-8 px-2.5 text-[14px]"
+                  className="agent-p-hand-btn h-8 px-2.5 text-[14px]"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">đọc trang</span>
@@ -470,7 +470,7 @@ export function ChuotCard({
                   <button
                     type="button"
                     onClick={() => onOpenPage(hit.docId, hit.pageNumber, hit.matchedTerms)}
-                    className="rat-hand-btn px-3 py-0.5 text-[14px]"
+                    className="agent-p-hand-btn px-3 py-0.5 text-[14px]"
                   >
                     <ExternalLink className="h-3 w-3" />
                     <span>mở trang {hit.pageNumber}</span>
@@ -478,7 +478,7 @@ export function ChuotCard({
                   <button
                     type="button"
                     onClick={() => onAskAboutHit(hit)}
-                    className="rat-hand-btn px-3 py-0.5 text-[14px]"
+                    className="agent-p-hand-btn px-3 py-0.5 text-[14px]"
                   >
                     <span>hỏi Chuột tóm tắt</span>
                   </button>
@@ -499,7 +499,7 @@ export function ChuotCard({
             <button
               type="button"
               onClick={onPickDifferentFile}
-              className="rat-hand-btn px-3.5 py-1 text-[15px]"
+              className="agent-p-hand-btn px-3.5 py-1 text-[15px]"
             >
               <Paperclip className="h-3.5 w-3.5" />
               <span>chọn tệp khác</span>
@@ -507,7 +507,7 @@ export function ChuotCard({
             <button
               type="button"
               onClick={onFocusComposer}
-              className="rat-hand-btn px-3.5 py-1 text-[15px]"
+              className="agent-p-hand-btn px-3.5 py-1 text-[15px]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>hỏi cách khác</span>
@@ -559,7 +559,7 @@ export function ChuotCard({
               <span className="font-mono-tabular font-semibold">exit 3 · bị từ chối:</span>{' '}
               <span className="text-[var(--ink)]">
                 {result.commandSpec.refusalNote ||
-                  'Lệnh bị từ chối bởi chính sách bảo vệ của RAT CLI.'}
+                  'Lệnh bị từ chối bởi chính sách bảo vệ của Agent-P CLI.'}
               </span>
             </div>
           )}
@@ -604,7 +604,7 @@ export function ChuotCard({
                   key={act.command}
                   type="button"
                   onClick={() => onRunSlashCommand(act.command)}
-                  className="rat-hand-btn px-3 py-0.5 text-[14.5px]"
+                  className="agent-p-hand-btn px-3 py-0.5 text-[14.5px]"
                 >
                   {act.label}
                 </button>
@@ -624,7 +624,7 @@ export function ChuotCard({
             <button
               type="button"
               onClick={() => onRetryQuery(result.query)}
-              className="rat-hand-btn px-3 py-0.5 text-[14.5px]"
+              className="agent-p-hand-btn px-3 py-0.5 text-[14.5px]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>thử lại</span>

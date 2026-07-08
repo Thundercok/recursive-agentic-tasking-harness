@@ -1,9 +1,9 @@
 """Advanced vitals: prompt mix, check pass rate and fix retries, cache trend."""
 from __future__ import annotations
 
-from rat_core.health import evaluate_chat_health
-from rat_core.prompting import CHECK_FIX_HEAD
-from rat_core.store import SessionTurn
+from agent_p_core.health import evaluate_chat_health
+from agent_p_core.prompting import CHECK_FIX_HEAD
+from agent_p_core.store import SessionTurn
 
 
 def _t(prompt="task", tokens=1000, cache=None, breakdown=None, check=None):

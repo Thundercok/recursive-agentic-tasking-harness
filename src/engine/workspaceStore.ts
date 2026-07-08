@@ -1,5 +1,5 @@
 import type { CitationSource, SearchHit, ViewSpec } from '../types';
-import type { RatCoreRunResponse } from './ratCoreBridge';
+import type { AgentPCoreRunResponse } from './agentPCoreBridge';
 
 export type WorkspaceSection = 'workspace' | 'agent' | 'knowledge' | 'diagnostics';
 export type KnowledgeSubTab = 'documents' | 'notes' | 'translate';
@@ -75,7 +75,7 @@ export interface ConversationMessage {
   searchHits?: SearchHit[];
   commandSpec?: ViewSpec;
   execution?: ExecutionTrace;
-  coreRun?: RatCoreRunResponse;
+  coreRun?: AgentPCoreRunResponse;
   undoState?: MessageUndoState;
 }
 
@@ -104,7 +104,7 @@ export interface WorkspaceSnapshot {
   activeConversationId: string;
 }
 
-export const WORKSPACE_STORAGE_KEY = 'rat_workspace_state_v2';
+export const WORKSPACE_STORAGE_KEY = 'agent_p_workspace_state_v2';
 export const DEFAULT_PROJECT_ID = 'proj-local-workspace';
 
 export function makeId(prefix: string): string {
@@ -114,7 +114,7 @@ export function makeId(prefix: string): string {
 export function deriveConversationTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/\s+/g, ' ')
-    .replace(/^(agent:|@[\w-]+|\/(build|plan|architect|ask|race|rat|docs|notes|note|translate)|translate:|search:|note:)\s*/i, '')
+    .replace(/^(agent:|@[\w-]+|\/(build|plan|architect|ask|race|p|docs|notes|note|translate)|translate:|search:|note:)\s*/i, '')
     .trim();
   if (!cleaned) return 'Untitled thread';
   return cleaned.length > 52 ? `${cleaned.slice(0, 52).trim()}…` : cleaned;
@@ -346,7 +346,7 @@ export function toggleMessageSigned(
         ...msg,
         reviewStatus: 'signed' as const,
         signedAt: now,
-        signedBy: signer?.trim() || msg.execution?.agent || 'rat desk',
+        signedBy: signer?.trim() || msg.execution?.agent || 'Agent-P desk',
       };
     });
     return changed ? { ...conv, updatedAt: now, messages: nextMessages } : conv;

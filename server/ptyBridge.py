@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only PTY bridge for the development-only RAT Debug Terminal.
+"""Stdlib-only PTY bridge for the development-only Agent-P Debug Terminal.
 
 Protocol (JSON lines over stdin/stdout):
   Node -> Python (stdin):

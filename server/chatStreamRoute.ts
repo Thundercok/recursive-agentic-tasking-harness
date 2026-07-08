@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { ALLOWED_RAT_CORE_AGENTS, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
+import { ALLOWED_AGENT_P_CORE_AGENTS, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
 import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
@@ -7,7 +7,7 @@ import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
 
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
-  // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat_core fallback)
+  // Streaming Multimodal Conversational Chat (SSE via @google/genai + local agent_p_core fallback)
   app.post('/api/chat/stream', async (req, res) => {
     const body = (req.body ?? {}) as {
       messages?: Array<{ role?: string; content?: string }>;
@@ -54,7 +54,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     const activeLaneHint =
       typeof body.projectContext?.activeLane === 'string' &&
       body.projectContext.activeLane !== 'auto' &&
-      ALLOWED_RAT_CORE_AGENTS.has(body.projectContext.activeLane.trim().toLowerCase())
+      ALLOWED_AGENT_P_CORE_AGENTS.has(body.projectContext.activeLane.trim().toLowerCase())
         ? body.projectContext.activeLane.trim().toLowerCase()
         : null;
 
@@ -62,12 +62,12 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
 
     if (!hasGeminiKey) {
       const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
-      if (deps.hasRatCore && latestUserMsg) {
+      if (deps.hasAgentPCore && latestUserMsg) {
         const coreChatScript = [
           'import json, sys',
           'from pathlib import Path',
-          'from rat_core.config import load_config',
-          'from rat_core.engine import WakeupEngine',
+          'from agent_p_core.config import load_config',
+          'from agent_p_core.engine import WakeupEngine',
           'payload = json.loads(sys.stdin.read() or "{}")',
           'prompt = str(payload.get("prompt") or "").strip()',
           'preferred = payload.get("preferred")',
@@ -92,7 +92,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           '    print(json.dumps({"ok": False, "reason": str(exc)}))',
         ].join('\n');
 
-        const coreFallback = await deps.runRatCorePython(
+        const coreFallback = await deps.runAgentPCorePython(
           coreChatScript,
           { prompt: latestUserMsg, preferred: activeLaneHint, workdir: ROOT_DIR },
           45000
@@ -114,7 +114,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           res.setHeader('X-Accel-Buffering', 'no');
           res.flushHeaders?.();
 
-          const modelLabel = `${coreData.agent || 'rat_core'} (${coreData.version || 'prepaid'})`;
+          const modelLabel = `${coreData.agent || 'agent_p_core'} (${coreData.version || 'prepaid'})`;
           const text = coreData.response.trim();
           const billed =
             typeof coreData.tokens === 'number' && coreData.tokens > 0

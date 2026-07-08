@@ -19,11 +19,11 @@ import {
   formatQuotaCompact,
   resolveActiveRuntime,
   type PrepaidQuotaSnapshot,
-  type RatCoreDietSavings,
-  type RatCoreLaneSelection,
-  type RatCoreRunResponse,
-  type RatCoreStatus,
-} from '../engine/ratCoreBridge';
+  type AgentPCoreDietSavings,
+  type AgentPCoreLaneSelection,
+  type AgentPCoreRunResponse,
+  type AgentPCoreStatus,
+} from '../engine/agentPCoreBridge';
 import {
   computeRaceProgressRatio,
   formatElapsedSeconds,
@@ -38,8 +38,8 @@ interface QuietStatusBarProps {
   onChangePosture: (mode: DeskPostureMode) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  status: RatCoreStatus | null;
-  pinnedLane: RatCoreLaneSelection;
+  status: AgentPCoreStatus | null;
+  pinnedLane: AgentPCoreLaneSelection;
   prepaidQuota: PrepaidQuotaSnapshot | null;
   loadingQuota: boolean;
   quotaError: string | null;
@@ -48,7 +48,7 @@ interface QuietStatusBarProps {
     topUpTokens?: number;
     resetUsage?: boolean;
   }) => Promise<void>;
-  dietLedger?: RatCoreDietSavings | null;
+  dietLedger?: AgentPCoreDietSavings | null;
   loadingDiet?: boolean;
   bypassNextTurn?: boolean;
   onToggleBypassNextTurn?: () => void;
@@ -56,7 +56,7 @@ interface QuietStatusBarProps {
   onResetDietStats?: () => Promise<void>;
   contextHealth: ContextHealthSnapshot;
   activeTask: ActiveCoreTask | null;
-  lastRun: RatCoreRunResponse | null;
+  lastRun: AgentPCoreRunResponse | null;
   runningHandoff: boolean;
   runningTrim?: boolean;
   refreshing: boolean;
@@ -168,7 +168,7 @@ export function QuietStatusBar({
         {(postureMode === 'sheet' || !sidebarOpen) && (
           <>
             <span className="shrink-0 whitespace-nowrap font-hand text-[20px] leading-none text-[var(--ink)] sm:text-[21px]">
-              rat desk
+              Agent-P desk
             </span>
             <span aria-hidden="true" className="hidden text-[var(--border-ink)] sm:inline">
               /
@@ -252,7 +252,7 @@ export function QuietStatusBar({
                         key={lane}
                         title={`${lane}: ${laneState?.status ?? activeTask.phase}`}
                         className={`h-1.5 w-1.5 rounded-full transition-colors duration-200 ${
-                          isPulsing ? 'rat-lane-dot-pulse' : ''
+                          isPulsing ? 'agent-p-lane-dot-pulse' : ''
                         }`}
                         style={{
                           backgroundColor: dotColor,
@@ -310,7 +310,7 @@ export function QuietStatusBar({
                 }}
               />
               <span
-                className="rat-race-beacon absolute inset-y-0 left-0 block w-[42%] rounded-full"
+                className="agent-p-race-beacon absolute inset-y-0 left-0 block w-[42%] rounded-full"
                 style={{
                   background:
                     'linear-gradient(90deg, transparent 0%, rgba(255, 251, 240, 0.85) 50%, transparent 100%)',

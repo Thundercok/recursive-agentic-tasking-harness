@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error(`[RAT Desk ErrorBoundary:${this.props.scopeLabel ?? 'app'}]`, error, info);
+    console.error(`[Agent-P Desk ErrorBoundary:${this.props.scopeLabel ?? 'app'}]`, error, info);
   }
 
   private handleRetry = () => {
@@ -45,7 +45,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.props.compact) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="rat-paper-sheet max-w-sm rounded-xl p-5">
+          <div className="agent-p-paper-sheet max-w-sm rounded-xl p-5">
             <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)]">
               <AlertTriangle className="h-4 w-4" />
             </div>
@@ -56,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="rat-sticker-btn mt-4 px-3 py-1.5 text-[12px] font-medium"
+              className="agent-p-sticker-btn mt-4 px-3 py-1.5 text-[12px] font-medium"
             >
               <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Reload panel</span>
@@ -67,15 +67,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <div className="rat-desk-backdrop flex min-h-dvh w-full items-center justify-center px-4 py-8 text-[var(--ink)]">
-        <div className="rat-companion-card w-full max-w-md p-6">
+      <div className="agent-p-desk-backdrop flex min-h-dvh w-full items-center justify-center px-4 py-8 text-[var(--ink)]">
+        <div className="agent-p-companion-card w-full max-w-md p-6">
           <div className="mb-3 flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)]">
               <AlertTriangle className="h-4 w-4" />
             </div>
             <div>
               <h1 className="font-hand text-[24px] leading-none text-[var(--ink)]">
-                something tripped in rat desk
+                something tripped in Agent-P desk
               </h1>
               <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">{scope} recovery</p>
             </div>
@@ -93,7 +93,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="rat-sticker-btn px-3 py-1.5 text-[12px] font-medium"
+              className="agent-p-sticker-btn px-3 py-1.5 text-[12px] font-medium"
             >
               <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Retry</span>

@@ -2,7 +2,7 @@
 # Exclude bundled binaries and build output from language stats
 
 dist/** linguist-vendored
-rat/bin/** linguist-vendored
+agent_p/bin/** linguist-vendored
 *.pdf linguist-documentation
 *.png linguist-documentation
 *.svg linguist-documentation

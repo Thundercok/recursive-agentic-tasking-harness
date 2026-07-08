@@ -33,8 +33,8 @@ export interface WorkspaceDiskPayload {
 }
 
 export interface LocalStoreDeps {
-  hasRatCore: boolean;
-  runRatCorePython: <T = Record<string, unknown>>(
+  hasAgentPCore: boolean;
+  runAgentPCorePython: <T = Record<string, unknown>>(
     script: string,
     stdinPayload?: unknown,
     timeoutMs?: number
@@ -46,7 +46,7 @@ const WORKSPACE_STORE_FILE = resolveContainedPath('.rat_workspace.json');
 const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling
 
 const DEFAULT_PREPAID_BALANCE = (() => {
-  const fromEnv = Number(process.env.RAT_PREPAID_BALANCE_TOKENS);
+  const fromEnv = Number(process.env.AGENT_P_PREPAID_BALANCE_TOKENS);
   return Number.isFinite(fromEnv) && fromEnv >= 10_000 ? Math.round(fromEnv) : 250_000;
 })();
 
@@ -240,19 +240,19 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
     let coreRunlogTokens = 0;
     let creditsRemaining: number | null = null;
 
-    if (deps.hasRatCore) {
+    if (deps.hasAgentPCore) {
       const script = [
         'import json',
-        'from rat_core.config import load_config',
-        'from rat_core.runlog import read_entries',
-        'from rat_core.store import WorkspaceStore',
+        'from agent_p_core.config import load_config',
+        'from agent_p_core.runlog import read_entries',
+        'from agent_p_core.store import WorkspaceStore',
         'cfg = load_config()',
         'entries = read_entries(cfg.runlog_file)',
         'tokens = sum(int(e.tokens or 0) for e in entries if e.tokens)',
         'credits = WorkspaceStore(cfg).read_credits()',
         'print(json.dumps({"runlog_tokens": tokens, "credits": credits}))',
       ].join('\n');
-      const coreRes = await deps.runRatCorePython(script, {}, 3500);
+      const coreRes = await deps.runAgentPCorePython(script, {}, 3500);
       if (coreRes.ok && coreRes.data && typeof coreRes.data === 'object') {
         const d = coreRes.data as { runlog_tokens?: unknown; credits?: unknown };
         if (typeof d.runlog_tokens === 'number' && Number.isFinite(d.runlog_tokens) && d.runlog_tokens > 0) {

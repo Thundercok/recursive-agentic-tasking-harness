@@ -17,13 +17,13 @@ import {
 import {
   formatQuotaCompact,
   resolveActiveRuntime,
-  type RatCoreAgentName,
-} from './engine/ratCoreBridge';
+  type AgentPCoreAgentName,
+} from './engine/agentPCoreBridge';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { computeWorkspaceContextHealth } from './engine/contextHealth';
 import type { ShortcutActionId } from './engine/keyboardShortcuts';
 import { parseYouDecide } from './engine/youDecide';
-import { useRatCore } from './hooks/useRatCore';
+import { useAgentPCore } from './hooks/useAgentPCore';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import {
   computeRouteHint,
@@ -59,7 +59,7 @@ function loadStoredJson<T>(key: string, fallback: T): T {
   }
 }
 
-function RatDeskApp() {
+function AgentPDeskApp() {
   // Theme (Warm Linen default / Evening Parchment dark)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -163,7 +163,7 @@ function RatDeskApp() {
 
   // Multi-agent race & one-turn token diet bypass state
   const [raceMode, setRaceMode] = useState(false);
-  const [raceLanes, setRaceLanes] = useState<RatCoreAgentName[]>(['agy-claude', 'ollama']);
+  const [raceLanes, setRaceLanes] = useState<AgentPCoreAgentName[]>(['agy-claude', 'ollama']);
   const [bypassDietNextTurn, setBypassDietNextTurn] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -172,8 +172,8 @@ function RatDeskApp() {
   const [loadingHealth, setLoadingHealth] = useState(false);
   const debugTerminalAvailable = import.meta.env.DEV && Boolean(serverHealth?.debugTerminalEnabled);
 
-  // rat_core runtime hook
-  const ratCore = useRatCore(expanded);
+  // agent_p_core runtime hook
+  const agentPCore = useAgentPCore(expanded);
 
   // Persist theme & posture locally
   useEffect(() => {
@@ -335,7 +335,7 @@ function RatDeskApp() {
     notes,
     enabledToolIds,
     syncState,
-    ratCore,
+    agentPCore,
     raceMode,
     raceLanes,
     serverModel: serverHealth?.model ?? 'gemini-4-hydrogen',
@@ -352,12 +352,12 @@ function RatDeskApp() {
       computeWorkspaceContextHealth({
         messages: activeConversation?.messages ?? [],
         attachments: execution.attachments,
-        hostSession: ratCore.vitals?.sessions?.[0] ?? null,
+        hostSession: agentPCore.vitals?.sessions?.[0] ?? null,
       }),
-    [activeConversation?.messages, execution.attachments, ratCore.vitals]
+    [activeConversation?.messages, execution.attachments, agentPCore.vitals]
   );
 
-  const handleToggleRaceLane = useCallback((lane: RatCoreAgentName) => {
+  const handleToggleRaceLane = useCallback((lane: AgentPCoreAgentName) => {
     setRaceLanes((prev) => {
       if (prev.includes(lane)) {
         return prev.length <= 2 ? prev : prev.filter((l) => l !== lane);
@@ -417,7 +417,7 @@ function RatDeskApp() {
           setExpanded(true);
           break;
         case 'select-lane':
-          ratCore.setPinnedLane(action.lane);
+          agentPCore.setPinnedLane(action.lane);
           notify(`Lane set to ${action.lane}.`);
           break;
         case 'toggle-race':
@@ -460,13 +460,13 @@ function RatDeskApp() {
             setExpanded(true);
             if (action.subTab === 'history') {
               setDrawer({ kind: 'activity', tab: 'history' });
-              void ratCore.refreshHistory();
+              void agentPCore.refreshHistory();
             } else if (action.subTab === 'evolve') {
               setDrawer({ kind: 'activity', tab: 'evolve' });
-              void ratCore.refreshEvolve();
+              void agentPCore.refreshEvolve();
             } else {
               setDrawer({ kind: 'activity', tab: 'health' });
-              void ratCore.refreshStatusAndVitals();
+              void agentPCore.refreshStatusAndVitals();
             }
           } else if (action.drawer === 'debug-terminal' && debugTerminalAvailable) {
             setDrawer({ kind: 'debug-terminal' });
@@ -478,7 +478,7 @@ function RatDeskApp() {
       debugTerminalAvailable,
       execution,
       notify,
-      ratCore,
+      agentPCore,
       setExpanded,
       setPostureMode,
       setSidebarOpen,
@@ -528,7 +528,7 @@ function RatDeskApp() {
           setDrawer((prev) => (prev.kind === 'inspector' ? { kind: 'none' } : { kind: 'inspector' }));
           break;
         case 'cycle-mode': {
-          const next = ratCore.cycleSessionMode();
+          const next = agentPCore.cycleSessionMode();
           notify(`Mode: ${next}`);
           break;
         }
@@ -542,7 +542,7 @@ function RatDeskApp() {
         case 'open-vitals':
           setExpanded(true);
           setDrawer({ kind: 'activity', tab: 'health' });
-          void ratCore.refreshStatusAndVitals();
+          void agentPCore.refreshStatusAndVitals();
           break;
         case 'toggle-theme':
           setTheme((t) => (t === 'light' ? 'dark' : 'light'));
@@ -552,27 +552,27 @@ function RatDeskApp() {
           break;
       }
     },
-    [notify, postureMode, ratCore, setExpanded, setPostureMode, setSidebarOpen]
+    [notify, postureMode, agentPCore, setExpanded, setPostureMode, setSidebarOpen]
   );
 
   const routeHint = useMemo(
     () =>
       computeRouteHint(
         execution.composerText,
-        ratCore.sessionMode,
+        agentPCore.sessionMode,
         raceMode,
         raceLanes.length,
         enabledToolIds
       ),
-    [enabledToolIds, execution.composerText, raceLanes.length, raceMode, ratCore.sessionMode]
+    [enabledToolIds, execution.composerText, raceLanes.length, raceMode, agentPCore.sessionMode]
   );
 
-  const activeRuntime = resolveActiveRuntime(ratCore.status, ratCore.pinnedLane);
+  const activeRuntime = resolveActiveRuntime(agentPCore.status, agentPCore.pinnedLane);
   const companionRuntimeName = activeRuntime
     ? activeRuntime.name
-    : ratCore.pinnedLane === 'auto'
-      ? ratCore.status?.route?.agent || 'auto'
-      : ratCore.pinnedLane;
+    : agentPCore.pinnedLane === 'auto'
+      ? agentPCore.status?.route?.agent || 'auto'
+      : agentPCore.pinnedLane;
   const companionRuntimeQuota = activeRuntime
     ? formatQuotaCompact(activeRuntime) === 'off'
       ? 'offline'
@@ -580,13 +580,13 @@ function RatDeskApp() {
     : null;
 
   const pendingAsk = useMemo(() => {
-    if (execution.isBusy || execution.isStreaming || ratCore.activeTask) return null;
+    if (execution.isBusy || execution.isStreaming || agentPCore.activeTask) return null;
     const msgs = activeConversation?.messages;
     if (!msgs || msgs.length === 0) return null;
     const last = msgs[msgs.length - 1];
     if (last.role !== 'assistant' || last.streaming || !last.content) return null;
     return parseYouDecide(last.content).ask;
-  }, [activeConversation?.messages, execution.isBusy, execution.isStreaming, ratCore.activeTask]);
+  }, [activeConversation?.messages, execution.isBusy, execution.isStreaming, agentPCore.activeTask]);
 
   const sharedComposer = (variant: 'companion' | 'docked') => (
     <MessageComposer
@@ -602,22 +602,22 @@ function RatDeskApp() {
         execution.setAttachments((prev) => prev.filter((a) => a.id !== id))
       }
       routeHint={routeHint}
-      sessionMode={ratCore.sessionMode}
-      onChangeMode={ratCore.setSessionMode}
+      sessionMode={agentPCore.sessionMode}
+      onChangeMode={agentPCore.setSessionMode}
       onCycleMode={() => {
-        const next = ratCore.cycleSessionMode();
+        const next = agentPCore.cycleSessionMode();
         notify(`Mode: ${next}`);
       }}
-      pinnedLane={ratCore.pinnedLane}
-      onSelectLane={ratCore.setPinnedLane}
-      selectedModel={ratCore.selectedModel}
-      availableModels={ratCore.availableModels}
-      onSelectModel={ratCore.setSelectedModel}
-      effort={ratCore.effort}
-      onSelectEffort={ratCore.setEffort}
+      pinnedLane={agentPCore.pinnedLane}
+      onSelectLane={agentPCore.setPinnedLane}
+      selectedModel={agentPCore.selectedModel}
+      availableModels={agentPCore.availableModels}
+      onSelectModel={agentPCore.setSelectedModel}
+      effort={agentPCore.effort}
+      onSelectEffort={agentPCore.setEffort}
       raceMode={raceMode}
       raceLanes={raceLanes}
-      runtimes={ratCore.status?.runtimes ?? []}
+      runtimes={agentPCore.status?.runtimes ?? []}
       onToggleRaceMode={() => setRaceMode((v) => !v)}
       onToggleRaceLane={handleToggleRaceLane}
       toolSlashHints={toolSlashHints}
@@ -630,9 +630,9 @@ function RatDeskApp() {
       pendingAsk={variant === 'docked' ? pendingAsk : null}
       onPickAskOption={(text) => void execution.handleSendMessage(text)}
       bypassDietNextTurn={bypassDietNextTurn}
-      dietPaused={Boolean(ratCore.dietLedger?.diet_paused)}
+      dietPaused={Boolean(agentPCore.dietLedger?.diet_paused)}
       onToggleBypassDiet={() => setBypassDietNextTurn((v) => !v)}
-      onResumeDiet={() => void ratCore.mutateDietSettings({ dietPaused: false })}
+      onResumeDiet={() => void agentPCore.mutateDietSettings({ dietPaused: false })}
     />
   );
 
@@ -643,30 +643,30 @@ function RatDeskApp() {
       onChangePosture={setPostureMode}
       sidebarOpen={sidebarOpen}
       onToggleSidebar={() => setSidebarOpen((v) => !v)}
-      status={ratCore.status}
-      pinnedLane={ratCore.pinnedLane}
-      prepaidQuota={ratCore.prepaidQuota}
-      loadingQuota={ratCore.loadingQuota}
-      quotaError={ratCore.quotaError}
-      onMutatePrepaidQuota={ratCore.mutatePrepaidQuota}
-      dietLedger={ratCore.dietLedger}
-      loadingDiet={ratCore.loadingDiet}
+      status={agentPCore.status}
+      pinnedLane={agentPCore.pinnedLane}
+      prepaidQuota={agentPCore.prepaidQuota}
+      loadingQuota={agentPCore.loadingQuota}
+      quotaError={agentPCore.quotaError}
+      onMutatePrepaidQuota={agentPCore.mutatePrepaidQuota}
+      dietLedger={agentPCore.dietLedger}
+      loadingDiet={agentPCore.loadingDiet}
       bypassNextTurn={bypassDietNextTurn}
       onToggleBypassNextTurn={() => setBypassDietNextTurn((v) => !v)}
       onToggleDietPaused={async (paused) => {
-        await ratCore.mutateDietSettings({ dietPaused: paused });
+        await agentPCore.mutateDietSettings({ dietPaused: paused });
         notify(paused ? 'Token diet paused for this session.' : 'Token diet resumed automatically.');
       }}
       onResetDietStats={async () => {
-        await ratCore.mutateDietSettings({ resetStats: true });
+        await agentPCore.mutateDietSettings({ resetStats: true });
         notify('Token diet counters reset.');
       }}
       contextHealth={contextHealth}
-      activeTask={ratCore.activeTask}
-      lastRun={ratCore.lastRun}
-      runningHandoff={ratCore.runningHandoff}
-      runningTrim={ratCore.runningTrim}
-      refreshing={ratCore.loadingStatus || loadingHealth}
+      activeTask={agentPCore.activeTask}
+      lastRun={agentPCore.lastRun}
+      runningHandoff={agentPCore.runningHandoff}
+      runningTrim={agentPCore.runningTrim}
+      refreshing={agentPCore.loadingStatus || loadingHealth}
       theme={theme}
       onSetTheme={setTheme}
       onOpenPalette={() => {
@@ -679,17 +679,17 @@ function RatDeskApp() {
       }
       onOpenVitals={() => {
         setDrawer({ kind: 'activity', tab: 'health' });
-        void ratCore.refreshStatusAndVitals();
+        void agentPCore.refreshStatusAndVitals();
       }}
       onOpenAgentRun={() => {
         setDrawer({ kind: 'activity', tab: 'history' });
-        void ratCore.refreshHistory();
+        void agentPCore.refreshHistory();
       }}
       onRunHandoff={() => void execution.handleRunHandoff()}
       onRunTrim={() => void execution.handleRunTrim()}
       onRefresh={() => {
-        void ratCore.refreshStatusAndVitals();
-        void ratCore.refreshHistory();
+        void agentPCore.refreshStatusAndVitals();
+        void agentPCore.refreshHistory();
         void fetchServerHealth();
       }}
       onNewConversation={() =>
@@ -699,11 +699,11 @@ function RatDeskApp() {
   );
 
   const sharedConversationMain = (
-    <main className="rat-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
+    <main className="agent-p-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
       <ConversationView
         projectName={activeProject?.name ?? 'Local Workspace'}
         messages={activeConversation?.messages ?? []}
-        activeTask={ratCore.activeTask}
+        activeTask={agentPCore.activeTask}
         raceMode={raceMode}
         selectedTraceMessageId={selectedTraceMessageId}
         onInspectMessage={(messageId) => {
@@ -746,14 +746,14 @@ function RatDeskApp() {
   return (
     <div
       data-posture={postureMode}
-      className="rat-desk-backdrop relative flex h-dvh w-full overflow-hidden text-[var(--ink)]"
+      className="agent-p-desk-backdrop relative flex h-dvh w-full overflow-hidden text-[var(--ink)]"
     >
       {/* STATE 1: Ask-Only Centered Handcrafted Companion Card */}
       {postureMode === 'companion' ? (
         <CompanionCardSurface
           runtimeName={companionRuntimeName}
           runtimeQuota={companionRuntimeQuota}
-          prepaidQuota={ratCore.prepaidQuota}
+          prepaidQuota={agentPCore.prepaidQuota}
           activeThreadCount={activeThreadCount}
           theme={theme}
           onChangeTheme={setTheme}
@@ -771,7 +771,7 @@ function RatDeskApp() {
         <div className="flex h-full w-full items-center justify-center overflow-hidden p-2.5 sm:p-5 md:p-7">
           <div
             data-testid="floating-sheet"
-            className="rat-floating-sheet rat-surface-expand flex h-full max-h-[840px] w-full max-w-[940px] flex-col overflow-hidden"
+            className="agent-p-floating-sheet agent-p-surface-expand flex h-full max-h-[840px] w-full max-w-[940px] flex-col overflow-hidden"
           >
             {sharedStatusBar}
             {sharedConversationMain}
@@ -782,7 +782,7 @@ function RatDeskApp() {
         /* STATE 3: Unified Full-Height Workbench (100dvh + Sidebar) */
         <div
           data-testid="expanded-workbench"
-          className="rat-workbench-unfold flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
+          className="agent-p-workbench-unfold flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
         >
           <WorkspaceSidebar
             open={sidebarOpen}
@@ -808,10 +808,10 @@ function RatDeskApp() {
             onDeleteConversation={(conversationId) =>
               setWorkspace((prev) => deleteConversation(prev, conversationId))
             }
-            recentRuns={ratCore.history?.entries ?? []}
+            recentRuns={agentPCore.history?.entries ?? []}
             onInspectRun={(taskId) => {
               setDrawer({ kind: 'activity', tab: 'history' });
-              void ratCore.inspectRawLog(taskId);
+              void agentPCore.inspectRawLog(taskId);
             }}
             enabledTools={enabledTools}
             activeToolId={
@@ -842,12 +842,12 @@ function RatDeskApp() {
       <DeskDrawerStack
         drawer={drawer}
         setDrawer={setDrawer}
-        ratCore={ratCore}
+        agentPCore={agentPCore}
         serverHealth={serverHealth}
         loadingHealth={loadingHealth}
         onRefreshAll={() => {
-          void ratCore.refreshStatusAndVitals();
-          void ratCore.refreshHistory();
+          void agentPCore.refreshStatusAndVitals();
+          void agentPCore.refreshHistory();
           void fetchServerHealth();
         }}
         notes={notes}
@@ -893,7 +893,7 @@ function RatDeskApp() {
           role="status"
           aria-live="polite"
           data-testid="desk-toast"
-          className="rat-paper-sheet rat-popover-in fixed bottom-5 right-5 z-50 rounded-lg px-3 py-1.5 text-[12px] text-[var(--ink)]"
+          className="agent-p-paper-sheet agent-p-popover-in fixed bottom-5 right-5 z-50 rounded-lg px-3 py-1.5 text-[12px] text-[var(--ink)]"
         >
           {toastMessage}
         </div>
@@ -907,8 +907,8 @@ function RatDeskApp() {
 
 export default function App() {
   return (
-    <ErrorBoundary scopeLabel="RAT Desk">
-      <RatDeskApp />
+    <ErrorBoundary scopeLabel="Agent-P Desk">
+      <AgentPDeskApp />
     </ErrorBoundary>
   );
 }

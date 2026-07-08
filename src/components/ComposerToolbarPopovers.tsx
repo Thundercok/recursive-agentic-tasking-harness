@@ -1,36 +1,36 @@
 import { Check, ChevronDown, Swords } from 'lucide-react';
 import {
-  RAT_CORE_LANES,
-  type RatCoreAgentName,
-  type RatCoreLaneSelection,
-  type RatCoreModelOption,
+  AGENT_P_CORE_LANES,
+  type AgentPCoreAgentName,
+  type AgentPCoreLaneSelection,
+  type AgentPCoreModelOption,
   type RuntimeStatusItem,
-} from '../engine/ratCoreBridge';
+} from '../engine/agentPCoreBridge';
 import { getLaneAccent } from '../engine/raceProgress';
 import {
-  RAT_CORE_EFFORTS,
-  RAT_CORE_MODES,
-  type RatCoreEffortLevel,
-  type RatCoreSessionMode,
-} from '../hooks/useRatCore';
+  AGENT_P_CORE_EFFORTS,
+  AGENT_P_CORE_MODES,
+  type AgentPCoreEffortLevel,
+  type AgentPCoreSessionMode,
+} from '../hooks/useAgentPCore';
 
 export type ComposerPopoverId = 'mode' | 'lane' | 'model' | 'effort' | 'race' | null;
 
-const MODE_ACCENT: Record<RatCoreSessionMode, string> = {
+const MODE_ACCENT: Record<AgentPCoreSessionMode, string> = {
   build: 'text-[var(--ok)]',
   plan: 'text-[var(--warn)]',
   architect: 'text-[var(--slate-ink)]',
   ask: 'text-[var(--accent)]',
 };
 
-const MODE_DESC: Record<RatCoreSessionMode, string> = {
+const MODE_DESC: Record<AgentPCoreSessionMode, string> = {
   build: 'edit & verify',
   plan: 'read-only steps',
   architect: 'system design',
   ask: 'direct Q&A',
 };
 
-const EFFORT_DESC: Record<RatCoreEffortLevel, string> = {
+const EFFORT_DESC: Record<AgentPCoreEffortLevel, string> = {
   low: 'quick pass',
   medium: 'balanced',
   high: 'deep check',
@@ -42,15 +42,15 @@ interface ComposerLeftPopoversProps {
   openMenu: ComposerPopoverId;
   onToggleMenu: (id: Exclude<ComposerPopoverId, null>) => void;
   onCloseMenu: () => void;
-  sessionMode: RatCoreSessionMode;
-  onChangeMode: (mode: RatCoreSessionMode) => void;
-  pinnedLane: RatCoreLaneSelection;
-  onSelectLane: (lane: RatCoreLaneSelection) => void;
+  sessionMode: AgentPCoreSessionMode;
+  onChangeMode: (mode: AgentPCoreSessionMode) => void;
+  pinnedLane: AgentPCoreLaneSelection;
+  onSelectLane: (lane: AgentPCoreLaneSelection) => void;
   selectedModel: string;
-  availableModels: RatCoreModelOption[];
+  availableModels: AgentPCoreModelOption[];
   onSelectModel: (model: string) => void;
-  effort: RatCoreEffortLevel;
-  onSelectEffort: (effort: RatCoreEffortLevel) => void;
+  effort: AgentPCoreEffortLevel;
+  onSelectEffort: (effort: AgentPCoreEffortLevel) => void;
   runtimes: RuntimeStatusItem[];
 }
 
@@ -87,7 +87,7 @@ export function ComposerLeftPopovers({
           aria-expanded={openMenu === 'mode'}
           title="Execution mode (Shift+Tab to cycle)"
           onClick={() => onToggleMenu('mode')}
-          className={`rat-inline-trigger font-hand text-[15.5px] ${MODE_ACCENT[sessionMode]}`}
+          className={`agent-p-inline-trigger font-hand text-[15.5px] ${MODE_ACCENT[sessionMode]}`}
         >
           <span>{sessionMode}</span>
           <ChevronDown
@@ -102,9 +102,9 @@ export function ComposerLeftPopovers({
           <div
             role="listbox"
             aria-label="Choose execution mode"
-            className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(196px,calc(100vw-2.5rem))] rounded-xl p-1.5"
+            className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(196px,calc(100vw-2.5rem))] rounded-xl p-1.5"
           >
-            {RAT_CORE_MODES.map((m) => {
+            {AGENT_P_CORE_MODES.map((m) => {
               const active = m === sessionMode;
               return (
                 <button
@@ -147,7 +147,7 @@ export function ComposerLeftPopovers({
           aria-haspopup="listbox"
           aria-expanded={openMenu === 'lane'}
           onClick={() => onToggleMenu('lane')}
-          className="rat-inline-trigger font-hand text-[15.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+          className="agent-p-inline-trigger font-hand text-[15.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
         >
           <span>{pinnedLane}</span>
           <ChevronDown
@@ -162,9 +162,9 @@ export function ComposerLeftPopovers({
           <div
             role="listbox"
             aria-label="Choose agent routing lane"
-            className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(190px,calc(100vw-2.5rem))] rounded-xl p-1.5"
+            className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(190px,calc(100vw-2.5rem))] rounded-xl p-1.5"
           >
-            {(['auto', ...RAT_CORE_LANES] as RatCoreLaneSelection[]).map((lane) => {
+            {(['auto', ...AGENT_P_CORE_LANES] as AgentPCoreLaneSelection[]).map((lane) => {
               const active = lane === pinnedLane;
               const rt =
                 lane === 'auto'
@@ -203,7 +203,7 @@ export function ComposerLeftPopovers({
         )}
       </div>
 
-      {/* 3. Live Model popover (from rat_core.models) */}
+      {/* 3. Live Model popover (from agent_p_core.models) */}
       {availableModels.length > 1 && (
         <>
           <span aria-hidden="true" className="hidden text-[var(--border-ink)] sm:inline">
@@ -218,7 +218,7 @@ export function ComposerLeftPopovers({
               aria-expanded={openMenu === 'model'}
               title="Model override"
               onClick={() => onToggleMenu('model')}
-              className="rat-inline-trigger max-w-[152px] font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+              className="agent-p-inline-trigger max-w-[152px] font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
             >
               <span className="truncate">{activeModelLabel}</span>
               <ChevronDown
@@ -233,7 +233,7 @@ export function ComposerLeftPopovers({
               <div
                 role="listbox"
                 aria-label="Choose model override"
-                className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 max-h-[240px] w-[min(224px,calc(100vw-2.5rem))] overflow-y-auto rounded-xl p-1.5"
+                className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full left-0 z-30 mb-2 max-h-[240px] w-[min(224px,calc(100vw-2.5rem))] overflow-y-auto rounded-xl p-1.5"
               >
                 {availableModels.map((opt) => {
                   const active = opt.slug === selectedModel;
@@ -279,7 +279,7 @@ export function ComposerLeftPopovers({
           aria-expanded={openMenu === 'effort'}
           title="Reasoning effort"
           onClick={() => onToggleMenu('effort')}
-          className="rat-inline-trigger font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+          className="agent-p-inline-trigger font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
         >
           <span>{effort}</span>
           <ChevronDown
@@ -294,9 +294,9 @@ export function ComposerLeftPopovers({
           <div
             role="listbox"
             aria-label="Choose reasoning effort"
-            className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(176px,calc(100vw-2.5rem))] rounded-xl p-1.5"
+            className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full left-0 z-30 mb-2 w-[min(176px,calc(100vw-2.5rem))] rounded-xl p-1.5"
           >
-            {RAT_CORE_EFFORTS.map((lvl) => {
+            {AGENT_P_CORE_EFFORTS.map((lvl) => {
               const active = lvl === effort;
               return (
                 <button
@@ -333,10 +333,10 @@ interface ComposerRaceControlProps {
   open: boolean;
   onToggleOpen: () => void;
   raceMode: boolean;
-  raceLanes: RatCoreAgentName[];
+  raceLanes: AgentPCoreAgentName[];
   runtimes: RuntimeStatusItem[];
   onToggleRaceMode: () => void;
-  onToggleRaceLane: (lane: RatCoreAgentName) => void;
+  onToggleRaceLane: (lane: AgentPCoreAgentName) => void;
 }
 
 export function ComposerRaceControl({
@@ -405,7 +405,7 @@ export function ComposerRaceControl({
           role="dialog"
           aria-label="Select race lanes"
           data-testid="composer-race-popover"
-          className="rat-paper-sheet rat-popover-in absolute bottom-full right-0 z-30 mb-2 w-[min(276px,calc(100vw-2.5rem))] space-y-2.5 rounded-xl p-3.5 text-[12px]"
+          className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full right-0 z-30 mb-2 w-[min(276px,calc(100vw-2.5rem))] space-y-2.5 rounded-xl p-3.5 text-[12px]"
         >
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-hand text-[17px] leading-none text-[var(--ink)]">
@@ -416,7 +416,7 @@ export function ComposerRaceControl({
             </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {RAT_CORE_LANES.map((lane) => {
+            {AGENT_P_CORE_LANES.map((lane) => {
               const selectedIdx = raceLanes.indexOf(lane);
               const selected = selectedIdx >= 0;
               const accent = getLaneAccent(selected ? selectedIdx : 0);

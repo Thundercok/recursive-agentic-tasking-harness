@@ -8,7 +8,7 @@ export interface CoreLaneRuntimeState {
   seconds?: number;
 }
 
-export interface RatCoreProgressEvent {
+export interface AgentPCoreProgressEvent {
   phase?: CoreTaskPhase;
   lane?: string;
   laneStatus?: CoreLaneRuntimeStatus;
@@ -173,7 +173,7 @@ export function buildActiveCoreTask(opts: {
 
 export function applyRaceProgressEvent(
   task: ActiveCoreTask,
-  event: RatCoreProgressEvent
+  event: AgentPCoreProgressEvent
 ): ActiveCoreTask {
   const nextPhase: CoreTaskPhase =
     event.phase === 'worktree' || event.phase === 'running' || event.phase === 'verifying'
@@ -185,7 +185,7 @@ export function applyRaceProgressEvent(
 
   if (typeof event.lane === 'string' && event.lane.trim()) {
     const laneName = event.lane.trim();
-    // If single-lane task started as 'auto' and rat_core resolved concrete lane, replace cleanly
+    // If single-lane task started as 'auto' and agent_p_core resolved concrete lane, replace cleanly
     if (!task.isRace && nextLanes.length === 1 && nextLanes[0] === 'auto' && laneName !== 'auto') {
       delete nextLaneStates['auto'];
       nextLanes[0] = laneName;

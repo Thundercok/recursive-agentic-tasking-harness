@@ -1,5 +1,5 @@
 /**
- * "You Decide" box parser — Web Desk parity with `rat_core/ask.py`.
+ * "You Decide" box parser — Web Desk parity with `agent_p_core/ask.py`.
  *
  * Parses `<ask>...</ask>` blocks appended by the agent:
  *   <ask>
@@ -151,7 +151,7 @@ function fallbackTrailingQuestion(body: string): ParsedYouDecide {
 
 /**
  * Split an assistant reply into `{ body, ask }`.
- * Mirrors `rat_core.ask.parse_ask`.
+ * Mirrors `agent_p_core.ask.parse_ask`.
  */
 export function parseYouDecide(text: string): ParsedYouDecide {
   const source = text || '';
@@ -175,7 +175,7 @@ export function parseYouDecide(text: string): ParsedYouDecide {
 
 /**
  * Plain-text representation for Copy / Save-to-Note without raw `<ask>` tags.
- * Mirrors `rat_core.ask.plain_reply`.
+ * Mirrors `agent_p_core.ask.plain_reply`.
  */
 export function formatPlainReply(text: string): string {
   const { body, ask } = parseYouDecide(text);

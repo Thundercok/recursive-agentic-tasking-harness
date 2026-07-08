@@ -1,4 +1,4 @@
-"""One lane table (rat_core.lanes) feeds the probed runtimes, the pin aliases, the /model suggestions and the adapter
+"""One lane table (agent_p_core.lanes) feeds the probed runtimes, the pin aliases, the /model suggestions and the adapter
 defaults, so a lane added in one place shows up everywhere (agy-orch was missing from /model; codex could not be pinned)."""
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-import rat_core.engine as engine_mod
+import agent_p_core.engine as engine_mod
 
-from rat_core import adapters
-from rat_core.config import DEFAULT_ORDER, LANE_CHAT_CAPS, RUNTIME_BINARIES, WakeupConfig
-from rat_core.lanes import ALIASES, LANES, canonical, lane
-from rat_core.ui.theme import RUNTIME_MODELS
+from agent_p_core import adapters
+from agent_p_core.config import DEFAULT_ORDER, LANE_CHAT_CAPS, RUNTIME_BINARIES, WakeupConfig
+from agent_p_core.lanes import ALIASES, LANES, canonical, lane
+from agent_p_core.ui.theme import RUNTIME_MODELS
 
 LANE_NAMES = [ln.name for ln in LANES]
 PICKABLE = [ln.name for ln in LANES if ln.pickable]

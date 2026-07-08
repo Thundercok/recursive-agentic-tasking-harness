@@ -1,9 +1,9 @@
 /**
- * TypeScript bindings and builders for the RAT Case Contract (`case_brief` / `case_report`).
+ * TypeScript bindings and builders for the Agent-P Case Contract (`case_brief` / `case_report`).
  * Matches `docs/schemas/case_brief.schema.json` and `docs/schemas/case_report.schema.json`.
  */
 
-export type CaseSource = 'rat_ui' | 'cli';
+export type CaseSource = 'agent_p_ui' | 'cli';
 export type CaseReportStatus = 'solved' | 'partial' | 'failed';
 export type VerifierVerdictStatus = 'verified' | 'low' | 'rejected';
 
@@ -107,7 +107,7 @@ export function buildCaseBrief(opts: BuildCaseBriefOptions): CaseBrief {
   return {
     case_id: caseId,
     created_at: createdAt,
-    source: opts.source ?? 'rat_ui',
+    source: opts.source ?? 'agent_p_ui',
     question,
     evidence,
     attempts_tried: (opts.attemptsTried ?? []).filter((a) => a.trim().length > 0),

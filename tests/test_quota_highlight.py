@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat_core.lanes import quota_pool
-from rat_core.style import BOLD, C_BRIGHT
-from rat_core.ui.dock import _dock_quota_row
+from agent_p_core.lanes import quota_pool
+from agent_p_core.style import BOLD, C_BRIGHT
+from agent_p_core.ui.dock import _dock_quota_row
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -94,9 +94,9 @@ def test_selected_quota_without_data_says_so() -> None:
 def test_turn_spend_goes_to_the_quota_the_dock_marks(tmp_path, monkeypatch, agent, model, pool) -> None:
     from pathlib import Path
 
-    from rat_core.adapters.base import AgentResult
-    from rat_core.config import WakeupConfig
-    from rat_core.engine import WakeupEngine
+    from agent_p_core.adapters.base import AgentResult
+    from agent_p_core.config import WakeupConfig
+    from agent_p_core.engine import WakeupEngine
 
     class _Fake:
         name = "fake"
@@ -105,7 +105,7 @@ def test_turn_spend_goes_to_the_quota_the_dock_marks(tmp_path, monkeypatch, agen
             return AgentResult(stdout="done", stderr="", exit_code=0, diff="", tokens=5000, agent_name=agent)
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
-    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: _Fake())
+    monkeypatch.setattr("agent_p_core.engine.get_adapter", lambda *_a, **_kw: _Fake())
     charged: list = []
     monkeypatch.setattr(eng.store, "record_agy_usage", lambda lane, tok: charged.append(lane))
     proj = tmp_path / "proj"
@@ -115,7 +115,7 @@ def test_turn_spend_goes_to_the_quota_the_dock_marks(tmp_path, monkeypatch, agen
 
 
 def test_picker_line_shows_the_quota_under_the_cursor() -> None:
-    from rat_core.ui.dock import selected_quota_line
+    from agent_p_core.ui.dock import selected_quota_line
 
     eng = SimpleNamespace(store=_Store())
     assert _ANSI.sub("", selected_quota_line(eng, "agy-orch", "gemini-pro-orchestrator")) == \

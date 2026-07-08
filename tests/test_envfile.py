@@ -1,4 +1,4 @@
-"""Project .env from inside rat: keys are set at a hidden prompt, written only to <project>/.env, kept out of git,
+"""Project .env from inside Agent-P: keys are set at a hidden prompt, written only to <project>/.env, kept out of git,
 and handed to agent CLIs, the project check and `!` commands, never to a prompt or a log."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import envfile, lifeline
+from agent_p_core import envfile, lifeline
 
 
 def test_parse_handles_export_quotes_and_comments() -> None:
@@ -56,30 +56,30 @@ def test_ensure_ignored_skips_folders_outside_git(tmp_path: Path) -> None:
 
 
 def test_child_env_lets_the_project_file_win(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RAT_T_KEY", "from-shell")
-    envfile.set_key(tmp_path, "RAT_T_KEY", "from-file")
+    monkeypatch.setenv("AGENT_P_T_KEY", "from-shell")
+    envfile.set_key(tmp_path, "AGENT_P_T_KEY", "from-file")
     env = envfile.child_env(tmp_path)
-    assert env["RAT_T_KEY"] == "from-file" and env["PATH"] == os.environ["PATH"]
+    assert env["AGENT_P_T_KEY"] == "from-file" and env["PATH"] == os.environ["PATH"]
 
 
 def test_spawns_inside_a_project_get_its_env(tmp_path: Path) -> None:
-    envfile.set_key(tmp_path, "RAT_T_SECRET", "s3cret")
-    probe = [sys.executable, "-c", "import os; print(os.environ.get('RAT_T_SECRET', '-'))"]
+    envfile.set_key(tmp_path, "AGENT_P_T_SECRET", "s3cret")
+    probe = [sys.executable, "-c", "import os; print(os.environ.get('AGENT_P_T_SECRET', '-'))"]
     with envfile.use_project(tmp_path):
         p = lifeline.popen(probe, stdout=subprocess.PIPE, text=True)
         inside = p.communicate()[0].strip()
     p2 = lifeline.popen(probe, stdout=subprocess.PIPE, text=True)
     outside = p2.communicate()[0].strip()
     assert (inside, outside) == ("s3cret", "-")
-    assert "RAT_T_SECRET" not in os.environ
+    assert "AGENT_P_T_SECRET" not in os.environ
 
 
 def test_engine_turns_run_inside_their_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import rat_core.engine as engine_mod
-    from rat_core.adapters import AgentAdapter, AgentResult
-    from rat_core.config import WakeupConfig
+    import agent_p_core.engine as engine_mod
+    from agent_p_core.adapters import AgentAdapter, AgentResult
+    from agent_p_core.config import WakeupConfig
 
-    envfile.set_key(tmp_path, "RAT_T_SECRET", "s3cret")
+    envfile.set_key(tmp_path, "AGENT_P_T_SECRET", "s3cret")
     seen: dict = {}
 
     class Recorder(AgentAdapter):
@@ -95,5 +95,5 @@ def test_engine_turns_run_inside_their_project(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(engine_mod, "get_adapter", lambda *a, **k: Recorder())
     eng = engine_mod.WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     eng.execute_once("ollama", "hi", tmp_path, use_worktree=False)
-    assert seen["env"]["RAT_T_SECRET"] == "s3cret"
+    assert seen["env"]["AGENT_P_T_SECRET"] == "s3cret"
     assert "s3cret" not in "".join(p.read_text() for p in (tmp_path / "state").rglob("*") if p.is_file())

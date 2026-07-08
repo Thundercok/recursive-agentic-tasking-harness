@@ -85,7 +85,7 @@ describe('qaBridge', () => {
     const failFetch = (async () =>
       new Response(
         JSON.stringify({
-          error: 'Bộ hỏi đáp cục bộ (RAT Local SLM) chưa sẵn sàng và chưa cấu hình GEMINI_API_KEY.',
+          error: 'Bộ hỏi đáp cục bộ (Agent-P Local SLM) chưa sẵn sàng và chưa cấu hình GEMINI_API_KEY.',
         }),
         { status: 503, headers: { 'Content-Type': 'application/json' } }
       )) as typeof fetch;

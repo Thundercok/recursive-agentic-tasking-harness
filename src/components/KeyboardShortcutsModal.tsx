@@ -117,9 +117,9 @@ export function KeyboardShortcutsModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="rat-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(34,27,20,0.34)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
+      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(34,27,20,0.34)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
     >
-      <div className="rat-paper-sheet rat-popover-in flex max-h-[82vh] w-full max-w-[660px] flex-col overflow-hidden rounded-[22px]">
+      <div className="agent-p-paper-sheet agent-p-popover-in flex max-h-[82vh] w-full max-w-[660px] flex-col overflow-hidden rounded-[22px]">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dashed border-[var(--border-ink)]/65 px-4 py-3.5 sm:px-5">
           <div className="flex min-w-0 items-baseline gap-2.5">
@@ -272,7 +272,7 @@ export function KeyboardShortcutsModal({
                           data-highlighted={isHighlighted ? 'true' : 'false'}
                           className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors sm:flex-nowrap ${
                             isHighlighted
-                              ? 'rat-shortcut-row--highlighted'
+                              ? 'agent-p-shortcut-row--highlighted'
                               : 'hover:bg-[var(--bg-elevated)]/65'
                           }`}
                         >
@@ -309,7 +309,7 @@ export function KeyboardShortcutsModal({
                                 ) : (
                                   <kbd
                                     key={`${item.id}-key-${kIdx}`}
-                                    className="rat-shortcut-keycap font-mono-tabular"
+                                    className="agent-p-shortcut-keycap font-mono-tabular"
                                   >
                                     {k}
                                   </kbd>

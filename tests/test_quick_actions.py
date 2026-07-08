@@ -1,4 +1,4 @@
-"""/env and /do: set a key the agent asked for, run a command it suggested or open a link, without leaving rat."""
+"""/env and /do: set a key the agent asked for, run a command it suggested or open a link, without leaving Agent-P."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,15 +6,15 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from rat_core import envfile
-from rat_core.commands import CommandContext, dispatch_command
-from rat_core.commands import cmd_env
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.quick_actions import Action, extract_actions
-from rat_core.runtime import ExecutionManager
-from rat_core.session import SessionManager
-from rat_core.ui import ShellEventView
+from agent_p_core import envfile
+from agent_p_core.commands import CommandContext, dispatch_command
+from agent_p_core.commands import cmd_env
+from agent_p_core.config import WakeupConfig
+from agent_p_core.engine import WakeupEngine
+from agent_p_core.quick_actions import Action, extract_actions
+from agent_p_core.runtime import ExecutionManager
+from agent_p_core.session import SessionManager
+from agent_p_core.ui import ShellEventView
 
 # Trimmed from a real agy reply (wip-agent-harness, 2026-12-08).
 REPLY = """ADC is now set up, but billing is off.
@@ -28,7 +28,7 @@ REPLY = """ADC is now set up, but billing is off.
 export MODEL_PROXY_URL=<your url>
 kit/model_proxy/start.sh
 ```
-Files: `rat_core/engine.py`, value `42`, word `ok`.
+Files: `agent_p_core/engine.py`, value `42`, word `ok`.
 """
 
 
@@ -50,7 +50,7 @@ def _project(tmp_path: Path) -> Path:
 
 def test_extracts_keys_commands_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     on_path = {"gcloud", "uv"}
-    monkeypatch.setattr("rat_core.quick_actions.shutil.which", lambda b: f"/bin/{b}" if b in on_path else None)
+    monkeypatch.setattr("agent_p_core.quick_actions.shutil.which", lambda b: f"/bin/{b}" if b in on_path else None)
     acts = extract_actions(REPLY, _project(tmp_path))
     assert [(a.kind, a.value) for a in acts] == [
         ("env", "GEMINI_API_KEY"),
@@ -128,12 +128,12 @@ def _files(root: Path, *rels: str) -> None:
 
 
 def test_extracts_files_the_reply_names_that_exist(tmp_path: Path) -> None:
-    _files(tmp_path, "rat_core/engine.py", "README.md")
-    text = ("The bug is in `rat_core/engine.py:120`; README.md explains it. "
+    _files(tmp_path, "agent_p_core/engine.py", "README.md")
+    text = ("The bug is in `agent_p_core/engine.py:120`; README.md explains it. "
             "Also see `missing/file.py`, os.path and https://example.com/a.py.")
     acts = extract_actions(text, tmp_path)
     assert [(a.kind, a.value) for a in acts if a.kind == "file"] == [
-        ("file", "rat_core/engine.py:120"),
+        ("file", "agent_p_core/engine.py:120"),
         ("file", "README.md"),
     ]
     assert Action("file", "README.md").label == "edit README.md"
@@ -152,9 +152,9 @@ def test_files_outside_the_project_are_skipped(tmp_path: Path) -> None:
 
 
 def test_do_opens_a_named_file_at_its_line(ctx, monkeypatch) -> None:
-    _files(ctx.cwd, "rat_core/engine.py")
-    monkeypatch.setattr(cmd_env, "last_reply", lambda _ctx: "Fix `rat_core/engine.py:120`.")
+    _files(ctx.cwd, "agent_p_core/engine.py")
+    monkeypatch.setattr(cmd_env, "last_reply", lambda _ctx: "Fix `agent_p_core/engine.py:120`.")
     opened: list = []
     monkeypatch.setattr(cmd_env, "open_in_editor", lambda target, cwd: opened.append((target, cwd)))
     dispatch_command("/do 1", ctx)
-    assert opened == [("rat_core/engine.py:120", ctx.cwd)]
+    assert opened == [("agent_p_core/engine.py:120", ctx.cwd)]

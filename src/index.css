@@ -2,7 +2,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   RAT Desk V1.0.0 — Tactile Linen Stationery & Studio Notebook Aesthetic
+   Agent-P Desk V1.0.0 — Tactile Linen Stationery & Studio Notebook Aesthetic
    Inspired by purpl by tinyant: double-inked cream paper frames, die-cut
    sticker buttons, watercolor linen contours, cotton weave grain, Patrick Hand
    greetings, dashed ASK slips — 100% GPU-native CSS (zero SVG turbulence lag)
@@ -200,7 +200,7 @@ html.dark {
    Warm Linen Watercolor Contours & Cotton Paper Weave (GPU-native CSS)
    ============================================================================ */
 
-.rat-desk-backdrop {
+.agent-p-desk-backdrop {
   background-color: var(--bg-canvas);
   background-image:
     /* Fine woven peasant-linen cross-grain */
@@ -226,7 +226,7 @@ html.dark {
     linear-gradient(148deg, #f3ecde 0%, #ede3d0 52%, #e8dcc5 100%);
 }
 
-html.dark .rat-desk-backdrop {
+html.dark .agent-p-desk-backdrop {
   background-color: var(--bg-canvas);
   background-image:
     repeating-linear-gradient(
@@ -250,7 +250,7 @@ html.dark .rat-desk-backdrop {
 }
 
 /* Subtle notebook dot-grid reading surface */
-.rat-notebook-paper {
+.agent-p-notebook-paper {
   background-color: var(--bg-surface);
   background-image: radial-gradient(var(--dot-tooth) 1px, transparent 1px);
   background-size: 20px 20px;
@@ -284,7 +284,7 @@ html.dark .rat-desk-backdrop {
 /* Companion Card shell owns hover state, pointer CSS vars, and live aspect-ratio
    bleed geometry so the masked watercolor/ink-blot aura stays centered and never
    clips on mobile or wide desktop viewports */
-.rat-companion-shell {
+.agent-p-companion-shell {
   position: relative;
   isolation: isolate;
   --ink-x: 50%;
@@ -299,7 +299,7 @@ html.dark .rat-desk-backdrop {
 }
 
 @media (max-width: 640px) {
-  .rat-companion-shell {
+  .agent-p-companion-shell {
     --bleed-inset-x: 16px;
     --bleed-inset-y: 36px;
     --bleed-mask-rx: 46.5%;
@@ -310,7 +310,7 @@ html.dark .rat-desk-backdrop {
 }
 
 /* Soft organic watercolor & wet-edge ink-blot bleed blooming strictly outward from the border */
-.rat-companion-bleed {
+.agent-p-companion-bleed {
   position: absolute;
   inset: calc(var(--bleed-inset-y) * -1) calc(var(--bleed-inset-x) * -1);
   z-index: 0;
@@ -359,18 +359,18 @@ html.dark .rat-desk-backdrop {
   will-change: opacity, transform;
 }
 
-.rat-companion-shell:focus-within .rat-companion-bleed {
+.agent-p-companion-shell:focus-within .agent-p-companion-bleed {
   opacity: 0.85;
   transform: scale(1);
 }
 
-.rat-companion-shell:hover .rat-companion-bleed {
+.agent-p-companion-shell:hover .agent-p-companion-bleed {
   opacity: 1;
   transform: scale(1.012);
 }
 
 /* Middle-tier Floating Desk Sheet frame (between Ask-only Companion Card and Full-Screen Workbench) */
-.rat-floating-sheet {
+.agent-p-floating-sheet {
   background-color: var(--bg-surface);
   border: 1.5px solid var(--line);
   border-radius: 22px;
@@ -380,7 +380,7 @@ html.dark .rat-desk-backdrop {
     var(--sheet-shadow);
 }
 
-html.dark .rat-floating-sheet {
+html.dark .agent-p-floating-sheet {
   border-color: var(--border-strong);
   box-shadow:
     0 0 0 4px var(--sticker-rim),
@@ -389,7 +389,7 @@ html.dark .rat-floating-sheet {
 }
 
 /* Iconic double-inked Companion Notebook Card with warm ivory vinyl halo */
-.rat-companion-card {
+.agent-p-companion-card {
   position: relative;
   z-index: 10;
   background-color: var(--bg-surface);
@@ -409,7 +409,7 @@ html.dark .rat-floating-sheet {
     box-shadow 260ms var(--ease-out);
 }
 
-.rat-companion-shell:hover .rat-companion-card {
+.agent-p-companion-shell:hover .agent-p-companion-card {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--line) 48%);
   box-shadow:
     0 0 0 5px var(--sticker-rim),
@@ -418,7 +418,7 @@ html.dark .rat-floating-sheet {
     0 3px 0 rgba(58, 46, 36, 0.08);
 }
 
-html.dark .rat-companion-bleed {
+html.dark .agent-p-companion-bleed {
   background-image:
     radial-gradient(
       175px 125px at var(--ink-x) var(--ink-y),
@@ -436,7 +436,7 @@ html.dark .rat-companion-bleed {
     radial-gradient(20% 28% at 15% 79%, rgba(188, 174, 152, 0.17) 0%, transparent 80%);
 }
 
-html.dark .rat-companion-card {
+html.dark .agent-p-companion-card {
   background-image:
     radial-gradient(var(--dot-tooth) 1px, transparent 1px),
     radial-gradient(70% 55% at 0% 0%, rgba(130, 184, 149, 0.07) 0%, transparent 60%),
@@ -448,7 +448,7 @@ html.dark .rat-companion-card {
     var(--sheet-shadow);
 }
 
-html.dark .rat-companion-shell:hover .rat-companion-card {
+html.dark .agent-p-companion-shell:hover .agent-p-companion-card {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--border-strong) 54%);
   box-shadow:
     0 0 0 4px var(--sticker-rim),
@@ -458,7 +458,7 @@ html.dark .rat-companion-shell:hover .rat-companion-card {
 }
 
 /* Double-inked floating popovers & toasts */
-.rat-paper-sheet {
+.agent-p-paper-sheet {
   background-color: var(--bg-surface);
   border: 1.5px solid var(--line);
   box-shadow:
@@ -467,7 +467,7 @@ html.dark .rat-companion-shell:hover .rat-companion-card {
     var(--paper-shadow);
 }
 
-html.dark .rat-paper-sheet {
+html.dark .agent-p-paper-sheet {
   border-color: var(--border-strong);
   box-shadow:
     0 0 0 2.5px var(--sticker-rim),
@@ -475,27 +475,27 @@ html.dark .rat-paper-sheet {
     var(--paper-shadow);
 }
 
-.rat-sheet {
+.agent-p-sheet {
   background-color: var(--bg-surface);
   border: 1px solid var(--border);
 }
 
 /* Signature dashed ASK stationery slip for user prompts */
-.rat-ask-slip {
+.agent-p-ask-slip {
   background-color: color-mix(in srgb, var(--bg-elevated) 54%, var(--sticker) 46%);
   border: 1.5px dashed var(--border-strong);
   border-radius: 16px;
   box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.7);
 }
 
-html.dark .rat-ask-slip {
+html.dark .agent-p-ask-slip {
   background-color: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-surface) 22%);
   border-color: var(--border-strong);
   box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.05);
 }
 
 /* Matching warm cream dashed stationery slip for assistant replies */
-.rat-reply-slip {
+.agent-p-reply-slip {
   background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
   border: 1.5px dashed var(--border-ink);
   border-radius: 18px;
@@ -504,7 +504,7 @@ html.dark .rat-ask-slip {
     0 2px 10px rgba(47, 39, 30, 0.045);
 }
 
-html.dark .rat-reply-slip {
+html.dark .agent-p-reply-slip {
   background-color: color-mix(in srgb, var(--bg-surface) 88%, var(--sticker) 12%);
   border-color: var(--border-ink);
   box-shadow:
@@ -513,7 +513,7 @@ html.dark .rat-reply-slip {
 }
 
 /* Tactile "You Decide" warm marigold stationery slip (no thick left bar) */
-.rat-decide-box {
+.agent-p-decide-box {
   background-color: color-mix(in srgb, var(--warn-subtle) 78%, var(--sticker) 22%);
   border: 1.5px dashed color-mix(in srgb, var(--warn) 58%, var(--border-strong) 42%);
   border-radius: 16px;
@@ -522,13 +522,13 @@ html.dark .rat-reply-slip {
     0 2px 8px rgba(154, 102, 20, 0.06);
 }
 
-.rat-decide-box--settled {
+.agent-p-decide-box--settled {
   background-color: color-mix(in srgb, var(--bg-elevated) 55%, var(--sticker) 45%);
   border-color: var(--border-ink);
   box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.65);
 }
 
-html.dark .rat-decide-box {
+html.dark .agent-p-decide-box {
   background-color: color-mix(in srgb, var(--warn-subtle) 72%, var(--bg-surface) 28%);
   border-color: color-mix(in srgb, var(--warn) 52%, var(--border-strong) 48%);
   box-shadow:
@@ -536,13 +536,13 @@ html.dark .rat-decide-box {
     0 3px 10px rgba(0, 0, 0, 0.22);
 }
 
-html.dark .rat-decide-box--settled {
+html.dark .agent-p-decide-box--settled {
   background-color: color-mix(in srgb, var(--bg-elevated) 68%, var(--bg-surface) 32%);
   border-color: var(--border-ink);
   box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.04);
 }
 
-.rat-decide-option {
+.agent-p-decide-option {
   display: flex;
   width: 100%;
   align-items: center;
@@ -561,29 +561,29 @@ html.dark .rat-decide-box--settled {
     box-shadow 140ms var(--ease-out);
 }
 
-.rat-decide-option:hover:not(:disabled) {
+.agent-p-decide-option:hover:not(:disabled) {
   background-color: var(--bg-elevated);
   border-color: var(--line);
   transform: translateY(-1px);
   box-shadow: 0 2px 0 var(--sticker-edge);
 }
 
-.rat-decide-option:active:not(:disabled) {
+.agent-p-decide-option:active:not(:disabled) {
   transform: translateY(0.5px);
   box-shadow: 0 0.5px 0 var(--sticker-edge);
 }
 
-.rat-decide-option--recommended {
+.agent-p-decide-option--recommended {
   border-color: color-mix(in srgb, var(--ok) 58%, var(--border-ink) 42%);
   background-color: color-mix(in srgb, var(--ok-subtle) 58%, var(--sticker) 42%);
 }
 
-.rat-decide-option--recommended:hover:not(:disabled) {
+.agent-p-decide-option--recommended:hover:not(:disabled) {
   border-color: var(--ok);
   background-color: color-mix(in srgb, var(--ok-subtle) 84%, var(--sticker) 16%);
 }
 
-.rat-decide-key {
+.agent-p-decide-key {
   display: inline-flex;
   height: 1.5rem;
   width: 1.5rem;
@@ -599,23 +599,23 @@ html.dark .rat-decide-box--settled {
   line-height: 1;
 }
 
-.rat-decide-option--recommended .rat-decide-key {
+.agent-p-decide-option--recommended .agent-p-decide-key {
   border-color: color-mix(in srgb, var(--ok) 68%, var(--border-strong) 32%);
   color: var(--ok);
 }
 
-html.dark .rat-decide-option {
+html.dark .agent-p-decide-option {
   background-color: color-mix(in srgb, var(--sticker) 88%, var(--bg-surface) 12%);
   border-color: var(--border-ink);
 }
 
-html.dark .rat-decide-option--recommended {
+html.dark .agent-p-decide-option--recommended {
   border-color: color-mix(in srgb, var(--ok) 54%, var(--border-strong) 46%);
   background-color: color-mix(in srgb, var(--ok-subtle) 52%, var(--sticker) 48%);
 }
 
 /* Tactile stationery keycap & live combo spotlight in KeyboardShortcutsModal */
-.rat-shortcut-keycap {
+.agent-p-shortcut-keycap {
   display: inline-flex;
   min-width: 1.55rem;
   height: 1.55rem;
@@ -633,18 +633,18 @@ html.dark .rat-decide-option--recommended {
   white-space: nowrap;
 }
 
-html.dark .rat-shortcut-keycap {
+html.dark .agent-p-shortcut-keycap {
   background-color: color-mix(in srgb, var(--sticker) 90%, var(--bg-surface) 10%);
   border-color: var(--border-strong);
 }
 
-.rat-shortcut-row--highlighted {
+.agent-p-shortcut-row--highlighted {
   background-color: color-mix(in srgb, var(--accent-subtle) 88%, var(--sticker) 12%);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 /* Cohesive handcrafted stationery composer writing well */
-.rat-composer-well {
+.agent-p-composer-well {
   background-color: var(--sticker);
   border: 1.5px solid color-mix(in srgb, var(--line) 74%, var(--border-ink) 26%);
   border-radius: 18px;
@@ -657,7 +657,7 @@ html.dark .rat-shortcut-keycap {
     background-color 160ms var(--ease-out);
 }
 
-.rat-composer-well:focus-within {
+.agent-p-composer-well:focus-within {
   border-color: var(--line);
   box-shadow:
     inset 0 1px 0 rgba(255, 253, 247, 0.95),
@@ -665,7 +665,7 @@ html.dark .rat-shortcut-keycap {
     0 2px 0 rgba(68, 56, 44, 0.09);
 }
 
-html.dark .rat-composer-well {
+html.dark .agent-p-composer-well {
   background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
   border-color: var(--border-strong);
   box-shadow:
@@ -673,7 +673,7 @@ html.dark .rat-composer-well {
     0 2px 0 rgba(0, 0, 0, 0.28);
 }
 
-html.dark .rat-composer-well:focus-within {
+html.dark .agent-p-composer-well:focus-within {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong) 40%);
   box-shadow:
     inset 0 1px 0 rgba(243, 236, 224, 0.06),
@@ -681,17 +681,17 @@ html.dark .rat-composer-well:focus-within {
     0 2px 0 rgba(0, 0, 0, 0.34);
 }
 
-.rat-composer-well[data-dragging='true'] {
+.agent-p-composer-well[data-dragging='true'] {
   border-color: var(--accent);
   background-color: var(--accent-subtle);
 }
 
-.rat-composer-rail {
+.agent-p-composer-rail {
   border-top: 1px dashed var(--border-ink);
 }
 
 /* Snug, content-hugging inline popover trigger for composer toolbar */
-.rat-inline-trigger {
+.agent-p-inline-trigger {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -705,13 +705,13 @@ html.dark .rat-composer-well:focus-within {
     color 140ms var(--ease-out);
 }
 
-.rat-inline-trigger:hover,
-.rat-inline-trigger[aria-expanded='true'] {
+.agent-p-inline-trigger:hover,
+.agent-p-inline-trigger[aria-expanded='true'] {
   background-color: var(--bg-elevated);
 }
 
 /* Handcrafted faded, slightly tilted ink-pad rubber stamp (verified / draft / rejected) */
-@keyframes rat-stamp-press {
+@keyframes agent-p-stamp-press {
   0% {
     opacity: 0;
     transform: translate3d(10px, -6px, 0) scale(1.18) rotate(calc(var(--stamp-tilt, -2deg) - 4deg));
@@ -726,7 +726,7 @@ html.dark .rat-composer-well:focus-within {
   }
 }
 
-.rat-rubber-stamp {
+.agent-p-rubber-stamp {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -746,7 +746,7 @@ html.dark .rat-composer-well:focus-within {
   filter: drop-shadow(0 0 0 rgba(47, 39, 30, 0));
   will-change: transform, opacity;
   /* Use backwards fill so the press-in keyframe yields cleanly to :hover CSS transitions */
-  animation: rat-stamp-press 240ms var(--ease-out) backwards;
+  animation: agent-p-stamp-press 240ms var(--ease-out) backwards;
   /* Subtle dry ink-pad speckle without SVG filter overhead */
   background-image:
     radial-gradient(rgba(255, 253, 247, 0.34) 0.7px, transparent 0.7px),
@@ -759,20 +759,20 @@ html.dark .rat-composer-well:focus-within {
     filter 180ms var(--ease-out);
 }
 
-.rat-reply-slip:hover .rat-rubber-stamp,
-[data-rubber-stamped='true']:hover .rat-rubber-stamp {
+.agent-p-reply-slip:hover .agent-p-rubber-stamp,
+[data-rubber-stamped='true']:hover .agent-p-rubber-stamp {
   opacity: 0.94;
   transform: translate3d(0, -2.5px, 0) scale(1.035) rotate(calc(var(--stamp-tilt) * 0.72));
   filter: drop-shadow(0 3px 4px rgba(47, 39, 30, 0.14));
 }
 
-.rat-rubber-stamp:hover {
+.agent-p-rubber-stamp:hover {
   opacity: 0.98;
   transform: translate3d(0, -3px, 0) scale(1.05) rotate(calc(var(--stamp-tilt) * 0.55));
   filter: drop-shadow(0 4px 5px rgba(47, 39, 30, 0.18));
 }
 
-.rat-rubber-stamp__inner {
+.agent-p-rubber-stamp__inner {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
@@ -782,15 +782,15 @@ html.dark .rat-composer-well:focus-within {
   line-height: 1;
 }
 
-.rat-rubber-stamp--compact {
+.agent-p-rubber-stamp--compact {
   font-size: 11px;
 }
 
-.rat-rubber-stamp--compact .rat-rubber-stamp__inner {
+.agent-p-rubber-stamp--compact .agent-p-rubber-stamp__inner {
   padding: 0.08rem 0.38rem;
 }
 
-.rat-rubber-stamp--verified {
+.agent-p-rubber-stamp--verified {
   --stamp-tilt: -2.4deg;
   --stamp-opacity: 0.8;
   color: var(--ok);
@@ -798,7 +798,7 @@ html.dark .rat-composer-well:focus-within {
 }
 
 /* Official agent-reviewed stamp: archival blue ink + crisp formal upright frame */
-.rat-rubber-stamp--signed {
+.agent-p-rubber-stamp--signed {
   --stamp-tilt: -0.6deg;
   --stamp-opacity: 0.86;
   color: var(--signed);
@@ -806,41 +806,41 @@ html.dark .rat-composer-well:focus-within {
   letter-spacing: 0.12em;
 }
 
-.rat-rubber-stamp--signed .rat-rubber-stamp__inner {
+.agent-p-rubber-stamp--signed .agent-p-rubber-stamp__inner {
   border-style: solid;
   border-color: color-mix(in srgb, currentColor 54%, transparent);
 }
 
-.rat-rubber-stamp--draft {
+.agent-p-rubber-stamp--draft {
   --stamp-tilt: 1.9deg;
   --stamp-opacity: 0.72;
   color: color-mix(in srgb, var(--warn) 76%, var(--muted) 24%);
   background-color: color-mix(in srgb, var(--warn-subtle) 70%, transparent);
 }
 
-.rat-rubber-stamp--rejected {
+.agent-p-rubber-stamp--rejected {
   --stamp-tilt: -1.8deg;
   --stamp-opacity: 0.82;
   color: var(--danger);
   background-color: color-mix(in srgb, var(--danger-subtle) 82%, transparent);
 }
 
-html.dark .rat-rubber-stamp {
+html.dark .agent-p-rubber-stamp {
   background-image:
     radial-gradient(rgba(25, 22, 19, 0.34) 0.7px, transparent 0.7px),
     radial-gradient(rgba(25, 22, 19, 0.22) 0.6px, transparent 0.6px);
 }
 
-html.dark .rat-reply-slip:hover .rat-rubber-stamp,
-html.dark [data-rubber-stamped='true']:hover .rat-rubber-stamp {
+html.dark .agent-p-reply-slip:hover .agent-p-rubber-stamp,
+html.dark [data-rubber-stamped='true']:hover .agent-p-rubber-stamp {
   filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.36));
 }
 
-html.dark .rat-rubber-stamp:hover {
+html.dark .agent-p-rubber-stamp:hover {
   filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.44));
 }
 
-.rat-verified-stamp {
+.agent-p-verified-stamp {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -853,21 +853,21 @@ html.dark .rat-rubber-stamp:hover {
 }
 
 /* Quiet reusable chips & nav tracks */
-.rat-soft-chip {
+.agent-p-soft-chip {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-ink);
   border-radius: 10px;
 }
 
-.rat-nav-track {
+.agent-p-nav-track {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
 
 /* Die-cut tactile sticker button (purpl-inspired crisp ink border + ivory vinyl rim) */
-.rat-hand-btn,
-.rat-sticker-btn {
+.agent-p-hand-btn,
+.agent-p-sticker-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -892,8 +892,8 @@ html.dark .rat-rubber-stamp:hover {
     transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-html.dark .rat-hand-btn,
-html.dark .rat-sticker-btn {
+html.dark .agent-p-hand-btn,
+html.dark .agent-p-sticker-btn {
   border-color: var(--border-strong);
   box-shadow:
     0 0 0 1.5px var(--sticker-rim),
@@ -901,8 +901,8 @@ html.dark .rat-sticker-btn {
     0 4px 10px -3px rgba(0, 0, 0, 0.48);
 }
 
-.rat-hand-btn:hover:not(:disabled),
-.rat-sticker-btn:hover:not(:disabled) {
+.agent-p-hand-btn:hover:not(:disabled),
+.agent-p-sticker-btn:hover:not(:disabled) {
   background-color: var(--bg-elevated);
   transform: translate3d(0, -1.5px, 0) scale(1.035);
   box-shadow:
@@ -911,16 +911,16 @@ html.dark .rat-sticker-btn {
     0 8px 14px -4px rgba(47, 39, 30, 0.19);
 }
 
-html.dark .rat-hand-btn:hover:not(:disabled),
-html.dark .rat-sticker-btn:hover:not(:disabled) {
+html.dark .agent-p-hand-btn:hover:not(:disabled),
+html.dark .agent-p-sticker-btn:hover:not(:disabled) {
   box-shadow:
     0 0 0 1.5px var(--sticker-rim),
     0 4px 0 var(--sticker-edge),
     0 8px 16px -4px rgba(0, 0, 0, 0.58);
 }
 
-.rat-hand-btn:active:not(:disabled),
-.rat-sticker-btn:active:not(:disabled) {
+.agent-p-hand-btn:active:not(:disabled),
+.agent-p-sticker-btn:active:not(:disabled) {
   transform: translate3d(0, 2px, 0) scale(0.955);
   box-shadow:
     0 0 0 2px var(--sticker-rim),
@@ -933,62 +933,62 @@ html.dark .rat-sticker-btn:hover:not(:disabled) {
     transform 75ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
-html.dark .rat-hand-btn:active:not(:disabled),
-html.dark .rat-sticker-btn:active:not(:disabled) {
+html.dark .agent-p-hand-btn:active:not(:disabled),
+html.dark .agent-p-sticker-btn:active:not(:disabled) {
   box-shadow:
     0 0 0 1.5px var(--sticker-rim),
     0 0.5px 0 var(--sticker-edge),
     inset 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
-.rat-hand-btn-soft {
+.agent-p-hand-btn-soft {
   background-color: color-mix(in srgb, var(--accent-subtle) 85%, var(--sticker) 15%);
   border-color: color-mix(in srgb, var(--accent) 70%, var(--line) 30%);
   color: var(--ink);
 }
 
-.rat-hand-btn-soft:hover:not(:disabled) {
+.agent-p-hand-btn-soft:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--accent-subtle) 100%, var(--bg-elevated) 20%);
 }
 
-.rat-hand-btn-signed {
+.agent-p-hand-btn-signed {
   background-color: color-mix(in srgb, var(--signed-subtle) 90%, var(--sticker) 10%);
   border-color: color-mix(in srgb, var(--signed) 72%, var(--line) 28%);
   color: var(--signed);
 }
 
-.rat-hand-btn-signed:hover:not(:disabled) {
+.agent-p-hand-btn-signed:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--signed-subtle) 100%, var(--bg-elevated) 16%);
 }
 
-.rat-hand-btn-primary {
+.agent-p-hand-btn-primary {
   background-color: var(--accent);
   border-color: var(--accent-hover);
   color: var(--accent-fg);
 }
 
-.rat-hand-btn-primary:hover:not(:disabled) {
+.agent-p-hand-btn-primary:hover:not(:disabled) {
   background-color: var(--accent-hover);
 }
 
-.rat-hand-btn-danger {
+.agent-p-hand-btn-danger {
   background-color: var(--danger-subtle);
   border-color: var(--danger);
   color: var(--danger);
 }
 
-.rat-hand-btn-danger:hover:not(:disabled) {
+.agent-p-hand-btn-danger:hover:not(:disabled) {
   background-color: var(--danger);
   border-color: var(--danger);
   color: #fffdf7;
 }
 
-html.dark .rat-hand-btn-danger:hover:not(:disabled) {
+html.dark .agent-p-hand-btn-danger:hover:not(:disabled) {
   color: #191613;
 }
 
 /* Segmented Sun / Moon sticker toggle */
-.rat-sunmoon-toggle {
+.agent-p-sunmoon-toggle {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1001,7 +1001,7 @@ html.dark .rat-hand-btn-danger:hover:not(:disabled) {
     0 2px 0 var(--sticker-edge);
 }
 
-html.dark .rat-sunmoon-toggle {
+html.dark .agent-p-sunmoon-toggle {
   border-color: var(--border-strong);
   box-shadow:
     0 0 0 1.5px var(--sticker-rim),
@@ -1012,7 +1012,7 @@ html.dark .rat-sunmoon-toggle {
    Compositor-Only Motion Primitives (<= 220ms, transform + opacity only)
    ============================================================================ */
 
-@keyframes rat-fade-in {
+@keyframes agent-p-fade-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -1024,10 +1024,10 @@ html.dark .rat-sunmoon-toggle {
 }
 
 .workspace-fade-in {
-  animation: rat-fade-in 180ms var(--ease-out) both;
+  animation: agent-p-fade-in 180ms var(--ease-out) both;
 }
 
-@keyframes rat-surface-expand {
+@keyframes agent-p-surface-expand {
   0% {
     opacity: 0;
     transform: translate3d(0, 6px, 0) scale(0.985);
@@ -1042,12 +1042,12 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-surface-expand {
+.agent-p-surface-expand {
   will-change: transform, opacity;
-  animation: rat-surface-expand 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-surface-expand 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes rat-popover-in {
+@keyframes agent-p-popover-in {
   from {
     opacity: 0;
     transform: translateY(-4px) scale(0.985);
@@ -1058,11 +1058,11 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-popover-in {
-  animation: rat-popover-in 150ms var(--ease-out) both;
+.agent-p-popover-in {
+  animation: agent-p-popover-in 150ms var(--ease-out) both;
 }
 
-@keyframes rat-drawer-slide {
+@keyframes agent-p-drawer-slide {
   from {
     opacity: 0;
     transform: translateX(16px);
@@ -1073,11 +1073,11 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-drawer-slide {
-  animation: rat-drawer-slide 190ms var(--ease-out) both;
+.agent-p-drawer-slide {
+  animation: agent-p-drawer-slide 190ms var(--ease-out) both;
 }
 
-@keyframes rat-backdrop-fade {
+@keyframes agent-p-backdrop-fade {
   from {
     opacity: 0;
   }
@@ -1086,12 +1086,12 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-backdrop-fade {
-  animation: rat-backdrop-fade 160ms ease-out both;
+.agent-p-backdrop-fade {
+  animation: agent-p-backdrop-fade 160ms ease-out both;
 }
 
 /* Real-time multi-agent race beacon progress animation (compositor-safe) */
-@keyframes rat-verify-ripple {
+@keyframes agent-p-verify-ripple {
   0% {
     transform: scale(0.92);
     opacity: 0.72;
@@ -1106,7 +1106,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-race-beacon {
+@keyframes agent-p-race-beacon {
   0% {
     transform: translateX(-110%);
     opacity: 0.35;
@@ -1120,7 +1120,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-lane-dot-pulse {
+@keyframes agent-p-lane-dot-pulse {
   0%,
   100% {
     transform: scale(0.9);
@@ -1132,21 +1132,21 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-verify-ripple {
-  animation: rat-verify-ripple 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+.agent-p-verify-ripple {
+  animation: agent-p-verify-ripple 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-.rat-race-beacon {
+.agent-p-race-beacon {
   will-change: transform, opacity;
-  animation: rat-race-beacon 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation: agent-p-race-beacon 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
-.rat-lane-dot-pulse {
+.agent-p-lane-dot-pulse {
   will-change: transform, opacity;
-  animation: rat-lane-dot-pulse 1.2s ease-in-out infinite;
+  animation: agent-p-lane-dot-pulse 1.2s ease-in-out infinite;
 }
 
-@keyframes rat-caret-blink {
+@keyframes agent-p-caret-blink {
   0%,
   100% {
     opacity: 1;
@@ -1164,11 +1164,11 @@ html.dark .rat-sunmoon-toggle {
   vertical-align: -0.15em;
   border-radius: 2px;
   background-color: var(--accent);
-  animation: rat-caret-blink 0.95s ease-in-out infinite;
+  animation: agent-p-caret-blink 0.95s ease-in-out infinite;
 }
 
 /* Tactile paper-tear & physical notebook-opening expansion choreography */
-@keyframes rat-workbench-unfold {
+@keyframes agent-p-workbench-unfold {
   0% {
     opacity: 0.12;
     transform: translate3d(0, 8px, 0) scale(0.982);
@@ -1187,12 +1187,12 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-workbench-unfold {
+.agent-p-workbench-unfold {
   will-change: transform, opacity;
-  animation: rat-workbench-unfold 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-workbench-unfold 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes rat-tear-sheet-left {
+@keyframes agent-p-tear-sheet-left {
   0% {
     transform: translate3d(0, 0, 0) rotate(0deg);
     opacity: 0.99;
@@ -1219,7 +1219,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-tear-sheet-right {
+@keyframes agent-p-tear-sheet-right {
   0% {
     transform: translate3d(0, 0, 0) rotate(0deg);
     opacity: 0.99;
@@ -1246,7 +1246,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-tear-seam-line {
+@keyframes agent-p-tear-seam-line {
   0% {
     opacity: 0;
     transform: translate3d(-50%, 0, 0) scaleY(0.06);
@@ -1269,7 +1269,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-tear-seam-glow {
+@keyframes agent-p-tear-seam-glow {
   0% {
     opacity: 0;
     transform: translate3d(-50%, 0, 0) scaleX(0.35);
@@ -1288,7 +1288,7 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-@keyframes rat-tear-fleck {
+@keyframes agent-p-tear-fleck {
   0% {
     opacity: 0;
     transform: translate3d(-50%, 0, 0) rotate(0deg) scale(0.55);
@@ -1335,25 +1335,25 @@ html.dark .rat-sunmoon-toggle {
   }
 }
 
-.rat-tear-sheet-left {
+.agent-p-tear-sheet-left {
   will-change: transform, opacity;
   transform-origin: left center;
-  animation: rat-tear-sheet-left 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
+  animation: agent-p-tear-sheet-left 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
 }
 
-.rat-tear-sheet-right {
+.agent-p-tear-sheet-right {
   will-change: transform, opacity;
   transform-origin: right center;
-  animation: rat-tear-sheet-right 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
+  animation: agent-p-tear-sheet-right 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
 }
 
-.rat-tear-seam-line {
+.agent-p-tear-seam-line {
   will-change: transform, opacity;
   transform-origin: center top;
-  animation: rat-tear-seam-line 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-tear-seam-line 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.rat-tear-seam-glow {
+.agent-p-tear-seam-glow {
   will-change: transform, opacity;
   background: linear-gradient(
     90deg,
@@ -1361,43 +1361,43 @@ html.dark .rat-sunmoon-toggle {
     var(--sticker-rim) 50%,
     transparent 100%
   );
-  animation: rat-tear-seam-glow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-tear-seam-glow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.rat-tear-fleck {
+.agent-p-tear-fleck {
   will-change: transform, opacity;
-  animation: rat-tear-fleck 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-tear-fleck 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-fade-in,
-  .rat-surface-expand,
-  .rat-workbench-unfold,
-  .rat-tear-sheet-left,
-  .rat-tear-sheet-right,
-  .rat-tear-seam-line,
-  .rat-tear-seam-glow,
-  .rat-tear-fleck,
-  .rat-companion-card,
-  .rat-companion-bleed,
-  .rat-popover-in,
-  .rat-drawer-slide,
-  .rat-backdrop-fade,
-  .rat-verify-ripple,
-  .rat-race-beacon,
-  .rat-lane-dot-pulse,
+  .agent-p-surface-expand,
+  .agent-p-workbench-unfold,
+  .agent-p-tear-sheet-left,
+  .agent-p-tear-sheet-right,
+  .agent-p-tear-seam-line,
+  .agent-p-tear-seam-glow,
+  .agent-p-tear-fleck,
+  .agent-p-companion-card,
+  .agent-p-companion-bleed,
+  .agent-p-popover-in,
+  .agent-p-drawer-slide,
+  .agent-p-backdrop-fade,
+  .agent-p-verify-ripple,
+  .agent-p-race-beacon,
+  .agent-p-lane-dot-pulse,
   .stream-caret,
-  .rat-rubber-stamp,
-  .rat-hand-btn,
-  .rat-sticker-btn,
-  .rat-decide-option {
+  .agent-p-rubber-stamp,
+  .agent-p-hand-btn,
+  .agent-p-sticker-btn,
+  .agent-p-decide-option {
     animation: none !important;
     transition: none !important;
   }
 
-  .rat-reply-slip:hover .rat-rubber-stamp,
-  [data-rubber-stamped='true']:hover .rat-rubber-stamp,
-  .rat-rubber-stamp:hover {
+  .agent-p-reply-slip:hover .agent-p-rubber-stamp,
+  [data-rubber-stamped='true']:hover .agent-p-rubber-stamp,
+  .agent-p-rubber-stamp:hover {
     transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt));
     filter: none;
   }

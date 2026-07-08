@@ -11,30 +11,30 @@ test('computeRouteHint classifies slash commands, race mode, external tools, and
   assert.equal(computeRouteHint('', 'build', false, 2, ['documents', 'notes', 'translate']), null);
   assert.equal(
     computeRouteHint('', 'build', true, 3, ['documents']),
-    'rat_core · parallel race (3 lanes)'
+    'agent_p_core · parallel race (3 lanes)'
   );
   assert.equal(
     computeRouteHint('/architect design modular split', 'build', false, 2, []),
-    'rat_core · mode architect'
+    'agent_p_core · mode architect'
   );
-  assert.equal(computeRouteHint('/trim', 'build', false, 2, []), 'rat_core · /trim (0 quota)');
-  assert.equal(computeRouteHint('/handoff', 'build', false, 2, []), 'rat_core · /handoff (0 quota)');
+  assert.equal(computeRouteHint('/trim', 'build', false, 2, []), 'agent_p_core · /trim (0 quota)');
+  assert.equal(computeRouteHint('/handoff', 'build', false, 2, []), 'agent_p_core · /handoff (0 quota)');
   assert.equal(computeRouteHint('/vitals', 'build', false, 2, []), 'drawer · health & quotas');
   assert.equal(computeRouteHint('/evolve', 'build', false, 2, []), 'drawer · evolve');
   assert.equal(computeRouteHint('/history', 'build', false, 2, []), 'drawer · run history');
   assert.equal(
     computeRouteHint('/race refactor auth', 'build', false, 2, []),
-    'rat_core · parallel race (2 lanes)'
+    'agent_p_core · parallel race (2 lanes)'
   );
-  assert.equal(computeRouteHint('/rat status', 'build', false, 2, []), 'local CLI bridge');
+  assert.equal(computeRouteHint('/p status', 'build', false, 2, []), 'local CLI bridge');
   assert.equal(
     computeRouteHint('/translate bonjour', 'build', false, 2, ['translate']),
     'external tool · Translate'
   );
-  // Disabled external tool falls back to rat_core session mode
+  // Disabled external tool falls back to agent_p_core session mode
   assert.equal(
     computeRouteHint('/translate bonjour', 'plan', false, 2, ['documents']),
-    'rat_core · plan'
+    'agent_p_core · plan'
   );
 });
 

@@ -214,7 +214,7 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
     const anchor = document.createElement('a');
     const stamp = new Date().toISOString().slice(0, 10);
     anchor.href = url;
-    anchor.download = `rat-desk-workspace-${stamp}.json`;
+    anchor.download = `agent-p-desk-workspace-${stamp}.json`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);

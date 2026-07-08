@@ -1,13 +1,13 @@
 import type { SmartNote, ViewSpec, WorkspaceDocument } from '../types';
 import { hybridSearchPages } from './hybridSearch';
 
-export interface RatCliViewBlock {
+export interface AgentPCliViewBlock {
   type?: string;
   data?: Record<string, unknown>;
 }
 
-export interface RatCliEnvelope {
-  schema: 'rat.cli/1';
+export interface AgentPCliEnvelope {
+  schema: 'agent_p.cli/1';
   command: string | null;
   argv?: string[];
   ok: boolean;
@@ -19,7 +19,7 @@ export interface RatCliEnvelope {
     revision?: number;
     title?: string;
     subtitle?: string;
-    blocks?: RatCliViewBlock[];
+    blocks?: AgentPCliViewBlock[];
   };
   latency_ms?: number;
   transport?: string;
@@ -32,14 +32,14 @@ export interface SlashWorkspaceContext {
   storageMode?: 'synced' | 'saving' | 'fallback';
 }
 
-interface RatExecResponse {
+interface AgentPExecResponse {
   bridgeAvailable?: boolean;
   reason?: string;
-  envelope?: RatCliEnvelope;
+  envelope?: AgentPCliEnvelope;
   schema?: string;
   exit_code?: number;
   data?: Record<string, unknown>;
-  view?: RatCliEnvelope['view'];
+  view?: AgentPCliEnvelope['view'];
   command?: string | null;
   argv?: string[];
   ok?: boolean;
@@ -58,7 +58,7 @@ function formatBytes(bytes: number): string {
 export function parseSlashCommandArgv(rawCommand: string): string[] {
   const cleaned = rawCommand
     .trim()
-    .replace(/^\/rat\b\s*/i, '')
+    .replace(/^\/p\b\s*/i, '')
     .replace(/^\//, '')
     .trim();
   if (!cleaned) return ['help'];
@@ -92,8 +92,8 @@ function stringifyCell(value: unknown): string {
   }
 }
 
-export function parseRatCliEnvelope(
-  envelope: RatCliEnvelope,
+export function parseAgentPCliEnvelope(
+  envelope: AgentPCliEnvelope,
   rawCommand: string
 ): ViewSpec {
   const exitCode = normalizeExitCode(envelope.exit_code, Boolean(envelope.ok));
@@ -102,7 +102,7 @@ export function parseRatCliEnvelope(
 
   let title =
     (typeof envelope.view?.title === 'string' && envelope.view.title.trim()) ||
-    (envelope.command ? `rat ${envelope.command}` : rawCommand.trim());
+    (envelope.command ? `Agent-P ${envelope.command}` : rawCommand.trim());
   let summary =
     (typeof envelope.view?.subtitle === 'string' && envelope.view.subtitle.trim()) || '';
 
@@ -200,13 +200,13 @@ export function parseRatCliEnvelope(
       refusalNote ||
       (typeof data.reason === 'string' && data.reason.trim()) ||
       (typeof data.error === 'string' && data.error.trim()) ||
-      'Command refused by RAT CLI safety guard (exit 3).';
+      'Command refused by Agent-P CLI safety guard (exit 3).';
     refusalNote = rawReason;
     if (!summary) summary = rawReason;
     if (title === rawCommand.trim()) title = 'Command refused (exit 3)';
   } else if (!summary) {
     if (exitCode === 0) {
-      summary = 'Executed directly via the local RAT Python CLI (rat.cli/1).';
+      summary = 'Executed directly via the local Agent-P Python CLI (agent_p.cli/1).';
     } else if (exitCode === 2) {
       summary =
         (typeof data.error === 'string' && data.error.trim()) ||
@@ -214,7 +214,7 @@ export function parseRatCliEnvelope(
     } else {
       summary =
         (typeof data.error === 'string' && data.error.trim()) ||
-        'RAT Python CLI reported an execution error (exit 1).';
+        'Agent-P Python CLI reported an execution error (exit 1).';
     }
   }
 
@@ -229,8 +229,8 @@ export function parseRatCliEnvelope(
     refusalNote,
     latencyMs: typeof envelope.latency_ms === 'number' ? envelope.latency_ms : undefined,
     actions: [
-      { label: 'Workspace status', command: '/rat status' },
-      { label: 'List commands', command: '/rat tools' },
+      { label: 'Workspace status', command: '/p status' },
+      { label: 'List commands', command: '/p tools' },
     ],
   };
 }
@@ -241,7 +241,7 @@ export function executeSlashCommand(
   notes: SmartNote[],
   workspaceContext?: SlashWorkspaceContext
 ): ViewSpec {
-  const cleaned = rawCommand.trim().replace(/^\/rat\s*/i, '').trim();
+  const cleaned = rawCommand.trim().replace(/^\/p\s*/i, '').trim();
   const [sub = 'help', ...rest] = cleaned.split(/\s+/);
   const arg = rest.join(' ').trim();
   const cmd = sub.toLowerCase();
@@ -271,8 +271,8 @@ export function executeSlashCommand(
           : 'Browser local storage fallback';
 
     return {
-      command: '/rat status',
-      title: 'RAT Desk Status',
+      command: '/p status',
+      title: 'Agent-P Desk Status',
       summary: summaryParts.join(' · ') + '.',
       columns: hasDocs ? ['Document', 'Type', 'Pages', 'Size', 'Category'] : ['Metric', 'Value'],
       rows: hasDocs
@@ -292,8 +292,8 @@ export function executeSlashCommand(
             ['Storage', storageLabel],
           ],
       actions: [
-        { label: 'Check duplicates', command: '/rat dedup' },
-        { label: 'List commands', command: '/rat tools' },
+        { label: 'Check duplicates', command: '/p dedup' },
+        { label: 'List commands', command: '/p tools' },
       ],
       source: 'browser-fallback',
       exitCode: 0,
@@ -304,15 +304,15 @@ export function executeSlashCommand(
     const query = arg;
     if (!query) {
       return {
-        command: '/rat search',
+        command: '/p search',
         title: 'Hybrid Document Search',
-        summary: 'Provide a search query after /rat search (for example: /rat search architecture).',
+        summary: 'Provide a search query after /p search (for example: /p search architecture).',
         columns: ['Usage', 'Example'],
         rows: [
-          ['/rat search <query>', '/rat search worktree'],
+          ['/p search <query>', '/p search worktree'],
           ['/docs <query>', 'Open the Documents & PDF tool filtered to your query'],
         ],
-        actions: [{ label: 'Workspace status', command: '/rat status' }],
+        actions: [{ label: 'Workspace status', command: '/p status' }],
         source: 'browser-fallback',
         exitCode: 2,
       };
@@ -320,7 +320,7 @@ export function executeSlashCommand(
 
     const hits = hybridSearchPages(documents, query, { limit: 6 });
     return {
-      command: `/rat search ${query}`,
+      command: `/p search ${query}`,
       title: `Hybrid Search: "${query}"`,
       summary:
         hits.length > 0
@@ -333,7 +333,7 @@ export function executeSlashCommand(
         h.score.toFixed(2),
         h.snippet.slice(0, 96) + (h.snippet.length > 96 ? '…' : ''),
       ]),
-      actions: [{ label: 'Workspace status', command: '/rat status' }],
+      actions: [{ label: 'Workspace status', command: '/p status' }],
       source: 'browser-fallback',
       exitCode: 0,
     };
@@ -349,7 +349,7 @@ export function executeSlashCommand(
     }
     const dupes = Array.from(seen.entries()).filter(([, list]) => list.length > 1);
     return {
-      command: '/rat dedup',
+      command: '/p dedup',
       title: 'Duplicate Document Check',
       summary:
         dupes.length === 0
@@ -360,7 +360,7 @@ export function executeSlashCommand(
         dupes.length > 0
           ? dupes.map(([key, list]) => [key, String(list.length), list.map((d) => d.name).join(', ')])
           : [['Library', '0 duplicates', 'All indexed documents are unique']],
-      actions: [{ label: 'Workspace status', command: '/rat status' }],
+      actions: [{ label: 'Workspace status', command: '/p status' }],
       source: 'browser-fallback',
       exitCode: 0,
     };
@@ -368,8 +368,8 @@ export function executeSlashCommand(
 
   if (cmd === 'tools') {
     return {
-      command: '/rat tools',
-      title: 'RAT Desk Command & Tool Directory',
+      command: '/p tools',
+      title: 'Agent-P Desk Command & Tool Directory',
       summary: 'Run these commands directly from the composer without leaving your thread.',
       columns: ['Command', 'Action', 'Example'],
       rows: [
@@ -378,10 +378,10 @@ export function executeSlashCommand(
         ['/trim · /handoff', 'Trim tool sludge or compress context at zero cloud quota', '/trim'],
         ['/vitals · /history · /evolve', 'Open Health & Quotas, Run History, or Evolve drawer', '/vitals'],
         ['/docs · /notes · /translate', 'Open modular external tools (PDF index, Notes, En↔Vi)', '/note check diff'],
-        ['/rat status · /rat search · /rat dedup', 'Inspect workspace index, hybrid search, or duplicate files', '/rat status'],
+        ['/p status · /p search · /p dedup', 'Inspect workspace index, hybrid search, or duplicate files', '/p status'],
       ],
       actions: [
-        { label: 'Workspace status', command: '/rat status' },
+        { label: 'Workspace status', command: '/p status' },
         { label: 'Open vitals', command: '/vitals' },
       ],
       source: 'browser-fallback',
@@ -390,8 +390,8 @@ export function executeSlashCommand(
   }
 
   return {
-    command: '/rat help',
-    title: 'RAT Command Guide',
+    command: '/p help',
+    title: 'Agent-P Command Guide',
     summary: 'Ask a direct engineering question, switch modes, race lanes, or invoke local commands.',
     columns: ['Command', 'Description'],
     rows: [
@@ -400,12 +400,12 @@ export function executeSlashCommand(
       ['/vitals · /trim · /handoff', 'Inspect session context health, drop tool sludge, or run zero-quota handoff'],
       ['/history · /evolve', 'Review verified runlog entries, raw diffs, and local improvement suggestions'],
       ['/docs · /notes · /translate', 'Open modular external tools for PDF search, Markdown notes, or translation'],
-      ['/rat status · /rat search <query>', 'Inspect workspace state or run hybrid BM25 + cosine document search'],
-      ['/rat dedup · /rat tools', 'Check for duplicate documents or view the full command directory'],
+      ['/p status · /p search <query>', 'Inspect workspace state or run hybrid BM25 + cosine document search'],
+      ['/p dedup · /p tools', 'Check for duplicate documents or view the full command directory'],
     ],
     actions: [
-      { label: 'Workspace status', command: '/rat status' },
-      { label: 'List commands', command: '/rat tools' },
+      { label: 'Workspace status', command: '/p status' },
+      { label: 'List commands', command: '/p tools' },
     ],
     source: 'browser-fallback',
     exitCode: 0,
@@ -413,7 +413,7 @@ export function executeSlashCommand(
 }
 
 /**
- * Executes a `/rat <cmd>` slash command via POST /api/rat/exec (rat.cli/1 envelope),
+ * Executes a `/p <cmd>` slash command via POST /api/agent-p/exec (agent_p.cli/1 envelope),
  * preserving exit codes 0, 1, 2, and 3 (refused). Gracefully falls back to the
  * in-browser handler if the server or Python CLI is unreachable or does not expose
  * browser-local commands (`dedup`, `tools`, `help`).
@@ -433,7 +433,7 @@ export async function executeSlashCommandWithBridge(
   }
 
   try {
-    const resp = await fetchImpl('/api/rat/exec', {
+    const resp = await fetchImpl('/api/agent-p/exec', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ argv }),
@@ -444,23 +444,23 @@ export async function executeSlashCommandWithBridge(
       return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
     }
 
-    const payload = (await resp.json()) as RatExecResponse;
+    const payload = (await resp.json()) as AgentPExecResponse;
 
-    if (payload.bridgeAvailable === true && payload.envelope?.schema === 'rat.cli/1') {
-      return parseRatCliEnvelope(payload.envelope, rawCommand);
+    if (payload.bridgeAvailable === true && payload.envelope?.schema === 'agent_p.cli/1') {
+      return parseAgentPCliEnvelope(payload.envelope, rawCommand);
     }
 
     if (payload.bridgeAvailable === false) {
       return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
     }
 
-    if (payload.schema === 'rat.cli/1') {
+    if (payload.schema === 'agent_p.cli/1') {
       const errText =
         payload.data && typeof payload.data.error === 'string' ? payload.data.error : '';
-      if (BROWSER_ONLY_COMMANDS.has(subcommand) && /not in the RAT CLI allowlist/i.test(errText)) {
+      if (BROWSER_ONLY_COMMANDS.has(subcommand) && /not in the Agent-P CLI allowlist/i.test(errText)) {
         return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
       }
-      return parseRatCliEnvelope(payload as RatCliEnvelope, rawCommand);
+      return parseAgentPCliEnvelope(payload as AgentPCliEnvelope, rawCommand);
     }
 
     return executeSlashCommand(rawCommand, documents, notes, workspaceContext);

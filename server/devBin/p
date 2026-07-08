@@ -1,0 +1,36 @@
+#!/bin/sh
+# Dev-only launcher for `Agent-P` (`agent_p.cli`) when not already installed on PATH.
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+
+PY_BIN="python3"
+if [ -x "$ROOT_DIR/.venv/bin/python3" ]; then
+  PY_BIN="$ROOT_DIR/.venv/bin/python3"
+elif [ -x "$ROOT_DIR/.venv/bin/python" ]; then
+  PY_BIN="$ROOT_DIR/.venv/bin/python"
+fi
+
+build_pypath() {
+  EXTRA_PY="$ROOT_DIR"
+  for sp in "$ROOT_DIR"/.venv/lib/python*/site-packages; do
+    if [ -d "$sp" ]; then
+      EXTRA_PY="$sp:$EXTRA_PY"
+    fi
+  done
+  if [ -n "$ORIG_PYTHONPATH" ]; then
+    PYTHONPATH="$EXTRA_PY:$ORIG_PYTHONPATH"
+  else
+    PYTHONPATH="$EXTRA_PY"
+  fi
+  export PYTHONPATH
+}
+
+ORIG_PYTHONPATH="$PYTHONPATH"
+build_pypath
+
+if ! "$PY_BIN" -c "import rich, prompt_toolkit" >/dev/null 2>&1; then
+  "$PY_BIN" "$SCRIPT_DIR/_ensure_tui_deps.py" || exit 1
+  build_pypath
+fi
+
+exec "$PY_BIN" -m agent_p.cli "$@"

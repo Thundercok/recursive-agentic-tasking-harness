@@ -18,7 +18,7 @@ describe('workspaceStore', () => {
     assert.equal(initial.projects.length, 1);
     assert.equal(initial.conversations.length, 1);
 
-    const withSecond = createProject(initial, 'RAT Core', 'Multi-agent harness');
+    const withSecond = createProject(initial, 'Agent-P Core', 'Multi-agent harness');
     assert.equal(withSecond.projects.length, 2);
     assert.equal(withSecond.activeProjectId, withSecond.projects[0].id);
 

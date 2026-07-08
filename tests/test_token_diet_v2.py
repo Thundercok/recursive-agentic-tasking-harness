@@ -1,4 +1,4 @@
-"""Unit tests for expanded rat_core token diet strategies:
+"""Unit tests for expanded agent_p_core token diet strategies:
 1. Prompt-cache friendly layout & cross-turn SHA deduplication
 2. Multi-language code slicing (TS, JS, Rust, Go + Python)
 3. Automatic tool-output & log compression
@@ -11,10 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from rat_core.commands.cmd_settings import _cmd_diet, _cmd_raw
-from rat_core.config import WakeupConfig
-from rat_core.log_compressor import compress_tool_output, looks_like_log_or_tool_output
-from rat_core.multilang_slicer import (
+from agent_p_core.commands.cmd_settings import _cmd_diet, _cmd_raw
+from agent_p_core.config import WakeupConfig
+from agent_p_core.log_compressor import compress_tool_output, looks_like_log_or_tool_output
+from agent_p_core.multilang_slicer import (
     IndexedCodeFile,
     detect_language,
     enclosing_code_symbol,
@@ -22,15 +22,15 @@ from rat_core.multilang_slicer import (
     multilang_code_outline,
     parse_multilang_symbols,
 )
-from rat_core.prompt_cache import (
+from agent_p_core.prompt_cache import (
     assemble_cache_stable_prompt,
     clear_session_fingerprints,
     deduplicate_attachment_blocks,
     deduplicate_history_turns,
 )
-from rat_core.prompting import check_fix_prompt, frame_prompt
-from rat_core.store import SessionTurn, WakeupState, WorkspaceStore
-from rat_core.token_diet import (
+from agent_p_core.prompting import check_fix_prompt, frame_prompt
+from agent_p_core.store import SessionTurn, WakeupState, WorkspaceStore
+from agent_p_core.token_diet import (
     expand_surgical_attachments,
     format_diet_report,
     is_diet_bypassed,

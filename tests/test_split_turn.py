@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.prompting import edit_prompt_from_plan
+from agent_p_core.config import WakeupConfig
+from agent_p_core.engine import WakeupEngine
+from agent_p_core.prompting import edit_prompt_from_plan
 
 
 def _outcome(text: str, code: int = 0):
@@ -51,11 +51,11 @@ def test_edit_prompt_carries_the_whole_plan() -> None:
 def test_split_command_submits_with_both_lanes(tmp_path: Path, monkeypatch) -> None:
     from rich.console import Console
 
-    from rat_core.commands.dispatch import dispatch_command
-    from rat_core.commands.types import CommandContext
-    from rat_core.runtime import ExecutionManager
-    from rat_core.session import SessionManager
-    from rat_core.ui.events import ShellEventView
+    from agent_p_core.commands.dispatch import dispatch_command
+    from agent_p_core.commands.types import CommandContext
+    from agent_p_core.runtime import ExecutionManager
+    from agent_p_core.session import SessionManager
+    from agent_p_core.ui.events import ShellEventView
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     sm = SessionManager(eng.store, eng.store.load_state())
@@ -68,8 +68,8 @@ def test_split_command_submits_with_both_lanes(tmp_path: Path, monkeypatch) -> N
 
 
 def test_no_command_falls_through_to_the_agent_when_typed_bare() -> None:
-    import rat_core.commands.dispatch  # noqa: F401  (registers every command)
-    from rat_core.commands import registry
+    import agent_p_core.commands.dispatch  # noqa: F401  (registers every command)
+    from agent_p_core.commands import registry
 
     bare = [c for c in registry._WITH_ARGS if " " not in c and registry.find_handler(c) is None
             and registry.find_async_handler(c) is None]

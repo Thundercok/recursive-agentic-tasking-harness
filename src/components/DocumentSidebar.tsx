@@ -95,7 +95,7 @@ export function DocumentSidebar({
             type="button"
             onClick={onClose}
             aria-label="Đóng thư viện"
-            className="rat-hand-btn h-8 w-8 shrink-0"
+            className="agent-p-hand-btn h-8 w-8 shrink-0"
           >
             <X className="h-4 w-4" />
           </button>
@@ -260,7 +260,7 @@ export function DocumentSidebar({
             type="button"
             aria-pressed={calm}
             onClick={onToggleCalm}
-            className={`rat-hand-btn font-hand px-3 py-0.5 text-[14px] ${
+            className={`agent-p-hand-btn font-hand px-3 py-0.5 text-[14px] ${
               calm ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : ''
             }`}
           >

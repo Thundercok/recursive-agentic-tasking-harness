@@ -4,11 +4,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from rat_core.adapters.base import AgentResult
-from rat_core.outcomes import TurnOutcome
-from rat_core.ui.blocks import format_turn_footer
-from rat_core.ui.text import diff_file_stats
-from rat_core.verifier import CheckResult, VerificationReport
+from agent_p_core.adapters.base import AgentResult
+from agent_p_core.outcomes import TurnOutcome
+from agent_p_core.ui.blocks import format_turn_footer
+from agent_p_core.ui.text import diff_file_stats
+from agent_p_core.verifier import CheckResult, VerificationReport
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -42,10 +42,10 @@ def test_question_turn_is_a_single_quiet_line() -> None:
 
 
 def test_card_numbers_files_with_their_own_counts() -> None:
-    card = _card(_outcome(_diff(("rat_core/engine.py", 30, 5), ("tests/test_x.py", 2, 0))))
+    card = _card(_outcome(_diff(("agent_p_core/engine.py", 30, 5), ("tests/test_x.py", 2, 0))))
     rows = card.splitlines()
     assert rows[0].lstrip().startswith("╭─ ✓ agy-gemini")
-    assert any(re.search(r"1\s+rat_core/engine\.py\s+\+30 -5", r) for r in rows)
+    assert any(re.search(r"1\s+agent_p_core/engine\.py\s+\+30 -5", r) for r in rows)
     assert any(re.search(r"2\s+tests/test_x\.py\s+\+2\b", r) for r in rows)
     assert "2 files  +32 -5" in card
     assert rows[-1].lstrip().startswith("╰─") and "/open N" in rows[-1] and "/undo" in rows[-1]
@@ -68,7 +68,7 @@ def test_hints_follow_what_happened() -> None:
 
 
 def test_open_by_number_uses_card_order(tmp_path: Path) -> None:
-    from rat_core.commands.open_file import resolve_numbered_target
+    from agent_p_core.commands.open_file import resolve_numbered_target
 
     d = _diff(("one.py", 1, 0), ("two.py", 1, 0))
     (tmp_path / "two.py").write_text("x\n")

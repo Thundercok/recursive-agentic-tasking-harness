@@ -26,8 +26,8 @@ export function YouDecideBox({
       aria-label="You decide"
       data-testid="you-decide-box"
       data-pending={isPending ? 'true' : 'false'}
-      className={`rat-decide-box workspace-fade-in space-y-2.5 px-3.5 py-3 sm:px-4 sm:py-3.5 ${
-        isPending ? '' : 'rat-decide-box--settled opacity-85'
+      className={`agent-p-decide-box workspace-fade-in space-y-2.5 px-3.5 py-3 sm:px-4 sm:py-3.5 ${
+        isPending ? '' : 'agent-p-decide-box--settled opacity-85'
       }`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -68,11 +68,11 @@ export function YouDecideBox({
                 data-testid={`you-decide-option-${num}`}
                 aria-label={`Option ${num}: ${opt}${isRecommended ? ' (recommended)' : ''}`}
                 onClick={() => onPickOption(opt)}
-                className={`rat-decide-option disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isRecommended ? 'rat-decide-option--recommended' : ''
+                className={`agent-p-decide-option disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isRecommended ? 'agent-p-decide-option--recommended' : ''
                 }`}
               >
-                <kbd className="rat-decide-key font-mono-tabular">{num}</kbd>
+                <kbd className="agent-p-decide-key font-mono-tabular">{num}</kbd>
                 <span className="min-w-0 flex-1 text-[13.5px] leading-snug break-words">
                   {opt}
                 </span>

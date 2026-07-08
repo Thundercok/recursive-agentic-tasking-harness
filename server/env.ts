@@ -41,7 +41,7 @@ export const HOST = process.env.HOST?.trim() || '0.0.0.0';
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
-export const ALLOWED_RAT_COMMANDS = new Set([
+export const ALLOWED_AGENT_P_COMMANDS = new Set([
   'status',
   'search',
   'ask-file',
@@ -58,7 +58,7 @@ export const ALLOWED_RAT_COMMANDS = new Set([
 
 export const JSON_VIEW_COMMANDS = new Set(['runs', 'papers', 'label', 'labels', 'tool', 'tasks']);
 
-export const ALLOWED_RAT_CORE_AGENTS = new Set([
+export const ALLOWED_AGENT_P_CORE_AGENTS = new Set([
   'agy-claude',
   'agy-gemini',
   'agy-orch',
@@ -68,8 +68,8 @@ export const ALLOWED_RAT_CORE_AGENTS = new Set([
   'ollama',
 ]);
 
-export const ALLOWED_RAT_MODES = new Set(['build', 'plan', 'architect', 'ask']);
-export const ALLOWED_RAT_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+export const ALLOWED_AGENT_P_MODES = new Set(['build', 'plan', 'architect', 'ask']);
+export const ALLOWED_AGENT_P_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 export const SAFE_MODEL_SLUG_RE = /^[a-zA-Z0-9._:/-]{1,80}$/;
 export const SAFE_TASK_ID_RE = /^[a-zA-Z0-9_.-]{1,120}$/;
 

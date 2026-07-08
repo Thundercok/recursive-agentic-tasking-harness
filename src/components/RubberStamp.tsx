@@ -46,11 +46,11 @@ export function RubberStamp({
       data-stamp-variant={variant}
       data-stamp-tilt={`${rotationDeg}deg`}
       style={stampStyle}
-      className={`rat-rubber-stamp rat-rubber-stamp--${variant} ${
-        compact ? 'rat-rubber-stamp--compact' : ''
+      className={`agent-p-rubber-stamp agent-p-rubber-stamp--${variant} ${
+        compact ? 'agent-p-rubber-stamp--compact' : ''
       } ${className}`.trim()}
     >
-      <span className="rat-rubber-stamp__inner">
+      <span className="agent-p-rubber-stamp__inner">
         {variant === 'signed' ? (
           <Feather className="h-2.5 w-2.5 shrink-0 stroke-[2.3]" aria-hidden="true" />
         ) : variant === 'verified' ? (

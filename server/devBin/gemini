@@ -36,11 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         print("gemini: missing prompt (-p).", file=sys.stderr)
         return 2
 
-    url = os.environ.get("RAT_DEV_GEMINI_URL", "").strip()
-    token = os.environ.get("RAT_DEV_GEMINI_TOKEN", "").strip()
+    url = os.environ.get("AGENT_P_DEV_GEMINI_URL", "").strip()
+    token = os.environ.get("AGENT_P_DEV_GEMINI_TOKEN", "").strip()
     if not url or not token:
         print(
-            "gemini: local dev proxy not configured (install a real agent CLI or run inside RAT dev terminal).",
+            "gemini: local dev proxy not configured (install a real agent CLI or run inside Agent-P dev terminal).",
             file=sys.stderr,
         )
         return 1

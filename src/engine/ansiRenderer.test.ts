@@ -38,7 +38,7 @@ test('parseAnsiLine supports 256-color and 24-bit truecolor foreground and backg
 
 test('parseAnsiLine safely strips OSC titles, non-SGR CSI cursor codes, and handles carriage-return overwrites', () => {
   const { spans, plain } = parseAnsiLine(
-    '\x1b]0;rat-shell\x07\x1b[?25lprogress 40%\r\x1b[2K\x1b[32mprogress 100%\x1b[0m',
+    '\x1b]0;agent-p-shell\x07\x1b[?25lprogress 40%\r\x1b[2K\x1b[32mprogress 100%\x1b[0m',
     'light'
   );
   assert.equal(plain, 'progress 100%');

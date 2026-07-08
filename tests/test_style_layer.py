@@ -1,4 +1,4 @@
-"""The shell's colors come only from rat_core/style.py."""
+"""The shell's colors come only from agent_p_core/style.py."""
 from __future__ import annotations
 
 import os
@@ -14,20 +14,20 @@ _RAW_COLOR = re.compile(r"\\(?:033|x1b|u001b)\[(?:[0-9;]*|\{[^}]*\})m")
 
 def test_no_raw_color_codes_outside_style_module() -> None:
     offenders = []
-    for path in sorted((ROOT / "rat_core").rglob("*.py")):
+    for path in sorted((ROOT / "agent_p_core").rglob("*.py")):
         if path.name == "style.py":
             continue
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if _RAW_COLOR.search(line):
                 offenders.append(f"{path.relative_to(ROOT)}:{n}: {line.strip()[:90]}")
-    assert offenders == [], "use a named style from rat_core.style instead:\n" + "\n".join(offenders)
+    assert offenders == [], "use a named style from agent_p_core.style instead:\n" + "\n".join(offenders)
 
 
 def test_no_color_env_turns_every_style_off() -> None:
     probe = (
-        "import rat_core.style as s; "
-        "from rat_core.ui.blocks import format_live_tool_line; "
-        "from rat_core.runtime import ToolEvent; "
+        "import agent_p_core.style as s; "
+        "from agent_p_core.ui.blocks import format_live_tool_line; "
+        "from agent_p_core.runtime import ToolEvent; "
         "names = [n for n in dir(s) if n.isupper() and isinstance(getattr(s, n), str)]; "
         "assert all(getattr(s, n) == '' for n in names), names; "
         "assert '\\x1b' not in format_live_tool_line(ToolEvent('k', 1, 'run', 'ls', 10, True, 0.1), 80); "

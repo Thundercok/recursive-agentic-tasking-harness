@@ -1,4 +1,4 @@
-"""How rat_core runs agent CLIs and the project check: every spawn is tied to rat's life (lifeline), stderr is read
+"""How agent_p_core runs agent CLIs and the project check: every spawn is tied to Agent-P's life (lifeline), stderr is read
 while stdout streams so a chatty CLI cannot stall a turn, and a cancelled turn reports exit 130 on every path."""
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from rat_core import lifeline
-from rat_core.adapters import AgyAdapter, ClaudeCodeAdapter, OllamaAdapter
-from rat_core.adapters.base import Budget
-from rat_core.verifier import run_check
-from rat_core.warm_pool import WarmAgySession
+from agent_p_core import lifeline
+from agent_p_core.adapters import AgyAdapter, ClaudeCodeAdapter, OllamaAdapter
+from agent_p_core.adapters.base import Budget
+from agent_p_core.verifier import run_check
+from agent_p_core.warm_pool import WarmAgySession
 
 AGY_RESULT = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "done"}})
 CLAUDE_RESULT = json.dumps({"type": "result", "subtype": "success", "result": "done"})

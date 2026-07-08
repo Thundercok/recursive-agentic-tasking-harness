@@ -1,6 +1,6 @@
 /**
  * Pure keyboard shortcut catalog, filtering, and live key-press matcher
- * for the RAT Desk interactive Keyboard Shortcut Reference modal (⌘/).
+ * for the Agent-P Desk interactive Keyboard Shortcut Reference modal (⌘/).
  */
 
 export type ShortcutCategory =

@@ -4,7 +4,7 @@ import { resolveComposerShortcuts } from './composerShortcuts';
 
 test('resolveComposerShortcuts adapts to slash commands and slash autocomplete menu', () => {
   const menuCtx = resolveComposerShortcuts({
-    value: '/rat',
+    value: '/p',
     isStreaming: false,
     raceMode: false,
     raceLaneCount: 2,
@@ -17,7 +17,7 @@ test('resolveComposerShortcuts adapts to slash commands and slash autocomplete m
   assert.ok(menuCtx.hints.some((h) => h.keys === 'Tab' && h.label === 'complete'));
 
   const cmdCtx = resolveComposerShortcuts({
-    value: '/rat status',
+    value: '/p status',
     isStreaming: false,
     raceMode: false,
     raceLaneCount: 2,

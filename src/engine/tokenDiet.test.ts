@@ -99,7 +99,7 @@ describe('Structural log and tool-output compression', () => {
   it('strips ANSI, collapses repeats, folds passing tests, and preserves failures', () => {
     const rawLog = [
       ...Array.from({ length: 42 }, (_, i) => `\x1b[32mPASS\x1b[0m src/spec_${i}.test.ts`),
-      ...Array.from({ length: 10 }, () => 'Compiling rat_core v0.1.0 (14ms)'),
+      ...Array.from({ length: 10 }, () => 'Compiling agent_p_core v0.1.0 (14ms)'),
       'FAIL src/auth.test.ts',
       'AssertionError: Expected 200, Received 500',
       'Tests 42 passed, 1 failed',
@@ -158,7 +158,7 @@ describe('Cache-stable prompt layout, deduplication, and bypass', () => {
         { role: 'model', content: 'Looks good.' },
         { role: 'user', content: attachedBlock },
       ],
-      projectName: 'RAT',
+      projectName: 'Agent-P',
       mode: 'build',
       docSummary: 'none',
     });
@@ -175,7 +175,7 @@ describe('Cache-stable prompt layout, deduplication, and bypass', () => {
         { role: 'model', content: 'Looks good.' },
         { role: 'user', content: attachedBlock },
       ],
-      projectName: 'RAT',
+      projectName: 'Agent-P',
       mode: 'build',
       docSummary: 'none',
       bypassDiet: true,
@@ -188,7 +188,7 @@ describe('Cache-stable prompt layout, deduplication, and bypass', () => {
 });
 
 describe('Ledger merging and UI breakdown summary', () => {
-  it('merges Web Desk and rat_core ledgers and computes percentage + 4 strategy groups', () => {
+  it('merges Web Desk and agent_p_core ledgers and computes percentage + 4 strategy groups', () => {
     const merged = mergeDietLedgers(
       {
         dedup_saved_tokens: 1200,

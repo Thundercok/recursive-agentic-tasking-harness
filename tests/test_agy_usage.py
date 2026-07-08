@@ -1,4 +1,4 @@
-from rat_core.agy_usage import parse_usage
+from agent_p_core.agy_usage import parse_usage
 
 SAMPLE = """Quota:
 Gemini Models          Weekly Limit Remaining     48%       2026-12-13 11:02 +07

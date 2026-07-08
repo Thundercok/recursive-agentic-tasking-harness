@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from rat_core.commands.open_file import changed_files, diff_first_lines, editor_command, editor_command_many
+from agent_p_core.commands.open_file import changed_files, diff_first_lines, editor_command, editor_command_many
 
 _DIFF = "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x\n+y\n"
 
@@ -25,8 +25,8 @@ def test_falls_back_to_git_status(tmp_path: Path) -> None:
 def test_editor_gets_line_number_for_vi_family(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.setenv("EDITOR", "nvim")
-    assert editor_command("rat_core/ui.py:42", tmp_path) == ["nvim", "+42", "rat_core/ui.py"]
-    assert editor_command("rat_core/ui.py", tmp_path) == ["nvim", "rat_core/ui.py"]
+    assert editor_command("agent_p_core/ui.py:42", tmp_path) == ["nvim", "+42", "agent_p_core/ui.py"]
+    assert editor_command("agent_p_core/ui.py", tmp_path) == ["nvim", "agent_p_core/ui.py"]
 
 
 def test_no_editor_uses_macos_open(tmp_path: Path, monkeypatch) -> None:

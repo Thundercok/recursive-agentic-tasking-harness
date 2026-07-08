@@ -4,12 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from rat_core.prompting import build_contextual_prompt
-from rat_core.rolling_summary import SUMMARY_CAP, fold_turns
-from rat_core.subchat import parent_profile
+from agent_p_core.prompting import build_contextual_prompt
+from agent_p_core.rolling_summary import SUMMARY_CAP, fold_turns
+from agent_p_core.subchat import parent_profile
 
 RECENT_WINDOW = parent_profile().recent_window  # a top-level chat's verbatim window
-from rat_core.store import SessionTurn
+from agent_p_core.store import SessionTurn
 
 
 def _turn(i: int) -> SessionTurn:
@@ -39,9 +39,9 @@ def test_no_summary_leaves_prompt_unchanged() -> None:
 
 
 def test_refresh_folds_only_aged_turns(tmp_path: Path, monkeypatch) -> None:
-    from rat_core import engine as engine_mod
-    from rat_core.config import WakeupConfig
-    from rat_core.engine import WakeupEngine
+    from agent_p_core import engine as engine_mod
+    from agent_p_core.config import WakeupConfig
+    from agent_p_core.engine import WakeupEngine
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     calls: list[int] = []

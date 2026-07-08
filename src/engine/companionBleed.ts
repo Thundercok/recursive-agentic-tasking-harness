@@ -18,7 +18,7 @@ function round1(value: number): number {
 
 /**
  * Computes aspect-ratio-aware watercolor bleed inset and radial-gradient mask
- * radii for `.rat-companion-bleed`.
+ * radii for `.agent-p-companion-bleed`.
  *
  * Guarantees:
  * - Mask radii stay <= 50% so the radial fade reaches alpha 0 before hitting

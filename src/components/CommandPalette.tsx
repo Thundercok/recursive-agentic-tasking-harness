@@ -164,12 +164,12 @@ export function CommandPalette({
       aria-label="Command palette"
       data-testid="command-palette"
       onKeyDown={handleKeyDown}
-      className="rat-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(34,27,20,0.32)] px-3 pt-[10vh] backdrop-blur-[2px] sm:px-6"
+      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(34,27,20,0.32)] px-3 pt-[10vh] backdrop-blur-[2px] sm:px-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="rat-sheet rat-palette-pop flex w-full max-w-[600px] flex-col overflow-hidden">
+      <div className="agent-p-sheet agent-p-palette-pop flex w-full max-w-[600px] flex-col overflow-hidden">
         {/* Top search input */}
         <div className="flex items-center gap-2.5 border-b border-[var(--hairline)] px-4 py-3 sm:px-5">
           <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />

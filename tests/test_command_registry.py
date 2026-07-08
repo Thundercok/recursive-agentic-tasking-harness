@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from rat_core.commands import SLASH_COMMANDS, CommandContext, dispatch_command
-from rat_core.commands.registry import find_handler, registered_names
-from rat_core.config import WakeupConfig
-from rat_core.engine import WakeupEngine
-from rat_core.runtime import ExecutionManager
-from rat_core.session import SessionManager
-from rat_core.ui import ShellEventView
+from agent_p_core.commands import SLASH_COMMANDS, CommandContext, dispatch_command
+from agent_p_core.commands.registry import find_handler, registered_names
+from agent_p_core.config import WakeupConfig
+from agent_p_core.engine import WakeupEngine
+from agent_p_core.runtime import ExecutionManager
+from agent_p_core.session import SessionManager
+from agent_p_core.ui import ShellEventView
 
 # Listed in /help but answered outside the registry, or sub-forms of a registered command.
 _HANDLED_ELSEWHERE = {"/sh", "/p add", "/p rm"}

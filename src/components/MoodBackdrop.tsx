@@ -119,7 +119,7 @@ export function MoodBackdrop({
   const wobbleFilter = (
     <svg width="0" height="0" className="absolute" aria-hidden="true">
       <defs>
-        <filter id="rat-wobble" x="-5%" y="-5%" width="110%" height="110%">
+        <filter id="agent-p-wobble" x="-5%" y="-5%" width="110%" height="110%">
           <feTurbulence
             type="fractalNoise"
             baseFrequency="0.017 0.021"

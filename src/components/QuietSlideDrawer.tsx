@@ -32,14 +32,14 @@ export function QuietSlideDrawer({
       aria-label={title}
     >
       <div
-        className="rat-backdrop-fade fixed inset-0 bg-[rgba(23,21,18,0.34)] backdrop-blur-[1.5px]"
+        className="agent-p-backdrop-fade fixed inset-0 bg-[rgba(23,21,18,0.34)] backdrop-blur-[1.5px]"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <aside
         data-testid={testId}
-        className={`rat-drawer-slide relative z-10 flex h-full w-full ${maxWidthClassName} flex-col overflow-hidden border-l border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-[var(--sheet-shadow)]`}
+        className={`agent-p-drawer-slide relative z-10 flex h-full w-full ${maxWidthClassName} flex-col overflow-hidden border-l border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-[var(--sheet-shadow)]`}
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">

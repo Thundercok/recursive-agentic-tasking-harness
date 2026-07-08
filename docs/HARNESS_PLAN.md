@@ -1,10 +1,10 @@
-# rat_core → agent harness: self-evaluation and plan
+# agent_p_core → agent harness: self-evaluation and plan
 
-Draft, 2026-12-08. **Parked** (see `docs/BACKLOG.md`): the harness is built in a separate repo; rat_core focuses on the agent TUI for now.
+Draft, 2026-12-08. **Parked** (see `docs/BACKLOG.md`): the harness is built in a separate repo; agent_p_core focuses on the agent TUI for now.
 
-## 1. Where rat_core stands today
+## 1. Where agent_p_core stands today
 
-rat_core is a **chat shell that routes prompts to other agents' loops**. It does not run its own loop.
+agent_p_core is a **chat shell that routes prompts to other agents' loops**. It does not run its own loop.
 
 | Area | What exists | Grade |
 |---|---|---|
@@ -18,7 +18,7 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 | Self-improve | `evolve.py` reads runlog, drafts a proposal with Ollama | Report only |
 | Contract | `docs/CONTRACT.md` + schemas for `case_brief`/`case_report` | **Only a test uses it.** The engine takes a raw prompt. |
 
-## 2. What a harness needs that rat_core lacks
+## 2. What a harness needs that agent_p_core lacks
 
 1. **A task, not a chat message.** A harness runs a spec: repo at a commit, goal, budget, and an *acceptance check* (a command it runs itself). Today the unit of work is a chat prompt and the contract is unused.
 2. **Acceptance it runs itself.** The verifier only checks whether claims are consistent with logs. "verified" means "exit 0 and nothing contradicted", not "the task is done". The harness should run the check command in the worktree after the agent stops and grade on that.
@@ -26,7 +26,7 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 4. **Structured traces.** Tool events go to the UI and are lost; raw JSON keeps only stdout/diff. For debugging and replay, each step (tool, target, duration, tokens) should be saved.
 5. **Evals.** VISION promises a weekly frozen regression set; none exists. Without it, routing, token diet and reply-style changes are guesses. Need: task files, N trials per agent, report (pass rate, tokens, seconds, claim honesty).
 6. **A real loop on top of agents.** Escalation is a one-shot switch. Selective delegation (VISION §1.4) wants: cheap agent → acceptance check → retry with the failure evidence → escalate → stop at budget.
-7. **Headless entry and API.** Everything goes through the TUI. A harness needs `rat run brief.json → report.json`, and an MCP tool so Claude Code / other clients can hand it work.
+7. **Headless entry and API.** Everything goes through the TUI. A harness needs `Agent-P run brief.json → report.json`, and an MCP tool so Claude Code / other clients can hand it work.
 
 ## 3. Plan (each phase is shippable on its own)
 
@@ -43,17 +43,17 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 ### Phase 2: tasks and acceptance checks
 - Wire `case_brief` → engine → `case_report`. Add an optional `check` field: `{cmd, timeout, expect: "exit0"}`.
 - After the agent stops, the harness runs `check.cmd` in the worktree; result is stored as evidence and overrides claim-based verdicts (`check failed` ⇒ `rejected`, whatever the agent says).
-- CLI: `rat run brief.json [--agent X] → report.json`.
+- CLI: `Agent-P run brief.json [--agent X] → report.json`.
 - Done when: a brief with a failing check yields `rejected` even if the agent says "all tests pass".
 
 ### Phase 3: traces
 - Append per-step events (tool, target, start/end, tokens if known) to the raw task JSON.
-- `rat trace <task_id>` prints the timeline; `/open` and `/runs` link to it.
+- `Agent-P trace <task_id>` prints the timeline; `/open` and `/runs` link to it.
 
 ### Phase 4: eval harness (the core of "harness")
 - `evals/tasks/<id>.yaml`: repo + commit (or a fixture dir), prompt, check, budget, tags.
-- `rat eval --tasks <set> --agents a,b --trials 3` → runs each in a fresh worktree, writes `results/eval-<date>.jsonl` + a markdown table: pass rate, median tokens/seconds, claim honesty (said done vs check result).
-- `rat eval promote <task_id>`: turn a real runlog task into an eval task (owner writes the check).
+- `Agent-P eval --tasks <set> --agents a,b --trials 3` → runs each in a fresh worktree, writes `results/eval-<date>.jsonl` + a markdown table: pass rate, median tokens/seconds, claim honesty (said done vs check result).
+- `Agent-P eval promote <task_id>`: turn a real runlog task into an eval task (owner writes the check).
 - Seed set: 10-15 tasks from this repo's own history (bug fixes with known tests).
 - Done when: one command compares two agents on the seed set and the numbers trace back to raw logs.
 
@@ -63,7 +63,7 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 - Gate: ships only if Phase 4 shows it beats "strong lane only" on pass rate per token.
 
 ### Phase 6: expose it
-- MCP server: `rat_run(brief)`, `rat_status(task_id)`, `rat_report(task_id)`.
+- MCP server: `agent_p_run(brief)`, `agent_p_status(task_id)`, `agent_p_report(task_id)`.
 - TUI becomes one client of the same engine path.
 
 ### Running alongside (shell overhaul leftovers)
@@ -72,5 +72,5 @@ rat_core is a **chat shell that routes prompts to other agents' loops**. It does
 
 ## 4. Questions for the owner
 1. What does "agent harness" mean for you here: (a) benchmark/compare agents, (b) hand off tasks and trust the result unattended, (c) run your own model loop with local models, or a mix?
-2. `~/github/wip-agent-harness` already exists for competition harnesses. Should rat_core share code with it, feed it, or stay separate?
+2. `~/github/wip-agent-harness` already exists for competition harnesses. Should agent_p_core share code with it, feed it, or stay separate?
 3. Is Phase 4 (evals) the right first big piece, or do you want Phase 2 (unattended task runs) first?

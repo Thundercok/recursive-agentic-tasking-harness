@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from rat_core.engine import _prompt_breakdown
-from rat_core.store import SessionTurn
+from agent_p_core.engine import _prompt_breakdown
+from agent_p_core.store import SessionTurn
 
 
 def test_breakdown_reports_each_part() -> None:

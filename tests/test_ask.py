@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from rat_core.ask import Ask, format_ask_box, hide_ask, parse_ask, plain_reply
+from agent_p_core.ask import Ask, format_ask_box, hide_ask, parse_ask, plain_reply
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 

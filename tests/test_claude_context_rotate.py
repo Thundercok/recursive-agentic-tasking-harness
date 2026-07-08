@@ -1,10 +1,10 @@
 """Claude context size counts cached input; long resumed chats rotate to a fresh one."""
 from __future__ import annotations
 
-from rat_core.adapters.claude_code import _context_size
-from rat_core.config import WakeupConfig
-from rat_core.subchat import parent_profile, sub_profile
-from rat_core.store import WakeupState, WorkspaceStore
+from agent_p_core.adapters.claude_code import _context_size
+from agent_p_core.config import WakeupConfig
+from agent_p_core.subchat import parent_profile, sub_profile
+from agent_p_core.store import WakeupState, WorkspaceStore
 
 
 def test_context_size_counts_cache_reads():
@@ -18,15 +18,15 @@ def test_context_size_handles_junk():
 
 
 def test_rotate_limit_env(monkeypatch):
-    monkeypatch.delenv("RAT_ROTATE_TOKENS", raising=False)
-    monkeypatch.delenv("RAT_SUB_ROTATE_TOKENS", raising=False)
+    monkeypatch.delenv("AGENT_P_ROTATE_TOKENS", raising=False)
+    monkeypatch.delenv("AGENT_P_SUB_ROTATE_TOKENS", raising=False)
     assert parent_profile().rotate_tokens == 120_000
     assert sub_profile().rotate_tokens == 30_000
-    monkeypatch.setenv("RAT_ROTATE_TOKENS", "0")
+    monkeypatch.setenv("AGENT_P_ROTATE_TOKENS", "0")
     assert parent_profile().rotate_tokens == 0
-    monkeypatch.setenv("RAT_ROTATE_TOKENS", "junk")
+    monkeypatch.setenv("AGENT_P_ROTATE_TOKENS", "junk")
     assert parent_profile().rotate_tokens == 120_000
-    monkeypatch.setenv("RAT_SUB_ROTATE_TOKENS", "5000")
+    monkeypatch.setenv("AGENT_P_SUB_ROTATE_TOKENS", "5000")
     assert sub_profile().rotate_tokens == 5000
 
 
@@ -45,14 +45,14 @@ def test_clear_conversation_id_keeps_other_agents(tmp_path):
 
 
 def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
-    from rat_core.adapters.base import AgentResult
-    from rat_core.engine import WakeupEngine
-    from rat_core.outcomes import RouteDecision, TurnOutcome
-    from rat_core.verifier import VerificationReport
+    from agent_p_core.adapters.base import AgentResult
+    from agent_p_core.engine import WakeupEngine
+    from agent_p_core.outcomes import RouteDecision, TurnOutcome
+    from agent_p_core.verifier import VerificationReport
 
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("RAT_ROTATE_TOKENS", "100000")
-    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    monkeypatch.setenv("AGENT_P_ROTATE_TOKENS", "100000")
+    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
     sizes = iter([150_000, 40_000])
@@ -71,23 +71,23 @@ def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
     assert convs[0][0] == "conv-old" and first.rotated_from_tokens == 0
     second = eng.execute_chat_turn("turn 2", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
     assert convs[1][0] == "__NEW__"  # fresh CLI chat
-    assert "turn 1" in convs[1][1] and "ans 1" in convs[1][1]  # rebuilt from rat's own turns
+    assert "turn 1" in convs[1][1] and "ans 1" in convs[1][1]  # rebuilt from agent_p's own turns
     assert second.rotated_from_tokens == 150_000
 
 
 def test_mcp_args_project_only(tmp_path, monkeypatch):
-    from rat_core.adapters.claude_code import _mcp_args
+    from agent_p_core.adapters.claude_code import _mcp_args
 
-    monkeypatch.delenv("RAT_CLAUDE_MCP", raising=False)
+    monkeypatch.delenv("AGENT_P_CLAUDE_MCP", raising=False)
     assert _mcp_args(tmp_path) == ["--strict-mcp-config"]
     (tmp_path / ".mcp.json").write_text("{}")
     assert _mcp_args(tmp_path) == ["--strict-mcp-config", "--mcp-config", str(tmp_path / ".mcp.json")]
-    monkeypatch.setenv("RAT_CLAUDE_MCP", "1")
+    monkeypatch.setenv("AGENT_P_CLAUDE_MCP", "1")
     assert _mcp_args(tmp_path) == []
 
 
 def test_agy_step_usage_is_context():
-    from rat_core.adapters.base import context_from_usage
+    from agent_p_core.adapters.base import context_from_usage
 
     # agy step_update usage: input is the uncached part; cached prompt is reported apart.
     u = {"input_tokens": 3040, "output_tokens": 286, "thinking_tokens": 152, "cache_read_tokens": 48620,
@@ -97,8 +97,8 @@ def test_agy_step_usage_is_context():
 
 
 def test_meter_hidden_when_size_unknown():
-    from rat_core.health import evaluate_chat_health
-    from rat_core.store import SessionTurn
+    from agent_p_core.health import evaluate_chat_health
+    from agent_p_core.store import SessionTurn
 
     turns = [SessionTurn.make("gemini", "hi", "ok", "verified", tokens=None)]
     h = evaluate_chat_health(turns, cap=180_000)
@@ -106,8 +106,8 @@ def test_meter_hidden_when_size_unknown():
 
 
 def test_trim_resets_known_size():
-    from rat_core.health import evaluate_chat_health
-    from rat_core.store import SessionTurn
+    from agent_p_core.health import evaluate_chat_health
+    from agent_p_core.store import SessionTurn
 
     turns = [
         SessionTurn.make("claude", "a", "ok", "verified", context_tokens=150_000),
@@ -119,7 +119,7 @@ def test_trim_resets_known_size():
 
 
 def test_new_chat_listed_while_first_turn_runs(tmp_path):
-    from rat_core.store import WakeupState, WorkspaceStore
+    from agent_p_core.store import WakeupState, WorkspaceStore
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
     proj = tmp_path / "proj"
@@ -135,13 +135,13 @@ def test_new_chat_listed_while_first_turn_runs(tmp_path):
 
 
 def test_background_turn_does_not_steal_active_chat(tmp_path, monkeypatch):
-    from rat_core.adapters.base import AgentResult
-    from rat_core.engine import WakeupEngine
-    from rat_core.outcomes import RouteDecision, TurnOutcome
-    from rat_core.verifier import VerificationReport
+    from agent_p_core.adapters.base import AgentResult
+    from agent_p_core.engine import WakeupEngine
+    from agent_p_core.outcomes import RouteDecision, TurnOutcome
+    from agent_p_core.verifier import VerificationReport
 
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
     monkeypatch.setattr(eng, "execute_once", lambda agent, prompt, **_kw: TurnOutcome(

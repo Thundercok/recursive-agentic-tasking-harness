@@ -66,14 +66,14 @@ export function recordWebDietSavings(delta: {
 
 export async function readMergedDietStatus(deps: LocalStoreDeps): Promise<TokenDietLedger> {
   const webLedger = loadWebDietDisk();
-  if (!deps.hasRatCore) {
+  if (!deps.hasAgentPCore) {
     return webLedger;
   }
 
   const script = [
     'import json',
-    'from rat_core.config import load_config',
-    'from rat_core.store import WorkspaceStore',
+    'from agent_p_core.config import load_config',
+    'from agent_p_core.store import WorkspaceStore',
     'st = WorkspaceStore(load_config()).load_state()',
     'ds = st.diet_stats if isinstance(st.diet_stats, dict) else {}',
     'evs = st.diet_events if isinstance(st.diet_events, list) else []',
@@ -92,7 +92,7 @@ export async function readMergedDietStatus(deps: LocalStoreDeps): Promise<TokenD
     '}, ensure_ascii=False))',
   ].join('\n');
 
-  const coreRes = await deps.runRatCorePython<Partial<TokenDietLedger>>(script, {}, 3500);
+  const coreRes = await deps.runAgentPCorePython<Partial<TokenDietLedger>>(script, {}, 3500);
   if (!coreRes.ok || !coreRes.data) {
     return webLedger;
   }
@@ -131,11 +131,11 @@ export function registerDietRoutes(app: Express, deps: LocalStoreDeps): void {
       }
       saveWebDietDisk(next);
 
-      if (deps.hasRatCore) {
+      if (deps.hasAgentPCore) {
         const pyScript = [
           'import json, sys',
-          'from rat_core.config import load_config',
-          'from rat_core.store import WorkspaceStore',
+          'from agent_p_core.config import load_config',
+          'from agent_p_core.store import WorkspaceStore',
           'payload = json.loads(sys.stdin.read() or "{}")',
           'store = WorkspaceStore(load_config())',
           'st = store.load_state()',
@@ -146,7 +146,7 @@ export function registerDietRoutes(app: Express, deps: LocalStoreDeps): void {
           '    store.save_state(st)',
           'print(json.dumps({"ok": True}))',
         ].join('\n');
-        await deps.runRatCorePython(
+        await deps.runAgentPCorePython(
           pyScript,
           {
             resetStats: body.resetStats === true,

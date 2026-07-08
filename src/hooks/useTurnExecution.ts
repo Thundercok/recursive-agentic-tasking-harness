@@ -10,9 +10,9 @@ import {
   type WorkspaceProject,
   type WorkspaceSnapshot,
 } from '../engine/workspaceStore';
-import { requestUndoPatch, type RatCoreAgentName } from '../engine/ratCoreBridge';
+import { requestUndoPatch, type AgentPCoreAgentName } from '../engine/agentPCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
-import { RAT_CORE_MODES, type RatCoreSessionMode, type UseRatCoreReturn } from './useRatCore';
+import { AGENT_P_CORE_MODES, type AgentPCoreSessionMode, type UseAgentPCoreReturn } from './useAgentPCore';
 import {
   DEFAULT_EXTERNAL_TOOLS,
   matchExternalToolSlashCommand,
@@ -49,9 +49,9 @@ export interface UseTurnExecutionOptions {
   notes: SmartNote[];
   enabledToolIds: ExternalToolId[];
   syncState: WorkspaceSyncState;
-  ratCore: UseRatCoreReturn;
+  agentPCore: UseAgentPCoreReturn;
   raceMode: boolean;
-  raceLanes: RatCoreAgentName[];
+  raceLanes: AgentPCoreAgentName[];
   serverModel: string;
   bypassDietNextTurn?: boolean;
   onResetBypassDiet?: () => void;
@@ -70,7 +70,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     notes,
     enabledToolIds,
     syncState,
-    ratCore,
+    agentPCore,
     raceMode,
     raceLanes,
     serverModel,
@@ -238,10 +238,10 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     if (!activeConversation) return;
     setExpanded(true);
     const convId = activeConversation.id;
-    const res = await ratCore.runHandoff();
+    const res = await agentPCore.runHandoff();
     const content = res.ok
       ? `### Context handoff complete\n\n- Tokens: **${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}**\n- Engine: \`${res.used_ollama ? 'local Ollama (0 cloud quota)' : 'deterministic ledger'}\`\n\n${res.summary || ''}`
-      : `Context handoff could not run: ${res.reason ?? 'rat_core unavailable'}.`;
+      : `Context handoff could not run: ${res.reason ?? 'agent_p_core unavailable'}.`;
     appendMessageToConversation(convId, {
       id: makeId('msg'),
       role: 'assistant',
@@ -250,7 +250,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       execution: {
         stage: res.ok ? 'completed' : 'failed',
         routeKind: 'agent',
-        agent: res.used_ollama ? 'ollama' : 'rat_core',
+        agent: res.used_ollama ? 'ollama' : 'agent_p_core',
         routeReason: '/handoff context compression',
         escalated: false,
         processStatus: res.ok ? 'ok' : 'error',
@@ -268,18 +268,18 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         ],
       },
     });
-  }, [activeConversation, appendMessageToConversation, ratCore, setExpanded]);
+  }, [activeConversation, appendMessageToConversation, agentPCore, setExpanded]);
 
   const handleRunTrim = useCallback(async () => {
     if (!activeConversation) return;
     setExpanded(true);
     const convId = activeConversation.id;
-    const res = await ratCore.runTrim();
+    const res = await agentPCore.runTrim();
     const content = res.ok
       ? res.saved > 0
         ? `### Session trimmed (0 quota)\n\nDropped **${res.saved.toLocaleString()}** hidden sludge tokens (${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}).`
         : `Session already clean — no removable tool sludge found (${res.tokens_after.toLocaleString()} tokens).`
-      : `Could not trim session: ${res.reason ?? 'rat_core unavailable'}.`;
+      : `Could not trim session: ${res.reason ?? 'agent_p_core unavailable'}.`;
     appendMessageToConversation(convId, {
       id: makeId('msg'),
       role: 'assistant',
@@ -288,7 +288,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       execution: {
         stage: res.ok ? 'completed' : 'failed',
         routeKind: 'agent',
-        agent: 'rat_core',
+        agent: 'agent_p_core',
         routeReason: '/trim in-place token diet',
         escalated: false,
         processStatus: res.ok ? 'ok' : 'error',
@@ -306,7 +306,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         ],
       },
     });
-  }, [activeConversation, appendMessageToConversation, ratCore, setExpanded]);
+  }, [activeConversation, appendMessageToConversation, agentPCore, setExpanded]);
 
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -333,10 +333,10 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       // 1. Inline mode switches (/build, /plan, /architect, /ask [optional prompt])
       const modeMatch = rawInput.match(/^\/(build|plan|architect|ask)(?:\s+([\s\S]+))?$/i);
       if (modeMatch) {
-        const nextMode = modeMatch[1].toLowerCase() as RatCoreSessionMode;
+        const nextMode = modeMatch[1].toLowerCase() as AgentPCoreSessionMode;
         const remainder = (modeMatch[2] ?? '').trim();
-        if (RAT_CORE_MODES.includes(nextMode)) {
-          ratCore.setSessionMode(nextMode);
+        if (AGENT_P_CORE_MODES.includes(nextMode)) {
+          agentPCore.setSessionMode(nextMode);
           if (!remainder) {
             notify(`Switched mode to ${nextMode}.`);
             return;
@@ -357,17 +357,17 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       }
       if (/^\/vitals\b/i.test(rawInput)) {
         setDrawer({ kind: 'activity', tab: 'health' });
-        void ratCore.refreshStatusAndVitals();
+        void agentPCore.refreshStatusAndVitals();
         return;
       }
       if (/^\/history\b/i.test(rawInput)) {
         setDrawer({ kind: 'activity', tab: 'history' });
-        void ratCore.refreshHistory();
+        void agentPCore.refreshHistory();
         return;
       }
       if (/^\/evolve\b/i.test(rawInput)) {
         setDrawer({ kind: 'activity', tab: 'evolve' });
-        void ratCore.refreshEvolve();
+        void agentPCore.refreshEvolve();
         return;
       }
 
@@ -420,8 +420,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       };
       appendMessageToConversation(convId, userMsg, rawInput || pendingAttachments[0]?.name);
 
-      // 5. /rat local CLI bridge commands
-      if (/^\/rat\b/i.test(effectiveInput)) {
+      // 5. /p local CLI bridge commands
+      if (/^\/p\b/i.test(effectiveInput)) {
         setIsBusy(true);
         try {
           const indexedDocs = readIndexedDocuments();
@@ -434,9 +434,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               projectCount: workspace.projects.length,
               threadCount: workspace.conversations.filter((c) => !c.archived).length,
               activeRoute:
-                ratCore.pinnedLane !== 'auto'
-                  ? ratCore.pinnedLane
-                  : ratCore.status?.route?.agent || 'auto',
+                agentPCore.pinnedLane !== 'auto'
+                  ? agentPCore.pinnedLane
+                  : agentPCore.status?.route?.agent || 'auto',
               storageMode: syncState,
             }
           );
@@ -450,7 +450,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             execution: {
               stage: exitCode === 0 ? 'completed' : 'failed',
               routeKind: 'tools',
-              agent: cliResult.source === 'python-cli' ? 'rat-cli' : 'local-cli',
+              agent: cliResult.source === 'python-cli' ? 'agent-p-cli' : 'local-cli',
               routeReason: 'Local CLI command bridge',
               escalated: false,
               processStatus: exitCode === 0 ? 'ok' : exitCode === 3 ? 'refused' : 'error',
@@ -482,7 +482,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
-      // 6. Parallel multi-agent --race OR rat_core execution
+      // 6. Parallel multi-agent --race OR agent_p_core execution
       const isSlashRace = /^\/race\b/i.test(effectiveInput);
       const effectivePrompt = isSlashRace
         ? effectiveInput.replace(/^\/race\s*/i, '').trim()
@@ -490,7 +490,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       const shouldRunRace = isSlashRace || raceMode;
       const hasImages = pendingAttachments.some((a) => a.kind === 'image');
 
-      if (shouldRunRace || (!hasImages && ratCore.pinnedLane !== 'auto')) {
+      if (shouldRunRace || (!hasImages && agentPCore.pinnedLane !== 'auto')) {
         if (!effectivePrompt) {
           notify('Add a prompt after /race.');
           return;
@@ -501,13 +501,13 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         abortControllerRef.current = controller;
 
         try {
-          const runRes = await ratCore.runCoreTask({
+          const runRes = await agentPCore.runCoreTask({
             prompt: effectivePrompt,
-            agent: shouldRunRace ? undefined : ratCore.pinnedLane,
+            agent: shouldRunRace ? undefined : agentPCore.pinnedLane,
             raceAgents: shouldRunRace ? raceLanes : undefined,
-            mode: ratCore.sessionMode,
-            model: ratCore.selectedModel !== 'default' ? ratCore.selectedModel : undefined,
-            effort: ratCore.effort,
+            mode: agentPCore.sessionMode,
+            model: agentPCore.selectedModel !== 'default' ? agentPCore.selectedModel : undefined,
+            effort: agentPCore.effort,
             bypassDiet: effBypassDiet,
             signal: controller.signal,
           });
@@ -516,8 +516,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             runRes,
             shouldRunRace,
             raceLanes,
-            pinnedLane: ratCore.pinnedLane,
-            sessionMode: ratCore.sessionMode,
+            pinnedLane: agentPCore.pinnedLane,
+            sessionMode: agentPCore.sessionMode,
           });
 
           appendMessageToConversation(convId, {
@@ -556,7 +556,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           stage: 'executing',
           routeKind: 'chat',
           agent: serverModel,
-          routeReason: `${ratCore.sessionMode} mode · streaming`,
+          routeReason: `${agentPCore.sessionMode} mode · streaming`,
           escalated: false,
           processStatus: 'running',
           verification: { status: 'unverified', label: 'streaming' },
@@ -577,7 +577,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           body: JSON.stringify({
             messages: historyMessages,
             images: imagePayload,
-            mode: ratCore.sessionMode,
+            mode: agentPCore.sessionMode,
             projectName: activeProject?.name,
             bypassDiet: effBypassDiet,
           }),
@@ -608,9 +608,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           },
           onDiet: (dietPayload) => {
             if (dietPayload.ledger) {
-              ratCore.ingestDietSnapshot(dietPayload.ledger);
+              agentPCore.ingestDietSnapshot(dietPayload.ledger);
             } else {
-              void ratCore.refreshDietStatus();
+              void agentPCore.refreshDietStatus();
             }
           },
           onError: (errMsg, accumulated) => {
@@ -633,7 +633,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             stage: m.error ? 'failed' : 'completed',
             routeKind: 'chat',
             agent: streamResult.finalModel,
-            routeReason: effBypassDiet ? `${ratCore.sessionMode} mode · raw` : `${ratCore.sessionMode} mode`,
+            routeReason: effBypassDiet ? `${agentPCore.sessionMode} mode · raw` : `${agentPCore.sessionMode} mode`,
             escalated: false,
             processStatus: m.error ? 'error' : 'ok',
             seconds,
@@ -651,8 +651,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             ],
           },
         }));
-        void ratCore.refreshPrepaidQuota();
-        void ratCore.refreshDietStatus();
+        void agentPCore.refreshPrepaidQuota();
+        void agentPCore.refreshDietStatus();
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === 'AbortError';
         const errMsg = aborted
@@ -692,7 +692,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       onResetBypassDiet,
       raceLanes,
       raceMode,
-      ratCore,
+      agentPCore,
       serverModel,
       setDrawer,
       setExpanded,

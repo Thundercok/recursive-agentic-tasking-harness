@@ -1,3 +1,4 @@
+import './server/legacyEnv.ts';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import type { Server as HttpServer } from 'node:http';
@@ -8,11 +9,11 @@ import { getGeminiApiKey } from './server/gemini.ts';
 import { registerLocalStoreRoutes } from './server/localStore.ts';
 import { registerDietRoutes } from './server/dietStore.ts';
 import {
-  createRatCoreExecutors,
+  createAgentPCoreExecutors,
   detectPythonRunner,
-  hasRatCorePackage,
-  registerRatCoreRoutes,
-} from './server/ratCoreBridge.ts';
+  hasAgentPCorePackage,
+  registerAgentPCoreRoutes,
+} from './server/agentPCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerDebugTerminalRoutes } from './server/debugTerminalRoutes.ts';
 
@@ -50,8 +51,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   app.use(express.json({ limit: '12mb' }));
 
   const pythonRunner = detectPythonRunner();
-  const hasRatCore = hasRatCorePackage();
-  const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
+  const hasAgentPCore = hasAgentPCorePackage();
+  const agentPCoreExecutors = createAgentPCoreExecutors(pythonRunner, hasAgentPCore);
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -59,7 +60,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       version: '1.0.0',
       hasGeminiKey: Boolean(getGeminiApiKey()),
       hasPythonBridge: Boolean(pythonRunner),
-      hasRatCore,
+      hasAgentPCore,
       pythonRunner: pythonRunner?.label ?? null,
       workspaceStorage: 'local-file',
       model: MODEL,
@@ -68,18 +69,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   });
 
   registerLocalStoreRoutes(app, {
-    hasRatCore,
-    runRatCorePython: ratCoreExecutors.runRatCorePython,
+    hasAgentPCore,
+    runAgentPCorePython: agentPCoreExecutors.runAgentPCorePython,
   });
   registerDietRoutes(app, {
-    hasRatCore,
-    runRatCorePython: ratCoreExecutors.runRatCorePython,
+    hasAgentPCore,
+    runAgentPCorePython: agentPCoreExecutors.runAgentPCorePython,
   });
-  registerRatCoreRoutes(app, pythonRunner, ratCoreExecutors);
+  registerAgentPCoreRoutes(app, pythonRunner, agentPCoreExecutors);
   registerAiRoutes(app, {
     pythonRunner,
-    hasRatCore,
-    runRatCorePython: ratCoreExecutors.runRatCorePython,
+    hasAgentPCore,
+    runAgentPCorePython: agentPCoreExecutors.runAgentPCorePython,
   });
 
   let attachDebugWebSocket: ((server: HttpServer) => () => void) | undefined;
@@ -190,7 +191,7 @@ async function startServer() {
 
   const server = app.listen(PORT, HOST, () => {
     console.log(
-      `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST}:${PORT}`
+      `Agent-P host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST}:${PORT}`
     );
   });
 
@@ -210,7 +211,7 @@ const isDirectEntry =
 
 if (isDirectEntry) {
   startServer().catch((err) => {
-    console.error('Failed to start RAT server:', err);
+    console.error('Failed to start Agent-P server:', err);
     process.exit(1);
   });
 }

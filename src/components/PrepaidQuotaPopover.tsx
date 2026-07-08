@@ -3,9 +3,9 @@ import { Plus, RotateCcw } from 'lucide-react';
 import type { ContextHealthSnapshot } from '../engine/contextHealth';
 import type {
   PrepaidQuotaSnapshot,
-  RatCoreChatHealth,
-  RatCoreDietSavings,
-} from '../engine/ratCoreBridge';
+  AgentPCoreChatHealth,
+  AgentPCoreDietSavings,
+} from '../engine/agentPCoreBridge';
 
 interface PrepaidQuotaPopoverProps {
   prepaidQuota: PrepaidQuotaSnapshot | null;
@@ -16,8 +16,8 @@ interface PrepaidQuotaPopoverProps {
     topUpTokens?: number;
     resetUsage?: boolean;
   }) => Promise<void>;
-  coreHealth: RatCoreChatHealth | null;
-  dietSavings: RatCoreDietSavings | null;
+  coreHealth: AgentPCoreChatHealth | null;
+  dietSavings: AgentPCoreDietSavings | null;
   contextHealth: ContextHealthSnapshot;
   runningHandoff: boolean;
   runningTrim: boolean;
@@ -156,7 +156,7 @@ export function PrepaidQuotaPopover({
           role="dialog"
           aria-label="Prepaid quota and health details"
           data-testid="prepaid-quota-popover"
-          className="rat-paper-sheet rat-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(312px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
+          className="agent-p-paper-sheet agent-p-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(312px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
         >
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-hand text-[18px] leading-none text-[var(--ink)]">
