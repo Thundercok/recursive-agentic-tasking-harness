@@ -52,3 +52,4 @@ dist-web/
 # Stray files at the old package path and repo root
 agent_p/assets/
 /*.pdf
+.rat_stub_mode.json

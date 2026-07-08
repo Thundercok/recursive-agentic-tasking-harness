@@ -1,5 +1,5 @@
 """RAT Core — benchmark-gated multi-agent harness (adapters, worktree, runlog, verifier).
 
-Importing this package is intentionally side-effect-free. Application entry points
-must call :func:`rat.bootstrap.initialize` before loading runtime config.
+Importing this package is side-effect-free. RAT keeps its state in ``~/.rat`` and
+``~/.local/state/rat`` and never moves or links another product's directories.
 """

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python tests (one process per file)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: uv sync --frozen || uv sync
+      - name: Run each test file on its own
+        shell: bash
+        run: |
+          set -uo pipefail
+          fail=0
+          for f in tests/test_*.py; do
+            uv run python -m pytest -q -p no:cacheprovider "$f" || fail=1
+          done
+          exit $fail
+
+  web:
+    name: Web Desk (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install
+        run: bun install --frozen-lockfile || bun install
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+      - name: Smoke-test production server
+        run: |
+          test -f dist-web/index.html
+          NODE_ENV=production PORT=3000 HOST=127.0.0.1 node server.ts > /tmp/rat-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/api/health | grep -q '"ok":true'; then exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/rat-server.log
+          exit 1

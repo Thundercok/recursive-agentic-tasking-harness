@@ -1,3 +1,6 @@
+> **Out of date.** Written before the RAT / Agent-P split. It still describes three parts in one repo,
+> a `rat_core` vs `rat` package pair, and `main.py`. Only the `rat/` (Core) and Web Desk sections apply here, with `rat_core` now `rat`.
+
 # Architecture
 
 How the repository is split, where each program starts, and what CI runs for which change.

@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import { ROOT_DIR } from './env.ts';
 
+// Local Q&A and translation are Agent-P features, not RAT's. They run in Agent-P's Python
+// (RAT_AGENTP_PYTHON_BIN, run from RAT_AGENTP_HOME). If Agent-P is absent the import fails, the helper
+// reports ok:false, and the routes fall back to Gemini or answer 503.
+const RAT_AGENTP_HOME = process.env.RAT_AGENTP_HOME?.trim() || ROOT_DIR;
+
 export interface AskPassagePayload {
   docId: string;
   docName: string;
@@ -31,7 +36,7 @@ const LOCAL_ASK_PY = [
   '    print(json.dumps({"ok": False, "reason": "empty_input"}, ensure_ascii=False))',
   '    sys.exit(0)',
   'try:',
-  '    from rat.engine.slm import assistant_engine, slm_engine',
+  '    from agent_p.engine.slm import assistant_engine, slm_engine',
   '    if not slm_engine.is_service_running():',
   '        print(json.dumps({"ok": False, "reason": "local_slm_offline"}, ensure_ascii=False))',
   '        sys.exit(0)',
@@ -105,7 +110,7 @@ const LOCAL_TRANSLATE_PY = [
   'tgt = payload.get("target", "vi")',
   'reason = ""',
   'try:',
-  '    from rat.engine.local_translation import LocalTranslator',
+  '    from agent_p.engine.local_translation import LocalTranslator',
   '    tr = LocalTranslator()',
   '    out = tr.translate(text, src, tgt)',
   '    info = tr.model_info',
@@ -124,7 +129,8 @@ const LOCAL_TRANSLATE_PY = [
   'print(json.dumps({"ok": False, "reason": reason or "local_translation_unavailable"}, ensure_ascii=False))',
 ].join('\n');
 
-export function createLocalPythonAiHelpers(pyBin: string) {
+export function createLocalPythonAiHelpers(fallbackPyBin: string) {
+  const pyBin = process.env.RAT_AGENTP_PYTHON_BIN?.trim() || fallbackPyBin;
   function tryLocalPythonAsk(
     query: string,
     passages: AskPassagePayload[]
@@ -141,7 +147,7 @@ export function createLocalPythonAiHelpers(pyBin: string) {
 
       try {
         const child = spawn(pyBin, ['-c', LOCAL_ASK_PY], {
-          cwd: ROOT_DIR,
+          cwd: RAT_AGENTP_HOME,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
           stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -211,7 +217,7 @@ export function createLocalPythonAiHelpers(pyBin: string) {
 
       try {
         const child = spawn(pyBin, ['-c', LOCAL_TRANSLATE_PY], {
-          cwd: ROOT_DIR,
+          cwd: RAT_AGENTP_HOME,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
           stdio: ['pipe', 'pipe', 'pipe'],
         });
