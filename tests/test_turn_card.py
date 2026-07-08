@@ -1,0 +1,78 @@
+"""End-of-turn card: one framed block with numbered changed files and only the hints that apply."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from rat_core.adapters.base import AgentResult
+from rat_core.engine import TurnOutcome
+from rat_core.ui.blocks import format_turn_footer
+from rat_core.ui.text import diff_file_stats
+from rat_core.verifier import CheckResult, VerificationReport
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _diff(*files: tuple[str, int, int]) -> str:
+    out = []
+    for path, ins, dels in files:
+        out += [f"diff --git a/{path} b/{path}", f"--- a/{path}", f"+++ b/{path}", "@@ -1,1 +1,1 @@"]
+        out += ["+x"] * ins + ["-y"] * dels
+    return "\n".join(out) + "\n"
+
+
+def _outcome(diff: str = "", status: str = "verified", stdout: str = "", **verdict) -> TurnOutcome:
+    res = AgentResult(stdout=stdout, stderr="", exit_code=0, diff=diff, tokens=18_000,
+                      wall_seconds=42.1, agent_name="agy-gemini")
+    return TurnOutcome("t1", res, VerificationReport(status=status, **verdict), Path("/tmp/x.json"), "answer")
+
+
+def _card(out: TurnOutcome) -> str:
+    return _ANSI.sub("", format_turn_footer(out, width=100))
+
+
+def test_diff_file_stats_per_file_in_diff_order() -> None:
+    d = _diff(("a.py", 3, 1), ("b/c.py", 0, 2))
+    assert diff_file_stats(d) == [("a.py", 3, 1), ("b/c.py", 0, 2)]
+
+
+def test_question_turn_is_a_single_quiet_line() -> None:
+    card = _card(_outcome())
+    assert card.strip().splitlines() == ["✓ agy-gemini · 42.1s · 18k tok"]
+
+
+def test_card_numbers_files_with_their_own_counts() -> None:
+    card = _card(_outcome(_diff(("rat_core/engine.py", 30, 5), ("tests/test_x.py", 2, 0))))
+    rows = card.splitlines()
+    assert rows[0].lstrip().startswith("╭─ ✓ agy-gemini")
+    assert any(re.search(r"1\s+rat_core/engine\.py\s+\+30 -5", r) for r in rows)
+    assert any(re.search(r"2\s+tests/test_x\.py\s+\+2\b", r) for r in rows)
+    assert "2 files  +32 -5" in card
+    assert rows[-1].lstrip().startswith("╰─") and "/open N" in rows[-1] and "/undo" in rows[-1]
+    assert "/why" not in card and "/allow" not in card
+
+
+def test_long_file_lists_are_cut_with_a_pointer_to_diff() -> None:
+    card = _card(_outcome(_diff(*[(f"f{i}.py", 1, 0) for i in range(9)])))
+    assert "f5.py" in card and "f6.py" not in card
+    assert "+3 more (/diff)" in card
+
+
+def test_hints_follow_what_happened() -> None:
+    blocked = "Permission denied: run_command `rm -rf build`"
+    out = _outcome(status="low", stdout=blocked, unsupported_claims=["number_not_in_raw_log(12): 12 tests"],
+                   check=CheckResult("pytest -q", 1, 2.0, "1 failed"))
+    card = _card(out)
+    assert "/why" in card and "/check last" in card
+    assert "/open" not in card  # nothing changed, nothing to open
+
+
+def test_open_by_number_uses_card_order(tmp_path: Path) -> None:
+    from rat_core.commands.open_file import resolve_numbered_target
+
+    d = _diff(("one.py", 1, 0), ("two.py", 1, 0))
+    (tmp_path / "two.py").write_text("x\n")
+    assert resolve_numbered_target("2", d, tmp_path) == ("two.py:1", None)
+    assert resolve_numbered_target("1", d, tmp_path) == (None, "one.py was deleted or moved")
+    assert resolve_numbered_target("7", d, tmp_path) == (None, "no file 7 in the last turn (1-2)")
+    assert resolve_numbered_target("two.py", d, tmp_path) == ("two.py", None)

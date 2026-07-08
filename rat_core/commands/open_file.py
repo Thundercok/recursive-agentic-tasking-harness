@@ -65,8 +65,29 @@ def editor_command_many(targets: list[str], cwd: Path, first_line: int | None = 
     return cmd + targets
 
 
+def resolve_numbered_target(target: str, last_diff: str, cwd: Path) -> tuple[str | None, str | None]:
+    """`/open N` picks row N of the last turn card (diff order). Returns (target, error); non-numbers pass through."""
+    if not target.isdigit() or (cwd / target).exists():
+        return target, None
+    from rat_core.ui.text import diff_file_stats
+
+    files = [p for p, _, _ in diff_file_stats(last_diff)] if last_diff.strip() else []
+    n = int(target)
+    if not 1 <= n <= len(files):
+        span = f" (1-{len(files)})" if files else ""
+        return None, f"no file {n} in the last turn{span}"
+    path = files[n - 1]
+    if not (cwd / path).is_file():
+        return None, f"{path} was deleted or moved"
+    line = diff_first_lines(last_diff).get(path)
+    return (f"{path}:{line}" if line else path), None
+
+
 def run_open(arg: str, last_diff: str, cwd: Path) -> None:
-    target = arg.strip()
+    target, err = resolve_numbered_target(arg.strip(), last_diff, cwd)
+    if err:
+        print(f"{C_MUTED}  {err}{RESET}")
+        return
     hunk_lines = diff_first_lines(last_diff) if last_diff.strip() else {}
     if not target:
         files = changed_files(last_diff, cwd)

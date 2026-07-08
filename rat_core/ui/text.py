@@ -99,6 +99,22 @@ def _diff_changed_files(diff_text: str) -> list[str]:
     return files
 
 
+def diff_file_stats(diff_text: str) -> list[tuple[str, int, int]]:
+    """(path, inserted, deleted) per file, in diff order: the order the turn card numbers them."""
+    stats: dict[str, list[int]] = {}
+    cur: list[int] | None = None
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            parts = ln.split()
+            path = (parts[3][2:] if parts[3].startswith("b/") else parts[3]) if len(parts) >= 4 else ""
+            cur = stats.setdefault(path, [0, 0]) if path and path != "/dev/null" else None
+        elif cur is not None and ln.startswith("+") and not ln.startswith("+++"):
+            cur[0] += 1
+        elif cur is not None and ln.startswith("-") and not ln.startswith("---"):
+            cur[1] += 1
+    return [(p, a, d) for p, (a, d) in stats.items()]
+
+
 def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
     resolved = cur.resolve()
     home = Path.home().resolve()

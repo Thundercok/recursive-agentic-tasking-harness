@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
+from rat_core import lifeline
 from rat_core.adapters.base import (
     AgentAdapter,
     AgentResult,
@@ -154,7 +155,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             streamed_chars = 0
             base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
 
-            proc = subprocess.Popen(
+            proc = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
                 stdin=subprocess.DEVNULL,
@@ -254,6 +255,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 raise
             finally:
                 stop_watch.set()
+                lifeline.release(proc)
 
             stdout_str = "".join(raw_lines)
             stderr_str = proc.stderr.read() if proc.stderr else ""
@@ -281,7 +283,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 response_text=clean_response,
             )
 
-        proc_s = subprocess.Popen(
+        proc_s = lifeline.popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
@@ -302,6 +304,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             raise
         finally:
             stop_watch.set()
+            lifeline.release(proc_s)
         wall = round(time.perf_counter() - t0, 3)
         cancelled = bool(cancel_event and cancel_event.is_set())
         exit_code = 130 if cancelled else (proc_s.returncode or 0)

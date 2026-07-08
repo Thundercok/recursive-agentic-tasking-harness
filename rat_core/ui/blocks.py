@@ -7,7 +7,7 @@ from pathlib import Path
 from rat_core.engine import TurnOutcome, WakeupEngine, diff_stats
 from rat_core.runtime import ToolEvent
 from rat_core.session import SessionConfig
-from rat_core.ui.text import _diff_changed_files, _mode_badge, _read_git_branch, _short_model_name, _short_unverified
+from rat_core.ui.text import _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_file_stats
 from rat_core.ui.theme import (
     C_ACCENT,
     C_BRIGHT,
@@ -81,54 +81,88 @@ def format_live_tool_line(ev: ToolEvent, width: int) -> str:
     return f"  {head}{det}"
 
 
-def format_turn_footer(out: TurnOutcome) -> str:
-    lines: list[str] = []
+_CARD_MAX_FILES = 6
+
+
+def _fit_plain(text: str, room: int) -> str:
+    return text if len(text) <= room else text[: max(1, room - 1)] + "…"
+
+
+def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
+    """End-of-turn card: verdict and cost, numbered changed files, evidence, and the hints that apply.
+
+    A turn that changed nothing and raised nothing stays one quiet line.
+    """
+    cols = width or shutil.get_terminal_size((100, 24)).columns
+    room = max(30, min(cols, 110) - 6)
+    res = out.result
     ic = (
         f"{C_OK}✓{RESET}"
         if out.verdict.status == "verified"
         else (f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}")
     )
     if out.escalated_from:
-        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {out.result.agent_name}){RESET}"
+        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {res.agent_name}){RESET}"
     elif out.triaged_local:
         tag = f" {C_MUTED}(local){RESET}"
     else:
-        tag = f" · {out.result.tokens // 1000}k tok" if out.result.tokens else ""
+        tag = f" · {res.tokens // 1000}k tok" if res.tokens else ""
     ca_tag = ""
-    if out.result.cache_read_tokens > 0 and out.result.tokens > 0:
-        ca_pct = min(100, int((out.result.cache_read_tokens / max(1, out.result.tokens)) * 100))
+    if res.cache_read_tokens > 0 and res.tokens:
+        ca_pct = min(100, int((res.cache_read_tokens / max(1, res.tokens)) * 100))
         if ca_pct >= 10:
             ca_tag = f" · {C_OK}⚡{ca_pct}% cached{RESET}"
-    lines.append(f"  {ic} {C_TEXT}{out.result.agent_name} · {out.result.wall_seconds:.1f}s{tag}{RESET}{ca_tag}")
-    for u in out.verdict.unsupported_claims:
-        lines.append(f"  {C_WARN}! unverified: {_short_unverified(u)}{RESET}")
+    head = f"{ic} {C_TEXT}{res.agent_name} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}"
+
+    rows: list[str] = []
+    hints: list[str] = []
+
+    files = diff_file_stats(res.diff) if res.diff.strip() else []
+    if files:
+        _, ins, dels = diff_stats(res.diff)
+        rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{len(files)} file{'s' if len(files) != 1 else ''}{RESET}  "
+                    f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}")
+        name_w = min(max(len(p) for p, _, _ in files[:_CARD_MAX_FILES]), room - 16)
+        for n, (path, a, d) in enumerate(files[:_CARD_MAX_FILES], start=1):
+            counts = (f"{C_OK}+{a}{RESET}" if a else "") + (" " if a and d else "") + (f"{C_DANGER}-{d}{RESET}" if d else "")
+            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{_fit_plain(path, name_w):<{name_w}}{RESET}  {counts}")
+        if len(files) > _CARD_MAX_FILES:
+            rows.append(f"  {C_MUTED}+{len(files) - _CARD_MAX_FILES} more (/diff){RESET}")
+        hints += ["/open N" if len(files) > 1 else "/open", "/diff", "/undo"]
+        if out.worktree_path is not None:
+            hints.append("/apply")
+
     chk = out.verdict.check
     if chk is not None:
         if chk.passed:
-            lines.append(f"  {C_OK}✓ check{RESET} {C_MUTED}{chk.cmd} · {chk.seconds:.1f}s{RESET}")
+            rows.append(f"{C_OK}✓ check{RESET} {C_MUTED}{_fit_plain(chk.cmd, room - 20)} · {chk.seconds:.1f}s{RESET}")
         else:
             how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
-            tail = f" — {chk.last_line[:70]}" if chk.last_line else ""
-            lines.append(f"  {C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){tail}  (/check last){RESET}")
-    if out.verdict.status != "verified":
-        why = f"  {C_MUTED}(/why){RESET}" if out.verdict.unsupported_claims else ""
-        lines.append(f"  {C_WARN}  check: {out.verdict.summary}{RESET}{why}")
+            tail = f" — {chk.last_line}" if chk.last_line else ""
+            rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
+            hints.append("/check last")
+
+    for u in out.verdict.unsupported_claims:
+        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(u)}{RESET}")
+    if out.verdict.unsupported_claims:
+        hints.append("/why")
+    elif out.verdict.status != "verified" and (chk is None or chk.passed):
+        rows.append(f"{C_WARN}! {out.verdict.summary}{RESET}")
+
     from rat_core.permissions import parse_denials
 
-    for d in parse_denials(out.result.stdout or ""):
-        lbl = " ".join(d.label().split())
-        lbl = lbl if len(lbl) <= 70 else lbl[:69] + "…"
-        lines.append(f"  {C_DANGER}⛔ blocked: {lbl}{RESET}  {C_MUTED}(/allow){RESET}")
+    denials = parse_denials(res.stdout or "")
+    for d in denials:
+        rows.append(f"{C_DANGER}⛔ blocked:{RESET} {C_TEXT}{_fit_plain(' '.join(d.label().split()), room - 12)}{RESET}")
+    if denials:
+        hints.append("/allow")
     if "escalation" in out.epistemic_note and not out.escalated_from:
-        lines.append(f"  {C_WARN}! {out.epistemic_note}{RESET}")
-    if out.result.diff.strip():
-        changed_files = _diff_changed_files(out.result.diff)
-        nf, ins, dels = diff_stats(out.result.diff)
-        f_preview = ", ".join(changed_files[:4]) + (
-            f" (+{len(changed_files) - 4} more)" if len(changed_files) > 4 else ""
-        )
-        lines.append(
-            f"  {C_WARN}✎{RESET} {C_TEXT}{f_preview or f'{nf} files'}{RESET}  "
-            f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}  {C_MUTED}(/open · /diff · /undo){RESET}"
-        )
+        rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
+
+    if not rows:
+        return f"  {head}"
+    bar = f"{C_RULE}│{RESET}"
+    lines = [f"  {C_RULE}╭─{RESET} {head}"] + [f"  {bar} {r}" for r in rows]
+    tail_hint = f" {C_MUTED}{' · '.join(hints)}{RESET}" if hints else ""
+    lines.append(f"  {C_RULE}╰─{RESET}{tail_hint}")
     return "\n".join(lines)
