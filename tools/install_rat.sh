@@ -28,7 +28,7 @@ cat > "$TARGET" <<LAUNCHER
 # Free text that is not a subcommand goes to \`rat run\`.
 export PYTHONPATH="$ROOT\${PYTHONPATH:+:\$PYTHONPATH}"
 case "\${1:-}" in
-  ""|-*|shell|status|vitals|efficiency|router|history|quota|evolve|run) ;;
+  ""|-*|shell|status|vitals|efficiency|router|history|quota|evolve|run|job) ;;
   *) set -- run "\$@" ;;
 esac
 exec "$PY" -m rat "\$@"
