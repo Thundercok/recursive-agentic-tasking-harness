@@ -80,14 +80,15 @@ Use the fewest sub-tasks, at most {max_new}: usually one retry of the failed ste
 
 def parse_decision(text: str) -> dict:
     """First JSON object in the planner's text; anything unparseable means "do" (the safe, non-recursive choice)."""
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if m:
+    text = text or ""
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
         try:
-            d = json.loads(m.group(0))
-            if isinstance(d, dict) and d.get("action") in ("do", "split", "give_up"):
-                return d
+            d, _ = dec.raw_decode(text, m.start())
         except ValueError:
-            pass
+            continue
+        if isinstance(d, dict) and d.get("action") in ("do", "split", "give_up"):
+            return d
     return {"action": "do"}
 
 

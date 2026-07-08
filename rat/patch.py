@@ -9,6 +9,14 @@ from pathlib import Path
 
 from rat.hooks import HookResult, run_hooks
 
+APPLY_TIMEOUT_S = 60  # a hung `git apply` (index lock, slow fs) must not freeze the caller
+
+
+def _git_apply(args: list[str], workdir: Path, patch_text: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, cwd=str(workdir), input=patch_text, capture_output=True, text=True,
+                          check=False, timeout=APPLY_TIMEOUT_S)
+
+
 _HUNK_HDR_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 
 
@@ -175,24 +183,16 @@ def apply_patch_subset(
     base_args = ["git", "apply", "--whitespace=nowarn"]
     if stage:
         base_args.append("--cached")
-    chk = subprocess.run(
-        [*base_args, "--check", "-"],
-        cwd=str(workdir),
-        input=patch_text,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        chk = _git_apply([*base_args, "--check", "-"], workdir, patch_text)
+    except subprocess.TimeoutExpired:
+        return False, f"git apply --check timed out after {APPLY_TIMEOUT_S}s", hook_results
     if chk.returncode != 0:
         return False, chk.stderr.strip() or "patch does not apply cleanly", hook_results
-    proc = subprocess.run(
-        [*base_args, "-"],
-        cwd=str(workdir),
-        input=patch_text,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = _git_apply([*base_args, "-"], workdir, patch_text)
+    except subprocess.TimeoutExpired:
+        return False, f"git apply timed out after {APPLY_TIMEOUT_S}s", hook_results
     if proc.returncode != 0:
         return False, proc.stderr.strip() or f"git apply failed (exit {proc.returncode})", hook_results
     return True, "", hook_results

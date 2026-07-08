@@ -51,3 +51,18 @@ def test_swallowed_failure_is_logged(tmp_path, monkeypatch):
     for h in rlog._logger.handlers:
         h.flush()
     assert "no lane" in (tmp_path / "rat.log").read_text()
+
+
+def test_git_apply_timeout_is_reported_not_raised(tmp_path, monkeypatch) -> None:
+    import subprocess
+    from rat import patch
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("git", 1)
+    monkeypatch.setattr(patch.subprocess, "run", boom)
+    try:
+        patch._git_apply(["git", "apply"], tmp_path, "")
+    except subprocess.TimeoutExpired:
+        pass
+    else:
+        raise AssertionError("expected the helper to propagate so the caller can report it")

@@ -125,3 +125,11 @@ def test_replan_never_exceeds_remaining_node_budget():
 
     root = RecursiveSolver(decide, lambda g, c: (g != "bad", g), Limits(max_nodes=3)).solve("r")
     assert [c.goal for c in root.children] == ["bad", "a"]
+
+
+def test_parse_decision_takes_first_valid_object_not_greedy_span() -> None:
+    from rat.recursive import parse_decision
+    text = 'Plan: {"action": "split", "subtasks": ["a", "b"]} (note: {not json})'
+    assert parse_decision(text) == {"action": "split", "subtasks": ["a", "b"]}
+    assert parse_decision('{"x": 1} then {"action": "give_up"}') == {"action": "give_up"}
+    assert parse_decision("no json") == {"action": "do"}

@@ -36,8 +36,10 @@ for (const envFile of ['.env', '.env.local']) {
 }
 
 export const PORT = Number(process.env.PORT || 3000);
-// Bind all interfaces by default so container/Cloud Run probes succeed; override with HOST=127.0.0.1 locally if needed.
-export const HOST = process.env.HOST?.trim() || '0.0.0.0';
+// Loopback by default (the Web Desk can run a debug terminal). Container/Cloud Run deploys (NODE_ENV=production or
+// K_SERVICE set) bind all interfaces so probes succeed. HOST overrides both.
+export const HOST =
+  process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' || process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 

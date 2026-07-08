@@ -92,11 +92,14 @@ def drain_stderr(proc: subprocess.Popen, keep: int | None = None) -> Callable[[]
     return _get
 
 
+DEFAULT_MAX_TOKENS = 16000  # the one run budget; engine and CLI use the default
+
+
 @dataclass(frozen=True)
 class Budget:
     max_steps: int = 10
     max_seconds: float = 300.0
-    max_tokens: int = 16000
+    max_tokens: int = DEFAULT_MAX_TOKENS
     # Live per-turn caps (model ladder). None: no cap. Enforced by lanes that stream usage (agy); a hit stops the run.
     turn_token_cap: int | None = None
     max_model_calls: int | None = None
