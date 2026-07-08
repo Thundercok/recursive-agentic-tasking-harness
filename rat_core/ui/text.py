@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import shutil
 from pathlib import Path
@@ -153,6 +154,17 @@ def render_markdown_ansi(text: str, width: int | None = None) -> str:
     return buf.getvalue().rstrip()
 
 
+def render_reply_ansi(text: str, width: int | None = None) -> str:
+    """A stored agent reply: Markdown body, then the "you decide" box if it asked something."""
+    from rat_core.ask import format_ask_box, parse_ask
+
+    body, ask = parse_ask(text)
+    parts = [render_markdown_ansi(body, width)] if body else []
+    if ask is not None:
+        parts.append(format_ask_box(ask, width))
+    return "\n\n".join(parts)
+
+
 def _short_unverified(u: str, max_len: int = 60) -> str:
     """'reason(arg): long claim' -> 'reason(arg) — "preview…"' for the compact footer."""
     reason, sep, claim = u.partition(": ")
@@ -199,3 +211,11 @@ def diff_stats(diff_text: str) -> tuple[int, int, int]:
         elif ln.startswith("-") and not ln.startswith("---"):
             dels += 1
     return len(files), adds, dels
+
+
+def short_paths(text: str, cwd: Path) -> str:
+    """Absolute paths made short for display: inside `cwd` relative to it, else under home as `~/…`."""
+    base = str(cwd.resolve()).rstrip("/") + "/"
+    home = os.path.expanduser("~").rstrip("/")
+    text = text.replace(base, "")
+    return text.replace(home + "/", "~/") if home else text

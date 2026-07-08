@@ -101,3 +101,16 @@ def test_card_does_not_recount_files_it_already_lists(tmp_path: Path, monkeypatc
                       "I changed `a.py`. The caller is in `b.py:3`.")
     card = _card(out)
     assert "reply asks for: 1 file" in card
+
+
+def test_many_unverified_claims_fold_into_one_line() -> None:
+    claims = [f"file_not_in_diff(f{i}.py): some long claim about f{i}.py that runs on" for i in range(3)]
+    card = _card(_outcome(status="low", unsupported_claims=claims))
+    hits = [ln for ln in card.splitlines() if "unverified" in ln]
+    assert len(hits) == 1 and "3 unverified claims" in hits[0]
+    assert "/why" in card
+
+
+def test_single_unverified_claim_keeps_its_preview() -> None:
+    card = _card(_outcome(status="low", unsupported_claims=["number_not_in_raw_log(62351): proxy port 62351"]))
+    assert "unverified: number_not_in_raw_log(62351)" in card

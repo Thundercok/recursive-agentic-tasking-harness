@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import queue
 import threading
+from functools import partial
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -256,7 +257,9 @@ class ExecutionManager:
         prompt: str,
         config: SessionConfig | None = None,
         use_worktree: bool = False,
+        split: tuple[str, str] | None = None,
     ) -> tuple[Literal["started", "queued"], QueuedMessage | None, list[tuple[Path, int, bool]]]:
+        """Start a turn, or queue it behind the running one. `split=(planner, editor)` runs it as /split."""
         proj = project_dir.resolve()
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
@@ -275,7 +278,7 @@ class ExecutionManager:
         expanded, attached = surg.expanded_prompt, surg.attached
         if surg.tokens_saved > 0:
             self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
-        self._start_turn(proj, chat_id, prompt, expanded, cfg, use_worktree=use_worktree, from_queue=False)
+        self._start_turn(proj, chat_id, prompt, expanded, cfg, use_worktree=use_worktree, from_queue=False, split=split)
         return "started", None, attached
 
     def drain_next_queued(self, project_dir: Path, chat_id: str) -> bool:
@@ -302,6 +305,7 @@ class ExecutionManager:
         *,
         use_worktree: bool,
         from_queue: bool,
+        split: tuple[str, str] | None = None,
     ) -> None:
         skey = session_key(project_dir, chat_id)
         recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
@@ -410,7 +414,10 @@ class ExecutionManager:
                             run.steps.append(StepRecord(step_id, verb, h_sum, r_det, status, el))
 
             try:
-                outcome = self.engine.execute_chat_turn(
+                turn_fn = self.engine.execute_chat_turn
+                if split:
+                    turn_fn = partial(self.engine.execute_split, planner=split[0], editor=split[1])
+                outcome = turn_fn(
                     expanded_prompt,
                     project_dir,
                     chat_id,

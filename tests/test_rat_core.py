@@ -1521,3 +1521,42 @@ def test_archived_chat_listing_restore_and_cross_chat_recall(tmp_path: Path) -> 
 
     restored = eng.store.unarchive_chat(tmp_path, old_cid, st)
     assert restored == old_cid and eng.store.list_archived_chats(tmp_path) == []
+
+
+def test_per_model_effort_persistence_and_switching(tmp_path: Path) -> None:
+    from rich.console import Console
+    from rat_core.commands import CommandContext, dispatch_command
+    from rat_core.config import WakeupConfig
+    from rat_core.engine import WakeupEngine
+    from rat_core.models import default_effort_for_model, get_model_effort
+    from rat_core.runtime import ExecutionManager
+    from rat_core.session import SessionManager
+    from rat_core.ui import ShellEventView
+
+    assert default_effort_for_model("agy-claude", "claude-opus-5-5-high") == "high"
+    assert default_effort_for_model("agy-gemini", "gemini-4-neon-xhigh") == "xhigh"
+    assert default_effort_for_model("claude", "opus", fallback="medium") == "medium"
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    st = eng.store.load_state()
+    sm = SessionManager(eng.store, st)
+    rt = ExecutionManager(eng, sm)
+    ctx = CommandContext(eng, sm, rt, ShellEventView(eng, sm, rt), Console(), tmp_path, "default")
+
+    assert dispatch_command("/agent claude", ctx).handled
+    assert dispatch_command("/model opus", ctx).handled
+    assert dispatch_command("/effort max", ctx).handled
+    assert sm.get_config(tmp_path, "default").effort == "max"
+
+    assert dispatch_command("/model haiku", ctx).handled
+    assert dispatch_command("/effort low", ctx).handled
+    assert sm.get_config(tmp_path, "default").effort == "low"
+
+    # Switching back to opus restores its saved effort ("max"), not haiku's ("low").
+    assert dispatch_command("/model opus", ctx).handled
+    assert sm.get_config(tmp_path, "default").effort == "max"
+
+    # Persists across store reload.
+    reloaded = eng.store.load_state()
+    assert get_model_effort(reloaded, "claude", "opus") == "max"
+    assert get_model_effort(reloaded, "claude", "haiku") == "low"

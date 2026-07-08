@@ -16,19 +16,19 @@ from rat_core.commands.registry import command
 from rat_core.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
-@command(args=("/verify",))
+@command("/verify", args=("/verify",))
 def _cmd_verify(line: str, ctx: CommandContext) -> CommandResult | None:
     q = line[8:].strip()
     if not q:
         print(f"{C_WARN}  usage: /verify <question>{RESET}")
         return CommandResult()
     try:
-        print(f"{C_MUTED}  · running ollama SLSC k=3 verify...{RESET}")
+        print(f"{C_MUTED}  · asking Ollama 3 times…{RESET}")
         best, ep_lbl, ep_note, _ = ctx.engine.execute_slsc_verify(q, ctx.cwd, k=3)
         if ep_lbl == "verified":
-            print(f"  {C_OK}✓ SLSC verified{RESET} {C_MUTED}({ep_note} · 0 cloud quota){RESET}")
+            print(f"  {C_OK}✓ answers agree{RESET} {C_MUTED}({ep_note} · no quota){RESET}")
         else:
-            print(f"  {C_WARN}⚠ SLSC low confidence{RESET} {C_MUTED}({ep_note} · recommend cloud agent){RESET}")
+            print(f"  {C_WARN}! answers disagree{RESET} {C_MUTED}({ep_note} · ask a cloud agent){RESET}")
         ctx.console.print(Markdown(best))
     except Exception as exc:
         print(f"{C_ERROR}  verify failed: {exc}{RESET}")
@@ -90,7 +90,7 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     granted: list[str] = []
     for d in denied:
-        print(f"\n  {C_ERROR}⛔ {d.get('target') or d.get('action', 'tool') + ' (target not reported)'}{RESET}")
+        print(f"\n  {C_ERROR}× {d.get('target') or d.get('action', 'tool') + ' (target not reported)'}{RESET}")
         rules = d.get("rules") or []
         if not rules:
             print(f"{C_MUTED}  agy didn't report the target; add a rule by hand in {settings_path()}{RESET}")
@@ -229,7 +229,7 @@ def _cmd_retry(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult(handled=True, inline_prompt=turns[-1].prompt)
 
 
-@command(args=("/race",))
+@command("/race", args=("/race",))
 def _cmd_race(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line.split(maxsplit=2)
     if len(parts) < 3:
@@ -242,6 +242,23 @@ def _cmd_race(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     print(f"{C_MUTED}  · racing {', '.join(agents)} on isolated worktrees...{RESET}")
     ctx.runtime.submit_race(ctx.cwd, ctx.chat_id, agents, race_prompt)
+    return CommandResult()
+
+
+SPLIT_LANES = ("claude", "agy-cheap")
+
+
+@command("/split", args=("/split",))
+def _cmd_split(line: str, ctx: CommandContext) -> CommandResult | None:
+    task = line.partition(" ")[2].strip()
+    if not task:
+        print(f"{C_WARN}  usage: /split <task>   ({SPLIT_LANES[0]} plans, {SPLIT_LANES[1]} edits){RESET}")
+        return CommandResult()
+    if ctx.runtime.is_running(session_key(ctx.cwd, ctx.chat_id)):
+        print(f"{C_WARN}  a turn is running · /split again when it ends{RESET}")
+        return CommandResult()
+    print(f"{C_MUTED}  · {SPLIT_LANES[0]} plans, then {SPLIT_LANES[1]} carries it out{RESET}")
+    ctx.runtime.submit(ctx.cwd, ctx.chat_id, task, split=SPLIT_LANES)
     return CommandResult()
 
 

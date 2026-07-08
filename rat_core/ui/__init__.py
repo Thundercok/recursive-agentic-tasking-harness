@@ -37,6 +37,7 @@ from rat_core.ui.text import (
     _short_model_name,
     _short_unverified,
     render_markdown_ansi,
+    render_reply_ansi,
     strip_internal_tags,
 )
 from rat_core.ui.theme import (
@@ -69,6 +70,6 @@ __all__ = [
     "_dock_sessions_row", "_dock_why_row", "_fit", "_format_duration", "_format_toolbar", "_git_changes",
     "_invalidate_toolbar_cache", "_is_inside_project", "_is_narration", "_keycap", "_mode_badge",
     "_print_color_diff", "_read_git_branch", "_short_model_name", "_short_unverified", "_vis_len",
-    "format_header", "format_turn_footer", "render_markdown_ansi", "set_terminal_title",
+    "format_header", "format_turn_footer", "render_markdown_ansi", "render_reply_ansi", "set_terminal_title",
     "strip_internal_tags",
 ]

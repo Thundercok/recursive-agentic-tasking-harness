@@ -76,7 +76,7 @@ class ChatHealth:
         fuel = f"{bar_col}{'━' * filled}{c_bar_bg}{'─' * (5 - filled)}{rst}"
         if self.level == "ok":
             rw = f" · ~{self.est_turns_left}t" if self.est_turns_left is not None else ""
-            ca = f" · ⚡{self.cache_hit_pct}%" if self.cache_hit_pct >= 20 else ""
+            ca = f" · {self.cache_hit_pct}% cached" if self.cache_hit_pct >= 20 else ""
             return f"{c_ok}♥ {self.score}%{rst} {fuel} {c_muted}{used_k}{rw}{ca}{rst}"
         if self.level == "drifting":
             cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else ""

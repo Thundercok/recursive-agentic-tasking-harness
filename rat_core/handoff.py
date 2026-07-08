@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rat_core.ask import plain_reply
 from rat_core.ledger import DIFF_FILE_RE, StateEvent, render_state_block, replay_ledger
 from rat_core.outcomes import HandoffOutcome
 from rat_core.store import SessionTurn, WakeupState, project_slug
@@ -71,7 +72,7 @@ def run_handoff(
     summary = ""
     if turns and use_ollama and shutil.which("ollama"):
         snippets = [
-            f"[{i}] User: {t.prompt.strip()[:220]}\nAgent ({t.agent}, {t.verdict}): {t.response.strip()[:260]}"
+            f"[{i}] User: {t.prompt.strip()[:220]}\nAgent ({t.agent}, {t.verdict}): {plain_reply(t.response)[:260]}"
             for i, t in enumerate(turns[-10:], 1)
         ]
         prompt = (
@@ -102,7 +103,7 @@ def run_handoff(
     if not summary:
         goal = turns[0].prompt.strip().splitlines()[0][:140] if turns else "(none)"
         verified = [t for t in turns if t.verdict == "verified" and t.response.strip()]
-        last_good = verified[-1].response.strip().splitlines()[0][:180] if verified else "(none)"
+        last_good = plain_reply(verified[-1].response).splitlines()[0][:180] if verified else "(none)"
         summary = (
             f"Project: {project_dir.name}\n"
             f"Goal: {goal}\n"

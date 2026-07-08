@@ -36,10 +36,10 @@ def test_exact_commands_ignore_trailing_args() -> None:
     assert find_handler("/diff please") is None  # sent to the agent as a prompt, as before
 
 
-def test_arg_commands_need_a_real_argument() -> None:
+def test_bare_arg_commands_print_usage_not_a_prompt(ctx: CommandContext, capsys) -> None:
     assert find_handler("/rename new title") is not None
-    assert find_handler("/rename") is None
-    assert find_handler("/rename   ") is None
+    assert dispatch_command("/rename", ctx).handled is True  # bare: usage, never sent to the agent
+    assert "usage: /rename" in capsys.readouterr().out
 
 
 def test_unknown_lines_are_prompts(ctx: CommandContext) -> None:

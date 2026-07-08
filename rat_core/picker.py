@@ -14,7 +14,7 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from rat_core.engine import WakeupEngine
-from rat_core.models import list_ollama_models
+from rat_core.models import get_model_effort, list_ollama_models, set_model_effort
 from rat_core.session import SessionConfig, SessionManager
 from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_RULE, C_WARN, RESET, REVERSE
 
@@ -362,16 +362,29 @@ async def inline_agent_palette_async(
     entries.append((("__CUSTOM__", "__CUSTOM__"), f"custom...     {C_MUTED}type model id for active lane{RESET}"))
 
     plain_entries = [(pair, lbl, _strip_ansi(lbl).lower()) for pair, lbl in entries]
+    fallback_eff = cur.effort if cur.effort in _EFFORTS else "medium"
+    efforts_map: dict[tuple[str | None, str | None], str] = {
+        pair: get_model_effort(sessions.state, pair[0], pair[1], fallback_eff)
+        for pair, _ in entries
+    }
+    efforts_map[(cur.agent, cur.model)] = fallback_eff
+    dirty_efforts: set[tuple[str | None, str | None]] = set()
     state: dict[str, object] = {
         "query": "",
         "idx": 0,
         "mode": cur.mode if cur.mode in _MODES else "build",
-        "effort": cur.effort if cur.effort in _EFFORTS else "medium",
     }
     for i, (pair, _lbl) in enumerate(entries):
         if pair == (cur.agent, cur.model):
             state["idx"] = i
             break
+
+    def _current_pair() -> tuple[str | None, str | None]:
+        vis = _filtered()
+        if not vis:
+            return (cur.agent, cur.model)
+        idx = max(0, min(int(state["idx"]), len(vis) - 1))
+        return vis[idx][0]
 
     quota_lines: dict[tuple[str | None, str | None], str] = {}
 
@@ -398,7 +411,6 @@ async def inline_agent_palette_async(
     def _render() -> ANSI:
         q = str(state["query"])
         m = str(state["mode"])
-        ef = str(state["effort"])
         vis = _filtered()
         idx = int(state["idx"])
         if vis:
@@ -406,6 +418,7 @@ async def inline_agent_palette_async(
             state["idx"] = idx
         else:
             idx = 0
+        ef = efforts_map.get(vis[idx][0], fallback_eff) if vis else fallback_eff
 
         header = (
             f"  {C_RULE}{'─' * 68}{RESET}\n"
@@ -423,10 +436,12 @@ async def inline_agent_palette_async(
             for offset, (pair, lbl) in enumerate(vis[start : start + max_vis]):
                 real_i = start + offset
                 cur_mark = "*" if pair == (cur.agent, cur.model) else " "
+                row_ef = efforts_map.get(pair)
+                ef_tag = f" {C_MUTED}[{row_ef}]{RESET}" if row_ef and pair[0] != "__CUSTOM__" else ""
                 if real_i == idx:
-                    lines.append(f"  {BOLD}{C_ACCENT}▸{RESET}{cur_mark}{BOLD}{lbl}{RESET}")
+                    lines.append(f"  {BOLD}{C_ACCENT}▸{RESET}{cur_mark}{BOLD}{lbl}{RESET}{ef_tag}")
                 else:
-                    lines.append(f"   {cur_mark}{lbl}")
+                    lines.append(f"   {cur_mark}{lbl}{ef_tag}")
             q_line = _quota_line_for(vis[idx][0])
             if q_line:
                 lines.append(f"  {C_RULE}└{RESET} {q_line}")
@@ -459,15 +474,19 @@ async def inline_agent_palette_async(
 
     @kb.add("left")
     def _eff_left(ev) -> None:
-        ef = str(state["effort"])
-        state["effort"] = _EFFORTS[(_EFFORTS.index(ef) - 1) % len(_EFFORTS)]
+        pair = _current_pair()
+        ef = efforts_map.get(pair, fallback_eff)
+        efforts_map[pair] = _EFFORTS[(_EFFORTS.index(ef) - 1) % len(_EFFORTS)]
+        dirty_efforts.add(pair)
         ev.app.invalidate()
 
     @kb.add("right")
     @kb.add("c-e")
     def _eff_right(ev) -> None:
-        ef = str(state["effort"])
-        state["effort"] = _EFFORTS[(_EFFORTS.index(ef) + 1) % len(_EFFORTS)]
+        pair = _current_pair()
+        ef = efforts_map.get(pair, fallback_eff)
+        efforts_map[pair] = _EFFORTS[(_EFFORTS.index(ef) + 1) % len(_EFFORTS)]
+        dirty_efforts.add(pair)
         ev.app.invalidate()
 
     @kb.add("enter")
@@ -478,7 +497,8 @@ async def inline_agent_palette_async(
             return
         idx = max(0, min(int(state["idx"]), len(vis) - 1))
         ag, mod = vis[idx][0]
-        ev.app.exit(result=(ag, mod, str(state["mode"]), str(state["effort"])))
+        ef = efforts_map.get((ag, mod), fallback_eff)
+        ev.app.exit(result=(ag, mod, str(state["mode"]), ef))
 
     @kb.add("escape")
     @kb.add("c-c")
@@ -523,4 +543,9 @@ async def inline_agent_palette_async(
         rm[ag] = lst[:10]
         sessions.state.recent_models = rm
         sessions.store.save_state(sessions.state)
+    for d_ag, d_mod in dirty_efforts:
+        if d_ag != "__CUSTOM__" and (d_ag, d_mod) in efforts_map:
+            set_model_effort(sessions.state, d_ag, d_mod, efforts_map[(d_ag, d_mod)])
+    set_model_effort(sessions.state, ag, mod, ef)
+    sessions.store.save_state(sessions.state)
     return SessionConfig(agent=ag, model=mod, mode=m, effort=ef)

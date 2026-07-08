@@ -233,3 +233,38 @@ def resolve_agy_model_and_effort(
                 return cand, None
 
     return model, None
+
+
+def model_effort_key(agent: str | None, model: str | None) -> str:
+    """Stable key for per-model reasoning effort preferences."""
+    return f"{agent or 'auto'}:{model or 'default'}"
+
+
+def default_effort_for_model(agent: str | None, model: str | None, fallback: str = "medium") -> str:
+    """Infer a sensible default effort from a model slug's tier suffix, else `fallback`."""
+    if model:
+        low = model.strip().lower()
+        for sfx in _TIER_SUFFIXES:
+            if low.endswith(sfx):
+                return sfx[1:]
+    return fallback if fallback in _TIER_ORDER else "medium"
+
+
+def get_model_effort(state, agent: str | None, model: str | None, fallback: str = "medium") -> str:
+    """Return the saved effort for `(agent, model)` or its inferred default."""
+    me = getattr(state, "model_efforts", None)
+    if isinstance(me, dict):
+        saved = me.get(model_effort_key(agent, model))
+        if isinstance(saved, str) and saved in _TIER_ORDER:
+            return saved
+    return default_effort_for_model(agent, model, fallback)
+
+
+def set_model_effort(state, agent: str | None, model: str | None, effort: str) -> None:
+    """Save `effort` for `(agent, model)` on `state` (caller persists via `store.save_state`)."""
+    eff = effort.strip().lower()
+    if eff not in _TIER_ORDER:
+        return
+    me = dict(getattr(state, "model_efforts", None) or {})
+    me[model_effort_key(agent, model)] = eff
+    state.model_efforts = me

@@ -1,13 +1,12 @@
 """Blocks printed once into scrollback: chat header, tool line, turn footer."""
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
-from rat_core.outcomes import TurnOutcome
-
 from rat_core.engine import WakeupEngine
-
+from rat_core.outcomes import TurnOutcome
 from rat_core.runtime import ToolEvent
 from rat_core.session import SessionConfig
 from rat_core.ui.text import _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_file_stats, diff_stats
@@ -51,29 +50,39 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     return f"{top}\n{rule}"
 
 
+_RANGE_RE = re.compile(r"(:\d+(?:-\d+)?)$")
+
+
 def _tool_head(verb: str, detail: str) -> tuple[str, str]:
-    """Icon + verb and detail, colored by how much the step can change: edits > runs > reads."""
+    """Icon + verb and detail, colored by how much the step can change: edits > runs > reads.
+    A run shows only `$ command`; a path keeps full text color with its `:lines` dimmed."""
+    if verb == "run":
+        return f"{C_ACCENT}${RESET}", (f" {C_TEXT}{detail}{RESET}" if detail else "")
     if verb in ("edit", "write"):
         return f"{C_WARN}✎ {verb}{RESET}", (f" {C_TEXT}{detail}{RESET}" if detail else "")
-    if verb == "run":
-        return f"{C_ACCENT}$ run{RESET}", (f" {C_TEXT}{detail}{RESET}" if detail else "")
     if verb == "search":
         return f"{C_MUTED}⌕ search{RESET}", (f" {C_MUTED}{detail}{RESET}" if detail else "")
-    return f"{C_MUTED}· {verb}{RESET}", (f" {C_MUTED}{detail}{RESET}" if detail else "")
+    if not detail:
+        return f"{C_MUTED}· {verb}{RESET}", ""
+    m = _RANGE_RE.search(detail)
+    path, rng = (detail[: m.start()], m.group(1)) if m and " " not in detail else (detail, "")
+    return f"{C_MUTED}· {verb}{RESET}", f" {C_TEXT}{path}{RESET}" + (f"{C_MUTED}{rng}{RESET}" if rng else "")
+
+
+_GUTTER = f"  {C_RULE}│{RESET} "
 
 
 def format_live_tool_line(ev: ToolEvent, width: int) -> str:
-    """One scrollback line per tool call as it happens; no token guesses, cut to the window width."""
-    head, det = _tool_head(ev.verb, " ".join(ev.detail.split()))
-    line = f"  {head}{det}"
+    """One scrollback line per tool call as it happens, behind a thin gutter; cut to the window width."""
+    detail = " ".join(ev.detail.split())
+    head, det = _tool_head(ev.verb, detail)
+    line = f"{_GUTTER}{head}{det}"
     room = max(20, width - 1)
     if _vis_len(line) <= room:
         return line
-    plain_head = 4 + len(ev.verb)  # "  " + icon + " " + verb
-    keep = max(8, room - plain_head - 2)
-    short = " ".join(ev.detail.split())[: keep - 1] + "…"
-    head, det = _tool_head(ev.verb, short)
-    return f"  {head}{det}"
+    keep = max(8, room - _vis_len(f"{_GUTTER}{head}") - 1)
+    head, det = _tool_head(ev.verb, detail[: keep - 1] + "…")
+    return f"{_GUTTER}{head}{det}"
 
 
 _CARD_MAX_FILES = 6
@@ -124,7 +133,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
     if res.cache_read_tokens > 0 and res.tokens:
         ca_pct = min(100, int((res.cache_read_tokens / max(1, res.tokens)) * 100))
         if ca_pct >= 10:
-            ca_tag = f" · {C_OK}⚡{ca_pct}% cached{RESET}"
+            ca_tag = f" · {C_OK}{ca_pct}% cached{RESET}"
     head = f"{ic} {C_TEXT}{res.agent_name} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}"
 
     rows: list[str] = []
@@ -155,8 +164,11 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
             rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
             hints.append("/check last")
 
-    for u in out.verdict.unsupported_claims:
-        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(u)}{RESET}")
+    claims = out.verdict.unsupported_claims
+    if len(claims) == 1:
+        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(claims[0])}{RESET}")
+    elif claims:  # one line; /why lists them
+        rows.append(f"{C_WARN}! {len(claims)} unverified claims{RESET}")
     if out.verdict.unsupported_claims:
         hints.append("/why")
     elif out.verdict.status != "verified" and (chk is None or chk.passed):
@@ -166,7 +178,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
 
     denials = parse_denials(res.stdout or "")
     for d in denials:
-        rows.append(f"{C_DANGER}⛔ blocked:{RESET} {C_TEXT}{_fit_plain(' '.join(d.label().split()), room - 12)}{RESET}")
+        rows.append(f"{C_DANGER}× blocked:{RESET} {C_TEXT}{_fit_plain(' '.join(d.label().split()), room - 12)}{RESET}")
     if denials:
         hints.append("/allow")
     if "escalation" in out.epistemic_note and not out.escalated_from:

@@ -9,7 +9,11 @@ from rat_core.store import SessionTurn
 DEFAULT_REPLY_STYLE = (
     "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
     "No preamble, no recap of every step. Skip narration between tool calls. "
-    "Offer details instead of including them, unless asked."
+    "Offer details instead of including them, unless asked. "
+    "Keep each bullet under 12 words, with no bold title. "
+    "When you need the user to decide or approve something, end with one block and ask nothing elsewhere: "
+    "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
+    "then </ask>."
 )
 
 _MODE_PREFIX = {
@@ -78,3 +82,20 @@ def frame_prompt(prompt: str, mode: str) -> str:
     if reply_style:
         prompt = f"[REPLY STYLE: {reply_style}]\n\n{prompt}"
     return prompt
+
+
+def edit_prompt_from_plan(task: str, plan: str) -> str:
+    """The build prompt for the lane that carries out another lane's plan; the plan goes in whole."""
+    return (
+        "Carry out this plan. Follow it step by step; if a step is wrong, say so instead of improvising.\n\n"
+        f"[TASK]\n{task.strip()}\n[/TASK]\n\n[PLAN]\n{plan.strip()}\n[/PLAN]"
+    )
+
+
+def check_fix_prompt(check) -> str:
+    """Sent once when the project check fails after a build turn: the command, its exit and its output."""
+    how = "timed out" if check.timed_out else f"exit {check.exit_code}"
+    return (
+        "The project check failed after your edits. Fix the cause in the code; do not change or skip the check.\n\n"
+        f"$ {check.cmd}   ({how})\n{check.tail.strip()}"
+    )

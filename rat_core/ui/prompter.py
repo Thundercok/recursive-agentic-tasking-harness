@@ -36,6 +36,8 @@ class TerminalPrompter:
         completer,
     ) -> None:
         from prompt_toolkit import PromptSession
+        from prompt_toolkit.application.current import get_app
+        from prompt_toolkit.filters import Condition
         from prompt_toolkit.history import FileHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.styles import Style
@@ -83,7 +85,23 @@ class TerminalPrompter:
             self.sessions.set_draft(self._active_project, self._active_chat_id, txt)
             ev.app.exit(result=PromptAction(kind="pin", text=txt))
 
+        def _pending_ask():
+            return self.view.pending_ask.get(session_key(self._active_project, self._active_chat_id))
+
+        def _bind_ask_key(n: int) -> None:
+            # Empty prompt + a pending "you decide" box: the digit sends option n as the reply.
+            def _can() -> bool:
+                ask = _pending_ask()
+                return ask is not None and len(ask.options) >= n and not get_app().current_buffer.text
+
+            @kb.add(str(n), filter=Condition(_can))
+            def _answer(ev) -> None:
+                ev.current_buffer.text = _pending_ask().options[n - 1]
+                ev.current_buffer.validate_and_handle()
+
         kb = KeyBindings()
+        for _n in range(1, 10):
+            _bind_ask_key(_n)
         kb.add("c-c")(_handle_ctrl_c)
         kb.add("c-e")(_toggle_steps_key)
         kb.add("s-tab")(_toggle_mode_key)
@@ -173,11 +191,18 @@ class TerminalPrompter:
             p_col = MODE_STYLES.get(cfg.mode, C_OK)
             who = _short_model_name(cfg.model) or cfg.agent or "auto"
             eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
-            return ANSI(f"\n{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
+            run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \
+                if dock.live_steps_enabled() else ""
+            return ANSI(f"\n{run + chr(10) if run else ''}{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):
-                return ANSI(f"{C_FAINT}Queue a follow-up while agent works… (^C stop · ^E toggle steps){RESET}")
+                keys = "^C stop" if dock.live_steps_enabled() else "^C stop · ^E toggle steps"
+                return ANSI(f"{C_FAINT}Queue a follow-up while agent works… ({keys}){RESET}")
+            ask = self.view.pending_ask.get(skey)
+            if ask is not None and ask.options:
+                k = len(ask.options)
+                return ANSI(f"{C_FAINT}press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply{RESET}")
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
                 return ANSI(f"{C_FAINT}Background worktree diff ready — /apply to merge, or ask anything…{RESET}")
             return ANSI(f"{C_FAINT}Ask anything · ⇧Tab mode · ^A agent · ^O chats · ^G pin · /? help{RESET}")
@@ -236,4 +261,6 @@ class TerminalPrompter:
         if isinstance(res, PromptAction):
             return res
         self.sessions.set_draft(self._active_project, chat_id, "")
+        if not str(res).lstrip().startswith(("/", "!")):  # /diff or !cmd keeps the question open
+            self.view.pending_ask.pop(skey, None)
         return PromptAction(kind="submit", text=str(res))

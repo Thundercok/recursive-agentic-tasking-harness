@@ -25,7 +25,7 @@ def _run_subshell(cwd: Path) -> None:
         subprocess.run([shell, "-i"], cwd=str(cwd), env=env)
     except KeyboardInterrupt:
         pass
-    print(f"{C_MUTED}  back in wakeup{RESET}")
+    print(f"{C_MUTED}  back in rat{RESET}")
 
 
 def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:

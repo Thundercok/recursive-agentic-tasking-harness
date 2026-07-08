@@ -14,6 +14,7 @@ def _view(live: bool = False) -> ShellEventView:
     v = object.__new__(ShellEventView)
     v.in_flight_rendered, v.unread_finished, v.pending_steps, v.last_steps = {}, {}, {}, {}
     v.held_para, v.step_caption, v.live_run_open = {}, {}, set()
+    v.pending_ask, v.in_ask = {}, {}
     v.live_steps = live
     v.runtime = type("R", (), {"event_queue": queue.Queue()})()
     return v
@@ -67,7 +68,7 @@ def test_live_mode_prints_each_tool_as_it_happens() -> None:
     out: list[str] = []
     v.runtime.event_queue.put(_tool(1))
     v.drain_events("s", out.append)
-    assert "$ run cmd" in _ANSI.sub("", "".join(out))  # visible before the turn produces any text
+    assert "│ $ cmd" in _ANSI.sub("", "".join(out))  # visible before the turn produces any text
 
     txt = _run(v, [
         _edit(2, "rat_core/engine.py"),
@@ -75,8 +76,8 @@ def test_live_mode_prints_each_tool_as_it_happens() -> None:
         _tool(3),
         ParagraphEvent("s", "## Result\n\nAll good."),
     ])
-    assert "✎ edit rat_core/engine.py" in txt
-    assert "⋯ Zsh is expanding the globs" in txt  # narration becomes a caption above the next tool
+    assert "│ ✎ edit rat_core/engine.py" in txt
+    assert "│ ⋯ Zsh is expanding the globs" in txt  # narration becomes a caption above the next tool
     assert "Ran " not in txt  # no summary line: the steps are already on screen
     assert "All good." in txt
     assert [st.step_id for st in v.last_steps["s"][1]] == [3]  # /steps still has the last segment
@@ -96,3 +97,42 @@ def test_live_tool_line_is_cut_to_window_width() -> None:
 
     line = _ANSI.sub("", format_live_tool_line(ToolEvent("s", 1, "run", "x" * 300, 0, False, 1.0), 60))
     assert len(line) <= 59 and line.endswith("…")
+
+
+def test_live_read_line_keeps_the_path_and_dims_the_line_range() -> None:
+    from rat_core.ui.blocks import format_live_tool_line
+    from rat_core.ui.theme import C_MUTED
+
+    raw = format_live_tool_line(ToolEvent("s", 1, "read", "rat_core/models.py:180-245", 0, False, 1.0), 100)
+    assert _ANSI.sub("", raw) == "  │ · read rat_core/models.py:180-245"
+    assert f"{C_MUTED}:180-245" in raw
+
+
+def test_streamed_ask_block_is_hidden_and_split_across_paragraphs() -> None:
+    txt = _run(_view(), [
+        ParagraphEvent("s", "Kit check failed on the proxy.\n<ask>\nRestart Colima?"),
+        ParagraphEvent("s", "1. Yes *\n2. No\n</ask>"),
+    ])
+    assert "Kit check failed" in txt
+    assert "ask>" not in txt and "Restart Colima" not in txt
+
+
+def test_finished_turn_shows_box_and_sets_pending_ask(tmp_path) -> None:
+    from rat_core.adapters.base import AgentResult
+    from rat_core.outcomes import TurnOutcome
+    from rat_core.runtime import TurnFinishedEvent
+    from rat_core.verifier import VerificationReport
+
+    v = _view()
+    v.sessions = type("S", (), {"list_queue": lambda *_a: []})()
+    reply = "Proxy is stale.\n\n<ask>\nRestart Colima?\n1. Yes, run it *\n2. No\n</ask>"
+    out = TurnOutcome("t", AgentResult("", "", 0, "", wall_seconds=1.0, agent_name="agy-gemini"),
+                      VerificationReport("verified", []), tmp_path, reply)
+    ev = TurnFinishedEvent("s", tmp_path, "c1", "t", out, False, None, False)
+    lines: list[str] = []
+    v._set_pending_ask(ev)
+    v._emit_finished(ev, lines.append)
+    txt = _ANSI.sub("", "".join(lines))
+    assert "Proxy is stale." in txt and "<ask>" not in txt
+    assert "YOU DECIDE" in txt and "1 Yes, run it" in txt and "press 1–2" in txt
+    assert v.pending_ask["s"].options == ["Yes, run it", "No"]

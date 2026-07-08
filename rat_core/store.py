@@ -35,6 +35,7 @@ class WakeupState:
     recent_projects: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
+    model_efforts: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,7 @@ class WorkspaceStore(QuotaCache):
             recent = data.get("recent_projects")
             ac = data.get("active_chats")
             cids = data.get("conversation_ids")
+            me = data.get("model_efforts")
             return WakeupState(
                 last_project=data.get("last_project"),
                 pinned_agent=data.get("pinned_agent"),
@@ -132,9 +134,10 @@ class WorkspaceStore(QuotaCache):
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
+                model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
             )
         except Exception:
-            return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
+            return WakeupState(recent_projects=[], active_chats={}, conversation_ids={}, model_efforts={})
 
     def get_chat_config(self, state: WakeupState, chat_id: str) -> dict[str, str | None]:
         cfgs = state.session_configs or {}
@@ -179,6 +182,7 @@ class WorkspaceStore(QuotaCache):
                     "recent_projects": (state.recent_projects or [])[:12],
                     "active_chats": state.active_chats or {},
                     "conversation_ids": state.conversation_ids or {},
+                    "model_efforts": state.model_efforts or {},
                 },
             )
 

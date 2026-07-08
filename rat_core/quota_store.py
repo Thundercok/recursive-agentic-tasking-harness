@@ -109,6 +109,11 @@ def read_claude_limits_file(path: Path) -> tuple[float | None, float | None]:
         return None, None
 
 
+ETA_WINDOW_S = 90 * 60  # pace is measured over the last 90 minutes
+ETA_MIN_SPAN_S = 120
+_SAMPLES_KEPT = 60
+
+
 class QuotaCache:
     """Quota reads and writes; mixed into `WorkspaceStore`, needs only `self.cfg`."""
 
@@ -299,3 +304,49 @@ class QuotaCache:
         if isinstance(base_5h, (int, float)):
             eff_5h = 100.0 if age_s >= 5 * 3600 else max(0.0, min(100.0, float(base_5h) - (spent / tpp_5h)))
         return eff_7d, eff_5h
+
+    # ── Run-out time: recent samples give the pace ──────────────────────────
+
+    def _samples_file(self) -> Path:
+        return self.cfg.state_dir / "quota_samples.json"
+
+    def _all_samples(self) -> dict[str, list[list[float | None]]]:
+        try:
+            d = json.loads(self._samples_file().read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def quota_samples(self, pool: str) -> list[list[float | None]]:
+        """[[time, 5h left %, 7d left %], ...] for one pool, oldest first."""
+        return list(self._all_samples().get(pool) or [])
+
+    def record_quota_sample(self, pool: str, h5: float | None, d7: float | None, now: float | None = None) -> None:
+        """Keep a pool's remaining % when it changed since the last sample."""
+        if h5 is None and d7 is None:
+            return
+        data = self._all_samples()
+        rows = list(data.get(pool) or [])
+        if rows and rows[-1][1:] == [h5, d7]:
+            return
+        rows.append([now if now is not None else time.time(), h5, d7])
+        data[pool] = rows[-_SAMPLES_KEPT:]
+        atomic_write_json(self._samples_file(), data)
+
+    def quota_eta(self, pool: str, now: float | None = None) -> float | None:
+        """Seconds until the pool's 5h quota (7d when there is no 5h) runs out at the recent pace, or None
+        when the last 90 minutes show no measurable drop. A rise means the window reset: count from there."""
+        now = now if now is not None else time.time()
+        rows = [r for r in self.quota_samples(pool) if now - float(r[0]) <= ETA_WINDOW_S]
+        col = 1 if rows and all(r[1] is not None for r in rows) else 2
+        pts = [(float(r[0]), float(r[col])) for r in rows if r[col] is not None]
+        for i in range(len(pts) - 1, 0, -1):
+            if pts[i][1] > pts[i - 1][1]:
+                pts = pts[i:]
+                break
+        if len(pts) < 2:
+            return None
+        (t0, v0), (t1, v1) = pts[0], pts[-1]
+        if t1 - t0 < ETA_MIN_SPAN_S or v0 <= v1:
+            return None
+        return v1 / ((v0 - v1) / (t1 - t0))

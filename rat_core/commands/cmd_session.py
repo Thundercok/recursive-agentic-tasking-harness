@@ -12,7 +12,7 @@ from rat_core.commands.types import CommandContext, CommandResult
 from rat_core.ledger import StateEvent
 from rat_core.runlog import read_entries
 from rat_core.session import session_key
-from rat_core.ui import _invalidate_toolbar_cache, render_markdown_ansi
+from rat_core.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi
 from rat_core.worktree import undo_patch
 from rat_core.commands.registry import command
 from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
@@ -36,10 +36,14 @@ def _cmd_clear(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command(args=("/cd",))
+@command("/cd", args=("/cd",))
 def _cmd_cd(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    target = Path(line[4:].strip()).expanduser()
+    arg = line[4:].strip()
+    if not arg:
+        print(f"{C_WARN}  usage: /cd <folder>{RESET}")
+        return CommandResult()
+    target = Path(arg).expanduser()
     if target.is_dir():
         resolved = store.add_project(target, ctx.sessions.state)
         os.chdir(resolved)
@@ -199,7 +203,7 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_reload(line: str, ctx: CommandContext) -> CommandResult | None:
     if ctx.runtime.working_count() > 0:
         ctx.runtime.cancel_all()
-    print(f"{C_ACCENT}  reloading wakeup...{RESET}")
+    print(f"{C_ACCENT}  reloading rat…{RESET}")
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
@@ -232,7 +236,7 @@ def _cmd_handoff(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command(args=("/rename",))
+@command("/rename", args=("/rename",))
 def _cmd_rename(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     new_t = line[8:].strip()
@@ -240,6 +244,8 @@ def _cmd_rename(line: str, ctx: CommandContext) -> CommandResult | None:
         store.rename_chat(ctx.cwd, ctx.chat_id, new_t)
         _invalidate_toolbar_cache()
         print(f"{C_ACCENT}  renamed ▸ {new_t}{RESET}")
+    else:
+        print(f"{C_WARN}  usage: /rename <new title>{RESET}")
     return CommandResult()
 
 
@@ -272,9 +278,9 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
     else:
         st = store.get_session_state(ctx.cwd, chat_id=ctx.chat_id)
         if st.is_empty():
-            print(f"{C_MUTED}  session state ledger is empty  (use `/state +rule ...`, `+dec ...`, `+task ...`){RESET}")
+            print(f"{C_MUTED}  no notes yet  (use `/state +rule ...`, `+dec ...`, `+task ...`){RESET}")
         else:
-            print(f"{BOLD}SLSC Session State Ledger{RESET}  {C_MUTED}({st.event_count} events replayed){RESET}")
+            print(f"{BOLD}Chat notes{RESET}  {C_MUTED}({st.event_count} entries){RESET}")
             print(f"{C_MUTED}" + ("─" * 74) + f"{RESET}")
             if st.constraints:
                 print(f"  {C_WARN}Constraints:{RESET}")
@@ -334,7 +340,7 @@ def _cmd_log(line: str, ctx: CommandContext) -> CommandResult | None:
     for n, t in enumerate(all_turns[first - 1 :], start=first):
         print(f"\n{C_MUTED}── turn {n}/{len(all_turns)} · {t.agent} · {t.verdict} ──{RESET}")
         print(f"{BOLD}{C_ACCENT}>{RESET} {BOLD}{t.prompt.strip()}{RESET}")
-        print(render_markdown_ansi(t.response.strip() or "_(no response)_"))
+        print(render_reply_ansi(t.response.strip() or "_(no response)_"))
     return CommandResult()
 
 

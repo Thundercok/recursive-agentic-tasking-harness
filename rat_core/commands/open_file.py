@@ -109,7 +109,7 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
                 except FileNotFoundError:
                     print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
                     return
-                print(f"{C_MUTED}  back in wakeup · {len(files[:20])} files{RESET}")
+                print(f"{C_MUTED}  back in rat · {len(files[:20])} files{RESET}")
                 return
             if not pick.isdigit() or not 1 <= int(pick) <= min(20, len(files)):
                 return
@@ -121,4 +121,4 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
     except FileNotFoundError:
         print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
         return
-    print(f"{C_MUTED}  back in wakeup · {target}{RESET}")
+    print(f"{C_MUTED}  back in rat · {target}{RESET}")

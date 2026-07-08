@@ -1,0 +1,94 @@
+"""Steps show in one place: printed in the scrollback, or as the dock's tree, never both."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from rat_core.config import WakeupConfig
+from rat_core.engine import WakeupEngine
+from rat_core.runtime import ActiveRunSnapshot, StepRecord
+from rat_core.ui import dock
+
+
+class _Runtime:
+    def __init__(self) -> None:
+        steps = (StepRecord(1, "read", "rat_core/a.py", "rat_core/a.py", "done", 1.0),
+                 StepRecord(2, "read", "rat_core/b.py", "rat_core/b.py", "running", 2.0))
+        self.snap = ActiveRunSnapshot("k", "agy-gemini", "build", time.monotonic(), 0, False, 2, "thinking…", steps=steps)
+
+    def get_snapshot(self, _skey):
+        return self.snap
+
+    def working_count(self) -> int:
+        return 1
+
+
+def _toolbar(tmp_path: Path) -> str:
+    dock._invalidate_toolbar_cache()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    return dock._format_toolbar(eng, "agy-gemini", "default", project_dir=tmp_path, runtime=_Runtime())
+
+
+@pytest.mark.parametrize("live, tree_shown", [("1", False), ("0", True)])
+def test_step_tree_only_when_steps_not_inline(tmp_path, monkeypatch, live, tree_shown) -> None:
+    monkeypatch.setenv("WAKEUP_LIVE_STEPS", live)
+    monkeypatch.setattr(dock, "_STEPS_EXPANDED", True)
+    out = _toolbar(tmp_path)
+    assert ("├─" in out) is tree_shown
+    assert ("^E steps" in out) is tree_shown
+    assert ("^C stop" in out) is tree_shown  # inline: the running line sits above the prompt instead
+
+
+def _cols(monkeypatch, n: int) -> None:
+    import os
+    monkeypatch.setattr(dock.shutil, "get_terminal_size", lambda *_a, **_k: os.terminal_size((n, 40)))
+
+
+def test_inline_mode_moves_the_running_line_out_of_the_dock(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
+    out = _toolbar(tmp_path)
+    assert "^C stop" not in out and "Read" not in out
+    line = dock.running_line(_Runtime(), "k", 100)
+    assert "^C stop" in line and "rat_core/b.py" in line and "\n" not in line
+
+
+def test_running_line_is_empty_when_idle() -> None:
+    class Idle:
+        def get_snapshot(self, _k):
+            return None
+    assert dock.running_line(Idle(), "k", 100) == ""
+
+
+def test_wide_terminal_puts_the_dock_on_one_line(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
+    _cols(monkeypatch, 400)
+    assert len(_toolbar(tmp_path).split("\n")) == 2  # the rule, then one row
+    _cols(monkeypatch, 60)
+    assert len(_toolbar(tmp_path).split("\n")) > 2
+
+
+def test_narrow_terminal_dock_is_at_most_two_rows(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
+    _cols(monkeypatch, 60)
+    rows = _toolbar(tmp_path).split("\n")[1:]
+    assert len(rows) == 2
+    assert "working" in rows[0] and tmp_path.name in rows[0]
+    assert "context" in rows[1]
+    assert all(dock._vis_len(r) < 60 for r in rows)
+
+
+def test_why_reasons_join_the_context_row() -> None:
+    from types import SimpleNamespace
+    h = SimpleNamespace(token_cap=180_000, turns=5, tokens_exact=True, last_tokens=3000, level="rot", syndrome="rot",
+                        score=39, recommended_cmd="/doctor", est_turns_left=None, reason="6 unverified turns")
+    assert "6 unverified turns" in dock._dock_context_row(h)
+
+
+def test_short_paths_drops_the_project_and_home_prefix(tmp_path, monkeypatch) -> None:
+    from rat_core.ui.text import short_paths
+    monkeypatch.setenv("HOME", str(tmp_path))
+    proj = tmp_path / "Documents" / "Github"
+    assert short_paths(f"mkdir -p {proj}/messenger-bridge", proj) == "mkdir -p messenger-bridge"
+    assert short_paths(f"cat {tmp_path}/notes.txt", proj) == "cat ~/notes.txt"

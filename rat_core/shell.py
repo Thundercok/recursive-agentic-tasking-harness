@@ -130,7 +130,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         if local_hit is not None:
             local_cmd, desc = local_hit
             pick, _ = await inline_select_async(
-                "⚡ local assist (save ~25k tok)",
+                "▸ local assist (save ~25k tok)",
                 [("local", desc), ("cloud", "Send to cloud agent anyway")],
             )
             if pick is None:
@@ -156,7 +156,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 ("send", "Send anyway in current chat"),
             ]
             pick_h, _ = await inline_select_async(
-                f"⚡ health {health.score}% ({health.syndrome}) — recover first?",
+                f"! health {health.score}% ({health.syndrome}) — recover first?",
                 opts,
             )
             if pick_h is None:

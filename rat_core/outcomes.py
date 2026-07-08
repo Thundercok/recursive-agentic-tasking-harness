@@ -7,7 +7,7 @@ from typing import Literal
 
 from rat_core.adapters.base import AgentResult
 from rat_core.permissions import parse_denials
-from rat_core.verifier import VerificationReport
+from rat_core.verifier import CheckResult, VerificationReport
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,7 @@ class TurnOutcome:
     ledger_added: int = 0
     worktree_path: Path | None = None
     worktree_branch: str | None = None
+    check: CheckResult | None = None  # the project check rat ran after this turn, if any
 
 
 @dataclass(frozen=True)

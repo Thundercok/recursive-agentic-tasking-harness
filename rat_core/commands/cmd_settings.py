@@ -54,7 +54,7 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command(args=("/quota",))
+@command("/quota", args=("/quota",))
 def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     parts = line.split()
@@ -154,7 +154,7 @@ def _cmd_diet(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command("/agent", args=("/agent", "/a"))
+@command("/agent", "/a", args=("/agent", "/a"))
 def _cmd_agent(line: str, ctx: CommandContext) -> CommandResult | None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     parts = line.split(maxsplit=1)
@@ -170,14 +170,19 @@ def _cmd_agent(line: str, ctx: CommandContext) -> CommandResult | None:
         except Exception as exc:
             print(f"{C_ERROR}  {exc}{RESET}")
             return CommandResult()
-    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(new_ag, cfg.model, cfg.mode, cfg.effort))
+    from rat_core.models import get_model_effort
+
+    new_ef = get_model_effort(ctx.sessions.state, new_ag, cfg.model, cfg.effort)
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(new_ag, cfg.model, cfg.mode, new_ef))
     _invalidate_toolbar_cache()
-    print(f"{C_ACCENT}  route ▸ {new_ag or 'auto (triage: on)'}{RESET}")
+    print(f"{C_ACCENT}  route ▸ {new_ag or 'auto (triage: on)'} [{new_ef}]{RESET}")
     return CommandResult()
 
 
 @command("/model", args=("/model",))
 def _cmd_model(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat_core.models import get_model_effort
+
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     parts = line.split(maxsplit=1)
     if len(parts) < 2:
@@ -189,9 +194,10 @@ def _cmd_model(line: str, ctx: CommandContext) -> CommandResult | None:
         val = parts[1].strip()
         new_m = None if val in ("default", "none", "auto") else val
         _remember_model(ctx.sessions, cfg.agent, new_m)
-    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, new_m, cfg.mode, cfg.effort))
+    new_ef = get_model_effort(ctx.sessions.state, cfg.agent, new_m, cfg.effort)
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, new_m, cfg.mode, new_ef))
     _invalidate_toolbar_cache()
-    print(f"{C_ACCENT}  model ▸ {new_m or 'default'}{RESET}")
+    print(f"{C_ACCENT}  model ▸ {new_m or 'default'} [{new_ef}]{RESET}")
     return CommandResult()
 
 
@@ -246,9 +252,13 @@ def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
             print(f"{C_WARN}  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)}){RESET}")
             return CommandResult()
         new_ef = val
+    from rat_core.models import set_model_effort
+
+    set_model_effort(ctx.sessions.state, cfg.agent, cfg.model, new_ef)
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, cfg.mode, new_ef))
     _invalidate_toolbar_cache()
-    print(f"{C_ACCENT}  effort ▸ {new_ef}{RESET}")
+    m_lbl = f" ({cfg.model})" if cfg.model else ""
+    print(f"{C_ACCENT}  effort ▸ {new_ef}{m_lbl}{RESET}")
     return CommandResult()
 
 
@@ -284,7 +294,7 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_OK}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
     else:
         print(f"{C_WARN}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
-        print(f"{C_MUTED}  prescription: {h.prescription}{RESET}")
+        print(f"{C_MUTED}  what to do: {h.prescription}{RESET}")
     return CommandResult()
 
 

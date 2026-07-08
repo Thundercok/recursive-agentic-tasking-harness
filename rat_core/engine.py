@@ -25,7 +25,7 @@ from rat_core.intent import assess_local_confidence, classify_intent
 from rat_core.lanes import canonical, quota_pool
 from rat_core.ledger import extract_diff_events, extract_ollama_events, render_state_block
 from rat_core.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, denied_dicts, score_candidate
-from rat_core.prompting import build_contextual_prompt, frame_prompt, missed_turns_prompt
+from rat_core.prompting import check_fix_prompt, edit_prompt_from_plan, build_contextual_prompt, frame_prompt, missed_turns_prompt
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.token_diet import build_repo_radar
@@ -289,10 +289,36 @@ class WakeupEngine:
             if wt is not None and not preserved_wt:
                 cleanup_worktree(wt)
 
+    def execute_split(
+        self, prompt: str, workdir: Path, chat_id: str, state: WakeupState,
+        planner: str = "claude", editor: str = "agy-cheap", **kwargs,
+    ) -> TurnOutcome:
+        """Two turns: `planner` writes a plan in plan mode, then `editor` carries it out in build mode.
+        A failed or empty plan ends it there. Spends the costly quota on thinking only."""
+        kwargs.pop("pinned_agent", None)
+        kwargs.pop("mode", None)
+        kwargs.pop("model", None)
+        plan = self.execute_chat_turn(prompt, workdir, chat_id, state, pinned_agent=planner, mode="plan", **kwargs)
+        if plan.result.exit_code != 0 or not plan.response_text.strip():
+            return plan
+        return self.execute_chat_turn(
+            edit_prompt_from_plan(prompt, plan.response_text), workdir, chat_id, state,
+            pinned_agent=editor, mode="build", **kwargs,
+        )
+
     def execute_chat_turn(self, prompt: str, workdir: Path, *args, **kwargs) -> TurnOutcome:
-        """A chat turn, its escalation and the project check; every process started gets the project's .env."""
+        """A chat turn, its escalation and the project check; every process started gets the project's .env.
+        When the check fails, the agent gets its output and one more turn to fix it (RAT_FIX_CHECK=0: never)."""
         with envfile.use_project(workdir):
-            return self._execute_chat_turn(prompt, workdir, *args, **kwargs)
+            out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
+            cancel = kwargs.get("cancel_event")
+            if (
+                out.check is not None and not out.check.passed and out.worktree_path is None
+                and not (cancel is not None and cancel.is_set())
+                and os.environ.get("RAT_FIX_CHECK", "1") != "0"
+            ):
+                out = self._execute_chat_turn(check_fix_prompt(out.check), workdir, *args, **kwargs)
+            return out
 
     def _execute_chat_turn(
         self,
@@ -421,7 +447,7 @@ class WakeupEngine:
         if check_cmd and not cancelled and mode == "build" and changed and outcome.result.exit_code == 0:
             check = run_check(check_cmd, outcome.worktree_path or workdir, timeout=float(self.cfg.default_timeout))
             self.store.save_last_check(workdir, check)
-            outcome = replace(outcome, verdict=apply_check(outcome.verdict, check))
+            outcome = replace(outcome, verdict=apply_check(outcome.verdict, check), check=check)
 
         if outcome.result.conversation_id and _lane_is_stateful(agent):  # agent may have escalated above
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)

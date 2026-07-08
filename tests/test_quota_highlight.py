@@ -51,16 +51,19 @@ def _row(active):
     return _dock_quota_row(SimpleNamespace(store=_Store()), active=active)
 
 
-def test_selected_quota_is_marked_and_bold() -> None:
+def test_selected_quota_shows_only_active_pool() -> None:
     raw = _row("agy-gemini")
     plain = _ANSI.sub("", raw)
-    assert "▸ agy-gemini 20%/90%" in plain
-    assert plain.count("▸") == 1
-    assert f"{BOLD}{C_BRIGHT}agy-gemini" in raw
+    assert "agy-gemini 20%/90% · 7d/5h" in plain
+    assert "agy-claude" not in plain
+    assert "claude" not in plain
+    assert "/quota sync" not in plain
 
 
-def test_no_selection_marks_nothing() -> None:
-    assert "▸" not in _ANSI.sub("", _row(None))
+def test_no_selection_is_empty_unless_local() -> None:
+    assert _row(None) == ""
+    local_plain = _ANSI.sub("", _dock_quota_row(SimpleNamespace(store=_Store()), active=None, is_local=True))
+    assert "local · no quota" in local_plain
 
 
 def test_selected_quota_without_data_says_so() -> None:
@@ -69,7 +72,7 @@ def test_selected_quota_without_data_says_so() -> None:
             return None, None
 
     plain = _ANSI.sub("", _dock_quota_row(SimpleNamespace(store=_Empty()), active="claude"))
-    assert "▸ claude not synced" in plain
+    assert "claude not synced  (/quota sync)" in plain
 
 
 @pytest.mark.parametrize("agent,model,pool", [

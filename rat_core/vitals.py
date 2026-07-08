@@ -299,7 +299,7 @@ def _read_cached_limits() -> tuple[str | None, str | None]:
 
 
 def format_compact_status() -> str:
-    """One-line always-visible prompt badge: `🟢 C:49% A:50% 5h:82% 7d:82%`."""
+    """One-line always-visible prompt badge: `● C:49% A:50% 5h:82% 7d:82%`."""
     latest = find_latest_sessions()
     parts: list[str] = []
     worst = "green"

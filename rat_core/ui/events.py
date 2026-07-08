@@ -1,7 +1,6 @@
 """Drains runtime events into append-only scrollback for the active chat."""
 from __future__ import annotations
 
-import os
 import re
 import shutil
 from pathlib import Path
@@ -17,17 +16,13 @@ from rat_core.runtime import (
     TurnFinishedEvent,
     TurnStartedEvent,
 )
+from rat_core.ask import Ask, format_ask_box, hide_ask, parse_ask
 from rat_core.session import SessionManager, session_key
 from rat_core.ui.blocks import format_header, format_live_tool_line, format_turn_footer
-from rat_core.ui.dock import _invalidate_toolbar_cache
-from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags, diff_stats
-from rat_core.ui.theme import C_MUTED, C_OK, C_TEXT, C_WARN, _format_duration
+from rat_core.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
+from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
+from rat_core.ui.theme import C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
 from rat_core.style import C_ERROR, RESET
-
-def live_steps_enabled() -> bool:
-    """Print each tool call as it happens (default). WAKEUP_LIVE_STEPS=0 folds them into one summary line."""
-    return os.environ.get("WAKEUP_LIVE_STEPS", "1") != "0"
-
 
 class ShellEventView:
     """Drains RuntimeEvents on the main thread into append-only scrollback."""
@@ -48,6 +43,10 @@ class ShellEventView:
         self.step_caption: dict[str, str] = {}
         # Sessions whose scrollback currently ends in a run of live tool lines (no blank line between them).
         self.live_run_open: set[str] = set()
+        # The question the last finished turn put to the user (digit keys answer it), per session.
+        self.pending_ask: dict[str, Ask] = {}
+        # Sessions whose streamed reply is inside an <ask> block right now (hidden until the box).
+        self.in_ask: dict[str, bool] = {}
 
     def _live(self) -> bool:
         return live_steps_enabled() if self.live_steps is None else self.live_steps
@@ -67,6 +66,8 @@ class ShellEventView:
             is_active = ev.session_key == active_skey
 
             if isinstance(ev, TurnStartedEvent):
+                self.pending_ask.pop(ev.session_key, None)
+                self.in_ask.pop(ev.session_key, None)
                 if ev.from_queue:
                     prev = ev.prompt.strip().splitlines()[0][:60]
                     msg = f"\n{C_MUTED}▸ running queued:{RESET} {prev}"
@@ -86,12 +87,15 @@ class ShellEventView:
                 )
 
             elif isinstance(ev, ParagraphEvent):
+                shown, self.in_ask[ev.session_key] = hide_ask(ev.markdown_text, self.in_ask.get(ev.session_key, False))
+                if not shown:
+                    continue
                 self._flush_held(ev.session_key, is_active, write_fn)
                 self._emit_steps_summary(ev.session_key, is_active, write_fn)
-                if _is_narration(ev.markdown_text):
-                    self.held_para[ev.session_key] = ev.markdown_text.strip()
+                if _is_narration(shown):
+                    self.held_para[ev.session_key] = shown
                 else:
-                    self._emit_block(ev.session_key, ev.markdown_text, is_active, write_fn)
+                    self._emit_block(ev.session_key, shown, is_active, write_fn)
 
             elif isinstance(ev, TurnFinishedEvent):
                 if ev.had_streamed_output:
@@ -108,6 +112,8 @@ class ShellEventView:
                             write_fn(f"\n  {C_MUTED}▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}  (/steps to expand){RESET}")
                 self.in_flight_rendered.pop(ev.session_key, None)
                 self.live_run_open.discard(ev.session_key)
+                self.in_ask.pop(ev.session_key, None)
+                self._set_pending_ask(ev)
                 _invalidate_toolbar_cache()
 
                 if is_active:
@@ -122,6 +128,15 @@ class ShellEventView:
                         )
         return had_any
 
+    def _set_pending_ask(self, ev: TurnFinishedEvent) -> None:
+        ask = None
+        if ev.outcome is not None and not ev.cancelled and not ev.error:
+            ask = parse_ask(ev.outcome.response_text or "")[1]
+        if ask is None:
+            self.pending_ask.pop(ev.session_key, None)
+        else:
+            self.pending_ask[ev.session_key] = ask
+
     def _emit_live_tool(
         self, ev: ToolEvent, narration: str | None, is_active: bool, write_fn: Callable[[str], None]
     ) -> None:
@@ -131,9 +146,9 @@ class ShellEventView:
         lines: list[str] = []
         if narration:
             cap = " ".join(re.sub(r"[`*_]", "", narration).split())
-            room = max(20, cols - 6)
+            room = max(20, cols - 8)
             cap = cap if len(cap) <= room else cap[: room - 1] + "…"
-            lines.append(f"  {C_MUTED}⋯ {cap}{RESET}")
+            lines.append(f"  {C_RULE}│{RESET} {C_MUTED}⋯ {cap}{RESET}")
         lines.append(format_live_tool_line(ev, cols))
         text = "\n".join(lines)
         if skey not in self.live_run_open:
@@ -203,14 +218,17 @@ class ShellEventView:
         out = ev.outcome
         if out is None:
             return
+        body, ask = parse_ask(out.response_text or "")
         if not ev.had_streamed_output:
-            if out.response_text:
-                write_fn(f"\n{render_markdown_ansi(out.response_text)}")
-            elif out.result.stderr.strip():
+            if body:
+                write_fn(f"\n{render_markdown_ansi(body)}")
+            elif not ask and out.result.stderr.strip():
                 write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
         elif out.result.exit_code != 0 and out.result.stderr.strip():
             write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
 
+        if ask is not None:
+            write_fn(f"\n{format_ask_box(ask)}")
         write_fn(f"\n{format_turn_footer(out)}")
 
     def enter_session(
@@ -233,19 +251,20 @@ class ShellEventView:
             fin = self.unread_finished.pop(skey, None)
             if fin is not None and fin.outcome is not None:
                 if fin.outcome.response_text:
-                    write_fn(f"\n{render_markdown_ansi(fin.outcome.response_text)}")
+                    write_fn(f"\n{render_reply_ansi(fin.outcome.response_text)}")
                 write_fn(f"\n{format_turn_footer(fin.outcome)}")
             else:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns and turns[-1].response.strip():
-                    write_fn(f"\n{render_markdown_ansi(turns[-1].response)}")
+                    write_fn(f"\n{render_reply_ansi(turns[-1].response)}")
                     write_fn(f"\n  {C_OK}✓{RESET} {C_TEXT}{turns[-1].agent}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
             if last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
                 max_c = min(86, max(40, cols - 32))
-                raw_r = strip_internal_tags(last_turns[-1].response)
+                body_r, ask_r = parse_ask(last_turns[-1].response)
+                raw_r = strip_internal_tags(body_r) or (ask_r.question if ask_r else "")
                 first_ln = next(
                     (
                         ln.strip().lstrip("#*-•> ").strip()

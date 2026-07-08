@@ -12,7 +12,7 @@ from rat_core.engine import WakeupEngine
 from rat_core.lanes import quota_pool
 from rat_core.runtime import ActiveRunSnapshot, ExecutionManager, format_step_phrase
 from rat_core.session import SessionManager, session_key
-from rat_core.ui.text import _read_git_branch
+from rat_core.ui.text import _read_git_branch, short_paths
 from rat_core.ui.theme import (
     C_ACCENT,
     C_BRIGHT,
@@ -25,6 +25,7 @@ from rat_core.ui.theme import (
     SPINNER_FRAMES,
     _fit,
     _format_duration,
+    _vis_len,
 )
 from rat_core.style import BOLD, RESET
 
@@ -32,6 +33,12 @@ _TOOLBAR_TTL_SECONDS = 2.0
 _QUOTA_TTL_SECONDS = 30.0
 _TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None, "score": 100, "quota_key": None, "quota_ts": 0.0, "quota_row": ""}
 _STEPS_EXPANDED: bool = True
+
+
+def live_steps_enabled() -> bool:
+    """Print each tool call in the scrollback as it happens (default). WAKEUP_LIVE_STEPS=0 folds them into one
+    summary line, and the dock shows them as a tree (^E) instead."""
+    return os.environ.get("WAKEUP_LIVE_STEPS", "1") != "0"
 _LAST_TERM_TITLE: str = ""
 
 
@@ -116,7 +123,7 @@ def _format_toolbar(
         and _TOOLBAR_CACHE["base"] is not None
         and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS
     ):
-        repo_row, ctx_row, why_row = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
+        repo_row, ctx_row = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
         health_score = int(_TOOLBAR_CACHE.get("score") or 100)  # type: ignore[arg-type]
     else:
         turns = engine.store.load_turns(cwd, chat_id=chat_id)
@@ -124,10 +131,9 @@ def _format_toolbar(
         health_score = health.score
         repo_row = _dock_repo_row(cwd)
         ctx_row = _dock_context_row(health)
-        why_row = _dock_why_row(health)
         _TOOLBAR_CACHE["key"] = cache_key
         _TOOLBAR_CACHE["ts"] = now
-        _TOOLBAR_CACHE["base"] = (repo_row, ctx_row, why_row)
+        _TOOLBAR_CACHE["base"] = (repo_row, ctx_row)
         _TOOLBAR_CACHE["score"] = health_score
 
     skey = session_key(cwd, chat_id)
@@ -135,67 +141,89 @@ def _format_toolbar(
     uc = sessions.unread_count() if sessions is not None else 0
     qc = len(sessions.list_queue(cwd, chat_id)) if sessions is not None else 0
     if wc > 0:
-        set_terminal_title(f"wakeup · {cwd.name} · ● {wc} working")
+        set_terminal_title(f"rat · {cwd.name} · ● {wc} working")
     elif uc > 0:
-        set_terminal_title(f"wakeup · {cwd.name} · ◆ {uc} unread")
+        set_terminal_title(f"rat · {cwd.name} · ◆ {uc} unread")
     else:
-        set_terminal_title(f"wakeup · {cwd.name} · ♥ {health_score}%")
+        set_terminal_title(f"rat · {cwd.name} · ♥ {health_score}%")
 
-    active_pool = quota_pool(pinned_agent, model)
-    quota_key = (id(engine), active_pool)
+    eff_agent = pinned_agent
+    if not eff_agent:
+        try:
+            eff_agent = engine.choose_agent(allow_local_triage=False).agent
+        except Exception:
+            eff_agent = None
+    active_pool = quota_pool(eff_agent, model)
+    is_local = eff_agent == "ollama"
+    quota_key = (id(engine), active_pool, is_local)
     if (
         _TOOLBAR_CACHE.get("quota_key") == quota_key
         and (now - float(_TOOLBAR_CACHE.get("quota_ts") or 0.0)) < _QUOTA_TTL_SECONDS
-        and _TOOLBAR_CACHE.get("quota_row")
+        and _TOOLBAR_CACHE.get("quota_row") is not None
     ):
         quota_row = str(_TOOLBAR_CACHE["quota_row"])
     else:
-        quota_row = _dock_quota_row(engine, active=active_pool)
+        quota_row = _dock_quota_row(engine, active=active_pool, is_local=is_local)
         _TOOLBAR_CACHE["quota_key"] = quota_key
         _TOOLBAR_CACHE["quota_ts"] = now
         _TOOLBAR_CACHE["quota_row"] = quota_row
 
-    rows = [repo_row, ctx_row]
-    if quota_row:
-        rows.append(quota_row)
-    if why_row:
-        rows.append(why_row)
-    sess = _dock_sessions_row(wc, uc, qc)
-    if sess:
-        rows.append(sess)
-    rows = [_fit(r, cols - 1) for r in rows]
+    sep = f"  {C_RULE}│{RESET}  "
+    sess_row = _dock_sessions_row(wc, uc, qc)
+    one = sep.join(r.strip() for r in (repo_row, ctx_row, quota_row, sess_row) if r)
+    if _vis_len(one) < cols - 1:  # wide screen: one line
+        rows = [" " + one]
+    else:  # at most two: who's working + where, then quota + context (its long "why" tail is cut first)
+        pairs = ((sess_row, repo_row), (quota_row, ctx_row))
+        rows = [_fit(" " + sep.join(r.strip() for r in pair if r), cols - 1) for pair in pairs if any(pair)]
 
     top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}{RESET}"
-    if runtime is not None:
-        snap = runtime.get_snapshot(skey)
-        if snap is not None:
-            spin = SPINNER_FRAMES[int(now * 10) % len(SPINNER_FRAMES)]
-            arrow = "▾" if _STEPS_EXPANDED else "▸"
-            if snap.focus:
-                headline = f"Running {snap.focus}…"
-            elif snap.steps:
-                last_st = snap.steps[-1]
-                headline = format_step_phrase(last_st.verb, last_st.summary, last_st.status == "running") + "…"
-            else:
-                headline = f"Thinking [{snap.agent}]…"
-
-            tree_lines: list[str] = [
-                f"  {C_ACCENT}{spin}{RESET} {C_BRIGHT}{BOLD}{headline}{RESET}  "
-                f"{C_MUTED}{_run_meter(snap, now)} {arrow}  (^E steps · ^C stop){RESET}"
-            ]
-            if _STEPS_EXPANDED and snap.steps:
-                vis_steps = snap.steps[-4:]
-                has_preview = bool(snap.preview and snap.preview != "thinking…")
-                for idx_s, st in enumerate(vis_steps):
-                    phrase = format_step_phrase(st.verb, st.summary, st.status == "running")
-                    col = C_TEXT if st.status == "running" else C_MUTED
-                    conn = "└─" if (idx_s == len(vis_steps) - 1 and not has_preview) else "├─"
-                    tree_lines.append(f"  {C_RULE}{conn}{RESET} {col}{phrase} ›{RESET}")
-            if snap.preview and snap.preview != "thinking…":
-                tree_lines.append(f"  {C_RULE}└─{RESET} {C_ACCENT}▸{RESET} {C_TEXT}{snap.preview}{RESET}")
-            tree_lines = [_fit(t, cols - 1) for t in tree_lines]
+    if runtime is not None and not live_steps_enabled():
+        tree_lines = _running_tree(runtime, skey, now, cols)
+        if tree_lines:
             return top_rule + "\n" + "\n".join(tree_lines + rows)
     return top_rule + "\n" + "\n".join(rows)
+
+
+def _headline(snap: ActiveRunSnapshot, now: float, keys: str) -> str:
+    spin = SPINNER_FRAMES[int(now * 10) % len(SPINNER_FRAMES)]
+    if snap.focus:
+        headline = f"Running {snap.focus}…"
+    elif snap.steps:
+        last_st = snap.steps[-1]
+        headline = format_step_phrase(last_st.verb, last_st.summary, last_st.status == "running") + "…"
+    else:
+        headline = f"Thinking [{snap.agent}]…"
+    return (f"  {C_ACCENT}{spin}{RESET} {C_BRIGHT}{BOLD}{short_paths(headline, Path.cwd())}{RESET}  "
+            f"{C_MUTED}{_run_meter(snap, now)} {keys}{RESET}")
+
+
+def running_line(runtime, skey: str, cols: int) -> str:
+    """With steps printed inline: the spinner line, drawn just above the prompt so it reads as the
+    next line of the scrollback. Empty when nothing runs."""
+    snap = runtime.get_snapshot(skey) if runtime is not None else None
+    if snap is None:
+        return ""
+    return _fit(_headline(snap, time.monotonic(), "(^C stop)"), cols - 1)
+
+
+def _running_tree(runtime, skey: str, now: float, cols: int) -> list[str]:
+    """With steps folded (WAKEUP_LIVE_STEPS=0): the spinner line and, on ^E, the last steps as a tree."""
+    snap = runtime.get_snapshot(skey)
+    if snap is None:
+        return []
+    lines = [_headline(snap, now, f"{'▾' if _STEPS_EXPANDED else '▸'}  (^E steps · ^C stop)")]
+    has_preview = bool(snap.preview and snap.preview != "thinking…")
+    if _STEPS_EXPANDED and snap.steps:
+        vis_steps = snap.steps[-4:]
+        for idx_s, st in enumerate(vis_steps):
+            phrase = format_step_phrase(st.verb, st.summary, st.status == "running")
+            col = C_TEXT if st.status == "running" else C_MUTED
+            conn = "└─" if (idx_s == len(vis_steps) - 1 and not has_preview) else "├─"
+            lines.append(f"  {C_RULE}{conn}{RESET} {col}{phrase} ›{RESET}")
+    if has_preview:
+        lines.append(f"  {C_RULE}└─{RESET} {C_ACCENT}▸{RESET} {C_TEXT}{snap.preview}{RESET}")
+    return [_fit(t, cols - 1) for t in lines]
 
 
 def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
@@ -231,6 +259,13 @@ def _dock_repo_row(cwd: Path) -> str:
     return f"{row}  {C_MUTED}·{RESET} {C_TEXT}{files} changed{RESET} {C_OK}+{ins}{RESET} {C_DANGER}−{dels}{RESET}  {C_MUTED}(/diff){RESET}"
 
 
+# What the bottom bar says about a chat's health, in plain words.
+_HEALTH_WORDS = {
+    "drifting": "getting long", "rot": "too long", "bloat": "too much context", "sludge": "old tool output",
+    "thrashing": "edits going in circles", "spinning": "repeating itself", "topic_shift": "topic changed",
+}
+
+
 def _dock_context_row(health) -> str:
     cap_k = f"{health.token_cap // 1000}k"
     if health.turns == 0:
@@ -240,7 +275,7 @@ def _dock_context_row(health) -> str:
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
     bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}{RESET}"
     used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
-    state_lbl = health.syndrome if health.syndrome != "healthy" else health.level
+    state_lbl = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
     state = f"{col}♥ {health.score}%{RESET}" + (f" {col}{state_lbl}{RESET}" if health.level != "ok" else "")
     tail = ""
     if health.level != "ok":
@@ -249,10 +284,8 @@ def _dock_context_row(health) -> str:
             tail = f"  {C_WARN}→ {cmd}{RESET}"
     elif health.est_turns_left is not None:
         tail = f"  {C_MUTED}~{health.est_turns_left} turns left{RESET}"
-    return f" {C_MUTED}context{RESET} {bar} {C_TEXT}{used}{RESET}  {state}{tail}"
-
-
-_QUOTA_POOLS = ("agy-claude", "agy-gemini", "claude")
+    why = _dock_why_row(health)
+    return f" {C_MUTED}context{RESET} {bar} {C_TEXT}{used}{RESET}  {state}{tail}" + (f"  {C_MUTED}·{RESET} {why}" if why else "")
 
 
 def _pool_quota(engine: WakeupEngine, pool: str) -> tuple[float | None, float | None, bool]:
@@ -293,26 +326,34 @@ def _pct_pair(d7: float | None, h5: float | None, exact: bool) -> tuple[str, str
     return f"{d7_s}/{h5_s}", _pct_col(min(vals)) if vals else C_MUTED
 
 
-def _dock_quota_row(engine: WakeupEngine, active: str | None = None) -> str:
-    """Compact live 7d/5h remaining quota row for active lanes (cached 30s, refreshed on turn/sync).
-    `active` is the quota the selected agent and model draw from (lanes.quota_pool): marked ▸ and bold."""
-    parts: list[str] = []
-    active_seen = False
-    for pool in _QUOTA_POOLS:
-        d7, h5, exact = _pool_quota(engine, pool)
-        if d7 is None and h5 is None:
-            continue
-        pair, col = _pct_pair(d7, h5, exact)
-        if pool == active:
-            active_seen = True
-            parts.append(f"{C_ACCENT}▸{RESET} {BOLD}{C_BRIGHT}{pool}{RESET} {BOLD}{col}{pair}{RESET}")
-        else:
-            parts.append(f"{C_MUTED}{pool}{RESET} {col}{pair}{RESET}")
-    if active and not active_seen:
-        parts.insert(0, f"{C_ACCENT}▸{RESET} {BOLD}{C_BRIGHT}{active}{RESET} {C_WARN}not synced{RESET}")
-    if not parts:
-        return f" {C_MUTED}quota   not synced yet  (/quota sync){RESET}"
-    return f" {C_MUTED}quota{RESET}   {C_MUTED}7d/5h{RESET}  " + f" {C_MUTED}·{RESET} ".join(parts) + f"  {C_MUTED}(/quota sync){RESET}"
+def _dock_quota_row(engine: WakeupEngine, active: str | None = None, *, is_local: bool = False) -> str:
+    """Compact live 7d/5h remaining quota row for the selected or currently routed pool."""
+    if is_local:
+        return f" {C_MUTED}quota   local · no quota{RESET}"
+    if not active:
+        return ""
+    d7, h5, exact = _pool_quota(engine, active)
+    if d7 is None and h5 is None:
+        return f" {C_MUTED}quota{RESET}   {C_TEXT}{active}{RESET} {C_WARN}not synced{RESET}  {C_MUTED}(/quota sync){RESET}"
+    pair, col = _pct_pair(d7, h5, exact)
+    sync_hint = "" if exact else f" {C_MUTED}· /quota sync{RESET}"
+    return (f" {C_MUTED}quota{RESET}   {C_TEXT}{active}{RESET} {BOLD}{col}{pair}{RESET} {C_MUTED}· 7d/5h{RESET}"
+            f"{_eta_text(engine, active, d7, h5)}{sync_hint}")
+
+
+def _eta_text(engine: WakeupEngine, pool: str, d7: float | None, h5: float | None) -> str:
+    """' · out in ~40m' when the recent pace empties the pool within 5 hours; also records this reading."""
+    store = engine.store
+    try:
+        store.record_quota_sample(pool, h5, d7)
+        eta = store.quota_eta(pool)
+    except Exception:
+        return ""
+    if eta is None or eta >= 5 * 3600:
+        return ""
+    m = max(1, round(eta / 60))
+    txt = f"~{m}m" if m < 60 else f"~{m // 60}h{m % 60:02d}m".replace("h00m", "h")
+    return f" {C_MUTED}·{RESET} {C_DANGER if eta < 1800 else C_WARN}out in {txt}{RESET}"
 
 
 def selected_quota_line(engine: WakeupEngine, agent: str | None, model: str | None) -> str:
@@ -335,7 +376,7 @@ def _dock_why_row(health) -> str:
         return ""
     reasons = [r.strip() for r in health.reason.split(";") if r.strip()]
     col = C_DANGER if health.level == "rot" else C_WARN
-    return f" {C_MUTED}why{RESET}     {col}" + f"{RESET} {C_MUTED}·{RESET} {col}".join(reasons) + f"{RESET}"
+    return f"{col}" + f"{RESET} {C_MUTED}·{RESET} {col}".join(reasons) + f"{RESET}"
 
 
 def _dock_sessions_row(working: int, unread: int, queued: int) -> str:

@@ -37,7 +37,7 @@ def cmd_status(engine: WakeupEngine) -> int:
     runtimes = engine.probe_runtimes()
     dec = engine.choose_agent(runtimes=runtimes)
     width = 78
-    left = f"wakeup · {_short_cwd()}"
+    left = f"rat · {_short_cwd()}"
     right = f"route ▸ {dec.agent}" + (" (triage: on)" if engine.cfg.auto_triage else "")
     gap = max(2, width - len(left) - len(right))
     print(_c(left, BOLD) + (" " * gap) + _c(right, C_ACCENT))
@@ -228,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         from rat_core.evolve import analyze_runs, draft_proposal_with_ollama
 
         rep = analyze_runs(engine.cfg)
-        print(_c(f"wakeup evolve · {rep.total_runs} logged runs", BOLD))
+        print(_c(f"rat evolve · {rep.total_runs} logged runs", BOLD))
         print(_c("─" * 64, C_MUTED))
         for ag, st in rep.by_agent.items():
             print(f"  {ag:<12} runs={st['runs']:<3} verified={st['verified_pct']:>5.1f}%  avg={st['avg_seconds']}s  tok={st['avg_tokens']}")

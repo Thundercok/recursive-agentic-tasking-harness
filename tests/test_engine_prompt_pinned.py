@@ -11,7 +11,11 @@ from rat_core.verifier import VerificationReport
 
 STYLE = ("[REPLY STYLE: Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
          "No preamble, no recap of every step. Skip narration between tool calls. "
-         "Offer details instead of including them, unless asked.]\n\n")
+         "Offer details instead of including them, unless asked. "
+         "Keep each bullet under 12 words, with no bold title. "
+         "When you need the user to decide or approve something, end with one block and ask nothing elsewhere: "
+         "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
+         "then </ask>.]\n\n")
 
 
 def _engine(tmp_path: Path, monkeypatch, seen: list[str]) -> WakeupEngine:

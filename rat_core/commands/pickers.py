@@ -121,7 +121,7 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
     if not for_draft:
         choices.append(("__RAW__", "Send raw prompt (let agent search)"))
 
-    picked_keys = await inline_multiselect_async("⚡ smart context tray", choices, preselected=pre)
+    picked_keys = await inline_multiselect_async("▸ smart context tray", choices, preselected=pre)
     if not picked_keys:
         return None
     if picked_keys == ["__RAW__"]:
@@ -184,7 +184,7 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
     if arch_list:
         items.append((
             "__ARCHIVED__",
-            f"  📦 Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
+            f"  ▸ Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
         ))
 
     picked, pressed = await inline_select_async("switch session (^X archive)", items, expect_keys=("ctrl-x",))
@@ -265,7 +265,7 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
             [StateEvent(turn_n, "fact", f"archived:{cid}", pkt[:180], "user")],
             chat_id=ctx.chat_id,
         )
-        print(f"{C_OK}  ✓ pulled context from archived `{title}` into current chat ledger{RESET}")
+        print(f"{C_OK}  ✓ pulled context from archived `{title}` into this chat{RESET}")
         return
     if act == "log":
         turns = store.load_turns(ctx.cwd, chat_id=cid, limit=5)
@@ -319,12 +319,16 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
     picked, _ = _fzf_pick("switch agent or setting", items)
     if not picked:
         return
+    from rat_core.models import get_model_effort, set_model_effort
+
     if picked == "auto":
-        new_cfg = SessionConfig(None, None, cfg.mode, cfg.effort)
+        new_ef = get_model_effort(ctx.sessions.state, None, None, cfg.effort)
+        new_cfg = SessionConfig(None, None, cfg.mode, new_ef)
     elif picked.startswith("agent:"):
         new_ag = picked.split(":", 1)[1]
         new_mod = cfg.model if new_ag == cur_agent else None
-        new_cfg = SessionConfig(new_ag, new_mod, cfg.mode, cfg.effort)
+        new_ef = get_model_effort(ctx.sessions.state, new_ag, new_mod, cfg.effort)
+        new_cfg = SessionConfig(new_ag, new_mod, cfg.mode, new_ef)
     elif picked == "__MODE__":
         pm = _pick_mode(cfg.mode)
         if not pm:
@@ -334,11 +338,14 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
         pmod = _pick_model(cur_agent, cfg.model, ctx.sessions)
         if pmod is None:
             return
-        new_cfg = SessionConfig(cfg.agent, None if pmod == "default" else pmod, cfg.mode, cfg.effort)
+        new_mod = None if pmod == "default" else pmod
+        new_ef = get_model_effort(ctx.sessions.state, cfg.agent, new_mod, cfg.effort)
+        new_cfg = SessionConfig(cfg.agent, new_mod, cfg.mode, new_ef)
     elif picked == "__EFFORT__":
         peff = _pick_effort(cfg.effort)
         if not peff:
             return
+        set_model_effort(ctx.sessions.state, cfg.agent, cfg.model, peff)
         new_cfg = SessionConfig(cfg.agent, cfg.model, cfg.mode, peff)
     else:
         return
