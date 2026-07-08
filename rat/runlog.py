@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+import sys
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,8 +43,15 @@ def append_entry(log_path: Path, entry: RunLogEntry) -> RunLogEntry:
     """Append a single RunLogEntry as one JSONL line (append-only)."""
     stamped = entry.with_timestamp()
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(asdict(stamped), ensure_ascii=False) + "\n"
     with log_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(asdict(stamped), ensure_ascii=False) + "\n")
+        try:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)  # one writer at a time across processes
+        except (ImportError, OSError):
+            pass
+        f.write(line)
+        f.flush()
     return stamped
 
 
@@ -52,7 +60,16 @@ def read_entries(log_path: Path) -> list[RunLogEntry]:
     if not log_path.exists():
         return []
     out: list[RunLogEntry] = []
-    for ln in log_path.read_text(encoding="utf-8").splitlines():
-        if ln.strip():
-            out.append(RunLogEntry(**json.loads(ln)))
+    known = {f.name for f in fields(RunLogEntry)}
+    bad = 0
+    for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            row = json.loads(ln)
+            out.append(RunLogEntry(**{k: v for k, v in row.items() if k in known}))
+        except (ValueError, TypeError, AttributeError):
+            bad += 1  # truncated or foreign row: skip it, keep the rest readable
+    if bad:
+        print(f"rat: skipped {bad} unreadable run-log row(s) in {log_path}", file=sys.stderr)
     return out

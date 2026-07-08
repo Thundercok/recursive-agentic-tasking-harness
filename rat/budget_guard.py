@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from rat.log import warn
 from rat.jsonio import atomic_write_json
 from rat.lanes import quota_pool
 
@@ -110,13 +111,13 @@ def resolve_downgrade_lane(engine, preferred_lane: str) -> str:
         dec = engine.choose_agent(preferred=preferred_lane)
         return dec.agent
     except Exception:
-        pass
+        warn("budget_guard: choose_agent(%s) failed, trying ollama", preferred_lane)
     if preferred_lane != "ollama":
         try:
             dec = engine.choose_agent(preferred="ollama")
             return dec.agent
         except Exception:
-            pass
+            warn("budget_guard: choose_agent(ollama) failed, defaulting to ollama")
     return "ollama"
 
 
@@ -135,7 +136,7 @@ def _quota_warning_for_lane(store, lane: str | None, model: str | None = None) -
         if vals and min(vals) <= 20.0:
             return f"{pool} quota low ({min(vals):.0f}% left)"
     except Exception:
-        pass
+        warn("budget_guard: quota read failed for pool %s", pool)
     return ""
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from rat.log import warn
 from rat.pastes import collapse
 from rat.commands import (
     SLASH_COMMANDS,
@@ -63,7 +64,7 @@ def _graceful_exit(ctx: CommandContext) -> int:
     try:
         ctx.engine.store.save_state(ctx.sessions.state)
     except Exception:
-        pass
+        warn("shell: exit-time state save failed")
     parts = ["state saved"]
     try:
         cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
@@ -85,7 +86,7 @@ def _graceful_exit(ctx: CommandContext) -> int:
 
         get_watch_manager().stop_all()
     except Exception:
-        pass
+        warn("shell: watcher stop_all failed")
     set_terminal_title("")
     print(f"{C_MUTED}  ── bye ({' · '.join(parts)}) ──{RESET}\n")
     return 0

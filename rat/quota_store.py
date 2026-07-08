@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from rat.config import DEFAULT_TOKENS_PER_PCT_5H, DEFAULT_TOKENS_PER_PCT_7D, WakeupConfig
+from rat.log import warn
 from rat.jsonio import atomic_write_json
 
 
@@ -67,6 +68,7 @@ def save_claude_usage_file(path: Path, snap: dict[str, float | int]) -> None:
             loaded = json.loads(path.read_text(encoding="utf-8"))
             prev = loaded if isinstance(loaded, dict) else {}
         except Exception:
+            warn("quota_store: unreadable %s, starting from empty snapshot", path)
             prev = {}
     merged = {**prev, **snap, "updated_at": int(time.time())}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +108,7 @@ def read_claude_limits_file(path: Path) -> tuple[float | None, float | None]:
             h5_r = 0.0  # exhausted week pauses the session regardless of the 5h meter
         return h5_r, d7_r
     except Exception:
+        warn("quota_store: could not compute claude remaining quota")
         return None, None
 
 
@@ -144,6 +147,7 @@ class QuotaCache:
             d = json.loads(p.read_text(encoding="utf-8"))
             return d if isinstance(d, dict) else {}
         except Exception:
+            warn("quota_store: unreadable agy limits file %s", p)
             return {}
 
     def _scan_ide_tokens(self) -> tuple[dict[str, int], dict[str, int]]:
@@ -195,6 +199,7 @@ class QuotaCache:
                 if g_sum:
                     gemini_map[str(fp)] = g_sum
             except Exception:
+                warn("quota_store: token scan failed for %s", fp)
                 continue
         return claude_map, gemini_map
 
@@ -350,7 +355,10 @@ class QuotaCache:
         try:
             d = json.loads(self._samples_file().read_text(encoding="utf-8"))
             return d if isinstance(d, dict) else {}
+        except FileNotFoundError:
+            return {}
         except Exception:
+            warn("quota_store: unreadable quota samples file")
             return {}
 
     def quota_samples(self, pool: str) -> list[list[float | None]]:

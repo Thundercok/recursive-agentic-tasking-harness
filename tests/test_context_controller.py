@@ -278,15 +278,15 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
     from rat.context_controller import default_turn_caps
     from rat.ui.blocks import format_turn_footer
 
-    monkeypatch.delenv("AGENT_P_TURN_TOKEN_CAP", raising=False)
-    monkeypatch.delenv("AGENT_P_MAX_MODEL_CALLS", raising=False)
+    monkeypatch.delenv("RAT_TURN_TOKEN_CAP", raising=False)
+    monkeypatch.delenv("RAT_MAX_MODEL_CALLS", raising=False)
     assert default_turn_caps("ask", "routine") == (250_000, 12)
     assert default_turn_caps("build", "light") == (200_000, 20)
     assert default_turn_caps("build", "routine") == (500_000, 40)
     assert default_turn_caps("build", "complex") == (1_000_000, 60)
 
-    monkeypatch.setenv("AGENT_P_TURN_TOKEN_CAP", "0")
-    monkeypatch.setenv("AGENT_P_MAX_MODEL_CALLS", "8")
+    monkeypatch.setenv("RAT_TURN_TOKEN_CAP", "0")
+    monkeypatch.setenv("RAT_MAX_MODEL_CALLS", "8")
     assert default_turn_caps("build", "routine") == (None, 8)
 
     # execute_once attaches default safety caps to the adapter Budget when no explicit Budget is passed
@@ -310,7 +310,7 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
 
     # execute_chat_turn preserves explicit 0 cache_read_tokens (not None) and footer surfaces safety cap stop
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
     monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("agy-claude", "t", ()))
     st = eng.store.load_state()
     out = eng.execute_chat_turn("inspect module", tmp_path, "c-cap", st, pinned_agent="agy-claude", extract_state=False)
@@ -323,7 +323,7 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
 def test_resumed_thread_deduplicates_repo_radar_targets(tmp_path: Path, monkeypatch) -> None:
     clear_session_fingerprints()
     monkeypatch.delenv("WAKEUP_NO_ASSIST", raising=False)
-    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
     (tmp_path / "billing.py").write_text(
         "def calculate_invoice_total(items):\n    return sum(items)\n",
         encoding="utf-8",
@@ -396,8 +396,8 @@ def test_warm_pool_respects_fresh_reset_and_cid_switch(tmp_path: Path, monkeypat
 
 def test_engine_closes_warm_session_on_surgical_reset(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
-    monkeypatch.setenv("AGENT_P_ROTATE_TOKENS", "100000")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    monkeypatch.setenv("RAT_ROTATE_TOKENS", "100000")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("agy-gemini", "t", ()))
     closed: list[str] = []

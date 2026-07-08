@@ -126,7 +126,14 @@ def _prompt_breakdown(
 
 
 _FIX_DIFF_CAP = 6000  # chars of this turn's diff sent with a check-fix retry
-_LOOP_TOKEN_BUDGET = 400_000  # RAT_LOOP_TOKEN_BUDGET: no escalation once the attempts so far spent this many tokens
+_LOOP_TOKEN_BUDGET = 400_000
+
+
+def _loop_token_budget() -> int:
+    try:
+        return int(os.environ.get("RAT_LOOP_TOKEN_BUDGET", _LOOP_TOKEN_BUDGET))
+    except ValueError:
+        return _LOOP_TOKEN_BUDGET  # RAT_LOOP_TOKEN_BUDGET: no escalation once the attempts so far spent this many tokens
 
 
 class WakeupEngine:
@@ -545,7 +552,7 @@ class WakeupEngine:
         ):
             return second
         spent = sum((o.result.tokens or 0) for o in (first, second))
-        if spent >= int(os.environ.get("RAT_LOOP_TOKEN_BUDGET", _LOOP_TOKEN_BUDGET)):
+        if spent >= _loop_token_budget():
             return second
         chat_id = args[0] if args else kwargs.get("chat_id")
         if chat_id and f"{project_slug(workdir.resolve())}:{chat_id}" in self._ladder_turns():

@@ -86,6 +86,8 @@ _DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 20, "routine": 40, "comple
 
 def _env_opt_int(name: str, default: int) -> int | None:
     raw = os.environ.get(name)
+    if (raw is None or not raw.strip()) and name.startswith("RAT_"):
+        raw = os.environ.get("AGENT_P_" + name[4:])  # legacy name
     if raw is None or not raw.strip():
         return default
     try:
@@ -98,7 +100,7 @@ def _env_opt_int(name: str, default: int) -> int | None:
 def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None]:
     """Safety circuit-breaker `(turn_token_cap, max_model_calls)` for non-ladder turns.
 
-    Overridable via `AGENT_P_TURN_TOKEN_CAP` and `AGENT_P_MAX_MODEL_CALLS` (`0` disables).
+    Overridable via `RAT_TURN_TOKEN_CAP` and `RAT_MAX_MODEL_CALLS` (legacy `AGENT_P_*` still read) (`0` disables).
     """
     m = (mode or "build").strip().lower()
     t = (task_tier or "routine").strip().lower()
@@ -107,7 +109,7 @@ def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None
     else:
         tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, 500_000)
         calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, 40)
-    return _env_opt_int("AGENT_P_TURN_TOKEN_CAP", tok_default), _env_opt_int("AGENT_P_MAX_MODEL_CALLS", calls_default)
+    return _env_opt_int("RAT_TURN_TOKEN_CAP", tok_default), _env_opt_int("RAT_MAX_MODEL_CALLS", calls_default)
 
 
 def prompt_overlap_score(prompt: str, recent_turns: list[SessionTurn]) -> float:

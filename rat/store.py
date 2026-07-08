@@ -15,6 +15,7 @@ from pathlib import Path
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
 from rat.jsonio import atomic_write_json
+from rat.log import warn
 from rat.quota_store import QuotaCache
 
 
@@ -163,6 +164,10 @@ class WorkspaceStore(QuotaCache):
                 model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
             )
         except Exception:
+            try:  # keep the unreadable file so the next save cannot destroy it
+                p.replace(p.with_name(f"{p.name}.corrupt-{int(time.time())}"))
+            except OSError:
+                pass
             return WakeupState(recent_projects=[], active_chats={}, conversation_ids={}, model_efforts={})
 
     def get_chat_config(self, state: WakeupState, chat_id: str) -> dict[str, str | None]:
@@ -335,6 +340,7 @@ class WorkspaceStore(QuotaCache):
             d = json.loads(af.read_text(encoding="utf-8"))
             return [str(x) for x in d] if isinstance(d, list) else []
         except Exception:
+            warn("store: unreadable %s", af)
             return []
 
     def archive_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> str:
@@ -411,6 +417,7 @@ class WorkspaceStore(QuotaCache):
             d = json.loads(tf.read_text(encoding="utf-8"))
             return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
         except Exception:
+            warn("store: unreadable %s", tf)
             return {}
 
     def _chat_file(self, project_dir: Path, chat_id: str) -> Path:
@@ -555,6 +562,7 @@ class WorkspaceStore(QuotaCache):
                     )
                 )
             except Exception:
+                warn("store: skipped a malformed turn line")
                 continue
         return turns[-limit:] if limit > 0 else turns
 

@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rat.log import warn
 from rat.pastes import collapse
 from rat.ask import plain_reply
 from rat.ledger import DIFF_FILE_RE, StateEvent, render_state_block, replay_ledger
@@ -99,7 +100,7 @@ def run_handoff(
                 summary = proc.stdout.strip()
                 used_ollama = True
         except Exception:
-            pass
+            warn("handoff: ollama summary failed, using fallback summary")
 
     if not summary:
         goal = collapse(turns[0].prompt).strip().splitlines()[0][:140] if turns else "(none)"

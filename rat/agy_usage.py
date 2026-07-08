@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import threading
 import time
+
+from rat.log import warn
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -160,7 +162,7 @@ def maybe_sync_async(
             )
             need_agy = (now - newest) >= min_interval
         except Exception:
-            pass
+            warn("agy_usage: could not read quota freshness")
         c_age = store.claude_limits_age()
         need_claude = bool(shutil.which("claude")) and (c_age is None or c_age >= claude_interval)
         if not (need_agy or need_claude):
@@ -177,12 +179,12 @@ def maybe_sync_async(
                 try:
                     changed = bool(sync_to_store(store, timeout=20.0)) or changed
                 except Exception:
-                    pass
+                    warn("agy_usage: agy quota sync failed")
             if need_claude:
                 try:
                     changed = sync_claude_to_store(store, timeout=45.0) is not None or changed
                 except Exception:
-                    pass
+                    warn("agy_usage: claude quota sync failed")
             if changed and on_done is not None:
                 on_done()
         finally:

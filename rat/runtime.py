@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Union
 
+from rat.log import warn
 from rat.outcomes import TurnOutcome
 
 from rat.adapters.base import normalize_tool_verb
@@ -560,6 +561,7 @@ class ExecutionManager:
                     )
             except Exception as exc:
                 err_msg = str(exc)
+                warn("runtime: turn %s failed", skey)
             finally:
                 tail = pbuf.flush()
                 if tail and not cancel_ev.is_set():
@@ -664,6 +666,7 @@ class ExecutionManager:
                 _outcomes, winner = response.native_result
             except Exception as exc:
                 err_msg = str(exc)
+                warn("runtime: race %s failed", skey)
             finally:
                 with self._lock:
                     self._runs.pop(skey, None)
@@ -686,10 +689,10 @@ class ExecutionManager:
         try:
             self.engine.warm_pool.close_all()
         except Exception:
-            pass
+            warn("runtime: warm_pool.close_all failed")
         try:
             from rat.watcher import get_watch_manager
 
             get_watch_manager().stop_all()
         except Exception:
-            pass
+            warn("runtime: watcher stop_all failed")

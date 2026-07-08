@@ -84,7 +84,7 @@ class WakeupConfig:
 
 def load_config() -> WakeupConfig:
     """Build WakeupConfig from environment variables with clean defaults."""
-    state_env = os.environ.get("WAKEUP_STATE_DIR", "").strip()
+    state_env = (os.environ.get("RAT_STATE_DIR") or os.environ.get("WAKEUP_STATE_DIR") or "").strip()
     state_dir = Path(state_env).expanduser() if state_env else Path.home() / ".local" / "state" / "rat"
 
     proj_env = os.environ.get("WAKEUP_PROJECTS_DIR", "").strip()

@@ -7,6 +7,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from rat.log import warn
+
 
 
 def result_cost(ev: dict) -> float | None:
@@ -27,6 +29,7 @@ def raw_cost(path: str) -> float | None:
     try:
         out = json.loads(Path(path).read_text(encoding="utf-8")).get("stdout", "")
     except (OSError, ValueError, AttributeError):
+        warn("cost_backfill: unreadable raw log %s", path)
         return None
     cost = None
     for ln in (out if isinstance(out, str) else "").splitlines():
