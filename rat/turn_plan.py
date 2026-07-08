@@ -1,0 +1,104 @@
+"""Before a turn runs: the chat budget check, the ladder's lane/model override, and the execute_once kwargs.
+After it: the ladder's offer for a next step."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from rat import model_ladder
+from rat.adapters.base import Budget
+from rat.budget_guard import BudgetExceededError, evaluate_chat_budget
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.resource_policy import classify_task
+
+
+@dataclass(frozen=True)
+class BudgetVerdict:
+    pinned_agent: str | None
+    downgraded: bool
+
+
+def check_budget(
+    store, workdir: Path, chat_id: str, engine, prompt: str, pinned_agent: str | None, model: str | None,
+    *, bypass_budget: bool, lean: bool, role: str,
+) -> BudgetVerdict:
+    """Refuse a primary turn once the chat budget is spent; in downgrade mode swap the pinned lane for a cheaper one."""
+    if bypass_budget or lean or role != "primary":
+        return BudgetVerdict(pinned_agent, False)
+    b_eval = evaluate_chat_budget(
+        store, workdir, chat_id, engine=engine, lane=pinned_agent, model=model,
+        task_tier=classify_task(prompt).tier if prompt else "routine",
+    )
+    if b_eval.blocked:
+        raise BudgetExceededError(
+            f"chat token budget reached ({b_eval.spent_tokens:,} / {b_eval.cap_tokens:,} tok) — "
+            "use `/budget <N>k` or `/budget mode downgrade`"
+        )
+    if b_eval.should_auto_downgrade and b_eval.target_downgrade_lane:
+        return BudgetVerdict(b_eval.target_downgrade_lane, True)
+    return BudgetVerdict(pinned_agent, False)
+
+
+def apply_ladder(pinned_agent: str | None, model: str | None, ladder_plan) -> tuple[str | None, str | None]:
+    """A ladder plan, when there is one, decides the lane and model."""
+    if ladder_plan is None:
+        return pinned_agent, model
+    return ladder_plan.lane, ladder_plan.model
+
+
+def build_exec_kwargs(
+    *, agent: str, full_prompt: str, workdir: Path, model: str | None, use_worktree: bool, conv_id: str | None,
+    decision: RouteDecision, tc, ladder_plan, ctx_decision, turn_id: str, role: str, mode: str, effort: str | None,
+    state, warm_key: str, default_timeout: float, on_delta=None, on_progress=None, on_tool=None, on_step=None,
+    cancel_event=None, steer_queue=None,
+) -> dict:
+    """The keyword arguments for `execute_once`. A fresh claude thread asks for `__NEW__`; a ladder plan adds a budget."""
+    eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
+    trust = next((r.quota_trust for r in decision.runtimes if r.name == agent), "")
+    kw: dict = {
+        "agent": agent,
+        "prompt": full_prompt,
+        "workdir": workdir,
+        "model": model,
+        "use_worktree": use_worktree,
+        "conversation_id": eff_conv_arg,
+        "triaged_local": decision.triaged_local,
+        "on_delta": on_delta,
+        "base_ctx_tokens": tc.base_ctx,
+        "on_progress": on_progress,
+        "effort": effort,
+        "mode": mode,
+        "on_tool": on_tool,
+        "on_step": on_step,
+        "cancel_event": cancel_event,
+        "lean_mode": getattr(state, "lean_mode", True),
+        "warm_key": None if use_worktree else warm_key,
+        "diet_state": state,
+        "call_meta": {
+            "turn_id": turn_id,
+            "role": role,
+            "route_reason": ladder_plan.reason if ladder_plan is not None else decision.reason,
+            "task_tier": decision.task_tier,
+            "quota_trust": trust,
+            "context_action": ctx_decision.action if ctx_decision is not None else "",
+            "context_saved_tokens": tc.rotation_saved_tokens,
+        },
+    }
+    if steer_queue is not None:
+        kw["steer_queue"] = steer_queue
+    if ladder_plan is not None:
+        kw["budget"] = Budget(
+            max_steps=10, max_seconds=default_timeout,
+            turn_token_cap=ladder_plan.cap_tokens, max_model_calls=ladder_plan.max_model_calls,
+        )
+    return kw
+
+
+def ladder_offer(ladder_plan, original_prompt: str, outcome: TurnOutcome):
+    """What the ladder suggests after this turn (a bigger step, or a fix for a failed check), or None."""
+    return model_ladder.offer_after_turn(
+        ladder_plan, original_prompt, outcome.response_text, outcome.result.diff,
+        check_failed=outcome.check is not None and not outcome.check.passed,
+        cap_hit=outcome.result.stopped_reason == "turn_cap",
+        cap_detail=outcome.result.stopped_detail,
+    )

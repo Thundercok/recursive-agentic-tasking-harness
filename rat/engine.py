@@ -52,6 +52,7 @@ from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, snapsh
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
 from rat.turn_verify import verify_outcome
+from rat.turn_plan import apply_ladder, build_exec_kwargs, check_budget, ladder_offer
 from rat.turn_context import prepare_turn_context, record_diet_events, settle_conversation, sticky_lane  # noqa: E402
 from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells import these from here)
     FIX_DIFF_CAP as _FIX_DIFF_CAP,
@@ -472,29 +473,14 @@ class WakeupEngine:
         profile = subchat.profile_for(self.store, workdir, chat_id)
         recent_turns = all_turns[-profile.recent_window:]
         eff_bypass = is_diet_bypassed(state, bypass_turn=bypass_diet)
-        downgraded = False
-        if not bypass_budget and not lean and role == "primary":
-            b_eval = evaluate_chat_budget(
-                self.store,
-                workdir,
-                chat_id,
-                engine=self,
-                lane=pinned_agent,
-                model=model,
-                task_tier=classify_task(prompt).tier if prompt else "routine",
-            )
-            if b_eval.blocked:
-                raise BudgetExceededError(
-                    f"chat token budget reached ({b_eval.spent_tokens:,} / {b_eval.cap_tokens:,} tok) — "
-                    "use `/budget <N>k` or `/budget mode downgrade`"
-                )
-            if b_eval.should_auto_downgrade and b_eval.target_downgrade_lane:
-                pinned_agent = b_eval.target_downgrade_lane
-                downgraded = True
+        bv = check_budget(
+            self.store, workdir, chat_id, self, prompt, pinned_agent, model,
+            bypass_budget=bypass_budget, lean=lean, role=role,
+        )
+        pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
         chat_key = f"{project_slug(workdir.resolve())}:{chat_id}"
         ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded)
-        if ladder_plan is not None:
-            pinned_agent, model = ladder_plan.lane, ladder_plan.model
+        pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)
         if role == "primary" and not lean and prompt and is_correction(prompt) and self.router.mode() != "order":
             try:
                 self.router.penalize_last(chat_key)  # the last answer here was wrong: learn it as a failure
@@ -517,46 +503,16 @@ class WakeupEngine:
         conv_id, ctx_decision, full_prompt = tc.conv_id, tc.ctx_decision, tc.full_prompt
         proj_instructions = tc.proj_instructions
 
-        eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
         snapshot_before = snapshot_tree(workdir)
         turn_id = uuid.uuid4().hex[:12]
-        trust = next((r.quota_trust for r in decision.runtimes if r.name == agent), "")
-        exec_kw: dict = {
-            "agent": agent,
-            "prompt": full_prompt,
-            "workdir": workdir,
-            "model": model,
-            "use_worktree": use_worktree,
-            "conversation_id": eff_conv_arg,
-            "triaged_local": decision.triaged_local,
-            "on_delta": on_delta,
-            "base_ctx_tokens": tc.base_ctx,
-            "on_progress": on_progress,
-            "effort": effort,
-            "mode": mode,
-            "on_tool": on_tool,
-            "on_step": on_step,
-            "cancel_event": cancel_event,
-            "lean_mode": getattr(state, "lean_mode", True),
-            "warm_key": f"{project_slug(workdir.resolve())}:{chat_id}" if not use_worktree else None,
-            "diet_state": state,
-            "call_meta": {
-                "turn_id": turn_id,
-                "role": role,
-                "route_reason": ladder_plan.reason if ladder_plan is not None else decision.reason,
-                "task_tier": decision.task_tier,
-                "quota_trust": trust,
-                "context_action": ctx_decision.action if ctx_decision is not None else "",
-                "context_saved_tokens": tc.rotation_saved_tokens,
-            },
-        }
-        if steer_queue is not None:
-            exec_kw["steer_queue"] = steer_queue
-        if ladder_plan is not None:
-            exec_kw["budget"] = Budget(
-                max_steps=10, max_seconds=self.cfg.default_timeout,
-                turn_token_cap=ladder_plan.cap_tokens, max_model_calls=ladder_plan.max_model_calls,
-            )
+        exec_kw = build_exec_kwargs(
+            agent=agent, full_prompt=full_prompt, workdir=workdir, model=model, use_worktree=use_worktree,
+            conv_id=conv_id, decision=decision, tc=tc, ladder_plan=ladder_plan, ctx_decision=ctx_decision,
+            turn_id=turn_id, role=role, mode=mode, effort=effort, state=state,
+            warm_key=chat_key, default_timeout=self.cfg.default_timeout, on_delta=on_delta,
+            on_progress=on_progress, on_tool=on_tool, on_step=on_step, cancel_event=cancel_event,
+            steer_queue=steer_queue,
+        )
         outcome = self.execute_once(**exec_kw)
 
         cancelled = bool(cancel_event is not None and cancel_event.is_set())
@@ -585,12 +541,7 @@ class WakeupEngine:
 
         if ladder_plan is not None and not cancelled:
             original = self._ladder_turns().get(chat_key, (ladder_plan, prompt))[1]
-            offer = model_ladder.offer_after_turn(
-                ladder_plan, original, outcome.response_text, outcome.result.diff,
-                check_failed=outcome.check is not None and not outcome.check.passed,
-                cap_hit=outcome.result.stopped_reason == "turn_cap",
-                cap_detail=outcome.result.stopped_detail,
-            )
+            offer = ladder_offer(ladder_plan, original, outcome)
             if offer is not None:
                 outcome = replace(outcome, ladder_offer=offer)
 
