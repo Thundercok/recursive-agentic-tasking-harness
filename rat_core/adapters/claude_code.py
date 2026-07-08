@@ -182,6 +182,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         t0 = time.perf_counter()
         tokens: int | None = None
         cache_read = 0
+        context: int | None = None  # only from a per-call usage; the run total is not a context size
         reported_claims: list[str] = []
         clean_response = ""
 
@@ -246,6 +247,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                             c_tok, c_read = _context_size(msg["usage"])
                             if c_tok:
                                 tokens, cache_read = c_tok, c_read
+                                context = c_tok
                         content = msg.get("content") if isinstance(msg, dict) else None
                         if isinstance(content, list):
                             for blk in content:
@@ -314,6 +316,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 reported_claims=reported_claims,
                 tokens=tokens,
                 cache_read_tokens=cache_read,
+                context_tokens=context,
                 wall_seconds=wall,
                 agent_name=self.name,
                 agent_version=self.version(),
@@ -370,6 +373,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             reported_claims=reported_claims,
             tokens=tokens,
             cache_read_tokens=cache_read,
+            context_tokens=context,
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),

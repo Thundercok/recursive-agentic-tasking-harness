@@ -339,26 +339,26 @@ def test_chat_health_300k_cap_and_handoff(tmp_path: Path) -> None:
     proj.mkdir()
 
     # Lean healthy chat: uses last_tokens (70k/180k), NOT sum
-    t1 = SessionTurn.make("agy-claude", "Add health badge", "Done.", "verified", tokens=60_000)
-    t2 = SessionTurn.make("agy-claude", "Now add tests", "Added 3 tests.", "verified", tokens=70_000)
+    t1 = SessionTurn.make("agy-claude", "Add health badge", "Done.", "verified", context_tokens=60_000)
+    t2 = SessionTurn.make("agy-claude", "Now add tests", "Added 3 tests.", "verified", context_tokens=70_000)
     h1 = eng.assess_chat_health([t1, t2])
     assert h1.level == "ok" and h1.last_tokens == 70_000 and h1.remaining_tokens == 110_000 and h1.tokens_exact is True
 
-    # Per-lane honest caps: ollama uses 32k cap & marks estimated tokens with `~`
+    # Per-lane honest caps: ollama uses 32k cap; its size is unreported, so no numbers are shown
     ol_turn = SessionTurn.make("ollama", "explain recursion", "A function calling itself.", "verified", tokens=None)
     h_ol = eng.assess_chat_health([ol_turn], lane="ollama")
-    assert h_ol.token_cap == 32_000 and h_ol.tokens_exact is False and "~" in h_ol.short_badge()
+    assert h_ol.token_cap == 32_000 and h_ol.tokens_exact is False and h_ol.short_badge() == "● ok"
     assert eng.assess_chat_health([], lane="claude").token_cap == 180_000
 
     # Approaching 300k cap (>=255k) triggers rot
-    t3 = SessionTurn.make("agy-claude", "Check edge cases", "Checked.", "verified", tokens=260_000)
+    t3 = SessionTurn.make("agy-claude", "Check edge cases", "Checked.", "verified", context_tokens=260_000)
     h_cap = eng.assess_chat_health([t1, t2, t3])
     assert h_cap.level == "rot" and "/handoff" in h_cap.short_badge()
 
     # 2 recent Vietnamese/English corrections trigger rot even at low tokens
-    c1 = SessionTurn.make("agy-claude", "Fix parser", "Fixed.", "verified", tokens=20_000)
-    c2 = SessionTurn.make("agy-claude", "Không đúng đâu, sửa lại", "Retried.", "verified", tokens=22_000)
-    c3 = SessionTurn.make("agy-claude", "Still wrong, try again", "Retried 2.", "verified", tokens=25_000)
+    c1 = SessionTurn.make("agy-claude", "Fix parser", "Fixed.", "verified", context_tokens=20_000)
+    c2 = SessionTurn.make("agy-claude", "Không đúng đâu, sửa lại", "Retried.", "verified", context_tokens=22_000)
+    c3 = SessionTurn.make("agy-claude", "Still wrong, try again", "Retried 2.", "verified", context_tokens=25_000)
     h_spin = eng.assess_chat_health([c1, c2, c3])
     assert h_spin.level == "rot" and h_spin.recent_corrections == 2
 
@@ -1262,19 +1262,19 @@ def test_five_signal_chat_health_syndromes() -> None:
     # 1. Thrashing: same file edited 3x in last 4 turns with a correction
     d_app = "diff --git a/app.py b/app.py\n+++ b/app.py\n+x\n"
     t_thrash = [
-        SessionTurn.make("agy-claude", "edit app.py", "done", "verified", diff=d_app, tokens=30_000),
-        SessionTurn.make("agy-claude", "fix app.py", "done", "verified", diff=d_app, tokens=38_000),
-        SessionTurn.make("agy-claude", "still wrong, fix app.py", "done", "verified", diff=d_app, tokens=46_000),
+        SessionTurn.make("agy-claude", "edit app.py", "done", "verified", diff=d_app, context_tokens=30_000),
+        SessionTurn.make("agy-claude", "fix app.py", "done", "verified", diff=d_app, context_tokens=38_000),
+        SessionTurn.make("agy-claude", "still wrong, fix app.py", "done", "verified", diff=d_app, context_tokens=46_000),
     ]
     h_th = evaluate_chat_health(t_thrash, cap=180_000)
     assert h_th.level == "rot" and h_th.syndrome == "thrashing" and h_th.thrash_file == "app.py"
 
     # 2. Sludge: 4+ short turns carrying 135k hidden tool context
     t_sludge = [
-        SessionTurn.make("agy-claude", "hi", "ok", "verified", tokens=40_000),
-        SessionTurn.make("agy-claude", "check", "ok", "verified", tokens=75_000),
-        SessionTurn.make("agy-claude", "more", "ok", "verified", tokens=105_000),
-        SessionTurn.make("agy-claude", "next", "ok", "verified", tokens=135_000),
+        SessionTurn.make("agy-claude", "hi", "ok", "verified", context_tokens=40_000),
+        SessionTurn.make("agy-claude", "check", "ok", "verified", context_tokens=75_000),
+        SessionTurn.make("agy-claude", "more", "ok", "verified", context_tokens=105_000),
+        SessionTurn.make("agy-claude", "next", "ok", "verified", context_tokens=135_000),
     ]
     h_sl = evaluate_chat_health(t_sludge, cap=180_000)
     assert h_sl.level == "rot" and h_sl.syndrome == "sludge" and h_sl.recommended_cmd == "/trim"
@@ -1294,7 +1294,7 @@ def test_surgical_recovery_rewind_and_inplace_trim(tmp_path: Path) -> None:
     for i in range(4):
         eng.store.append_turn(
             tmp_path,
-            SessionTurn.make("agy-claude", f"p{i}", f"r{i}", "verified", tokens=40_000 + i * 32_000),
+            SessionTurn.make("agy-claude", f"p{i}", f"r{i}", "verified", context_tokens=40_000 + i * 32_000),
             chat_id=cid,
         )
 

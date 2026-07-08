@@ -60,6 +60,8 @@ class SessionTurn:
     diff: str = ""
     tokens: int | None = None
     cache_read_tokens: int | None = None
+    # Agent's context size on its last model call, as the CLI reported it; None when unknown (never estimated).
+    context_tokens: int | None = None
     # Verifier claims it couldn't back with evidence (shown by /why).
     unsupported_claims: list[str] = field(default_factory=list)
     # Actions agy soft-denied in headless mode: [{"action", "target", "rules"}] (granted via /allow).
@@ -81,6 +83,7 @@ class SessionTurn:
         tokens: int | None = None,
         cache_read_tokens: int | None = None,
         unsupported_claims: list[str] | None = None,
+        context_tokens: int | None = None,
         denied: list[dict] | None = None,
         breakdown: dict[str, int] | None = None,
         check_passed: bool | None = None,
@@ -94,6 +97,7 @@ class SessionTurn:
             diff=diff,
             tokens=tokens,
             cache_read_tokens=cache_read_tokens,
+            context_tokens=context_tokens,
             unsupported_claims=list(unsupported_claims or []),
             denied=list(denied or []),
             breakdown=dict(breakdown) if breakdown else None,
@@ -512,6 +516,7 @@ class WorkspaceStore(QuotaCache):
                         diff=str(d.get("diff", "")),
                         tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
                         cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
+                        context_tokens=d.get("context_tokens") if isinstance(d.get("context_tokens"), int) else None,
                         unsupported_claims=[str(x) for x in d.get("unsupported_claims") or []],
                         denied=[x for x in d.get("denied") or [] if isinstance(x, dict)],
                         breakdown=(

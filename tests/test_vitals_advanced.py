@@ -9,7 +9,7 @@ from rat_core.store import SessionTurn
 def _t(prompt="task", tokens=1000, cache=None, breakdown=None, check=None):
     return SessionTurn.make(
         agent="claude", prompt=prompt, response="ok", verdict="verified",
-        tokens=tokens, cache_read_tokens=cache, breakdown=breakdown, check_passed=check,
+        tokens=tokens, context_tokens=tokens, cache_read_tokens=cache, breakdown=breakdown, check_passed=check,
     )
 
 

@@ -391,10 +391,13 @@ def _dock_context_row(health) -> str:
     cap_k = f"{health.token_cap // 1000}k"
     if health.turns == 0:
         return f"{C_OK}fresh chat{RESET} {C_MUTED}· {cap_k} cap{RESET}"
-    tilde = "" if health.tokens_exact else "~"
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
-    bar = _bar(health.last_tokens / max(1, health.token_cap), col)
-    used = f"{tilde}{_k(health.last_tokens)}/{cap_k}"
+    if health.tokens_exact:
+        bar = _bar(health.last_tokens / max(1, health.token_cap), col)
+        used = f"{_k(health.last_tokens)}/{cap_k}"
+    else:  # this agent does not report its context size; a guess would mislead
+        bar = ""
+        used = f"{C_MUTED}context size not reported{RESET}"
     tail = ""
     if health.level == "ok":
         # Say something only when it helps: a runway guess means nothing while the chat is tiny.
@@ -404,7 +407,7 @@ def _dock_context_row(health) -> str:
         label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
         tail = f"  {col}♥ {health.score}% {label}{RESET}"
     cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if getattr(health, "cache_hit_pct", 0) >= 20 else ""
-    return f"{bar} {C_TEXT}{used}{RESET}{tail}{cache}"
+    return f"{bar + ' ' if bar else ''}{C_TEXT}{used}{RESET}{tail}{cache}"
 
 
 def _dock_notices(health) -> str:

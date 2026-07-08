@@ -69,7 +69,8 @@ def _graceful_exit(ctx: CommandContext) -> int:
         turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
         h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
         parts.append(f"{h.turns}t")
-        parts.append(f"{h.remaining_tokens // 1000}k/{h.token_cap // 1000}k")
+        if h.tokens_exact:
+            parts.append(f"{h.remaining_tokens // 1000}k/{h.token_cap // 1000}k")
     except Exception:
         pass
     try:

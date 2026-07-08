@@ -568,6 +568,7 @@ class WakeupEngine:
                         verdict="cancelled",
                         diff=outcome.result.diff,
                         tokens=outcome.result.tokens,
+                        context_tokens=outcome.result.context_tokens,
                         denied=denied_dicts(outcome),
                         breakdown=turn_breakdown,
                     ),
@@ -585,6 +586,7 @@ class WakeupEngine:
                 diff=outcome.result.diff,
                 tokens=outcome.result.tokens,
                 cache_read_tokens=outcome.result.cache_read_tokens or None,
+                context_tokens=outcome.result.context_tokens,
                 unsupported_claims=outcome.verdict.unsupported_claims,
                 denied=denied_dicts(outcome),
                 breakdown=turn_breakdown,
@@ -592,7 +594,7 @@ class WakeupEngine:
             ),
             chat_id=chat_id,
         )
-        self.store.set_active_chat(workdir, chat_id, state)
+        # Not set_active_chat here: a turn finishing in the background must not pull the user to its chat.
         self._refresh_rolling_summary(workdir, chat_id)
 
         # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)

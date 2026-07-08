@@ -86,9 +86,11 @@ class ChatHealth:
 
     def short_badge(self) -> str:
         glyph = {"ok": "●", "drifting": "◐", "rot": "✕"}[self.level]
-        tilde = "" if self.tokens_exact else "~"
-        rem_k = f"{tilde}{self.remaining_tokens // 1000}k left"
-        used_k = f"{tilde}{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
+        if not self.tokens_exact:  # size not reported by the agent: show no numbers
+            fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
+            return f"{glyph} {self.level}{fix_s}" + (" · /handoff" if self.level == "rot" else "")
+        rem_k = f"{self.remaining_tokens // 1000}k left"
+        used_k = f"{self.last_tokens // 1000}k/{self.token_cap // 1000}k"
         fix_s = f" · fix {self.corrections}" if self.corrections > 0 else ""
         if self.level == "rot":
             return f"{glyph} {rem_k} ({used_k}){fix_s} · /handoff"
@@ -109,11 +111,14 @@ class ChatHealth:
         cap_k = f"{self.token_cap // 1000}k"
         if self.turns == 0:
             return f"{c_ok}♥ 100%{rst} {c_muted}· {cap_k} cap{rst}"
-        tilde = "" if self.tokens_exact else "~"
-        used_k = f"{tilde}{self.last_tokens // 1000}k/{cap_k}"
-        filled = max(0, min(5, round((self.last_tokens / max(1, self.token_cap)) * 5)))
         bar_col = c_rot if self.level == "rot" else (c_warn if self.level == "drifting" else c_ok)
-        fuel = f"{bar_col}{'━' * filled}{c_bar_bg}{'─' * (5 - filled)}{rst}"
+        if self.tokens_exact:
+            used_k = f"{self.last_tokens // 1000}k/{cap_k}"
+            filled = max(0, min(5, round((self.last_tokens / max(1, self.token_cap)) * 5)))
+            fuel = f"{bar_col}{'━' * filled}{c_bar_bg}{'─' * (5 - filled)}{rst}"
+        else:  # size not reported by the agent
+            used_k = "ctx ?"
+            fuel = f"{c_bar_bg}{'─' * 5}{rst}"
         if self.level == "ok":
             rw = f" · ~{self.est_turns_left}t" if self.est_turns_left is not None else ""
             ca = f" · {self.cache_hit_pct}% cached" if self.cache_hit_pct >= 20 else ""
@@ -124,6 +129,17 @@ class ChatHealth:
             return f"{c_warn}◐ {self.score}% ({self.syndrome}){rst} {fuel} {c_warn}{used_k}{cmd}{rst}"
         cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else " · /doctor"
         return f"{c_rot}✕ {self.score}% ({self.syndrome}){rst} {fuel} {c_rot}{used_k}{cmd}{rst}"
+
+
+RESET_AGENTS = ("trim", "handoff")  # turns that start a fresh agent chat
+
+
+def _since_reset(turns: list[SessionTurn]) -> list[SessionTurn]:
+    """Turns after the last /trim or /handoff."""
+    for i in range(len(turns) - 1, -1, -1):
+        if turns[i].agent in RESET_AGENTS:
+            return turns[i + 1:]
+    return turns
 
 
 def _advanced_vitals(turns: list[SessionTurn]) -> dict:
@@ -142,8 +158,8 @@ def _advanced_vitals(turns: list[SessionTurn]) -> dict:
         out["check_pass_pct"] = round(100 * sum(checks) / len(checks))
     out["fix_retries"] = sum(1 for t in turns if t.prompt.startswith(CHECK_FIX_HEAD))
     series = tuple(
-        min(100, round(100 * t.cache_read_tokens / t.tokens))
-        for t in turns if t.cache_read_tokens and t.tokens
+        min(100, round(100 * t.cache_read_tokens / t.context_tokens))
+        for t in _since_reset(turns) if t.cache_read_tokens and t.context_tokens
     )[-4:]
     if series:
         out["cache_series"] = series
@@ -173,35 +189,30 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     )
     verifier_flags = recent_failures  # unverified = rejected or cancelled; "low" no longer counts
 
-    token_vals = [t.tokens for t in turns if isinstance(t.tokens, int) and t.tokens > 0]
-    if token_vals:
-        last_tokens = token_vals[-1]
-        total_tokens = sum(token_vals)
-        tokens_exact = True
-    else:
-        est = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)
-        last_tokens = est
-        total_tokens = est
-        tokens_exact = False
+    # Context size: only what an agent CLI reported, never a guess. A /trim or /handoff starts a fresh agent chat,
+    # so sizes from before it no longer apply.
+    ctx_turns = _since_reset(turns)
+    ctx_vals = [t.context_tokens for t in ctx_turns if isinstance(t.context_tokens, int) and t.context_tokens > 0]
+    tokens_exact = bool(ctx_vals)
+    last_tokens = ctx_vals[-1] if ctx_vals else 0
+    total_tokens = sum(ctx_vals)
 
     remaining = max(0, cap - last_tokens)
     used_ratio = last_tokens / max(1, cap)
 
-    # Burn rate & runway
+    # Burn rate & runway (only from real sizes)
     burn_per_turn = 0
-    if len(token_vals) >= 2:
-        deltas = [max(0, token_vals[i] - token_vals[i - 1]) for i in range(1, len(token_vals))]
+    if len(ctx_vals) >= 2:
+        deltas = [max(0, ctx_vals[i] - ctx_vals[i - 1]) for i in range(1, len(ctx_vals))]
         recent_deltas = deltas[-4:]
         burn_per_turn = sum(recent_deltas) // max(1, len(recent_deltas))
-    elif last_tokens > 0:
-        burn_per_turn = last_tokens // max(1, n)
-    est_turns_left = (remaining // max(4_000, burn_per_turn)) if last_tokens > 0 else None
+    est_turns_left = (remaining // max(4_000, burn_per_turn)) if len(ctx_vals) >= 2 else None
 
-    # Cache hit % on latest turn
+    # Cache hit % of the last turn with a known size
     cache_hit_pct = 0
-    last_cr = turns[-1].cache_read_tokens if turns else None
-    if isinstance(last_cr, int) and last_cr > 0 and last_tokens > 0:
-        cache_hit_pct = min(100, int((last_cr / last_tokens) * 100))
+    last_sized = next((t for t in reversed(ctx_turns) if t.context_tokens), None)
+    if last_sized is not None and last_sized.cache_read_tokens:
+        cache_hit_pct = min(100, int(100 * last_sized.cache_read_tokens / last_sized.context_tokens))
 
     # Signal vs tool sludge
     dialogue_toks = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns)

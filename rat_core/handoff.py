@@ -21,7 +21,7 @@ def trim_chat(engine: WakeupEngine, project_dir: Path, chat_id: str, state: Wake
     proj = project_dir.resolve()
     turns = engine.store.load_turns(proj, chat_id=chat_id)
     health = engine.assess_chat_health(turns)
-    tokens_before = health.last_tokens
+    tokens_before = max(health.last_tokens, sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns))
     skey = f"{project_slug(proj)}:{chat_id}"
     engine.warm_pool.close_session(skey)
     engine.store.clear_conversation_ids_for_chat(proj, state, chat_id=chat_id)

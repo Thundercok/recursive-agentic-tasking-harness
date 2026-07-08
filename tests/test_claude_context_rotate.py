@@ -56,7 +56,7 @@ def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
 
     def fake_once(agent, prompt, conversation_id=None, **_kw):
         convs.append((conversation_id, prompt))
-        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent, tokens=next(sizes),
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent, context_tokens=next(sizes),
                           conversation_id="conv-new" if conversation_id == "__NEW__" else conversation_id)
         return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"ans {len(convs)}")
 
@@ -80,3 +80,35 @@ def test_mcp_args_project_only(tmp_path, monkeypatch):
     assert _mcp_args(tmp_path) == ["--strict-mcp-config", "--mcp-config", str(tmp_path / ".mcp.json")]
     monkeypatch.setenv("RAT_CLAUDE_MCP", "1")
     assert _mcp_args(tmp_path) == []
+
+
+def test_agy_step_usage_is_context():
+    from rat_core.adapters.base import context_from_usage
+
+    # agy step_update usage: input is the uncached part; cached prompt is reported apart.
+    u = {"input_tokens": 3040, "output_tokens": 286, "thinking_tokens": 152, "cache_read_tokens": 48620,
+         "total_tokens": 3326}
+    assert context_from_usage(u) == 3040 + 286 + 48620
+    assert context_from_usage({}) is None
+
+
+def test_meter_hidden_when_size_unknown():
+    from rat_core.health import evaluate_chat_health
+    from rat_core.store import SessionTurn
+
+    turns = [SessionTurn.make("gemini", "hi", "ok", "verified", tokens=None)]
+    h = evaluate_chat_health(turns, cap=180_000)
+    assert not h.tokens_exact and h.last_tokens == 0 and "ctx ?" in h.pulse_badge()
+
+
+def test_trim_resets_known_size():
+    from rat_core.health import evaluate_chat_health
+    from rat_core.store import SessionTurn
+
+    turns = [
+        SessionTurn.make("claude", "a", "ok", "verified", context_tokens=150_000),
+        SessionTurn.make("trim", "[TRIMMED]", "state", "verified", tokens=400),
+    ]
+    assert not evaluate_chat_health(turns, cap=180_000).tokens_exact
+    turns.append(SessionTurn.make("claude", "b", "ok", "verified", context_tokens=30_000))
+    assert evaluate_chat_health(turns, cap=180_000).last_tokens == 30_000

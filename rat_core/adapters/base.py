@@ -98,6 +98,22 @@ class Budget:
     max_tokens: int = 16000
 
 
+def context_from_usage(usage: object) -> int | None:
+    """Context size of one model call from its usage dict (Claude or agy key names); None if absent."""
+    if not isinstance(usage, dict):
+        return None
+
+    def _n(k: str) -> int:
+        v = usage.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    total = (
+        _n("input_tokens") + _n("cache_creation_input_tokens") + _n("cache_read_input_tokens")
+        + _n("cache_read_tokens") + _n("output_tokens")
+    )
+    return total or None
+
+
 @dataclass
 class AgentResult:
     stdout: str
@@ -108,6 +124,8 @@ class AgentResult:
     tokens: int | None = None
     uncached_tokens: int | None = None
     cache_read_tokens: int = 0
+    # Size of the model's context on its last call (system, tools, chat, cached or not); None when the CLI does not say.
+    context_tokens: int | None = None
     wall_seconds: float = 0.0
     agent_name: str = ""
     agent_version: str = ""

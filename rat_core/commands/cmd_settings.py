@@ -36,7 +36,6 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
     h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
     col = {"ok": "green", "drifting": "yellow", "rot": "red"}[h.level]
-    pfx = "" if h.tokens_exact else "~"
     used_pct = min(100, int((h.last_tokens / max(1, h.token_cap)) * 100))
     rw_s = f" (+{h.burn_per_turn // 1000}k/turn · ~{h.est_turns_left}t left)" if h.est_turns_left is not None else ""
     ca_s = f"\nKV Cache: [bold]{h.cache_hit_pct}%[/bold] cached on last turn" if h.cache_hit_pct > 0 else ""
@@ -44,8 +43,11 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
     rx_s = f"\nPrescription: [bold]{h.prescription}[/bold]" if h.prescription else ""
     body = (
         f"[bold {col}]Vitality: ♥ {h.score}% ({h.syndrome.upper()})[/bold {col}]  [dim]({h.reason})[/dim]\n"
-        f"Window: [bold]{pfx}{h.last_tokens:,}[/bold] / {h.token_cap:,} ({used_pct}%){rw_s}\n"
-        f"Signal vs Noise: [bold]{h.signal_pct}%[/bold] dialogue/code"
+        + (
+            f"Window: [bold]{h.last_tokens:,}[/bold] / {h.token_cap:,} ({used_pct}%){rw_s}\n"
+            if h.tokens_exact else "Window: [dim]not reported by this agent[/dim]\n"
+        )
+        + f"Signal vs Noise: [bold]{h.signal_pct}%[/bold] dialogue/code"
         f"{ca_s}\n"
         f"Stability: [bold]{h.corrections}[/bold] corrections · [bold]{h.verifier_flags}[/bold] flags{thr_s}"
         f"{rx_s}"
@@ -345,9 +347,11 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
     col = C_OK if (not turns or h.level == "ok") else C_WARN
     print(f"{col}  {h.verdict()}{RESET}")
     if turns:
-        tilde = "" if h.tokens_exact else "~"
-        pct = round(100 * h.last_tokens / max(1, h.token_cap))
-        print(f"{C_MUTED}  Context: {tilde}{h.last_tokens / 1000:.1f}k of {h.token_cap // 1000}k used ({pct}%){RESET}")
+        if h.tokens_exact:
+            pct = round(100 * h.last_tokens / max(1, h.token_cap))
+            print(f"{C_MUTED}  Context: {h.last_tokens / 1000:.1f}k of {h.token_cap // 1000}k used ({pct}%){RESET}")
+        else:
+            print(f"{C_MUTED}  Context: not reported by this agent{RESET}")
         for ln in h.detail_lines().splitlines():
             print(f"{C_MUTED}  {ln}{RESET}")
         if h.level != "ok":

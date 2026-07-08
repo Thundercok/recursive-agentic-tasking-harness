@@ -14,6 +14,7 @@ from rat_core.adapters.base import (
     AgentAdapter,
     AgentResult,
     Budget,
+    context_from_usage,
     drain_stderr,
     start_cancel_watcher,
     terminate_process_group,
@@ -224,6 +225,7 @@ class AgyAdapter(AgentAdapter):
 
         t0 = time.perf_counter()
         tokens: int | None = None
+        context: int | None = None
         reported_claims: list[str] = []
         clean_response = ""
         conv_id: str | None = self.conversation_id
@@ -271,6 +273,11 @@ class AgyAdapter(AgentAdapter):
                         continue
                     if not isinstance(ev, dict):
                         continue
+                    _su = ev.get("step_update")
+                    if isinstance(_su, dict) and _su.get("step_type") == "agent_response":
+                        _ctx = context_from_usage(_su.get("usage"))  # per model call, not cumulative
+                        if _ctx:
+                            context = _ctx
                     et = ev.get("event")
                     for container in (ev, ev.get("step_update")):
                         if isinstance(container, dict):
@@ -357,6 +364,7 @@ class AgyAdapter(AgentAdapter):
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
                 tokens=tokens,
+                context_tokens=context,
                 wall_seconds=wall,
                 agent_name=self.name,
                 agent_version=self.version(),
@@ -426,6 +434,7 @@ class AgyAdapter(AgentAdapter):
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
+            context_tokens=context,
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from rat_core import lifeline
 from rat_core.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool_call
-from rat_core.adapters.base import AgentResult, Budget, drain_stderr, start_cancel_watcher, terminate_process_group
+from rat_core.adapters.base import AgentResult, Budget, context_from_usage, drain_stderr, start_cancel_watcher, terminate_process_group
 from rat_core.models import resolve_agy_model_and_effort
 from rat_core.worktree import capture_diff
 
@@ -117,6 +117,7 @@ class WarmAgySession:
         reported_claims: list[str] = []
         turn_total_tokens: int | None = None
         turn_uncached_tokens: int | None = None
+        context: int | None = None
         turn_cache_read = 0
         exit_code = 0
 
@@ -138,6 +139,11 @@ class WarmAgySession:
                 if not isinstance(ev, dict):
                     continue
 
+                _su = ev.get("step_update")
+                if isinstance(_su, dict) and _su.get("step_type") == "agent_response":
+                    _ctx = context_from_usage(_su.get("usage"))  # per model call, not cumulative
+                    if _ctx:
+                        context = _ctx
                 et = ev.get("event")
                 for container in (ev, ev.get("step_update")):
                     if isinstance(container, dict):
@@ -231,6 +237,7 @@ class WarmAgySession:
                 tokens=turn_total_tokens,
                 uncached_tokens=turn_uncached_tokens,
                 cache_read_tokens=turn_cache_read,
+                context_tokens=context,
                 wall_seconds=wall,
                 agent_name=self.agent_name,
                 agent_version="warm",
