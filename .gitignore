@@ -48,3 +48,7 @@ dist-web/
 # Personal documents (keep out of the repo)
 *.docx
 .rat_worktrees/
+
+# Stray files at the old package path and repo root
+agent_p/assets/
+/*.pdf
