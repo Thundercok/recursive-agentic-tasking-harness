@@ -613,6 +613,20 @@ def test_undo_is_task_scoped_and_preserves_prior_edits(tmp_path: Path) -> None:
     assert (repo / "a.py").read_text() == "a = 100\nb = 2\nc = 3\n"
 
 
+def test_diff_omits_binary_payload_and_undo_still_reverts_text(tmp_path: Path) -> None:
+    from rat.worktree import diff_between, snapshot_tree, undo_patch
+
+    repo = _git_repo(tmp_path)
+    before = snapshot_tree(repo)
+    (repo / "blob.bin").write_bytes(bytes(range(256)) * 40)
+    (repo / "a.py").write_text("a = 1\nb = 2\nc = 300\n")
+    patch = diff_between(repo, before, snapshot_tree(repo))
+    assert "Binary files" in patch and "GIT binary patch" not in patch and len(patch) < 600
+    ok, _ = undo_patch(repo, patch, apply=True)
+    assert ok
+    assert (repo / "a.py").read_text() == "a = 1\nb = 2\nc = 3\n"
+
+
 def test_undo_refuses_when_file_changed_since(tmp_path: Path) -> None:
     from rat.worktree import diff_between, snapshot_tree, undo_patch
 
