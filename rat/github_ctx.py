@@ -29,7 +29,11 @@ _GITHUB_TOPIC_RE = re.compile(
     r"dependabot|merge|rebase)\b|#\d+",
     re.IGNORECASE,
 )
-_CI_RE = re.compile(r"\b(?:CI|workflows?|actions?|checks?|pipelines?|builds?)\b", re.IGNORECASE)
+_CI_RE = re.compile(
+    r"\b(?:CI|CI/CD|workflows?|pipelines?|github\s+actions?|gh\s+(?:run|workflow)|"
+    r"(?:build|test|lint)\s+(?:is\s+|are\s+)?(?:red|failing|failed|broken)|failing\s+(?:build|checks?))\b",
+    re.IGNORECASE,
+)
 _FAIL_RE = re.compile(r"\b(?:fail\w*|red|broken|error\w*|why|đỏ|lỗi|hỏng|sao)\b", re.IGNORECASE)
 _PROJECTS_RE = re.compile(r"\b(?:projects?|repos?|repositories|dự\s+án)\b", re.IGNORECASE)
 

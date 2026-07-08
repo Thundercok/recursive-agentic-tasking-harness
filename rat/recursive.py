@@ -51,6 +51,7 @@ class Limits:
     max_nodes: int = 15
     max_replans: int = 1
     max_children: int = 6
+    max_replan_children: int = 2  # a replan fixes one failed step; it is not a fresh plan
 
 
 DECIDE_PROMPT = """You are the planner of a recursive task solver. Decide how to handle this task.
@@ -73,7 +74,8 @@ Failed sub-task: {failed}
 Failure: {failure}
 
 Answer with ONE JSON object: {{"action": "split", "subtasks": [...]}} with new sub-tasks that finish the task
-(do not repeat the finished ones), or {{"action": "give_up"}}."""
+(do not repeat the finished ones), or {{"action": "give_up"}}.
+Use the fewest sub-tasks, at most {max_new}: usually one retry of the failed step, made smaller or different. Do not re-split work that already succeeded."""
 
 
 def parse_decision(text: str) -> dict:
@@ -161,8 +163,11 @@ class RecursiveSolver:
 
     def _replan(self, node: TaskNode, failed: TaskNode) -> list[str]:
         done = "\n".join(f"- {c.goal[:100]}" for c in node.children if c.status == "done") or "(nothing)"
-        text = self.decide(REPLAN_PROMPT.format(goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600]))
-        return _subtasks(parse_decision(text), self.limits)
+        # each new sub-task costs at least one node: never plan more than the budget can still run
+        max_new = max(1, min(self.limits.max_replan_children, self.limits.max_nodes - self.nodes))
+        text = self.decide(REPLAN_PROMPT.format(
+            goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600], max_new=max_new))
+        return _subtasks(parse_decision(text), self.limits)[:max_new]
 
     @staticmethod
     def _child_context(node: TaskNode, context: str) -> str:

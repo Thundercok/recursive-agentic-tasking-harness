@@ -96,3 +96,32 @@ def test_nested_failure_fails_every_ancestor_when_replans_run_out():
     assert a.replans == 1 and a.status == "failed"
     assert root.status == "failed" and "boom" in root.result
     assert [c.goal for c in a.children] == ["x", "x"]
+
+
+def test_replan_is_capped_and_told_its_size():
+    seen = {}
+
+    def decide(prompt):
+        if "A sub-task of this task failed" in prompt:
+            seen["prompt"] = prompt
+            return '{"action": "split", "subtasks": ["a", "b", "c", "d"]}'
+        if "Task: r" in prompt:
+            return '{"action": "split", "subtasks": ["bad"]}'
+        return '{"action": "do"}'
+
+    root = RecursiveSolver(decide, lambda g, c: (g != "bad", g)).solve("r")
+    assert "at most 2" in seen["prompt"]
+    assert [c.goal for c in root.children] == ["bad", "a", "b"]
+
+
+def test_replan_never_exceeds_remaining_node_budget():
+    def decide(prompt):
+        if "A sub-task of this task failed" in prompt:
+            assert "at most 1" in prompt
+            return '{"action": "split", "subtasks": ["a", "b"]}'
+        if "Task: r" in prompt:
+            return '{"action": "split", "subtasks": ["bad"]}'
+        return '{"action": "do"}'
+
+    root = RecursiveSolver(decide, lambda g, c: (g != "bad", g), Limits(max_nodes=3)).solve("r")
+    assert [c.goal for c in root.children] == ["bad", "a"]
