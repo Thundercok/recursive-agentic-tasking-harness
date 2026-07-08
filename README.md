@@ -19,11 +19,12 @@ Two front ends share the same Python package `rat`:
 
 ```sh
 uv sync                      # rich, prompt-toolkit, jsonschema, pytest
-for f in tests/test_*.py; do uv run python -m pytest -q "$f"; done   # per file, not the whole suite at once
+uv run python -m pytest -q        # whole suite, one process (same as CI)
+uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
 bun run lint && bun run test && bun run build
 ```
 
-Run the Python tests one file per process. A single whole-suite run is unreliable.
+If you add or rename a `RAT_*` variable, run `uv run python tools/gen_config_doc.py` to refresh `docs/CONFIG.md`; CI fails when it is stale.
 
 ## Agent-P
 

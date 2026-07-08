@@ -5,7 +5,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 
 | Variable | Read in |
 |:---|:---|
-| `RAT_AGENT` | `rat/engine.py` |
+| `RAT_AGENT` | `rat/turn_verify.py` |
 | `RAT_AGENTP_HOME` | `server/localPythonAi.ts` |
 | `RAT_AGENTP_PYTHON_BIN` | `server/localPythonAi.ts` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | `rat/quota_store.py` |
@@ -13,10 +13,10 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_BANDIT_DECAY` | `rat/learned_router.py` |
 | `RAT_BRAINSTORM_ROTATE_TOKENS` | `rat/subchat.py` |
 | `RAT_CACHE_TTL_SECONDS` | `rat/context_controller.py` |
-| `RAT_CAP_RESET` | `rat/engine.py` |
-| `RAT_CHEAP_LIGHT` | `rat/engine.py` |
-| `RAT_CLAUDE_DEFAULT_EFFORT` | `rat/engine.py` |
-| `RAT_CLAUDE_DEFAULT_MODEL` | `rat/engine.py` |
+| `RAT_CAP_RESET` | `rat/turn_budget.py` |
+| `RAT_CHEAP_LIGHT` | `rat/routing.py` |
+| `RAT_CLAUDE_DEFAULT_EFFORT` | `rat/turn_budget.py` |
+| `RAT_CLAUDE_DEFAULT_MODEL` | `rat/turn_budget.py` |
 | `RAT_CLAUDE_HELPERS` | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `rat/adapters/claude_code.py`, `rat/runtime.py` |
@@ -32,7 +32,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_EMIT_EVENTS` | `rat/application.py`, `server/ratCoreExecutors.ts`, `server/server.test.ts` |
 | `RAT_ESCALATE_CHECK` | `rat/engine.py` |
 | `RAT_EXPLORE_HINT` | `rat/adapters/claude_code.py` |
-| `RAT_FAIL_STREAK` | `rat/engine.py` |
+| `RAT_FAIL_STREAK` | `rat/turn_budget.py` |
 | `RAT_FIX_CHECK` | `rat/engine.py` |
 | `RAT_GITHUB` | `rat/github_ctx.py` |
 | `RAT_HOOK_EVENT` | `rat/hooks.py` |
@@ -42,7 +42,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_JOB_OWNER` | `rat/jobs.py` |
 | `RAT_JOB_PROJECT` | `rat/jobs.py` |
 | `RAT_LADDER` | `rat/model_ladder.py` |
-| `RAT_LOOP_TOKEN_BUDGET` | `rat/engine.py` |
+| `RAT_LOOP_TOKEN_BUDGET` | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | `rat/cost_backfill.py` |
 | `RAT_PREPAID_BALANCE_TOKENS` | `server/localStore.ts` |
@@ -51,8 +51,8 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_ROTATE_TOKENS` | `rat/subchat.py`, `rat/ui/blocks.py` |
 | `RAT_ROUTER` | `rat/commands/cmd_routing.py`, `rat/learned_router.py` |
 | `RAT_STATE_DIR` | `rat/config.py`, `server/debugTerminalPtyRoutes.ts` |
-| `RAT_STICKY_ROUTING` | `rat/engine.py` |
+| `RAT_STICKY_ROUTING` | `rat/routing.py` |
 | `RAT_STUB_MODE` | `server/server.test.ts`, `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | `rat/subchat.py` |
 | `RAT_TURN_TOKEN_CAP` | `rat/context_controller.py` |
-| `RAT_VERDICT` | `rat/engine.py` |
+| `RAT_VERDICT` | `rat/turn_verify.py` |

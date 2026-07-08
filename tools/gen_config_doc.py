@@ -29,8 +29,21 @@ def render() -> str:
             "as aliases for some of them.\n\n| Variable | Read in |\n|:---|:---|\n" + "\n".join(rows) + "\n")
 
 
-if __name__ == "__main__":
+def main(argv: list[str], out: Path = OUT) -> int:
     text = render()
-    if "--check" in sys.argv:
-        sys.exit(0 if OUT.exists() and OUT.read_text(encoding="utf-8") == text else 1)
-    OUT.write_text(text, encoding="utf-8")
+    if "--check" not in argv:
+        out.write_text(text, encoding="utf-8")
+        return 0
+    current = out.read_text(encoding="utf-8") if out.exists() else ""
+    if current == text:
+        return 0
+    import difflib
+    sys.stdout.writelines(difflib.unified_diff(
+        current.splitlines(keepends=True), text.splitlines(keepends=True),
+        "docs/CONFIG.md (committed)", "docs/CONFIG.md (generated)"))
+    print("\ndocs/CONFIG.md is out of date. Run: python tools/gen_config_doc.py", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
