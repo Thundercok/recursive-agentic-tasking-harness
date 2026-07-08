@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 
+from rat_core.log_compressor import compress_tool_output
+from rat_core.prompt_cache import assemble_cache_stable_prompt, deduplicate_history_turns
 from rat_core.store import SessionTurn
 
 # Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
@@ -29,30 +31,46 @@ def build_contextual_prompt(
     recent_turns: list[SessionTurn],
     max_chars: int = 2400,
     state_block: str = "",
+    *,
+    mode: str = "build",
+    radar_block: str = "",
+    include_reply_style: bool = False,
+    bypass_diet: bool = False,
 ) -> str:
-    """For a lane with no conversation of its own: the session state and the last few turns, then the request."""
-    prefix_parts: list[str] = []
-    if state_block.strip():
-        prefix_parts.append(state_block.strip())
-
+    """For a lane with no conversation of its own: cache-stable prefix + session turns, then volatile tail."""
+    history_block = ""
     if recent_turns:
+        tuples = [(t.agent, t.prompt, t.response) for t in recent_turns[-5:]]
+        if not bypass_diet:
+            tuples, _ = deduplicate_history_turns(tuples)
         blocks: list[str] = []
         used = 0
-        for t in reversed(recent_turns[-5:]):
-            resp_snip = t.response.strip()
+        for agent, t_prompt, t_resp in reversed(tuples):
+            resp_snip = t_resp.strip()
             if len(resp_snip) > 500:
                 resp_snip = resp_snip[:500] + "..."
-            chunk = f"User: {t.prompt.strip()}\nAssistant ({t.agent}): {resp_snip}"
+            chunk = f"User: {t_prompt.strip()}\nAssistant ({agent}): {resp_snip}"
             if used + len(chunk) > max_chars and blocks:
                 break
             blocks.append(chunk)
             used += len(chunk)
         blocks.reverse()
-        prefix_parts.append("Conversation context from earlier turns in this project:\n" + "\n\n".join(blocks))
+        if blocks:
+            history_block = "Conversation context from earlier turns in this project:\n" + "\n\n".join(blocks)
 
-    if not prefix_parts:
+    reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip() if include_reply_style else ""
+    mode_notice = _MODE_PREFIX.get(mode, "") if include_reply_style else ""
+    if not state_block.strip() and not history_block and not reply_style and not mode_notice and not radar_block.strip():
         return user_prompt
-    return "\n\n".join(prefix_parts) + f"\n\nCurrent user request:\n{user_prompt}"
+
+    return assemble_cache_stable_prompt(
+        reply_style=reply_style,
+        state_block=state_block,
+        history_block=history_block,
+        mode_notice=mode_notice,
+        radar_block=radar_block,
+        user_prompt=user_prompt,
+    )
 
 
 def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
@@ -73,15 +91,24 @@ def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
     return "[MISSED TURNS FROM OTHER AGENTS]\n" + "\n\n".join(blocks) + f"\n[/MISSED TURNS]\n\nCurrent user request:\n{user_prompt}"
 
 
-def frame_prompt(prompt: str, mode: str) -> str:
-    """Add the read-only mode notice (plan / ask / architect) and the reply style in front."""
-    prefix = _MODE_PREFIX.get(mode)
-    if prefix:
-        prompt = f"{prefix}\n\n{prompt}"
+def frame_prompt(prompt: str, mode: str, *, radar_block: str = "") -> str:
+    """Frame prompt in cache-friendly order: invariant reply style FIRST, volatile mode/radar near the tail."""
     reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip()
+    mode_notice = _MODE_PREFIX.get(mode, "")
+    tail_additions = [p for p in (mode_notice, radar_block.strip()) if p]
+
+    body = prompt
+    if tail_additions:
+        marker = "\n\nCurrent user request:\n"
+        if marker in body:
+            head, req = body.rsplit(marker, 1)
+            body = f"{head}\n\n" + "\n\n".join(tail_additions) + f"{marker}{req}"
+        else:
+            body = "\n\n".join(tail_additions) + f"\n\n{body}"
+
     if reply_style:
-        prompt = f"[REPLY STYLE: {reply_style}]\n\n{prompt}"
-    return prompt
+        body = f"[REPLY STYLE: {reply_style}]\n\n{body}"
+    return body
 
 
 def edit_prompt_from_plan(task: str, plan: str) -> str:
@@ -92,10 +119,15 @@ def edit_prompt_from_plan(task: str, plan: str) -> str:
     )
 
 
-def check_fix_prompt(check) -> str:
-    """Sent once when the project check fails after a build turn: the command, its exit and its output."""
+def check_fix_prompt(check, *, bypass_diet: bool = False) -> str:
+    """Sent once when the project check fails after a build turn: the command, its exit and its compressed output."""
     how = "timed out" if check.timed_out else f"exit {check.exit_code}"
+    raw_tail = (check.tail or "").strip()
+    if not bypass_diet and raw_tail:
+        comp = compress_tool_output(raw_tail, max_lines=65, max_chars=4500, label=f"check `{check.cmd}`")
+        if comp.compressed:
+            raw_tail = comp.text
     return (
         "The project check failed after your edits. Fix the cause in the code; do not change or skip the check.\n\n"
-        f"$ {check.cmd}   ({how})\n{check.tail.strip()}"
+        f"$ {check.cmd}   ({how})\n{raw_tail}"
     )

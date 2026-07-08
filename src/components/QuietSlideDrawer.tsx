@@ -7,6 +7,7 @@ interface QuietSlideDrawerProps {
   subtitle?: string;
   icon?: ReactNode;
   testId: string;
+  maxWidthClassName?: string;
   onClose: () => void;
   children: ReactNode;
 }
@@ -17,6 +18,7 @@ export function QuietSlideDrawer({
   subtitle,
   icon,
   testId,
+  maxWidthClassName = 'max-w-[640px]',
   onClose,
   children,
 }: QuietSlideDrawerProps) {
@@ -37,7 +39,7 @@ export function QuietSlideDrawer({
 
       <aside
         data-testid={testId}
-        className="rat-drawer-slide relative z-10 flex h-full w-full max-w-[640px] flex-col overflow-hidden border-l border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-[var(--sheet-shadow)]"
+        className={`rat-drawer-slide relative z-10 flex h-full w-full ${maxWidthClassName} flex-col overflow-hidden border-l border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-[var(--sheet-shadow)]`}
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">

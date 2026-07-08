@@ -189,9 +189,10 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
         storage: 'local-file',
       });
     } catch (err) {
+      console.error('Failed to read local workspace file:', err);
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed to read local workspace file.',
+        error: 'Failed to read local workspace file.',
       });
     }
   });
@@ -225,9 +226,10 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
         storage: 'local-file',
       });
     } catch (err) {
+      console.error('Failed to save local workspace file:', err);
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed to save local workspace file.',
+        error: 'Failed to save local workspace file.',
       });
     }
   });
@@ -297,9 +299,10 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
     try {
       res.json(await buildPrepaidQuotaResponse());
     } catch (err) {
+      console.error('Failed to load prepaid quota:', err);
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed to load prepaid quota.',
+        error: 'Failed to load prepaid quota.',
       });
     }
   });
@@ -333,9 +336,10 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       savePrepaidQuotaDisk(state);
       res.json(await buildPrepaidQuotaResponse());
     } catch (err) {
+      console.error('Failed to update prepaid quota:', err);
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed to update prepaid quota.',
+        error: 'Failed to update prepaid quota.',
       });
     }
   });

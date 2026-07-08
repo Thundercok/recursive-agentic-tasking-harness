@@ -25,10 +25,11 @@ from rat_core.intent import assess_local_confidence, classify_intent
 from rat_core.lanes import canonical, quota_pool
 from rat_core.ledger import extract_diff_events, extract_ollama_events, render_state_block
 from rat_core.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, denied_dicts, score_candidate
+from rat_core.prompt_cache import clear_session_fingerprints, deduplicate_history_turns
 from rat_core.prompting import check_fix_prompt, edit_prompt_from_plan, build_contextual_prompt, frame_prompt, missed_turns_prompt
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
-from rat_core.token_diet import build_repo_radar
+from rat_core.token_diet import build_repo_radar, is_diet_bypassed
 from rat_core.verifier import apply_check, run_check, verify_result
 from rat_core.warm_pool import WarmProcessPool
 from rat_core.worktree import TaskWorktree, cleanup_worktree, create_worktree, diff_between, snapshot_tree
@@ -121,6 +122,7 @@ class WakeupEngine:
         use_ollama: bool = True,
         timeout: float = 25.0,
     ) -> HandoffOutcome:
+        clear_session_fingerprints(f"{project_slug(project_dir.resolve())}:{old_chat_id}")
         return handoff.run_handoff(self, project_dir, old_chat_id, state, use_ollama=use_ollama, timeout=timeout)
 
     # ── Task Execution (single turn & parallel race) ────────────────────────
@@ -312,12 +314,15 @@ class WakeupEngine:
         with envfile.use_project(workdir):
             out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
             cancel = kwargs.get("cancel_event")
+            bypass_diet = bool(kwargs.get("bypass_diet", False))
             if (
                 out.check is not None and not out.check.passed and out.worktree_path is None
                 and not (cancel is not None and cancel.is_set())
                 and os.environ.get("RAT_FIX_CHECK", "1") != "0"
             ):
-                out = self._execute_chat_turn(check_fix_prompt(out.check), workdir, *args, **kwargs)
+                out = self._execute_chat_turn(
+                    check_fix_prompt(out.check, bypass_diet=bypass_diet), workdir, *args, **kwargs
+                )
             return out
 
     def _execute_chat_turn(
@@ -338,9 +343,11 @@ class WakeupEngine:
         on_tool=None,
         on_step=None,
         cancel_event=None,
+        bypass_diet: bool = False,
     ) -> TurnOutcome:
         all_turns = self.store.load_turns(workdir, chat_id=chat_id)
         recent_turns = all_turns[-5:]
+        eff_bypass = is_diet_bypassed(state, bypass_turn=bypass_diet)
         has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
         decision = self.choose_agent(
             prompt=prompt,
@@ -353,18 +360,35 @@ class WakeupEngine:
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
+        dedup_history_saved = 0
         if conv_id:
             synced_n = self.store.get_synced_turn_count(workdir, agent, state, chat_id=chat_id)
             full_prompt = missed_turns_prompt(prompt, all_turns[synced_n:])
         else:
-            full_prompt = build_contextual_prompt(prompt, recent_turns, state_block=state_block)
-        full_prompt = frame_prompt(full_prompt, mode)
+            if not eff_bypass and recent_turns:
+                _, dedup_history_saved = deduplicate_history_turns(
+                    [(t.agent, t.prompt, t.response) for t in recent_turns]
+                )
+            full_prompt = build_contextual_prompt(
+                prompt,
+                recent_turns,
+                state_block=state_block,
+                bypass_diet=eff_bypass,
+            )
 
+        radar_block = ""
         radar_saved = 0
-        if getattr(state, "assist_mode", True) and os.environ.get("WAKEUP_NO_ASSIST") != "1" and agent != "ollama":
-            radar_block, _r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns)
-            if radar_block:
-                full_prompt = f"{full_prompt}\n\n{radar_block}"
+        radar_labels: list[str] = []
+        if (
+            not eff_bypass
+            and getattr(state, "assist_mode", True)
+            and os.environ.get("WAKEUP_NO_ASSIST") != "1"
+            and agent != "ollama"
+        ):
+            radar_block, r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns)
+            radar_labels = [f"{h.rel_path}#{h.symbol}" if h.symbol else h.rel_path for h in r_hits[:2]]
+
+        full_prompt = frame_prompt(full_prompt, mode, radar_block=radar_block)
 
         eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
         snapshot_before = snapshot_tree(workdir)
@@ -453,10 +477,30 @@ class WakeupEngine:
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
         if not cancelled and is_stateful:
             self.store.set_synced_turn_count(workdir, agent, len(all_turns) + 1, state, chat_id=chat_id)
-        if not cancelled and getattr(state, "lean_mode", True) and not conv_id and is_stateful:
+        if not cancelled and not eff_bypass and getattr(state, "lean_mode", True) and not conv_id and is_stateful:
             self.store.record_diet_savings(state, "lean_saved_tokens", 12_000)
         if not cancelled and radar_saved > 0:
-            self.store.record_diet_savings(state, "radar_saved_tokens", radar_saved)
+            self.store.record_diet_event(
+                state,
+                category="radar_saved_tokens",
+                strategy="code_slice",
+                label=", ".join(radar_labels) or "repo radar",
+                original_tokens=radar_saved + 80,
+                compressed_tokens=80,
+                saved_tokens=radar_saved,
+                preview_note="local multi-lang radar map avoided broad search",
+            )
+        if not cancelled and dedup_history_saved > 0:
+            self.store.record_diet_event(
+                state,
+                category="dedup_saved_tokens",
+                strategy="cache_dedup",
+                label="session turn history",
+                original_tokens=dedup_history_saved + 60,
+                compressed_tokens=60,
+                saved_tokens=dedup_history_saved,
+                preview_note="repeated earlier prompt collapsed to back-reference",
+            )
 
         if cancelled:
             if outcome.result.diff.strip():

@@ -1,11 +1,10 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { SmartNote, WorkspaceDocument } from '../types';
+import type { SmartNote } from '../types';
 import { executeSlashCommandWithBridge } from '../engine/slashCommands';
 import {
   deriveConversationTitle,
   makeId,
   type ConversationMessage,
-  type ExecutionTrace,
   type MessageAttachment,
   type WorkspaceConversation,
   type WorkspaceProject,
@@ -19,6 +18,16 @@ import {
   matchExternalToolSlashCommand,
   type ExternalToolId,
 } from '../tools/registry';
+import {
+  buildChatStreamPayload,
+  buildCoreRunExecutionTrace,
+  computeRouteHint,
+  consumeChatSseStream,
+  readFileAsDataUrl,
+  readIndexedDocuments,
+} from './turnExecutionHelpers';
+
+export { computeRouteHint };
 
 const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
@@ -29,62 +38,8 @@ export type RightDrawerState =
   | { kind: 'activity'; tab: ActivityTab }
   | { kind: 'inspector' }
   | { kind: 'tool'; toolId: ExternalToolId; initialQuery?: string }
-  | { kind: 'manage-tools' };
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}
-
-function readIndexedDocuments(): WorkspaceDocument[] {
-  try {
-    const raw = window.localStorage.getItem('rat_desk_custom_docs_v1');
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as WorkspaceDocument[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function computeRouteHint(
-  input: string,
-  sessionMode: RatCoreSessionMode,
-  raceMode: boolean,
-  raceLaneCount: number,
-  enabledToolIds: ExternalToolId[]
-): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return raceMode ? `rat_core · parallel race (${raceLaneCount} lanes)` : null;
-  if (/^\/(build|plan|architect|ask)\b/i.test(trimmed)) {
-    const m = trimmed.slice(1).split(/\s+/)[0].toLowerCase();
-    return `rat_core · mode ${m}`;
-  }
-  if (/^\/trim\b/i.test(trimmed)) return 'rat_core · /trim (0 quota)';
-  if (/^\/handoff\b/i.test(trimmed)) return 'rat_core · /handoff (0 quota)';
-  if (/^\/vitals\b/i.test(trimmed)) return 'drawer · health & quotas';
-  if (/^\/evolve\b/i.test(trimmed)) return 'drawer · evolve';
-  if (/^\/history\b/i.test(trimmed)) return 'drawer · run history';
-  if (/^\/race\b/i.test(trimmed) || raceMode) {
-    return `rat_core · parallel race (${raceLaneCount} lanes)`;
-  }
-  if (/^\/rat\b/i.test(trimmed)) return 'local CLI bridge';
-
-  const toolMatch = matchExternalToolSlashCommand(
-    trimmed,
-    DEFAULT_EXTERNAL_TOOLS,
-    enabledToolIds
-  );
-  if (toolMatch) {
-    const tool = DEFAULT_EXTERNAL_TOOLS.find((t) => t.id === toolMatch.toolId);
-    return `external tool · ${tool?.shortLabel ?? toolMatch.toolId}`;
-  }
-
-  return `rat_core · ${sessionMode}`;
-}
+  | { kind: 'manage-tools' }
+  | { kind: 'debug-terminal' };
 
 export interface UseTurnExecutionOptions {
   workspace: WorkspaceSnapshot;
@@ -98,6 +53,8 @@ export interface UseTurnExecutionOptions {
   raceMode: boolean;
   raceLanes: RatCoreAgentName[];
   serverModel: string;
+  bypassDietNextTurn?: boolean;
+  onResetBypassDiet?: () => void;
   setExpanded: (next: boolean | ((v: boolean) => boolean)) => void;
   setDrawer: Dispatch<SetStateAction<RightDrawerState>>;
   handleCreateNote: (title: string, content: string, tags?: string[]) => void;
@@ -117,6 +74,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     raceMode,
     raceLanes,
     serverModel,
+    bypassDietNextTurn = false,
+    onResetBypassDiet,
     setExpanded,
     setDrawer,
     handleCreateNote,
@@ -223,7 +182,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               name: file.name,
               mimeType: file.type || 'text/plain',
               sizeBytes: file.size,
-              textExcerpt: text.slice(0, 12000),
+              textExcerpt: text.slice(0, 48000),
             },
           ]);
         } catch {
@@ -412,7 +371,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
-      // 3. Enabled External Tool slash commands (/docs, /notes, /note <text>, /translate <text>)
+      // 3. Enabled External Tool slash commands
       const toolMatch = matchExternalToolSlashCommand(
         rawInput,
         DEFAULT_EXTERNAL_TOOLS,
@@ -433,6 +392,24 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
+      // 3b. Single-turn /raw <prompt> bypass
+      const rawPrefixMatch = rawInput.match(/^\/raw(?:\s+([\s\S]+))?$/i);
+      let effectiveInput = rawInput;
+      let isSlashRaw = false;
+      if (rawPrefixMatch) {
+        const remainder = (rawPrefixMatch[1] ?? '').trim();
+        if (!remainder && pendingAttachments.length === 0) {
+          notify('Add a prompt after /raw or click Raw in the composer to bypass token diet.');
+          return;
+        }
+        effectiveInput = remainder;
+        isSlashRaw = true;
+      }
+      const effBypassDiet = Boolean(bypassDietNextTurn) || isSlashRaw;
+      if (bypassDietNextTurn) {
+        onResetBypassDiet?.();
+      }
+
       // 4. Append user message to active thread
       const userMsg: ConversationMessage = {
         id: makeId('msg'),
@@ -443,13 +420,13 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       };
       appendMessageToConversation(convId, userMsg, rawInput || pendingAttachments[0]?.name);
 
-      // 5. /rat local CLI bridge commands (with live indexed docs + workspace context)
-      if (/^\/rat\b/i.test(rawInput)) {
+      // 5. /rat local CLI bridge commands
+      if (/^\/rat\b/i.test(effectiveInput)) {
         setIsBusy(true);
         try {
           const indexedDocs = readIndexedDocuments();
           const cliResult = await executeSlashCommandWithBridge(
-            rawInput,
+            effectiveInput,
             indexedDocs,
             notes,
             globalThis.fetch,
@@ -480,7 +457,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               exitCode,
               commands: [
                 {
-                  command: rawInput,
+                  command: effectiveInput,
                   exitCode,
                   latencyMs: cliResult.latencyMs,
                   transport: cliResult.source,
@@ -493,7 +470,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               steps: [
                 {
                   id: 'cli',
-                  label: rawInput,
+                  label: effectiveInput,
                   status: exitCode === 0 ? 'done' : 'missed',
                 },
               ],
@@ -506,8 +483,10 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       }
 
       // 6. Parallel multi-agent --race OR rat_core execution
-      const isSlashRace = /^\/race\b/i.test(rawInput);
-      const effectivePrompt = isSlashRace ? rawInput.replace(/^\/race\s*/i, '').trim() : rawInput;
+      const isSlashRace = /^\/race\b/i.test(effectiveInput);
+      const effectivePrompt = isSlashRace
+        ? effectiveInput.replace(/^\/race\s*/i, '').trim()
+        : effectiveInput;
       const shouldRunRace = isSlashRace || raceMode;
       const hasImages = pendingAttachments.some((a) => a.kind === 'image');
 
@@ -529,48 +508,17 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             mode: ratCore.sessionMode,
             model: ratCore.selectedModel !== 'default' ? ratCore.selectedModel : undefined,
             effort: ratCore.effort,
+            bypassDiet: effBypassDiet,
             signal: controller.signal,
           });
 
-          const winner = runRes.winner;
-          const answer =
-            winner?.response ||
-            runRes.case_report?.answer ||
-            runRes.reason ||
-            'No output returned from rat_core.';
-
-          const verdictStatus =
-            (winner?.verdict as 'verified' | 'low' | 'rejected' | 'unverified') ??
-            (runRes.ok ? 'low' : 'unverified');
-          const trace: ExecutionTrace = {
-            stage: runRes.ok ? 'completed' : 'failed',
-            routeKind: 'agent',
-            agent: winner?.agent || ratCore.pinnedLane,
-            routeReason: shouldRunRace
-              ? `Parallel worktree race (${raceLanes.join(' vs ')})`
-              : `rat_core · ${ratCore.sessionMode} mode`,
-            escalated: false,
-            processStatus: runRes.ok ? 'ok' : 'error',
-            exitCode: winner?.exit_code ?? (runRes.ok ? 0 : 1),
-            tokens: winner?.tokens ?? runRes.case_report?.cost?.tokens,
-            seconds: winner?.seconds ?? runRes.case_report?.cost?.seconds,
-            taskId: winner?.task_id,
-            diff: winner?.diff,
-            verification: {
-              status: verdictStatus,
-              label: verdictStatus,
-              unsupportedClaims: winner?.unsupported_claims,
-            },
-            steps: [
-              {
-                id: 'core-run',
-                label: shouldRunRace
-                  ? 'Multi-agent worktree race'
-                  : `Execute in ${ratCore.sessionMode} mode`,
-                status: runRes.ok ? 'done' : 'missed',
-              },
-            ],
-          };
+          const { answer, trace } = buildCoreRunExecutionTrace({
+            runRes,
+            shouldRunRace,
+            raceLanes,
+            pinnedLane: ratCore.pinnedLane,
+            sessionMode: ratCore.sessionMode,
+          });
 
           appendMessageToConversation(convId, {
             id: makeId('msg'),
@@ -589,7 +537,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
-      // 7. Standard streaming chat turn via server-side Gemini / local proxy (/api/chat/stream)
+      // 7. Standard streaming chat turn via /api/chat/stream
       const assistantId = makeId('msg');
       const startedAt = Date.now();
       const controller = new AbortController();
@@ -616,27 +564,11 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         },
       });
 
-      const docAttachmentContext = pendingAttachments
-        .filter((a) => a.kind === 'document' && a.textExcerpt)
-        .map((a) => `File: ${a.name}\n${a.textExcerpt}`)
-        .join('\n\n---\n\n');
-
-      const historyMessages = [
-        ...(activeConversation.messages ?? []).slice(-10).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-        {
-          role: 'user',
-          content: docAttachmentContext
-            ? `${rawInput}\n\n[Attached context]\n${docAttachmentContext}`
-            : rawInput,
-        },
-      ];
-
-      const imagePayload = pendingAttachments
-        .filter((a) => a.kind === 'image' && a.base64Data)
-        .map((a) => ({ mimeType: a.mimeType, data: a.base64Data }));
+      const { messages: historyMessages, images: imagePayload } = buildChatStreamPayload({
+        previousMessages: activeConversation.messages ?? [],
+        rawInput: effectiveInput,
+        attachments: pendingAttachments,
+      });
 
       try {
         const resp = await fetch('/api/chat/stream', {
@@ -647,6 +579,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             images: imagePayload,
             mode: ratCore.sessionMode,
             projectName: activeProject?.name,
+            bypassDiet: effBypassDiet,
           }),
           signal: controller.signal,
         });
@@ -666,93 +599,45 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           return;
         }
 
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let accumulated = '';
-        let finalModel = serverModel;
-        let finalTokens: number | null = null;
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            if (!frame.trim()) continue;
-            let eventName = '';
-            const dataLines: string[] = [];
-            for (const line of frame.split('\n')) {
-              if (line.startsWith('event:')) eventName = line.slice(6).trim();
-              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        const streamResult = await consumeChatSseStream(resp.body, serverModel, {
+          onDelta: (accumulated) => {
+            updateMessageInConversation(convId, assistantId, (m) => ({
+              ...m,
+              content: accumulated,
+            }));
+          },
+          onDiet: (dietPayload) => {
+            if (dietPayload.ledger) {
+              ratCore.ingestDietSnapshot(dietPayload.ledger);
+            } else {
+              void ratCore.refreshDietStatus();
             }
-            if (dataLines.length === 0) continue;
-            try {
-              const payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
-              const kind =
-                typeof payload.type === 'string' && payload.type
-                  ? payload.type
-                  : eventName || 'message';
-
-              if (typeof payload.model === 'string' && payload.model) {
-                finalModel = payload.model;
-              }
-
-              if (kind === 'delta') {
-                const chunk =
-                  typeof payload.text === 'string'
-                    ? payload.text
-                    : typeof payload.delta === 'string'
-                      ? payload.delta
-                      : '';
-                if (chunk) {
-                  accumulated += chunk;
-                  updateMessageInConversation(convId, assistantId, (m) => ({
-                    ...m,
-                    content: accumulated,
-                  }));
-                }
-              } else if (kind === 'done') {
-                if (typeof payload.tokens === 'number' && Number.isFinite(payload.tokens)) {
-                  finalTokens = payload.tokens;
-                }
-              } else if (kind === 'error') {
-                const errMsg =
-                  typeof payload.message === 'string'
-                    ? payload.message
-                    : typeof payload.error === 'string'
-                      ? payload.error
-                      : 'Stream error.';
-                updateMessageInConversation(convId, assistantId, (m) => ({
-                  ...m,
-                  content: accumulated || errMsg,
-                  error: errMsg,
-                  streaming: false,
-                  execution: m.execution ? { ...m.execution, stage: 'failed' } : undefined,
-                }));
-              }
-            } catch {
-              // ignore malformed SSE frame
-            }
-          }
-        }
+          },
+          onError: (errMsg, accumulated) => {
+            updateMessageInConversation(convId, assistantId, (m) => ({
+              ...m,
+              content: accumulated || errMsg,
+              error: errMsg,
+              streaming: false,
+              execution: m.execution ? { ...m.execution, stage: 'failed' } : undefined,
+            }));
+          },
+        });
 
         const seconds = Number(((Date.now() - startedAt) / 1000).toFixed(2));
         updateMessageInConversation(convId, assistantId, (m) => ({
           ...m,
-          content: accumulated || m.content || '(no output)',
+          content: streamResult.accumulated || m.content || '(no output)',
           streaming: false,
           execution: {
             stage: m.error ? 'failed' : 'completed',
             routeKind: 'chat',
-            agent: finalModel,
-            routeReason: `${ratCore.sessionMode} mode`,
+            agent: streamResult.finalModel,
+            routeReason: effBypassDiet ? `${ratCore.sessionMode} mode · raw` : `${ratCore.sessionMode} mode`,
             escalated: false,
             processStatus: m.error ? 'error' : 'ok',
             seconds,
-            tokens: finalTokens,
+            tokens: streamResult.finalTokens,
             verification: {
               status: m.error ? 'unverified' : 'low',
               label: m.error ? 'error' : 'streamed',
@@ -767,6 +652,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           },
         }));
         void ratCore.refreshPrepaidQuota();
+        void ratCore.refreshDietStatus();
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === 'AbortError';
         const errMsg = aborted
@@ -794,6 +680,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       activeProject?.name,
       appendMessageToConversation,
       attachments,
+      bypassDietNextTurn,
       composerText,
       enabledToolIds,
       handleCreateNote,
@@ -802,6 +689,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       isBusy,
       notes,
       notify,
+      onResetBypassDiet,
       raceLanes,
       raceMode,
       ratCore,

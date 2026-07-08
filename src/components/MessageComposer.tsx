@@ -1,32 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  FileText,
-  Image as ImageIcon,
-  Paperclip,
-  Square,
-  Swords,
-  X,
-} from 'lucide-react';
-import {
-  RAT_CORE_LANES,
-  type RatCoreAgentName,
-  type RatCoreLaneSelection,
-  type RatCoreModelOption,
-  type RuntimeStatusItem,
+import { ArrowUp, FileText, Image as ImageIcon, Paperclip, Square, X } from 'lucide-react';
+import type {
+  RatCoreAgentName,
+  RatCoreLaneSelection,
+  RatCoreModelOption,
+  RuntimeStatusItem,
 } from '../engine/ratCoreBridge';
-import { getLaneAccent } from '../engine/raceProgress';
 import { resolveComposerShortcuts } from '../engine/composerShortcuts';
+import { formatAskComposerPlaceholder, type YouDecideAsk } from '../engine/youDecide';
 import type { MessageAttachment } from '../engine/workspaceStore';
-import {
-  RAT_CORE_EFFORTS,
-  RAT_CORE_MODES,
-  type RatCoreEffortLevel,
-  type RatCoreSessionMode,
-} from '../hooks/useRatCore';
+import type { RatCoreEffortLevel, RatCoreSessionMode } from '../hooks/useRatCore';
 import type { ExternalToolSlashCommand } from '../tools/registry';
+import {
+  ComposerLeftPopovers,
+  ComposerRaceControl,
+  type ComposerPopoverId,
+} from './ComposerToolbarPopovers';
 
 interface MessageComposerProps {
   value: string;
@@ -58,15 +47,20 @@ interface MessageComposerProps {
   onOpenPalette: () => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   variant?: 'companion' | 'docked';
+  pendingAsk?: YouDecideAsk | null;
+  onPickAskOption?: (optionText: string) => void;
+  bypassDietNextTurn?: boolean;
+  dietPaused?: boolean;
+  onToggleBypassDiet?: () => void;
+  onResumeDiet?: () => void;
 }
-
-type ComposerPopoverId = 'mode' | 'lane' | 'model' | 'effort' | 'race' | null;
 
 const CORE_SLASH_HINTS: ExternalToolSlashCommand[] = [
   { cmd: '/build ', desc: 'Switch to build mode (read/write execution)' },
   { cmd: '/plan ', desc: 'Switch to read-only plan mode' },
   { cmd: '/architect ', desc: 'Switch to read-only system design mode' },
   { cmd: '/ask ', desc: 'Switch to read-only Q&A mode' },
+  { cmd: '/raw ', desc: 'Bypass token diet for this single turn' },
   { cmd: '/race ', desc: 'Run multi-agent race on isolated worktrees' },
   { cmd: '/trim', desc: 'Drop hidden tool sludge in-place (0 quota)' },
   { cmd: '/handoff', desc: 'Compress active session context (0 quota)' },
@@ -76,28 +70,6 @@ const CORE_SLASH_HINTS: ExternalToolSlashCommand[] = [
   { cmd: '/rat status', desc: 'Check local workspace & CLI status' },
   { cmd: '/rat help', desc: 'Show full RAT command guide' },
 ];
-
-const MODE_ACCENT: Record<RatCoreSessionMode, string> = {
-  build: 'text-[var(--ok)]',
-  plan: 'text-[var(--warn)]',
-  architect: 'text-[var(--slate-ink)]',
-  ask: 'text-[var(--accent)]',
-};
-
-const MODE_DESC: Record<RatCoreSessionMode, string> = {
-  build: 'edit & verify',
-  plan: 'read-only steps',
-  architect: 'system design',
-  ask: 'direct Q&A',
-};
-
-const EFFORT_DESC: Record<RatCoreEffortLevel, string> = {
-  low: 'quick pass',
-  medium: 'balanced',
-  high: 'deep check',
-  xhigh: 'extra deep',
-  max: 'thorough',
-};
 
 export function MessageComposer({
   value,
@@ -129,6 +101,12 @@ export function MessageComposer({
   onOpenPalette,
   textareaRef,
   variant = 'docked',
+  pendingAsk = null,
+  onPickAskOption,
+  bypassDietNextTurn = false,
+  dietPaused = false,
+  onToggleBypassDiet,
+  onResumeDiet,
 }: MessageComposerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -180,6 +158,39 @@ export function MessageComposer({
     return () => window.removeEventListener('keydown', onStreamEsc);
   }, [isStreaming, onStopStreaming]);
 
+  // 1-key instant reply when a "You Decide" box has numbered options and composer buffer is empty
+  useEffect(() => {
+    if (!pendingAsk || pendingAsk.options.length === 0 || !onPickAskOption) return;
+    if (isBusy || value !== '' || openMenu !== null) return;
+
+    function onGlobalDigit(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (!/^[1-9]$/.test(e.key)) return;
+      const idx = Number(e.key) - 1;
+      if (!pendingAsk || idx < 0 || idx >= pendingAsk.options.length) return;
+
+      const target = e.target as HTMLElement | null;
+      const isComposerTextarea = target === textareaRef.current;
+      if (isComposerTextarea) return; // handled by textarea onKeyDown directly
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+
+      e.preventDefault();
+      onPickAskOption?.(pendingAsk.options[idx]);
+    }
+
+    window.addEventListener('keydown', onGlobalDigit);
+    return () => window.removeEventListener('keydown', onGlobalDigit);
+  }, [isBusy, onPickAskOption, openMenu, pendingAsk, textareaRef, value]);
+
   useEffect(() => {
     setSlashDismissed(false);
     setSelectedSlashIdx(0);
@@ -223,14 +234,12 @@ export function MessageComposer({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    // Shift+Tab cycles rat_core execution mode (build -> plan -> architect -> ask)
     if (e.key === 'Tab' && e.shiftKey && !slashMenuVisible) {
       e.preventDefault();
       onCycleMode();
       return;
     }
 
-    // ⌘⇧R / Ctrl+Shift+R toggles parallel --race mode
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       onToggleRaceMode();
@@ -284,6 +293,26 @@ export function MessageComposer({
       }
     }
 
+    if (
+      !isBusy &&
+      value === '' &&
+      pendingAsk &&
+      pendingAsk.options.length > 0 &&
+      onPickAskOption &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      /^[1-9]$/.test(e.key)
+    ) {
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < pendingAsk.options.length) {
+        e.preventDefault();
+        onPickAskOption(pendingAsk.options[idx]);
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!isBusy && (value.trim() || attachments.length > 0)) {
@@ -299,12 +328,6 @@ export function MessageComposer({
       onAttachFiles(e.dataTransfer.files);
     }
   }
-
-  const activeModelOption = availableModels.find((m) => m.slug === selectedModel);
-  const activeModelLabel =
-    !activeModelOption || activeModelOption.slug === 'default'
-      ? 'default model'
-      : activeModelOption.label;
 
   const canSend = !isBusy && (value.trim().length > 0 || attachments.length > 0);
   const showAdaptiveActionText =
@@ -362,10 +385,36 @@ export function MessageComposer({
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className={`rat-composer-well ${
-            dragging ? '!border-[var(--accent)] !bg-[var(--accent-subtle)]' : ''
-          }`}
+          data-dragging={dragging ? 'true' : undefined}
+          className="rat-composer-well"
         >
+          {/* Diet bypass / paused strip */}
+          {(bypassDietNextTurn || dietPaused) && (
+            <div
+              data-testid="composer-diet-bypass-banner"
+              className="flex items-center justify-between gap-2 border-b border-dashed border-[var(--warn)]/45 bg-[var(--warn)]/10 px-3.5 py-1 text-[11.5px] text-[var(--warn)]"
+            >
+              <span className="truncate font-mono-tabular">
+                {bypassDietNextTurn
+                  ? 'bypassing diet · next turn sends full raw context'
+                  : 'token diet paused for this session'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (bypassDietNextTurn && onToggleBypassDiet) {
+                    onToggleBypassDiet();
+                  } else if (dietPaused && onResumeDiet) {
+                    onResumeDiet();
+                  }
+                }}
+                className="shrink-0 font-hand text-[14px] leading-none underline underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                Resume auto
+              </button>
+            </div>
+          )}
+
           {/* Pending attachments */}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-b border-dashed border-[var(--border-ink)]/60 px-3.5 pt-2.5 pb-2">
@@ -410,7 +459,8 @@ export function MessageComposer({
               placeholder={
                 raceMode
                   ? `Race ${raceLanes.join(' vs ')} on isolated git worktrees…`
-                  : `Ask, code in ${sessionMode} mode, or type / for commands…`
+                  : formatAskComposerPlaceholder(pendingAsk) ??
+                    `Ask, code in ${sessionMode} mode, or type / for commands…`
               }
               aria-label="Message composer"
               data-testid="workspace-composer-input"
@@ -423,265 +473,21 @@ export function MessageComposer({
             ref={toolbarRef}
             className="rat-composer-rail flex items-center justify-between gap-2 px-3 py-2"
           >
-            {/* Left: Content-hugging custom inline popovers in Patrick Hand */}
-            <div className="flex min-w-0 items-center gap-1">
-              {/* 1. Mode popover */}
-              <div className="relative">
-                <button
-                  type="button"
-                  data-testid="composer-mode-select"
-                  aria-label="Execution mode"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === 'mode'}
-                  title="Execution mode (Shift+Tab to cycle)"
-                  onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
-                  className={`rat-inline-trigger font-hand text-[15.5px] ${MODE_ACCENT[sessionMode]}`}
-                >
-                  <span>{sessionMode}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-3 w-3 opacity-65 transition-transform duration-150 ${
-                      openMenu === 'mode' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {openMenu === 'mode' && (
-                  <div
-                    role="listbox"
-                    aria-label="Choose execution mode"
-                    className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[196px] rounded-xl p-1.5"
-                  >
-                    {RAT_CORE_MODES.map((m) => {
-                      const active = m === sessionMode;
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            onChangeMode(m);
-                            setOpenMenu(null);
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                            active ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--bg-elevated)]'
-                          }`}
-                        >
-                          <div className="flex items-baseline gap-2">
-                            <span className={`font-hand text-[15.5px] leading-none ${MODE_ACCENT[m]}`}>
-                              {m}
-                            </span>
-                            <span className="text-[11px] text-[var(--muted)]">{MODE_DESC[m]}</span>
-                          </div>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <span aria-hidden="true" className="text-[var(--border-ink)]">
-                ·
-              </span>
-
-              {/* 2. Agent lane popover */}
-              <div className="relative">
-                <button
-                  type="button"
-                  data-testid="composer-lane-select"
-                  aria-label="Agent routing lane"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === 'lane'}
-                  onClick={() => setOpenMenu((m) => (m === 'lane' ? null : 'lane'))}
-                  className="rat-inline-trigger font-hand text-[15.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                >
-                  <span>{pinnedLane}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-3 w-3 opacity-60 transition-transform duration-150 ${
-                      openMenu === 'lane' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {openMenu === 'lane' && (
-                  <div
-                    role="listbox"
-                    aria-label="Choose agent routing lane"
-                    className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[190px] rounded-xl p-1.5"
-                  >
-                    {(['auto', ...RAT_CORE_LANES] as RatCoreLaneSelection[]).map((lane) => {
-                      const active = lane === pinnedLane;
-                      const rt =
-                        lane === 'auto'
-                          ? null
-                          : runtimes.find((r) => r.name === lane) ??
-                            (lane === 'agy-cheap' || lane === 'agy-orch'
-                              ? runtimes.find((r) => r.name === 'agy-gemini')
-                              : undefined);
-                      return (
-                        <button
-                          key={lane}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            onSelectLane(lane);
-                            setOpenMenu(null);
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                            active ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--bg-elevated)]'
-                          }`}
-                        >
-                          <div className="flex items-baseline gap-1.5 truncate">
-                            <span className="font-hand text-[15.5px] leading-none text-[var(--ink)]">
-                              {lane}
-                            </span>
-                            {rt && !rt.available && (
-                              <span className="font-hand text-[12.5px] text-[var(--muted)]">
-                                offline
-                              </span>
-                            )}
-                          </div>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Live Model popover (from rat_core.models) */}
-              {availableModels.length > 1 && (
-                <>
-                  <span aria-hidden="true" className="hidden text-[var(--border-ink)] sm:inline">
-                    ·
-                  </span>
-                  <div className="relative hidden sm:block">
-                    <button
-                      type="button"
-                      data-testid="composer-model-select"
-                      aria-label="Model override"
-                      aria-haspopup="listbox"
-                      aria-expanded={openMenu === 'model'}
-                      title="Model override"
-                      onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
-                      className="rat-inline-trigger max-w-[152px] font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
-                    >
-                      <span className="truncate">{activeModelLabel}</span>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={`h-3 w-3 shrink-0 opacity-60 transition-transform duration-150 ${
-                          openMenu === 'model' ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-
-                    {openMenu === 'model' && (
-                      <div
-                        role="listbox"
-                        aria-label="Choose model override"
-                        className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 max-h-[240px] w-[224px] overflow-y-auto rounded-xl p-1.5"
-                      >
-                        {availableModels.map((opt) => {
-                          const active = opt.slug === selectedModel;
-                          const label = opt.slug === 'default' ? 'default model' : opt.label;
-                          return (
-                            <button
-                              key={opt.slug}
-                              type="button"
-                              role="option"
-                              aria-selected={active}
-                              onClick={() => {
-                                onSelectModel(opt.slug);
-                                setOpenMenu(null);
-                              }}
-                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[var(--accent-subtle)]'
-                                  : 'hover:bg-[var(--bg-elevated)]'
-                              }`}
-                            >
-                              <span className="truncate font-hand text-[15px] leading-none text-[var(--ink)]">
-                                {label}
-                              </span>
-                              {active && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              <span aria-hidden="true" className="hidden text-[var(--border-ink)] md:inline">
-                ·
-              </span>
-
-              {/* 4. Reasoning effort popover */}
-              <div className="relative hidden md:block">
-                <button
-                  type="button"
-                  data-testid="composer-effort-select"
-                  aria-label="Reasoning effort"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === 'effort'}
-                  title="Reasoning effort"
-                  onClick={() => setOpenMenu((m) => (m === 'effort' ? null : 'effort'))}
-                  className="rat-inline-trigger font-hand text-[15.5px] text-[var(--muted)] hover:text-[var(--ink)]"
-                >
-                  <span>{effort}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-3 w-3 opacity-60 transition-transform duration-150 ${
-                      openMenu === 'effort' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {openMenu === 'effort' && (
-                  <div
-                    role="listbox"
-                    aria-label="Choose reasoning effort"
-                    className="rat-paper-sheet rat-popover-in absolute bottom-full left-0 z-30 mb-2 w-[176px] rounded-xl p-1.5"
-                  >
-                    {RAT_CORE_EFFORTS.map((lvl) => {
-                      const active = lvl === effort;
-                      return (
-                        <button
-                          key={lvl}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            onSelectEffort(lvl);
-                            setOpenMenu(null);
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                            active ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--bg-elevated)]'
-                          }`}
-                        >
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-hand text-[15.5px] leading-none text-[var(--ink)]">
-                              {lvl}
-                            </span>
-                            <span className="text-[11px] text-[var(--muted)]">
-                              {EFFORT_DESC[lvl]}
-                            </span>
-                          </div>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+            <ComposerLeftPopovers
+              openMenu={openMenu}
+              onToggleMenu={(id) => setOpenMenu((m) => (m === id ? null : id))}
+              onCloseMenu={() => setOpenMenu(null)}
+              sessionMode={sessionMode}
+              onChangeMode={onChangeMode}
+              pinnedLane={pinnedLane}
+              onSelectLane={onSelectLane}
+              selectedModel={selectedModel}
+              availableModels={availableModels}
+              onSelectModel={onSelectModel}
+              effort={effort}
+              onSelectEffort={onSelectEffort}
+              runtimes={runtimes}
+            />
 
             {/* Right: Attach + Inked Race Sticker + Inked Send/Stop Sticker */}
             <div className="flex shrink-0 items-center gap-2">
@@ -689,7 +495,7 @@ export function MessageComposer({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.md,.txt,.json,.csv,image/png,image/jpeg,image/webp,image/gif"
+                accept=".pdf,.md,.txt,.json,.csv,.ts,.tsx,.js,.jsx,.py,.rs,.go,.log,image/png,image/jpeg,image/webp,image/gif"
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
@@ -703,128 +509,43 @@ export function MessageComposer({
                 type="button"
                 data-testid="composer-attach-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach files or images"
+                title="Attach code, logs, documents, or images"
                 aria-label="Attach files or images"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer sm:h-8 sm:w-8"
               >
                 <Paperclip className="h-4 w-4" />
               </button>
 
-              {/* Inked parallel --race sticker pill & lane picker */}
-              <div className="relative flex items-center">
-                <div
-                  className={`inline-flex h-8 items-center rounded-full border-[1.5px] transition-colors ${
-                    raceMode
-                      ? 'border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--ink)] shadow-[0_2px_0_var(--sticker-edge)]'
-                      : 'border-[var(--line)] bg-[var(--sticker)] text-[var(--ink)] shadow-[0_2px_0_var(--sticker-edge)] hover:bg-[var(--bg-elevated)] dark:border-[var(--border-strong)]'
+              {onToggleBypassDiet && (
+                <button
+                  type="button"
+                  data-testid="composer-raw-bypass-btn"
+                  aria-pressed={bypassDietNextTurn}
+                  onClick={onToggleBypassDiet}
+                  title={
+                    bypassDietNextTurn
+                      ? 'Raw turn armed (click to re-enable automatic token diet)'
+                      : 'Send next turn raw without token diet compression'
+                  }
+                  className={`inline-flex h-8 items-center rounded-md border px-2 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
+                    bypassDietNextTurn
+                      ? 'border-[var(--warn)] bg-[var(--warn)]/15 font-medium text-[var(--warn)]'
+                      : 'border-transparent text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <button
-                    type="button"
-                    data-testid="composer-race-toggle"
-                    aria-pressed={raceMode}
-                    onClick={onToggleRaceMode}
-                    title={
-                      raceMode
-                        ? `Parallel --race active (${raceLanes.join(' vs ')})`
-                        : 'Toggle parallel multi-agent --race mode (⌘⇧R)'
-                    }
-                    className="inline-flex h-full items-center gap-1.5 rounded-l-full pl-2.5 pr-1.5 font-hand text-[15px] leading-none whitespace-nowrap cursor-pointer"
-                  >
-                    <Swords
-                      className={`h-3.5 w-3.5 ${raceMode ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'}`}
-                      aria-hidden="true"
-                    />
-                    <span className="hidden sm:inline">
-                      {raceMode ? (
-                        <>
-                          race{' '}
-                          <span className="font-mono-tabular text-[11.5px]">{raceLanes.length}</span>
-                        </>
-                      ) : (
-                        'race'
-                      )}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="composer-race-lanes-btn"
-                    aria-expanded={openMenu === 'race'}
-                    aria-label="Choose race agent lanes"
-                    title="Pick 2–4 race lanes"
-                    onClick={() => setOpenMenu((m) => (m === 'race' ? null : 'race'))}
-                    className={`inline-flex h-full items-center rounded-r-full border-l px-1.5 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer ${
-                      raceMode ? 'border-[var(--accent)]/35' : 'border-[var(--border-ink)]'
-                    }`}
-                  >
-                    <ChevronDown
-                      className={`h-3 w-3 transition-transform duration-150 ${
-                        openMenu === 'race' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
+                  Raw
+                </button>
+              )}
 
-                {openMenu === 'race' && (
-                  <div
-                    role="dialog"
-                    aria-label="Select race lanes"
-                    data-testid="composer-race-popover"
-                    className="rat-paper-sheet rat-popover-in absolute bottom-full right-0 z-30 mb-2 w-[276px] space-y-2.5 rounded-xl p-3.5 text-[12px]"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-hand text-[17px] leading-none text-[var(--ink)]">
-                        Parallel Race Lanes
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
-                        {raceLanes.length}/4 staged
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {RAT_CORE_LANES.map((lane) => {
-                        const selectedIdx = raceLanes.indexOf(lane);
-                        const selected = selectedIdx >= 0;
-                        const accent = getLaneAccent(selected ? selectedIdx : 0);
-                        const rt =
-                          runtimes.find((r) => r.name === lane) ??
-                          (lane === 'agy-cheap' || lane === 'agy-orch'
-                            ? runtimes.find((r) => r.name === 'agy-gemini')
-                            : undefined);
-                        return (
-                          <button
-                            key={lane}
-                            type="button"
-                            data-testid={`composer-lane-${lane}`}
-                            aria-pressed={selected}
-                            onClick={() => onToggleRaceLane(lane)}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-hand text-[14.5px] leading-snug transition-colors cursor-pointer ${
-                              selected
-                                ? 'border-[var(--line)] text-[var(--ink)] dark:border-[var(--border-strong)]'
-                                : 'border-[var(--border-ink)] bg-[var(--bg-surface)] text-[var(--muted)] hover:border-[var(--line)] hover:text-[var(--ink)]'
-                            }`}
-                            style={selected ? { backgroundColor: accent.tint } : undefined}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{
-                                backgroundColor: selected ? accent.dot : 'var(--border-ink)',
-                              }}
-                            />
-                            <span>
-                              {lane}
-                              {rt && !rt.available ? ' (offline)' : ''}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">
-                      Select 2–4 lanes to run in isolated git worktrees and compare verified diffs.
-                    </p>
-                  </div>
-                )}
-              </div>
+              <ComposerRaceControl
+                open={openMenu === 'race'}
+                onToggleOpen={() => setOpenMenu((m) => (m === 'race' ? null : 'race'))}
+                raceMode={raceMode}
+                raceLanes={raceLanes}
+                runtimes={runtimes}
+                onToggleRaceMode={onToggleRaceMode}
+                onToggleRaceLane={onToggleRaceLane}
+              />
 
               {isStreaming ? (
                 <button
@@ -833,7 +554,7 @@ export function MessageComposer({
                   onClick={onStopStreaming}
                   aria-label="Stop generation (Esc)"
                   title="Stop generation (Esc)"
-                  className="rat-hand-btn h-8 border-[var(--danger)] bg-[var(--danger-subtle)] px-3 text-[var(--danger)] hover:!bg-[var(--danger)] hover:!text-white"
+                  className="rat-hand-btn rat-hand-btn-danger h-9 px-3 sm:h-8"
                 >
                   <Square className="h-3 w-3 fill-current" />
                   <span className="font-hand text-[15px] leading-normal">Stop</span>
@@ -846,8 +567,8 @@ export function MessageComposer({
                   onClick={onSubmit}
                   aria-label={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
                   title={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
-                  className={`rat-hand-btn rat-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
-                    showAdaptiveActionText ? 'items-baseline px-3' : 'w-8 p-0'
+                  className={`rat-hand-btn rat-hand-btn-primary h-9 sm:h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
+                    showAdaptiveActionText ? 'items-baseline px-3' : 'w-9 p-0 sm:w-8'
                   }`}
                 >
                   {showAdaptiveActionText ? (
@@ -868,7 +589,7 @@ export function MessageComposer({
           </div>
         </div>
 
-        {/* Quiet adaptive keyboard shortcut footer (strict shared baseline between mono keys & Patrick Hand labels) */}
+        {/* Quiet adaptive keyboard shortcut footer */}
         <div className="mt-2.5 flex items-baseline justify-between gap-3 px-1 text-[var(--muted)]">
           <div
             data-testid="composer-shortcut-hints"

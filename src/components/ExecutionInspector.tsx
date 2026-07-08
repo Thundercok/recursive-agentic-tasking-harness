@@ -20,6 +20,7 @@ import {
   type RawLogPreview,
 } from '../engine/ratCoreBridge';
 import { MarkdownPreview } from './MarkdownPreview';
+import { AnsiOutputView } from './AnsiOutputView';
 
 interface ExecutionInspectorProps {
   open: boolean;
@@ -298,15 +299,24 @@ export function ExecutionInspector({
                   )}
 
                   {stdoutContent && (
-                    <pre className="max-h-40 overflow-auto rounded-xl border border-[var(--border)] bg-[var(--bg-code)] p-2.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
-                      {stdoutContent}
-                    </pre>
+                    <AnsiOutputView
+                      content={stdoutContent}
+                      theme="light"
+                      label="stdout"
+                      viewportClassName="max-h-44"
+                      testId="inspector-stdout-ansi"
+                    />
                   )}
 
                   {stderrContent && (
-                    <pre className="max-h-32 overflow-auto rounded-xl border border-[var(--danger)]/35 bg-[var(--danger-subtle)] p-2.5 font-mono-tabular text-[11px] text-[var(--danger)]">
-                      {stderrContent}
-                    </pre>
+                    <AnsiOutputView
+                      content={stderrContent}
+                      theme="light"
+                      variant="danger"
+                      label="stderr"
+                      viewportClassName="max-h-36"
+                      testId="inspector-stderr-ansi"
+                    />
                   )}
                 </section>
               )}

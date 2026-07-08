@@ -4,6 +4,7 @@ import {
   type RatCoreLaneSelection,
   type RatCoreStatus,
 } from './ratCoreBridge';
+import type { DeskPostureMode } from './deskPosture';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
 export type PaletteScope = 'all' | 'projects' | 'threads' | 'lanes' | 'actions';
@@ -30,10 +31,16 @@ export interface PaletteItem {
     | { type: 'run-handoff' }
     | { type: 'run-trim' }
     | { type: 'toggle-sheet' }
+    | { type: 'set-posture'; mode: DeskPostureMode }
     | { type: 'toggle-theme' }
+    | { type: 'open-shortcuts' }
     | { type: 'open-tool'; toolId: string }
     | { type: 'manage-tools' }
-    | { type: 'open-drawer'; drawer: 'notebooks' | 'knowledge' | 'vitals' | 'inspector'; subTab?: string };
+    | {
+        type: 'open-drawer';
+        drawer: 'notebooks' | 'knowledge' | 'vitals' | 'inspector' | 'debug-terminal';
+        subTab?: string;
+      };
 }
 
 /**
@@ -87,10 +94,12 @@ export interface BuildPaletteInput {
   raceMode: boolean;
   raceLanes: string[];
   sheetOpen: boolean;
+  postureMode?: DeskPostureMode;
   theme: 'light' | 'dark';
   docCount: number;
   noteCount: number;
   enabledTools?: Array<{ id: string; name: string; description: string; slashCommands?: Array<{ cmd: string }> }>;
+  debugTerminalEnabled?: boolean;
 }
 
 export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
@@ -142,14 +151,29 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       action: { type: 'run-trim' },
     },
     {
+      id: 'act-posture-sheet',
+      group: 'Actions',
+      scope: 'actions',
+      title: 'Open Floating Desk Sheet',
+      subtitle: 'Focused centered sheet between Ask-only card and Full-Screen workbench',
+      badge: (input.postureMode ?? (input.sheetOpen ? 'workbench' : 'companion')) === 'sheet' ? 'active' : 'sheet',
+      active: input.postureMode === 'sheet',
+      keywords: 'sheet floating middle focus medium card desk posture',
+      action: { type: 'set-posture', mode: 'sheet' },
+    },
+    {
       id: 'act-toggle-sheet',
       group: 'Actions',
       scope: 'actions',
-      title: input.sheetOpen ? 'Fold to Companion Card' : 'Expand to full-height workbench',
-      subtitle: input.sheetOpen
-        ? 'Collapse to the centered Companion Card'
-        : 'Expand into the full-height workbench with sidebar',
-      keywords: 'fold unfold collapse expand companion workbench',
+      title:
+        (input.postureMode ?? (input.sheetOpen ? 'workbench' : 'companion')) === 'workbench'
+          ? 'Fold to Ask-only Companion Card'
+          : 'Expand to full-height workbench',
+      subtitle:
+        (input.postureMode ?? (input.sheetOpen ? 'workbench' : 'companion')) === 'workbench'
+          ? 'Collapse to the centered Ask-only Companion Card'
+          : 'Expand into the full-height workbench with sidebar',
+      keywords: 'fold unfold collapse expand companion workbench full screen',
       action: { type: 'toggle-sheet' },
     },
     {
@@ -160,6 +184,16 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       subtitle: 'Toggle between warm linen light and charcoal dark workbench',
       keywords: 'theme dark light linen lantern mode',
       action: { type: 'toggle-theme' },
+    },
+    {
+      id: 'act-shortcuts',
+      group: 'Actions',
+      scope: 'actions',
+      title: 'Keyboard Shortcuts Reference',
+      subtitle: 'Browse, filter, and trigger all desk keyboard shortcuts',
+      shortcut: '⌘/',
+      keywords: 'keyboard shortcuts hotkeys help keys cheatsheet reference',
+      action: { type: 'open-shortcuts' },
     }
   );
 
@@ -316,6 +350,19 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       action: { type: 'open-drawer', drawer: 'inspector' },
     }
   );
+
+  if (input.debugTerminalEnabled) {
+    items.push({
+      id: 'drawer-debug-terminal',
+      group: 'Drawers',
+      scope: 'actions',
+      title: 'Open Debug Terminal (Dev Only)',
+      subtitle: 'Run allowlisted local workspace commands — omitted from production builds',
+      shortcut: '⌃`',
+      keywords: 'terminal shell console debug cli dev logs',
+      action: { type: 'open-drawer', drawer: 'debug-terminal' },
+    });
+  }
 
   return items;
 }

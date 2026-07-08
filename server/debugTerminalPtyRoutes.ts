@@ -1,0 +1,690 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import type { Express, Request, Response } from 'express';
+import { WebSocket, WebSocketServer } from 'ws';
+import { FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
+import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
+import { buildSanitizedDebugEnv, resolveDebugCwd } from './debugTerminalParser.ts';
+
+const ALLOWED_SHELL_PATHS = new Set([
+  '/bin/zsh',
+  '/usr/bin/zsh',
+  '/opt/homebrew/bin/zsh',
+  '/bin/bash',
+  '/usr/bin/bash',
+  '/opt/homebrew/bin/bash',
+  '/bin/sh',
+]);
+
+const SESSION_ID_RE = /^[a-f0-9]{16,64}$/;
+const MAX_PTY_SESSIONS = 2;
+const MAX_INPUT_BYTES = 8 * 1024;
+const MAX_BACKLOG_CHUNKS = 400;
+const IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+
+interface PtySession {
+  id: string;
+  shellName: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  proc: ChildProcess;
+  clients: Set<Response>;
+  wsClients: Set<WebSocket>;
+  backlog: string[];
+  exited: boolean;
+  exitCode: number | null;
+  lastActivityAt: number;
+}
+
+interface PtyCapability {
+  pythonBin: string | null;
+  shellBin: string;
+  shellName: string;
+}
+
+let cachedCap: PtyCapability | null = null;
+
+function resolveInteractiveShell(): string {
+  const hostShell = process.env.SHELL?.trim();
+  if (hostShell && ALLOWED_SHELL_PATHS.has(hostShell) && fs.existsSync(hostShell)) {
+    return hostShell;
+  }
+  for (const candidate of ['/bin/zsh', '/bin/bash', '/bin/sh']) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '/bin/sh';
+}
+
+export function detectPtyCapability(): PtyCapability {
+  if (cachedCap) return cachedCap;
+
+  const shellBin = resolveInteractiveShell();
+  const shellName = path.basename(shellBin);
+
+  let pythonBin: string | null = null;
+  for (const bin of ['python3', 'python']) {
+    const probe = spawnSync(bin, ['-c', 'import pty; print("OK")'], {
+      cwd: ROOT_DIR,
+      timeout: 2000,
+      encoding: 'utf8',
+    });
+    if (probe.status === 0 && probe.stdout.includes('OK')) {
+      pythonBin = bin;
+      break;
+    }
+  }
+
+  cachedCap = { pythonBin, shellBin, shellName };
+  return cachedCap;
+}
+
+function clampDim(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? Math.round(value) : fallback;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function isRealDirectoryInsideRoot(candidateAbsPath: string): boolean {
+  try {
+    if (!fs.existsSync(candidateAbsPath) || !fs.statSync(candidateAbsPath).isDirectory()) {
+      return false;
+    }
+    const realRoot = fs.realpathSync(ROOT_DIR);
+    const realCandidate = fs.realpathSync(candidateAbsPath);
+    return realCandidate === realRoot || realCandidate.startsWith(realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+function buildShellPtyEnv(
+  shellBin: string,
+  proxyConfig?: { url: string; token: string }
+): NodeJS.ProcessEnv {
+  const env = buildSanitizedDebugEnv(process.env);
+  delete env.NO_COLOR;
+  delete env.CI;
+  env.SHELL = shellBin;
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  env.TERM_PROGRAM = 'RAT-Dev-Terminal';
+  if (!env.LANG || !/utf-?8/i.test(env.LANG)) {
+    env.LANG = 'C.UTF-8';
+  }
+  env.PYTHONUNBUFFERED = '1';
+  if (process.env.HISTFILE) {
+    env.HISTFILE = process.env.HISTFILE;
+  }
+  if (proxyConfig) {
+    env.RAT_DEV_GEMINI_URL = proxyConfig.url;
+    env.RAT_DEV_GEMINI_TOKEN = proxyConfig.token;
+    if (!env.WAKEUP_ORDER) {
+      env.WAKEUP_ORDER = 'agy-claude,agy-gemini,agy-orch,claude,ollama,gemini';
+    }
+  }
+
+  const pathParts: string[] = [];
+
+  // 1. Prefer workspace .venv/bin if present
+  const venvDir = path.join(ROOT_DIR, '.venv');
+  const venvBin = path.join(venvDir, 'bin');
+  if (fs.existsSync(venvBin)) {
+    env.VIRTUAL_ENV = venvDir;
+    pathParts.push(venvBin);
+  }
+
+  // 2. Keep host PATH so locally installed `wakeup` / `rat` / agent CLIs take precedence
+  if (env.PATH) {
+    pathParts.push(env.PATH);
+  }
+
+  // 3. Append dev-only repo shims (`wakeup`, `rat`, `gemini`) as fallback when not already on PATH
+  const devBinDir = path.join(ROOT_DIR, 'server', 'devBin');
+  if (fs.existsSync(devBinDir)) {
+    try {
+      for (const entry of fs.readdirSync(devBinDir)) {
+        const full = path.join(devBinDir, entry);
+        if (fs.statSync(full).isFile()) {
+          fs.chmodSync(full, 0o755);
+        }
+      }
+    } catch {
+      // ignore chmod failures on read-only filesystems
+    }
+    pathParts.push(devBinDir);
+  }
+  env.PATH = pathParts.join(':');
+
+  // Expose workspace root and any .venv site-packages on PYTHONPATH for `python3 -m rat_core.cli`
+  const pyParts: string[] = [];
+  const venvLibDir = path.join(venvDir, 'lib');
+  if (fs.existsSync(venvLibDir)) {
+    try {
+      for (const entry of fs.readdirSync(venvLibDir)) {
+        if (entry.startsWith('python')) {
+          const sitePkg = path.join(venvLibDir, entry, 'site-packages');
+          if (fs.existsSync(sitePkg)) {
+            pyParts.push(sitePkg);
+          }
+        }
+      }
+    } catch {
+      // ignore unreadable venv lib
+    }
+  }
+  pyParts.push(ROOT_DIR);
+  if (env.PYTHONPATH) {
+    pyParts.push(env.PYTHONPATH);
+  }
+  env.PYTHONPATH = pyParts.join(':');
+
+  return env;
+}
+
+function writeSse(res: Response, event: string, payload: Record<string, unknown>): void {
+  if (res.writableEnded) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+function sendBridgeFrame(proc: ChildProcess, frame: Record<string, unknown>): boolean {
+  if (!proc.stdin || proc.stdin.destroyed || proc.killed) return false;
+  try {
+    proc.stdin.write(JSON.stringify(frame) + '\n');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sendWsJson(ws: WebSocket, payload: Record<string, unknown>): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // ignore closed socket race
+  }
+}
+
+export interface DebugTerminalPtyHandles {
+  attachWebSocket: (server: HttpServer) => () => void;
+}
+
+export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHandles {
+  const sessions = new Map<string, PtySession>();
+  const devProxyToken = crypto.randomBytes(24).toString('hex');
+
+  const isAuthorizedProxyRequest = (req: Request): boolean => {
+    const auth = req.headers.authorization || '';
+    if (!auth.startsWith('Bearer ')) return false;
+    const provided = Buffer.from(auth.slice(7).trim(), 'utf8');
+    const expected = Buffer.from(devProxyToken, 'utf8');
+    if (provided.length !== expected.length) return false;
+    return crypto.timingSafeEqual(provided, expected);
+  };
+
+  const teardownSession = (sessionId: string) => {
+    const sess = sessions.get(sessionId);
+    if (!sess) return;
+    sessions.delete(sessionId);
+    sendBridgeFrame(sess.proc, { t: 'kill' });
+    try {
+      sess.proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    const hardKill = setTimeout(() => {
+      if (sess.proc.exitCode === null) {
+        try {
+          sess.proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+    }, 1500);
+    hardKill.unref();
+
+    for (const client of sess.clients) {
+      if (!client.writableEnded) {
+        writeSse(client, 'exit', { code: sess.exitCode ?? 0 });
+        client.end();
+      }
+    }
+    sess.clients.clear();
+
+    for (const ws of sess.wsClients) {
+      sendWsJson(ws, { t: 'exit', code: sess.exitCode ?? 0 });
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    sess.wsClients.clear();
+  };
+
+  const reaper = setInterval(() => {
+    const now = Date.now();
+    for (const [id, sess] of sessions.entries()) {
+      if (now - sess.lastActivityAt > IDLE_TIMEOUT_MS) {
+        teardownSession(id);
+      }
+    }
+  }, 60_000);
+  reaper.unref();
+
+  app.get('/api/debug/terminal/pty/capabilities', (_req: Request, res: Response) => {
+    const cap = detectPtyCapability();
+    res.json({
+      ok: true,
+      devOnly: true,
+      ptySupported: Boolean(cap.pythonBin),
+      shellName: cap.shellName,
+      activeSessions: sessions.size,
+      rootName: path.basename(ROOT_DIR),
+    });
+  });
+
+  app.post('/api/debug/terminal/pty/start', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      cols?: unknown;
+      rows?: unknown;
+      cwd?: unknown;
+    };
+
+    const cap = detectPtyCapability();
+    if (!cap.pythonBin) {
+      res.status(503).json({ ok: false, error: 'Python 3 with stdlib pty is required for the dev shell.' });
+      return;
+    }
+
+    const rawCwd = typeof body.cwd === 'string' ? body.cwd : '.';
+    const cwdCheck = resolveDebugCwd(rawCwd, undefined, ROOT_DIR);
+    if (!cwdCheck.ok || !isRealDirectoryInsideRoot(cwdCheck.absPath)) {
+      res.status(400).json({ ok: false, error: 'Working directory must stay inside workspace root.' });
+      return;
+    }
+
+    const cols = clampDim(body.cols, 40, 240, 108);
+    const rows = clampDim(body.rows, 12, 80, 32);
+
+    if (sessions.size >= MAX_PTY_SESSIONS) {
+      const oldestId = sessions.keys().next().value;
+      if (oldestId) teardownSession(oldestId);
+    }
+
+    const bridgePath = path.join(ROOT_DIR, 'server', 'ptyBridge.py');
+    const localPort = req.socket.localPort || Number(process.env.PORT) || 3000;
+    const proxyUrl = `http://127.0.0.1:${localPort}/api/debug/terminal/gemini-proxy`;
+    const proc = spawn(cap.pythonBin, [bridgePath, String(cols), String(rows), cap.shellBin, '-i'], {
+      cwd: cwdCheck.absPath,
+      shell: false,
+      env: buildShellPtyEnv(cap.shellBin, { url: proxyUrl, token: devProxyToken }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const sessionId = crypto.randomBytes(16).toString('hex');
+    const session: PtySession = {
+      id: sessionId,
+      shellName: cap.shellName,
+      cwd: cwdCheck.relPath,
+      cols,
+      rows,
+      proc,
+      clients: new Set(),
+      wsClients: new Set(),
+      backlog: [],
+      exited: false,
+      exitCode: null,
+      lastActivityAt: Date.now(),
+    };
+    sessions.set(sessionId, session);
+
+    if (proc.stdout) {
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        if (!line.trim()) return;
+        let msg: { t?: string; d?: string; code?: number; message?: string };
+        try {
+          msg = JSON.parse(line) as { t?: string; d?: string; code?: number; message?: string };
+        } catch {
+          return;
+        }
+        session.lastActivityAt = Date.now();
+        if (msg.t === 'out' && typeof msg.d === 'string') {
+          session.backlog.push(msg.d);
+          if (session.backlog.length > MAX_BACKLOG_CHUNKS) {
+            session.backlog.splice(0, session.backlog.length - MAX_BACKLOG_CHUNKS);
+          }
+          for (const client of session.clients) {
+            writeSse(client, 'out', { d: msg.d });
+          }
+          for (const ws of session.wsClients) {
+            sendWsJson(ws, { t: 'out', d: msg.d });
+          }
+        } else if (msg.t === 'exit') {
+          session.exited = true;
+          session.exitCode = typeof msg.code === 'number' ? msg.code : 0;
+          for (const client of session.clients) {
+            writeSse(client, 'exit', { code: session.exitCode });
+            client.end();
+          }
+          session.clients.clear();
+          for (const ws of session.wsClients) {
+            sendWsJson(ws, { t: 'exit', code: session.exitCode });
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+          }
+          session.wsClients.clear();
+          sessions.delete(sessionId);
+        } else if (msg.t === 'error' && typeof msg.message === 'string') {
+          for (const client of session.clients) {
+            writeSse(client, 'error', { message: msg.message });
+          }
+          for (const ws of session.wsClients) {
+            sendWsJson(ws, { t: 'error', message: msg.message });
+          }
+        }
+      });
+    }
+
+    proc.on('close', (code) => {
+      if (!session.exited) {
+        session.exited = true;
+        session.exitCode = typeof code === 'number' ? code : 0;
+        for (const client of session.clients) {
+          writeSse(client, 'exit', { code: session.exitCode });
+          client.end();
+        }
+        session.clients.clear();
+        for (const ws of session.wsClients) {
+          sendWsJson(ws, { t: 'exit', code: session.exitCode });
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+        }
+        session.wsClients.clear();
+      }
+      sessions.delete(sessionId);
+    });
+
+    res.json({
+      ok: true,
+      sessionId,
+      shellName: session.shellName,
+      cwd: session.cwd,
+      cols,
+      rows,
+    });
+  });
+
+  app.get('/api/debug/terminal/pty/stream', (req: Request, res: Response) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+    if (!SESSION_ID_RE.test(sessionId)) {
+      res.status(400).json({ ok: false, error: 'Invalid sessionId.' });
+      return;
+    }
+
+    const session = sessions.get(sessionId);
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'PTY session not found.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    writeSse(res, 'meta', {
+      sessionId: session.id,
+      shellName: session.shellName,
+      cols: session.cols,
+      rows: session.rows,
+    });
+
+    for (const chunkB64 of session.backlog) {
+      writeSse(res, 'out', { d: chunkB64 });
+    }
+
+    if (session.exited) {
+      writeSse(res, 'exit', { code: session.exitCode ?? 0 });
+      res.end();
+      return;
+    }
+
+    session.clients.add(res);
+    session.lastActivityAt = Date.now();
+
+    const keepalive = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': ping\n\n');
+      }
+    }, 20_000);
+    keepalive.unref();
+
+    res.on('close', () => {
+      clearInterval(keepalive);
+      session.clients.delete(res);
+    });
+  });
+
+  app.post('/api/debug/terminal/pty/input', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { sessionId?: unknown; data?: unknown };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    const data = typeof body.data === 'string' ? body.data : '';
+
+    if (!SESSION_ID_RE.test(sessionId)) {
+      res.status(400).json({ ok: false, error: 'Invalid sessionId.' });
+      return;
+    }
+    if (!data || Buffer.byteLength(data, 'utf8') > MAX_INPUT_BYTES) {
+      res.status(400).json({ ok: false, error: 'Input payload is empty or exceeds size limit.' });
+      return;
+    }
+
+    const session = sessions.get(sessionId);
+    if (!session || session.exited) {
+      res.status(404).json({ ok: false, error: 'PTY session not found.' });
+      return;
+    }
+
+    session.lastActivityAt = Date.now();
+    const sent = sendBridgeFrame(session.proc, {
+      t: 'in',
+      d: Buffer.from(data, 'utf8').toString('base64'),
+    });
+    res.json({ ok: sent });
+  });
+
+  app.post('/api/debug/terminal/pty/resize', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { sessionId?: unknown; cols?: unknown; rows?: unknown };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!SESSION_ID_RE.test(sessionId)) {
+      res.status(400).json({ ok: false, error: 'Invalid sessionId.' });
+      return;
+    }
+
+    const session = sessions.get(sessionId);
+    if (!session || session.exited) {
+      res.status(404).json({ ok: false, error: 'PTY session not found.' });
+      return;
+    }
+
+    session.cols = clampDim(body.cols, 40, 240, session.cols);
+    session.rows = clampDim(body.rows, 12, 80, session.rows);
+    session.lastActivityAt = Date.now();
+    sendBridgeFrame(session.proc, { t: 'resize', cols: session.cols, rows: session.rows });
+    res.json({ ok: true, cols: session.cols, rows: session.rows });
+  });
+
+  app.post('/api/debug/terminal/pty/stop', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { sessionId?: unknown };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!SESSION_ID_RE.test(sessionId)) {
+      res.status(400).json({ ok: false, error: 'Invalid sessionId.' });
+      return;
+    }
+    teardownSession(sessionId);
+    res.json({ ok: true });
+  });
+
+  // Dev-only loopback proxy for `server/devBin/gemini` so `wakeup` can run turns without exposing GEMINI_API_KEY to the shell
+  app.post('/api/debug/terminal/gemini-proxy', async (req: Request, res: Response) => {
+    if (!isAuthorizedProxyRequest(req)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized dev proxy request.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { prompt?: unknown; model?: unknown };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt || prompt.length > 64_000) {
+      res.status(400).json({ ok: false, error: 'Prompt must be between 1 and 64000 characters.' });
+      return;
+    }
+
+    if (!getGeminiApiKey()) {
+      res.status(503).json({ ok: false, error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+
+    const requestedModel =
+      typeof body.model === 'string' && /^gemini-[a-z0-9._-]+$/i.test(body.model.trim())
+        ? body.model.trim()
+        : MODEL;
+
+    try {
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: requestedModel,
+        contents: prompt,
+      });
+      res.json({ ok: true, text: response.text ?? '', model: requestedModel });
+    } catch (err) {
+      if (requestedModel !== FREE_FALLBACK_MODEL) {
+        try {
+          const ai = getAiClient();
+          const fallback = await ai.models.generateContent({
+            model: FREE_FALLBACK_MODEL,
+            contents: prompt,
+          });
+          res.json({ ok: true, text: fallback.text ?? '', model: FREE_FALLBACK_MODEL });
+          return;
+        } catch {
+          // fall through to primary error formatting
+        }
+      }
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ ok: false, error: formatted.message });
+    }
+  });
+
+  // Dev-only full-duplex WebSocket PTY transport for real-time terminal emulation
+  const attachWebSocket = (server: HttpServer): (() => void) => {
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+
+    const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      } catch {
+        socket.destroy();
+        return;
+      }
+
+      if (parsedUrl.pathname !== '/api/debug/terminal/pty/ws') {
+        return;
+      }
+
+      const sessionId = (parsedUrl.searchParams.get('sessionId') || '').trim();
+      if (!SESSION_ID_RE.test(sessionId)) {
+        socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const session = sessions.get(sessionId);
+      if (!session) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        session.wsClients.add(ws);
+        session.lastActivityAt = Date.now();
+
+        sendWsJson(ws, {
+          t: 'meta',
+          sessionId: session.id,
+          shellName: session.shellName,
+          cols: session.cols,
+          rows: session.rows,
+          transport: 'ws',
+        });
+
+        for (const chunkB64 of session.backlog) {
+          sendWsJson(ws, { t: 'out', d: chunkB64 });
+        }
+
+        if (session.exited) {
+          sendWsJson(ws, { t: 'exit', code: session.exitCode ?? 0 });
+          ws.close();
+          return;
+        }
+
+        ws.on('message', (raw) => {
+          if (session.exited) return;
+          let msg: { t?: string; d?: unknown; cols?: unknown; rows?: unknown };
+          try {
+            msg = JSON.parse(raw.toString('utf8')) as {
+              t?: string;
+              d?: unknown;
+              cols?: unknown;
+              rows?: unknown;
+            };
+          } catch {
+            return;
+          }
+
+          session.lastActivityAt = Date.now();
+          if (msg.t === 'in' && typeof msg.d === 'string' && msg.d.length > 0) {
+            if (Buffer.byteLength(msg.d, 'utf8') > MAX_INPUT_BYTES) return;
+            sendBridgeFrame(session.proc, {
+              t: 'in',
+              d: Buffer.from(msg.d, 'utf8').toString('base64'),
+            });
+          } else if (msg.t === 'resize') {
+            session.cols = clampDim(msg.cols, 40, 240, session.cols);
+            session.rows = clampDim(msg.rows, 12, 80, session.rows);
+            sendBridgeFrame(session.proc, { t: 'resize', cols: session.cols, rows: session.rows });
+          } else if (msg.t === 'ping') {
+            sendWsJson(ws, { t: 'pong' });
+          }
+        });
+
+        ws.on('close', () => {
+          session.wsClients.delete(ws);
+        });
+      });
+    };
+
+    server.on('upgrade', onUpgrade);
+    return () => {
+      server.off('upgrade', onUpgrade);
+      wss.close();
+    };
+  };
+
+  return { attachWebSocket };
+}

@@ -31,3 +31,4 @@ class CommandResult:
     exit_code: int | None = None
     inline_prompt: str | None = None   # send to the agent, after the assist pre-flight
     ready_prompt: str | None = None    # send to the agent as is (already shaped, e.g. by /pin)
+    bypass_diet: bool = False          # bypass automatic token diet for this turn (/raw)

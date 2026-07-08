@@ -258,8 +258,12 @@ class ExecutionManager:
         config: SessionConfig | None = None,
         use_worktree: bool = False,
         split: tuple[str, str] | None = None,
+        bypass_diet: bool = False,
     ) -> tuple[Literal["started", "queued"], QueuedMessage | None, list[tuple[Path, int, bool]]]:
         """Start a turn, or queue it behind the running one. `split=(planner, editor)` runs it as /split."""
+        from rat_core.prompt_cache import deduplicate_attachment_blocks
+        from rat_core.token_diet import is_diet_bypassed
+
         proj = project_dir.resolve()
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
@@ -274,11 +278,50 @@ class ExecutionManager:
                         use_worktree = True
                         break
 
-        surg = expand_surgical_attachments(prompt, proj)
+        eff_bypass = is_diet_bypassed(self.sessions.state, bypass_turn=bypass_diet)
+        surg = expand_surgical_attachments(prompt, proj, bypass_diet=eff_bypass)
         expanded, attached = surg.expanded_prompt, surg.attached
-        if surg.tokens_saved > 0:
+        for ev in surg.events:
+            self.engine.store.record_diet_event(
+                self.sessions.state,
+                category=str(ev.get("category") or "slice_saved_tokens"),
+                strategy=str(ev.get("strategy") or "code_slice"),
+                label=str(ev.get("label") or "attachment"),
+                original_tokens=int(ev.get("original_tokens") or 0),
+                compressed_tokens=int(ev.get("compressed_tokens") or 0),
+                saved_tokens=int(ev.get("saved_tokens") or 0),
+                language=str(ev.get("language") or ""),
+                preview_note=str(ev.get("preview_note") or ""),
+            )
+        if not surg.events and surg.tokens_saved > 0:
             self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
-        self._start_turn(proj, chat_id, prompt, expanded, cfg, use_worktree=use_worktree, from_queue=False, split=split)
+
+        turn_num = len(self.engine.store.load_turns(proj, chat_id=chat_id)) + 1
+        dedup = deduplicate_attachment_blocks(skey, expanded, turn_index=turn_num, bypass=eff_bypass)
+        expanded = dedup.text
+        if dedup.saved_tokens > 0:
+            self.engine.store.record_diet_event(
+                self.sessions.state,
+                category="dedup_saved_tokens",
+                strategy="cache_dedup",
+                label=", ".join(dedup.deduped_labels[:2]) or "duplicate attachment",
+                original_tokens=dedup.saved_tokens + 24,
+                compressed_tokens=24,
+                saved_tokens=dedup.saved_tokens,
+                preview_note="unchanged attachment replaced with SHA back-reference",
+            )
+
+        self._start_turn(
+            proj,
+            chat_id,
+            prompt,
+            expanded,
+            cfg,
+            use_worktree=use_worktree,
+            from_queue=False,
+            split=split,
+            bypass_diet=eff_bypass,
+        )
         return "started", None, attached
 
     def drain_next_queued(self, project_dir: Path, chat_id: str) -> bool:
@@ -306,6 +349,7 @@ class ExecutionManager:
         use_worktree: bool,
         from_queue: bool,
         split: tuple[str, str] | None = None,
+        bypass_diet: bool = False,
     ) -> None:
         skey = session_key(project_dir, chat_id)
         recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
@@ -432,6 +476,7 @@ class ExecutionManager:
                     on_step=_on_step,
                     use_worktree=use_worktree,
                     cancel_event=cancel_ev,
+                    bypass_diet=bypass_diet,
                 )
                 if outcome.worktree_path is not None and outcome.result.diff.strip():
                     self.sessions.set_last_worktree(

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeOverallHealth,
   formatQuotaCompact,
+  formatQuotaEtaCompact,
   formatTokensCompact,
   formatVitalsCompact,
   mapVitalsLevelToHealth,
@@ -256,4 +257,41 @@ test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from 
   assert.equal(status.chat_health?.score, 68);
   assert.equal(status.chat_health?.recommended_cmd, '/trim');
   assert.equal(status.diet_savings?.total_saved_tokens, 44000);
+});
+
+test('normalizes runtime eta_seconds and formats compact run-out ETA cleanly', () => {
+  const status = normalizeRatCoreStatus({
+    available: true,
+    runtimes: [
+      {
+        name: 'claude',
+        available: true,
+        healthy: true,
+        note: 'ready',
+        d7_rem: 70,
+        h5_rem: 45,
+        quota_source: 'exact',
+        eta_seconds: 5400,
+      },
+      {
+        name: 'ollama',
+        available: true,
+        healthy: true,
+        note: '∞ local',
+        quota_source: 'unlimited',
+        eta_seconds: null,
+      },
+    ],
+  });
+
+  assert.equal(status.runtimes[0].eta_seconds, 5400);
+  assert.equal(status.runtimes[1].eta_seconds, null);
+  assert.equal(formatQuotaEtaCompact(25), '<1m left');
+  assert.equal(formatQuotaEtaCompact(1800), '~30m left');
+  assert.equal(formatQuotaEtaCompact(5400), '~1.5h left');
+  assert.equal(formatQuotaEtaCompact(14400), '~4h left');
+  assert.equal(formatQuotaEtaCompact(172800), '~2d left');
+  assert.equal(formatQuotaEtaCompact(null), null);
+  assert.equal(formatQuotaEtaCompact(-10), null);
+  assert.equal(formatQuotaEtaCompact(20 * 86400), null);
 });

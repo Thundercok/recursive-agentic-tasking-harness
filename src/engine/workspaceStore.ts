@@ -46,7 +46,7 @@ export interface ExecutionTrace {
   processStatus: 'ok' | 'error' | 'refused' | 'running' | 'n/a';
   exitCode?: number;
   verification: {
-    status: 'verified' | 'low' | 'rejected' | 'unverified';
+    status: 'verified' | 'signed' | 'low' | 'rejected' | 'unverified';
     label: string;
     unsupportedClaims?: string[];
   };
@@ -67,6 +67,9 @@ export interface ConversationMessage {
   createdAt: string;
   streaming?: boolean;
   error?: string;
+  reviewStatus?: 'signed';
+  signedAt?: string;
+  signedBy?: string;
   attachments?: MessageAttachment[];
   citations?: CitationSource[];
   searchHits?: SearchHit[];
@@ -315,6 +318,41 @@ export function deleteConversation(
     conversations: [fresh, ...remaining],
     activeConversationId: fresh.id,
   };
+}
+
+export function toggleMessageSigned(
+  snapshot: WorkspaceSnapshot,
+  conversationId: string,
+  messageId: string,
+  signer?: string
+): WorkspaceSnapshot {
+  const now = new Date().toISOString();
+  let changed = false;
+
+  const conversations = snapshot.conversations.map((conv) => {
+    if (conv.id !== conversationId) return conv;
+    const nextMessages = conv.messages.map((msg) => {
+      if (msg.id !== messageId || msg.role !== 'assistant' || msg.streaming) return msg;
+      changed = true;
+      if (msg.reviewStatus === 'signed') {
+        return {
+          ...msg,
+          reviewStatus: undefined,
+          signedAt: undefined,
+          signedBy: undefined,
+        };
+      }
+      return {
+        ...msg,
+        reviewStatus: 'signed' as const,
+        signedAt: now,
+        signedBy: signer?.trim() || msg.execution?.agent || 'rat desk',
+      };
+    });
+    return changed ? { ...conv, updatedAt: now, messages: nextMessages } : conv;
+  });
+
+  return changed ? { ...snapshot, conversations } : snapshot;
 }
 
 export function loadWorkspaceSnapshot(): WorkspaceSnapshot {

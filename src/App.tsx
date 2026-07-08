@@ -1,13 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity,
-  BookOpen,
-  Languages,
-  Loader2,
-  Maximize2,
-  Puzzle,
-  StickyNote,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createConversation,
   createProject,
@@ -15,7 +6,14 @@ import {
   renameConversation,
   setConversationArchived,
   switchProject,
+  toggleMessageSigned,
 } from './engine/workspaceStore';
+import {
+  DEFAULT_DESK_POSTURE,
+  normalizeDeskPosture,
+  type DeskPostureMode,
+  type DeskPostureState,
+} from './engine/deskPosture';
 import {
   formatQuotaCompact,
   resolveActiveRuntime,
@@ -23,6 +21,8 @@ import {
 } from './engine/ratCoreBridge';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { computeWorkspaceContextHealth } from './engine/contextHealth';
+import type { ShortcutActionId } from './engine/keyboardShortcuts';
+import { parseYouDecide } from './engine/youDecide';
 import { useRatCore } from './hooks/useRatCore';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import {
@@ -40,29 +40,12 @@ import {
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { ConversationView } from './components/ConversationView';
 import { MessageComposer } from './components/MessageComposer';
-import { ExecutionInspector } from './components/ExecutionInspector';
-import { ActivityDrawer } from './components/ActivityDrawer';
 import type { ServerHealthInfo } from './components/DiagnosticsView';
 import { QuietStatusBar } from './components/QuietStatusBar';
-import { CommandPalette } from './components/CommandPalette';
-import { QuietSlideDrawer } from './components/QuietSlideDrawer';
-import { SunMoonToggle } from './components/SunMoonToggle';
+import { CompanionCardSurface } from './components/CompanionCardSurface';
+import { DeskDrawerStack } from './components/DeskDrawerStack';
 import { PaperTearTransition } from './components/PaperTearTransition';
 import { ErrorBoundary } from './components/ErrorBoundary';
-
-// Lazy-loaded External Tool Panels (zero startup cost until opened)
-const DocumentsToolPanel = lazy(() =>
-  import('./tools/DocumentsToolPanel').then((m) => ({ default: m.DocumentsToolPanel }))
-);
-const NotesToolPanel = lazy(() =>
-  import('./tools/NotesToolPanel').then((m) => ({ default: m.NotesToolPanel }))
-);
-const TranslateToolPanel = lazy(() =>
-  import('./tools/TranslateToolPanel').then((m) => ({ default: m.TranslateToolPanel }))
-);
-const ToolModulesManager = lazy(() =>
-  import('./tools/ToolModulesManager').then((m) => ({ default: m.ToolModulesManager }))
-);
 
 const STORAGE_THEME_KEY = 'rat_theme_v3';
 const STORAGE_POSTURE_KEY = 'rat_desk_posture_v1';
@@ -76,13 +59,6 @@ function loadStoredJson<T>(key: string, fallback: T): T {
   }
 }
 
-function formatTokenCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10_000 ? 0 : 1)}k`;
-  return String(v);
-}
-
 function RatDeskApp() {
   // Theme (Warm Linen default / Evening Parchment dark)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -93,36 +69,55 @@ function RatDeskApp() {
     }
   });
 
-  // Two-state single-surface posture: Companion Card (folded) <-> Full-Height Workbench (expanded)
-  const [posture, setPosture] = useState<{ expanded: boolean; sidebarOpen: boolean }>(() =>
-    loadStoredJson(STORAGE_POSTURE_KEY, { expanded: false, sidebarOpen: true })
+  // Three-state single-surface posture:
+  // 'companion' (Ask-only card) <-> 'sheet' (Floating Desk Sheet) <-> 'workbench' (Full-Screen)
+  const [posture, setPosture] = useState<DeskPostureState>(() =>
+    normalizeDeskPosture(loadStoredJson(STORAGE_POSTURE_KEY, DEFAULT_DESK_POSTURE))
   );
-  const expanded = posture.expanded;
+  const postureMode = posture.mode;
+  const expanded = postureMode !== 'companion';
   const sidebarOpen = posture.sidebarOpen;
   const [paperTearing, setPaperTearing] = useState(false);
-  const prevExpandedRef = useRef(expanded);
+  const postureModeRef = useRef<DeskPostureMode>(postureMode);
+  postureModeRef.current = postureMode;
 
-  useEffect(() => {
-    const wasExpanded = prevExpandedRef.current;
-    prevExpandedRef.current = expanded;
-    if (!wasExpanded && expanded) {
-      const prefersReducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!prefersReducedMotion) {
-        setPaperTearing(true);
+  const setPostureMode = useCallback(
+    (next: DeskPostureMode | ((m: DeskPostureMode) => DeskPostureMode)) => {
+      const prevMode = postureModeRef.current;
+      const nextMode = typeof next === 'function' ? next(prevMode) : next;
+      if (prevMode !== 'workbench' && nextMode === 'workbench') {
+        const prefersReducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!prefersReducedMotion) {
+          setPaperTearing(true);
+        }
+      } else if (nextMode !== 'workbench') {
+        setPaperTearing(false);
       }
-    } else if (!expanded) {
-      setPaperTearing(false);
-    }
-  }, [expanded]);
+      setPosture((prev) => ({
+        ...prev,
+        mode: nextMode,
+      }));
+    },
+    []
+  );
 
+  // Backwards-compatible expansion helper: unfolds from Ask-only into the Floating Desk Sheet,
+  // preserving Full-Screen Workbench if already active.
   const setExpanded = useCallback((next: boolean | ((v: boolean) => boolean)) => {
-    setPosture((prev) => ({
-      ...prev,
-      expanded: typeof next === 'function' ? next(prev.expanded) : next,
-    }));
+    setPosture((prev) => {
+      const currentlyExpanded = prev.mode !== 'companion';
+      const targetExpanded = typeof next === 'function' ? next(currentlyExpanded) : next;
+      if (!targetExpanded) {
+        return { ...prev, mode: 'companion' };
+      }
+      return {
+        ...prev,
+        mode: prev.mode === 'companion' ? 'sheet' : prev.mode,
+      };
+    });
   }, []);
 
   const setSidebarOpen = useCallback((next: boolean | ((v: boolean) => boolean)) => {
@@ -141,10 +136,11 @@ function RatDeskApp() {
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2600);
   }, []);
 
-  // Right slide-over drawer & Command Palette
+  // Right slide-over drawer, Command Palette & Keyboard Shortcuts modal
   const [drawer, setDrawer] = useState<RightDrawerState>({ kind: 'none' });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [selectedTraceMessageId, setSelectedTraceMessageId] = useState<string | null>(null);
 
   // Server-backed workspace persistence (projects, threads, notes, enabled tools)
@@ -165,14 +161,16 @@ function RatDeskApp() {
     return Array.isArray(stored) ? stored.length : 0;
   });
 
-  // Multi-agent race state
+  // Multi-agent race & one-turn token diet bypass state
   const [raceMode, setRaceMode] = useState(false);
   const [raceLanes, setRaceLanes] = useState<RatCoreAgentName[]>(['agy-claude', 'ollama']);
+  const [bypassDietNextTurn, setBypassDietNextTurn] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Server health
   const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
+  const debugTerminalAvailable = import.meta.env.DEV && Boolean(serverHealth?.debugTerminalEnabled);
 
   // rat_core runtime hook
   const ratCore = useRatCore(expanded);
@@ -213,20 +211,59 @@ function RatDeskApp() {
     void fetchServerHealth();
   }, [fetchServerHealth]);
 
-  // Global keyboard shortcuts (⌘K palette, ⌘B sidebar, ⌘I inspector)
+  // Global keyboard shortcuts (⌘K palette, ⌘P projects, ⌘O threads, ⌘B sidebar, ⌘I inspector, ⌘/ shortcuts)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (debugTerminalAvailable && e.ctrlKey && e.key === '`') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen(false);
+        setDrawer((prev) =>
+          prev.kind === 'debug-terminal' ? { kind: 'none' } : { kind: 'debug-terminal' }
+        );
+        return;
+      }
+      // When the real interactive Debug Terminal is open, let all terminal control keys
+      // (Ctrl+P, Ctrl+O, Ctrl+K, Ctrl+B, Ctrl+I, Ctrl+/, Ctrl+A, Ctrl+C, Esc, etc.) pass straight to xterm.
+      if (drawer.kind === 'debug-terminal') {
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key === '/') {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (shortcutsOpen) {
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setShortcutsOpen(false);
         setPaletteScope('all');
         setPaletteOpen((v) => !v);
         return;
       }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteScope('projects');
+        setPaletteOpen(true);
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteScope('threads');
+        setPaletteOpen(true);
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        if (!expanded) {
-          setExpanded(true);
+        setShortcutsOpen(false);
+        if (postureMode !== 'workbench') {
+          setPostureMode('workbench');
           setSidebarOpen(true);
         } else {
           setSidebarOpen((v) => !v);
@@ -235,17 +272,27 @@ function RatDeskApp() {
       }
       if (mod && e.key.toLowerCase() === 'i') {
         e.preventDefault();
+        setShortcutsOpen(false);
         setExpanded(true);
         setDrawer((prev) => (prev.kind === 'inspector' ? { kind: 'none' } : { kind: 'inspector' }));
         return;
       }
-      if (e.key === 'Escape' && drawer.kind !== 'none' && !paletteOpen) {
+      if (e.key === 'Escape' && drawer.kind !== 'none' && !paletteOpen && !shortcutsOpen) {
         setDrawer({ kind: 'none' });
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawer.kind, expanded, paletteOpen, setExpanded, setSidebarOpen]);
+  }, [
+    debugTerminalAvailable,
+    drawer.kind,
+    paletteOpen,
+    postureMode,
+    setExpanded,
+    setPostureMode,
+    setSidebarOpen,
+    shortcutsOpen,
+  ]);
 
   // Derived active project, thread & inspected message
   const activeProject = useMemo(
@@ -275,6 +322,10 @@ function RatDeskApp() {
     [workspace.conversations]
   );
 
+  const resetBypassDietNextTurn = useCallback(() => {
+    setBypassDietNextTurn(false);
+  }, []);
+
   // Unified turn execution pipeline
   const execution = useTurnExecution({
     workspace,
@@ -288,6 +339,8 @@ function RatDeskApp() {
     raceMode,
     raceLanes,
     serverModel: serverHealth?.model ?? 'gemini-4-hydrogen',
+    bypassDietNextTurn,
+    onResetBypassDiet: resetBypassDietNextTurn,
     setExpanded,
     setDrawer,
     handleCreateNote: persistence.handleCreateNote,
@@ -344,7 +397,7 @@ function RatDeskApp() {
           setExpanded(true);
           break;
         case 'create-project':
-          setExpanded(true);
+          setPostureMode('workbench');
           setSidebarOpen(true);
           break;
         case 'select-thread': {
@@ -376,11 +429,17 @@ function RatDeskApp() {
         case 'run-trim':
           void execution.handleRunTrim();
           break;
+        case 'set-posture':
+          setPostureMode(action.mode);
+          break;
         case 'toggle-sheet':
-          setExpanded((v) => !v);
+          setPostureMode((m) => (m === 'workbench' ? 'companion' : 'workbench'));
           break;
         case 'toggle-theme':
           setTheme((t) => (t === 'light' ? 'dark' : 'light'));
+          break;
+        case 'open-shortcuts':
+          setShortcutsOpen(true);
           break;
         case 'open-tool':
           setExpanded(true);
@@ -391,12 +450,14 @@ function RatDeskApp() {
           setDrawer({ kind: 'manage-tools' });
           break;
         case 'open-drawer':
-          setExpanded(true);
           if (action.drawer === 'notebooks') {
+            setPostureMode('workbench');
             setSidebarOpen((v) => !v);
           } else if (action.drawer === 'inspector') {
+            setExpanded(true);
             setDrawer({ kind: 'inspector' });
           } else if (action.drawer === 'vitals') {
+            setExpanded(true);
             if (action.subTab === 'history') {
               setDrawer({ kind: 'activity', tab: 'history' });
               void ratCore.refreshHistory();
@@ -407,11 +468,91 @@ function RatDeskApp() {
               setDrawer({ kind: 'activity', tab: 'health' });
               void ratCore.refreshStatusAndVitals();
             }
+          } else if (action.drawer === 'debug-terminal' && debugTerminalAvailable) {
+            setDrawer({ kind: 'debug-terminal' });
           }
           break;
       }
     },
-    [execution, notify, ratCore, setExpanded, setSidebarOpen, setWorkspace, workspace.conversations]
+    [
+      debugTerminalAvailable,
+      execution,
+      notify,
+      ratCore,
+      setExpanded,
+      setPostureMode,
+      setSidebarOpen,
+      setWorkspace,
+      workspace.conversations,
+    ]
+  );
+
+  const handleToggleSignMessage = useCallback(
+    (messageId: string, signer?: string) => {
+      if (!activeConversation) return;
+      const existing = activeConversation.messages.find((m) => m.id === messageId);
+      const willSign = existing?.reviewStatus !== 'signed';
+      setWorkspace((prev) =>
+        toggleMessageSigned(prev, activeConversation.id, messageId, signer)
+      );
+      notify(willSign ? 'Marked as officially signed.' : 'Removed official signed stamp.');
+    },
+    [activeConversation, notify, setWorkspace]
+  );
+
+  const handleTriggerShortcutAction = useCallback(
+    (actionId: ShortcutActionId) => {
+      switch (actionId) {
+        case 'open-palette':
+          setPaletteScope('all');
+          setPaletteOpen(true);
+          break;
+        case 'open-projects':
+          setPaletteScope('projects');
+          setPaletteOpen(true);
+          break;
+        case 'open-threads':
+          setPaletteScope('threads');
+          setPaletteOpen(true);
+          break;
+        case 'toggle-sidebar':
+          if (postureMode !== 'workbench') {
+            setPostureMode('workbench');
+            setSidebarOpen(true);
+          } else {
+            setSidebarOpen((v) => !v);
+          }
+          break;
+        case 'toggle-inspector':
+          setExpanded(true);
+          setDrawer((prev) => (prev.kind === 'inspector' ? { kind: 'none' } : { kind: 'inspector' }));
+          break;
+        case 'cycle-mode': {
+          const next = ratCore.cycleSessionMode();
+          notify(`Mode: ${next}`);
+          break;
+        }
+        case 'toggle-race':
+          setRaceMode((v) => {
+            const next = !v;
+            notify(next ? 'Parallel race mode armed.' : 'Parallel race mode disarmed.');
+            return next;
+          });
+          break;
+        case 'open-vitals':
+          setExpanded(true);
+          setDrawer({ kind: 'activity', tab: 'health' });
+          void ratCore.refreshStatusAndVitals();
+          break;
+        case 'toggle-theme':
+          setTheme((t) => (t === 'light' ? 'dark' : 'light'));
+          break;
+        case 'focus-composer':
+          window.setTimeout(() => composerRef.current?.focus(), 40);
+          break;
+      }
+    },
+    [notify, postureMode, ratCore, setExpanded, setPostureMode, setSidebarOpen]
   );
 
   const routeHint = useMemo(
@@ -438,10 +579,14 @@ function RatDeskApp() {
       : formatQuotaCompact(activeRuntime)
     : null;
 
-  const activeToolDrawerMeta =
-    drawer.kind === 'tool'
-      ? DEFAULT_EXTERNAL_TOOLS.find((t) => t.id === drawer.toolId) ?? null
-      : null;
+  const pendingAsk = useMemo(() => {
+    if (execution.isBusy || execution.isStreaming || ratCore.activeTask) return null;
+    const msgs = activeConversation?.messages;
+    if (!msgs || msgs.length === 0) return null;
+    const last = msgs[msgs.length - 1];
+    if (last.role !== 'assistant' || last.streaming || !last.content) return null;
+    return parseYouDecide(last.content).ask;
+  }, [activeConversation?.messages, execution.isBusy, execution.isStreaming, ratCore.activeTask]);
 
   const sharedComposer = (variant: 'companion' | 'docked') => (
     <MessageComposer
@@ -482,123 +627,162 @@ function RatDeskApp() {
       }}
       textareaRef={composerRef}
       variant={variant}
+      pendingAsk={variant === 'docked' ? pendingAsk : null}
+      onPickAskOption={(text) => void execution.handleSendMessage(text)}
+      bypassDietNextTurn={bypassDietNextTurn}
+      dietPaused={Boolean(ratCore.dietLedger?.diet_paused)}
+      onToggleBypassDiet={() => setBypassDietNextTurn((v) => !v)}
+      onResumeDiet={() => void ratCore.mutateDietSettings({ dietPaused: false })}
     />
   );
 
+  const sharedStatusBar = (
+    <QuietStatusBar
+      projectName={activeProject?.name ?? 'Local Workspace'}
+      postureMode={postureMode}
+      onChangePosture={setPostureMode}
+      sidebarOpen={sidebarOpen}
+      onToggleSidebar={() => setSidebarOpen((v) => !v)}
+      status={ratCore.status}
+      pinnedLane={ratCore.pinnedLane}
+      prepaidQuota={ratCore.prepaidQuota}
+      loadingQuota={ratCore.loadingQuota}
+      quotaError={ratCore.quotaError}
+      onMutatePrepaidQuota={ratCore.mutatePrepaidQuota}
+      dietLedger={ratCore.dietLedger}
+      loadingDiet={ratCore.loadingDiet}
+      bypassNextTurn={bypassDietNextTurn}
+      onToggleBypassNextTurn={() => setBypassDietNextTurn((v) => !v)}
+      onToggleDietPaused={async (paused) => {
+        await ratCore.mutateDietSettings({ dietPaused: paused });
+        notify(paused ? 'Token diet paused for this session.' : 'Token diet resumed automatically.');
+      }}
+      onResetDietStats={async () => {
+        await ratCore.mutateDietSettings({ resetStats: true });
+        notify('Token diet counters reset.');
+      }}
+      contextHealth={contextHealth}
+      activeTask={ratCore.activeTask}
+      lastRun={ratCore.lastRun}
+      runningHandoff={ratCore.runningHandoff}
+      runningTrim={ratCore.runningTrim}
+      refreshing={ratCore.loadingStatus || loadingHealth}
+      theme={theme}
+      onSetTheme={setTheme}
+      onOpenPalette={() => {
+        setPaletteScope('all');
+        setPaletteOpen(true);
+      }}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
+      onOpenDebugTerminal={
+        debugTerminalAvailable ? () => setDrawer({ kind: 'debug-terminal' }) : undefined
+      }
+      onOpenVitals={() => {
+        setDrawer({ kind: 'activity', tab: 'health' });
+        void ratCore.refreshStatusAndVitals();
+      }}
+      onOpenAgentRun={() => {
+        setDrawer({ kind: 'activity', tab: 'history' });
+        void ratCore.refreshHistory();
+      }}
+      onRunHandoff={() => void execution.handleRunHandoff()}
+      onRunTrim={() => void execution.handleRunTrim()}
+      onRefresh={() => {
+        void ratCore.refreshStatusAndVitals();
+        void ratCore.refreshHistory();
+        void fetchServerHealth();
+      }}
+      onNewConversation={() =>
+        setWorkspace((prev) => createConversation(prev, prev.activeProjectId))
+      }
+    />
+  );
+
+  const sharedConversationMain = (
+    <main className="rat-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
+      <ConversationView
+        projectName={activeProject?.name ?? 'Local Workspace'}
+        messages={activeConversation?.messages ?? []}
+        activeTask={ratCore.activeTask}
+        raceMode={raceMode}
+        selectedTraceMessageId={selectedTraceMessageId}
+        onInspectMessage={(messageId) => {
+          setSelectedTraceMessageId(messageId);
+          setDrawer({ kind: 'inspector' });
+        }}
+        onSaveToNote={(title, content, tags) => {
+          persistence.handleCreateNote(title, content, tags);
+          notify('Saved to Notes tool.');
+        }}
+        onOpenPage={() => {
+          if (enabledToolIds.includes('documents')) {
+            setDrawer({ kind: 'tool', toolId: 'documents' });
+          }
+        }}
+        onRunQuickPrompt={(prompt) => void execution.handleSendMessage(prompt)}
+        onOpenPalette={() => {
+          setPaletteScope('all');
+          setPaletteOpen(true);
+        }}
+        onToggleRaceMode={() => setRaceMode((v) => !v)}
+        onOpenVitals={() => setDrawer({ kind: 'activity', tab: 'health' })}
+        onOpenKnowledge={(tab) => {
+          const targetTool: ExternalToolId = tab ?? 'documents';
+          if (enabledToolIds.includes(targetTool)) {
+            setDrawer({ kind: 'tool', toolId: targetTool });
+          } else {
+            setDrawer({ kind: 'manage-tools' });
+          }
+        }}
+        onCheckUndoPatch={(id, patch) => void execution.handleCheckUndoPatch(id, patch)}
+        onApplyUndoPatch={(id, patch) => void execution.handleApplyUndoPatch(id, patch)}
+        onToggleSignMessage={handleToggleSignMessage}
+        hasGeminiKey={Boolean(serverHealth?.hasGeminiKey)}
+        docCount={docCount}
+      />
+    </main>
+  );
+
   return (
-    <div className="rat-desk-backdrop relative flex h-dvh w-full overflow-hidden text-[var(--ink)]">
-      {/* STATE A: Folded Centered Handcrafted Companion Card */}
-      {!expanded ? (
-        <div className="flex h-full w-full flex-col items-center justify-center px-4 py-6">
+    <div
+      data-posture={postureMode}
+      className="rat-desk-backdrop relative flex h-dvh w-full overflow-hidden text-[var(--ink)]"
+    >
+      {/* STATE 1: Ask-Only Centered Handcrafted Companion Card */}
+      {postureMode === 'companion' ? (
+        <CompanionCardSurface
+          runtimeName={companionRuntimeName}
+          runtimeQuota={companionRuntimeQuota}
+          prepaidQuota={ratCore.prepaidQuota}
+          activeThreadCount={activeThreadCount}
+          theme={theme}
+          onChangeTheme={setTheme}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenDebugTerminal={
+            debugTerminalAvailable ? () => setDrawer({ kind: 'debug-terminal' }) : undefined
+          }
+          onOpenSheet={() => setPostureMode('sheet')}
+          onExpand={() => setPostureMode('workbench')}
+        >
+          {sharedComposer('companion')}
+        </CompanionCardSurface>
+      ) : postureMode === 'sheet' ? (
+        /* STATE 2: Restored Middle Mode — Centered Floating Desk Sheet over Warm Linen Desk */
+        <div className="flex h-full w-full items-center justify-center overflow-hidden p-2.5 sm:p-5 md:p-7">
           <div
-            onPointerMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const pad = 88;
-              const xPct = Math.max(
-                14,
-                Math.min(86, ((e.clientX - rect.left + pad) / (rect.width + pad * 2)) * 100)
-              );
-              const yPct = Math.max(
-                16,
-                Math.min(84, ((e.clientY - rect.top + pad) / (rect.height + pad * 2)) * 100)
-              );
-              e.currentTarget.style.setProperty('--ink-x', `${xPct.toFixed(1)}%`);
-              e.currentTarget.style.setProperty('--ink-y', `${yPct.toFixed(1)}%`);
-            }}
-            onPointerLeave={(e) => {
-              e.currentTarget.style.setProperty('--ink-x', '50%');
-              e.currentTarget.style.setProperty('--ink-y', '50%');
-            }}
-            className="rat-companion-shell rat-surface-expand w-full max-w-[720px]"
+            data-testid="floating-sheet"
+            className="rat-floating-sheet rat-surface-expand flex h-full max-h-[840px] w-full max-w-[940px] flex-col overflow-hidden"
           >
-            <div aria-hidden="true" className="rat-companion-bleed" />
-            <div data-testid="companion-card" className="rat-companion-card w-full p-5 sm:p-6">
-              <div className="mb-4 flex items-center justify-between gap-3 border-b border-dashed border-[var(--border-ink)]/65 pb-3.5">
-                <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-                  <span className="font-hand text-[24px] leading-normal text-[var(--ink)]">
-                    rat desk
-                  </span>
-                  <span aria-hidden="true" className="text-[var(--border-ink)]">
-                    ·
-                  </span>
-                  <span className="truncate font-hand text-[15.5px] leading-normal text-[var(--ink-secondary)]">
-                    {companionRuntimeName}
-                    {companionRuntimeQuota ? (
-                      <span
-                        className={
-                          /\d/.test(companionRuntimeQuota)
-                            ? ' ml-1.5 font-mono-tabular text-[11px] leading-normal text-[var(--muted)]'
-                            : ' ml-1 text-[var(--muted)]'
-                        }
-                      >
-                        {companionRuntimeQuota === 'offline'
-                          ? '(offline)'
-                          : `· ${companionRuntimeQuota}`}
-                      </span>
-                    ) : null}
-                  </span>
-                  {ratCore.prepaidQuota && (
-                    <>
-                      <span aria-hidden="true" className="hidden text-[var(--border-ink)] sm:inline">
-                        ·
-                      </span>
-                      <span className="hidden items-baseline gap-1.5 sm:inline-flex">
-                        <span className="font-hand text-[15.5px] leading-normal text-[var(--ok)]">
-                          prepaid
-                        </span>
-                        <span className="font-mono-tabular text-[11px] leading-normal text-[var(--ok)]">
-                          {formatTokenCompact(ratCore.prepaidQuota.usedTokens)}/
-                          {formatTokenCompact(ratCore.prepaidQuota.balanceTokens)}
-                        </span>
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <SunMoonToggle theme={theme} onChange={setTheme} />
-
-                  <button
-                    type="button"
-                    data-testid="dock-fold-toggle"
-                    onClick={() => setExpanded(true)}
-                    className="rat-sticker-btn h-8 px-3.5"
-                  >
-                    <Maximize2 className="h-3 w-3 text-[var(--accent)]" />
-                    <span className="inline-flex items-baseline gap-1 font-hand text-[15.5px] leading-normal">
-                      <span>Expand</span>
-                      {activeThreadCount > 0 ? (
-                        <span className="font-mono-tabular text-[11px] leading-normal text-[var(--muted)]">
-                          · {activeThreadCount}
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="mb-4 space-y-1">
-                <h1 className="font-hand text-[29px] leading-[1.14] text-[var(--ink)] sm:text-[32px]">
-                  what should we build or verify next?
-                </h1>
-                <p className="text-[13px] leading-relaxed text-[var(--muted)]">
-                  Submit a prompt to open the full-height workbench, or press{' '}
-                  <kbd className="font-mono-tabular text-[11.5px] text-[var(--ink-secondary)]">
-                    ⌘K
-                  </kbd>{' '}
-                  to jump to threads and external tools.
-                </p>
-              </div>
-
-              {sharedComposer('companion')}
-            </div>
+            {sharedStatusBar}
+            {sharedConversationMain}
+            {sharedComposer('docked')}
           </div>
         </div>
       ) : (
-        /* STATE B: Unified Full-Height Workbench (100vh) */
+        /* STATE 3: Unified Full-Height Workbench (100dvh + Sidebar) */
         <div
           data-testid="expanded-workbench"
-          className={`${paperTearing ? 'rat-workbench-unfold' : 'rat-surface-expand'} flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]`}
+          className="rat-workbench-unfold flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
         >
           <WorkspaceSidebar
             open={sidebarOpen}
@@ -647,246 +831,60 @@ function RatDeskApp() {
           />
 
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <QuietStatusBar
-              projectName={activeProject?.name ?? 'Local Workspace'}
-              sidebarOpen={sidebarOpen}
-              onToggleSidebar={() => setSidebarOpen((v) => !v)}
-              status={ratCore.status}
-              pinnedLane={ratCore.pinnedLane}
-              prepaidQuota={ratCore.prepaidQuota}
-              loadingQuota={ratCore.loadingQuota}
-              quotaError={ratCore.quotaError}
-              onMutatePrepaidQuota={ratCore.mutatePrepaidQuota}
-              contextHealth={contextHealth}
-              activeTask={ratCore.activeTask}
-              lastRun={ratCore.lastRun}
-              runningHandoff={ratCore.runningHandoff}
-              runningTrim={ratCore.runningTrim}
-              refreshing={ratCore.loadingStatus || loadingHealth}
-              theme={theme}
-              onSetTheme={setTheme}
-              onOpenPalette={() => {
-                setPaletteScope('all');
-                setPaletteOpen(true);
-              }}
-              onOpenVitals={() => {
-                setDrawer({ kind: 'activity', tab: 'health' });
-                void ratCore.refreshStatusAndVitals();
-              }}
-              onOpenAgentRun={() => {
-                setDrawer({ kind: 'activity', tab: 'history' });
-                void ratCore.refreshHistory();
-              }}
-              onRunHandoff={() => void execution.handleRunHandoff()}
-              onRunTrim={() => void execution.handleRunTrim()}
-              onRefresh={() => {
-                void ratCore.refreshStatusAndVitals();
-                void ratCore.refreshHistory();
-                void fetchServerHealth();
-              }}
-              onNewConversation={() =>
-                setWorkspace((prev) => createConversation(prev, prev.activeProjectId))
-              }
-              onFoldToCompanion={() => setExpanded(false)}
-            />
-
-            <main className="rat-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
-              <ConversationView
-                projectName={activeProject?.name ?? 'Local Workspace'}
-                messages={activeConversation?.messages ?? []}
-                activeTask={ratCore.activeTask}
-                raceMode={raceMode}
-                selectedTraceMessageId={selectedTraceMessageId}
-                onInspectMessage={(messageId) => {
-                  setSelectedTraceMessageId(messageId);
-                  setDrawer({ kind: 'inspector' });
-                }}
-                onSaveToNote={(title, content, tags) => {
-                  persistence.handleCreateNote(title, content, tags);
-                  notify('Saved to Notes tool.');
-                }}
-                onOpenPage={() => {
-                  if (enabledToolIds.includes('documents')) {
-                    setDrawer({ kind: 'tool', toolId: 'documents' });
-                  }
-                }}
-                onRunQuickPrompt={(prompt) => void execution.handleSendMessage(prompt)}
-                onOpenPalette={() => {
-                  setPaletteScope('all');
-                  setPaletteOpen(true);
-                }}
-                onToggleRaceMode={() => setRaceMode((v) => !v)}
-                onOpenVitals={() => setDrawer({ kind: 'activity', tab: 'health' })}
-                onOpenKnowledge={(tab) => {
-                  const targetTool: ExternalToolId = tab ?? 'documents';
-                  if (enabledToolIds.includes(targetTool)) {
-                    setDrawer({ kind: 'tool', toolId: targetTool });
-                  } else {
-                    setDrawer({ kind: 'manage-tools' });
-                  }
-                }}
-                onCheckUndoPatch={(id, patch) => void execution.handleCheckUndoPatch(id, patch)}
-                onApplyUndoPatch={(id, patch) => void execution.handleApplyUndoPatch(id, patch)}
-                hasGeminiKey={Boolean(serverHealth?.hasGeminiKey)}
-                docCount={docCount}
-              />
-            </main>
-
+            {sharedStatusBar}
+            {sharedConversationMain}
             {sharedComposer('docked')}
           </div>
         </div>
       )}
 
-      {/* Consolidated Activity Drawer (Health & Quotas · Run History · Evolve) */}
-      <QuietSlideDrawer
-        open={drawer.kind === 'activity'}
-        title="Activity & Telemetry"
-        subtitle="rat_core"
-        icon={<Activity className="h-4 w-4 text-[var(--accent)]" />}
-        testId="vitals-drawer"
-        onClose={() => setDrawer({ kind: 'none' })}
-      >
-        <ErrorBoundary scopeLabel="Activity Drawer" compact onReset={() => setDrawer({ kind: 'none' })}>
-          <ActivityDrawer
-            activeTab={drawer.kind === 'activity' ? drawer.tab : 'health'}
-            onSelectTab={(tab) => setDrawer({ kind: 'activity', tab })}
-            core={ratCore}
-            health={serverHealth}
-            loadingHealth={loadingHealth}
-            onRefreshAll={() => {
-              void ratCore.refreshStatusAndVitals();
-              void ratCore.refreshHistory();
-              void fetchServerHealth();
-            }}
-            onSaveToNote={(title, content, tags) => {
-              persistence.handleCreateNote(title, content, tags);
-              notify('Saved to Notes tool.');
-            }}
-            onLoadPromptIntoComposer={(prompt) => {
-              setExpanded(true);
-              setDrawer({ kind: 'none' });
-              execution.setComposerText(prompt);
-              window.setTimeout(() => composerRef.current?.focus(), 60);
-              notify('Loaded task prompt into composer.');
-            }}
-          />
-        </ErrorBoundary>
-      </QuietSlideDrawer>
-
-      {/* Lazy-Loaded External Tool Panel Drawer */}
-      <QuietSlideDrawer
-        open={drawer.kind === 'tool'}
-        title={activeToolDrawerMeta?.name ?? 'External Tool'}
-        subtitle="external tool"
-        icon={
-          drawer.kind === 'tool' && drawer.toolId === 'documents' ? (
-            <BookOpen className="h-4 w-4 text-[var(--accent)]" />
-          ) : drawer.kind === 'tool' && drawer.toolId === 'notes' ? (
-            <StickyNote className="h-4 w-4 text-[var(--accent)]" />
-          ) : drawer.kind === 'tool' && drawer.toolId === 'translate' ? (
-            <Languages className="h-4 w-4 text-[var(--accent)]" />
-          ) : (
-            <Puzzle className="h-4 w-4 text-[var(--accent)]" />
-          )
-        }
-        testId="external-tool-drawer"
-        onClose={() => setDrawer({ kind: 'none' })}
-      >
-        <ErrorBoundary
-          scopeLabel={activeToolDrawerMeta?.name ?? 'External Tool'}
-          compact
-          onReset={() => setDrawer({ kind: 'none' })}
-        >
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center gap-2 text-[12.5px] text-[var(--muted)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading external tool…</span>
-              </div>
-            }
-          >
-            {drawer.kind === 'tool' && drawer.toolId === 'documents' && (
-              <DocumentsToolPanel
-                initialQuery={drawer.initialQuery}
-                host={toolHostBridge}
-                onDocCountChange={setDocCount}
-              />
-            )}
-            {drawer.kind === 'tool' && drawer.toolId === 'notes' && (
-              <NotesToolPanel
-                notes={notes}
-                onCreateNote={persistence.handleCreateNote}
-                onUpdateNote={persistence.handleUpdateNote}
-                onDeleteNote={persistence.handleDeleteNote}
-                host={toolHostBridge}
-              />
-            )}
-            {drawer.kind === 'tool' && drawer.toolId === 'translate' && (
-              <TranslateToolPanel initialText={drawer.initialQuery} host={toolHostBridge} />
-            )}
-          </Suspense>
-        </ErrorBoundary>
-      </QuietSlideDrawer>
-
-      {/* Manage External Tool Modules Drawer */}
-      <QuietSlideDrawer
-        open={drawer.kind === 'manage-tools'}
-        title="External Tools"
-        subtitle="modular registry"
-        icon={<Puzzle className="h-4 w-4 text-[var(--accent)]" />}
-        testId="manage-tools-drawer"
-        onClose={() => setDrawer({ kind: 'none' })}
-      >
-        <ErrorBoundary scopeLabel="Tool Registry" compact onReset={() => setDrawer({ kind: 'none' })}>
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center gap-2 text-[12.5px] text-[var(--muted)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading tool registry…</span>
-              </div>
-            }
-          >
-            <ToolModulesManager
-              tools={DEFAULT_EXTERNAL_TOOLS}
-              enabledIds={enabledToolIds}
-              onToggleTool={persistence.handleToggleTool}
-              onOpenTool={(toolId) => setDrawer({ kind: 'tool', toolId })}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      </QuietSlideDrawer>
-
-      {/* Execution Trace Inspector */}
-      <ExecutionInspector
-        open={drawer.kind === 'inspector'}
-        onClose={() => setDrawer({ kind: 'none' })}
-        message={inspectedMessage}
-        status={ratCore.status}
-        pinnedLane={ratCore.pinnedLane}
-        rawPreview={ratCore.rawPreview}
-        loadingRaw={ratCore.loadingRaw}
-        onFetchRawLog={(taskId) => void ratCore.inspectRawLog(taskId)}
-      />
-
-      {/* Global Command Palette (⌘K) */}
-      <CommandPalette
-        open={paletteOpen}
-        initialScope={paletteScope}
-        onClose={() => setPaletteOpen(false)}
-        onExecute={handleExecutePaletteItem}
+      {/* Consolidated Slide-Over Drawers, Lazy Tool Panels, Inspector & Palette */}
+      <DeskDrawerStack
+        drawer={drawer}
+        setDrawer={setDrawer}
+        ratCore={ratCore}
+        serverHealth={serverHealth}
+        loadingHealth={loadingHealth}
+        onRefreshAll={() => {
+          void ratCore.refreshStatusAndVitals();
+          void ratCore.refreshHistory();
+          void fetchServerHealth();
+        }}
+        notes={notes}
+        onCreateNote={persistence.handleCreateNote}
+        onUpdateNote={persistence.handleUpdateNote}
+        onDeleteNote={persistence.handleDeleteNote}
+        enabledToolIds={enabledToolIds}
+        enabledTools={enabledTools}
+        onToggleTool={persistence.handleToggleTool}
+        toolHostBridge={toolHostBridge}
+        onDocCountChange={setDocCount}
+        onLoadPromptIntoComposer={(prompt) => {
+          setExpanded(true);
+          setDrawer({ kind: 'none' });
+          execution.setComposerText(prompt);
+          window.setTimeout(() => composerRef.current?.focus(), 60);
+          notify('Loaded task prompt into composer.');
+        }}
+        notify={notify}
+        inspectedMessage={inspectedMessage}
+        paletteOpen={paletteOpen}
+        paletteScope={paletteScope}
+        onClosePalette={() => setPaletteOpen(false)}
+        onExecutePaletteItem={handleExecutePaletteItem}
+        shortcutsOpen={shortcutsOpen}
+        onCloseShortcuts={() => setShortcutsOpen(false)}
+        onTriggerShortcutAction={handleTriggerShortcutAction}
         projects={workspace.projects}
         activeProjectId={workspace.activeProjectId}
         conversations={workspace.conversations}
         activeConversationId={workspace.activeConversationId}
-        pinnedLane={ratCore.pinnedLane}
-        status={ratCore.status}
         raceMode={raceMode}
         raceLanes={raceLanes}
-        sheetOpen={expanded}
+        postureMode={postureMode}
         theme={theme}
         docCount={docCount}
-        noteCount={notes.length}
-        enabledTools={enabledTools}
+        debugTerminalAvailable={debugTerminalAvailable}
       />
 
       {/* Subtle completion toast */}

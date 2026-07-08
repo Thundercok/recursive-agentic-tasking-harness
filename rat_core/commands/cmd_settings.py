@@ -148,10 +148,36 @@ def _cmd_lean(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command("/diet")
+@command("/diet", args=("/diet",))
 def _cmd_diet(line: str, ctx: CommandContext) -> CommandResult | None:
-    print(format_diet_report(ctx.sessions.state.diet_stats))
+    store = ctx.engine.store
+    arg = line[5:].strip().lower()
+    if arg in ("off", "pause", "0", "false"):
+        ctx.sessions.state.diet_paused = True
+        store.save_state(ctx.sessions.state)
+        print(f"{C_WARN}  diet ▸ paused for this session (use `/diet on` to resume){RESET}")
+        return CommandResult()
+    if arg in ("on", "resume", "1", "true"):
+        ctx.sessions.state.diet_paused = False
+        store.save_state(ctx.sessions.state)
+        print(f"{C_OK}  diet ▸ auto (cache layout, multi-lang slicing & log compression active){RESET}")
+        return CommandResult()
+    if arg == "reset":
+        store.reset_diet_stats(ctx.sessions.state)
+        print(f"{C_MUTED}  diet ledger reset to 0{RESET}")
+        return CommandResult()
+    print(format_diet_report(ctx.sessions.state.diet_stats, paused=bool(ctx.sessions.state.diet_paused)))
     return CommandResult()
+
+
+@command("/raw", args=("/raw",))
+def _cmd_raw(line: str, ctx: CommandContext) -> CommandResult | None:
+    raw_p = line[4:].strip()
+    if not raw_p:
+        print(f"{C_MUTED}  usage: /raw <prompt>  (bypass automatic token diet for one turn){RESET}")
+        return CommandResult()
+    print(f"{C_WARN}  raw bypass ▸ sending full unedited context for this turn{RESET}")
+    return CommandResult(handled=True, ready_prompt=raw_p, bypass_diet=True)
 
 
 @command("/agent", "/a", args=("/agent", "/a"))

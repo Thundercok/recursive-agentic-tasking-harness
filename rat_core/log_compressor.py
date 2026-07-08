@@ -1,0 +1,268 @@
+"""Deterministic structural tool-output and log compressor (0 LLM tokens)."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_ANSI_ESC_RE = re.compile(r"\x1b[@-Z\\-_]")
+
+# Lines that indicate errors, failures, stack traces, diffs, or summaries we must ALWAYS keep
+_IMPORTANT_LINE_RE = re.compile(
+    r"(?:^|\b)(?:"
+    r"error(?:\[[^\]]+\])?:|failed|failure|fatal|panic|exception|traceback|assertionerror|"
+    r"typeerror|referenceerror|syntaxerror|nameerror|valueerror|runtimeerror|"
+    r"FAIL\b|✕|✗|✖|not ok \d+|--- FAIL:|thread '[^']+' panicked|"
+    r"Expected:|Received:|AssertionError|at line \d+|File \"[^\"]+\", line \d+|"
+    r"TS\d{4}:|error\[E\d{4}\]|^\s*E\s+|^\+\+\+ |^--- |^@@ "
+    r")",
+    re.IGNORECASE,
+)
+
+# Passing test / build chatter lines that are safe to fold into a compact tally
+_PASSING_TEST_LINE_RE = re.compile(
+    r"^(?:"
+    r"\s*(?:PASS|✓|✔|ok \d+|# pass\b|passed\b|test [A-Za-z0-9_:.<>/-]+ \.\.\. ok|--- PASS:|=== RUN\s+)|"
+    r"\s*[A-Za-z0-9_./-]+\.py::[A-Za-z0-9_:\[\]-]+\s+PASSED(?:\s+\[\s*\d+%\])?$|"
+    r"\s*(?:Compiling|Downloading|Fetching|Updating|Fresh|Checking|added \d+ packages|npm warn|added \d+ packages in)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_SUMMARY_LINE_RE = re.compile(
+    r"(?:"
+    r"\b\d+\s+(?:passed|failed|skipped|errors?)\b|"
+    r"test result:\s*(?:ok|FAILED)|"
+    r"Tests?\s+\d+\s+(?:passed|failed)|"
+    r"^(?:FAIL|ok)\s+\S+\s+[0-9.]+s|"
+    r"Command failed|exit code \d+|Exited with"
+    r")",
+    re.IGNORECASE,
+)
+
+_SPINNER_ONLY_RE = re.compile(r"^[\s⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-─=█▓▒░#.]+$")
+
+
+@dataclass(frozen=True)
+class LogCompressionResult:
+    text: str
+    compressed: bool
+    original_tokens: int
+    compressed_tokens: int
+    saved_tokens: int
+    note: str
+    folded_passing: int = 0
+    collapsed_repeats: int = 0
+    omitted_lines: int = 0
+
+
+def estimate_tokens(text: str) -> int:
+    if not text:
+        return 0
+    return max(1, (len(text) + 3) // 4)
+
+
+def strip_ansi_and_progress(raw: str) -> str:
+    """Remove ANSI escape codes and collapse carriage-return spinner overwrites."""
+    cleaned = _ANSI_OSC_RE.sub("", raw)
+    cleaned = _ANSI_CSI_RE.sub("", cleaned)
+    cleaned = _ANSI_ESC_RE.sub("", cleaned)
+    out_lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        if "\r" in raw_line:
+            parts = [p for p in raw_line.split("\r") if p.strip()]
+            raw_line = parts[-1] if parts else ""
+        if _SPINNER_ONLY_RE.match(raw_line) and len(raw_line.strip()) <= 60:
+            continue
+        out_lines.append(raw_line.rstrip())
+    return "\n".join(out_lines)
+
+
+def looks_like_log_or_tool_output(text: str) -> bool:
+    """Heuristic check for whether freeform text or an attachment is a verbose log/tool dump."""
+    if len(text) < 1200:
+        return False
+    lines = text.splitlines()
+    if len(lines) < 24:
+        # Very long minified JSON / lockfile line
+        return max((len(ln) for ln in lines), default=0) > 600
+    signals = 0
+    for ln in lines[:120]:
+        if _PASSING_TEST_LINE_RE.search(ln) or _IMPORTANT_LINE_RE.search(ln) or _SUMMARY_LINE_RE.search(ln):
+            signals += 1
+        elif "\x1b[" in ln or re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}", ln):
+            signals += 1
+    return signals >= 4
+
+
+def _collapse_consecutive_repeats(lines: list[str]) -> tuple[list[str], int]:
+    out: list[str] = []
+    collapsed = 0
+    i = 0
+    n = len(lines)
+    while i < n:
+        cur = lines[i]
+        norm = re.sub(r"\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)\b", "<N>", cur.strip())
+        run_len = 1
+        while i + run_len < n:
+            nxt_norm = re.sub(r"\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)\b", "<N>", lines[i + run_len].strip())
+            if nxt_norm == norm and cur.strip():
+                run_len += 1
+            else:
+                break
+        if run_len >= 3:
+            out.append(f"{cur}  [×{run_len}]")
+            collapsed += run_len - 1
+        else:
+            for k in range(run_len):
+                out.append(lines[i + k])
+        i += run_len
+    return out, collapsed
+
+
+def compress_tool_output(
+    raw_text: str,
+    *,
+    max_lines: int = 85,
+    max_chars: int = 6000,
+    min_chars_to_compress: int = 900,
+    label: str = "output",
+) -> LogCompressionResult:
+    """Deterministically compress verbose logs/test outputs while preserving failures and diffs."""
+    if not raw_text:
+        return LogCompressionResult("", False, 0, 0, 0, "")
+
+    orig_tokens = estimate_tokens(raw_text)
+    if len(raw_text) < min_chars_to_compress and "\x1b[" not in raw_text:
+        return LogCompressionResult(raw_text, False, orig_tokens, orig_tokens, 0, "")
+
+    cleaned = strip_ansi_and_progress(raw_text)
+    lines = cleaned.splitlines()
+
+    # Handle minified huge single-line JSON/blobs cleanly
+    if len(lines) <= 6 and len(cleaned) > max_chars:
+        head = cleaned[: max_chars // 2]
+        tail = cleaned[-(max_chars // 3) :]
+        omitted_chars = len(cleaned) - len(head) - len(tail)
+        compact = f"{head}\n... [omitted {omitted_chars:,} chars of {label} — resend with /raw for full blob] ...\n{tail}"
+        comp_tokens = estimate_tokens(compact)
+        saved = max(0, orig_tokens - comp_tokens)
+        return LogCompressionResult(
+            compact,
+            saved > 0,
+            orig_tokens,
+            comp_tokens,
+            saved,
+            f"trimmed huge blob ({omitted_chars:,} chars omitted)",
+        )
+
+    # Step 1: Collapse consecutive repeated lines
+    deduped_lines, collapsed_repeats = _collapse_consecutive_repeats(lines)
+
+    # Step 2: Fold passing test & build chatter while keeping failures + surrounding context
+    folded_passing = 0
+    important_indices: set[int] = set()
+    for idx, ln in enumerate(deduped_lines):
+        if _IMPORTANT_LINE_RE.search(ln) or _SUMMARY_LINE_RE.search(ln):
+            for near in range(max(0, idx - 2), min(len(deduped_lines), idx + 5)):
+                important_indices.add(near)
+
+    filtered: list[str] = []
+    pass_run = 0
+
+    def _flush_pass_run() -> None:
+        nonlocal pass_run, folded_passing
+        if pass_run >= 4:
+            filtered.append(f"... [{pass_run} passing/chatter lines folded] ...")
+            folded_passing += pass_run
+        elif pass_run > 0:
+            # Put back short runs verbatim (not worth folding)
+            for back_i in range(pass_run, 0, -1):
+                filtered.append(deduped_lines[cur_idx - back_i])
+        pass_run = 0
+
+    cur_idx = 0
+    for cur_idx, ln in enumerate(deduped_lines):
+        if cur_idx not in important_indices and _PASSING_TEST_LINE_RE.search(ln):
+            pass_run += 1
+            continue
+        if pass_run > 0:
+            _flush_pass_run()
+        filtered.append(ln)
+    cur_idx = len(deduped_lines)
+    if pass_run > 0:
+        _flush_pass_run()
+
+    # Step 3: If still longer than max_lines, keep head + all error/summary windows + tail
+    omitted_lines = 0
+    if len(filtered) > max_lines:
+        keep_idx: set[int] = set()
+        head_n = min(14, max_lines // 5)
+        tail_n = min(24, max_lines // 3)
+        for i in range(head_n):
+            keep_idx.add(i)
+        for i in range(max(0, len(filtered) - tail_n), len(filtered)):
+            keep_idx.add(i)
+        for i, ln in enumerate(filtered):
+            if _IMPORTANT_LINE_RE.search(ln) or _SUMMARY_LINE_RE.search(ln):
+                for near in range(max(0, i - 2), min(len(filtered), i + 5)):
+                    keep_idx.add(near)
+
+        # Enforce hard line ceiling while prioritizing errors + tail
+        if len(keep_idx) > max_lines:
+            ordered = sorted(keep_idx)
+            # Keep head, last half of error lines, and tail
+            head_part = ordered[:head_n]
+            tail_part = ordered[-(max_lines - len(head_part)) :]
+            keep_idx = set(head_part + tail_part)
+
+        framed: list[str] = []
+        gap = 0
+        for i, ln in enumerate(filtered):
+            if i in keep_idx:
+                if gap > 0:
+                    framed.append(f"... [omitted {gap} lines — use /raw to inspect full {label}] ...")
+                    omitted_lines += gap
+                    gap = 0
+                framed.append(ln)
+            else:
+                gap += 1
+        if gap > 0:
+            framed.append(f"... [omitted {gap} lines — use /raw to inspect full {label}] ...")
+            omitted_lines += gap
+        filtered = framed
+
+    compact = "\n".join(filtered).strip()
+    if len(compact) > max_chars:
+        head = compact[: max_chars // 2].rstrip()
+        tail = compact[-(max_chars // 2 - 120) :].lstrip()
+        omitted_chars = max(0, len(compact) - len(head) - len(tail))
+        compact = f"{head}\n... [omitted {omitted_chars:,} chars] ...\n{tail}"
+
+    comp_tokens = estimate_tokens(compact)
+    saved = max(0, orig_tokens - comp_tokens)
+    if saved <= 12:
+        return LogCompressionResult(raw_text, False, orig_tokens, orig_tokens, 0, "")
+
+    notes: list[str] = []
+    if folded_passing:
+        notes.append(f"{folded_passing} passing lines folded")
+    if collapsed_repeats:
+        notes.append(f"{collapsed_repeats} repeats collapsed")
+    if omitted_lines:
+        notes.append(f"{omitted_lines} middle lines omitted")
+    if not notes:
+        notes.append("ANSI & whitespace trimmed")
+
+    return LogCompressionResult(
+        text=compact,
+        compressed=True,
+        original_tokens=orig_tokens,
+        compressed_tokens=comp_tokens,
+        saved_tokens=saved,
+        note=", ".join(notes),
+        folded_passing=folded_passing,
+        collapsed_repeats=collapsed_repeats,
+        omitted_lines=omitted_lines,
+    )

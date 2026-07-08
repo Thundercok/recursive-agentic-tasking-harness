@@ -192,13 +192,21 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
     _submit_prompt(ctx, prompt_text, echo_user=True)
 
 
-def _submit_prompt(ctx: CommandContext, prompt_text: str, *, echo_user: bool = False) -> None:
+def _submit_prompt(
+    ctx: CommandContext,
+    prompt_text: str,
+    *,
+    echo_user: bool = False,
+    bypass_diet: bool = False,
+) -> None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     if echo_user:
         vis_p = prompt_text.split("\n[PINNED SCOPE:", 1)[0].strip()
         m_b = f"{_mode_badge(cfg.mode)} " if cfg.mode != "build" else ""
         print(f"\n{m_b}{C_ACCENT}{BOLD}❯{RESET} {C_BRIGHT}{BOLD}{vis_p}{RESET}")
-    status, qmsg, attached = ctx.runtime.submit(ctx.cwd, ctx.chat_id, prompt_text, config=cfg)
+    status, qmsg, attached = ctx.runtime.submit(
+        ctx.cwd, ctx.chat_id, prompt_text, config=cfg, bypass_diet=bypass_diet
+    )
     for fp, n_lines, trunc in attached:
         rel = str(fp.relative_to(ctx.cwd)) if fp.is_relative_to(ctx.cwd) else fp.name
         if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
@@ -207,7 +215,7 @@ def _submit_prompt(ctx: CommandContext, prompt_text: str, *, echo_user: bool = F
         else:
             t_note = " (truncated)" if trunc else ""
             print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note}){RESET}")
-    if status == "started" and ctx.sessions.state.assist_mode and "@" not in prompt_text:
+    if status == "started" and not bypass_diet and ctx.sessions.state.assist_mode and "@" not in prompt_text:
         _, radar_hits, _ = build_repo_radar(
             prompt_text,
             ctx.cwd,
@@ -272,7 +280,7 @@ async def _run_interactive(ctx: CommandContext) -> int:
         if res.exit_code is not None:
             return _graceful_exit(ctx)
         if res.ready_prompt:
-            _submit_prompt(ctx, res.ready_prompt, echo_user=True)
+            _submit_prompt(ctx, res.ready_prompt, echo_user=True, bypass_diet=res.bypass_diet)
             continue
         if res.inline_prompt:
             await _assist_and_submit_async(ctx, res.inline_prompt)
@@ -292,8 +300,10 @@ def _run_noninteractive(ctx: CommandContext) -> int:
         res = dispatch_command(line, ctx)
         if res.exit_code is not None:
             return _graceful_exit(ctx)
-        if res.inline_prompt:
-            _submit_prompt(ctx, res.inline_prompt)
+        if res.ready_prompt:
+            _submit_prompt(ctx, res.ready_prompt, bypass_diet=res.bypass_diet)
+        elif res.inline_prompt:
+            _submit_prompt(ctx, res.inline_prompt, bypass_diet=res.bypass_diet)
         elif not res.handled:
             _submit_prompt(ctx, line)
     while ctx.runtime.working_count() > 0:

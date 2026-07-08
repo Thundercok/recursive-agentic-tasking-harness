@@ -7,6 +7,15 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from rat_core.log_compressor import compress_tool_output, estimate_tokens, looks_like_log_or_tool_output
+from rat_core.multilang_slicer import (
+    MULTILANG_EXTS,
+    detect_language,
+    enclosing_code_symbol,
+    extract_multilang_symbol,
+    index_multilang_file,
+    multilang_code_outline,
+)
 from rat_core.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESET
 
 _AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
@@ -51,6 +60,19 @@ class SurgicalAttachmentResult:
     expanded_prompt: str
     attached: list[tuple[Path, int, bool]]
     tokens_saved: int
+    log_tokens_saved: int = 0
+    events: tuple[dict, ...] = ()
+
+
+def is_diet_bypassed(state: object | None = None, *, bypass_turn: bool = False) -> bool:
+    """Return True if automatic token-saving optimizations should be bypassed."""
+    if bypass_turn:
+        return True
+    if os.environ.get("WAKEUP_NO_DIET", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if state is not None and bool(getattr(state, "diet_paused", False)):
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -153,18 +175,43 @@ def expand_surgical_attachments(
     workdir: Path,
     max_bytes_per_file: int = 24_000,
     max_files: int = 4,
+    *,
+    bypass_diet: bool = False,
 ) -> SurgicalAttachmentResult:
-    """Resolve `@path[:start-end][#symbol]` or `/abs/path` with AST outline compression."""
+    """Resolve `@path[:start-end][#symbol]` or `/abs/path` with multi-language AST/outline and log compression."""
     candidates: list[str] = []
     for m in _AT_FILE_RE.finditer(prompt):
         candidates.append(m.group(1))
     for m in _ABS_PATH_RE.finditer(prompt):
         candidates.append(m.group(1))
 
-    if not candidates:
-        return SurgicalAttachmentResult(prompt, [], 0)
+    events: list[dict] = []
+    log_tokens_saved = 0
+    working_prompt = prompt
 
-    prompt_words = {w.lower() for w in _IDENT_RE.findall(prompt)}
+    # Compress oversized pasted log/tool dumps inside the prompt itself unless bypassed
+    if not bypass_diet and looks_like_log_or_tool_output(working_prompt):
+        log_res = compress_tool_output(working_prompt, label="pasted log")
+        if log_res.compressed and log_res.saved_tokens > 0:
+            working_prompt = log_res.text
+            log_tokens_saved += log_res.saved_tokens
+            events.append(
+                {
+                    "category": "log_compress_saved_tokens",
+                    "strategy": "log_compress",
+                    "label": "pasted terminal/test log",
+                    "original_tokens": log_res.original_tokens,
+                    "compressed_tokens": log_res.compressed_tokens,
+                    "saved_tokens": log_res.saved_tokens,
+                    "language": "log",
+                    "preview_note": log_res.note,
+                }
+            )
+
+    if not candidates:
+        return SurgicalAttachmentResult(working_prompt, [], 0, log_tokens_saved, tuple(events))
+
+    prompt_words = {w.lower() for w in _IDENT_RE.findall(working_prompt)}
     attached: list[tuple[Path, int, bool]] = []
     blocks: list[str] = []
     seen: set[tuple[Path, str]] = set()
@@ -207,6 +254,9 @@ def expand_surgical_attachments(
             full_text = raw_bytes.decode("utf-8", errors="replace")
             all_lines = full_text.splitlines()
             rel = str(p.relative_to(workdir)) if p.is_relative_to(workdir) else str(p)
+            ext = p.suffix.lower()
+            lang = detect_language(p)
+            orig_toks = estimate_tokens(full_text)
 
             if slice_spec is not None:
                 s_i, e_i = slice_spec
@@ -214,25 +264,117 @@ def expand_surgical_attachments(
                 body = "\n".join(f"L{idx}: {all_lines[idx - 1]}" for idx in range(s_i, e_i + 1))
                 blocks.append(f"--- File: {rel}:{s_i}-{e_i} ---\n{body}")
                 attached.append((p, max(0, e_i - s_i + 1), True))
-                tokens_saved += max(0, (len(raw_bytes) - len(body.encode("utf-8"))) // 4)
-            elif sym_spec is not None and p.suffix.lower() == ".py":
-                found = _extract_python_symbol(full_text, sym_spec)
+                saved = max(0, orig_toks - estimate_tokens(body))
+                tokens_saved += saved
+                if saved > 0:
+                    events.append(
+                        {
+                            "category": "slice_saved_tokens",
+                            "strategy": "code_slice",
+                            "label": f"{rel}:{s_i}-{e_i}",
+                            "original_tokens": orig_toks,
+                            "compressed_tokens": estimate_tokens(body),
+                            "saved_tokens": saved,
+                            "language": lang,
+                            "preview_note": f"line slice ({e_i - s_i + 1}/{len(all_lines)} lines)",
+                        }
+                    )
+            elif sym_spec is not None and (ext == ".py" or ext in MULTILANG_EXTS):
+                found = (
+                    _extract_python_symbol(full_text, sym_spec)
+                    if ext == ".py"
+                    else extract_multilang_symbol(full_text, sym_spec, lang)
+                )
                 if found is not None:
                     s_ln, e_ln, body = found
                     blocks.append(f"--- File: {rel}#{sym_spec} (L{s_ln}-{e_ln}) ---\n{body}")
                     attached.append((p, e_ln - s_ln + 1, True))
-                    tokens_saved += max(0, (len(raw_bytes) - len(body.encode("utf-8"))) // 4)
+                    comp_toks = estimate_tokens(body)
+                    saved = max(0, orig_toks - comp_toks)
+                    tokens_saved += saved
+                    if saved > 0:
+                        events.append(
+                            {
+                                "category": "slice_saved_tokens",
+                                "strategy": "code_slice",
+                                "label": f"{rel}#{sym_spec}",
+                                "original_tokens": orig_toks,
+                                "compressed_tokens": comp_toks,
+                                "saved_tokens": saved,
+                                "language": lang,
+                                "preview_note": f"{lang} symbol slice (L{s_ln}-{e_ln} of {len(all_lines)})",
+                            }
+                        )
                     continue
                 # Fallback to bounded slice if symbol not found
                 truncated = len(raw_bytes) > max_bytes_per_file
                 text = raw_bytes[:max_bytes_per_file].decode("utf-8", errors="replace")
                 blocks.append(f"--- File: {rel} ---\n{text}")
                 attached.append((p, len(text.splitlines()), truncated))
-            elif p.suffix.lower() == ".py" and len(all_lines) > 180:
+            elif not bypass_diet and ext == ".py" and len(all_lines) > 180:
                 outline = _python_ast_outline(full_text, prompt_words)
                 blocks.append(f"--- File: {rel} (AST condensed from {len(all_lines)} lines) ---\n{outline}")
                 attached.append((p, len(outline.splitlines()), True))
-                tokens_saved += max(0, (len(raw_bytes) - len(outline.encode("utf-8"))) // 4)
+                comp_toks = estimate_tokens(outline)
+                saved = max(0, orig_toks - comp_toks)
+                tokens_saved += saved
+                if saved > 0:
+                    events.append(
+                        {
+                            "category": "slice_saved_tokens",
+                            "strategy": "code_slice",
+                            "label": rel,
+                            "original_tokens": orig_toks,
+                            "compressed_tokens": comp_toks,
+                            "saved_tokens": saved,
+                            "language": "python",
+                            "preview_note": f"Python AST outline ({len(outline.splitlines())}/{len(all_lines)} lines)",
+                        }
+                    )
+            elif not bypass_diet and ext in MULTILANG_EXTS and len(all_lines) > 180:
+                outline = multilang_code_outline(full_text, lang, prompt_words)
+                blocks.append(f"--- File: {rel} ({lang} outline condensed from {len(all_lines)} lines) ---\n{outline}")
+                attached.append((p, len(outline.splitlines()), True))
+                comp_toks = estimate_tokens(outline)
+                saved = max(0, orig_toks - comp_toks)
+                tokens_saved += saved
+                if saved > 0:
+                    events.append(
+                        {
+                            "category": "slice_saved_tokens",
+                            "strategy": "code_slice",
+                            "label": rel,
+                            "original_tokens": orig_toks,
+                            "compressed_tokens": comp_toks,
+                            "saved_tokens": saved,
+                            "language": lang,
+                            "preview_note": f"{lang} outline ({len(outline.splitlines())}/{len(all_lines)} lines)",
+                        }
+                    )
+            elif not bypass_diet and (ext in {".log", ".out", ".txt"} or looks_like_log_or_tool_output(full_text)):
+                comp = compress_tool_output(full_text, label=rel)
+                if comp.compressed and comp.saved_tokens > 0:
+                    blocks.append(f"--- File: {rel} (log compressed: {comp.note}) ---\n{comp.text}")
+                    attached.append((p, len(comp.text.splitlines()), True))
+                    log_tokens_saved += comp.saved_tokens
+                    events.append(
+                        {
+                            "category": "log_compress_saved_tokens",
+                            "strategy": "log_compress",
+                            "label": rel,
+                            "original_tokens": comp.original_tokens,
+                            "compressed_tokens": comp.compressed_tokens,
+                            "saved_tokens": comp.saved_tokens,
+                            "language": "log",
+                            "preview_note": comp.note,
+                        }
+                    )
+                    continue
+                truncated = len(raw_bytes) > max_bytes_per_file
+                text = raw_bytes[:max_bytes_per_file].decode("utf-8", errors="replace")
+                note = " (truncated)" if truncated else ""
+                blocks.append(f"--- File: {rel}{note} ---\n{text}")
+                attached.append((p, len(text.splitlines()), truncated))
             else:
                 truncated = len(raw_bytes) > max_bytes_per_file
                 text = raw_bytes[:max_bytes_per_file].decode("utf-8", errors="replace")
@@ -243,11 +385,13 @@ def expand_surgical_attachments(
             continue
 
     if not blocks:
-        return SurgicalAttachmentResult(prompt, [], 0)
+        return SurgicalAttachmentResult(working_prompt, [], 0, log_tokens_saved, tuple(events))
     return SurgicalAttachmentResult(
-        f"{prompt}\n\nAttached files:\n" + "\n\n".join(blocks),
+        f"{working_prompt}\n\nAttached files:\n" + "\n\n".join(blocks),
         attached,
         tokens_saved,
+        log_tokens_saved,
+        tuple(events),
     )
 
 
@@ -469,8 +613,22 @@ def scout_candidate_targets(
 
     dirty_map = _git_dirty_hunks(workdir)
     rel_files = _list_scout_files(workdir)
-    indexed_py: dict[str, _IndexedPyFile] = {}
+    indexed_files: dict[str, object] = {}
     by_span: dict[tuple[str, int, int], CandidateTarget] = {}
+
+    def _index_any_code(rel: str, p: Path):
+        if rel in indexed_files:
+            return indexed_files[rel]
+        ext = p.suffix.lower()
+        idx_obj = _index_py_file(workdir, rel, p) if ext == ".py" else index_multilang_file(workdir, rel, p)
+        if idx_obj is not None:
+            indexed_files[rel] = idx_obj
+        return idx_obj
+
+    def _enclosing_any(idx_obj, line_no: int):
+        if isinstance(idx_obj, _IndexedPyFile):
+            return _enclosing_py_symbol(idx_obj, line_no)
+        return enclosing_code_symbol(idx_obj, line_no)
 
     def _put_hit(cand: CandidateTarget) -> None:
         k = (cand.rel_path, cand.start_line, cand.end_line)
@@ -480,10 +638,9 @@ def scout_candidate_targets(
 
     for rel, ln in tb_refs:
         p = workdir / rel
-        idx_f = _index_py_file(workdir, rel, p) if p.suffix.lower() == ".py" else None
+        idx_f = _index_any_code(rel, p) if p.suffix.lower() in _CODE_EXTS else None
         if idx_f is not None:
-            indexed_py[rel] = idx_f
-            sym = _enclosing_py_symbol(idx_f, ln)
+            sym = _enclosing_any(idx_f, ln)
             if sym is not None:
                 slice_toks = max(20, (sym.end_line - sym.start_line + 1) * 10)
                 _put_hit(
@@ -532,25 +689,23 @@ def scout_candidate_targets(
             if kw == stem_l or kw in path_segs:
                 file_score += 3
 
-        if p.suffix.lower() == ".py":
-            idx_f = indexed_py.get(rel) or _index_py_file(workdir, rel, p)
-            if idx_f is None:
-                continue
-            indexed_py[rel] = idx_f
-            py_sym_hits = 0
+        idx_f = _index_any_code(rel, p)
+        if idx_f is not None:
+            sym_hits = 0
             for sym in idx_f.symbols:
                 n_low = sym.qualname.lower()
+                s_low = sym.short_name.lower()
                 sym_only = 0
                 for ct in explicit_terms:
                     ct_segs = _split_ident_segments(ct)
-                    if ct == n_low:
+                    if ct == n_low or ct == s_low:
                         sym_only += 12
                     elif ct_segs and ct_segs <= sym.segs:
                         sym_only += 8
                     elif ct in sym.segs and ct not in _STOPWORDS:
                         sym_only += 5
                 for kw in plain_keywords:
-                    if kw == n_low:
+                    if kw == n_low or kw == s_low:
                         sym_only += 7
                     elif kw in sym.segs:
                         sym_only += 4
@@ -572,8 +727,8 @@ def scout_candidate_targets(
                             preview=sym.signature,
                         )
                     )
-                    py_sym_hits += 1
-            if py_sym_hits == 0 and file_score >= 7:
+                    sym_hits += 1
+            if sym_hits == 0 and file_score >= 7:
                 _put_hit(
                     CandidateTarget(
                         rel_path=rel,
@@ -600,14 +755,14 @@ def scout_candidate_targets(
                 )
             )
 
-    # 1-hop caller enrichment for top symbol hit
+    # 1-hop caller enrichment for top symbol hit (across Python, TS, JS, Rust, Go)
     ranked_now = sorted(by_span.values(), key=lambda h: h.score, reverse=True)
     if ranked_now and ranked_now[0].symbol and ranked_now[0].score >= 10:
         best = ranked_now[0]
         callee_t = best.symbol.split(".")[-1].lower()
         callers_added = 0
-        for rel, idx_f in indexed_py.items():
-            for sym in idx_f.symbols:
+        for rel, idx_f in indexed_files.items():
+            for sym in idx_f.symbols:  # type: ignore[attr-defined]
                 if (rel, sym.qualname) == (best.rel_path, best.symbol):
                     continue
                 if callee_t in sym.callees:
@@ -619,7 +774,7 @@ def scout_candidate_targets(
                             start_line=sym.start_line,
                             end_line=sym.end_line,
                             score=max(7, best.score - 4),
-                            est_saved_tokens=max(0, idx_f.total_toks - slice_toks),
+                            est_saved_tokens=max(0, idx_f.total_toks - slice_toks),  # type: ignore[attr-defined]
                             source="caller",
                             preview=f"calls {best.symbol.split('.')[-1]}() · {sym.signature}",
                         )
@@ -633,10 +788,10 @@ def scout_candidate_targets(
     if include_ambient:
         for rel, spans in dirty_map.items():
             p = workdir / rel
-            idx_f = indexed_py.get(rel) or (_index_py_file(workdir, rel, p) if p.suffix.lower() == ".py" else None)
+            idx_f = _index_any_code(rel, p) if p.suffix.lower() in _CODE_EXTS else None
             for s_ln, e_ln in spans[:2]:
                 if idx_f is not None:
-                    sym = _enclosing_py_symbol(idx_f, s_ln)
+                    sym = _enclosing_any(idx_f, s_ln)
                     if sym is not None:
                         slice_toks = max(20, (sym.end_line - sym.start_line + 1) * 10)
                         _put_hit(
@@ -646,7 +801,7 @@ def scout_candidate_targets(
                                 start_line=sym.start_line,
                                 end_line=sym.end_line,
                                 score=9,
-                                est_saved_tokens=max(0, idx_f.total_toks - slice_toks),
+                                est_saved_tokens=max(0, idx_f.total_toks - slice_toks),  # type: ignore[attr-defined]
                                 source="diff",
                                 preview=f"modified in git diff · {sym.signature}",
                             )
@@ -732,25 +887,30 @@ def detect_local_action(prompt: str) -> tuple[str, str] | None:
     return None
 
 
-def format_diet_report(stats: dict[str, int] | None) -> str:
+def format_diet_report(stats: dict[str, int] | None, *, paused: bool = False) -> str:
     d = stats or {}
     lean = int(d.get("lean_saved_tokens") or 0)
     cache = int(d.get("cache_read_tokens") or 0)
+    dedup = int(d.get("dedup_saved_tokens") or 0)
     slc = int(d.get("slice_saved_tokens") or 0)
     rad = int(d.get("radar_saved_tokens") or 0)
+    logc = int(d.get("log_compress_saved_tokens") or 0)
     loc = int(d.get("local_intercept_saved_tokens") or 0)
     ho = int(d.get("handoff_saved_tokens") or 0)
-    tot = lean + cache + slc + rad + loc + ho
+    tot = lean + cache + dedup + slc + rad + logc + loc + ho
+    status_tag = f" {C_WARN}[paused]{RESET}" if paused else f" {C_OK}[auto]{RESET}"
     lines = [
-        f"{BOLD}Token Diet Ledger{RESET}",
-        f"{C_MUTED}" + ("─" * 48) + f"{RESET}",
-        f"  {C_ACCENT}lean skill strip:{RESET}    {lean:>9,} tok",
-        f"  {C_OK}kv cache hits:{RESET}       {cache:>9,} tok",
-        f"  {C_WARN}surgical slicing:{RESET}    {slc:>9,} tok",
-        f"  {C_ACCENT}repo radar:{RESET}          {rad:>9,} tok",
-        f"  {C_ARCH}local intercepts:{RESET}    {loc:>9,} tok",
-        f"  {C_ASK}handoff compactions:{RESET} {ho:>9,} tok",
-        f"{C_MUTED}" + ("─" * 48) + f"{RESET}",
-        f"  {BOLD}{C_OK}total saved:{RESET}         {tot:>9,} tok",
+        f"{BOLD}Token Diet Ledger{RESET}{status_tag}",
+        f"{C_MUTED}" + ("─" * 52) + f"{RESET}",
+        f"  {C_OK}kv cache hits:{RESET}         {cache:>9,} tok",
+        f"  {C_OK}turn/attach dedup:{RESET}     {dedup:>9,} tok",
+        f"  {C_WARN}multi-lang slicing:{RESET}    {slc:>9,} tok",
+        f"  {C_ACCENT}repo radar:{RESET}            {rad:>9,} tok",
+        f"  {C_ACCENT}log compression:{RESET}       {logc:>9,} tok",
+        f"  {C_ACCENT}lean skill strip:{RESET}      {lean:>9,} tok",
+        f"  {C_ARCH}local intercepts:{RESET}      {loc:>9,} tok",
+        f"  {C_ASK}handoff compactions:{RESET}   {ho:>9,} tok",
+        f"{C_MUTED}" + ("─" * 52) + f"{RESET}",
+        f"  {BOLD}{C_OK}total saved:{RESET}           {tot:>9,} tok",
     ]
     return "\n".join(lines)

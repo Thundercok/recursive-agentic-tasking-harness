@@ -31,7 +31,9 @@ class WakeupState:
     conversation_turn_counts: dict[str, int] | None = None
     lean_mode: bool = True
     assist_mode: bool = True
+    diet_paused: bool = False
     diet_stats: dict[str, int] | None = None
+    diet_events: list[dict] | None = None
     recent_projects: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
@@ -130,7 +132,9 @@ class WorkspaceStore(QuotaCache):
                 conversation_turn_counts={str(k): int(v) for k, v in data.get("conversation_turn_counts", {}).items()} if isinstance(data.get("conversation_turn_counts"), dict) else {},
                 lean_mode=bool(data.get("lean_mode", True)),
                 assist_mode=bool(data.get("assist_mode", True)),
+                diet_paused=bool(data.get("diet_paused", False)),
                 diet_stats={str(k): int(v) for k, v in data.get("diet_stats", {}).items()} if isinstance(data.get("diet_stats"), dict) else {},
+                diet_events=[x for x in data.get("diet_events") if isinstance(x, dict)][-20:] if isinstance(data.get("diet_events"), list) else [],
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
@@ -178,7 +182,9 @@ class WorkspaceStore(QuotaCache):
                     "conversation_turn_counts": state.conversation_turn_counts or {},
                     "lean_mode": state.lean_mode,
                     "assist_mode": state.assist_mode,
+                    "diet_paused": state.diet_paused,
                     "diet_stats": state.diet_stats or {},
+                    "diet_events": (state.diet_events or [])[-20:],
                     "recent_projects": (state.recent_projects or [])[:12],
                     "active_chats": state.active_chats or {},
                     "conversation_ids": state.conversation_ids or {},
@@ -587,4 +593,49 @@ class WorkspaceStore(QuotaCache):
             ds = dict(state.diet_stats or {})
             ds[category] = int(ds.get(category) or 0) + int(tokens)
             state.diet_stats = ds
+            self.save_state(state)
+
+    def record_diet_event(
+        self,
+        state: WakeupState,
+        *,
+        category: str,
+        strategy: str,
+        label: str,
+        original_tokens: int,
+        compressed_tokens: int,
+        saved_tokens: int,
+        language: str = "",
+        preview_note: str = "",
+    ) -> None:
+        if saved_tokens <= 0:
+            return
+        with self._lock:
+            ds = dict(state.diet_stats or {})
+            ds[category] = int(ds.get(category) or 0) + int(saved_tokens)
+            ds["baseline_input_tokens"] = int(ds.get("baseline_input_tokens") or 0) + max(
+                int(original_tokens), int(saved_tokens)
+            )
+            state.diet_stats = ds
+            evs = list(state.diet_events or [])
+            evs.append(
+                {
+                    "id": f"de-{uuid.uuid4().hex[:8]}",
+                    "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "strategy": strategy,
+                    "label": label[:96],
+                    "original_tokens": max(0, int(original_tokens)),
+                    "compressed_tokens": max(0, int(compressed_tokens)),
+                    "saved_tokens": max(0, int(saved_tokens)),
+                    "language": language,
+                    "preview_note": preview_note[:140],
+                }
+            )
+            state.diet_events = evs[-20:]
+            self.save_state(state)
+
+    def reset_diet_stats(self, state: WakeupState) -> None:
+        with self._lock:
+            state.diet_stats = {}
+            state.diet_events = []
             self.save_state(state)

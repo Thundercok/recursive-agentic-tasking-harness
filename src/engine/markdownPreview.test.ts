@@ -45,6 +45,8 @@ describe('markdownPreview parser', () => {
     assert.equal(sanitizeMarkdownHref('https://example.com/docs'), 'https://example.com/docs');
     assert.equal(sanitizeMarkdownHref('mailto:test@example.com'), 'mailto:test@example.com');
     assert.equal(sanitizeMarkdownHref('javascript:alert(1)'), null);
+    assert.equal(sanitizeMarkdownHref('JaVaScRiPt:alert(1)'), null);
+    assert.equal(sanitizeMarkdownHref('vbscript:msgbox(1)'), null);
     assert.equal(sanitizeMarkdownHref('data:text/html,<script>alert(1)</script>'), null);
 
     const safeTokens = parseInlineMarkdown('[Tài liệu](https://example.com) và [XSS](javascript:alert(1))');

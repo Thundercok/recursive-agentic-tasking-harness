@@ -39,6 +39,7 @@ const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads
 
 function GroupIcon({ group, id }: { group: PaletteGroup; id: string }) {
   if (id === 'act-toggle-race') return <Swords className="h-3.5 w-3.5 text-[var(--accent)]" />;
+  if (id === 'drawer-debug-terminal') return <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Tools') return <Puzzle className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Agent Lanes') return <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />;
   if (group === 'Projects') return <Folder className="h-3.5 w-3.5 text-[var(--accent)]" />;
@@ -82,10 +83,12 @@ export function CommandPalette({
       buildInput.raceMode,
       buildInput.raceLanes,
       buildInput.sheetOpen,
+      buildInput.postureMode,
       buildInput.theme,
       buildInput.docCount,
       buildInput.noteCount,
       buildInput.enabledTools,
+      buildInput.debugTerminalEnabled,
     ]
   );
 
@@ -327,7 +330,7 @@ export function CommandPalette({
         {/* Calm keyboard footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--bg-elevated)]/45 px-4 py-2 font-mono-tabular text-[10.5px] text-[var(--muted)] sm:px-5">
           <span>↑↓ navigate · ↵ run · esc close</span>
-          <span>⌘K palette · ⌘P projects · ⌘O threads · ⌘B notebooks · ⌘I trace</span>
+          <span>⌘K palette · ⌘P projects · ⌘O threads · ⌘/ shortcuts</span>
         </div>
       </div>
     </div>

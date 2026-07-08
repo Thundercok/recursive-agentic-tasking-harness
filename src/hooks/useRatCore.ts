@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  fetchDietStatus,
   fetchPrepaidQuota,
   fetchRatCoreModels,
+  normalizeRatCoreDietSavings,
   normalizeRatCoreEvolve,
   normalizeRatCoreHistory,
   normalizeRatCoreRunResponse,
   normalizeRatCoreStatus,
   normalizeRatCoreVitals,
   requestRatCoreTrim,
+  updateDietSettings,
   updatePrepaidQuota,
   type AgentSubView,
   type PrepaidQuotaSnapshot,
+  type RatCoreDietSavings,
   type RatCoreEvolveReport,
   type RatCoreHandoffResponse,
   type RatCoreHistoryResponse,
@@ -62,11 +66,13 @@ export interface UseRatCoreReturn {
   status: RatCoreStatus | null;
   vitals: RatCoreVitals | null;
   prepaidQuota: PrepaidQuotaSnapshot | null;
+  dietLedger: RatCoreDietSavings | null;
   history: RatCoreHistoryResponse | null;
   evolve: RatCoreEvolveReport | null;
 
   loadingStatus: boolean;
   loadingQuota: boolean;
+  loadingDiet: boolean;
   quotaError: string | null;
   loadingHistory: boolean;
   loadingEvolve: boolean;
@@ -87,6 +93,9 @@ export interface UseRatCoreReturn {
 
   refreshStatusAndVitals: () => Promise<void>;
   refreshPrepaidQuota: () => Promise<void>;
+  refreshDietStatus: () => Promise<void>;
+  mutateDietSettings: (payload: { dietPaused?: boolean; resetStats?: boolean }) => Promise<void>;
+  ingestDietSnapshot: (raw: unknown) => void;
   mutatePrepaidQuota: (payload: {
     balanceTokens?: number;
     topUpTokens?: number;
@@ -103,6 +112,7 @@ export interface UseRatCoreReturn {
     model?: string;
     effort?: string;
     mode?: string;
+    bypassDiet?: boolean;
     signal?: AbortSignal;
   }) => Promise<RatCoreRunResponse>;
   runHandoff: () => Promise<RatCoreHandoffResponse>;
@@ -125,11 +135,13 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const [status, setStatus] = useState<RatCoreStatus | null>(null);
   const [vitals, setVitals] = useState<RatCoreVitals | null>(null);
   const [prepaidQuota, setPrepaidQuota] = useState<PrepaidQuotaSnapshot | null>(null);
+  const [dietLedger, setDietLedger] = useState<RatCoreDietSavings | null>(null);
   const [history, setHistory] = useState<RatCoreHistoryResponse | null>(null);
   const [evolve, setEvolve] = useState<RatCoreEvolveReport | null>(null);
 
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [loadingQuota, setLoadingQuota] = useState(false);
+  const [loadingDiet, setLoadingDiet] = useState(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [loadingEvolve, setLoadingEvolve] = useState(false);
@@ -176,6 +188,42 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, []);
 
+  const refreshDietStatus = useCallback(async () => {
+    setLoadingDiet(true);
+    try {
+      const snap = await fetchDietStatus();
+      if (snap) {
+        setDietLedger(snap);
+      }
+    } finally {
+      setLoadingDiet(false);
+    }
+  }, []);
+
+  const mutateDietSettings = useCallback(
+    async (payload: { dietPaused?: boolean; resetStats?: boolean }) => {
+      setLoadingDiet(true);
+      try {
+        const snap = await updateDietSettings(payload);
+        if (snap) {
+          setDietLedger(snap);
+          setStatus((prev) => (prev ? { ...prev, diet_savings: snap } : prev));
+        }
+      } finally {
+        setLoadingDiet(false);
+      }
+    },
+    []
+  );
+
+  const ingestDietSnapshot = useCallback((raw: unknown) => {
+    const normalized = normalizeRatCoreDietSavings(raw);
+    if (normalized) {
+      setDietLedger(normalized);
+      setStatus((prev) => (prev ? { ...prev, diet_savings: normalized } : prev));
+    }
+  }, []);
+
   const mutatePrepaidQuota = useCallback(
     async (payload: { balanceTokens?: number; topUpTokens?: number; resetUsage?: boolean }) => {
       setLoadingQuota(true);
@@ -195,14 +243,22 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const refreshStatusAndVitals = useCallback(async () => {
     setLoadingStatus(true);
     setLoadingQuota(true);
+    setLoadingDiet(true);
     try {
-      const [statusRes, vitalsRes, quotaSnap] = await Promise.all([
+      const [statusRes, vitalsRes, quotaSnap, dietSnap] = await Promise.all([
         fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null),
         fetch('/api/rat-core/vitals').then((r) => r.json()).catch(() => null),
         fetchPrepaidQuota(),
+        fetchDietStatus(),
       ]);
-      setStatus(normalizeRatCoreStatus(statusRes));
+      const normStatus = normalizeRatCoreStatus(statusRes);
+      setStatus(normStatus);
       setVitals(normalizeRatCoreVitals(vitalsRes));
+      if (dietSnap) {
+        setDietLedger(dietSnap);
+      } else if (normStatus.diet_savings) {
+        setDietLedger(normStatus.diet_savings);
+      }
       if (quotaSnap) {
         setPrepaidQuota(quotaSnap);
         setQuotaError(null);
@@ -212,6 +268,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     } finally {
       setLoadingStatus(false);
       setLoadingQuota(false);
+      setLoadingDiet(false);
     }
   }, []);
 
@@ -318,6 +375,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       model?: string;
       effort?: string;
       mode?: string;
+      bypassDiet?: boolean;
       signal?: AbortSignal;
     }): Promise<RatCoreRunResponse> => {
       clearPhaseTimers();
@@ -367,6 +425,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
         model: effectiveModel,
         effort: effectiveEffort,
         mode: effectiveMode,
+        bypassDiet: opts.bypassDiet === true,
       });
 
       try {
@@ -545,10 +604,12 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     status,
     vitals,
     prepaidQuota,
+    dietLedger,
     history,
     evolve,
     loadingStatus,
     loadingQuota,
+    loadingDiet,
     quotaError,
     loadingHistory,
     loadingEvolve,
@@ -566,6 +627,9 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     loadingRaw,
     refreshStatusAndVitals,
     refreshPrepaidQuota,
+    refreshDietStatus,
+    mutateDietSettings,
+    ingestDietSnapshot,
     mutatePrepaidQuota,
     refreshHistory,
     refreshEvolve,

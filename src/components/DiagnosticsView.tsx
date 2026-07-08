@@ -13,6 +13,7 @@ import {
 import type { UseRatCoreReturn } from '../hooks/useRatCore';
 import {
   formatQuotaCompact,
+  formatQuotaEtaCompact,
   formatTokensCompact,
   mapVitalsLevelToHealth,
   type RatCoreLaneSelection,
@@ -27,6 +28,7 @@ export interface ServerHealthInfo {
   pythonRunner: string | null;
   workspaceStorage?: string;
   model: string;
+  debugTerminalEnabled?: boolean;
 }
 
 interface DiagnosticsViewProps {
@@ -187,7 +189,7 @@ export function DiagnosticsView({
                           )}
                         </td>
                         <td className="px-3.5 py-2.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             {pct !== null && rt.available && (
                               <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--bg-elevated)]">
                                 <div
@@ -199,6 +201,14 @@ export function DiagnosticsView({
                             <span className="font-mono-tabular text-[11.5px] text-[var(--ink-secondary)]">
                               {formatQuotaCompact(rt)}
                             </span>
+                            {formatQuotaEtaCompact(rt.eta_seconds) && (
+                              <span
+                                className="font-mono-tabular text-[11px] text-[var(--muted)]"
+                                title="Estimated run-out time at recent 90m pace"
+                              >
+                                · {formatQuotaEtaCompact(rt.eta_seconds)}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-3.5 py-2.5 text-[12px] text-[var(--muted)]">

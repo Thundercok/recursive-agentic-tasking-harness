@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import {
   parseMarkdownBlocks,
+  sanitizeMarkdownHref,
   tokenizeCodeLine,
   type InlineToken,
   type SyntaxTokenKind,

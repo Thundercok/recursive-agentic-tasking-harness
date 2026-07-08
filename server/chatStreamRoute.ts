@@ -1,0 +1,290 @@
+import type { Express } from 'express';
+import { ALLOWED_RAT_CORE_AGENTS, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
+import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
+import { recordPrepaidUsage } from './localStore.ts';
+import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
+import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
+import type { AiRoutesDeps } from './aiRoutes.ts';
+
+export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
+  // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat_core fallback)
+  app.post('/api/chat/stream', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      messages?: Array<{ role?: string; content?: string }>;
+      message?: string;
+      history?: Array<{ role?: string; content?: string }>;
+      attachments?: Array<{ name?: string; mimeType?: string; data?: string; textExcerpt?: string }>;
+      images?: Array<{ name?: string; mimeType?: string; data?: string }>;
+      textExcerpts?: Array<{ name?: string; excerpt?: string }>;
+      projectName?: string;
+      mode?: string;
+      docNames?: string[];
+      bypassDiet?: boolean;
+      projectContext?: {
+        projectName?: string;
+        docNames?: string[];
+        activeLane?: string;
+      };
+    };
+
+    const combinedRawMessages: Array<{ role?: string; content?: string }> = Array.isArray(body.messages)
+      ? body.messages
+      : [
+          ...(Array.isArray(body.history) ? body.history : []),
+          ...(typeof body.message === 'string' && body.message.trim()
+            ? [{ role: 'user', content: body.message }]
+            : []),
+        ];
+
+    const cleanedMessages: Array<{ role: 'user' | 'model'; content: string }> = combinedRawMessages
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+      .slice(-16)
+      .map((m) => ({
+        role: m.role === 'assistant' || m.role === 'model' ? ('model' as const) : ('user' as const),
+        content: (m.content ?? '').trim().slice(0, 16000),
+      }));
+
+    if (cleanedMessages.length === 0) {
+      res.status(400).json({ error: 'At least one message is required.' });
+      return;
+    }
+
+    const effBypass = Boolean(body.bypassDiet) || isWebDietPaused();
+
+    const activeLaneHint =
+      typeof body.projectContext?.activeLane === 'string' &&
+      body.projectContext.activeLane !== 'auto' &&
+      ALLOWED_RAT_CORE_AGENTS.has(body.projectContext.activeLane.trim().toLowerCase())
+        ? body.projectContext.activeLane.trim().toLowerCase()
+        : null;
+
+    const hasGeminiKey = Boolean(getGeminiApiKey());
+
+    if (!hasGeminiKey) {
+      const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
+      if (deps.hasRatCore && latestUserMsg) {
+        const coreChatScript = [
+          'import json, sys',
+          'from pathlib import Path',
+          'from rat_core.config import load_config',
+          'from rat_core.engine import WakeupEngine',
+          'payload = json.loads(sys.stdin.read() or "{}")',
+          'prompt = str(payload.get("prompt") or "").strip()',
+          'preferred = payload.get("preferred")',
+          'workdir = Path(payload.get("workdir") or ".").resolve()',
+          'eng = WakeupEngine(load_config())',
+          'runtimes = eng.probe_runtimes()',
+          'avail = [r for r in runtimes if r.available]',
+          'if not avail:',
+          '    print(json.dumps({"ok": False, "reason": "no_local_runtime"}))',
+          '    sys.exit(0)',
+          'try:',
+          '    dec = eng.choose_agent(prompt=prompt, preferred=preferred, runtimes=runtimes)',
+          '    outcome = eng.execute_once(dec.agent, prompt, workdir, use_worktree=False, triaged_local=dec.triaged_local)',
+          '    print(json.dumps({',
+          '        "ok": True,',
+          '        "agent": outcome.result.agent_name,',
+          '        "version": outcome.result.agent_version or "cli",',
+          '        "response": (outcome.response_text or "")[:12000],',
+          '        "tokens": int(outcome.result.tokens or 0),',
+          '    }, ensure_ascii=False))',
+          'except Exception as exc:',
+          '    print(json.dumps({"ok": False, "reason": str(exc)}))',
+        ].join('\n');
+
+        const coreFallback = await deps.runRatCorePython(
+          coreChatScript,
+          { prompt: latestUserMsg, preferred: activeLaneHint, workdir: ROOT_DIR },
+          45000
+        );
+        const coreData = coreFallback.ok
+          ? (coreFallback.data as {
+              ok?: boolean;
+              agent?: string;
+              version?: string;
+              response?: string;
+              tokens?: number;
+            })
+          : null;
+
+        if (coreData?.ok && typeof coreData.response === 'string' && coreData.response.trim()) {
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.flushHeaders?.();
+
+          const modelLabel = `${coreData.agent || 'rat_core'} (${coreData.version || 'prepaid'})`;
+          const text = coreData.response.trim();
+          const billed =
+            typeof coreData.tokens === 'number' && coreData.tokens > 0
+              ? coreData.tokens
+              : Math.max(1, Math.round((latestUserMsg.length + text.length) / 4));
+          recordPrepaidUsage('chat', billed, modelLabel);
+          res.write(
+            `data: ${JSON.stringify({ type: 'delta', text, delta: text, model: modelLabel })}\n\n`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'done', done: true, model: modelLabel, tokens: billed })}\n\n`
+          );
+          res.end();
+          return;
+        }
+      }
+
+      res.status(503).json({
+        code: 'NO_GEMINI_KEY',
+        error:
+          'No GEMINI_API_KEY or local CLI runtime (ollama, claude, gemini) is configured on the server yet. Add GEMINI_API_KEY in server secrets to enable streaming chat.',
+      });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let clientDisconnected = false;
+    req.on('close', () => {
+      clientDisconnected = true;
+    });
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (!clientDisconnected && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      const ai = getAiClient();
+      const normalizedAttachments: Array<{
+        name?: string;
+        mimeType?: string;
+        data?: string;
+        textExcerpt?: string;
+      }> = Array.isArray(body.attachments)
+        ? body.attachments.slice(0, 6)
+        : [
+            ...(Array.isArray(body.images) ? body.images : []),
+            ...(Array.isArray(body.textExcerpts)
+              ? body.textExcerpts.map((e) => ({ name: e.name, textExcerpt: e.excerpt }))
+              : []),
+          ].slice(0, 6);
+
+      const rawDocNames = body.projectContext?.docNames ?? body.docNames;
+      const docSummary =
+        Array.isArray(rawDocNames) && rawDocNames.length > 0
+          ? rawDocNames.slice(0, 8).join(', ')
+          : 'none';
+      const projectName =
+        body.projectContext?.projectName?.trim() || body.projectName?.trim() || 'Local Workspace';
+      const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'build';
+
+      const dietRes = optimizeChatTurnForCacheAndDiet({
+        messages: cleanedMessages,
+        attachments: normalizedAttachments,
+        projectName,
+        mode: rawMode,
+        docSummary,
+        bypassDiet: effBypass,
+      });
+
+      let activeModel = MODEL;
+      let outputChars = 0;
+      let reportedTokens = 0;
+      let cachedTokens = 0;
+
+      const streamFromModel = async (targetModel: string) => {
+        const stream = await ai.models.generateContentStream({
+          model: targetModel,
+          contents: dietRes.contents,
+          config: { systemInstruction: dietRes.systemInstruction },
+        });
+        for await (const chunk of stream) {
+          if (clientDisconnected || res.writableEnded) break;
+          const chunkUsage = (
+            chunk as {
+              usageMetadata?: {
+                totalTokenCount?: number;
+                cachedContentTokenCount?: number;
+              };
+            }
+          ).usageMetadata;
+          if (typeof chunkUsage?.totalTokenCount === 'number' && chunkUsage.totalTokenCount > 0) {
+            reportedTokens = chunkUsage.totalTokenCount;
+          }
+          if (
+            typeof chunkUsage?.cachedContentTokenCount === 'number' &&
+            chunkUsage.cachedContentTokenCount > 0
+          ) {
+            cachedTokens = Math.max(cachedTokens, chunkUsage.cachedContentTokenCount);
+          }
+          const delta = chunk.text;
+          if (delta) {
+            outputChars += delta.length;
+            writeEvent({ type: 'delta', text: delta, delta, model: targetModel });
+          }
+        }
+      };
+
+      try {
+        await streamFromModel(MODEL);
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+        if (isRateLimit && outputChars === 0 && !clientDisconnected) {
+          activeModel = FREE_FALLBACK_MODEL;
+          await streamFromModel(FREE_FALLBACK_MODEL);
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      if (!clientDisconnected && !res.writableEnded) {
+        const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
+        const billedTokens =
+          reportedTokens > 0
+            ? reportedTokens
+            : Math.max(1, Math.round((inputChars + outputChars) / 4));
+        recordPrepaidUsage('chat', billedTokens, activeModel);
+
+        const hasSavingsToRecord =
+          !effBypass &&
+          (dietRes.totalSavedTokens > 0 || cachedTokens > 0 || dietRes.baselineInputTokens > 0);
+        const updatedLedger = hasSavingsToRecord
+          ? recordWebDietSavings({
+              dedupSavedTokens: dietRes.dedupSavedTokens,
+              sliceSavedTokens: dietRes.sliceSavedTokens,
+              logSavedTokens: dietRes.logSavedTokens,
+              cacheReadTokens: cachedTokens,
+              baselineInputTokens: dietRes.baselineInputTokens,
+              events: dietRes.events,
+            })
+          : undefined;
+
+        writeEvent({
+          type: 'diet',
+          bypassed: effBypass,
+          savedTokens: dietRes.totalSavedTokens + cachedTokens,
+          dedupSavedTokens: dietRes.dedupSavedTokens,
+          sliceSavedTokens: dietRes.sliceSavedTokens,
+          logSavedTokens: dietRes.logSavedTokens,
+          cacheReadTokens: cachedTokens,
+          events: dietRes.events,
+          ledger: updatedLedger,
+        });
+
+        writeEvent({ type: 'done', done: true, model: activeModel, tokens: billedTokens });
+        res.end();
+      }
+    } catch (err) {
+      const formatted = formatApiError(err);
+      writeEvent({ type: 'error', message: formatted.message, status: formatted.status });
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+}

@@ -13,7 +13,7 @@ interface PaperTearTransitionProps {
 export function PaperTearTransition({ active, onComplete }: PaperTearTransitionProps) {
   useEffect(() => {
     if (!active) return;
-    const timer = window.setTimeout(onComplete, 480);
+    const timer = window.setTimeout(onComplete, 600);
     return () => window.clearTimeout(timer);
   }, [active, onComplete]);
 
@@ -27,11 +27,13 @@ export function PaperTearTransition({ active, onComplete }: PaperTearTransitionP
     'M60,0 L16,0 L28,26 L18,54 L34,88 L20,118 L31,152 L17,186 L33,224 L19,258 L30,296 L16,332 L35,368 L21,406 L32,444 L17,482 L34,518 L19,558 L30,596 L16,634 L33,672 L20,710 L31,748 L17,786 L34,824 L19,862 L31,900 L18,938 L32,972 L20,1000 L60,1000 Z';
 
   const fiberFlecks = [
-    { top: '18%', delay: '35ms', dx: '-26px', dy: '-10px', rot: '-24deg', size: 6 },
-    { top: '34%', delay: '60ms', dx: '30px', dy: '-14px', rot: '28deg', size: 5 },
-    { top: '52%', delay: '45ms', dx: '-34px', dy: '12px', rot: '-35deg', size: 7 },
-    { top: '67%', delay: '75ms', dx: '28px', dy: '16px', rot: '22deg', size: 5 },
-    { top: '81%', delay: '55ms', dx: '-22px', dy: '14px', rot: '-18deg', size: 6 },
+    { top: '14%', delay: '25ms', dx: '-28px', dy: '-12px', rot: '-24deg', size: 5 },
+    { top: '26%', delay: '50ms', dx: '32px', dy: '-8px', rot: '26deg', size: 6 },
+    { top: '41%', delay: '38ms', dx: '-36px', dy: '10px', rot: '-34deg', size: 7 },
+    { top: '55%', delay: '65ms', dx: '34px', dy: '14px', rot: '22deg', size: 5 },
+    { top: '69%', delay: '48ms', dx: '-26px', dy: '16px', rot: '-20deg', size: 6 },
+    { top: '80%', delay: '78ms', dx: '24px', dy: '18px', rot: '18deg', size: 4 },
+    { top: '89%', delay: '60ms', dx: '-20px', dy: '12px', rot: '-16deg', size: 5 },
   ];
 
   return (
@@ -106,8 +108,11 @@ export function PaperTearTransition({ active, onComplete }: PaperTearTransitionP
         </svg>
       </div>
 
+      {/* Soft warm linen glow parting down the center seam */}
+      <div className="rat-tear-seam-glow absolute inset-y-0 left-1/2 w-10" />
+
       {/* Brief vertical perforation crease snapping open */}
-      <div className="rat-tear-seam-line absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 border-l-2 border-dashed border-[var(--border-strong)]" />
+      <div className="rat-tear-seam-line absolute inset-y-0 left-1/2 w-[2px] border-l-2 border-dashed border-[var(--border-strong)]" />
 
       {/* Subtle torn cotton-paper flecks drifting from the seam */}
       {fiberFlecks.map((f, idx) => (
