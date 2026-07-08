@@ -39,6 +39,7 @@ from rat.lanes import canonical, quota_pool
 from rat import model_ladder
 from rat.ledger import extract_diff_events, extract_ollama_events, render_state_block
 from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, denied_dicts, score_candidate
+from rat.log import warn
 from rat.log_compressor import estimate_tokens
 from rat.prompt_cache import (
     clear_session_fingerprints,
@@ -1195,7 +1196,7 @@ class WakeupEngine:
         if on_event:
             on_event({"phase": "worktree", "detail": f"preparing {total} isolated worktrees", "completedLanes": 0, "totalLanes": total})
 
-        def run_lane(agent: str) -> TurnOutcome:
+        def run_lane(agent: str) -> TurnOutcome | None:
             nonlocal completed
             started = __import__("time").monotonic()
             if on_event:
@@ -1210,8 +1211,18 @@ class WakeupEngine:
                 if on_event:
                     clean = (summary or detail or verb).strip().splitlines()[0][:64]
                     on_event({"phase": "running", "lane": agent, "laneStatus": "running", "detail": f"{agent}: {clean}", "completedLanes": completed, "totalLanes": total})
-            outcome = self.execute_once(agent, prompt, workdir, budget, model, True, False, None, False,
-                                        effort=effort, mode=mode, on_progress=progress, on_tool=tool, on_step=step)
+            try:
+                outcome = self.execute_once(agent, prompt, workdir, budget, model, True, False, None, False,
+                                            effort=effort, mode=mode, on_progress=progress, on_tool=tool, on_step=step)
+            except Exception as exc:  # one lane crashing must not discard the other lanes' finished work
+                warn("race: lane %s crashed: %s", agent, exc)
+                with lock:
+                    completed += 1
+                    done = completed
+                if on_event:
+                    on_event({"phase": "verifying" if done >= total else "running", "lane": agent, "laneStatus": "error",
+                              "detail": f"{agent}: crashed ({type(exc).__name__})", "completedLanes": done, "totalLanes": total})
+                return None
             with lock:
                 completed += 1
                 done = completed
@@ -1220,7 +1231,10 @@ class WakeupEngine:
             return outcome
 
         with ThreadPoolExecutor(max_workers=len(agents)) as pool:
-            outcomes = [f.result() for f in [pool.submit(run_lane, agent) for agent in agents]]
+            results = [f.result() for f in [pool.submit(run_lane, agent) for agent in agents]]
+        outcomes = [o for o in results if o is not None]
+        if not outcomes:
+            raise RuntimeError("every race lane crashed: " + ", ".join(agents))
         winner = max(outcomes, key=score_candidate)
         if on_event:
             on_event({"phase": "verifying", "detail": "scoring verified candidates", "completedLanes": total, "totalLanes": total})
