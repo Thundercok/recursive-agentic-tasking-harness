@@ -184,7 +184,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
         rows.append(f"{C_WARN}! {len(claims)} unverified claims{RESET}")
     if out.verdict.unsupported_claims:
         hints.append("/why")
-    elif out.verdict.status != "verified" and (chk is None or chk.passed):
+    elif out.verdict.status != "verified" and (chk is None or chk.passed) and res.stopped_reason != "turn_cap":
         rows.append(f"{C_WARN}! {out.verdict.summary}{RESET}")
 
     from rat_core.permissions import parse_denials
@@ -202,6 +202,9 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
         hints.append("/sub")
     if "escalation" in out.epistemic_note and not out.escalated_from:
         rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
+    if res.stopped_reason == "turn_cap" and out.ladder_offer is None:
+        why = f" ({res.stopped_detail})" if res.stopped_detail else ""
+        rows.append(f"{C_WARN}! stopped at turn safety cap{why} — send \"continue\" to resume{RESET}")
 
     asks = _reply_asks(out.response_text or "", {p for p, _, _ in files})
     if asks:

@@ -41,17 +41,22 @@ class DedupResult:
 _SESSION_FINGERPRINTS: dict[str, dict[str, FingerprintEntry]] = {}
 # Process-local resumed-conversation context hashes: conv_key -> {"state": sha, "instructions": sha}
 _RESUMED_CONTEXT_HASHES: dict[str, dict[str, str]] = {}
+# Process-local resumed-conversation radar targets: conv_key -> {(rel_path_lower, symbol_lower), ...}
+_RESUMED_RADAR_TARGETS: dict[str, set[tuple[str, str]]] = {}
 
 
 def clear_session_fingerprints(session_id: str | None = None) -> None:
     if session_id is None:
         _SESSION_FINGERPRINTS.clear()
         _RESUMED_CONTEXT_HASHES.clear()
+        _RESUMED_RADAR_TARGETS.clear()
     else:
         _SESSION_FINGERPRINTS.pop(session_id, None)
         prefix = f"{session_id}:"
         for k in [k for k in _RESUMED_CONTEXT_HASHES if k.startswith(prefix)]:
             _RESUMED_CONTEXT_HASHES.pop(k, None)
+        for k in [k for k in _RESUMED_RADAR_TARGETS if k.startswith(prefix)]:
+            _RESUMED_RADAR_TARGETS.pop(k, None)
 
 
 def filter_unchanged_resumed_context(
@@ -96,6 +101,25 @@ def record_resumed_context(
         entry["state"] = content_sha256(state_block.strip())
     if project_instructions.strip():
         entry["instructions"] = content_sha256(project_instructions.strip())
+
+
+def get_seen_radar_targets(conv_key: str) -> frozenset[tuple[str, str]]:
+    """Return `(rel_path_lower, symbol_lower)` radar targets already injected on `conv_key`."""
+    if not conv_key:
+        return frozenset()
+    return frozenset(_RESUMED_RADAR_TARGETS.get(conv_key, ()))
+
+
+def record_radar_targets(conv_key: str, targets: list[object]) -> None:
+    """Remember radar targets injected on `conv_key` so resumed turns skip duplicates."""
+    if not conv_key or not targets:
+        return
+    seen = _RESUMED_RADAR_TARGETS.setdefault(conv_key, set())
+    for h in targets:
+        rel = str(getattr(h, "rel_path", "") or "").strip().lower()
+        sym = str(getattr(h, "symbol", "") or "").strip().lower()
+        if rel:
+            seen.add((rel, sym))
 
 
 def content_sha256(text: str) -> str:

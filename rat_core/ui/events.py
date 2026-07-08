@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from rat_core.pastes import collapse
-from rat_core.engine import WakeupEngine
+from rat_core.engine import WakeupEngine, _plain_stdout_fallback
 
 from rat_core.runtime import (
     ExecutionManager,
@@ -232,12 +232,13 @@ class ShellEventView:
         if out is None:
             return
         body, ask = parse_ask(out.response_text or "")
+        is_cap_stop = out.result.stopped_reason == "turn_cap"
         if not ev.had_streamed_output:
             if body:
                 write_fn(f"\n{render_markdown_ansi(body)}")
-            elif not ask and out.result.stderr.strip():
+            elif not ask and not is_cap_stop and out.result.stderr.strip():
                 write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
-        elif out.result.exit_code != 0 and out.result.stderr.strip():
+        elif out.result.exit_code != 0 and not is_cap_stop and out.result.stderr.strip():
             write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
 
         if ask is not None:
@@ -268,8 +269,10 @@ class ShellEventView:
                 write_fn(f"\n{format_turn_footer(fin.outcome)}")
             else:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
-                if turns and turns[-1].response.strip():
-                    write_fn(f"\n{render_reply_ansi(turns[-1].response)}")
+                if turns:
+                    clean_resp = _plain_stdout_fallback(turns[-1].response)
+                    if clean_resp:
+                        write_fn(f"\n{render_reply_ansi(clean_resp)}")
                     write_fn(f"\n  {C_OK}✓{RESET} {C_TEXT}{turns[-1].agent}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)

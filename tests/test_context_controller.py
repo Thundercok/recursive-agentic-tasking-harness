@@ -236,3 +236,239 @@ def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: P
     assert calls[1][0] == "agy-conv-1"
     assert "[SESSION STATE LEDGER" not in calls[1][1]
     assert "[WORKING SET DIGEST]" not in calls[1][1]
+
+
+def test_agy_extracts_cache_read_and_uncached_tokens_streaming_and_sync(tmp_path: Path, monkeypatch) -> None:
+    import json
+    from rat_core.adapters.agy import AgyAdapter
+    from rat_core.adapters.base import Budget
+
+    stub = tmp_path / "agy"
+    stub.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        "if '--version' in args:\n"
+        "    print('agy 1.0'); sys.exit(0)\n"
+        "if 'stream-json' in args:\n"
+        "    print(json.dumps({'event': 'init', 'conversation_id': 'c-stream'}))\n"
+        "    print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'agent_response', 'text_delta': 'hi', 'usage': {'input_tokens': 2000, 'cache_read_tokens': 38000, 'output_tokens': 100}}}))\n"
+        "    print(json.dumps({'event': 'result', 'result': {'conversation_id': 'c-stream', 'response': 'hi', 'usage': {'total_tokens': 40100, 'cache_read_tokens': 38000}}}))\n"
+        "else:\n"
+        "    print(json.dumps({'conversation_id': 'c-sync', 'response': 'ok', 'usage': {'total_tokens': 30000, 'input_tokens': 5000, 'cache_read_tokens': 24800, 'output_tokens': 200}}))\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    adapter = AgyAdapter(binary=str(stub))
+
+    res_stream = adapter.run("hello", tmp_path, Budget(max_seconds=15), on_delta=lambda _s: None)
+    assert res_stream.tokens == 40_100
+    assert res_stream.cache_read_tokens == 38_000
+    assert res_stream.uncached_tokens == 2_100
+    assert res_stream.context_tokens == 40_100
+
+    res_sync = adapter.run("hello", tmp_path, Budget(max_seconds=15))
+    assert res_sync.tokens == 30_000
+    assert res_sync.cache_read_tokens == 24_800
+    assert res_sync.uncached_tokens == 5_200
+    assert res_sync.context_tokens == 30_000
+
+
+def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.context_controller import default_turn_caps
+    from rat_core.ui.blocks import format_turn_footer
+
+    monkeypatch.delenv("AGENT_P_TURN_TOKEN_CAP", raising=False)
+    monkeypatch.delenv("AGENT_P_MAX_MODEL_CALLS", raising=False)
+    assert default_turn_caps("ask", "routine") == (250_000, 12)
+    assert default_turn_caps("build", "light") == (200_000, 20)
+    assert default_turn_caps("build", "routine") == (500_000, 40)
+    assert default_turn_caps("build", "complex") == (1_000_000, 60)
+
+    monkeypatch.setenv("AGENT_P_TURN_TOKEN_CAP", "0")
+    monkeypatch.setenv("AGENT_P_MAX_MODEL_CALLS", "8")
+    assert default_turn_caps("build", "routine") == (None, 8)
+
+    # execute_once attaches default safety caps to the adapter Budget when no explicit Budget is passed
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    seen_budgets = []
+
+    class _CapStubAdapter:
+        def run(self, task, workdir, budget, **_kw):
+            seen_budgets.append(budget)
+            return AgentResult(
+                stdout="ok", stderr="", exit_code=1, diff="", agent_name="agy-claude",
+                tokens=12_000, uncached_tokens=12_000, cache_read_tokens=0,
+                context_tokens=12_000, conversation_id="conv-cap",
+                stopped_reason="turn_cap", stopped_detail="model call cap 40 reached",
+            )
+
+    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: _CapStubAdapter())
+    eng.execute_once("agy-claude", "inspect module", tmp_path, use_worktree=False, mode="build")
+    assert seen_budgets[0].turn_token_cap is None
+    assert seen_budgets[0].max_model_calls == 8
+
+    # execute_chat_turn preserves explicit 0 cache_read_tokens (not None) and footer surfaces safety cap stop
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("agy-claude", "t", ()))
+    st = eng.store.load_state()
+    out = eng.execute_chat_turn("inspect module", tmp_path, "c-cap", st, pinned_agent="agy-claude", extract_state=False)
+    turns = eng.store.load_turns(tmp_path, chat_id="c-cap")
+    assert turns[-1].cache_read_tokens == 0
+    footer = format_turn_footer(out)
+    assert "safety cap (model call cap 40 reached)" in footer
+
+
+def test_resumed_thread_deduplicates_repo_radar_targets(tmp_path: Path, monkeypatch) -> None:
+    clear_session_fingerprints()
+    monkeypatch.delenv("WAKEUP_NO_ASSIST", raising=False)
+    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
+    (tmp_path / "billing.py").write_text(
+        "def calculate_invoice_total(items):\n    return sum(items)\n",
+        encoding="utf-8",
+    )
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("agy-claude", "t", ()))
+    prompts: list[str] = []
+
+    def fake_once(agent, prompt, conversation_id=None, **_kw):
+        prompts.append(prompt)
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent,
+                          conversation_id=conversation_id or "conv-radar")
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "looks good")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+
+    # Turn 1 (fresh): Repo Radar injects billing.py#calculate_invoice_total
+    eng.execute_chat_turn("check calculate_invoice_total in billing.py", tmp_path, "c-rad", st, pinned_agent="agy-claude", extract_state=False)
+    assert "[REPO RADAR" in prompts[0]
+    assert "calculate_invoice_total" in prompts[0]
+
+    # Intervening unrelated turns push Turn 1 outside recent_turns[-2:]
+    eng.execute_chat_turn("what is two plus two", tmp_path, "c-rad", st, pinned_agent="agy-claude", extract_state=False)
+    eng.execute_chat_turn("what is three plus three", tmp_path, "c-rad", st, pinned_agent="agy-claude", extract_state=False)
+
+    # Turn 4 (same resumed conv_id): already-injected radar target is deduplicated
+    eng.execute_chat_turn("update calculate_invoice_total in billing.py", tmp_path, "c-rad", st, pinned_agent="agy-claude", extract_state=False)
+    assert "[REPO RADAR" not in prompts[3]
+
+
+def test_warm_pool_respects_fresh_reset_and_cid_switch(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.adapters.base import Budget
+    from rat_core.warm_pool import WarmProcessPool
+
+    fake_warm = tmp_path / "fake_warm_reset.py"
+    fake_warm.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "cid = None\n"
+        "for i, a in enumerate(sys.argv):\n"
+        "    if a == '--conversation' and i + 1 < len(sys.argv):\n"
+        "        cid = sys.argv[i + 1]\n"
+        "if not cid:\n"
+        "    cid = f'conv-{os.getpid()}'\n"
+        "print(json.dumps({'event': 'init', 'conversation_id': cid}), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    if not line.strip(): continue\n"
+        "    print(json.dumps({'event': 'result', 'result': {'conversation_id': cid, 'status': 'SUCCESS', "
+        "'response': f'pid={os.getpid()} cid={cid}', 'usage': {'total_tokens': 100}}}), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_warm.chmod(0o755)
+    monkeypatch.setattr("rat_core.warm_pool.shutil.which", lambda _b: str(fake_warm))
+
+    pool = WarmProcessPool()
+    try:
+        r1, _ = pool.run_turn("s1", "agy", "agy-gemini", tmp_path, None, None, "build", True, None, "t1", Budget())
+        # Same conversation_id reuses the warm process
+        r2, _ = pool.run_turn("s1", "agy", "agy-gemini", tmp_path, None, None, "build", True, r1.conversation_id, "t2", Budget())
+        assert r1.response_text == r2.response_text
+        # Passing conversation_id=None after a reset closes the warm process and starts a fresh chat
+        r3, _ = pool.run_turn("s1", "agy", "agy-gemini", tmp_path, None, None, "build", True, None, "t3", Budget())
+        assert r3.conversation_id != r1.conversation_id
+        assert r3.response_text != r1.response_text
+    finally:
+        pool.close_all()
+
+
+def test_engine_closes_warm_session_on_surgical_reset(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
+    monkeypatch.setenv("AGENT_P_ROTATE_TOKENS", "100000")
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("agy-gemini", "t", ()))
+    closed: list[str] = []
+    monkeypatch.setattr(eng.warm_pool, "close_session", lambda key: closed.append(key))
+
+    seen_convs: list[str | None] = []
+
+    def fake_once(agent, prompt, conversation_id=None, **_kw):
+        seen_convs.append(conversation_id)
+        res = AgentResult(
+            stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent,
+            context_tokens=150_000, conversation_id=conversation_id or "conv-fresh",
+        )
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "done")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.store.set_conversation_id(tmp_path, "agy-gemini", "conv-bloated", st, chat_id="c-rst")
+    eng.execute_chat_turn("turn 1", tmp_path, "c-rst", st, pinned_agent="agy-gemini", extract_state=False)
+    assert not closed
+    eng.execute_chat_turn("turn 2", tmp_path, "c-rst", st, pinned_agent="agy-gemini", extract_state=False)
+    assert len(closed) == 1
+    assert seen_convs == ["conv-bloated", None]
+
+
+def test_ndjson_stdout_never_leaks_into_response_text_on_early_stop(tmp_path: Path, monkeypatch) -> None:
+    from rat_core.ui.blocks import format_turn_footer
+
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    ndjson = (
+        '{"event":"init","conversation_id":"c-1"}\n'
+        '{"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"foo.c"}}}}\n'
+    )
+
+    class _NdjsonStub:
+        def run(self, task, workdir, budget, **_kw):
+            return AgentResult(
+                stdout=ndjson, stderr="", exit_code=1, diff="", agent_name="agy-gemini",
+                conversation_id="c-1", response_text="", stopped_reason="turn_cap",
+            )
+
+    monkeypatch.setattr("rat_core.engine.get_adapter", lambda *_a, **_kw: _NdjsonStub())
+    out = eng.execute_once("agy-gemini", "inspect", tmp_path, use_worktree=False, mode="build")
+    assert out.response_text == ""
+    footer = format_turn_footer(out)
+    assert "safety cap" in footer
+    assert "non-zero exit code" not in footer
+    assert "reply asks for" not in footer
+
+    # ShellEventView suppresses agy interrupt/warning stderr on intentional turn_cap stops
+    from rat_core.runtime import ExecutionManager, TurnFinishedEvent
+    from rat_core.session import SessionManager
+    from rat_core.ui.events import ShellEventView
+
+    out_with_err = TurnOutcome(
+        "t",
+        AgentResult(
+            stdout=ndjson, stderr="warning: noisy config\nerror: interrupted", exit_code=1, diff="",
+            agent_name="agy-gemini", conversation_id="c-1", response_text="", stopped_reason="turn_cap",
+        ),
+        VerificationReport(status="rejected"),
+        tmp_path / "raw",
+        "",
+    )
+    sessions = SessionManager(eng.store)
+    view = ShellEventView(eng, sessions, ExecutionManager(eng, sessions))
+    written: list[str] = []
+    view._emit_finished(
+        TurnFinishedEvent("s:c-1", tmp_path, "c-1", "test", out_with_err, False, None, False),
+        written.append,
+    )
+    rendered = "\n".join(written)
+    assert "noisy config" not in rendered and "error: interrupted" not in rendered
+    assert "safety cap" in rendered

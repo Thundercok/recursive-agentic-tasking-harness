@@ -47,3 +47,4 @@ dist-web/
 
 # Personal documents (keep out of the repo)
 *.docx
+.rat_worktrees/

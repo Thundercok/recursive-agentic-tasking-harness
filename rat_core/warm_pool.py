@@ -14,9 +14,12 @@ from rat_core.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool
 from rat_core.adapters.base import (
     AgentResult,
     Budget,
+    billable_tokens_from_usage,
+    cache_read_from_usage,
     context_from_usage,
     drain_stderr,
     emit_tool_hook,
+    has_cache_usage,
     start_cancel_watcher,
     terminate_process_group,
     turn_cap_hit,
@@ -132,6 +135,7 @@ class WarmAgySession:
         model_calls = 0
         calls_tokens = 0
         stopped_reason = ""
+        stopped_detail = ""
 
         stop_watch = start_cancel_watcher(self.proc, cancel_event)
         try:
@@ -153,11 +157,14 @@ class WarmAgySession:
 
                 _su = ev.get("step_update")
                 if isinstance(_su, dict) and _su.get("step_type") == "agent_response":
-                    _ctx = context_from_usage(_su.get("usage"))  # per model call, not cumulative
+                    _su_usage = _su.get("usage")
+                    _ctx = context_from_usage(_su_usage)  # per model call, not cumulative
                     if _ctx:
                         context = _ctx
-                        calls_tokens += _ctx
-                    if isinstance(_su.get("usage"), dict):
+                    _billable = billable_tokens_from_usage(_su_usage)
+                    if _billable:
+                        calls_tokens += _billable
+                    if isinstance(_su_usage, dict):
                         model_calls += 1
                 et = ev.get("event")
                 for container in (ev, ev.get("step_update")):
@@ -200,11 +207,13 @@ class WarmAgySession:
                                     verb, h_sum, r_det = extract_agy_step(tname, su, workdir)
                                     on_step(step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
                     burn = live_exact_tokens if live_exact_tokens is not None else (base_est + step_idx * 3_500 + streamed_chars // 4)
-                    if turn_cap_hit(budget, max(burn, calls_tokens), model_calls):
+                    cap_note = turn_cap_hit(budget, max(burn, calls_tokens), model_calls)
+                    if cap_note:
                         # Stop the run; the next turn reopens the session on the same conversation.
                         self.close()
                         exit_code = 1
                         stopped_reason = "turn_cap"
+                        stopped_detail = cap_note
                         break
                 elif et == "result":
                     res_obj = ev.get("result") or {}
@@ -214,7 +223,9 @@ class WarmAgySession:
                         usage = res_obj.get("usage")
                         if isinstance(usage, dict):
                             cum_tot = int(usage.get("total_tokens") or 0)
-                            cum_cr = int(usage.get("cache_read_tokens") or 0)
+                            cum_cr = cache_read_from_usage(usage)
+                            if context is None:
+                                context = context_from_usage(usage)
                             if cum_tot > 0:
                                 delta_tot = max(0, cum_tot - self.prev_cum_tokens)
                                 delta_cr = max(0, cum_cr - self.prev_cum_cache_read)
@@ -222,7 +233,8 @@ class WarmAgySession:
                                 self.prev_cum_cache_read = cum_cr
                                 turn_cache_read = delta_cr
                                 turn_total_tokens = delta_tot
-                                turn_uncached_tokens = max(0, delta_tot - delta_cr)
+                                if delta_cr > 0 or has_cache_usage(usage):
+                                    turn_uncached_tokens = max(0, delta_tot - delta_cr)
                         resp = res_obj.get("response")
                         if isinstance(resp, str) and resp.strip():
                             clean_response = resp.strip()
@@ -252,7 +264,7 @@ class WarmAgySession:
         return (
             AgentResult(
                 stdout="".join(raw_lines),
-                stderr=self.stderr_tail() if exit_code not in (0, 130) else "",
+                stderr=self.stderr_tail() if (exit_code not in (0, 130) and stopped_reason != "turn_cap") else "",
                 exit_code=exit_code,
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
@@ -266,6 +278,7 @@ class WarmAgySession:
                 conversation_id=self.conversation_id,
                 response_text=clean_response,
                 stopped_reason=stopped_reason,
+                stopped_detail=stopped_detail,
             ),
             turn_cache_read,
         )
@@ -305,12 +318,15 @@ class WarmProcessPool:
 
         with self._lock:
             sess = self._sessions.get(skey)
-            if sess is not None and (not sess.alive or sess.config_sig != want_sig):
-                prev_cid = sess.conversation_id or conversation_id
-                sess.close()
-                self._sessions.pop(skey, None)
-                sess = None
-                conversation_id = prev_cid
+            if sess is not None:
+                want_fresh = conversation_id is None and bool(sess.conversation_id)
+                cid_mismatch = bool(
+                    conversation_id and sess.conversation_id and conversation_id != sess.conversation_id
+                )
+                if not sess.alive or sess.config_sig != want_sig or want_fresh or cid_mismatch:
+                    sess.close()
+                    self._sessions.pop(skey, None)
+                    sess = None
 
             if sess is None:
                 sess = WarmAgySession(

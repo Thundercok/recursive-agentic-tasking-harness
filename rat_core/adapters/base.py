@@ -213,6 +213,41 @@ def context_from_usage(usage: object) -> int | None:
     return total or None
 
 
+_CACHE_READ_KEYS: tuple[str, ...] = ("cache_read_tokens", "cache_read_input_tokens", "cached_tokens")
+CACHE_READ_WEIGHT: float = 0.10
+
+
+def has_cache_usage(usage: object) -> bool:
+    """True when `usage` explicitly reports a cache-read field (even if 0)."""
+    return isinstance(usage, dict) and any(isinstance(usage.get(k), int) for k in _CACHE_READ_KEYS)
+
+
+def cache_read_from_usage(usage: object) -> int:
+    """Cache-read tokens reported by a usage dict (Claude or agy key names), or 0."""
+    if not isinstance(usage, dict):
+        return 0
+    for k in _CACHE_READ_KEYS:
+        v = usage.get(k)
+        if isinstance(v, int) and v > 0:
+            return v
+    return 0
+
+
+def billable_tokens_from_usage(usage: object, *, cache_weight: float = CACHE_READ_WEIGHT) -> int | None:
+    """Uncached-equivalent burn of one model call: uncached + cache_weight * cache_read."""
+    if not isinstance(usage, dict):
+        return None
+
+    def _n(k: str) -> int:
+        v = usage.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    uncached = _n("input_tokens") + _n("cache_creation_input_tokens") + _n("output_tokens")
+    cached = cache_read_from_usage(usage)
+    total = uncached + int(round(cached * cache_weight))
+    return total or None
+
+
 def turn_cap_hit(budget: "Budget", burn_tokens: int, model_calls: int) -> str:
     """Why a live run should stop under `budget`'s turn caps, or "" to keep going."""
     cap = budget.turn_token_cap
@@ -242,6 +277,7 @@ class AgentResult:
     conversation_id: str | None = None
     response_text: str = ""
     stopped_reason: str = ""  # "turn_cap" when a Budget cap stopped the run; "" otherwise
+    stopped_detail: str = ""  # human-readable detail for stopped_reason (e.g. from turn_cap_hit)
 
 
 class AgentAdapter(ABC):

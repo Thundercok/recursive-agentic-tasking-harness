@@ -210,13 +210,14 @@ CONTINUE_PROMPT = "Continue the same task from where you stopped. Do not redo fi
 
 def offer_after_turn(
     plan: LadderPlan, original_prompt: str, response: str, diff: str, *,
-    check_failed: bool, cap_hit: bool,
+    check_failed: bool, cap_hit: bool, cap_detail: str = "",
 ) -> LadderOffer | None:
     """The question to put to the user after a turn on `plan`, if any."""
     here = LADDER[plan.rung].label
     if cap_hit and not parse_escalate(response):
+        why = cap_detail or f"{plan.cap_tokens // 1000}k tok or {plan.max_model_calls} model calls"
         return LadderOffer("continue", plan.rung, plan.tier,
-                           f"stopped at the turn cap ({plan.cap_tokens // 1000}k tok or {plan.max_model_calls} model calls)",
+                           f"stopped at the turn cap ({why})",
                            CONTINUE_PROMPT, here)
     if plan.rung >= plan.ceiling:
         return None

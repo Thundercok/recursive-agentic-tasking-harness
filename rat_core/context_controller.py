@@ -79,6 +79,36 @@ def expected_calls(mode: str, task_tier: str) -> int:
     return {"light": 3, "routine": 6, "complex": 10}.get((task_tier or "routine").strip().lower(), 6)
 
 
+_DEFAULT_TURN_TOKEN_CAPS: dict[str, int] = {"light": 200_000, "routine": 500_000, "complex": 1_000_000}
+_DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 20, "routine": 40, "complex": 60}
+
+
+def _env_opt_int(name: str, default: int) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return default
+    return val if val > 0 else None
+
+
+def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None]:
+    """Safety circuit-breaker `(turn_token_cap, max_model_calls)` for non-ladder turns.
+
+    Overridable via `AGENT_P_TURN_TOKEN_CAP` and `AGENT_P_MAX_MODEL_CALLS` (`0` disables).
+    """
+    m = (mode or "build").strip().lower()
+    t = (task_tier or "routine").strip().lower()
+    if m in ("ask", "plan", "architect"):
+        tok_default, calls_default = 250_000, 12
+    else:
+        tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, 500_000)
+        calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, 40)
+    return _env_opt_int("AGENT_P_TURN_TOKEN_CAP", tok_default), _env_opt_int("AGENT_P_MAX_MODEL_CALLS", calls_default)
+
+
 def prompt_overlap_score(prompt: str, recent_turns: list[SessionTurn]) -> float:
     """Jaccard keyword overlap between the incoming prompt and the last 2 turns (1.0 when too short to tell)."""
     if len(recent_turns) < 2:

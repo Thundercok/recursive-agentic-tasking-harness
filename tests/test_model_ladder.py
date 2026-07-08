@@ -11,7 +11,7 @@ import pytest
 
 from rat_core import model_ladder as ml
 from rat_core.adapters.agy import AgyAdapter
-from rat_core.adapters.base import AgentResult, Budget, turn_cap_hit
+from rat_core.adapters.base import AgentResult, Budget, billable_tokens_from_usage, turn_cap_hit
 from rat_core.config import WakeupConfig
 from rat_core.engine import WakeupEngine
 from rat_core.outcomes import RouteDecision, TurnOutcome
@@ -169,14 +169,15 @@ def _fake_agy(tmp_path: Path, warm: bool) -> Path:
     return script
 
 
-@pytest.mark.parametrize("budget, want_reason", [
-    (Budget(max_seconds=30, turn_token_cap=50_000), "turn_cap"),
-    (Budget(max_seconds=30, max_model_calls=4), "turn_cap"),
+@pytest.mark.parametrize("budget, want_reason, want_detail", [
+    (Budget(max_seconds=30, turn_token_cap=50_000), "turn_cap", "turn token cap 50,000 reached"),
+    (Budget(max_seconds=30, max_model_calls=4), "turn_cap", "model call cap 4 reached"),
 ])
-def test_agy_run_stops_at_the_cap_and_keeps_the_conversation(tmp_path: Path, budget, want_reason) -> None:
+def test_agy_run_stops_at_the_cap_and_keeps_the_conversation(tmp_path: Path, budget, want_reason, want_detail) -> None:
     adp = AgyAdapter(binary=str(_fake_agy(tmp_path, warm=False)), model="gemini-4-hydrogen-low")
     res = adp.run("go", tmp_path, budget, on_delta=lambda _d: None)
     assert res.stopped_reason == want_reason
+    assert want_detail in res.stopped_detail
     assert res.conversation_id == "conv-7" and res.response_text != "finished"
     assert res.wall_seconds < 10
 
@@ -194,7 +195,49 @@ def test_warm_session_stops_at_the_cap(tmp_path: Path) -> None:
     finally:
         sess.close()
     assert res.stopped_reason == "turn_cap" and res.exit_code != 0 and not sess.alive
+    assert "turn token cap 50,000 reached" in res.stopped_detail
     assert res.conversation_id == "conv-7"
+
+
+def test_billable_tokens_weights_cache_reads() -> None:
+    u = {"input_tokens": 2_000, "output_tokens": 500, "cache_read_tokens": 100_000}
+    assert billable_tokens_from_usage(u) == 12_500
+    assert billable_tokens_from_usage({"input_tokens": 10_000}) == 10_000
+    assert billable_tokens_from_usage(None) is None
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_cached_reads_do_not_falsely_trip_turn_cap(tmp_path: Path, warm: bool) -> None:
+    """6 steps x (100k cache_read + 2k input) = 612k context sum, but only 72k billable -> finishes under 100k cap."""
+    body = textwrap.dedent(f"""\
+        import json, sys
+        if "--version" in sys.argv:
+            print("agy 0.0-test"); sys.exit(0)
+        if {warm!r}:
+            sys.stdin.readline()
+        def out(ev):
+            sys.stdout.write(json.dumps(ev) + "\\n"); sys.stdout.flush()
+        out({{"event": "init", "conversation_id": "conv-cache"}})
+        for _ in range(6):
+            out({{"event": "step_update", "step_update": {{"step_type": "agent_response", "text_delta": "x",
+                 "usage": {{"input_tokens": 2000, "output_tokens": 0, "cache_read_tokens": 100000, "total_tokens": 2000}}}}}})
+        out({{"event": "result", "result": {{"response": "done", "conversation_id": "conv-cache",
+             "usage": {{"total_tokens": 12000, "cache_read_tokens": 600000}}}}}})
+        """)
+    script = tmp_path / ("agy_cache_warm" if warm else "agy_cache")
+    script.write_text(f"#!{sys.executable}\n{body}")
+    script.chmod(0o755)
+    budget = Budget(max_seconds=30, turn_token_cap=100_000)
+    if warm:
+        sess = WarmAgySession(str(script), "agy-gemini", tmp_path, None, None, "auto", True)
+        try:
+            res, _ = sess.run_turn("go", tmp_path, budget)
+        finally:
+            sess.close()
+    else:
+        res = AgyAdapter(binary=str(script)).run("go", tmp_path, budget, on_delta=lambda _d: None)
+    assert res.stopped_reason == "" and res.response_text == "done"
+    assert res.context_tokens == 102_000
 
 
 # ── engine ──────────────────────────────────────────────────────────────────

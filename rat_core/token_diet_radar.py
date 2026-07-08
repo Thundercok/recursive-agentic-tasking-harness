@@ -458,6 +458,8 @@ def build_repo_radar(
     prompt: str,
     workdir: Path,
     recent_turns: list[object] | None = None,
+    *,
+    seen_targets: frozenset[tuple[str, str]] | None = None,
 ) -> tuple[str, list[CandidateTarget], int]:
     """Build an ultra-compact (~80 tok) silent Repo Radar block for high-confidence targets."""
     if "@" in prompt or "[PINNED SCOPE:" in prompt or "[REPO RADAR" in prompt:
@@ -470,6 +472,13 @@ def build_repo_radar(
             recent_err = str(getattr(last_t, "response", "") or "")
     hits = scout_candidate_targets(prompt, workdir, max_hits=4, recent_error_text=recent_err, include_ambient=False)
     strong = [h for h in hits if h.score >= 8]
+    if seen_targets and strong:
+        strong = [
+            h
+            for h in strong
+            if h.source == "traceback"
+            or (h.rel_path.strip().lower(), h.symbol.strip().lower()) not in seen_targets
+        ]
     if recent_turns and strong:
         seen_blob = " ".join(
             f"{getattr(t, 'prompt', '')} {getattr(t, 'response', '')} {getattr(t, 'diff', '')}"

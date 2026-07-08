@@ -26,6 +26,7 @@ from rat_core.context_controller import (
     ContextInputs,
     build_working_set_seed,
     decide_context,
+    default_turn_caps,
     idle_seconds_for_lane,
     prompt_overlap_score,
 )
@@ -43,7 +44,9 @@ from rat_core.prompt_cache import (
     clear_session_fingerprints,
     deduplicate_history_turns,
     filter_unchanged_resumed_context,
+    get_seen_radar_targets,
     load_project_instructions,
+    record_radar_targets,
     record_resumed_context,
 )
 from rat_core.prompting import (
@@ -76,6 +79,27 @@ def _lane_is_stateful(agent: str) -> bool:
         return adapter_class(agent).stateful
     except ValueError:
         return False
+
+
+def _plain_stdout_fallback(stdout: str) -> str:
+    """Return plain stdout as fallback reply text, never raw JSON/NDJSON event streams."""
+    text = (stdout or "").strip()
+    if not text:
+        return ""
+    first_line = text.splitlines()[0].strip()
+    if first_line.startswith("{"):
+        try:
+            obj = json.loads(first_line)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(obj, dict) and (
+            "event" in obj
+            or "step_update" in obj
+            or obj.get("type") in ("system", "assistant", "user", "stream_event", "result", "content_block_delta", "message_start")
+            or ("conversation_id" in obj and ("usage" in obj or "response" in obj or "result" in obj))
+        ):
+            return ""
+    return text
 
 
 def _prompt_breakdown(
@@ -271,7 +295,18 @@ class WakeupEngine:
         diet_state: WakeupState | None = None,
         call_meta: dict | None = None,
     ) -> TurnOutcome:
-        b = budget or Budget(max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000)
+        if budget is not None:
+            b = budget
+        else:
+            meta_tier = str((call_meta or {}).get("task_tier") or "routine")
+            cap_tok, cap_calls = default_turn_caps(mode, meta_tier)
+            b = Budget(
+                max_steps=10,
+                max_seconds=self.cfg.default_timeout,
+                max_tokens=16000,
+                turn_token_cap=cap_tok,
+                max_model_calls=cap_calls,
+            )
         task_id = f"rat-{agent}-{uuid.uuid4().hex[:6]}"
         is_git = (workdir / ".git").exists()
         wt = create_worktree(workdir, task_id) if (is_git and use_worktree) else None
@@ -336,7 +371,7 @@ class WakeupEngine:
             resp_text = (
                 res.response_text
                 if res.response_text
-                else ("\n".join(res.reported_claims) if res.reported_claims else res.stdout.strip())
+                else ("\n".join(res.reported_claims) if res.reported_claims else _plain_stdout_fallback(res.stdout))
             )
 
             raw_out.write_text(
@@ -635,6 +670,7 @@ class WakeupEngine:
             if ctx_decision.action in ("cold_reset", "surgical_reset"):
                 # Start a fresh upstream thread; the else-branch below rebuilds context from compact summary + ledger.
                 self.store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
+                self.warm_pool.close_session(chat_key)
                 conv_id = None
                 rotated_from = base_ctx
                 base_ctx = 0
@@ -688,6 +724,7 @@ class WakeupEngine:
         radar_block = ""
         radar_saved = 0
         radar_labels: list[str] = []
+        r_hits: list = []
         if (
             not eff_bypass
             and getattr(state, "assist_mode", True)
@@ -695,7 +732,13 @@ class WakeupEngine:
             and os.environ.get("WAKEUP_NO_ASSIST") != "1"
             and agent != "ollama"
         ):
-            radar_block, r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns)
+            seen_radar = get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}") if conv_id else None
+            radar_block, r_hits, radar_saved = build_repo_radar(
+                prompt,
+                workdir,
+                recent_turns,
+                seen_targets=seen_radar,
+            )
             radar_labels = [f"{h.rel_path}#{h.symbol}" if h.symbol else h.rel_path for h in r_hits[:2]]
 
         if not lean and agent != "ollama":
@@ -885,6 +928,7 @@ class WakeupEngine:
                 ladder_plan, original, outcome.response_text, outcome.result.diff,
                 check_failed=outcome.check is not None and not outcome.check.passed,
                 cap_hit=outcome.result.stopped_reason == "turn_cap",
+                cap_detail=outcome.result.stopped_detail,
             )
             if offer is not None:
                 outcome = replace(outcome, ladder_offer=offer)
@@ -896,11 +940,14 @@ class WakeupEngine:
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
         eff_conv_id = outcome.result.conversation_id or conv_id
         if not cancelled and not lean and eff_conv_id and _lane_is_stateful(agent):
+            eff_conv_key = f"{chat_key}:{agent}:{eff_conv_id}"
             record_resumed_context(
-                f"{chat_key}:{agent}:{eff_conv_id}",
+                eff_conv_key,
                 state_block=ledger_state_block,
                 project_instructions=proj_instructions,
             )
+            if r_hits:
+                record_radar_targets(eff_conv_key, r_hits)
         if (
             not cancelled
             and ctx_decision is not None
@@ -984,7 +1031,11 @@ class WakeupEngine:
                 verdict=outcome.verdict.status,
                 diff=outcome.result.diff,
                 tokens=outcome.result.tokens,
-                cache_read_tokens=outcome.result.cache_read_tokens or None,
+                cache_read_tokens=(
+                    outcome.result.cache_read_tokens
+                    if (outcome.result.cache_read_tokens > 0 or outcome.result.uncached_tokens is not None)
+                    else None
+                ),
                 context_tokens=outcome.result.context_tokens,
                 unsupported_claims=outcome.verdict.unsupported_claims,
                 denied=denied_dicts(outcome),
