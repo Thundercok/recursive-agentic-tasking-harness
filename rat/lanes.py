@@ -21,7 +21,7 @@ class Lane:
 LANES: tuple[Lane, ...] = (
     Lane("agy-cheap", "agy", "gemini-4-hydrogen-low", ("claude-sonnet-5-5-low",)),
     Lane("agy-claude", "agy", "claude-sonnet-5-5-medium", ("claude-sonnet-5-5-low",)),
-    Lane("agy-gemini", "agy", "gemini-4-carbon-medium", ("gemini-4-hydrogen-low",)),
+    Lane("agy-gemini", "agy", "gemini-4-neon-medium", ("gemini-4-neon-low",)),
     Lane("agy-orch", "agy", "gemini-pro-orchestrator-neon"),
     Lane("claude", "claude", None, ("sonnet", "opus", "haiku")),
     Lane("codex", "codex"),

@@ -1,7 +1,6 @@
 """Model ladder: a pinned model is a ceiling, not a floor, and climbing past `ask_above` asks first.
 
-Rungs (cheapest first): agy-cheap · gemini-4-hydrogen-low, agy-gemini · gemini-4-carbon-medium, agy-gemini ·
-gemini-4-carbon-high. Two profiles:
+Rungs (cheapest first): agy-gemini · gemini-4-neon-low, gemini-4-neon-medium, gemini-4-neon-high. Two profiles:
 
 - big: each turn starts on the rung its task tier needs (light 0, routine 1, complex 2), up to the ceiling. A rung above
   `ask_above` waits for a yes; without one the turn runs on `ask_above`.
@@ -39,9 +38,9 @@ class Rung:
 
 
 LADDER: tuple[Rung, ...] = (
-    Rung("agy-cheap", "gemini-4-hydrogen-low", "hydrogen-low"),
-    Rung("agy-gemini", "gemini-4-carbon-medium", "carbon-medium"),
-    Rung("agy-gemini", "gemini-4-carbon-high", "carbon-high"),
+    Rung("agy-gemini", "gemini-4-neon-low", "neon-low"),
+    Rung("agy-gemini", "gemini-4-neon-medium", "neon-medium"),
+    Rung("agy-gemini", "gemini-4-neon-high", "neon-high"),
 )
 TIER_RUNG: dict[str, int] = {"light": 0, "routine": 1, "complex": 2}
 DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 120_000, "complex": 300_000}
@@ -54,7 +53,7 @@ class LadderSettings:
     enabled: bool = False
     profile: Profile = "big"
     ceiling: int = TOP
-    ask_above: int = 1                      # rungs above this need a yes (default: anything above carbon-medium)
+    ask_above: int = 1                      # rungs above this need a yes (default: anything above neon-medium)
     ask: bool = True                        # False: climb without asking
     always_tiers: tuple[str, ...] = ()      # tiers answered "always" in this chat
     caps: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_CAPS))
@@ -96,7 +95,7 @@ def _clamp(i: int) -> int:
 
 
 def rung_by_name(name: str) -> int | None:
-    """Rung index for a label (`carbon-high`), a full model slug or a 0-2 index; None if not a rung."""
+    """Rung index for a label (`neon-high`), a full model slug or a 0-2 index; None if not a rung."""
     s = (name or "").strip().lower()
     if s.isdigit() and int(s) <= TOP:
         return int(s)
