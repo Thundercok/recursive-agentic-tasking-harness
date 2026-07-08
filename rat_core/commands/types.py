@@ -27,6 +27,8 @@ class CommandContext:
     confirm_exit: bool = False
     turbo_streak: int = 0  # consecutive hands-off steps in turbo mode; capped so it cannot loop
     dismissed_rot_chats: set[str] = field(default_factory=set)
+    seen_session: tuple[Path, str] | None = None  # (project, chat) at the last prompt
+    prev_session: tuple[Path, str] | None = None  # the one before it, for /- and Ctrl-^
 
 
 @dataclass

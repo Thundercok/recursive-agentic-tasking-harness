@@ -4,6 +4,7 @@ from __future__ import annotations
 
 SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/switch", "jump to another chat: running, unread or ready (^O)"),
+    ("/-", "back to the previous chat, like `cd -` (Ctrl-^)"),
     ("/build", "build mode: the agent may edit (/build <prompt> to send one)"),
     ("/plan", "plan mode: read-only, the agent proposes steps (/plan <prompt>)"),
     ("/architect", "architect mode: read-only design talk (/architect <prompt>)"),

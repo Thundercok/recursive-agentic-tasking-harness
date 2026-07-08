@@ -116,6 +116,49 @@ def _cmd_p(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+def note_session(ctx: CommandContext) -> None:
+    """Call before each prompt: remembers the previous (project, chat) for /-."""
+    cur = (ctx.cwd.resolve(), ctx.chat_id)
+    if ctx.seen_session is not None and ctx.seen_session != cur:
+        ctx.prev_session = ctx.seen_session
+    ctx.seen_session = cur
+
+
+def _previous_session(ctx: CommandContext) -> tuple[Path, str] | None:
+    store = ctx.engine.store
+    if ctx.prev_session is not None:
+        proj, cid = ctx.prev_session
+        archived = {c.chat_id for c in store.list_archived_chats(proj)} if proj.is_dir() else {cid}
+        if proj.is_dir() and cid not in archived and (proj, cid) != (ctx.cwd.resolve(), ctx.chat_id):
+            return ctx.prev_session
+    # Fresh start: the most recently used other chat in this project.
+    others = [c for c in store.list_chats(ctx.cwd) if c.chat_id != ctx.chat_id]
+    if not others:
+        return None
+    last = max(others, key=lambda c: c.updated_at)
+    return ctx.cwd.resolve(), last.chat_id
+
+
+@command("/-", "/last")
+def _cmd_last(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Jump to the previous chat, like `cd -` (Ctrl-^ does the same)."""
+    target = _previous_session(ctx)
+    if target is None:
+        print(f"{C_MUTED}  no previous chat yet{RESET}")
+        return CommandResult()
+    proj, cid = target
+    store = ctx.engine.store
+    if proj != ctx.cwd.resolve():
+        os.chdir(proj)
+        ctx.cwd = proj
+        store.record_project_visit(proj, ctx.sessions.state)
+    ctx.chat_id = cid
+    store.set_active_chat(ctx.cwd, cid, ctx.sessions.state)
+    _invalidate_toolbar_cache()
+    ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+    return CommandResult()
+
+
 @command("/c", "/chats", "/switch")
 def _cmd_c(line: str, ctx: CommandContext) -> CommandResult | None:
     pick_and_switch_session(ctx)

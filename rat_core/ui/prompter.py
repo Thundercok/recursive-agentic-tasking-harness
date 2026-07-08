@@ -34,7 +34,7 @@ def _safe_history(path: str):
 
 @dataclass
 class PromptAction:
-    kind: Literal["submit", "switch", "project", "agent", "pin", "ref", "new", "archive", "clear", "eof"]
+    kind: Literal["submit", "switch", "last", "project", "agent", "pin", "ref", "new", "archive", "clear", "eof"]
     text: str = ""
 
 
@@ -62,7 +62,9 @@ class TerminalPrompter:
         self._active_project = Path.cwd().resolve()
         self._active_chat_id = "default"
 
-        def _save_draft_and_exit(ev, kind: Literal["switch", "project", "agent", "new", "archive", "clear"]) -> None:
+        def _save_draft_and_exit(
+            ev, kind: Literal["switch", "last", "project", "agent", "ref", "new", "archive", "clear"]
+        ) -> None:
             self.sessions.set_draft(self._active_project, self._active_chat_id, ev.current_buffer.text)
             ev.app.exit(result=PromptAction(kind=kind))
 
@@ -120,6 +122,7 @@ class TerminalPrompter:
         kb.add("s-tab")(_toggle_mode_key)
         kb.add("c-t")(_toggle_mode_key)
         kb.add("c-o")(lambda ev: _save_draft_and_exit(ev, "switch"))
+        kb.add("c-^")(lambda ev: _save_draft_and_exit(ev, "last"))  # vim's alternate-file key (Ctrl-6)
         kb.add("c-p")(lambda ev: _save_draft_and_exit(ev, "project"))
         kb.add("c-a")(lambda ev: _save_draft_and_exit(ev, "agent"))
         kb.add("c-g")(_pin_draft_and_exit)
