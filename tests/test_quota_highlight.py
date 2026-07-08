@@ -54,10 +54,21 @@ def _row(active):
 def test_selected_quota_shows_only_active_pool() -> None:
     raw = _row("agy-gemini")
     plain = _ANSI.sub("", raw)
-    assert "agy-gemini 20%/90% · 7d/5h" in plain
+    assert "agy-gemini" in plain
+    assert "7d" in plain and "20%" in plain and "5h" in plain and "90%" in plain
     assert "agy-claude" not in plain
     assert "claude" not in plain
     assert "/quota sync" not in plain
+
+
+def test_blocked_quota_row_says_blocked_with_recovery() -> None:
+    class _Blocked(_Store):
+        def effective_agy_quota(self, lane):
+            return (0.0, 40.0)
+
+    plain = _ANSI.sub("", _dock_quota_row(SimpleNamespace(store=_Blocked()), active="agy-gemini"))
+    assert "✕ blocked" in plain
+    assert "recovery unknown" in plain  # no engine cfg here, so the reset time cannot be read
 
 
 def test_no_selection_is_empty_unless_local() -> None:

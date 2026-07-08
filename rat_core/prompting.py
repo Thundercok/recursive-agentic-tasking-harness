@@ -18,6 +18,8 @@ DEFAULT_REPLY_STYLE = (
     "then </ask>."
 )
 
+CHECK_FIX_HEAD = "The project check failed after your edits."  # opens every check-fix retry prompt
+
 _MODE_PREFIX = {
     "plan": "[MODE: PLAN — Read-only planning mode. Analyze and propose a concrete step-by-step plan. Do NOT modify files.]",
     "ask": "[MODE: ASK — Read-only Q&A mode. Answer concisely with file references. Do NOT modify files.]",
@@ -36,6 +38,7 @@ def build_contextual_prompt(
     radar_block: str = "",
     include_reply_style: bool = False,
     bypass_diet: bool = False,
+    earlier_summary: str = "",
 ) -> str:
     """For a lane with no conversation of its own: cache-stable prefix + session turns, then volatile tail."""
     history_block = ""
@@ -57,6 +60,9 @@ def build_contextual_prompt(
         blocks.reverse()
         if blocks:
             history_block = "Conversation context from earlier turns in this project:\n" + "\n\n".join(blocks)
+    if earlier_summary.strip():
+        summary_block = "Earlier in this chat (summary of older turns):\n" + earlier_summary.strip()
+        history_block = f"{summary_block}\n\n{history_block}" if history_block else summary_block
 
     reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip() if include_reply_style else ""
     mode_notice = _MODE_PREFIX.get(mode, "") if include_reply_style else ""
@@ -128,6 +134,6 @@ def check_fix_prompt(check, *, bypass_diet: bool = False) -> str:
         if comp.compressed:
             raw_tail = comp.text
     return (
-        "The project check failed after your edits. Fix the cause in the code; do not change or skip the check.\n\n"
+        f"{CHECK_FIX_HEAD} Fix the cause in the code; do not change or skip the check.\n\n"
         f"$ {check.cmd}   ({how})\n{raw_tail}"
     )

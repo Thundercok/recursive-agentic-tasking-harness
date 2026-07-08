@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from rat_core.store import SessionTurn
 from rat_core.vitals import estimate_tokens, is_correction
 from rat_core.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
 from rat_core.ledger import DIFF_FILE_RE
+from rat_core.prompting import CHECK_FIX_HEAD
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
 Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic_shift"]
@@ -39,6 +40,26 @@ class ChatHealth:
     thrash_count: int = 0
     prescription: str = ""
     recommended_cmd: str = ""
+    # Advanced vitals (see _advanced_vitals). Defaults mean "no data yet".
+    prompt_mix: dict[str, int] = field(default_factory=dict)  # % of last prompt: user / history / radar
+    check_pass_pct: int = -1  # project-check pass rate over recent turns; -1 when no check ran
+    check_n: int = 0  # checks counted in that window
+    fix_retries: int = 0  # check-fix retries in this chat
+    cache_series: tuple[int, ...] = ()  # cache-hit % of recent turns, oldest first
+    cache_trend: str = "flat"  # up / down / flat
+
+    def detail_lines(self) -> str:
+        """Multi-line vitals for /doctor-style views. Only lines with data are shown."""
+        lines: list[str] = []
+        if self.prompt_mix:
+            m = self.prompt_mix
+            lines.append(f"Mix: user {m.get('user_request', 0)}% · history {m.get('context_history_state', 0)}% · radar {m.get('radar', 0)}%")
+        if self.check_n:
+            lines.append(f"Checks: {self.check_pass_pct}% passed over {self.check_n} · {self.fix_retries} fix retries")
+        if self.cache_series:
+            arrow = {"up": "↑", "down": "↓", "flat": "→"}[self.cache_trend]
+            lines.append(f"Cache: {' '.join(f'{c}%' for c in self.cache_series)} {arrow}")
+        return "\n".join(lines)
 
     @property
     def remaining_pct(self) -> float:
@@ -77,7 +98,8 @@ class ChatHealth:
         if self.level == "ok":
             rw = f" · ~{self.est_turns_left}t" if self.est_turns_left is not None else ""
             ca = f" · {self.cache_hit_pct}% cached" if self.cache_hit_pct >= 20 else ""
-            return f"{c_ok}♥ {self.score}%{rst} {fuel} {c_muted}{used_k}{rw}{ca}{rst}"
+            ck = f" · chk {self.check_pass_pct}%" if self.check_n else ""
+            return f"{c_ok}♥ {self.score}%{rst} {fuel} {c_muted}{used_k}{rw}{ca}{ck}{rst}"
         if self.level == "drifting":
             cmd = f" · {self.recommended_cmd}" if self.recommended_cmd else ""
             return f"{c_warn}◐ {self.score}% ({self.syndrome}){rst} {fuel} {c_warn}{used_k}{cmd}{rst}"
@@ -85,15 +107,52 @@ class ChatHealth:
         return f"{c_rot}✕ {self.score}% ({self.syndrome}){rst} {fuel} {c_rot}{used_k}{cmd}{rst}"
 
 
+def _advanced_vitals(turns: list[SessionTurn]) -> dict:
+    """Prompt mix of the last turn, check pass rate and retries, cache trend over recent turns."""
+    out: dict = {}
+    last = turns[-1] if turns else None
+    if last and last.breakdown and last.breakdown.get("total", 0) > 0:
+        tot = last.breakdown["total"]
+        out["prompt_mix"] = {
+            k: round(100 * last.breakdown.get(k, 0) / tot)
+            for k in ("user_request", "context_history_state", "radar")
+        }
+    checks = [t.check_passed for t in turns[-8:] if t.check_passed is not None]
+    if checks:
+        out["check_n"] = len(checks)
+        out["check_pass_pct"] = round(100 * sum(checks) / len(checks))
+    out["fix_retries"] = sum(1 for t in turns if t.prompt.startswith(CHECK_FIX_HEAD))
+    series = tuple(
+        min(100, round(100 * t.cache_read_tokens / t.tokens))
+        for t in turns if t.cache_read_tokens and t.tokens
+    )[-4:]
+    if series:
+        out["cache_series"] = series
+    if len(series) >= 2:
+        half = len(series) // 2
+        delta = sum(series[half:]) / len(series[half:]) - sum(series[:half]) / half
+        out["cache_trend"] = "up" if delta > 5 else ("down" if delta < -5 else "flat")
+    return out
+
+
 def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
+    return replace(_evaluate_core(turns, cap), **_advanced_vitals(turns))
+
+
+def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     n = len(turns)
     if n == 0:
         return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, True, "fresh chat", score=100, syndrome="healthy")
 
     corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
     recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
-    recent_failures = sum(1 for t in turns[-3:] if t.verdict in ("cancelled", "rejected"))
-    verifier_flags = sum(1 for t in turns if t.verdict and t.verdict != "verified")
+    window = turns[-8:]
+    # A check-fix retry follows its failed attempt, so the pair counts once (via the attempt).
+    recent_failures = sum(
+        1 for t in window
+        if t.verdict in ("cancelled", "rejected") and not t.prompt.startswith(CHECK_FIX_HEAD)
+    )
+    verifier_flags = recent_failures  # unverified = rejected or cancelled; "low" no longer counts
 
     token_vals = [t.tokens for t in turns if isinstance(t.tokens, int) and t.tokens > 0]
     if token_vals:
@@ -174,13 +233,13 @@ def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
         rot_reasons.append(f"{recent_corrections} corrections / {recent_failures} failures recently")
         syndrome = "spinning"
         rec_cmd = "/rewind 1"
-        prescription = "Run /rewind 1 to undo the bad turn, or /doctor to switch to plan mode"
+        prescription = "Run /rewind 1 to undo the bad turn"
     if thrash_count >= 3 and (recent_corrections >= 1 or recent_failures >= 1 or thrash_count >= 4):
         rot_reasons.append(f"thrashing {thrash_file} {thrash_count}x")
         if syndrome == "healthy":
             syndrome = "thrashing"
-            rec_cmd = "/doctor"
-            prescription = f"Repeatedly editing {thrash_file} — run /doctor to pause & plan"
+            rec_cmd = "/rewind 1"
+            prescription = f"Repeatedly editing {thrash_file} — run /rewind 1 to undo the last turns"
     if used_ratio >= 0.85:
         rot_reasons.append(f"near {cap // 1000}k cap ({last_tokens // 1000}k ctx)")
         if syndrome == "healthy":
@@ -204,7 +263,7 @@ def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
             est_turns_left=est_turns_left, signal_pct=signal_pct, cache_hit_pct=cache_hit_pct,
             thrash_file=thrash_file, thrash_count=thrash_count,
             prescription=prescription or "Run /doctor for guided recovery",
-            recommended_cmd=rec_cmd or "/doctor",
+            recommended_cmd=rec_cmd or "/rewind 1",
         )
 
     warn: list[str] = []
@@ -220,8 +279,8 @@ def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
     if thrash_count == 3:
         warn.append(f"editing {thrash_file} 3x")
         if syndrome == "healthy":
-            syndrome, rec_cmd = "thrashing", "/doctor"
-            prescription = f"Editing {thrash_file} repeatedly — consider /plan"
+            syndrome, rec_cmd = "thrashing", "/rewind 1"
+            prescription = f"Editing {thrash_file} repeatedly — run /rewind 1 to undo the last turn"
     if topic_shifted:
         warn.append("topic shifted")
         if syndrome == "healthy":

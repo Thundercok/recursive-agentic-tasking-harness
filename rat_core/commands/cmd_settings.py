@@ -58,6 +58,12 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     parts = line.split()
+    if len(parts) == 1 or parts[1] == "show":
+        from rat_core.quota_screen import build_quota_report, render_quota_screen
+
+        report = build_quota_report(store, ctx.engine.cfg)
+        print(render_quota_screen(report, credits=store.read_credits()))
+        return CommandResult()
     if len(parts) >= 2 and parts[1] == "sync":
         from rat_core.agy_usage import sync_claude_to_store, sync_to_store
 

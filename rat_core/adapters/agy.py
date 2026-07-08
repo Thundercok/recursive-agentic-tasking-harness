@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,9 @@ from rat_core.adapters.base import (
     terminate_process_group,
 )
 from rat_core.worktree import capture_diff
+
+# Warn (log only, never stop) once a headless run makes this many model calls.
+MODEL_CALL_WARN_AT = 10
 
 
 def agy_cli_mode(mode: str | None) -> str:
@@ -228,6 +232,7 @@ class AgyAdapter(AgentAdapter):
             raw_lines: list[str] = []
             streamed_parts: list[str] = []
             step_idx = 0
+            model_calls = 0
             streamed_chars = 0
             live_exact_tokens: int | None = None
             base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
@@ -278,6 +283,13 @@ class AgyAdapter(AgentAdapter):
                     elif et == "step_update":
                         su = ev.get("step_update") or {}
                         if isinstance(su, dict):
+                            if su.get("step_type") == "agent_response" and isinstance(su.get("usage"), dict):
+                                model_calls += 1
+                                if model_calls == MODEL_CALL_WARN_AT:
+                                    logging.getLogger(__name__).warning(
+                                        "agy run reached %d model calls; long runs re-send context each call",
+                                        model_calls,
+                                    )
                             if su.get("step_type") == "agent_response" and isinstance(su.get("text_delta"), str):
                                 delta = su["text_delta"]
                                 streamed_parts.append(delta)

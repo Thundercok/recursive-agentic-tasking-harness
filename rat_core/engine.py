@@ -25,8 +25,10 @@ from rat_core.intent import assess_local_confidence, classify_intent
 from rat_core.lanes import canonical, quota_pool
 from rat_core.ledger import extract_diff_events, extract_ollama_events, render_state_block
 from rat_core.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, denied_dicts, score_candidate
+from rat_core.log_compressor import estimate_tokens
 from rat_core.prompt_cache import clear_session_fingerprints, deduplicate_history_turns
 from rat_core.prompting import check_fix_prompt, edit_prompt_from_plan, build_contextual_prompt, frame_prompt, missed_turns_prompt
+from rat_core.rolling_summary import RECENT_WINDOW, fold_turns
 from rat_core.runlog import RunLogEntry, append_entry
 from rat_core.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat_core.token_diet import build_repo_radar, is_diet_bypassed
@@ -40,6 +42,26 @@ def _lane_is_stateful(agent: str) -> bool:
         return adapter_class(agent).stateful
     except ValueError:
         return False
+
+
+def _prompt_breakdown(
+    user_request: str, context_prompt: str, radar_block: str, final_prompt: str
+) -> dict[str, int]:
+    """Estimated tokens per part of the prompt sent this turn. Estimates only (len/4), not provider counts."""
+    user_t = estimate_tokens(user_request)
+    radar_t = estimate_tokens(radar_block) if radar_block else 0
+    context_t = max(0, estimate_tokens(context_prompt) - user_t - radar_t)
+    total_t = estimate_tokens(final_prompt)
+    return {
+        "user_request": user_t,
+        "context_history_state": context_t,
+        "radar": radar_t,
+        "framing_style_mode": max(0, total_t - estimate_tokens(context_prompt)),
+        "total": total_t,
+    }
+
+
+_FIX_DIFF_CAP = 6000  # chars of this turn's diff sent with a check-fix retry
 
 
 class WakeupEngine:
@@ -320,9 +342,11 @@ class WakeupEngine:
                 and not (cancel is not None and cancel.is_set())
                 and os.environ.get("RAT_FIX_CHECK", "1") != "0"
             ):
-                out = self._execute_chat_turn(
-                    check_fix_prompt(out.check, bypass_diet=bypass_diet), workdir, *args, **kwargs
-                )
+                fix = check_fix_prompt(out.check, bypass_diet=bypass_diet)
+                diff = out.result.diff.strip()
+                if diff:
+                    fix += f"\n\nYour edits this turn:\n```diff\n{diff[:_FIX_DIFF_CAP]}\n```"
+                out = self._execute_chat_turn(fix, workdir, *args, lean=True, **kwargs)
             return out
 
     def _execute_chat_turn(
@@ -344,6 +368,7 @@ class WakeupEngine:
         on_step=None,
         cancel_event=None,
         bypass_diet: bool = False,
+        lean: bool = False,
     ) -> TurnOutcome:
         all_turns = self.store.load_turns(workdir, chat_id=chat_id)
         recent_turns = all_turns[-5:]
@@ -361,7 +386,10 @@ class WakeupEngine:
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
         dedup_history_saved = 0
-        if conv_id:
+        if lean:
+            # Check-fix retry: the prompt already carries the check output and diff; skip history and state.
+            full_prompt = prompt
+        elif conv_id:
             synced_n = self.store.get_synced_turn_count(workdir, agent, state, chat_id=chat_id)
             full_prompt = missed_turns_prompt(prompt, all_turns[synced_n:])
         else:
@@ -369,11 +397,15 @@ class WakeupEngine:
                 _, dedup_history_saved = deduplicate_history_turns(
                     [(t.agent, t.prompt, t.response) for t in recent_turns]
                 )
+            covered, earlier = self.store.get_rolling_summary(workdir, chat_id=chat_id)
+            if covered > len(all_turns) - len(recent_turns):
+                earlier = ""  # stale (turns were popped or trimmed): ignore
             full_prompt = build_contextual_prompt(
                 prompt,
                 recent_turns,
                 state_block=state_block,
                 bypass_diet=eff_bypass,
+                earlier_summary=earlier,
             )
 
         radar_block = ""
@@ -382,13 +414,16 @@ class WakeupEngine:
         if (
             not eff_bypass
             and getattr(state, "assist_mode", True)
+            and not lean
             and os.environ.get("WAKEUP_NO_ASSIST") != "1"
             and agent != "ollama"
         ):
             radar_block, r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns)
             radar_labels = [f"{h.rel_path}#{h.symbol}" if h.symbol else h.rel_path for h in r_hits[:2]]
 
+        context_prompt = full_prompt
         full_prompt = frame_prompt(full_prompt, mode, radar_block=radar_block)
+        turn_breakdown = _prompt_breakdown(prompt, context_prompt, radar_block, full_prompt)
 
         eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
         snapshot_before = snapshot_tree(workdir)
@@ -514,6 +549,7 @@ class WakeupEngine:
                         diff=outcome.result.diff,
                         tokens=outcome.result.tokens,
                         denied=denied_dicts(outcome),
+                        breakdown=turn_breakdown,
                     ),
                     chat_id=chat_id,
                 )
@@ -531,10 +567,13 @@ class WakeupEngine:
                 cache_read_tokens=outcome.result.cache_read_tokens or None,
                 unsupported_claims=outcome.verdict.unsupported_claims,
                 denied=denied_dicts(outcome),
+                breakdown=turn_breakdown,
+                check_passed=outcome.check.passed if outcome.check is not None else None,
             ),
             chat_id=chat_id,
         )
         self.store.set_active_chat(workdir, chat_id, state)
+        self._refresh_rolling_summary(workdir, chat_id)
 
         # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)
         turn_num = len(self.store.load_turns(workdir, chat_id=chat_id))
@@ -562,6 +601,22 @@ class WakeupEngine:
             escalated_from=escalated_from,
             ledger_added=len(diff_evs),
         )
+
+    def _refresh_rolling_summary(self, workdir: Path, chat_id: str) -> None:
+        """Fold turns that left the prompt window into the summary, in the background."""
+        turns = self.store.load_turns(workdir, chat_id=chat_id)
+        aged_end = len(turns) - RECENT_WINDOW
+        covered, prev = self.store.get_rolling_summary(workdir, chat_id=chat_id)
+        if covered > aged_end or aged_end <= covered:
+            return
+        aged = turns[covered:aged_end]
+        model = self.cfg.local_model
+
+        def _run() -> None:
+            text = fold_turns(prev, aged, local_model=model)
+            self.store.set_rolling_summary(workdir, chat_id, aged_end, text)
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def execute_slsc_verify(
         self,

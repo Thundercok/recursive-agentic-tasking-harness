@@ -209,13 +209,23 @@ def compress_tool_output(
                 for near in range(max(0, i - 2), min(len(filtered), i + 5)):
                     keep_idx.add(near)
 
-        # Enforce hard line ceiling while prioritizing errors + tail
+        # Enforce hard line ceiling by priority: head/tail first, then the error
+        # lines themselves, then surrounding context. Never let early failures
+        # lose their slot to later context.
         if len(keep_idx) > max_lines:
-            ordered = sorted(keep_idx)
-            # Keep head, last half of error lines, and tail
-            head_part = ordered[:head_n]
-            tail_part = ordered[-(max_lines - len(head_part)) :]
-            keep_idx = set(head_part + tail_part)
+            head_tail = {i for i in keep_idx if i < head_n or i >= len(filtered) - tail_n}
+            error_lines = {
+                i
+                for i, ln in enumerate(filtered)
+                if _IMPORTANT_LINE_RE.search(ln) or _SUMMARY_LINE_RE.search(ln)
+            }
+            chosen: set[int] = set()
+            for group in (head_tail, error_lines, keep_idx):
+                for i in sorted(group):
+                    if len(chosen) >= max_lines:
+                        break
+                    chosen.add(i)
+            keep_idx = chosen
 
         framed: list[str] = []
         gap = 0

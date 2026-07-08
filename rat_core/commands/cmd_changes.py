@@ -137,6 +137,47 @@ def _cmd_review(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult(handled=True, inline_prompt=review_prompt)
 
 
+@command("/prdraft")
+def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Draft a PR title and body from the branch's commits vs the base branch, with local Ollama (0 cloud tokens).
+    Prints the draft only; nothing is pushed or opened."""
+    if not (ctx.cwd / ".git").exists():
+        print(f"{C_WARN}  /prdraft requires a git repository{RESET}")
+        return CommandResult()
+    base = line[len("/prdraft"):].strip() or "main"
+    proc = subprocess.run(
+        ["git", "diff", f"{base}...HEAD", "--stat", "--patch"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False
+    )
+    diff = proc.stdout.strip()
+    if proc.returncode != 0 or not diff:
+        print(f"{C_MUTED}  no changes against {base}{RESET}")
+        return CommandResult()
+    if not shutil.which("ollama"):
+        print(f"{C_WARN}  ollama not found on PATH{RESET}")
+        return CommandResult()
+    prompt = (
+        "Draft a pull request for this diff. First line: a title under 70 chars, no quotes. "
+        "Then a blank line, then a body with a 2-4 bullet summary of what changed and why. No preamble.\n\n"
+        + diff[:12000]
+    )
+    try:
+        print(f"{C_MUTED}  · drafting PR [ollama]...{RESET}")
+        out = subprocess.run(
+            ["ollama", "run", ctx.engine.cfg.local_model, prompt],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60.0, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"{C_ERROR}  PR draft failed: {e}{RESET}")
+        return CommandResult()
+    text = out.stdout.strip()
+    if not text:
+        print(f"{C_WARN}  could not draft a PR{RESET}")
+        return CommandResult()
+    print(text)
+    print(f"{C_MUTED}  draft only · nothing pushed or opened{RESET}")
+    return CommandResult()
+
+
 @command("/commit")
 def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
     if not (ctx.cwd / ".git").exists():

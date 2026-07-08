@@ -63,6 +63,11 @@ class SessionTurn:
     unsupported_claims: list[str] = field(default_factory=list)
     # Actions agy soft-denied in headless mode: [{"action", "target", "rules"}] (granted via /allow).
     denied: list[dict] = field(default_factory=list)
+    # Estimated tokens per prompt part sent this turn, e.g. {"user_request": 120, "radar": 80, "total": 900}.
+    # Estimates use len/4, not the provider's count. None for turns logged before this field existed.
+    breakdown: dict[str, int] | None = None
+    # Project check outcome for this turn: True/False when a check ran, None when it did not.
+    check_passed: bool | None = None
 
     @classmethod
     def make(
@@ -76,6 +81,8 @@ class SessionTurn:
         cache_read_tokens: int | None = None,
         unsupported_claims: list[str] | None = None,
         denied: list[dict] | None = None,
+        breakdown: dict[str, int] | None = None,
+        check_passed: bool | None = None,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -88,6 +95,8 @@ class SessionTurn:
             cache_read_tokens=cache_read_tokens,
             unsupported_claims=list(unsupported_claims or []),
             denied=list(denied or []),
+            breakdown=dict(breakdown) if breakdown else None,
+            check_passed=check_passed,
         )
 
 
@@ -502,6 +511,12 @@ class WorkspaceStore(QuotaCache):
                         cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
                         unsupported_claims=[str(x) for x in d.get("unsupported_claims") or []],
                         denied=[x for x in d.get("denied") or [] if isinstance(x, dict)],
+                        breakdown=(
+                            {str(k): int(v) for k, v in d["breakdown"].items() if isinstance(v, int)}
+                            if isinstance(d.get("breakdown"), dict)
+                            else None
+                        ),
+                        check_passed=d.get("check_passed") if isinstance(d.get("check_passed"), bool) else None,
                     )
                 )
             except Exception:
@@ -515,6 +530,27 @@ class WorkspaceStore(QuotaCache):
             with fp.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
             return fp
+
+    def _summary_file(self, project_dir: Path, chat_id: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
+        return self._project_dir(project_dir) / f"{safe}.summary.json"
+
+    def get_rolling_summary(self, project_dir: Path, chat_id: str = "default") -> tuple[int, str]:
+        """(turns covered, summary text) for turns that have aged out of the prompt window."""
+        fp = self._summary_file(project_dir, chat_id)
+        if not fp.is_file():
+            return 0, ""
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            return int(data.get("covered", 0)), str(data.get("text", ""))
+        except (ValueError, TypeError):
+            return 0, ""
+
+    def set_rolling_summary(self, project_dir: Path, chat_id: str, covered: int, text: str) -> None:
+        with self._lock:
+            fp = self._summary_file(project_dir, chat_id)
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(json.dumps({"covered": covered, "text": text}, ensure_ascii=False), encoding="utf-8")
 
     def pop_turns(self, project_dir: Path, count: int = 1, chat_id: str = "default") -> list[SessionTurn]:
         if count <= 0:

@@ -102,6 +102,88 @@ def _run_meter(snap: ActiveRunSnapshot, now: float) -> str:
     return f"{meter} · {C_WARN}{quiet}{C_MUTED}" if quiet else meter
 
 
+_SEP = f"  {C_RULE}│{RESET}  "
+
+
+def _dock_route_row(agent: str | None, model: str | None, mode: str, effort: str, reason: str, pinned: bool) -> str:
+    """Which lane the next turn goes to, with its model, mode and effort; says why when routed automatically."""
+    who = f"{BOLD}{C_BRIGHT}{agent}{RESET}" if agent else f"{C_MUTED}auto{RESET}"
+    bits = [who]
+    if model:
+        bits.append(f"{C_TEXT}{model}{RESET}")
+    bits.append(f"{C_ACCENT}{mode}{RESET}")
+    bits.append(f"{C_TEXT}{effort}{RESET}")
+    row = f" {C_MUTED}·{RESET} ".join(bits)
+    if not pinned and reason:
+        row += f"  {C_MUTED}({reason}){RESET}"
+    return row
+
+
+def _read_last_run(cfg) -> dict | None:
+    """The newest run-log entry. Reads only the file's tail."""
+    import json
+
+    try:
+        with open(cfg.runlog_file, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 4096))
+            lines = [ln for ln in fh.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, ValueError):
+        return None
+
+
+def _dock_last_run(cfg) -> str:
+    """The newest run: verdict, agent, time and tokens."""
+    last = _read_last_run(cfg)
+    if not last:
+        return ""
+    verdict = str(last.get("verdict") or "")
+    icon, col = ("✓", C_OK) if verdict == "verified" else (("◐", C_WARN) if verdict == "low" else ("✕", C_DANGER))
+    secs = last.get("seconds")
+    tok = last.get("tokens")
+    parts = [f"{col}{icon} {last.get('agent', '?')}{RESET}"]
+    if isinstance(secs, (int, float)):
+        parts.append(f"{secs:.0f}s")
+    if isinstance(tok, int) and tok > 0:
+        parts.append(f"{tok // 1000}k tok" if tok >= 1000 else f"{tok} tok")
+    return f" {C_MUTED}·{RESET} ".join(parts)
+
+
+def _last_run_alert(cfg) -> str:
+    """Alert only while the newest run failed; it clears when the next run is verified."""
+    last = _read_last_run(cfg)
+    if not last or last.get("verdict") in ("verified", "low", None, ""):
+        return ""
+    return f"{C_DANGER}✕ last run failed ({last.get('agent', '?')}){RESET}"
+
+
+def _quota_alert(engine, pool: str | None) -> str:
+    """Alert when the pool that the next turn uses is blocked."""
+    if not pool:
+        return ""
+    d7, h5, _ = _pool_quota(engine, pool)
+    if (d7 is not None and d7 <= 0) or (h5 is not None and h5 <= 0):
+        return f"{C_DANGER}✕ {pool} blocked{RESET} {C_MUTED}·{RESET} {C_DANGER}{_recover_text(engine, pool)}{RESET}"
+    return ""
+
+
+def _status_line(segments: dict[str, str], cols: int) -> str:
+    """One status line: all segments with the separator, dropping the least important ones
+    (route, then run) when the terminal is too narrow for everything."""
+    order = ["repo", "route", "context", "quota", "run"]
+    segs = {k: v.strip() for k, v in segments.items() if v and v.strip()}
+    keep = [k for k in order if k in segs]
+    for drop in ("route", "run", "repo"):
+        if _vis_len(_SEP.join(segs[k] for k in keep)) <= cols - 2:
+            break
+        if drop in keep:
+            keep.remove(drop)
+    line = _SEP.join(segs[k] for k in keep)
+    return _fit(" " + line, cols - 1)
+
+
 def _format_toolbar(
     engine: WakeupEngine,
     pinned_agent: str | None,
@@ -123,7 +205,7 @@ def _format_toolbar(
         and _TOOLBAR_CACHE["base"] is not None
         and (now - float(_TOOLBAR_CACHE["ts"])) < _TOOLBAR_TTL_SECONDS
     ):
-        repo_row, ctx_row = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
+        repo_row, ctx_row, last_run, health, last_alert = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
         health_score = int(_TOOLBAR_CACHE.get("score") or 100)  # type: ignore[arg-type]
     else:
         turns = engine.store.load_turns(cwd, chat_id=chat_id)
@@ -131,9 +213,11 @@ def _format_toolbar(
         health_score = health.score
         repo_row = _dock_repo_row(cwd)
         ctx_row = _dock_context_row(health)
+        last_run = _dock_last_run(engine.cfg)
+        last_alert = _last_run_alert(engine.cfg)
         _TOOLBAR_CACHE["key"] = cache_key
         _TOOLBAR_CACHE["ts"] = now
-        _TOOLBAR_CACHE["base"] = (repo_row, ctx_row)
+        _TOOLBAR_CACHE["base"] = (repo_row, ctx_row, last_run, health, last_alert)
         _TOOLBAR_CACHE["score"] = health_score
 
     skey = session_key(cwd, chat_id)
@@ -147,10 +231,12 @@ def _format_toolbar(
     else:
         set_terminal_title(f"rat · {cwd.name} · ♥ {health_score}%")
 
+    reason = ""
     eff_agent = pinned_agent
     if not eff_agent:
         try:
-            eff_agent = engine.choose_agent(allow_local_triage=False).agent
+            decision = engine.choose_agent(allow_local_triage=False)
+            eff_agent, reason = decision.agent, decision.reason
         except Exception:
             eff_agent = None
     active_pool = quota_pool(eff_agent, model)
@@ -162,20 +248,24 @@ def _format_toolbar(
         and _TOOLBAR_CACHE.get("quota_row") is not None
     ):
         quota_row = str(_TOOLBAR_CACHE["quota_row"])
+        quota_alert = str(_TOOLBAR_CACHE.get("quota_alert") or "")
     else:
         quota_row = _dock_quota_row(engine, active=active_pool, is_local=is_local)
+        quota_alert = _quota_alert(engine, active_pool) if not is_local else ""
         _TOOLBAR_CACHE["quota_key"] = quota_key
         _TOOLBAR_CACHE["quota_ts"] = now
         _TOOLBAR_CACHE["quota_row"] = quota_row
+        _TOOLBAR_CACHE["quota_alert"] = quota_alert
 
-    sep = f"  {C_RULE}│{RESET}  "
-    sess_row = _dock_sessions_row(wc, uc, qc)
-    one = sep.join(r.strip() for r in (repo_row, ctx_row, quota_row, sess_row) if r)
-    if _vis_len(one) < cols - 1:  # wide screen: one line
-        rows = [" " + one]
-    else:  # at most two: who's working + where, then quota + context (its long "why" tail is cut first)
-        pairs = ((sess_row, repo_row), (quota_row, ctx_row))
-        rows = [_fit(" " + sep.join(r.strip() for r in pair if r), cols - 1) for pair in pairs if any(pair)]
+    sess_row = _dock_sessions_row(wc, uc, qc)  # working, unread, queued: notifications, so they get the alerts line
+    route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
+    alerts = [a for a in (sess_row, _dock_notices(health), quota_alert, last_alert) if a]
+    status = _status_line(
+        {"repo": repo_row, "route": route_row, "context": ctx_row, "quota": quota_row, "run": last_run}, cols
+    )
+    rows = [status]
+    if alerts:  # attention items get their own line, and the line goes away once they clear
+        rows.append(_fit(" " + _SEP.join(alerts), cols - 1))
 
     top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}{RESET}"
     if runtime is not None and not live_steps_enabled():
@@ -269,23 +359,34 @@ _HEALTH_WORDS = {
 def _dock_context_row(health) -> str:
     cap_k = f"{health.token_cap // 1000}k"
     if health.turns == 0:
-        return f" {C_MUTED}context{RESET} {C_OK}fresh chat{RESET} {C_MUTED}· {cap_k} cap{RESET}"
+        return f"{C_OK}fresh chat{RESET} {C_MUTED}· {cap_k} cap{RESET}"
     tilde = "" if health.tokens_exact else "~"
-    filled = max(0, min(10, round((health.last_tokens / max(1, health.token_cap)) * 10)))
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
-    bar = f"{col}{'━' * filled}{C_RULE}{'─' * (10 - filled)}{RESET}"
+    bar = _bar(health.last_tokens / max(1, health.token_cap), col)
     used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
-    state_lbl = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
-    state = f"{col}♥ {health.score}%{RESET}" + (f" {col}{state_lbl}{RESET}" if health.level != "ok" else "")
     tail = ""
-    if health.level != "ok":
-        cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
-        if cmd:
-            tail = f"  {C_WARN}→ {cmd}{RESET}"
-    elif health.est_turns_left is not None:
+    if health.level == "ok" and health.est_turns_left is not None:
         tail = f"  {C_MUTED}~{health.est_turns_left} turns left{RESET}"
-    why = _dock_why_row(health)
-    return f" {C_MUTED}context{RESET} {bar} {C_TEXT}{used}{RESET}  {state}{tail}" + (f"  {C_MUTED}·{RESET} {why}" if why else "")
+    elif health.level != "ok":  # the state word stays on the status line; only rot raises an alert
+        label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
+        tail = f"  {col}{label}{RESET}"
+    cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if getattr(health, "cache_hit_pct", 0) >= 20 else ""
+    return f"{bar} {C_TEXT}{used}{RESET}  {col}♥ {health.score}%{RESET}{tail}{cache}"
+
+
+def _dock_notices(health) -> str:
+    """Chat health warnings: the state, the reasons and the next command. Empty while the chat is fine."""
+    parts = []
+    if health.turns and health.level == "rot":  # only rot is urgent enough for the alerts line
+        col = C_DANGER if health.level == "rot" else C_WARN
+        label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
+        cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
+        head = f"{col}♥ {health.score}% {label}{RESET}" + (f"  {C_WARN}→ {cmd}{RESET}" if cmd else "")
+        parts.append(head)
+        why = _dock_why_row(health)
+        if why:
+            parts.append(why)
+    return f" {C_MUTED}·{RESET} ".join(parts)
 
 
 def _pool_quota(engine: WakeupEngine, pool: str) -> tuple[float | None, float | None, bool]:
@@ -329,16 +430,52 @@ def _pct_pair(d7: float | None, h5: float | None, exact: bool) -> tuple[str, str
 def _dock_quota_row(engine: WakeupEngine, active: str | None = None, *, is_local: bool = False) -> str:
     """Compact live 7d/5h remaining quota row for the selected or currently routed pool."""
     if is_local:
-        return f" {C_MUTED}quota   local · no quota{RESET}"
+        return f"{C_MUTED}local · no quota{RESET}"
     if not active:
         return ""
     d7, h5, exact = _pool_quota(engine, active)
     if d7 is None and h5 is None:
-        return f" {C_MUTED}quota{RESET}   {C_TEXT}{active}{RESET} {C_WARN}not synced{RESET}  {C_MUTED}(/quota sync){RESET}"
-    pair, col = _pct_pair(d7, h5, exact)
+        return f"{C_TEXT}{active}{RESET} {C_WARN}not synced{RESET}  {C_MUTED}(/quota sync){RESET}"
+    tilde = "" if exact else "~"
+    head = f"{C_TEXT}{active}{RESET}"
+    if (d7 is not None and d7 <= 0) or (h5 is not None and h5 <= 0):
+        back = _recover_text(engine, active)
+        return f"{head} {C_DANGER}{BOLD}✕ blocked{RESET} {C_MUTED}·{RESET} {C_DANGER}{back}{RESET}"
+    parts = []
+    if d7 is not None:
+        parts.append(f"{C_MUTED}7d{RESET} {_meter(d7)} {BOLD}{_pct_col(d7)}{tilde}{d7:.0f}%{RESET}")
+    if h5 is not None:
+        parts.append(f"{C_MUTED}5h{RESET} {_meter(h5)} {BOLD}{_pct_col(h5)}{tilde}{h5:.0f}%{RESET}")
     sync_hint = "" if exact else f" {C_MUTED}· /quota sync{RESET}"
-    return (f" {C_MUTED}quota{RESET}   {C_TEXT}{active}{RESET} {BOLD}{col}{pair}{RESET} {C_MUTED}· 7d/5h{RESET}"
-            f"{_eta_text(engine, active, d7, h5)}{sync_hint}")
+    return f"{head}  " + "  ".join(parts) + _eta_text(engine, active, d7, h5) + sync_hint
+
+
+_BAR_CELLS = 5
+
+
+def _bar(fraction: float, col: str) -> str:
+    """The dock's one bar style: filled cells in `col`, empty cells dim. `fraction` is 0..1."""
+    filled = max(0, min(_BAR_CELLS, round(max(0.0, min(1.0, fraction)) * _BAR_CELLS)))
+    return f"{col}{'█' * filled}{C_MUTED}{'░' * (_BAR_CELLS - filled)}{RESET}"
+
+
+def _meter(v: float) -> str:
+    """A remaining % as a bar, in the color of its level."""
+    return _bar(v / 100, _pct_col(v))
+
+
+def _recover_text(engine: WakeupEngine, pool: str) -> str:
+    """'recovers in 1h56m' for a blocked pool, from the quota screen's reset times."""
+    from rat_core.quota_screen import build_quota_report, fmt_duration
+
+    try:
+        rows = build_quota_report(engine.store, engine.cfg)
+    except Exception:
+        return "recovery unknown"
+    p = next((r for r in rows if r.pool == pool), None)
+    if p is None or p.recover_in is None:
+        return "recovery unknown"
+    return f"recovers in {fmt_duration(p.recover_in)}"
 
 
 def _eta_text(engine: WakeupEngine, pool: str, d7: float | None, h5: float | None) -> str:
