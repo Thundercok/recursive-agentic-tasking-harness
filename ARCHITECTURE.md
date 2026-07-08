@@ -33,11 +33,12 @@ The Web Desk is a React/TypeScript client served by the local Express applicatio
 
 ## Development checks
 
-Run Python tests one file per process:
+Run the Python suite in one process, as CI does:
 
 ```sh
 uv sync
-for f in tests/test_*.py; do uv run python -m pytest -q "$f"; done
+uv run python -m pytest -q
+uv run python tools/gen_config_doc.py --check
 ```
 
 Run Web Desk checks:

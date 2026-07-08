@@ -18,7 +18,6 @@ from typing import Literal
 from rat import envfile, handoff, probe, routing
 from rat.adapters import AgyAdapter, get_adapter
 from rat.adapters.base import Budget
-from rat.budget_guard import BudgetExceededError, evaluate_chat_budget
 from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
     default_turn_caps,
