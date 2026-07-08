@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -131,8 +132,17 @@ def snapshot_tree(workdir: Path) -> str | None:
 
 
 def diff_between(workdir: Path, before: str, after: str) -> str:
-    """Unified diff of what changed between two snapshots (excludes changes that predate `before`)."""
-    return _git(workdir, "diff", "--binary", "-M", before, after).stdout
+    """Unified diff of what changed between two snapshots (excludes changes that predate `before`).
+
+    Binary files appear as one `Binary files ... differ` line, not base85 blobs, so the diff stays small.
+    """
+    return _git(workdir, "diff", "-M", before, after).stdout
+
+
+def _drop_binary_stanzas(patch: str) -> str:
+    """Remove per-file sections that only say `Binary files ... differ`; git can't reverse-apply them."""
+    parts = re.split(r"(?m)^(?=diff --git )", patch)
+    return "".join(p for p in parts if not re.search(r"(?m)^Binary files .* differ$", p))
 
 
 def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, str]:
@@ -141,6 +151,7 @@ def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, st
     Handles modified, created, deleted, and renamed files.
     Fails (ok=False) when the files changed since the patch was made, so unrelated edits are never discarded.
     """
+    patch = _drop_binary_stanzas(patch)
     if not patch.strip():
         return False, "nothing to undo"
     args = ["apply", "-R"]
