@@ -32,7 +32,7 @@ export function QuietSlideDrawer({
       aria-label={title}
     >
       <div
-        className="agent-p-backdrop-fade fixed inset-0 bg-[rgba(23,21,18,0.34)] backdrop-blur-[1.5px]"
+        className="agent-p-backdrop-fade fixed inset-0 bg-[rgba(8,14,18,0.48)] backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -41,14 +41,14 @@ export function QuietSlideDrawer({
         data-testid={testId}
         className={`agent-p-drawer-slide relative z-10 flex h-full w-full ${maxWidthClassName} flex-col overflow-hidden border-l border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-[var(--sheet-shadow)]`}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="owca-brushed-bar flex h-12 shrink-0 items-center justify-between gap-3 px-4 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 text-[#f8fffe]">
             {icon}
-            <h2 className="truncate font-display text-[15px] font-semibold text-[var(--ink)]">
+            <h2 className="truncate font-display text-[15.5px] font-bold text-[#faf8f0] drop-shadow-[0_1px_0_rgba(6,40,40,0.65)]">
               {title}
             </h2>
             {subtitle && (
-              <span className="hidden truncate text-[12px] text-[var(--muted)] sm:inline">
+              <span className="hidden truncate text-[12px] text-[#bfece7] sm:inline">
                 · {subtitle}
               </span>
             )}
@@ -58,9 +58,9 @@ export function QuietSlideDrawer({
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+            className="agent-p-sticker-btn h-7 w-7 shrink-0 p-0"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
 

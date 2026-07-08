@@ -1,5 +1,6 @@
 #!/bin/sh
-# Dev-only launcher for `Agent-P` (`agent_p.cli`) when not already installed on PATH.
+# Dev-only launcher for `p` (Agent-P multi-agent terminal workspace `agent_p_core.cli`,
+# with seamless routing for `agent_p.cli` local file-finder subcommands).
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 
@@ -33,4 +34,13 @@ if ! "$PY_BIN" -c "import rich, prompt_toolkit" >/dev/null 2>&1; then
   build_pypath
 fi
 
-exec "$PY_BIN" -m agent_p.cli "$@"
+# Route local document-finder / research view subcommands to agent_p.cli;
+# default `p` (no args) and all multi-agent workspace commands run agent_p_core.cli.
+case "${1:-}" in
+  index|search|ask|ask-file|dedup|review|doctor|runs|papers|label|labels|tool|ui)
+    exec "$PY_BIN" -m agent_p.cli "$@"
+    ;;
+  *)
+    exec "$PY_BIN" -m agent_p_core.cli "$@"
+    ;;
+esac

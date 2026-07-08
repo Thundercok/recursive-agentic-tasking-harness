@@ -346,7 +346,7 @@ export function toggleMessageSigned(
         ...msg,
         reviewStatus: 'signed' as const,
         signedAt: now,
-        signedBy: signer?.trim() || msg.execution?.agent || 'Agent-P desk',
+        signedBy: signer?.trim() || msg.execution?.agent || 'Agent-P',
       };
     });
     return changed ? { ...conv, updatedAt: now, messages: nextMessages } : conv;

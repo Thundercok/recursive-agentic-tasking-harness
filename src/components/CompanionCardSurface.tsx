@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { BookOpen, Keyboard, Maximize2, Terminal } from 'lucide-react';
+import { BookOpen, FlaskConical, Maximize2, Terminal } from 'lucide-react';
 import { computeCompanionBleedGeometry } from '../engine/companionBleed';
+import { HardwareLed } from './HardwareOrnaments';
 import { SunMoonToggle } from './SunMoonToggle';
 
 export interface CompanionPrepaidSummary {
@@ -19,27 +20,22 @@ interface CompanionCardSurfaceProps {
   onOpenDebugTerminal?: () => void;
   onOpenSheet: () => void;
   onExpand: () => void;
+  stubMode?: boolean;
+  onToggleStubMode?: () => void;
   children: ReactNode;
-}
-
-function formatTokenCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10_000 ? 0 : 1)}k`;
-  return String(v);
 }
 
 export function CompanionCardSurface({
   runtimeName,
   runtimeQuota,
-  prepaidQuota,
   activeThreadCount,
   theme,
   onChangeTheme,
-  onOpenShortcuts,
   onOpenDebugTerminal,
   onOpenSheet,
   onExpand,
+  stubMode = false,
+  onToggleStubMode,
   children,
 }: CompanionCardSurfaceProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +80,8 @@ export function CompanionCardSurface({
     };
   }, []);
 
+  const isOffline = runtimeQuota === 'offline';
+
   return (
     <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 py-6">
       <div
@@ -106,97 +104,75 @@ export function CompanionCardSurface({
           e.currentTarget.style.setProperty('--ink-x', '50%');
           e.currentTarget.style.setProperty('--ink-y', '50%');
         }}
-        className="agent-p-companion-shell agent-p-surface-expand w-full max-w-[720px]"
+        className="agent-p-companion-shell agent-p-surface-expand w-full max-w-[740px]"
       >
         <div
           aria-hidden="true"
           data-testid="companion-bleed"
           className="agent-p-companion-bleed"
         />
-        <div data-testid="companion-card" className="agent-p-companion-card w-full p-5 sm:p-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-dashed border-[var(--border-ink)]/65 pb-3.5">
-            <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-              <span className="font-hand text-[24px] leading-normal text-[var(--ink)]">
-                Agent-P desk
-              </span>
-              <span aria-hidden="true" className="text-[var(--border-ink)]">
-                ·
-              </span>
-              <span className="truncate font-hand text-[15.5px] leading-normal text-[var(--ink-secondary)]">
-                {runtimeName}
-                {runtimeQuota ? (
-                  <span
-                    className={
-                      /\d/.test(runtimeQuota)
-                        ? ' ml-1.5 font-mono-tabular text-[11px] leading-normal text-[var(--muted)]'
-                        : ' ml-1 text-[var(--muted)]'
-                    }
-                  >
-                    {runtimeQuota === 'offline' ? '(offline)' : `· ${runtimeQuota}`}
-                  </span>
-                ) : null}
-              </span>
-              {prepaidQuota && (
-                <>
-                  <span aria-hidden="true" className="hidden text-[var(--border-ink)] sm:inline">
-                    ·
-                  </span>
-                  <span className="hidden items-baseline gap-1.5 sm:inline-flex">
-                    <span className="font-hand text-[15.5px] leading-normal text-[var(--ok)]">
-                      prepaid
-                    </span>
-                    <span className="font-mono-tabular text-[11px] leading-normal text-[var(--ok)]">
-                      {formatTokenCompact(prepaidQuota.usedTokens)}/
-                      {formatTokenCompact(prepaidQuota.balanceTokens)}
-                    </span>
-                  </span>
-                </>
-              )}
+        <div
+          data-testid="companion-card"
+          className="agent-p-companion-card relative w-full overflow-hidden p-4 sm:p-5"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 px-1">
+            <div className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
+              <div className="owca-recessed-slot inline-flex items-center gap-1.5 px-2.5 py-1">
+                <HardwareLed tone={isOffline ? 'amber' : 'teal'} size="xs" />
+                <span className="truncate text-[11.5px] font-semibold text-[#e6fffc]">
+                  {runtimeName}
+                </span>
+              </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="companion-shortcuts-btn"
-                onClick={onOpenShortcuts}
-                aria-label="Keyboard shortcuts (⌘/)"
-                title="Keyboard shortcuts (⌘/)"
-                className="agent-p-sticker-btn h-8 w-8 p-0"
-              >
-                <Keyboard className="h-3.5 w-3.5 text-[var(--accent)]" />
-              </button>
-
+              {onToggleStubMode && (
+                <button
+                  type="button"
+                  data-testid="companion-stub-mode-btn"
+                  aria-pressed={stubMode}
+                  onClick={onToggleStubMode}
+                  title={
+                    stubMode
+                      ? 'Stubs Mode ON (0 paid API) — click to switch back to Live'
+                      : 'Enable Stubs Mode (test without any paid API)'
+                  }
+                  className={`h-8 gap-1.5 px-2.5 text-[12px] whitespace-nowrap ${
+                    stubMode
+                      ? 'agent-p-hand-btn owca-btn-amber'
+                      : 'agent-p-sticker-btn'
+                  }`}
+                >
+                  <FlaskConical className={`h-3.5 w-3.5 ${stubMode ? '' : 'text-[var(--accent)]'}`} />
+                  <span>{stubMode ? 'Stubs On' : 'Stubs'}</span>
+                </button>
+              )}
               {onOpenDebugTerminal && (
                 <button
                   type="button"
                   data-testid="companion-debug-terminal-btn"
                   onClick={onOpenDebugTerminal}
-                  aria-label="Open Dev Debug Terminal"
-                  title="Dev Debug Terminal (⌃` · dev only)"
-                  className="agent-p-sticker-btn h-8 w-8 p-0"
+                  aria-label="Open Terminal"
+                  title="Terminal (⌃`)"
+                  className="agent-p-sticker-btn h-8 w-8 p-0 text-[var(--accent)]"
                 >
-                  <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <Terminal className="h-3.5 w-3.5" />
                 </button>
               )}
 
-              <SunMoonToggle theme={theme} onChange={onChangeTheme} />
+              <SunMoonToggle theme={theme} onChange={onChangeTheme} compact />
 
               <button
                 type="button"
                 data-testid="posture-sheet-btn"
                 onClick={onOpenSheet}
-                aria-label="Open Floating Desk Sheet"
-                title="Open focused Floating Desk Sheet (middle mode)"
-                className="agent-p-sticker-btn h-8 px-3"
+                aria-label="Open Floating Sheet"
+                title="Focused Sheet"
+                className="agent-p-sticker-btn h-8 px-3 text-[12px]"
               >
-                <BookOpen className="h-3 w-3 text-[var(--accent)]" />
-                <span className="inline-flex items-baseline gap-1 font-hand text-[15px] leading-normal">
-                  <span>Sheet</span>
-                  {activeThreadCount > 0 ? (
-                    <span className="font-mono-tabular text-[11px] leading-normal text-[var(--muted)]">
-                      · {activeThreadCount}
-                    </span>
-                  ) : null}
+                <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>
+                  Sheet{activeThreadCount > 0 ? ` · ${activeThreadCount}` : ''}
                 </span>
               </button>
 
@@ -205,29 +181,29 @@ export function CompanionCardSurface({
                 data-testid="posture-workbench-btn"
                 onClick={onExpand}
                 aria-label="Expand to Full-Screen Workbench"
-                title="Expand into Full-Screen Workbench with sidebar"
-                className="agent-p-sticker-btn agent-p-hand-btn-soft h-8 px-3"
+                title="Full Workbench"
+                className="agent-p-hand-btn agent-p-hand-btn-primary h-8 px-3.5 text-[12px]"
               >
-                <Maximize2 className="h-3 w-3 text-[var(--accent)]" />
-                <span className="font-hand text-[15px] leading-normal">Full</span>
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>Full</span>
               </button>
             </div>
           </div>
 
-          <div className="mb-4 space-y-1">
-            <h1 className="font-hand text-[29px] leading-[1.14] text-[var(--ink)] sm:text-[32px]">
-              what should we build or verify next?
-            </h1>
-            <p className="text-[13px] leading-relaxed text-[var(--muted)]">
-              Submit a prompt to unfold the floating desk sheet, expand to full workbench, or press{' '}
-              <kbd className="font-mono-tabular text-[11.5px] text-[var(--ink-secondary)]">
-                ⌘K
-              </kbd>{' '}
-              to jump anywhere.
-            </p>
-          </div>
+          {/* Clean Calm Prompt Surface */}
+          <div className="rounded-[12px] border border-[#10262a]/45 bg-[var(--sticker)] p-4 sm:p-5 dark:border-[#1e4c54]">
+            <div className="mb-3.5 space-y-1">
+              <h1 className="font-display text-[21px] font-extrabold leading-[1.2] tracking-[-0.02em] text-[var(--ink)] sm:text-[23px]">
+                What should we build next?
+              </h1>
+              <p className="text-[12.5px] text-[var(--muted)]">
+                Ask anything, run a command with <code className="font-mono-tabular text-[var(--accent)]">/</code>, or press{' '}
+                <kbd className="agent-p-shortcut-keycap mx-0.5 inline-flex align-middle">⌘K</kbd>.
+              </p>
+            </div>
 
-          {children}
+            {children}
+          </div>
         </div>
       </div>
     </div>

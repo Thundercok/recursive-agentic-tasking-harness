@@ -340,7 +340,7 @@ export function MessageComposer({
     <div
       className={`relative shrink-0 ${
         variant === 'docked'
-          ? 'border-t border-dashed border-[var(--border-ink)]/65 bg-[var(--bg-canvas)]/88 px-4 pt-3 pb-3 sm:px-6'
+          ? 'owca-composer-dock px-4 pt-3 pb-3 sm:px-6'
           : ''
       }`}
     >
@@ -377,7 +377,7 @@ export function MessageComposer({
           </div>
         )}
 
-        {/* Cohesive handcrafted stationery composer well */}
+        {/* Crisp Architectural Composer Well */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -392,7 +392,7 @@ export function MessageComposer({
           {(bypassDietNextTurn || dietPaused) && (
             <div
               data-testid="composer-diet-bypass-banner"
-              className="flex items-center justify-between gap-2 border-b border-dashed border-[var(--warn)]/45 bg-[var(--warn)]/10 px-3.5 py-1 text-[11.5px] text-[var(--warn)]"
+              className="flex items-center justify-between gap-2 border-b border-[var(--warn)]/30 bg-[var(--warn-subtle)] px-3.5 py-1.5 text-[11.5px] text-[var(--warn)]"
             >
               <span className="truncate font-mono-tabular">
                 {bypassDietNextTurn
@@ -408,7 +408,7 @@ export function MessageComposer({
                     onResumeDiet();
                   }
                 }}
-                className="shrink-0 font-hand text-[14px] leading-none underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                className="shrink-0 text-[12px] font-medium underline underline-offset-2 hover:opacity-80 cursor-pointer"
               >
                 Resume auto
               </button>
@@ -417,11 +417,11 @@ export function MessageComposer({
 
           {/* Pending attachments */}
           {attachments.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 border-b border-dashed border-[var(--border-ink)]/60 px-3.5 pt-2.5 pb-2">
+            <div className="flex flex-wrap gap-1.5 border-b border-[var(--hairline)] px-3.5 pt-2.5 pb-2">
               {attachments.map((att) => (
                 <div
                   key={att.id}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] text-[var(--ink)]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] text-[var(--ink)]"
                 >
                   {att.kind === 'image' && att.previewDataUrl ? (
                     <img
@@ -468,7 +468,7 @@ export function MessageComposer({
             />
           </div>
 
-          {/* Tight Inked Stationery Control Rail + Die-Cut Actions */}
+          {/* Tight Control Rail + Primary Actions */}
           <div
             ref={toolbarRef}
             className="agent-p-composer-rail flex items-center justify-between gap-2 px-3 py-2"
@@ -489,8 +489,8 @@ export function MessageComposer({
               runtimes={runtimes}
             />
 
-            {/* Right: Attach + Inked Race Sticker + Inked Send/Stop Sticker */}
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Right: Attach + Raw + Race + Send/Stop */}
+            <div className="flex shrink-0 items-center gap-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -509,33 +509,12 @@ export function MessageComposer({
                 type="button"
                 data-testid="composer-attach-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach code, logs, documents, or images"
+                title="Attach files or images"
                 aria-label="Attach files or images"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer sm:h-8 sm:w-8"
+                className="agent-p-sticker-btn h-8 w-8 p-0 text-[var(--ink-secondary)]"
               >
-                <Paperclip className="h-4 w-4" />
+                <Paperclip className="h-3.5 w-3.5" />
               </button>
-
-              {onToggleBypassDiet && (
-                <button
-                  type="button"
-                  data-testid="composer-raw-bypass-btn"
-                  aria-pressed={bypassDietNextTurn}
-                  onClick={onToggleBypassDiet}
-                  title={
-                    bypassDietNextTurn
-                      ? 'Raw turn armed (click to re-enable automatic token diet)'
-                      : 'Send next turn raw without token diet compression'
-                  }
-                  className={`inline-flex h-8 items-center rounded-md border px-2 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
-                    bypassDietNextTurn
-                      ? 'border-[var(--warn)] bg-[var(--warn)]/15 font-medium text-[var(--warn)]'
-                      : 'border-transparent text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Raw
-                </button>
-              )}
 
               <ComposerRaceControl
                 open={openMenu === 'race'}
@@ -554,10 +533,10 @@ export function MessageComposer({
                   onClick={onStopStreaming}
                   aria-label="Stop generation (Esc)"
                   title="Stop generation (Esc)"
-                  className="agent-p-hand-btn agent-p-hand-btn-danger h-9 px-3 sm:h-8"
+                  className="agent-p-hand-btn agent-p-hand-btn-danger h-8 px-3 text-[12.5px]"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  <span className="font-hand text-[15px] leading-normal">Stop</span>
+                  <span>Stop</span>
                 </button>
               ) : (
                 <button
@@ -567,16 +546,14 @@ export function MessageComposer({
                   onClick={onSubmit}
                   aria-label={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
                   title={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
-                  className={`agent-p-hand-btn agent-p-hand-btn-primary h-9 sm:h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
-                    showAdaptiveActionText ? 'items-baseline px-3' : 'w-9 p-0 sm:w-8'
+                  className={`agent-p-hand-btn agent-p-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
+                    showAdaptiveActionText ? 'px-3 text-[12.5px]' : 'w-8 p-0'
                   }`}
                 >
                   {showAdaptiveActionText ? (
                     <>
-                      <span className="font-hand text-[15px] leading-normal">
-                        {shortcutCtx.primaryActionLabel}
-                      </span>
-                      <kbd className="font-mono-tabular text-[11px] leading-normal opacity-85">
+                      <span>{shortcutCtx.primaryActionLabel}</span>
+                      <kbd className="font-mono-tabular text-[11px] opacity-85">
                         {shortcutCtx.primaryShortcut}
                       </kbd>
                     </>
@@ -589,55 +566,42 @@ export function MessageComposer({
           </div>
         </div>
 
-        {/* Quiet adaptive keyboard shortcut footer */}
-        <div className="mt-2.5 flex items-baseline justify-between gap-3 px-1 text-[var(--muted)]">
+        {/* Quiet contextual shortcut footer */}
+        <div className="mt-1.5 flex items-baseline justify-between gap-3 px-1 text-[11px] text-[var(--muted)]">
           <div
             data-testid="composer-shortcut-hints"
             data-context-mode={shortcutCtx.mode}
-            className="flex min-w-0 items-baseline gap-x-2.5 overflow-hidden whitespace-nowrap"
+            className="flex min-w-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap"
           >
             {routeHint && shortcutCtx.mode !== 'idle' && (
               <>
-                <span className="truncate font-hand text-[14.5px] leading-normal text-[var(--accent)]">
+                <span className="truncate font-medium text-[var(--accent)]">
                   → {routeHint}
                 </span>
-                <span aria-hidden="true" className="text-[12px] leading-normal opacity-45">
+                <span aria-hidden="true" className="opacity-45">
                   ·
                 </span>
               </>
             )}
-            <span className="flex min-w-0 items-baseline gap-x-2.5 truncate">
-              {shortcutCtx.hints.map((hint, idx) => (
+            <span className="flex min-w-0 items-baseline gap-x-2 truncate">
+              {shortcutCtx.hints.slice(0, 3).map((hint, idx) => (
                 <span
                   key={`${hint.keys}-${hint.label}`}
-                  className="inline-flex shrink-0 items-baseline gap-1.5"
+                  className="inline-flex shrink-0 items-baseline gap-1"
                 >
                   {idx > 0 && (
-                    <span aria-hidden="true" className="mr-0.5 text-[12px] leading-normal opacity-40">
+                    <span aria-hidden="true" className="mr-0.5 opacity-40">
                       ·
                     </span>
                   )}
-                  <kbd className="font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)]">
+                  <kbd className="font-mono-tabular text-[10.5px] font-medium text-[var(--ink-secondary)]">
                     {hint.keys}
                   </kbd>
-                  <span className="font-hand text-[14.5px] leading-normal">{hint.label}</span>
+                  <span>{hint.label}</span>
                 </span>
               ))}
             </span>
           </div>
-
-          <button
-            type="button"
-            data-testid="palette-trigger-dock"
-            onClick={onOpenPalette}
-            title="Open command palette (⌘K)"
-            className="inline-flex shrink-0 items-baseline gap-1.5 rounded-lg px-2 py-0.5 text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
-          >
-            <kbd className="font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)]">
-              ⌘K
-            </kbd>
-            <span className="font-hand text-[14.5px] leading-normal">jump</span>
-          </button>
         </div>
       </div>
     </div>

@@ -11,6 +11,11 @@ import {
   type PythonRunnerConfig,
   type createAgentPCoreExecutors,
 } from './agentPCoreExecutors.ts';
+import {
+  buildStubCoreRunResult,
+  isStubModeEnabled,
+  streamStubCoreRun,
+} from './stubMode.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -106,6 +111,12 @@ export function registerAgentPCoreExecutionRoutes(
     }
 
     const { prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet } = parsed;
+
+    if (isStubModeEnabled()) {
+      res.json(buildStubCoreRunResult({ prompt, pinnedAgent, raceAgents, mode }));
+      return;
+    }
+
     const script = buildAgentPCoreRunScript(false);
 
     const result = await runAgentPCorePython(
@@ -114,14 +125,19 @@ export function registerAgentPCoreExecutionRoutes(
       125000
     );
 
-    const parsedData = result.ok
-      ? (result.data as { ok?: boolean; reason?: string; [key: string]: unknown })
+    const rawData = result.ok
+      ? (result.data as { schema?: string; ok?: boolean; operation?: string; payload?: Record<string, unknown>; error?: string; reason?: string; [key: string]: unknown })
       : null;
+    const executionEnvelope = rawData?.schema === 'agent_p.execution/1' ? rawData : null;
+    const parsedData = executionEnvelope
+      ? (executionEnvelope.payload as { ok?: boolean; reason?: string; [key: string]: unknown })
+      : rawData;
+    const executionOk = executionEnvelope ? executionEnvelope.ok : parsedData?.ok;
 
     const shouldUseServerGemini =
       Boolean(getGeminiApiKey()) &&
       raceAgents.length < 2 &&
-      (!result.ok || !parsedData?.ok) &&
+      (!result.ok || !executionOk) &&
       (pinnedAgent === null || pinnedAgent === 'gemini');
 
     if (shouldUseServerGemini) {
@@ -133,7 +149,11 @@ export function registerAgentPCoreExecutionRoutes(
       res.json({ ok: false, available: false, mode: 'unavailable', reason: result.reason });
       return;
     }
-    res.json(result.data);
+    if (!executionOk) {
+      res.json({ ok: false, available: true, mode: 'unavailable', reason: executionEnvelope?.error ?? parsedData?.reason ?? 'Execution failed.' });
+      return;
+    }
+    res.json(parsedData);
   });
 
   // 1b. Live SSE streaming execution with real agent_p_core runtime feedback events
@@ -156,34 +176,58 @@ export function registerAgentPCoreExecutionRoutes(
     };
 
     const controller = new AbortController();
-    req.on('close', () => {
+    res.on('close', () => {
       if (!res.writableEnded) {
         controller.abort();
       }
     });
 
     const { prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet } = parsed;
+
+    if (isStubModeEnabled()) {
+      await streamStubCoreRun({
+        prompt,
+        pinnedAgent,
+        raceAgents,
+        mode,
+        writeSse,
+        signal: controller.signal,
+      });
+      if (!res.writableEnded) {
+        res.end();
+      }
+      return;
+    }
+
     const script = buildAgentPCoreRunScript(true);
 
     const result = await runAgentPCorePythonStream(
       script,
       { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
       (evt) => {
-        writeSse('progress', evt);
+        const data = evt && typeof evt.data === 'object' && evt.data !== null
+          ? evt.data
+          : evt;
+        writeSse('progress', data);
       },
       125000,
       controller.signal
     );
 
-    const parsedData = result.ok
-      ? (result.data as { ok?: boolean; reason?: string; [key: string]: unknown })
+    const rawData = result.ok
+      ? (result.data as { schema?: string; ok?: boolean; operation?: string; payload?: Record<string, unknown>; error?: string; reason?: string; [key: string]: unknown })
       : null;
+    const executionEnvelope = rawData?.schema === 'agent_p.execution/1' ? rawData : null;
+    const parsedData = executionEnvelope
+      ? (executionEnvelope.payload as { ok?: boolean; reason?: string; [key: string]: unknown })
+      : rawData;
+    const executionOk = executionEnvelope ? executionEnvelope.ok : parsedData?.ok;
 
     const shouldUseServerGemini =
       !controller.signal.aborted &&
       Boolean(getGeminiApiKey()) &&
       raceAgents.length < 2 &&
-      (!result.ok || !parsedData?.ok) &&
+      (!result.ok || !executionOk) &&
       (pinnedAgent === null || pinnedAgent === 'gemini');
 
     if (shouldUseServerGemini) {
@@ -209,18 +253,18 @@ export function registerAgentPCoreExecutionRoutes(
       return;
     }
 
-    if (!result.ok) {
+    if (!result.ok || !executionOk) {
       writeSse('result', {
         ok: false,
         available: false,
         mode: 'unavailable',
-        reason: result.reason,
+        reason: result.ok ? (executionEnvelope?.error ?? parsedData?.reason ?? 'Execution failed.') : result.reason,
       });
       res.end();
       return;
     }
 
-    writeSse('result', result.data);
+    writeSse('result', parsedData);
     res.end();
   });
 

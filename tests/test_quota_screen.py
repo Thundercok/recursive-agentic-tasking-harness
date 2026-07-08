@@ -77,6 +77,58 @@ def test_antigravity_5h_reopen_is_estimated_from_reading_age(tmp_path, monkeypat
     assert p.recover_in == 4 * 3600  # 5h window, read an hour ago
 
 
+def test_antigravity_uses_printed_reopen_times(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AGENT_P_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
+    (tmp_path / "agy_limits.json").write_text(json.dumps({
+        "agy-claude": {"seven_day_rem": 0, "five_hour_rem": 0, "spent_tokens": 0,
+                       "tokens_per_pct_7d": 1_500_000, "tokens_per_pct_5h": 300_000,
+                       "ide_baseline": {}, "updated_at": int(T0 - 600),
+                       "seven_day_resets_at": int(T0 + 2 * 86400 + 3 * 3600)},
+        "agy-gemini": {"seven_day_rem": 48, "five_hour_rem": 6, "spent_tokens": 0,
+                       "tokens_per_pct_7d": 1_500_000, "tokens_per_pct_5h": 300_000,
+                       "ide_baseline": {}, "updated_at": int(T0 - 600),
+                       "seven_day_resets_at": int(T0 + 86400), "five_hour_resets_at": int(T0 + 42 * 60)},
+    }))
+    report = _report(tmp_path)
+    blocked = _pool(report, "agy-claude")
+    assert blocked.status == "blocked"
+    assert blocked.recover_in == 2 * 86400 + 3 * 3600  # the week gates it, and agy printed when it reopens
+    low = _pool(report, "agy-gemini")
+    assert low.d7_reset_in == 86400
+    assert low.h5_reset_in == 42 * 60
+    assert low.h5_reset_exact
+    text = _ANSI.sub("", render_quota_screen(report))
+    assert "Blocked: agy-claude back in 2d 3h" in text
+    assert "reopens in 42m" in text
+    assert "reopens in 1d" in text
+
+
+def test_antigravity_uses_printed_reopen_times(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AGENT_P_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
+    (tmp_path / "agy_limits.json").write_text(json.dumps({
+        "agy-claude": {"seven_day_rem": 0, "five_hour_rem": 0, "spent_tokens": 0,
+                       "tokens_per_pct_7d": 1_500_000, "tokens_per_pct_5h": 300_000,
+                       "ide_baseline": {}, "updated_at": int(T0 - 600),
+                       "seven_day_resets_at": int(T0 + 2 * 86400 + 3 * 3600)},
+        "agy-gemini": {"seven_day_rem": 48, "five_hour_rem": 6, "spent_tokens": 0,
+                       "tokens_per_pct_7d": 1_500_000, "tokens_per_pct_5h": 300_000,
+                       "ide_baseline": {}, "updated_at": int(T0 - 600),
+                       "seven_day_resets_at": int(T0 + 86400), "five_hour_resets_at": int(T0 + 42 * 60)},
+    }))
+    report = _report(tmp_path)
+    blocked = _pool(report, "agy-claude")
+    assert blocked.status == "blocked"
+    assert blocked.recover_in == 2 * 86400 + 3 * 3600  # the week gates it, and agy printed when it reopens
+    low = _pool(report, "agy-gemini")
+    assert low.d7_reset_in == 86400
+    assert low.h5_reset_in == 42 * 60
+    assert low.h5_reset_exact
+    text = _ANSI.sub("", render_quota_screen(report))
+    assert "Blocked: agy-claude back in 2d 3h" in text
+    assert "reopens in 42m" in text
+    assert "reopens in 1d" in text
+
+
 def test_unsynced_pool_and_ok_summary(tmp_path) -> None:
     report = _report(tmp_path)
     assert all(p.status == "unsynced" for p in report)

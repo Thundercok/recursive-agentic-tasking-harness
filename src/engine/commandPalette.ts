@@ -28,6 +28,7 @@ export interface PaletteItem {
     | { type: 'create-thread' }
     | { type: 'select-lane'; lane: AgentPCoreLaneSelection }
     | { type: 'toggle-race' }
+    | { type: 'toggle-stub-mode' }
     | { type: 'run-handoff' }
     | { type: 'run-trim' }
     | { type: 'toggle-sheet' }
@@ -100,6 +101,7 @@ export interface BuildPaletteInput {
   noteCount: number;
   enabledTools?: Array<{ id: string; name: string; description: string; slashCommands?: Array<{ cmd: string }> }>;
   debugTerminalEnabled?: boolean;
+  stubMode?: boolean;
 }
 
 export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
@@ -129,6 +131,19 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       active: input.raceMode,
       keywords: 'race multi-agent parallel worktree verify',
       action: { type: 'toggle-race' },
+    },
+    {
+      id: 'act-toggle-stub-mode',
+      group: 'Actions',
+      scope: 'actions',
+      title: input.stubMode ? 'Disable Stubs Mode (switch to Live)' : 'Enable Stubs Mode (zero paid API)',
+      subtitle: input.stubMode
+        ? 'All chat, races, Q&A, translation, and terminal proxy replies use local stubs'
+        : 'Test chat, races, Q&A, translation, and terminal without calling any paid API',
+      badge: input.stubMode ? 'on' : 'off',
+      active: Boolean(input.stubMode),
+      keywords: 'stub stubs mock offline free test zero paid api local dry run',
+      action: { type: 'toggle-stub-mode' },
     },
     {
       id: 'act-handoff',
@@ -180,9 +195,9 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       id: 'act-toggle-theme',
       group: 'Actions',
       scope: 'actions',
-      title: input.theme === 'light' ? 'Switch to Lantern Dark' : 'Switch to Warm Linen Light',
-      subtitle: 'Toggle between warm linen light and charcoal dark workbench',
-      keywords: 'theme dark light linen lantern mode',
+      title: input.theme === 'light' ? 'Switch to Night Ops Slate' : 'Switch to Daylight Slate',
+      subtitle: 'Toggle between Daylight Slate (light) and Night Ops Slate (dark) themes',
+      keywords: 'theme dark light slate daylight night ops mode',
       action: { type: 'toggle-theme' },
     },
     {

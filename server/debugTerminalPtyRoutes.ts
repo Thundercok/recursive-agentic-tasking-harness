@@ -9,7 +9,74 @@ import type { Express, Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
-import { buildSanitizedDebugEnv, resolveDebugCwd } from './debugTerminalParser.ts';
+import { buildStubTerminalGeminiReply, isStubModeEnabled } from './stubMode.ts';
+
+const SAFE_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TERM',
+  'COLORTERM',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'TMPDIR',
+  'AGENT_P_STATE_DIR',
+  'VIRTUAL_ENV',
+  'CONDA_PREFIX',
+  'PYTHONPATH',
+];
+
+export type ResolvedDebugCwd =
+  | { ok: true; absPath: string; relPath: string }
+  | { ok: false; error: string };
+
+export function resolveDebugCwd(
+  currentRelCwd: string | undefined,
+  target: string | undefined,
+  rootDir: string
+): ResolvedDebugCwd {
+  const normalizedRoot = path.resolve(rootDir);
+  const rawCurrent =
+    typeof currentRelCwd === 'string' && currentRelCwd.trim() ? currentRelCwd.trim() : '.';
+  if (rawCurrent.includes('\0') || (target && target.includes('\0'))) {
+    return { ok: false, error: 'Invalid directory path.' };
+  }
+  const baseAbs = path.resolve(normalizedRoot, rawCurrent);
+  if (baseAbs !== normalizedRoot && !baseAbs.startsWith(normalizedRoot + path.sep)) {
+    return { ok: false, error: 'Current working directory escapes workspace root.' };
+  }
+  let nextAbs = baseAbs;
+  if (target !== undefined) {
+    const trimmedTarget = target.trim();
+    if (!trimmedTarget || trimmedTarget === '~') {
+      nextAbs = normalizedRoot;
+    } else if (path.isAbsolute(trimmedTarget)) {
+      return { ok: false, error: 'Absolute paths are not allowed; stay inside the workspace root.' };
+    } else {
+      nextAbs = path.resolve(baseAbs, trimmedTarget);
+    }
+  }
+  if (nextAbs !== normalizedRoot && !nextAbs.startsWith(normalizedRoot + path.sep)) {
+    return { ok: false, error: 'Directory escapes workspace root.' };
+  }
+  return { ok: true, absPath: nextAbs, relPath: path.relative(normalizedRoot, nextAbs) || '.' };
+}
+
+export function buildSanitizedDebugEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = { NO_COLOR: '1', CI: '1', TERM: 'dumb' };
+  for (const key of SAFE_ENV_KEYS) {
+    const val = sourceEnv[key];
+    if (typeof val === 'string' && val.length > 0) {
+      clean[key] = val;
+    }
+  }
+  return clean;
+}
 
 const ALLOWED_SHELL_PATHS = new Set([
   '/bin/zsh',
@@ -310,8 +377,8 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       return;
     }
 
-    const cols = clampDim(body.cols, 40, 240, 108);
-    const rows = clampDim(body.rows, 12, 80, 32);
+    const cols = clampDim(body.cols, 20, 320, 100);
+    const rows = clampDim(body.rows, 6, 120, 30);
 
     if (sessions.size >= MAX_PTY_SESSIONS) {
       const oldestId = sessions.keys().next().value;
@@ -521,8 +588,8 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       return;
     }
 
-    session.cols = clampDim(body.cols, 40, 240, session.cols);
-    session.rows = clampDim(body.rows, 12, 80, session.rows);
+    session.cols = clampDim(body.cols, 20, 320, session.cols);
+    session.rows = clampDim(body.rows, 6, 120, session.rows);
     session.lastActivityAt = Date.now();
     sendBridgeFrame(session.proc, { t: 'resize', cols: session.cols, rows: session.rows });
     res.json({ ok: true, cols: session.cols, rows: session.rows });
@@ -553,15 +620,21 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       return;
     }
 
-    if (!getGeminiApiKey()) {
-      res.status(503).json({ ok: false, error: 'GEMINI_API_KEY is not configured on the server.' });
-      return;
-    }
-
     const requestedModel =
       typeof body.model === 'string' && /^gemini-[a-z0-9._-]+$/i.test(body.model.trim())
         ? body.model.trim()
         : MODEL;
+
+    if (isStubModeEnabled()) {
+      const stubReply = buildStubTerminalGeminiReply(prompt, requestedModel);
+      res.json({ ok: true, text: stubReply.text, model: stubReply.model, stub: true });
+      return;
+    }
+
+    if (!getGeminiApiKey()) {
+      res.status(503).json({ ok: false, error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
 
     try {
       const ai = getAiClient();
@@ -665,8 +738,8 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
               d: Buffer.from(msg.d, 'utf8').toString('base64'),
             });
           } else if (msg.t === 'resize') {
-            session.cols = clampDim(msg.cols, 40, 240, session.cols);
-            session.rows = clampDim(msg.rows, 12, 80, session.rows);
+            session.cols = clampDim(msg.cols, 20, 320, session.cols);
+            session.rows = clampDim(msg.rows, 6, 120, session.rows);
             sendBridgeFrame(session.proc, { t: 'resize', cols: session.cols, rows: session.rows });
           } else if (msg.t === 'ping') {
             sendWsJson(ws, { t: 'pong' });

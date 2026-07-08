@@ -55,3 +55,15 @@ Turn off the stale-quota skip with `AGENT_P_RESOURCE_POLICY=0`.
 
 - Claude's snapshot is written only when Claude Code reports usage. If it is older than 12h, routine tasks skip Claude for the local model until a fresh reading arrives.
 - agy's figure is an estimate. It is only passed over after 7 days since calibration.
+
+## Routing additions (2026-12-13)
+
+| Item | Change | File |
+|---|---|---|
+| Sticky lane | Unpinned turns stay on the stateful lane that holds the chat's conversation while it is healthy and allowed by the policy above. Off with `AGENT_P_STICKY_ROUTING=0`. | `engine.py` |
+| Cheap light | A light question with no local model goes to `agy-cheap` when an agy lane is healthy. Off with `AGENT_P_CHEAP_LIGHT=0`. | `engine.py` |
+| Learned router | Bandit over the lanes the policy allows, per tier. `shadow` by default (logs only); `learned` routes. See `learned_router.py` docstring. | `learned_router.py`, `engine.py` |
+| Routing log | `notes` column: lanes passed over and the learned router's pick. | `routing_log.py` |
+
+Not measured: tokens saved by any of these on real turns.
+

@@ -1,103 +1,98 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
-import {
-  ArrowDown,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  Moon,
-  Pin,
-  PinOff,
-  RefreshCw,
-  Search,
-  Square,
-  Sun,
-  Terminal as TerminalIcon,
-  X,
-} from 'lucide-react';
+import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { createPtyInputQueue, type PtyInputQueue } from '../engine/ptyInputQueue';
 import { isScrolledNearBottom } from '../engine/ansiRenderer';
-import { AnsiOutputView } from './AnsiOutputView';
 
-interface DebugTerminalPtyProps {
-  onNotify?: (msg: string) => void;
-  expandedWidth?: boolean;
-  onToggleExpandWidth?: () => void;
+export type TerminalThemeMode = 'light' | 'dark';
+
+export interface TerminalWindowMetrics {
+  cols: number;
+  rows: number;
+  cellWidth: number;
+  cellHeight: number;
+  fontSize: number;
+  shellLabel: string;
+  termTheme: TerminalThemeMode;
+  status: 'connecting' | 'connected' | 'exited' | 'error';
+  transport: 'ws' | 'sse' | null;
 }
 
-type TerminalThemeMode = 'light' | 'dark';
+export interface DebugTerminalPtyHandle {
+  focus: () => void;
+  restart: () => void;
+  toggleSearch: () => void;
+  toggleTheme: () => void;
+}
 
-const WIDTH_PRESETS: Array<{ id: 'auto' | '80' | '100'; label: string }> = [
-  { id: 'auto', label: 'Auto' },
-  { id: '80', label: '80c' },
-  { id: '100', label: '100c' },
-];
+interface DebugTerminalPtyProps {
+  onMetricsChange?: (metrics: TerminalWindowMetrics) => void;
+}
 
 const DEFAULT_FONT_SIZE = 13;
 const MIN_FONT_SIZE = 10;
-const MAX_FONT_SIZE = 20;
-const MAX_ANSI_LOG_CHARS = 180_000;
+const MAX_FONT_SIZE = 22;
+
+// Authentic Ghostty / macOS Terminal neutral dark palette (no fake sci-fi neon tint)
+const DARK_XTERM_THEME: ITheme = {
+  background: '#0e1014',
+  foreground: '#e6edf3',
+  cursor: '#e6edf3',
+  cursorAccent: '#0e1014',
+  selectionBackground: 'rgba(136, 192, 255, 0.28)',
+  black: '#161b22',
+  red: '#ff7b72',
+  green: '#3fb950',
+  yellow: '#d29922',
+  blue: '#58a6ff',
+  magenta: '#bc8cff',
+  cyan: '#39c5cf',
+  white: '#b1bac4',
+  brightBlack: '#6e7681',
+  brightRed: '#ffa198',
+  brightGreen: '#56d364',
+  brightYellow: '#e3b341',
+  brightBlue: '#79c0ff',
+  brightMagenta: '#d2a8ff',
+  brightCyan: '#56d4dd',
+  brightWhite: '#f0f6fc',
+};
 
 const LIGHT_XTERM_THEME: ITheme = {
-  background: '#faf6ed',
-  foreground: '#26201a',
-  cursor: '#2f5e43',
-  cursorAccent: '#faf6ed',
-  selectionBackground: 'rgba(63, 98, 76, 0.22)',
-  black: '#2b241d',
-  red: '#b43b30',
-  green: '#2a6b42',
-  yellow: '#9c5f0e',
-  blue: '#22598a',
-  magenta: '#6f3e8c',
-  cyan: '#176b75',
-  white: '#5c5246',
-  brightBlack: '#75695b',
-  brightRed: '#c94538',
-  brightGreen: '#317d4d',
-  brightYellow: '#b06d14',
-  brightBlue: '#2c6ba3',
-  brightMagenta: '#844ca6',
-  brightCyan: '#1e7e8a',
-  brightWhite: '#1f1a15',
+  background: '#ffffff',
+  foreground: '#1f2328',
+  cursor: '#1f2328',
+  cursorAccent: '#ffffff',
+  selectionBackground: 'rgba(9, 105, 218, 0.2)',
+  black: '#24292f',
+  red: '#cf222e',
+  green: '#116329',
+  yellow: '#4d2d00',
+  blue: '#0969da',
+  magenta: '#8250df',
+  cyan: '#1b7c83',
+  white: '#6e7781',
+  brightBlack: '#57606a',
+  brightRed: '#a40e26',
+  brightGreen: '#1a7f37',
+  brightYellow: '#633c01',
+  brightBlue: '#218bff',
+  brightMagenta: '#a475f9',
+  brightCyan: '#3192aa',
+  brightWhite: '#8c959f',
 };
-
-const DARK_XTERM_THEME: ITheme = {
-  background: '#090a0c',
-  foreground: '#e6e8ec',
-  cursor: '#64d2ff',
-  cursorAccent: '#090a0c',
-  selectionBackground: 'rgba(100, 210, 255, 0.25)',
-  black: '#1a1d24',
-  red: '#ff6b6b',
-  green: '#8bd47e',
-  yellow: '#ffd166',
-  blue: '#5dade2',
-  magenta: '#d7a6f3',
-  cyan: '#5fd7ff',
-  white: '#e6e8ec',
-  brightBlack: '#6c7382',
-  brightRed: '#ff8585',
-  brightGreen: '#a8e6a1',
-  brightYellow: '#ffe08a',
-  brightBlue: '#85c7f2',
-  brightMagenta: '#e4bff8',
-  brightCyan: '#8ce4ff',
-  brightWhite: '#ffffff',
-};
-
-function readAppThemeMode(): TerminalThemeMode {
-  if (typeof document === 'undefined') return 'light';
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-}
 
 function decodeBase64ToUint8(b64: string): Uint8Array {
   const binary = window.atob(b64);
@@ -113,249 +108,289 @@ function buildPtyWsUrl(sessionId: string): string {
   return `${proto}//${window.location.host}/api/debug/terminal/pty/ws?sessionId=${encodeURIComponent(sessionId)}`;
 }
 
-export function DebugTerminalPty({
-  onNotify,
-  expandedWidth = false,
-  onToggleExpandWidth,
-}: DebugTerminalPtyProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const termRef = useRef<XTerm | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const searchRef = useRef<SearchAddon | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const wsPingRef = useRef<number | null>(null);
-  const eventSourceRef = useRef<EventSource | null>(null);
-  const inputQueueRef = useRef<PtyInputQueue | null>(null);
-  const startingRef = useRef(false);
-  const userPinnedThemeRef = useRef(false);
-  const lastDimsRef = useRef<{ cols: number; rows: number }>({ cols: 100, rows: 30 });
-  const textDecoderRef = useRef<TextDecoder | null>(null);
-  const ptyPinnedRef = useRef(true);
+function measureCellDims(term: XTerm | null, fontSize: number): { cellWidth: number; cellHeight: number } {
+  const coreDims = (
+    term as unknown as {
+      _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number; height?: number } } } } };
+    } | null
+  )?._core?._renderService?.dimensions?.css?.cell;
+  if (
+    coreDims &&
+    typeof coreDims.width === 'number' &&
+    coreDims.width > 2 &&
+    typeof coreDims.height === 'number' &&
+    coreDims.height > 4
+  ) {
+    return { cellWidth: coreDims.width, cellHeight: coreDims.height };
+  }
+  return {
+    cellWidth: fontSize * 0.602,
+    cellHeight: Math.ceil(fontSize * 1.24),
+  };
+}
 
-  const [shellName, setShellName] = useState<string>('shell');
-  const [oscTitle, setOscTitle] = useState<string>('');
-  const [transport, setTransport] = useState<'ws' | 'sse' | null>(null);
-  const [status, setStatus] = useState<'connecting' | 'connected' | 'exited' | 'error'>('connecting');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [dims, setDims] = useState<{ cols: number; rows: number }>({ cols: 100, rows: 30 });
-  const [widthPreset, setWidthPreset] = useState<'auto' | '80' | '100'>('auto');
-  const [fontSize, setFontSize] = useState<number>(DEFAULT_FONT_SIZE);
-  const [termTheme, setTermTheme] = useState<TerminalThemeMode>(() => readAppThemeMode());
-  const [viewMode, setViewMode] = useState<'pty' | 'ansi'>('pty');
-  const [ptyPinned, setPtyPinned] = useState(true);
-  const [ansiLog, setAnsiLog] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+function stopOrphanSession(sessionId: string): void {
+  void fetch('/api/debug/terminal/pty/stop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId }),
+  }).catch(() => {});
+}
 
-  const appendPtyOutputBytes = useCallback((bytes: Uint8Array) => {
-    const term = termRef.current;
-    if (term) {
+export const DebugTerminalPty = forwardRef<DebugTerminalPtyHandle, DebugTerminalPtyProps>(
+  function DebugTerminalPty({ onMetricsChange }, ref) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const searchInputRef = useRef<HTMLInputElement | null>(null);
+    const termRef = useRef<XTerm | null>(null);
+    const fitRef = useRef<FitAddon | null>(null);
+    const searchRef = useRef<SearchAddon | null>(null);
+    const sessionIdRef = useRef<string | null>(null);
+    const sessionSeqRef = useRef(0);
+    const mountedRef = useRef(true);
+    const wsRef = useRef<WebSocket | null>(null);
+    const wsPingRef = useRef<number | null>(null);
+    const eventSourceRef = useRef<EventSource | null>(null);
+    const inputQueueRef = useRef<PtyInputQueue | null>(null);
+    const lastDimsRef = useRef<{ cols: number; rows: number }>({ cols: 100, rows: 30 });
+    const ptyPinnedRef = useRef(true);
+
+    const [shellName, setShellName] = useState<string>('bash');
+    const [oscTitle, setOscTitle] = useState<string>('');
+    const [transport, setTransport] = useState<'ws' | 'sse' | null>(null);
+    const [status, setStatus] = useState<'connecting' | 'connected' | 'exited' | 'error'>('connecting');
+    const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const [dims, setDims] = useState<{ cols: number; rows: number }>({ cols: 100, rows: 30 });
+    const [fontSize, setFontSize] = useState<number>(DEFAULT_FONT_SIZE);
+    const [termTheme, setTermTheme] = useState<TerminalThemeMode>('dark');
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+
+    useEffect(() => {
+      if (!onMetricsChange) return;
+      const { cellWidth, cellHeight } = measureCellDims(termRef.current, fontSize);
+      onMetricsChange({
+        cols: dims.cols,
+        rows: dims.rows,
+        cellWidth,
+        cellHeight,
+        fontSize,
+        shellLabel: oscTitle || shellName,
+        termTheme,
+        status,
+        transport,
+      });
+    }, [dims.cols, dims.rows, fontSize, onMetricsChange, oscTitle, shellName, status, termTheme, transport]);
+
+    const appendPtyOutputBytes = useCallback((bytes: Uint8Array) => {
+      const term = termRef.current;
+      if (!term) return;
       term.write(bytes, () => {
         if (ptyPinnedRef.current && termRef.current) {
           termRef.current.scrollToBottom();
         }
       });
-    }
-    if (!textDecoderRef.current) {
-      textDecoderRef.current = new TextDecoder('utf-8', { fatal: false });
-    }
-    const decoded = textDecoderRef.current.decode(bytes, { stream: true });
-    if (decoded) {
-      setAnsiLog((prev) => {
-        const combined = prev + decoded;
-        return combined.length > MAX_ANSI_LOG_CHARS
-          ? combined.slice(combined.length - MAX_ANSI_LOG_CHARS)
-          : combined;
-      });
-    }
-  }, []);
+    }, []);
 
-  const postInputChunk = useCallback(async (chunk: string) => {
-    const sid = sessionIdRef.current;
-    if (!sid || !chunk) return;
-    await fetch('/api/debug/terminal/pty/input', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: sid, data: chunk }),
-    });
-  }, []);
-
-  if (!inputQueueRef.current) {
-    inputQueueRef.current = createPtyInputQueue({
-      sendChunk: postInputChunk,
-      maxChunkChars: 4096,
-    });
-  }
-
-  const sendInput = useCallback((data: string) => {
-    if (!data || !sessionIdRef.current) return;
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify({ t: 'in', d: data }));
-        return;
-      } catch {
-        // Fall through to FIFO HTTP POST queue
-      }
-    }
-    inputQueueRef.current?.enqueue(data);
-  }, []);
-
-  const syncResizeToServer = useCallback(async (cols: number, rows: number, force = false) => {
-    const prev = lastDimsRef.current;
-    if (!force && prev.cols === cols && prev.rows === rows) return;
-    lastDimsRef.current = { cols, rows };
-    setDims((cur) => (cur.cols === cols && cur.rows === rows ? cur : { cols, rows }));
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify({ t: 'resize', cols, rows }));
-        return;
-      } catch {
-        // Fall through to HTTP resize
-      }
-    }
-    try {
-      await fetch('/api/debug/terminal/pty/resize', {
+    const postInputChunk = useCallback(async (chunk: string) => {
+      const sid = sessionIdRef.current;
+      if (!sid || !chunk) return;
+      await fetch('/api/debug/terminal/pty/input', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: sid, cols, rows }),
+        body: JSON.stringify({ sessionId: sid, data: chunk }),
       });
-    } catch {
-      // ignore
-    }
-  }, []);
+    }, []);
 
-  const closeTransports = useCallback(() => {
-    if (wsPingRef.current !== null) {
-      window.clearInterval(wsPingRef.current);
-      wsPingRef.current = null;
+    if (!inputQueueRef.current) {
+      inputQueueRef.current = createPtyInputQueue({
+        sendChunk: postInputChunk,
+        maxChunkChars: 4096,
+      });
     }
-    if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {
-        // ignore
+
+    const sendInput = useCallback((data: string) => {
+      if (!data || !sessionIdRef.current) return;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ t: 'in', d: data }));
+          return;
+        } catch {
+          // Fall through to FIFO HTTP POST queue
+        }
       }
-      wsRef.current = null;
-    }
-    eventSourceRef.current?.close();
-    eventSourceRef.current = null;
-  }, []);
+      inputQueueRef.current?.enqueue(data);
+    }, []);
 
-  const stopCurrentSession = useCallback(async () => {
-    inputQueueRef.current?.reset();
-    closeTransports();
-    setTransport(null);
-    const sid = sessionIdRef.current;
-    sessionIdRef.current = null;
-    if (sid) {
+    const syncResizeToServer = useCallback(async (cols: number, rows: number, force = false) => {
+      const safeCols = Math.max(20, Math.min(320, Math.round(cols)));
+      const safeRows = Math.max(6, Math.min(120, Math.round(rows)));
+      const prev = lastDimsRef.current;
+      if (!force && prev.cols === safeCols && prev.rows === safeRows) return;
+      lastDimsRef.current = { cols: safeCols, rows: safeRows };
+      setDims((cur) =>
+        cur.cols === safeCols && cur.rows === safeRows ? cur : { cols: safeCols, rows: safeRows }
+      );
+      const sid = sessionIdRef.current;
+      if (!sid) return;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ t: 'resize', cols: safeCols, rows: safeRows }));
+          return;
+        } catch {
+          // Fall through to HTTP resize
+        }
+      }
       try {
-        await fetch('/api/debug/terminal/pty/stop', {
+        await fetch('/api/debug/terminal/pty/resize', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: sid }),
+          body: JSON.stringify({ sessionId: sid, cols: safeCols, rows: safeRows }),
         });
       } catch {
         // ignore
       }
-    }
-  }, [closeTransports]);
+    }, []);
 
-  const attachSseFallback = useCallback((sid: string) => {
-    if (sessionIdRef.current !== sid) return;
-    const es = new EventSource(
-      `/api/debug/terminal/pty/stream?sessionId=${encodeURIComponent(sid)}`
-    );
-    eventSourceRef.current = es;
-
-    es.addEventListener('meta', () => {
-      if (sessionIdRef.current !== sid) return;
-      setTransport('sse');
-      setStatus('connected');
-      termRef.current?.focus();
-    });
-
-    es.addEventListener('out', (ev) => {
-      try {
-        const parsed = JSON.parse((ev as MessageEvent<string>).data) as { d?: string };
-        if (parsed.d) {
-          appendPtyOutputBytes(decodeBase64ToUint8(parsed.d));
-        }
-      } catch {
-        // ignore malformed frame
-      }
-    });
-
-    es.addEventListener('error', (ev) => {
-      const raw = (ev as MessageEvent<string>).data;
-      if (raw) {
+    const fitAndSync = useCallback(
+      (forceServerSync = false) => {
+        const term = termRef.current;
+        const fit = fitRef.current;
+        if (!term || !fit) return;
         try {
-          const parsed = JSON.parse(raw) as { message?: string };
-          if (parsed.message) {
-            termRef.current?.writeln(`\r\n\x1b[31m${parsed.message}\x1b[0m`);
-          }
+          fit.fit();
+          void syncResizeToServer(term.cols, term.rows, forceServerSync);
         } catch {
-          // EventSource transport error
+          // ignore resize before open
         }
-      }
-    });
+      },
+      [syncResizeToServer]
+    );
 
-    es.addEventListener('exit', (ev) => {
-      let code = 0;
-      try {
-        const parsed = JSON.parse((ev as MessageEvent<string>).data) as { code?: number };
-        code = typeof parsed.code === 'number' ? parsed.code : 0;
-      } catch {
-        // ignore
+    const closeTransports = useCallback(() => {
+      if (wsPingRef.current !== null) {
+        window.clearInterval(wsPingRef.current);
+        wsPingRef.current = null;
       }
-      es.close();
-      if (eventSourceRef.current === es) {
-        eventSourceRef.current = null;
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
       }
-      if (sessionIdRef.current === sid) {
-        sessionIdRef.current = null;
-      }
-      setStatus('exited');
-      termRef.current?.writeln(`\r\n\x1b[90m[shell exited with code ${code}]\x1b[0m`);
-    });
-  }, []);
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+    }, []);
 
-  const startSession = useCallback(
-    async (presetOverride?: 'auto' | '80' | '100') => {
-      if (startingRef.current) return;
-      startingRef.current = true;
+    const stopCurrentSession = useCallback(async () => {
+      inputQueueRef.current?.reset();
+      closeTransports();
+      if (mountedRef.current) {
+        setTransport(null);
+      }
+      const sid = sessionIdRef.current;
+      sessionIdRef.current = null;
+      if (sid) {
+        stopOrphanSession(sid);
+      }
+    }, [closeTransports]);
+
+    const attachSseFallback = useCallback(
+      (sid: string, seq: number) => {
+        if (!mountedRef.current || sessionSeqRef.current !== seq || sessionIdRef.current !== sid) return;
+        const es = new EventSource(
+          `/api/debug/terminal/pty/stream?sessionId=${encodeURIComponent(sid)}`
+        );
+        eventSourceRef.current = es;
+
+        es.addEventListener('meta', () => {
+          if (!mountedRef.current || sessionSeqRef.current !== seq || sessionIdRef.current !== sid) {
+            es.close();
+            return;
+          }
+          setTransport('sse');
+          setStatus('connected');
+          fitAndSync(true);
+          termRef.current?.focus();
+        });
+
+        es.addEventListener('out', (ev) => {
+          if (sessionIdRef.current !== sid) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent<string>).data) as { d?: string };
+            if (parsed.d) {
+              appendPtyOutputBytes(decodeBase64ToUint8(parsed.d));
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        });
+
+        es.addEventListener('error', (ev) => {
+          const raw = (ev as MessageEvent<string>).data;
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw) as { message?: string };
+              if (parsed.message) {
+                termRef.current?.writeln(`\r\n\x1b[31m${parsed.message}\x1b[0m`);
+              }
+            } catch {
+              // ignore transport event
+            }
+          }
+        });
+
+        es.addEventListener('exit', (ev) => {
+          let code = 0;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent<string>).data) as { code?: number };
+            code = typeof parsed.code === 'number' ? parsed.code : 0;
+          } catch {
+            // ignore
+          }
+          es.close();
+          if (eventSourceRef.current === es) {
+            eventSourceRef.current = null;
+          }
+          if (sessionIdRef.current === sid) {
+            sessionIdRef.current = null;
+          }
+          if (mountedRef.current) {
+            setStatus('exited');
+          }
+          termRef.current?.writeln(`\r\n\x1b[90m[Process completed (exit ${code})]\x1b[0m`);
+        });
+      },
+      [appendPtyOutputBytes, fitAndSync]
+    );
+
+    const startSession = useCallback(async () => {
+      const seq = ++sessionSeqRef.current;
       setStatus('connecting');
       setErrorMsg(null);
       setOscTitle('');
-      setAnsiLog('');
-      textDecoderRef.current = new TextDecoder('utf-8', { fatal: false });
       ptyPinnedRef.current = true;
-      setPtyPinned(true);
 
       try {
         await stopCurrentSession();
+        if (!mountedRef.current || sessionSeqRef.current !== seq) return;
 
         const term = termRef.current;
         const fit = fitRef.current;
         let cols = 100;
         let rows = 30;
-        const activePreset = presetOverride ?? widthPreset;
 
         if (term && fit) {
           term.reset();
-          fit.fit();
-          if (activePreset === 'auto') {
-            cols = term.cols;
-            rows = term.rows;
-          } else {
-            cols = Number(activePreset);
-            rows = term.rows;
-            term.resize(cols, rows);
+          try {
+            fit.fit();
+            cols = Math.max(20, Math.min(320, term.cols));
+            rows = Math.max(6, Math.min(120, term.rows));
+          } catch {
+            // fallback to defaults
           }
         }
         lastDimsRef.current = { cols, rows };
@@ -374,6 +409,13 @@ export function DebugTerminalPty({
           error?: string;
         } | null;
 
+        if (!mountedRef.current || sessionSeqRef.current !== seq) {
+          if (payload?.sessionId) {
+            stopOrphanSession(payload.sessionId);
+          }
+          return;
+        }
+
         if (!resp.ok || !payload?.ok || !payload.sessionId) {
           setStatus('error');
           setErrorMsg(payload?.error || `Failed to start shell (${resp.status}).`);
@@ -384,28 +426,27 @@ export function DebugTerminalPty({
         sessionIdRef.current = sid;
         if (payload.shellName) setShellName(payload.shellName);
 
-        // Prefer full-duplex WebSocket PTY stream for native-grade keystroke latency,
-        // seamlessly falling back to SSE + FIFO POST if a proxy blocks WebSocket upgrade.
         if (typeof WebSocket !== 'undefined') {
           let opened = false;
           let fellBack = false;
+          // Allow up to 2.5s for Cloud Run / proxy TLS WebSocket upgrade before SSE fallback
           const fallbackTimer = window.setTimeout(() => {
-            if (!opened && !fellBack && sessionIdRef.current === sid) {
+            if (!opened && !fellBack && mountedRef.current && sessionSeqRef.current === seq && sessionIdRef.current === sid) {
               fellBack = true;
               try {
                 ws.close();
               } catch {
                 // ignore
               }
-              attachSseFallback(sid);
+              attachSseFallback(sid, seq);
             }
-          }, 1800);
+          }, 2500);
 
           const ws = new WebSocket(buildPtyWsUrl(sid));
           wsRef.current = ws;
 
           ws.addEventListener('open', () => {
-            if (fellBack || sessionIdRef.current !== sid) {
+            if (fellBack || !mountedRef.current || sessionSeqRef.current !== seq || sessionIdRef.current !== sid) {
               ws.close();
               return;
             }
@@ -413,6 +454,7 @@ export function DebugTerminalPty({
             window.clearTimeout(fallbackTimer);
             setTransport('ws');
             setStatus('connected');
+            fitAndSync(true);
             termRef.current?.focus();
             wsPingRef.current = window.setInterval(() => {
               if (ws.readyState === WebSocket.OPEN) {
@@ -442,8 +484,10 @@ export function DebugTerminalPty({
                 }
                 if (wsRef.current === ws) wsRef.current = null;
                 if (sessionIdRef.current === sid) sessionIdRef.current = null;
-                setStatus('exited');
-                termRef.current?.writeln(`\r\n\x1b[90m[shell exited with code ${code}]\x1b[0m`);
+                if (mountedRef.current) {
+                  setStatus('exited');
+                }
+                termRef.current?.writeln(`\r\n\x1b[90m[Process completed (exit ${code})]\x1b[0m`);
               }
             } catch {
               // ignore malformed frame
@@ -452,10 +496,10 @@ export function DebugTerminalPty({
 
           const triggerFallback = () => {
             window.clearTimeout(fallbackTimer);
-            if (!opened && !fellBack && sessionIdRef.current === sid) {
+            if (!opened && !fellBack && mountedRef.current && sessionSeqRef.current === seq && sessionIdRef.current === sid) {
               fellBack = true;
               if (wsRef.current === ws) wsRef.current = null;
-              attachSseFallback(sid);
+              attachSseFallback(sid, seq);
             }
           };
 
@@ -472,648 +516,335 @@ export function DebugTerminalPty({
             }
           });
         } else {
-          attachSseFallback(sid);
+          attachSseFallback(sid, seq);
         }
       } catch (err) {
-        setStatus('error');
-        setErrorMsg(err instanceof Error ? err.message : 'Failed to connect to dev shell.');
-      } finally {
-        startingRef.current = false;
+        if (mountedRef.current && sessionSeqRef.current === seq) {
+          setStatus('error');
+          setErrorMsg(err instanceof Error ? err.message : 'Failed to connect to shell.');
+        }
       }
-    },
-    [appendPtyOutputBytes, attachSseFallback, stopCurrentSession, widthPreset]
-  );
+    }, [appendPtyOutputBytes, attachSseFallback, fitAndSync, stopCurrentSession]);
 
-  // Follow global light/dark theme automatically unless the user toggled the terminal's own switch
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(() => {
-      if (!userPinnedThemeRef.current) {
-        setTermTheme(readAppThemeMode());
-      }
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-    return () => observer.disconnect();
-  }, []);
+    const closeSearch = useCallback(() => {
+      setSearchOpen(false);
+      searchRef.current?.clearDecorations();
+      termRef.current?.focus();
+    }, []);
 
-  // Initialize xterm emulator with Unicode 11, Search, WebLinks, and Fit addons
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => termRef.current?.focus(),
+        restart: () => {
+          void startSession();
+        },
+        toggleSearch: () => {
+          setSearchOpen((prev) => {
+            if (prev) {
+              searchRef.current?.clearDecorations();
+              termRef.current?.focus();
+              return false;
+            }
+            window.setTimeout(() => {
+              searchInputRef.current?.focus();
+              searchInputRef.current?.select();
+            }, 10);
+            return true;
+          });
+        },
+        toggleTheme: () => {
+          setTermTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+          termRef.current?.focus();
+        },
+      }),
+      [startSession]
+    );
 
-    const initialThemeMode = readAppThemeMode();
-    const term = new XTerm({
-      allowProposedApi: true,
-      cursorBlink: true,
-      cursorStyle: 'block',
-      fontFamily:
-        "'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
-      fontSize: DEFAULT_FONT_SIZE,
-      lineHeight: 1.25,
-      scrollback: 10000,
-      convertEol: false,
-      macOptionIsMeta: true,
-      rightClickSelectsWord: true,
-      altClickMovesCursor: true,
-      minimumContrastRatio: initialThemeMode === 'light' ? 4.5 : 1,
-      theme: initialThemeMode === 'light' ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
-    });
+    // Mount xterm.js + single persistent ResizeObserver (never torn down during drag-resize!)
+    useEffect(() => {
+      mountedRef.current = true;
+      const container = containerRef.current;
+      if (!container) return;
 
-    const fit = new FitAddon();
-    const search = new SearchAddon();
-    const unicode11 = new Unicode11Addon();
-    const webLinks = new WebLinksAddon();
-    term.loadAddon(fit);
-    term.loadAddon(search);
-    term.loadAddon(unicode11);
-    term.loadAddon(webLinks);
-    term.unicode.activeVersion = '11';
+      const term = new XTerm({
+        allowProposedApi: true,
+        cursorBlink: true,
+        cursorStyle: 'block',
+        fontFamily:
+          "'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
+        fontSize: DEFAULT_FONT_SIZE,
+        lineHeight: 1.24,
+        scrollback: 10000,
+        convertEol: false,
+        macOptionIsMeta: true,
+        rightClickSelectsWord: true,
+        altClickMovesCursor: true,
+        minimumContrastRatio: 1,
+        theme: DARK_XTERM_THEME,
+      });
 
-    // Native terminal emulator keyboard shortcuts (clipboard, clear, find, zoom, drawer toggle)
-    term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown') return true;
-      const key = ev.key.toLowerCase();
+      const fit = new FitAddon();
+      const search = new SearchAddon();
+      const unicode11 = new Unicode11Addon();
+      const webLinks = new WebLinksAddon();
+      term.loadAddon(fit);
+      term.loadAddon(search);
+      term.loadAddon(unicode11);
+      term.loadAddon(webLinks);
+      term.unicode.activeVersion = '11';
 
-      // Let Ctrl+` bubble up so App.tsx toggles the Debug Terminal drawer closed
-      if (ev.ctrlKey && ev.key === '`') {
-        return false;
-      }
+      term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type !== 'keydown') return true;
+        const key = ev.key.toLowerCase();
 
-      // Cmd+F (macOS) or Ctrl+Shift+F opens find-in-terminal overlay
-      if (key === 'f' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
-        ev.preventDefault();
-        setSearchOpen(true);
-        window.setTimeout(() => {
-          searchInputRef.current?.focus();
-          searchInputRef.current?.select();
-        }, 10);
-        return false;
-      }
-
-      // Cmd/Ctrl + '=' / '-' / '0' zooms terminal font size cleanly
-      if ((ev.metaKey || (ev.ctrlKey && ev.shiftKey)) && (ev.key === '=' || ev.key === '+')) {
-        ev.preventDefault();
-        setFontSize((prev) => Math.min(MAX_FONT_SIZE, prev + 1));
-        return false;
-      }
-      if ((ev.metaKey || (ev.ctrlKey && ev.shiftKey)) && ev.key === '-') {
-        ev.preventDefault();
-        setFontSize((prev) => Math.max(MIN_FONT_SIZE, prev - 1));
-        return false;
-      }
-      if (ev.metaKey && !ev.ctrlKey && ev.key === '0') {
-        ev.preventDefault();
-        setFontSize(DEFAULT_FONT_SIZE);
-        return false;
-      }
-
-      // Cmd+C (macOS) or Ctrl+Shift+C copies selection; plain Ctrl+C sends real SIGINT
-      if (key === 'c' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
-        if (term.hasSelection()) {
-          const text = term.getSelection();
-          if (text && navigator.clipboard?.writeText) {
-            void navigator.clipboard.writeText(text);
-          }
+        if (ev.ctrlKey && ev.key === '`') {
           return false;
         }
-        return !ev.metaKey;
-      }
 
-      // Cmd+V / Ctrl+Shift+V lets native browser paste deliver bracketed paste to xterm
-      if (key === 'v' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
-        return false;
-      }
-
-      // Cmd+K clears terminal scrollback like macOS Terminal / iTerm2
-      if (key === 'k' && ev.metaKey && !ev.ctrlKey) {
-        ev.preventDefault();
-        term.clear();
-        return false;
-      }
-
-      return true;
-    });
-
-    term.open(container);
-    fit.fit();
-
-    termRef.current = term;
-    fitRef.current = fit;
-    searchRef.current = search;
-
-    const dataDisposable = term.onData((data) => {
-      sendInput(data);
-    });
-    const titleDisposable = term.onTitleChange((title) => {
-      setOscTitle(title.trim());
-    });
-    const syncScrollPinned = () => {
-      const buf = term.buffer.active;
-      const vp = container.querySelector<HTMLElement>('.xterm-viewport');
-      const domAtBottom = vp
-        ? isScrolledNearBottom(vp.scrollTop, vp.clientHeight, vp.scrollHeight, 24)
-        : true;
-      const bufAtBottom = buf.baseY <= 0 || buf.viewportY >= buf.baseY;
-      const atBottom = domAtBottom && bufAtBottom;
-      if (atBottom !== ptyPinnedRef.current) {
-        ptyPinnedRef.current = atBottom;
-        setPtyPinned(atBottom);
-      }
-    };
-    const scrollDisposable = term.onScroll(syncScrollPinned);
-    const viewportEl = container.querySelector<HTMLElement>('.xterm-viewport');
-    viewportEl?.addEventListener('scroll', syncScrollPinned, { passive: true });
-
-    void startSession();
-
-    return () => {
-      viewportEl?.removeEventListener('scroll', syncScrollPinned);
-      scrollDisposable.dispose();
-      titleDisposable.dispose();
-      dataDisposable.dispose();
-      void stopCurrentSession();
-      term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
-      searchRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Apply light/dark theme live to xterm without resetting the shell session
-  useEffect(() => {
-    const term = termRef.current;
-    if (!term) return;
-    term.options.theme = termTheme === 'light' ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
-    term.options.minimumContrastRatio = termTheme === 'light' ? 4.5 : 1;
-  }, [termTheme]);
-
-  // Apply font size changes live and re-fit PTY cols/rows
-  useEffect(() => {
-    const term = termRef.current;
-    const fit = fitRef.current;
-    if (!term || !fit) return;
-    if (term.options.fontSize !== fontSize) {
-      term.options.fontSize = fontSize;
-      try {
-        fit.fit();
-        if (widthPreset !== 'auto') {
-          term.resize(Number(widthPreset), term.rows);
+        if (key === 'f' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
+          ev.preventDefault();
+          setSearchOpen(true);
+          window.setTimeout(() => {
+            searchInputRef.current?.focus();
+            searchInputRef.current?.select();
+          }, 10);
+          return false;
         }
-        void syncResizeToServer(term.cols, term.rows);
-      } catch {
-        // ignore before open
-      }
-    }
-  }, [fontSize, syncResizeToServer, widthPreset]);
 
-  // Re-fit & notify PTY whenever container size, widthPreset, or expandedWidth changes
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+        if ((ev.metaKey || (ev.ctrlKey && ev.shiftKey)) && (ev.key === '=' || ev.key === '+')) {
+          ev.preventDefault();
+          setFontSize((prev) => Math.min(MAX_FONT_SIZE, prev + 1));
+          return false;
+        }
+        if ((ev.metaKey || (ev.ctrlKey && ev.shiftKey)) && ev.key === '-') {
+          ev.preventDefault();
+          setFontSize((prev) => Math.max(MIN_FONT_SIZE, prev - 1));
+          return false;
+        }
+        if (ev.metaKey && !ev.ctrlKey && ev.key === '0') {
+          ev.preventDefault();
+          setFontSize(DEFAULT_FONT_SIZE);
+          return false;
+        }
 
-    let rafId: number | null = null;
-    const applyFit = () => {
-      rafId = null;
-      const term = termRef.current;
-      const fit = fitRef.current;
-      if (!term || !fit) return;
-      try {
-        fit.fit();
-        if (widthPreset !== 'auto') {
-          const targetCols = Number(widthPreset);
-          if (term.cols !== targetCols) {
-            term.resize(targetCols, term.rows);
+        if (key === 'c' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
+          if (term.hasSelection()) {
+            const text = term.getSelection();
+            if (text && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(text);
+            }
+            return false;
           }
+          return !ev.metaKey;
         }
-        void syncResizeToServer(term.cols, term.rows);
-      } catch {
-        // ignore resize before open
+
+        if (key === 'v' && ((ev.metaKey && !ev.ctrlKey) || (ev.ctrlKey && ev.shiftKey))) {
+          return false;
+        }
+
+        if (key === 'k' && ev.metaKey && !ev.ctrlKey) {
+          ev.preventDefault();
+          term.clear();
+          return false;
+        }
+
+        return true;
+      });
+
+      term.open(container);
+      fit.fit();
+
+      termRef.current = term;
+      fitRef.current = fit;
+      searchRef.current = search;
+
+      const dataDisposable = term.onData((data) => {
+        sendInput(data);
+      });
+      const titleDisposable = term.onTitleChange((title) => {
+        setOscTitle(title.trim());
+      });
+      const syncScrollPinned = () => {
+        const buf = term.buffer.active;
+        const vp = container.querySelector<HTMLElement>('.xterm-viewport');
+        const domAtBottom = vp
+          ? isScrolledNearBottom(vp.scrollTop, vp.clientHeight, vp.scrollHeight, 24)
+          : true;
+        const bufAtBottom = buf.baseY <= 0 || buf.viewportY >= buf.baseY;
+        ptyPinnedRef.current = domAtBottom && bufAtBottom;
+      };
+      const scrollDisposable = term.onScroll(syncScrollPinned);
+      const viewportEl = container.querySelector<HTMLElement>('.xterm-viewport');
+      viewportEl?.addEventListener('scroll', syncScrollPinned, { passive: true });
+
+      // Persistent ResizeObserver drives smooth live reflow + TIOCSWINSZ during window drag-resize
+      let rafId: number | null = null;
+      const scheduleFit = () => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          fitAndSync(false);
+        });
+      };
+      const observer =
+        typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleFit) : null;
+      observer?.observe(container);
+
+      document.fonts?.ready
+        .then(() => {
+          if (mountedRef.current) {
+            fitAndSync(true);
+          }
+        })
+        .catch(() => {});
+
+      void startSession();
+
+      return () => {
+        mountedRef.current = false;
+        sessionSeqRef.current += 1;
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        observer?.disconnect();
+        viewportEl?.removeEventListener('scroll', syncScrollPinned);
+        scrollDisposable.dispose();
+        titleDisposable.dispose();
+        dataDisposable.dispose();
+        void stopCurrentSession();
+        term.dispose();
+        termRef.current = null;
+        fitRef.current = null;
+        searchRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+      const term = termRef.current;
+      if (!term) return;
+      term.options.theme = termTheme === 'light' ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+      term.options.minimumContrastRatio = termTheme === 'light' ? 4.5 : 1;
+    }, [termTheme]);
+
+    useEffect(() => {
+      const term = termRef.current;
+      if (!term) return;
+      if (term.options.fontSize !== fontSize) {
+        term.options.fontSize = fontSize;
+        fitAndSync(false);
       }
-    };
+    }, [fitAndSync, fontSize]);
 
-    const scheduleFit = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(applyFit);
-    };
+    const runSearch = useCallback(
+      (direction: 'next' | 'prev', queryOverride?: string) => {
+        const q = (queryOverride ?? searchQuery).trim();
+        if (!q || !searchRef.current) return;
+        if (direction === 'next') {
+          searchRef.current.findNext(q);
+        } else {
+          searchRef.current.findPrevious(q);
+        }
+      },
+      [searchQuery]
+    );
 
-    scheduleFit();
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleFit) : null;
-    observer?.observe(container);
-    return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      observer?.disconnect();
-    };
-  }, [expandedWidth, syncResizeToServer, viewMode, widthPreset]);
+    const isLight = termTheme === 'light';
 
-  const togglePtyPin = useCallback(() => {
-    setPtyPinned((prev) => {
-      const next = !prev;
-      ptyPinnedRef.current = next;
-      if (next) {
-        termRef.current?.scrollToBottom();
-      }
-      return next;
-    });
-  }, []);
-
-  const jumpPtyToBottom = useCallback(() => {
-    ptyPinnedRef.current = true;
-    setPtyPinned(true);
-    termRef.current?.scrollToBottom();
-    const vp = containerRef.current?.querySelector<HTMLElement>('.xterm-viewport');
-    if (vp) {
-      vp.scrollTop = vp.scrollHeight;
-    }
-    termRef.current?.focus();
-  }, []);
-
-  const runSearch = useCallback((direction: 'next' | 'prev', queryOverride?: string) => {
-    const q = (queryOverride ?? searchQuery).trim();
-    if (!q || !searchRef.current) return;
-    if (direction === 'next') {
-      searchRef.current.findNext(q);
-    } else {
-      searchRef.current.findPrevious(q);
-    }
-  }, [searchQuery]);
-
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-    searchRef.current?.clearDecorations();
-    termRef.current?.focus();
-  }, []);
-
-  const canvasBgClass = termTheme === 'light' ? 'bg-[#faf6ed]' : 'bg-[#090a0c]';
-
-  return (
-    <div
-      data-testid="debug-pty-panel"
-      data-terminal-theme={termTheme}
-      data-terminal-transport={transport ?? 'connecting'}
-      data-terminal-view={viewMode}
-      data-scroll-pinned={ptyPinned ? 'true' : 'false'}
-      className={`flex min-h-0 flex-1 flex-col overflow-hidden ${canvasBgClass}`}
-    >
-      {/* Minimal terminal emulator toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-2 font-mono-tabular text-[11px] sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          {status === 'connecting' ? (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
-          ) : (
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                status === 'connected'
-                  ? 'bg-[var(--ok)]'
-                  : status === 'error'
-                    ? 'bg-[var(--danger)]'
-                    : 'bg-[var(--muted)]'
-              }`}
-            />
-          )}
-          <span className="font-medium text-[var(--warn)]">DEV ONLY</span>
-          <span aria-hidden="true" className="text-[var(--muted)]">
-            ·
-          </span>
-          <span className="truncate text-[var(--ink)]" data-testid="pty-session-label">
-            {oscTitle || shellName}
-          </span>
-          <span aria-hidden="true" className="text-[var(--muted)]">
-            ·
-          </span>
-          <span className="text-[var(--muted)]" data-testid="pty-dims">
-            {dims.cols}×{dims.rows}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Interactive PTY Shell vs Real-Time ANSI-to-HTML Log view */}
-          <div
-            role="group"
-            aria-label="Terminal view mode"
-            className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] p-0.5"
-          >
-            <button
-              type="button"
-              data-testid="pty-view-shell"
-              aria-pressed={viewMode === 'pty'}
-              title="Live interactive WebSocket PTY shell"
-              onClick={() => {
-                setViewMode('pty');
-                window.setTimeout(() => {
-                  fitRef.current?.fit();
-                  termRef.current?.focus();
-                }, 20);
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                viewMode === 'pty'
-                  ? 'bg-[var(--sticker)] font-medium text-[var(--ink)]'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <TerminalIcon className="h-3 w-3" />
-              <span>PTY</span>
-            </button>
-            <button
-              type="button"
-              data-testid="pty-view-ansi"
-              aria-pressed={viewMode === 'ansi'}
-              title="Real-time ANSI-to-HTML colored output log with auto-scroll pinning"
-              onClick={() => setViewMode('ansi')}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                viewMode === 'ansi'
-                  ? 'bg-[var(--sticker)] font-medium text-[var(--ink)]'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <FileText className="h-3 w-3" />
-              <span>ANSI Log</span>
-            </button>
-          </div>
-
-          {viewMode === 'pty' && (
-            <button
-              type="button"
-              data-testid="pty-autoscroll-toggle"
-              aria-pressed={ptyPinned}
-              aria-label={ptyPinned ? 'Auto-scroll pinned (click to pause)' : 'Auto-scroll paused (click to pin)'}
-              title={ptyPinned ? 'Auto-scroll pinned to bottom' : 'Auto-scroll paused (click to follow output)'}
-              onClick={togglePtyPin}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                ptyPinned
-                  ? 'border-[var(--ok)]/40 bg-[var(--ok)]/15 text-[var(--ok)]'
-                  : 'border-[var(--warn)]/45 bg-[var(--warn)]/15 text-[var(--warn)]'
-              }`}
-            >
-              {ptyPinned ? <Pin className="h-2.5 w-2.5" /> : <PinOff className="h-2.5 w-2.5" />}
-              <span>{ptyPinned ? 'Pinned' : 'Paused'}</span>
-            </button>
-          )}
-
-          {/* Light / Dark terminal theme switch */}
-          <div
-            role="group"
-            aria-label="Terminal theme"
-            className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] p-0.5"
-          >
-            <button
-              type="button"
-              data-testid="pty-theme-light"
-              aria-pressed={termTheme === 'light'}
-              title="Light linen terminal"
-              onClick={() => {
-                userPinnedThemeRef.current = true;
-                setTermTheme('light');
-                termRef.current?.focus();
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                termTheme === 'light'
-                  ? 'bg-[var(--sticker)] font-medium text-[var(--ink)]'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <Sun className="h-3 w-3" />
-              <span>Light</span>
-            </button>
-            <button
-              type="button"
-              data-testid="pty-theme-dark"
-              aria-pressed={termTheme === 'dark'}
-              title="Dark ink terminal"
-              onClick={() => {
-                userPinnedThemeRef.current = true;
-                setTermTheme('dark');
-                termRef.current?.focus();
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                termTheme === 'dark'
-                  ? 'bg-[var(--sticker)] font-medium text-[var(--ink)]'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <Moon className="h-3 w-3" />
-              <span>Dark</span>
-            </button>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Terminal width preset"
-            className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] p-0.5"
-          >
-            {WIDTH_PRESETS.map((wp) => (
-              <button
-                key={wp.id}
-                type="button"
-                data-testid={`pty-width-${wp.id}`}
-                onClick={() => setWidthPreset(wp.id)}
-                className={`rounded-full px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
-                  widthPreset === wp.id
-                    ? 'bg-[var(--sticker)] font-medium text-[var(--ink)]'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {wp.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            data-testid="pty-search-toggle"
-            aria-label="Find in terminal"
-            title="Find in terminal (⌘F)"
-            onClick={() => {
-              if (searchOpen) {
-                closeSearch();
-              } else {
-                setSearchOpen(true);
-                window.setTimeout(() => searchInputRef.current?.focus(), 10);
-              }
-            }}
-            className="inline-flex items-center justify-center rounded-full border border-[var(--border)] bg-[var(--sticker)] p-1 text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <Search className="h-3 w-3" />
-          </button>
-
-          {onToggleExpandWidth && (
-            <button
-              type="button"
-              data-testid="pty-expand-width-btn"
-              aria-label={expandedWidth ? 'Restore drawer width' : 'Expand full width'}
-              title={expandedWidth ? 'Restore drawer width' : 'Expand full width'}
-              onClick={() => {
-                onToggleExpandWidth();
-                window.setTimeout(() => termRef.current?.focus(), 40);
-              }}
-              className="inline-flex items-center justify-center rounded-full border border-[var(--border)] bg-[var(--sticker)] p-1 text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              {expandedWidth ? (
-                <Minimize2 className="h-3 w-3" />
-              ) : (
-                <Maximize2 className="h-3 w-3" />
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="pty-key-ctrl-c"
-            disabled={status !== 'connected'}
-            title="Send Ctrl+C"
-            onClick={() => {
-              sendInput('\x03');
-              termRef.current?.focus();
-            }}
-            className="rounded-full border border-[var(--border)] bg-[var(--sticker)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
-          >
-            ^C
-          </button>
-
-          <button
-            type="button"
-            data-testid="pty-restart-btn"
-            onClick={() => {
-              void startSession();
-              onNotify?.('Restarted dev shell.');
-            }}
-            title="Restart shell"
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--sticker)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <RefreshCw className="h-3 w-3" />
-            <span>Restart</span>
-          </button>
-
-          {status === 'connected' && (
-            <button
-              type="button"
-              data-testid="pty-stop-btn"
-              onClick={() => {
-                void stopCurrentSession();
-                setStatus('exited');
-              }}
-              title="Terminate shell"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2 py-0.5 text-[10.5px] text-[var(--danger)] hover:bg-[var(--danger)]/15 cursor-pointer"
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
-              <span>Stop</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Find-in-terminal floating bar (⌘F / Ctrl+Shift+F) */}
-      {searchOpen && (
-        <div
-          data-testid="pty-search-bar"
-          className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-[11.5px]"
-        >
-          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            placeholder="Find in terminal scrollback…"
-            onChange={(e) => {
-              const next = e.target.value;
-              setSearchQuery(next);
-              if (next.trim()) {
-                runSearch('next', next);
-              } else {
-                searchRef.current?.clearDecorations();
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                runSearch(e.shiftKey ? 'prev' : 'next');
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                closeSearch();
-              }
-            }}
-            className="min-w-0 flex-1 bg-transparent text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
-          />
-          <button
-            type="button"
-            aria-label="Previous match"
-            title="Previous match (Shift+Enter)"
-            onClick={() => runSearch('prev')}
-            className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <ChevronUp className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Next match"
-            title="Next match (Enter)"
-            onClick={() => runSearch('next')}
-            className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <ChevronDown className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Close search"
-            title="Close search (Esc)"
-            onClick={closeSearch}
-            className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="border-b border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 font-mono-tabular text-[12px] text-[var(--danger)]">
-          {errorMsg}
-        </div>
-      )}
-
-      {/* Real xterm.js WebSocket PTY shell emulator (stays mounted so live subprocess never disconnects) */}
+    return (
       <div
-        className={`relative min-h-0 flex-1 overflow-hidden p-2.5 transition-colors ${canvasBgClass} ${
-          viewMode === 'pty' ? 'block' : 'hidden'
+        data-testid="debug-pty-panel"
+        data-terminal-theme={termTheme}
+        data-terminal-transport={transport ?? 'connecting'}
+        data-surface="real-terminal"
+        className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
+          isLight ? 'bg-[#ffffff]' : 'bg-[#0e1014]'
         }`}
         onClick={() => termRef.current?.focus()}
       >
+        {/* Floating Ghostty-style Find Overlay (only visible on ⌘F) */}
+        {searchOpen && (
+          <div
+            data-testid="pty-search-bar"
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute right-3 top-2 z-30 flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] shadow-lg ${
+              isLight
+                ? 'border-[#d0d3da] bg-[#f7f7f8] text-[#1f2328]'
+                : 'border-[#30363d] bg-[#161b22] text-[#e6edf3]'
+            }`}
+          >
+            <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              placeholder="Find…"
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearchQuery(next);
+                if (next.trim()) {
+                  runSearch('next', next);
+                } else {
+                  searchRef.current?.clearDecorations();
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  runSearch(e.shiftKey ? 'prev' : 'next');
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  closeSearch();
+                }
+              }}
+              className="w-40 bg-transparent placeholder:opacity-50 focus:outline-none"
+            />
+            <button
+              type="button"
+              aria-label="Previous match"
+              onClick={() => runSearch('prev')}
+              className="rounded p-0.5 opacity-70 hover:bg-white/10 hover:opacity-100 cursor-pointer"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next match"
+              onClick={() => runSearch('next')}
+              className="rounded p-0.5 opacity-70 hover:bg-white/10 hover:opacity-100 cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Close search"
+              onClick={closeSearch}
+              className="rounded p-0.5 opacity-70 hover:bg-white/10 hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="z-20 flex items-center justify-between gap-2 border-b border-[#ff7b72]/35 bg-[#ff7b72]/15 px-3 py-1.5 font-mono-tabular text-[11.5px] text-[#ffa198]">
+            <span className="truncate">{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => void startSession()}
+              className="shrink-0 underline hover:opacity-80 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Edge-to-Edge Real xterm.js Canvas */}
         <div
           ref={containerRef}
           data-testid="pty-xterm-container"
-          className="h-full w-full"
+          className="owca-xterm-host absolute inset-x-2.5 inset-y-1.5 z-10 overflow-hidden"
         />
-        {!ptyPinned && (
-          <button
-            type="button"
-            data-testid="pty-jump-bottom"
-            onClick={(e) => {
-              e.stopPropagation();
-              jumpPtyToBottom();
-            }}
-            className="absolute bottom-4 right-4 z-10 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/50 bg-[var(--accent)] px-3 py-1 font-mono-tabular text-[11px] font-medium text-white shadow-md transition-transform hover:scale-[1.03] active:scale-[0.97] cursor-pointer"
-          >
-            <ArrowDown className="h-3 w-3" />
-            <span>Jump to bottom</span>
-          </button>
-        )}
       </div>
-
-      {/* Real-time ANSI-to-HTML colored stream output view with auto-scroll pinning */}
-      {viewMode === 'ansi' && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2.5">
-          <AnsiOutputView
-            content={ansiLog}
-            theme={termTheme}
-            label={`Live ANSI stream · ${oscTitle || shellName}`}
-            onClear={() => setAnsiLog('')}
-            testId="pty-ansi-output"
-          />
-        </div>
-      )}
-    </div>
-  );
-}
+    );
+  }
+);

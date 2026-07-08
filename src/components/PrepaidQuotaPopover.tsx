@@ -6,6 +6,7 @@ import type {
   AgentPCoreChatHealth,
   AgentPCoreDietSavings,
 } from '../engine/agentPCoreBridge';
+import { HardwareLed } from './HardwareOrnaments';
 
 interface PrepaidQuotaPopoverProps {
   prepaidQuota: PrepaidQuotaSnapshot | null;
@@ -86,12 +87,15 @@ export function PrepaidQuotaPopover({
         ? 'text-[var(--warn)]'
         : 'text-[var(--ok)]';
 
-  const quotaBarFill =
+  const ledFillClass =
     quotaLevel === 'critical'
-      ? 'linear-gradient(90deg, var(--marigold) 0%, var(--danger) 100%)'
+      ? 'owca-led-fill owca-led-fill--danger'
       : quotaLevel === 'warning'
-        ? 'linear-gradient(90deg, var(--ok) 0%, var(--marigold) 100%)'
-        : 'var(--ok)';
+        ? 'owca-led-fill owca-led-fill--amber'
+        : 'owca-led-fill';
+
+  const ledTone =
+    quotaLevel === 'critical' ? 'red' : quotaLevel === 'warning' ? 'amber' : 'green';
 
   const quotaStatusWord =
     quotaLevel === 'critical' ? 'low' : quotaLevel === 'warning' ? 'watching' : 'prepaid';
@@ -109,12 +113,12 @@ export function PrepaidQuotaPopover({
             : 'Prepaid quota status'
         }
         onClick={() => setPopoverOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-elevated)] cursor-pointer whitespace-nowrap"
+        className="owca-recessed-slot inline-flex items-center gap-2 px-2.5 py-1 transition-all hover:border-[var(--accent)]/60 cursor-pointer whitespace-nowrap"
       >
         {loadingQuota && !prepaidQuota ? (
-          <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">syncing…</span>
+          <span className="text-[11.5px] font-medium leading-none text-[#9de5df]">syncing…</span>
         ) : !prepaidQuota && quotaError ? (
-          <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+          <span className="text-[11.5px] font-medium leading-none text-[#ffb156]">
             {quotaError}
           </span>
         ) : (
@@ -122,26 +126,33 @@ export function PrepaidQuotaPopover({
             <span
               data-testid="prepaid-quota-bar"
               aria-hidden="true"
-              className="relative h-[5px] w-14 overflow-hidden rounded-full bg-[var(--border-ink)]/55"
+              className="owca-led-track relative h-[7px] w-14"
             >
               <span
                 data-testid="prepaid-quota-fill"
-                className="block h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                className={`${ledFillClass} block h-full w-full origin-left transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]`}
                 style={{
                   transform: `scaleX(${quotaRatio})`,
-                  background: quotaBarFill,
                 }}
               />
             </span>
 
             <span className="inline-flex items-baseline gap-1.5">
-              <span className={`font-hand text-[15.5px] leading-normal ${quotaToneClass}`}>
+              <span
+                className={`text-[11.5px] font-semibold leading-normal ${
+                  quotaLevel === 'critical'
+                    ? 'text-[#ff8585]'
+                    : quotaLevel === 'warning'
+                      ? 'text-[#ffb454]'
+                      : 'text-[#6ee7b7]'
+                }`}
+              >
                 {quotaStatusWord}
               </span>
 
               <span
                 data-testid="prepaid-quota-readout"
-                className="hidden font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)] sm:inline"
+                className="hidden font-mono-tabular text-[11px] leading-normal text-[#c5f3ef] sm:inline"
               >
                 {formatTokenShort(prepaidQuota?.usedTokens ?? 0)}/
                 {formatTokenShort(prepaidQuota?.balanceTokens ?? 250_000)}
@@ -156,24 +167,24 @@ export function PrepaidQuotaPopover({
           role="dialog"
           aria-label="Prepaid quota and health details"
           data-testid="prepaid-quota-popover"
-          className="agent-p-paper-sheet agent-p-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(312px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-3.5 font-sans text-[12px] text-[var(--ink)]"
+          className="agent-p-paper-sheet agent-p-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-4 font-sans text-[12px] text-[var(--ink)]"
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-hand text-[18px] leading-none text-[var(--ink)]">
-              Prepaid Quota
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-display text-[13.5px] font-bold leading-none text-[var(--ink)]">
+              <HardwareLed tone={prepaidQuota ? ledTone : 'off'} size="xs" />
+              <span>Prepaid Quota</span>
             </span>
-            <span className={`font-mono-tabular text-[11.5px] font-medium ${quotaToneClass}`}>
+            <span className={`font-mono-tabular text-[11.5px] font-semibold ${quotaToneClass}`}>
               {prepaidQuota ? `${formatTokenShort(prepaidQuota.remainingTokens)} left` : 'offline'}
             </span>
           </div>
 
           <div className="space-y-1.5">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+            <div className="owca-led-track h-2.5 w-full">
               <div
-                className="h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                className={`${ledFillClass} h-full w-full origin-left transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]`}
                 style={{
                   transform: `scaleX(${quotaRatio})`,
-                  background: quotaBarFill,
                 }}
               />
             </div>
@@ -186,21 +197,21 @@ export function PrepaidQuotaPopover({
           </div>
 
           {prepaidQuota && (
-            <div className="space-y-1 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px]">
+            <div className="owca-seam-t space-y-1.5 pt-2.5 text-[11.5px]">
               <div className="flex items-center justify-between text-[var(--ink-secondary)]">
-                <span className="font-hand text-[14.5px] leading-none">Chat stream</span>
+                <span className="font-medium leading-none">Chat stream</span>
                 <span className="font-mono-tabular">
                   {formatTokenShort(prepaidQuota.breakdown.chat)}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[var(--ink-secondary)]">
-                <span className="font-hand text-[14.5px] leading-none">Agent runs</span>
+                <span className="font-medium leading-none">Agent runs</span>
                 <span className="font-mono-tabular">
                   {formatTokenShort(prepaidQuota.breakdown.agent)}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[var(--ink-secondary)]">
-                <span className="font-hand text-[14.5px] leading-none">External tools</span>
+                <span className="font-medium leading-none">External tools</span>
                 <span className="font-mono-tabular">
                   {formatTokenShort(prepaidQuota.breakdown.qa + prepaidQuota.breakdown.translate)}
                 </span>
@@ -209,11 +220,11 @@ export function PrepaidQuotaPopover({
           )}
 
           {coreHealth && (
-            <div className="space-y-1 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px]">
+            <div className="owca-seam-t space-y-1.5 pt-2.5 text-[11.5px]">
               <div className="flex items-center justify-between text-[var(--ink-secondary)]">
-                <span className="font-hand text-[14.5px] leading-none">Chat health</span>
+                <span className="font-medium leading-none">Chat health</span>
                 <span
-                  className={`font-mono-tabular font-medium ${
+                  className={`font-mono-tabular font-semibold ${
                     coreHealth.level === 'rot'
                       ? 'text-[var(--danger)]'
                       : coreHealth.level === 'drifting'
@@ -226,7 +237,7 @@ export function PrepaidQuotaPopover({
               </div>
               {coreHealth.burn_per_turn > 0 && (
                 <div className="flex items-center justify-between text-[var(--muted)]">
-                  <span className="font-hand text-[14px] leading-none">Burn / turn</span>
+                  <span className="font-medium leading-none">Burn / turn</span>
                   <span className="font-mono-tabular">
                     ~{formatTokenShort(coreHealth.burn_per_turn)}
                     {coreHealth.est_turns_left != null ? ` · ~${coreHealth.est_turns_left}t left` : ''}
@@ -235,8 +246,8 @@ export function PrepaidQuotaPopover({
               )}
               {dietSavings && dietSavings.total_saved_tokens > 0 && (
                 <div className="flex items-center justify-between text-[var(--ok)]">
-                  <span className="font-hand text-[14px] leading-none">Token diet saved</span>
-                  <span className="font-mono-tabular">
+                  <span className="font-medium leading-none">Token diet saved</span>
+                  <span className="font-mono-tabular font-semibold">
                     +{formatTokenShort(dietSavings.total_saved_tokens)}
                   </span>
                 </div>
@@ -244,9 +255,9 @@ export function PrepaidQuotaPopover({
             </div>
           )}
 
-          <div className="space-y-2 border-t border-dashed border-[var(--border-ink)]/60 pt-2">
+          <div className="owca-seam-t space-y-2 pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+              <span className="text-[11.5px] font-medium leading-none text-[var(--muted)]">
                 Balance cap
               </span>
               <div className="flex items-center gap-1">
@@ -258,10 +269,10 @@ export function PrepaidQuotaPopover({
                       type="button"
                       disabled={loadingQuota}
                       onClick={() => void onMutatePrepaidQuota({ balanceTokens: preset.value })}
-                      className={`rounded-md px-2 py-0.5 font-mono-tabular text-[10.5px] transition-colors cursor-pointer ${
+                      className={`h-6 px-2 font-mono-tabular text-[10.5px] ${
                         active
-                          ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
-                          : 'bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                          ? 'agent-p-hand-btn agent-p-hand-btn-primary'
+                          : 'agent-p-sticker-btn text-[var(--ink-secondary)]'
                       }`}
                     >
                       {preset.label}
@@ -277,7 +288,7 @@ export function PrepaidQuotaPopover({
                 data-testid="prepaid-topup-btn"
                 disabled={loadingQuota}
                 onClick={() => void onMutatePrepaidQuota({ topUpTokens: 100_000 })}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ink)] transition-colors hover:border-[var(--accent)] cursor-pointer disabled:opacity-45"
+                className="agent-p-sticker-btn h-7 gap-1 px-2.5 font-mono-tabular text-[11px] disabled:opacity-45"
               >
                 <Plus className="h-3 w-3 text-[var(--accent)]" />
                 <span>100k</span>
@@ -288,7 +299,7 @@ export function PrepaidQuotaPopover({
                 data-testid="prepaid-reset-btn"
                 disabled={loadingQuota || (prepaidQuota?.usedTokens ?? 0) === 0}
                 onClick={() => void onMutatePrepaidQuota({ resetUsage: true })}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-hand text-[14.5px] leading-none text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-40"
+                className="agent-p-sticker-btn h-7 gap-1 px-2.5 text-[11px] disabled:opacity-40"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset cycle</span>
@@ -296,7 +307,7 @@ export function PrepaidQuotaPopover({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-dashed border-[var(--border-ink)]/60 pt-2 text-[11px] text-[var(--muted)]">
+          <div className="owca-seam-t flex items-center justify-between gap-2 pt-2.5 text-[11px] text-[var(--muted)]">
             <span
               title={prepaidQuota?.model ?? 'gemini-4-hydrogen'}
               className="font-mono-tabular whitespace-nowrap"
@@ -310,7 +321,7 @@ export function PrepaidQuotaPopover({
                   setPopoverOpen(false);
                   onNewConversation();
                 }}
-                className="rounded px-1.5 py-0.5 font-hand text-[14.5px] leading-none text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                className="agent-p-sticker-btn h-6 px-2 text-[11px]"
               >
                 new
               </button>
@@ -323,7 +334,7 @@ export function PrepaidQuotaPopover({
                     onRunTrim();
                   }}
                   title="Drop hidden tool sludge in-place (0 quota)"
-                  className="rounded px-1.5 py-0.5 font-mono-tabular text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                  className="agent-p-sticker-btn h-6 px-2 font-mono-tabular text-[11px] disabled:opacity-45"
                 >
                   /trim
                 </button>
@@ -336,7 +347,7 @@ export function PrepaidQuotaPopover({
                   onRunHandoff();
                 }}
                 title="Compress active session context (0 cloud quota)"
-                className="rounded px-1.5 py-0.5 font-mono-tabular font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] cursor-pointer"
+                className="agent-p-hand-btn agent-p-hand-btn-primary h-6 px-2 font-mono-tabular text-[11px]"
               >
                 /handoff
               </button>

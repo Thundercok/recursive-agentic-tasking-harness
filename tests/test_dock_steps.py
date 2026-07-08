@@ -38,7 +38,7 @@ def test_step_tree_only_when_steps_not_inline(tmp_path, monkeypatch, live, tree_
     monkeypatch.setattr(dock, "_STEPS_EXPANDED", True)
     out = _toolbar(tmp_path)
     assert ("├─" in out) is tree_shown
-    assert ("^E steps" in out) is tree_shown
+    assert ("/steps" in out) is tree_shown
     assert ("^C stop" in out) is tree_shown  # inline: the running line sits above the prompt instead
 
 

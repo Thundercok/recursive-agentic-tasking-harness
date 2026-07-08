@@ -6,6 +6,11 @@ import { recordPrepaidUsage } from './localStore.ts';
 import type { PythonRunnerConfig } from './agentPCoreBridge.ts';
 import { createLocalPythonAiHelpers, type AskPassagePayload } from './localPythonAi.ts';
 import { registerChatStreamRoute } from './chatStreamRoute.ts';
+import {
+  buildStubAskResult,
+  buildStubTranslateResult,
+  isStubModeEnabled,
+} from './stubMode.ts';
 
 export interface AiRoutesDeps {
   pythonRunner: PythonRunnerConfig | null;
@@ -40,6 +45,11 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
 
       const cleanedQuery = query.trim().slice(0, 2000);
       const topPassages = passages.slice(0, 5);
+
+      if (isStubModeEnabled()) {
+        res.json(buildStubAskResult(cleanedQuery, topPassages));
+        return;
+      }
 
       const localResult = await tryLocalPythonAsk(cleanedQuery, topPassages);
       if (localResult.ok) {
@@ -137,6 +147,11 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
 
       const dir = direction === 'vi-en' ? 'vi-en' : 'en-vi';
       const cleanedText = text.trim().slice(0, 12000);
+
+      if (isStubModeEnabled()) {
+        res.json(buildStubTranslateResult(cleanedText, dir));
+        return;
+      }
 
       const localResult = await tryLocalPythonTranslate(cleanedText, dir);
       if (localResult.ok) {

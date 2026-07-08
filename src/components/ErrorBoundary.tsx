@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { HardwareLed } from './HardwareOrnaments';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -45,20 +46,20 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.props.compact) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="agent-p-paper-sheet max-w-sm rounded-xl p-5">
-            <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)]">
+          <div className="agent-p-paper-sheet relative max-w-sm rounded-xl p-6">
+            <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--danger-subtle)] text-[var(--danger)]">
               <AlertTriangle className="h-4 w-4" />
             </div>
-            <h3 className="text-[14px] font-semibold text-[var(--ink)]">{scope} hit a snag</h3>
+            <h3 className="font-display text-[14.5px] font-bold text-[var(--ink)]">{scope} hit a snag</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={this.handleRetry}
-              className="agent-p-sticker-btn mt-4 px-3 py-1.5 text-[12px] font-medium"
+              className="agent-p-hand-btn agent-p-hand-btn-primary mt-4 h-8 px-3.5 text-[12px]"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <RotateCcw className="h-3.5 w-3.5" />
               <span>Reload panel</span>
             </button>
           </div>
@@ -68,20 +69,23 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     return (
       <div className="agent-p-desk-backdrop flex min-h-dvh w-full items-center justify-center px-4 py-8 text-[var(--ink)]">
-        <div className="agent-p-companion-card w-full max-w-md p-6">
-          <div className="mb-3 flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)]">
+        <div className="agent-p-companion-card relative w-full max-w-md p-6 sm:p-7">
+          <div className="owca-seam-b mb-3 flex items-center gap-2.5 pb-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--danger-subtle)] text-[var(--danger)]">
               <AlertTriangle className="h-4 w-4" />
             </div>
-            <div>
-              <h1 className="font-hand text-[24px] leading-none text-[var(--ink)]">
-                something tripped in Agent-P desk
-              </h1>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <HardwareLed tone="red" size="xs" pulse />
+                <h1 className="agent-p-engraved-text font-display text-[17px] font-bold leading-tight text-[var(--ink)]">
+                  Something went wrong in Agent-P
+                </h1>
+              </div>
               <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">{scope} recovery</p>
             </div>
           </div>
 
-          <p className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-tabular text-[11.5px] text-[var(--ink-secondary)]">
+          <p className="owca-recessed-slot px-3 py-2 font-mono-tabular text-[11.5px] text-[var(--ink-secondary)]">
             {this.state.message}
           </p>
 
@@ -93,15 +97,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="agent-p-sticker-btn px-3 py-1.5 text-[12px] font-medium"
+              className="agent-p-hand-btn agent-p-hand-btn-primary h-8 px-3.5 text-[12px]"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <RotateCcw className="h-3.5 w-3.5" />
               <span>Retry</span>
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg border border-[var(--hairline)] px-3 py-1.5 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+              className="agent-p-sticker-btn h-8 px-3 text-[12px]"
             >
               Reload page
             </button>

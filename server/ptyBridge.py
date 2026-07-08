@@ -28,8 +28,8 @@ import termios
 
 
 def _set_winsize(fd: int, rows: int, cols: int) -> None:
-    rows = max(12, min(80, int(rows)))
-    cols = max(40, min(240, int(cols)))
+    rows = max(6, min(120, int(rows)))
+    cols = max(20, min(320, int(cols)))
     winsize = struct.pack("HHHH", rows, cols, 0, 0)
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)

@@ -2,84 +2,124 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   Agent-P Desk V1.0.0 — Tactile Linen Stationery & Studio Notebook Aesthetic
-   Inspired by purpl by tinyant: double-inked cream paper frames, die-cut
-   sticker buttons, watercolor linen contours, cotton weave grain, Patrick Hand
-   greetings, dashed ASK slips — 100% GPU-native CSS (zero SVG turbulence lag)
+   Agent-P Desk — Authentic Disney O.W.C.A. / Perry the Platypus Spy Hardware
+   Zero Windows XP silver. 100% Mid-Century O.W.C.A. Secret Lair craft:
+   - Anodized Perry Teal (#009691) chassis crowns, bezels, and communicator shells
+   - Fedora Chocolate Umber (#5C3A21) & Jet Hatband (#171B1D) leather trim seams
+   - Platypus-Bill Tangerine Orange (#F58220) physical switches & crosshatched grips
+   - Crisp cartoon-industrial dark ink borders & chunky 3D stepped press physics
+   - Three distinct surface feels:
+       1) Main Briefing Display (Warm O.W.C.A. Dossier Cream / Covert Teal-Obsidian)
+       2) Code & Diffs (Recessed Dark Anodized Teal Blueprint Schematic Bay)
+       3) Terminal & ANSI (Major Monogram Curved-Glass Phosphor CRT Monitor)
    ============================================================================ */
 
 :root {
   color-scheme: light;
 
-  /* 60% Unbleached peasant linen canvas, 30% warm cream notebook surfaces */
-  --bg-canvas: #f0e7d6;
-  --bg-sidebar: #ece3d2;
-  --bg-surface: #fbf6eb;
-  --bg-elevated: #efe6d4;
-  --bg-code: #f2ead9;
+  /* ── O.W.C.A. Daylight Lair: Anodized Perry Teal, Warm Mid-Century Cream & Fedora Umber ── */
+  --bg-canvas: #cde2df;
+  --bg-sidebar: #e7e1d2;
+  --bg-surface: #f2ede0;
+  --bg-elevated: #e5decd;
+  --bg-recessed: #dfd7c5;
+  --bg-code: #081b21;
 
   --bg: var(--bg-canvas);
   --paper: var(--bg-surface);
   --paper-alt: var(--bg-elevated);
-  --sticker: #fffdf7;
-  --sticker-rim: #fffdf8;
-  --sticker-edge: rgba(68, 56, 44, 0.18);
 
-  /* Warm sepia-espresso ink — WCAG AA+ contrast */
-  --ink: #2b241d;
-  --ink-secondary: #564b3f;
-  --muted: #7b6f60;
-  --border: rgba(58, 46, 36, 0.14);
-  --border-ink: rgba(58, 46, 36, 0.28);
-  --border-strong: rgba(58, 46, 36, 0.42);
-  --hairline: rgba(58, 46, 36, 0.1);
-  --line: #463a2e;
-  --dot-tooth: rgba(68, 56, 44, 0.085);
+  /* Feel 1: Heavy-stock O.W.C.A. Briefing Dossier Card */
+  --sticker: #fcfaf3;
+  --sticker-rim: #ffffff;
+  --sticker-edge: rgba(16, 40, 44, 0.22);
 
-  /* 10% Botanical moss sage & warm studio accents */
-  --accent: #3f624c;
-  --accent-hover: #32503d;
-  --accent-subtle: rgba(63, 98, 76, 0.13);
-  --accent-fg: #fbf8f1;
+  /* Crisp Cartoon-Industrial Deep Teal-Charcoal Ink */
+  --ink: #11272b;
+  --ink-secondary: #2e4c52;
+  --muted: #526e73;
+  --border: rgba(17, 42, 46, 0.22);
+  --border-ink: #18363b;
+  --border-strong: #10262a;
+  --hairline: rgba(17, 42, 46, 0.14);
+  --line: #18363b;
+  --dot-tooth: rgba(14, 72, 70, 0.11);
 
-  --lavender: #3f624c;
-  --lavender-soft: rgba(63, 98, 76, 0.12);
-  --lavender-pill: rgba(63, 98, 76, 0.14);
-  --lavender-pill-hover: rgba(63, 98, 76, 0.22);
-  --marigold: #be7c2b;
-  --marigold-soft: rgba(190, 124, 43, 0.15);
-  --butter: #efe3c4;
-  --blush: #c7867c;
-  --blush-ink: #a34d44;
-  --blush-soft: rgba(199, 134, 124, 0.16);
-  --slate-ink: #375b6d;
-  --slate-soft: rgba(55, 91, 109, 0.13);
+  /* Hardware Lighting & Engraved Seam Tokens */
+  --specular-edge: rgba(255, 253, 245, 0.85);
+  --metal-hi: rgba(255, 253, 245, 0.82);
+  --metal-hi-soft: rgba(255, 253, 245, 0.5);
+  --metal-lo: rgba(16, 40, 44, 0.22);
+  --metal-groove-top: rgba(18, 42, 46, 0.22);
+  --metal-groove-bot: rgba(255, 253, 246, 0.82);
+  --engraved-shadow: 0 1px 0 rgba(255, 253, 245, 0.78);
 
-  /* Semantic state tokens (always paired with explicit text labels) */
-  --ok: #346b49;
-  --ok-subtle: rgba(52, 107, 73, 0.11);
-  --signed: #24517a;
-  --signed-subtle: rgba(36, 81, 122, 0.12);
-  --warn: #a66619;
-  --warn-subtle: rgba(166, 102, 25, 0.11);
-  --danger: #b44237;
-  --danger-subtle: rgba(180, 66, 55, 0.1);
+  /* Signature Perry Teal Enamel Accent */
+  --accent: #008b87;
+  --accent-light: #26d6cd;
+  --accent-bright: #19c4bc;
+  --accent-deep: #005b58;
+  --accent-hover: #007571;
+  --accent-subtle: rgba(0, 148, 143, 0.14);
+  --accent-glow: rgba(26, 214, 205, 0.55);
+  --accent-fg: #f7fffe;
 
-  --sheet-shadow: 0 18px 42px rgba(47, 39, 30, 0.11), 0 3px 0 rgba(58, 46, 36, 0.07);
-  --paper-shadow: 0 10px 28px rgba(47, 39, 30, 0.11), 0 2px 0 rgba(58, 46, 36, 0.06);
+  /* Fedora Leather Umber & Vibrant Platypus-Bill Tangerine Orange */
+  --brand-fedora: #5c3a21;
+  --brand-hatband: #171b1d;
+  --bill-orange: #f58220;
+  --bill-orange-hi: #ffa440;
+  --bill-orange-deep: #bd5606;
+  --bill-ink: #1e0d02;
 
-  /* Syntax highlighting (light) */
-  --syn-kw: #6b4c9a;
-  --syn-str: #2c6844;
-  --syn-num: #a65a19;
-  --syn-cmt: #827769;
-  --syn-fn: #295986;
-  --syn-type: #266b70;
-  --syn-diff-add-bg: rgba(51, 106, 72, 0.12);
-  --syn-diff-add-fg: #245738;
-  --syn-diff-del-bg: rgba(180, 66, 55, 0.11);
-  --syn-diff-del-fg: #993127;
-  --syn-diff-hunk: #295986;
+  --lavender: #008b87;
+  --lavender-soft: rgba(0, 139, 135, 0.13);
+  --lavender-pill: rgba(0, 139, 135, 0.16);
+  --lavender-pill-hover: rgba(0, 139, 135, 0.24);
+  --marigold: #e8720c;
+  --marigold-bright: #ffa138;
+  --marigold-soft: rgba(245, 130, 32, 0.16);
+  --butter: #fff3d9;
+  --blush: #c7382e;
+  --blush-ink: #991b1b;
+  --blush-soft: rgba(199, 56, 46, 0.12);
+  --slate-ink: #1b60b8;
+  --slate-soft: rgba(27, 96, 184, 0.13);
+
+  /* Semantic Hardware State Tokens */
+  --ok: #0f7a44;
+  --ok-bright: #22c55e;
+  --ok-subtle: rgba(15, 122, 68, 0.13);
+  --signed: #1754b2;
+  --signed-subtle: rgba(23, 84, 178, 0.13);
+  --warn: #b84d06;
+  --warn-subtle: rgba(245, 130, 32, 0.16);
+  --danger: #c4232d;
+  --danger-subtle: rgba(196, 35, 45, 0.13);
+  --danger-bg: var(--danger-subtle);
+
+  /* Crisp Stepped Disney Spy-Hardware Shadows (Zero blurry XP grey) */
+  --sheet-shadow:
+    0 22px 44px -14px rgba(10, 34, 38, 0.34),
+    0 6px 0 0 rgba(14, 42, 46, 0.22);
+  --paper-shadow:
+    0 16px 32px -10px rgba(10, 34, 38, 0.3),
+    0 4px 0 0 rgba(14, 42, 46, 0.2);
+
+  /* Feel 2: Recessed Dark Anodized Teal Blueprint Syntax Palette */
+  --code-ink: #e4f5f4;
+  --code-muted: #7aa3aa;
+  --syn-kw: #7dd3fc;
+  --syn-str: #5eead4;
+  --syn-num: #ffae4d;
+  --syn-cmt: #5f8992;
+  --syn-fn: #67e8f9;
+  --syn-type: #f9a8d4;
+  --syn-diff-add-bg: rgba(34, 197, 94, 0.16);
+  --syn-diff-add-fg: #86efac;
+  --syn-diff-del-bg: rgba(239, 68, 68, 0.18);
+  --syn-diff-del-fg: #fca5a5;
+  --syn-diff-hunk: #7dd3fc;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -87,74 +127,102 @@
 html.dark {
   color-scheme: dark;
 
-  /* 60% Candlelit evening bark, 30% tea-stained dark parchment */
-  --bg-canvas: #191613;
-  --bg-sidebar: #1f1b17;
-  --bg-surface: #25201b;
-  --bg-elevated: #2e2821;
-  --bg-code: #1c1814;
+  /* ── Covert Underground O.W.C.A. Lair: Deep Perry Teal-Obsidian, Fedora Umber & Glowing Bill Orange ── */
+  --bg-canvas: #071519;
+  --bg-sidebar: #0d2126;
+  --bg-surface: #112930;
+  --bg-elevated: #17343c;
+  --bg-recessed: #08181d;
+  --bg-code: #061318;
 
   --bg: var(--bg-canvas);
   --paper: var(--bg-surface);
   --paper-alt: var(--bg-elevated);
-  --sticker: #2b251f;
-  --sticker-rim: #342d26;
-  --sticker-edge: rgba(0, 0, 0, 0.45);
 
-  /* Optical-compensated warm ivory parchment ink */
-  --ink: #f3ece0;
-  --ink-secondary: #cdc2b0;
-  --muted: #9a8d7a;
-  --border: rgba(243, 236, 224, 0.12);
-  --border-ink: rgba(243, 236, 224, 0.24);
-  --border-strong: rgba(243, 236, 224, 0.36);
-  --hairline: rgba(243, 236, 224, 0.085);
-  --line: #bcae98;
-  --dot-tooth: rgba(243, 236, 224, 0.055);
+  /* Feel 1 (Dark): Smoked Anti-Glare Lair Briefing Display */
+  --sticker: #10252b;
+  --sticker-rim: #193840;
+  --sticker-edge: rgba(2, 10, 12, 0.72);
 
-  /* 10% Luminous meadow moss & candlelit honey */
-  --accent: #82b895;
-  --accent-hover: #96caa8;
-  --accent-subtle: rgba(130, 184, 149, 0.17);
-  --accent-fg: #151e18;
+  --ink: #eef7f5;
+  --ink-secondary: #add0cf;
+  --muted: #729ca0;
+  --border: rgba(94, 224, 216, 0.16);
+  --border-ink: #224b52;
+  --border-strong: #2d626b;
+  --hairline: rgba(94, 224, 216, 0.11);
+  --line: #285760;
+  --dot-tooth: rgba(45, 212, 191, 0.08);
 
-  --lavender: #82b895;
-  --lavender-soft: rgba(130, 184, 149, 0.16);
-  --lavender-pill: rgba(130, 184, 149, 0.17);
-  --lavender-pill-hover: rgba(130, 184, 149, 0.26);
-  --marigold: #e0a854;
-  --marigold-soft: rgba(224, 168, 84, 0.17);
-  --butter: #3d3426;
-  --blush: #c78f84;
-  --blush-ink: #e0a095;
-  --blush-soft: rgba(199, 143, 132, 0.16);
-  --slate-ink: #82b3ca;
-  --slate-soft: rgba(130, 179, 202, 0.15);
+  --specular-edge: rgba(132, 240, 234, 0.16);
+  --metal-hi: rgba(132, 240, 234, 0.16);
+  --metal-hi-soft: rgba(132, 240, 234, 0.08);
+  --metal-lo: rgba(0, 0, 0, 0.68);
+  --metal-groove-top: rgba(2, 10, 12, 0.75);
+  --metal-groove-bot: rgba(112, 232, 224, 0.13);
+  --engraved-shadow: 0 -1px 0 rgba(2, 10, 12, 0.8);
 
-  --ok: #84be98;
-  --ok-subtle: rgba(132, 190, 152, 0.14);
-  --signed: #7cb3e2;
-  --signed-subtle: rgba(124, 179, 226, 0.16);
-  --warn: #e0a854;
-  --warn-subtle: rgba(224, 168, 84, 0.14);
-  --danger: #e0766c;
-  --danger-subtle: rgba(224, 118, 108, 0.14);
+  --accent: #18cfc6;
+  --accent-light: #5eead4;
+  --accent-bright: #5eead4;
+  --accent-deep: #0b6e6a;
+  --accent-hover: #2fe0d7;
+  --accent-subtle: rgba(24, 207, 198, 0.16);
+  --accent-glow: rgba(24, 207, 198, 0.52);
+  --accent-fg: #031a1a;
 
-  --sheet-shadow: 0 22px 48px rgba(0, 0, 0, 0.5), 0 3px 0 rgba(0, 0, 0, 0.35);
-  --paper-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), 0 2px 0 rgba(0, 0, 0, 0.3);
+  --brand-fedora: #59371f;
+  --brand-hatband: #0d1112;
+  --bill-orange: #ff8c24;
+  --bill-orange-hi: #ffae52;
+  --bill-orange-deep: #b84e04;
+  --bill-ink: #1e0d02;
 
-  /* Syntax highlighting (dark) */
-  --syn-kw: #cbb2eb;
-  --syn-str: #93d4a8;
-  --syn-num: #ebc078;
-  --syn-cmt: #8c8070;
-  --syn-fn: #8fc5e8;
-  --syn-type: #7ec9c4;
-  --syn-diff-add-bg: rgba(125, 187, 147, 0.14);
-  --syn-diff-add-fg: #9ce0b2;
-  --syn-diff-del-bg: rgba(224, 118, 108, 0.14);
-  --syn-diff-del-fg: #f09b93;
-  --syn-diff-hunk: #8fc5e8;
+  --lavender: #2dd4bf;
+  --lavender-soft: rgba(45, 212, 191, 0.16);
+  --lavender-pill: rgba(45, 212, 191, 0.18);
+  --lavender-pill-hover: rgba(45, 212, 191, 0.26);
+  --marigold: #ff942e;
+  --marigold-bright: #ffc46b;
+  --marigold-soft: rgba(255, 148, 46, 0.18);
+  --butter: #33200a;
+  --blush: #f87171;
+  --blush-ink: #fca5a5;
+  --blush-soft: rgba(248, 113, 113, 0.16);
+  --slate-ink: #60a5fa;
+  --slate-soft: rgba(96, 165, 250, 0.16);
+
+  --ok: #34d399;
+  --ok-bright: #6ee7b7;
+  --ok-subtle: rgba(52, 211, 153, 0.16);
+  --signed: #60a5fa;
+  --signed-subtle: rgba(96, 165, 250, 0.16);
+  --warn: #ffaa44;
+  --warn-subtle: rgba(255, 148, 46, 0.17);
+  --danger: #f87171;
+  --danger-subtle: rgba(248, 113, 113, 0.16);
+  --danger-bg: var(--danger-subtle);
+
+  --sheet-shadow:
+    0 28px 60px -10px rgba(0, 0, 0, 0.8),
+    0 6px 0 0 rgba(2, 9, 11, 0.72);
+  --paper-shadow:
+    0 20px 42px -8px rgba(0, 0, 0, 0.72),
+    0 4px 0 0 rgba(2, 9, 11, 0.68);
+
+  --code-ink: #e4f5f4;
+  --code-muted: #7aa3aa;
+  --syn-kw: #7dd3fc;
+  --syn-str: #5eead4;
+  --syn-num: #ffae4d;
+  --syn-cmt: #5f8992;
+  --syn-fn: #67e8f9;
+  --syn-type: #f9a8d4;
+  --syn-diff-add-bg: rgba(52, 211, 153, 0.16);
+  --syn-diff-add-fg: #86efac;
+  --syn-diff-del-bg: rgba(248, 113, 113, 0.17);
+  --syn-diff-del-fg: #fca5a5;
+  --syn-diff-hunk: #7dd3fc;
 }
 
 @layer base {
@@ -182,7 +250,7 @@ html.dark {
   }
 
   ::selection {
-    background: var(--accent-subtle);
+    background: rgba(245, 130, 32, 0.25);
     color: var(--ink);
   }
 
@@ -191,84 +259,18 @@ html.dark {
   input:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2.5px solid var(--bill-orange);
     outline-offset: 2px;
   }
 }
 
 /* ============================================================================
-   Warm Linen Watercolor Contours & Cotton Paper Weave (GPU-native CSS)
+   Typography — Outfit (Bold O.W.C.A. Nameplates) + Be Vietnam Pro + JetBrains Mono
    ============================================================================ */
-
-.agent-p-desk-backdrop {
-  background-color: var(--bg-canvas);
-  background-image:
-    /* Fine woven peasant-linen cross-grain */
-    repeating-linear-gradient(
-      0deg,
-      rgba(68, 56, 44, 0.018) 0px,
-      rgba(68, 56, 44, 0.018) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      rgba(68, 56, 44, 0.016) 0px,
-      rgba(68, 56, 44, 0.016) 1px,
-      transparent 1px,
-      transparent 5px
-    ),
-    /* Soft stepped watercolor botanical contour washes (sage, chamomile, rosehip, oat) */
-    radial-gradient(54% 48% at 14% 16%, rgba(126, 158, 121, 0.22) 0%, rgba(126, 158, 121, 0.08) 44%, transparent 72%),
-    radial-gradient(48% 44% at 86% 20%, rgba(226, 191, 120, 0.24) 0%, rgba(226, 191, 120, 0.09) 46%, transparent 72%),
-    radial-gradient(52% 46% at 80% 86%, rgba(207, 153, 138, 0.19) 0%, rgba(207, 153, 138, 0.07) 44%, transparent 72%),
-    radial-gradient(50% 42% at 18% 84%, rgba(183, 162, 128, 0.2) 0%, transparent 68%),
-    linear-gradient(148deg, #f3ecde 0%, #ede3d0 52%, #e8dcc5 100%);
-}
-
-html.dark .agent-p-desk-backdrop {
-  background-color: var(--bg-canvas);
-  background-image:
-    repeating-linear-gradient(
-      0deg,
-      rgba(243, 236, 224, 0.018) 0px,
-      rgba(243, 236, 224, 0.018) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      rgba(243, 236, 224, 0.014) 0px,
-      rgba(243, 236, 224, 0.014) 1px,
-      transparent 1px,
-      transparent 5px
-    ),
-    radial-gradient(52% 46% at 15% 15%, rgba(120, 166, 132, 0.13) 0%, transparent 66%),
-    radial-gradient(48% 44% at 86% 22%, rgba(224, 168, 84, 0.12) 0%, transparent 66%),
-    radial-gradient(50% 46% at 78% 86%, rgba(196, 128, 114, 0.1) 0%, transparent 66%),
-    linear-gradient(148deg, #1b1814 0%, #171411 55%, #1d1914 100%);
-}
-
-/* Subtle notebook dot-grid reading surface */
-.agent-p-notebook-paper {
-  background-color: var(--bg-surface);
-  background-image: radial-gradient(var(--dot-tooth) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-/* ============================================================================
-   Typography — Strict 2+1 Pairing (Patrick Hand + Be Vietnam Pro + JetBrains Mono)
-   ============================================================================ */
-
-.font-hand {
-  font-family: 'Patrick Hand', 'Be Vietnam Pro', cursive, sans-serif;
-  letter-spacing: 0.01em;
-  text-wrap: balance;
-}
 
 .font-display {
-  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
-  letter-spacing: -0.015em;
+  font-family: 'Outfit', 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -277,13 +279,427 @@ html.dark .agent-p-desk-backdrop {
   font-variant-numeric: tabular-nums;
 }
 
+.agent-p-engraved-text {
+  text-shadow: var(--engraved-shadow);
+}
+
 /* ============================================================================
-   Double-Inked Notebook Frames & Die-Cut Sticker Primitives
+   O.W.C.A. Secret Lair Bulkhead Canvas & Anodized Perry-Teal Hardware Primitives
    ============================================================================ */
 
-/* Companion Card shell owns hover state, pointer CSS vars, and live aspect-ratio
-   bleed geometry so the masked watercolor/ink-blot aura stays centered and never
-   clips on mobile or wide desktop viewports */
+/* Subtle crosshatched Perry-teal bulkhead backdrop (Ask / Sheet framing) */
+.agent-p-desk-backdrop {
+  background-color: #b4d5d2;
+  background-image:
+    radial-gradient(62% 50% at 50% 0%, rgba(255, 250, 236, 0.55) 0%, transparent 64%),
+    radial-gradient(45% 40% at 14% 20%, rgba(0, 155, 150, 0.22) 0%, transparent 65%),
+    radial-gradient(42% 38% at 88% 82%, rgba(245, 130, 32, 0.14) 0%, transparent 64%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(12, 62, 62, 0.04) 0px,
+      rgba(12, 62, 62, 0.04) 1px,
+      transparent 1px,
+      transparent 14px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(12, 62, 62, 0.04) 0px,
+      rgba(12, 62, 62, 0.04) 1px,
+      transparent 1px,
+      transparent 14px
+    ),
+    linear-gradient(160deg, #cbe4e1 0%, #b3d4d1 50%, #9dc4c1 100%);
+}
+
+html.dark .agent-p-desk-backdrop {
+  background-color: #071519;
+  background-image:
+    radial-gradient(60% 48% at 50% 0%, rgba(24, 207, 198, 0.13) 0%, transparent 60%),
+    radial-gradient(44% 38% at 86% 86%, rgba(255, 140, 36, 0.08) 0%, transparent 58%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(94, 234, 212, 0.028) 0px,
+      rgba(94, 234, 212, 0.028) 1px,
+      transparent 1px,
+      transparent 14px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(94, 234, 212, 0.028) 0px,
+      rgba(94, 234, 212, 0.028) 1px,
+      transparent 1px,
+      transparent 14px
+    ),
+    linear-gradient(160deg, #0b2025 0%, #071519 52%, #040d10 100%);
+}
+
+/* Signature Anodized Perry-Teal O.W.C.A. Crown Bar with Fedora Leather Bottom Trim */
+.owca-brushed-bar {
+  position: relative;
+  background-color: #0c8b87;
+  background-image: linear-gradient(180deg, #12a09b 0%, #0b8682 58%, #08736f 100%);
+  color: #f8fffe;
+  border-bottom: 3px solid #5c3a21;
+  box-shadow:
+    inset 0 1px 0 rgba(168, 255, 250, 0.42),
+    inset 0 -1px 0 #171b1d,
+    0 2px 0 rgba(16, 38, 42, 0.18);
+}
+
+html.dark .owca-brushed-bar {
+  background-color: #0d3337;
+  background-image: linear-gradient(180deg, #13484d 0%, #0c3438 58%, #09272b 100%);
+  color: #eefaf9;
+  border-bottom: 3px solid #5c3a21;
+  box-shadow:
+    inset 0 1px 0 rgba(114, 242, 234, 0.2),
+    inset 0 -1px 0 #090e10,
+    0 3px 10px rgba(0, 0, 0, 0.48);
+}
+
+/* Dark backlit LCD readout slots sitting inside the anodized Perry-teal crown bar */
+.owca-brushed-bar .owca-recessed-slot {
+  background-color: #072c2e;
+  border: 1.5px solid #061c1e;
+  color: #e6fffc;
+  box-shadow:
+    inset 0 2px 4px rgba(2, 14, 16, 0.72),
+    0 1px 0 rgba(160, 255, 248, 0.24);
+}
+
+.owca-brushed-bar .owca-recessed-slot span,
+.owca-brushed-bar .owca-recessed-slot button,
+.owca-brushed-bar .owca-recessed-slot input {
+  color: #e6fffc;
+}
+
+.owca-brushed-bar .owca-recessed-slot input::placeholder {
+  color: rgba(188, 238, 234, 0.65);
+}
+
+.owca-brushed-bar .owca-rocker-track,
+.owca-brushed-bar .agent-p-sunmoon-toggle {
+  background-color: #073335;
+  background-image: linear-gradient(180deg, #06292b 0%, #093d3f 100%);
+  border: 1.5px solid #061f21;
+  box-shadow:
+    inset 0 2px 4px rgba(2, 14, 16, 0.65),
+    0 1px 0 rgba(154, 255, 248, 0.25);
+}
+
+.owca-brushed-bar .owca-rocker-track button:not(.owca-rocker-thumb),
+.owca-brushed-bar .agent-p-sunmoon-toggle button:not(.owca-rocker-thumb) {
+  color: rgba(214, 250, 247, 0.76);
+}
+
+.owca-brushed-bar .owca-rocker-track button:not(.owca-rocker-thumb):hover,
+.owca-brushed-bar .agent-p-sunmoon-toggle button:not(.owca-rocker-thumb):hover {
+  color: #ffffff;
+}
+
+/* Warm Mid-Century O.W.C.A. Docked Composer Deck (Below Main Briefing Area) */
+.owca-composer-dock {
+  background-color: #e5dec9;
+  background-image: linear-gradient(180deg, #ebe5d3 0%, #dfd7c2 100%);
+  border-top: 2px solid #18363b;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 246, 0.85);
+}
+
+html.dark .owca-composer-dock {
+  background-color: #0c1f24;
+  background-image: linear-gradient(180deg, #10282e 0%, #0a1b20 100%);
+  border-top: 2px solid #1e474e;
+  box-shadow: inset 0 1px 0 rgba(114, 242, 234, 0.12);
+}
+
+/* Mid-Century O.W.C.A. Equipment Rack Sidebar (Warm Field Cream / Covert Teal-Slate) */
+.owca-sidebar-rack {
+  background-color: var(--bg-sidebar);
+  background-image: linear-gradient(90deg, #e2dbc9 0%, #ece6d7 92%, #ddd5c2 100%);
+  border-right: 2px solid #18363b;
+  box-shadow: inset -1px 0 0 rgba(255, 253, 246, 0.7);
+}
+
+html.dark .owca-sidebar-rack {
+  background-image: linear-gradient(90deg, #0a1c21 0%, #0f252b 92%, #08181c 100%);
+  border-right: 2px solid #1d444b;
+  box-shadow: inset -1px 0 0 rgba(114, 242, 234, 0.08);
+}
+
+/* Etched Machined Groove Divider */
+.owca-seam-b {
+  border-bottom: 1px solid var(--metal-groove-top);
+  box-shadow: 0 1px 0 var(--metal-groove-bot);
+}
+
+.owca-seam-t {
+  border-top: 1px solid var(--metal-groove-top);
+  box-shadow: inset 0 1px 0 var(--metal-groove-bot);
+}
+
+/* Recessed Milled Slot (inputs, search wells, recessed tracks on light/dark panels) */
+.owca-recessed-slot {
+  background-color: #faf7ef;
+  border: 1.5px solid #22444a;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 2px 4px rgba(14, 38, 42, 0.14),
+    0 1px 0 rgba(255, 253, 246, 0.85);
+}
+
+.owca-recessed-slot:focus-within,
+.owca-recessed-slot:focus {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 2px 4px rgba(14, 38, 42, 0.12),
+    0 0 0 2.5px rgba(0, 148, 143, 0.26);
+}
+
+html.dark .owca-recessed-slot {
+  background-color: #07161a;
+  border: 1.5px solid #1d444b;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(114, 242, 234, 0.1);
+}
+
+html.dark .owca-recessed-slot:focus-within,
+html.dark .owca-recessed-slot:focus {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.72),
+    0 0 0 2.5px rgba(24, 207, 198, 0.28);
+}
+
+/* ============================================================================
+   FEEL 1: MAIN BRIEFING DISPLAY (Warm Mid-Century O.W.C.A. Dossier Desk)
+   ============================================================================ */
+
+.agent-p-notebook-paper {
+  background-color: #efe9db;
+  background-image:
+    radial-gradient(75% 42% at 50% 0%, rgba(255, 253, 245, 0.72) 0%, transparent 70%),
+    radial-gradient(var(--dot-tooth) 1.1px, transparent 1.1px),
+    linear-gradient(180deg, #f3eee2 0%, #eae3d2 100%);
+  background-size: 100% 100%, 22px 22px, 100% 100%;
+  box-shadow: inset 0 3px 8px rgba(14, 42, 46, 0.08);
+}
+
+html.dark .agent-p-notebook-paper {
+  background-color: #0a191e;
+  background-image:
+    radial-gradient(70% 42% at 50% 0%, rgba(24, 207, 198, 0.075) 0%, transparent 70%),
+    radial-gradient(var(--dot-tooth) 1.1px, transparent 1.1px),
+    linear-gradient(180deg, #0e2026 0%, #09171b 100%);
+  background-size: 100% 100%, 22px 22px, 100% 100%;
+  box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.56);
+}
+
+/* Perry-Teal Tinted Field Prompt Slip (User Turns) */
+.agent-p-ask-slip {
+  background-color: #dbf2ef;
+  background-image: linear-gradient(180deg, #e3f6f4 0%, #d1edea 100%);
+  border: 1.5px solid #0d7a76;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 3px 0 rgba(12, 82, 80, 0.16);
+}
+
+html.dark .agent-p-ask-slip {
+  background-color: #103236;
+  background-image: linear-gradient(180deg, #133b40 0%, #0d2b2f 100%);
+  border-color: #1e8f8a;
+  box-shadow:
+    inset 0 1px 0 rgba(120, 245, 238, 0.16),
+    0 3px 0 rgba(2, 10, 12, 0.65);
+}
+
+/* Heavy-Stock O.W.C.A. Briefing Dossier Card (Assistant Turns) */
+.agent-p-reply-slip {
+  background-color: #fcfaf3;
+  background-image: linear-gradient(180deg, #fffdf8 0%, #f8f4e8 100%);
+  border: 1.5px solid #18363b;
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 3px 0 rgba(18, 46, 50, 0.16);
+  transition:
+    border-color 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
+}
+
+.agent-p-reply-slip:hover {
+  border-color: #008b87;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 3px 0 rgba(0, 120, 116, 0.26);
+}
+
+html.dark .agent-p-reply-slip {
+  background-color: #10242a;
+  background-image: linear-gradient(180deg, #142c33 0%, #0e2026 100%);
+  border-color: #214c54;
+  box-shadow:
+    inset 0 1px 0 rgba(124, 242, 234, 0.12),
+    0 4px 0 rgba(2, 10, 12, 0.65);
+}
+
+html.dark .agent-p-reply-slip:hover {
+  border-color: #26c6be;
+}
+
+/* ============================================================================
+   FEEL 2: O.W.C.A. ANODIZED TEAL BLUEPRINT SCHEMATIC BAY (Code, Diffs, /p CLI)
+   ============================================================================ */
+
+.owca-code-bay {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background-color: #071a20;
+  background-image:
+    linear-gradient(rgba(38, 214, 205, 0.048) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(38, 214, 205, 0.048) 1px, transparent 1px),
+    linear-gradient(180deg, #0a2229 0%, #06161b 100%);
+  background-size: 20px 20px, 20px 20px, 100% 100%;
+  border: 2px solid #133c44;
+  color: var(--code-ink);
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.65),
+    0 3px 0 rgba(10, 34, 38, 0.25);
+}
+
+html.dark .owca-code-bay {
+  border-color: #1e525c;
+  box-shadow:
+    inset 0 3px 12px rgba(0, 0, 0, 0.78),
+    0 4px 0 rgba(2, 10, 12, 0.7);
+}
+
+.owca-code-bay-header {
+  background-image: linear-gradient(180deg, #133c44 0%, #0c2a30 100%);
+  border-bottom: 1.5px solid #051216;
+  box-shadow:
+    inset 0 1px 0 rgba(110, 242, 235, 0.18),
+    0 1px 0 rgba(38, 214, 205, 0.14);
+  color: #bce4e4;
+}
+
+/* ============================================================================
+   FEEL 3: AUTHENTIC NATIVE DESKTOP TERMINAL WINDOW (Zero Fake Web Chrome)
+   ============================================================================ */
+
+.owca-term-window {
+  background-color: #0e1014;
+  border: 1px solid #2b303a;
+  border-radius: 10px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    0 4px 16px rgba(0, 0, 0, 0.34);
+}
+
+.owca-term-window--light {
+  background-color: #ffffff;
+  border: 1px solid #c9cdd4;
+  box-shadow:
+    0 20px 56px rgba(15, 23, 32, 0.22),
+    0 4px 14px rgba(15, 23, 32, 0.12);
+}
+
+.owca-term-titlebar {
+  background-color: #1a1d23;
+  border-bottom: 1px solid #262b34;
+  color: #c9d1d9;
+}
+
+.owca-term-window--light .owca-term-titlebar {
+  background-color: #eceef2;
+  border-bottom: 1px solid #d4d8df;
+  color: #24292f;
+}
+
+.owca-term-traffic {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  border: 0.5px solid rgba(0, 0, 0, 0.28);
+  transition: filter 100ms ease, transform 100ms ease;
+}
+
+.owca-term-traffic:hover {
+  filter: brightness(1.12);
+}
+
+.owca-term-traffic:active {
+  transform: scale(0.92);
+}
+
+.owca-term-traffic--close {
+  background-color: #ff5f57;
+}
+
+.owca-term-traffic--compact {
+  background-color: #febc2e;
+}
+
+.owca-term-traffic--max {
+  background-color: #28c840;
+}
+
+/* Native dark scrollbar inside xterm.js viewport */
+.owca-xterm-host .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139, 148, 158, 0.35) transparent;
+}
+
+.owca-xterm-host .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+}
+
+.owca-xterm-host .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.owca-xterm-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(139, 148, 158, 0.32);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.owca-xterm-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 148, 158, 0.52);
+  background-clip: content-box;
+}
+
+/* Crisp embedded terminal output panel (ANSI log & inline command output cards) */
+.owca-crt-housing {
+  position: relative;
+  border-radius: 10px;
+  padding: 6px;
+  background-color: #0f1b1f;
+  border: 1.5px solid #1d3c42;
+  box-shadow: inset 0 1px 0 rgba(120, 232, 226, 0.14);
+}
+
+.owca-crt-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid #061013;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.owca-crt-screen--light {
+  border-color: #b7c9c4;
+  box-shadow: inset 0 1px 4px rgba(10, 32, 30, 0.08);
+}
+
+/* ============================================================================
+   Agent-P Pocket Communicator (Ask Card) & Bolted Hardware Console Frames
+   ============================================================================ */
+
 .agent-p-companion-shell {
   position: relative;
   isolation: isolate;
@@ -309,53 +725,41 @@ html.dark .agent-p-desk-backdrop {
   }
 }
 
-/* Soft organic watercolor & wet-edge ink-blot bleed blooming strictly outward from the border */
+/* Pointer-guided Perry-teal & bill-orange glow behind the Pocket Communicator */
 .agent-p-companion-bleed {
   position: absolute;
   inset: calc(var(--bleed-inset-y) * -1) calc(var(--bleed-inset-x) * -1);
   z-index: 0;
   pointer-events: none;
   opacity: 0;
-  transform: scale(0.96);
+  transform: scale(0.97);
   transform-origin: center center;
-  /* Aspect-ratio-adaptive elliptical alpha feather (rx/ry <= 50%) guarantees
-     the watercolor aura remains perfectly centered and reaches 0 alpha before
-     touching any edge of the bleed box or mobile viewport */
   -webkit-mask-image: radial-gradient(
     ellipse var(--bleed-mask-rx) var(--bleed-mask-ry) at 50% 50%,
     #000 0%,
     #000 var(--bleed-stop-core),
-    rgba(0, 0, 0, 0.48) var(--bleed-stop-mid),
+    rgba(0, 0, 0, 0.45) var(--bleed-stop-mid),
     transparent 100%
   );
   mask-image: radial-gradient(
     ellipse var(--bleed-mask-rx) var(--bleed-mask-ry) at 50% 50%,
     #000 0%,
     #000 var(--bleed-stop-core),
-    rgba(0, 0, 0, 0.48) var(--bleed-stop-mid),
+    rgba(0, 0, 0, 0.45) var(--bleed-stop-mid),
     transparent 100%
   );
   background-image:
-    /* Pointer-guided warm sepia-sage watercolor meniscus */
     radial-gradient(
-      175px 125px at var(--ink-x) var(--ink-y),
-      rgba(63, 98, 76, 0.36) 0%,
-      rgba(190, 124, 43, 0.16) 42%,
-      transparent 76%
+      240px 150px at var(--ink-x) var(--ink-y),
+      rgba(0, 186, 178, 0.36) 0%,
+      rgba(0, 145, 140, 0.14) 48%,
+      transparent 78%
     ),
-    /* Wet-edge ink-blot droplets hugging the outer double-inked rim */
-    radial-gradient(9% 14% at 18% 19%, rgba(63, 98, 76, 0.34) 0%, rgba(63, 98, 76, 0.1) 52%, transparent 82%),
-    radial-gradient(8% 13% at 80% 18%, rgba(190, 124, 43, 0.32) 0%, rgba(190, 124, 43, 0.08) 52%, transparent 82%),
-    radial-gradient(10% 16% at 86% 64%, rgba(163, 77, 68, 0.3) 0%, rgba(163, 77, 68, 0.08) 54%, transparent 82%),
-    radial-gradient(10% 14% at 24% 82%, rgba(70, 58, 46, 0.28) 0%, rgba(70, 58, 46, 0.07) 54%, transparent 82%),
-    /* Outer soft watercolor washes pooling beyond corners */
-    radial-gradient(22% 30% at 17% 22%, rgba(74, 116, 86, 0.32) 0%, rgba(74, 116, 86, 0.12) 45%, transparent 82%),
-    radial-gradient(20% 28% at 83% 22%, rgba(204, 144, 54, 0.3) 0%, rgba(204, 144, 54, 0.11) 45%, transparent 82%),
-    radial-gradient(23% 30% at 83% 78%, rgba(186, 108, 96, 0.28) 0%, rgba(186, 108, 96, 0.1) 45%, transparent 82%),
-    radial-gradient(20% 28% at 17% 78%, rgba(82, 66, 50, 0.24) 0%, rgba(82, 66, 50, 0.08) 45%, transparent 80%);
+    radial-gradient(24% 32% at 16% 24%, rgba(0, 186, 178, 0.24) 0%, transparent 78%),
+    radial-gradient(24% 30% at 86% 78%, rgba(245, 130, 32, 0.24) 0%, transparent 76%);
   transition:
-    opacity 280ms var(--ease-out),
-    transform 340ms var(--ease-out);
+    opacity 220ms var(--ease-out),
+    transform 260ms var(--ease-out);
   will-change: opacity, transform;
 }
 
@@ -366,363 +770,637 @@ html.dark .agent-p-desk-backdrop {
 
 .agent-p-companion-shell:hover .agent-p-companion-bleed {
   opacity: 1;
-  transform: scale(1.012);
+  transform: scale(1.01);
 }
 
-/* Middle-tier Floating Desk Sheet frame (between Ask-only Companion Card and Full-Screen Workbench) */
+/* Middle-tier Floating Sheet — Molded Perry-Teal Framed O.W.C.A. Console */
 .agent-p-floating-sheet {
   background-color: var(--bg-surface);
-  border: 1.5px solid var(--line);
-  border-radius: 22px;
+  border: 2px solid #10262a;
+  border-radius: 18px;
   box-shadow:
-    0 0 0 5px var(--sticker-rim),
-    0 0 0 6.5px var(--border-ink),
+    inset 0 1px 0 rgba(255, 253, 246, 0.8),
     var(--sheet-shadow);
 }
 
 html.dark .agent-p-floating-sheet {
-  border-color: var(--border-strong);
+  border-color: #1e4b52;
   box-shadow:
-    0 0 0 4px var(--sticker-rim),
-    0 0 0 5.5px var(--border-ink),
+    inset 0 1px 0 rgba(124, 242, 234, 0.16),
     var(--sheet-shadow);
 }
 
-/* Iconic double-inked Companion Notebook Card with warm ivory vinyl halo */
+/* Agent-P Pocket Communicator Molded Perry-Teal Shell (Ask Card) */
 .agent-p-companion-card {
   position: relative;
   z-index: 10;
-  background-color: var(--bg-surface);
-  background-image:
-    radial-gradient(var(--dot-tooth) 1px, transparent 1px),
-    radial-gradient(70% 55% at 0% 0%, rgba(130, 164, 126, 0.08) 0%, transparent 60%),
-    radial-gradient(65% 50% at 100% 100%, rgba(224, 185, 116, 0.09) 0%, transparent 60%);
-  background-size: 18px 18px, 100% 100%, 100% 100%;
-  border: 1.5px solid var(--line);
+  background-color: #0d8d89;
+  background-image: linear-gradient(180deg, #13a49f 0%, #0b8480 58%, #086f6c 100%);
+  border: 2.5px solid #10262a;
   border-radius: 22px;
   box-shadow:
-    0 0 0 5px var(--sticker-rim),
-    0 0 0 6.5px var(--border-ink),
-    var(--sheet-shadow);
+    inset 0 2px 0 rgba(176, 255, 250, 0.45),
+    inset 0 -3px 0 rgba(5, 42, 42, 0.45),
+    0 8px 0 #092c2e,
+    0 24px 48px -10px rgba(7, 30, 34, 0.42);
   transition:
-    border-color 220ms var(--ease-out),
-    box-shadow 260ms var(--ease-out);
-}
-
-.agent-p-companion-shell:hover .agent-p-companion-card {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--line) 48%);
-  box-shadow:
-    0 0 0 5px var(--sticker-rim),
-    0 0 0 6.5px color-mix(in srgb, var(--accent) 46%, var(--border-ink) 54%),
-    0 22px 48px rgba(47, 39, 30, 0.14),
-    0 3px 0 rgba(58, 46, 36, 0.08);
-}
-
-html.dark .agent-p-companion-bleed {
-  background-image:
-    radial-gradient(
-      175px 125px at var(--ink-x) var(--ink-y),
-      rgba(130, 184, 149, 0.3) 0%,
-      rgba(224, 168, 84, 0.14) 42%,
-      transparent 76%
-    ),
-    radial-gradient(9% 14% at 15% 17%, rgba(130, 184, 149, 0.3) 0%, rgba(130, 184, 149, 0.08) 52%, transparent 82%),
-    radial-gradient(8% 13% at 79% 16%, rgba(224, 168, 84, 0.28) 0%, rgba(224, 168, 84, 0.07) 52%, transparent 82%),
-    radial-gradient(10% 16% at 88% 64%, rgba(199, 143, 132, 0.26) 0%, rgba(199, 143, 132, 0.06) 54%, transparent 82%),
-    radial-gradient(10% 14% at 24% 84%, rgba(188, 174, 152, 0.22) 0%, rgba(188, 174, 152, 0.05) 54%, transparent 82%),
-    radial-gradient(22% 30% at 14% 21%, rgba(130, 184, 149, 0.28) 0%, rgba(130, 184, 149, 0.1) 45%, transparent 82%),
-    radial-gradient(20% 28% at 86% 22%, rgba(224, 168, 84, 0.26) 0%, rgba(224, 168, 84, 0.09) 45%, transparent 82%),
-    radial-gradient(23% 30% at 85% 79%, rgba(199, 143, 132, 0.24) 0%, rgba(199, 143, 132, 0.08) 45%, transparent 82%),
-    radial-gradient(20% 28% at 15% 79%, rgba(188, 174, 152, 0.17) 0%, transparent 80%);
+    border-color 180ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
 }
 
 html.dark .agent-p-companion-card {
-  background-image:
-    radial-gradient(var(--dot-tooth) 1px, transparent 1px),
-    radial-gradient(70% 55% at 0% 0%, rgba(130, 184, 149, 0.07) 0%, transparent 60%),
-    radial-gradient(65% 50% at 100% 100%, rgba(224, 168, 84, 0.06) 0%, transparent 60%);
-  border-color: var(--border-strong);
+  background-color: #0d363a;
+  background-image: linear-gradient(180deg, #144d52 0%, #0d363a 58%, #082427 100%);
+  border-color: #215960;
   box-shadow:
-    0 0 0 4px var(--sticker-rim),
-    0 0 0 5.5px var(--border-ink),
-    var(--sheet-shadow);
+    inset 0 2px 0 rgba(124, 246, 238, 0.24),
+    inset 0 -3px 0 rgba(2, 12, 14, 0.72),
+    0 8px 0 #041215,
+    0 28px 60px -10px rgba(0, 0, 0, 0.8);
 }
 
-html.dark .agent-p-companion-shell:hover .agent-p-companion-card {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-strong) 54%);
+.agent-p-companion-card .owca-recessed-slot {
+  background-color: #072c2e;
+  border: 1.5px solid #061c1e;
+  color: #e6fffc;
   box-shadow:
-    0 0 0 4px var(--sticker-rim),
-    0 0 0 5.5px color-mix(in srgb, var(--accent) 40%, var(--border-ink) 60%),
-    0 24px 54px rgba(0, 0, 0, 0.58),
-    0 3px 0 rgba(0, 0, 0, 0.4);
+    inset 0 2px 4px rgba(2, 14, 16, 0.72),
+    0 1px 0 rgba(160, 255, 248, 0.24);
 }
 
-/* Double-inked floating popovers & toasts */
-.agent-p-paper-sheet {
+.agent-p-companion-card .agent-p-sunmoon-toggle {
+  background-color: #073335;
+  background-image: linear-gradient(180deg, #06292b 0%, #093d3f 100%);
+  border: 1.5px solid #061f21;
+  box-shadow:
+    inset 0 2px 4px rgba(2, 14, 16, 0.65),
+    0 1px 0 rgba(154, 255, 248, 0.25);
+}
+
+.agent-p-companion-card .agent-p-sunmoon-toggle button:not(.owca-rocker-thumb) {
+  color: rgba(214, 250, 247, 0.76);
+}
+
+/* Bolted O.W.C.A. Popovers, Modals & Floating Sheets */
+.agent-p-paper-sheet,
+.agent-p-sheet {
   background-color: var(--bg-surface);
-  border: 1.5px solid var(--line);
-  box-shadow:
-    0 0 0 3px var(--sticker-rim),
-    0 0 0 4px var(--border),
-    var(--paper-shadow);
-}
-
-html.dark .agent-p-paper-sheet {
-  border-color: var(--border-strong);
-  box-shadow:
-    0 0 0 2.5px var(--sticker-rim),
-    0 0 0 3.5px var(--border),
-    var(--paper-shadow);
+  background-image: linear-gradient(180deg, #f6f1e5 0%, #eae3d2 100%);
+  border: 2px solid #142f34;
+  box-shadow: var(--paper-shadow);
 }
 
 .agent-p-sheet {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border);
-}
-
-/* Signature dashed ASK stationery slip for user prompts */
-.agent-p-ask-slip {
-  background-color: color-mix(in srgb, var(--bg-elevated) 54%, var(--sticker) 46%);
-  border: 1.5px dashed var(--border-strong);
   border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.7);
-}
-
-html.dark .agent-p-ask-slip {
-  background-color: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-surface) 22%);
-  border-color: var(--border-strong);
-  box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.05);
-}
-
-/* Matching warm cream dashed stationery slip for assistant replies */
-.agent-p-reply-slip {
-  background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
-  border: 1.5px dashed var(--border-ink);
-  border-radius: 18px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 253, 247, 0.8),
-    0 2px 10px rgba(47, 39, 30, 0.045);
+    inset 0 1px 0 rgba(255, 253, 246, 0.85),
+    var(--sheet-shadow);
 }
 
-html.dark .agent-p-reply-slip {
-  background-color: color-mix(in srgb, var(--bg-surface) 88%, var(--sticker) 12%);
-  border-color: var(--border-ink);
+html.dark .agent-p-paper-sheet,
+html.dark .agent-p-sheet {
+  background-image: linear-gradient(180deg, #142d34 0%, #0e2127 100%);
+  border-color: #225159;
   box-shadow:
-    inset 0 1px 0 rgba(243, 236, 224, 0.04),
-    0 3px 12px rgba(0, 0, 0, 0.2);
+    inset 0 1px 0 rgba(124, 242, 234, 0.16),
+    var(--sheet-shadow);
 }
 
-/* Tactile "You Decide" warm marigold stationery slip (no thick left bar) */
+/* ============================================================================
+   Platypus-Bill Amber Decision Interlock Module (YouDecideBox)
+   ============================================================================ */
+
 .agent-p-decide-box {
-  background-color: color-mix(in srgb, var(--warn-subtle) 78%, var(--sticker) 22%);
-  border: 1.5px dashed color-mix(in srgb, var(--warn) 58%, var(--border-strong) 42%);
-  border-radius: 16px;
+  background-image: linear-gradient(180deg, #fff6e3 0%, #fce6bc 100%);
+  border: 2px solid #c9620a;
+  border-radius: 14px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 253, 247, 0.72),
-    0 2px 8px rgba(154, 102, 20, 0.06);
-}
-
-.agent-p-decide-box--settled {
-  background-color: color-mix(in srgb, var(--bg-elevated) 55%, var(--sticker) 45%);
-  border-color: var(--border-ink);
-  box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.65);
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 3px 0 rgba(168, 76, 4, 0.25);
 }
 
 html.dark .agent-p-decide-box {
-  background-color: color-mix(in srgb, var(--warn-subtle) 72%, var(--bg-surface) 28%);
-  border-color: color-mix(in srgb, var(--warn) 52%, var(--border-strong) 48%);
+  background-image: linear-gradient(180deg, #2d1e0c 0%, #1f1408 100%);
+  border-color: #d97214;
   box-shadow:
-    inset 0 1px 0 rgba(243, 236, 224, 0.05),
-    0 3px 10px rgba(0, 0, 0, 0.22);
+    inset 0 1px 0 rgba(255, 180, 90, 0.2),
+    0 4px 0 rgba(0, 0, 0, 0.65);
+}
+
+.agent-p-decide-box--settled {
+  background-image: linear-gradient(180deg, #ede7d8 0%, #e1d9c6 100%);
+  border-color: var(--border-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 253, 246, 0.8);
 }
 
 html.dark .agent-p-decide-box--settled {
-  background-color: color-mix(in srgb, var(--bg-elevated) 68%, var(--bg-surface) 32%);
-  border-color: var(--border-ink);
-  box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.04);
+  background-image: linear-gradient(180deg, #142c33 0%, #0f2228 100%);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 rgba(124, 242, 234, 0.1);
 }
 
 .agent-p-decide-option {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 0.65rem;
-  border-radius: 12px;
-  border: 1.5px solid var(--border-ink);
-  background-color: var(--sticker);
-  padding: 0.55rem 0.75rem;
+  gap: 0.7rem;
+  border-radius: 10px;
+  border: 1.5px solid #18363b;
+  background-image: linear-gradient(180deg, #fffdf8 0%, #f1eadc 100%);
+  padding: 0.58rem 0.78rem;
   text-align: left;
   color: var(--ink);
   cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2.5px 0 #18363b;
   transition:
-    transform 140ms var(--ease-out),
-    background-color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out),
-    box-shadow 140ms var(--ease-out);
+    transform 90ms var(--ease-out),
+    box-shadow 90ms var(--ease-out),
+    border-color 120ms var(--ease-out);
+}
+
+html.dark .agent-p-decide-option {
+  border-color: #214e56;
+  background-image: linear-gradient(180deg, #18363e 0%, #11272d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(124, 242, 234, 0.16),
+    0 2.5px 0 #051013;
 }
 
 .agent-p-decide-option:hover:not(:disabled) {
-  background-color: var(--bg-elevated);
-  border-color: var(--line);
-  transform: translateY(-1px);
-  box-shadow: 0 2px 0 var(--sticker-edge);
+  border-color: var(--accent);
+  filter: brightness(1.03);
 }
 
 .agent-p-decide-option:active:not(:disabled) {
-  transform: translateY(0.5px);
-  box-shadow: 0 0.5px 0 var(--sticker-edge);
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 3px rgba(10, 28, 32, 0.2),
+    0 0.5px 0 #18363b;
 }
 
 .agent-p-decide-option--recommended {
-  border-color: color-mix(in srgb, var(--ok) 58%, var(--border-ink) 42%);
-  background-color: color-mix(in srgb, var(--ok-subtle) 58%, var(--sticker) 42%);
+  border-color: #00726e;
+  background-image: linear-gradient(180deg, #e2fbf8 0%, #c4efe9 100%);
 }
 
-.agent-p-decide-option--recommended:hover:not(:disabled) {
-  border-color: var(--ok);
-  background-color: color-mix(in srgb, var(--ok-subtle) 84%, var(--sticker) 16%);
+html.dark .agent-p-decide-option--recommended {
+  border-color: #1ecac2;
+  background-image: linear-gradient(180deg, #124446 0%, #0b3032 100%);
 }
 
+/* Sculpted 3D Mechanical Number Keycap (1–9) */
 .agent-p-decide-key {
   display: inline-flex;
-  height: 1.5rem;
-  width: 1.5rem;
+  height: 1.65rem;
+  width: 1.65rem;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  border: 1.5px solid var(--border-strong);
-  background-color: var(--bg-surface);
+  border: 1.5px solid #18363b;
+  background-image: linear-gradient(180deg, #fffdf7 0%, #e5ddcb 100%);
   color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 #18363b;
+}
+
+html.dark .agent-p-decide-key {
+  border-color: #061215;
+  background-image: linear-gradient(180deg, #21454e 0%, #142c33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(130, 245, 238, 0.22),
+    0 2px 0 #050f12;
 }
 
 .agent-p-decide-option--recommended .agent-p-decide-key {
-  border-color: color-mix(in srgb, var(--ok) 68%, var(--border-strong) 32%);
-  color: var(--ok);
+  border-color: #6b2d03;
+  background-image: linear-gradient(180deg, #ffa440 0%, #f07914 100%);
+  color: #1e0d02;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.65),
+    0 2px 0 #7a3504;
 }
 
-html.dark .agent-p-decide-option {
-  background-color: color-mix(in srgb, var(--sticker) 88%, var(--bg-surface) 12%);
-  border-color: var(--border-ink);
-}
-
-html.dark .agent-p-decide-option--recommended {
-  border-color: color-mix(in srgb, var(--ok) 54%, var(--border-strong) 46%);
-  background-color: color-mix(in srgb, var(--ok-subtle) 52%, var(--sticker) 48%);
-}
-
-/* Tactile stationery keycap & live combo spotlight in KeyboardShortcutsModal */
+/* Sculpted 3D O.W.C.A. Hardware Keycap */
 .agent-p-shortcut-keycap {
   display: inline-flex;
-  min-width: 1.55rem;
-  height: 1.55rem;
+  min-width: 1.65rem;
+  height: 1.65rem;
   align-items: center;
   justify-content: center;
-  padding: 0 0.42rem;
+  padding: 0 0.45rem;
   border-radius: 6px;
-  border: 1.5px solid var(--border-strong);
-  background-color: var(--sticker);
+  border: 1.5px solid #18363b;
+  background-image: linear-gradient(180deg, #fffdf7 0%, #e6decd 100%);
   color: var(--ink);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 700;
   line-height: 1;
-  box-shadow: 0 1.5px 0 var(--sticker-edge);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 #18363b;
   white-space: nowrap;
 }
 
 html.dark .agent-p-shortcut-keycap {
-  background-color: color-mix(in srgb, var(--sticker) 90%, var(--bg-surface) 10%);
-  border-color: var(--border-strong);
+  border-color: #051013;
+  background-image: linear-gradient(180deg, #21454e 0%, #142c33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(130, 245, 238, 0.2),
+    0 2px 0 #050f12;
 }
 
 .agent-p-shortcut-row--highlighted {
   background-color: color-mix(in srgb, var(--accent-subtle) 88%, var(--sticker) 12%);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent);
 }
 
-/* Cohesive handcrafted stationery composer writing well */
+/* ============================================================================
+   Recessed Illuminated Prompt Well (Composer)
+   ============================================================================ */
+
 .agent-p-composer-well {
-  background-color: var(--sticker);
-  border: 1.5px solid color-mix(in srgb, var(--line) 74%, var(--border-ink) 26%);
-  border-radius: 18px;
+  background-color: #fffdf8;
+  border: 2px solid #18363b;
+  border-radius: 14px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 253, 247, 0.9),
-    0 2px 0 rgba(68, 56, 44, 0.07);
+    inset 0 2px 5px rgba(14, 38, 42, 0.12),
+    0 2px 0 rgba(255, 253, 246, 0.85);
   transition:
-    border-color 160ms var(--ease-out),
-    box-shadow 180ms var(--ease-out),
-    background-color 160ms var(--ease-out);
+    border-color 140ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    background-color 140ms var(--ease-out);
 }
 
 .agent-p-composer-well:focus-within {
-  border-color: var(--line);
+  border-color: #008b87;
   box-shadow:
-    inset 0 1px 0 rgba(255, 253, 247, 0.95),
-    0 0 0 3px var(--accent-subtle),
-    0 2px 0 rgba(68, 56, 44, 0.09);
+    inset 0 2px 4px rgba(14, 38, 42, 0.1),
+    0 0 0 3px rgba(0, 148, 143, 0.24);
 }
 
 html.dark .agent-p-composer-well {
-  background-color: color-mix(in srgb, var(--sticker) 92%, var(--bg-surface) 8%);
-  border-color: var(--border-strong);
+  background-color: #07161a;
+  border-color: #214e56;
   box-shadow:
-    inset 0 1px 0 rgba(243, 236, 224, 0.045),
-    0 2px 0 rgba(0, 0, 0, 0.28);
+    inset 0 3px 8px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(124, 242, 234, 0.12);
 }
 
 html.dark .agent-p-composer-well:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong) 40%);
+  border-color: #18cfc6;
   box-shadow:
-    inset 0 1px 0 rgba(243, 236, 224, 0.06),
-    0 0 0 3px var(--accent-subtle),
-    0 2px 0 rgba(0, 0, 0, 0.34);
+    inset 0 3px 8px rgba(0, 0, 0, 0.72),
+    0 0 0 3px rgba(24, 207, 198, 0.26);
 }
 
 .agent-p-composer-well[data-dragging='true'] {
-  border-color: var(--accent);
-  background-color: var(--accent-subtle);
+  border-color: var(--bill-orange);
+  background-color: var(--marigold-soft);
 }
 
 .agent-p-composer-rail {
-  border-top: 1px dashed var(--border-ink);
+  border-top: 1.5px solid rgba(24, 54, 59, 0.18);
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+  background-image: linear-gradient(180deg, #f3ede0 0%, #e7dfcd 100%);
 }
 
-/* Snug, content-hugging inline popover trigger for composer toolbar */
+html.dark .agent-p-composer-rail {
+  border-top-color: rgba(114, 242, 234, 0.12);
+  background-image: linear-gradient(180deg, #10282f 0%, #0b1e24 100%);
+}
+
+/* Tactile Recessed Inline Trigger */
 .agent-p-inline-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  border-radius: 8px;
-  padding: 0.15rem 0.45rem;
+  gap: 0.28rem;
+  border-radius: 7px;
+  padding: 0.22rem 0.5rem;
   line-height: 1.25;
   white-space: nowrap;
   cursor: pointer;
+  border: 1.5px solid transparent;
   transition:
-    background-color 140ms var(--ease-out),
-    color 140ms var(--ease-out);
+    background-color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out),
+    color 120ms var(--ease-out);
 }
 
 .agent-p-inline-trigger:hover,
 .agent-p-inline-trigger[aria-expanded='true'] {
-  background-color: var(--bg-elevated);
+  background-image: linear-gradient(180deg, #fffdf8 0%, #ebe3d2 100%);
+  border-color: #18363b;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1.5px 0 #18363b;
 }
 
-/* Handcrafted faded, slightly tilted ink-pad rubber stamp (verified / draft / rejected) */
+html.dark .agent-p-inline-trigger:hover,
+html.dark .agent-p-inline-trigger[aria-expanded='true'] {
+  background-image: linear-gradient(180deg, #1a3b44 0%, #122a31 100%);
+  border-color: #245760;
+  box-shadow:
+    inset 0 1px 0 rgba(124, 242, 234, 0.14),
+    0 1.5px 0 #051013;
+}
+
+/* ============================================================================
+   Backlit Segmented LED Channel Meters (Quota & Token Diet)
+   ============================================================================ */
+
+.owca-led-track {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: #06181c;
+  border: 1.5px solid #040f12;
+  box-shadow:
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.82),
+    0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.owca-led-fill {
+  position: relative;
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  border-radius: 9999px;
+  background-image: linear-gradient(90deg, #00b8ae 0%, #34e8cf 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    0 0 8px rgba(24, 214, 204, 0.55);
+}
+
+.owca-led-fill--amber {
+  background-image: linear-gradient(90deg, #e86c08 0%, #ffaa3b 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 210, 0.6),
+    0 0 8px rgba(255, 148, 40, 0.58);
+}
+
+.owca-led-fill--danger {
+  background-image: linear-gradient(90deg, #cc1f2c 0%, #ff5e66 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 224, 0.55),
+    0 0 8px rgba(239, 68, 68, 0.62);
+}
+
+.owca-led-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 5px,
+    rgba(4, 16, 18, 0.34) 5px,
+    rgba(4, 16, 18, 0.34) 6.5px
+  );
+}
+
+/* ============================================================================
+   Chunky Cartoon-Industrial O.W.C.A. Tactile Switches & Rocker Controls
+   (ZERO Windows XP silver / Vista glossy plastic splits!)
+   ============================================================================ */
+
+.agent-p-soft-chip {
+  background-image: linear-gradient(180deg, #faf6ec 0%, #ebe3d1 100%);
+  border: 1.5px solid #18363b;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 rgba(18, 46, 50, 0.22);
+}
+
+html.dark .agent-p-soft-chip {
+  background-image: linear-gradient(180deg, #17343c 0%, #10252b 100%);
+  border-color: #214e56;
+  box-shadow:
+    inset 0 1px 0 rgba(124, 242, 234, 0.14),
+    0 2px 0 #051013;
+}
+
+/* Recessed Milled Track for Rocker / Segmented Switches */
+.agent-p-nav-track,
+.agent-p-sunmoon-toggle,
+.owca-rocker-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2.5px;
+  border-radius: 9px;
+  background-color: #d6ceba;
+  background-image: linear-gradient(180deg, #cbc2ad 0%, #ddd5c2 100%);
+  border: 1.5px solid #18363b;
+  box-shadow:
+    inset 0 2px 3px rgba(14, 38, 42, 0.24),
+    0 1px 0 rgba(255, 253, 246, 0.78);
+}
+
+html.dark .agent-p-nav-track,
+html.dark .agent-p-sunmoon-toggle,
+html.dark .owca-rocker-track {
+  background-color: #061418;
+  background-image: linear-gradient(180deg, #051115 0%, #0b1f25 100%);
+  border-color: #1c444b;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.78),
+    0 1px 0 rgba(124, 242, 234, 0.12);
+}
+
+/* Active Raised Rocker Cap — Warm Ivory Keycap (Light) / Glowing Teal Keycap (Dark) */
+.owca-rocker-thumb {
+  background-image: linear-gradient(180deg, #fffdf7 0%, #efe7d5 100%);
+  border: 1.5px solid #10262a;
+  color: #10262a;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1.5px 0 #10262a;
+}
+
+html.dark .owca-rocker-thumb {
+  background-image: linear-gradient(180deg, #1b4f54 0%, #11383c 100%);
+  border-color: #29c9c1;
+  color: #f0fffd;
+  box-shadow:
+    inset 0 1px 0 rgba(160, 255, 248, 0.28),
+    0 1.5px 0 #041013;
+}
+
+/* Standard Tactile O.W.C.A. Instrument Keycap (Warm Cream Enamel / Gunmetal Teal) */
+.agent-p-hand-btn,
+.agent-p-sticker-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 9px;
+  border: 1.5px solid #142f34;
+  background-color: #f6f1e4;
+  background-image: linear-gradient(180deg, #fffdf8 0%, #f1ead9 100%);
+  color: #11272b;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2.5px 0 #142f34;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    filter 110ms var(--ease-out),
+    border-color 110ms var(--ease-out),
+    box-shadow 80ms var(--ease-out),
+    transform 80ms var(--ease-out);
+}
+
+html.dark .agent-p-hand-btn,
+html.dark .agent-p-sticker-btn {
+  border-color: #214f57;
+  background-color: #142e35;
+  background-image: linear-gradient(180deg, #1c3f48 0%, #122b32 100%);
+  color: #edf9f7;
+  box-shadow:
+    inset 0 1px 0 rgba(132, 242, 236, 0.2),
+    0 2.5px 0 #040e11;
+}
+
+.agent-p-hand-btn:hover:not(:disabled),
+.agent-p-sticker-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+  border-color: #008b87;
+}
+
+/* Chunky Physical Switch Press Physics */
+.agent-p-hand-btn:active:not(:disabled),
+.agent-p-sticker-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 3px rgba(10, 28, 32, 0.22),
+    0 0.5px 0 #142f34;
+}
+
+html.dark .agent-p-hand-btn:active:not(:disabled),
+html.dark .agent-p-sticker-btn:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.72),
+    0 0.5px 0 #040e11;
+}
+
+/* Anodized Perry-Teal Secondary Hardware Key */
+.agent-p-hand-btn-soft {
+  border-color: #095c5a;
+  background-image: linear-gradient(180deg, #d7f6f3 0%, #b5ebe5 100%);
+  color: #073c3b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 2.5px 0 #095c5a;
+}
+
+html.dark .agent-p-hand-btn-soft {
+  border-color: #1ecac2;
+  background-image: linear-gradient(180deg, #144d4f 0%, #0d3638 100%);
+  color: #d6fffc;
+  box-shadow:
+    inset 0 1px 0 rgba(154, 255, 248, 0.24),
+    0 2.5px 0 #041314;
+}
+
+.agent-p-hand-btn-signed {
+  border-color: #154a9e;
+  background-image: linear-gradient(180deg, #e2eeff 0%, #c6dcff 100%);
+  color: #113d85;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 2.5px 0 #154a9e;
+}
+
+html.dark .agent-p-hand-btn-signed {
+  border-color: #4f94f0;
+  background-image: linear-gradient(180deg, #1b3b68 0%, #132a4c 100%);
+  color: #d6e7ff;
+  box-shadow:
+    inset 0 1px 0 rgba(190, 220, 255, 0.22),
+    0 2.5px 0 #071429;
+}
+
+/* SIGNATURE PLATYPUS-BILL TANGERINE ORANGE PRIMARY LAUNCH SWITCH
+   High-contrast Fedora Espresso Ink (#1E0D02) on vibrant Perry-bill orange (8.2:1 WCAG AAA!) */
+.agent-p-hand-btn-primary,
+.owca-btn-amber {
+  border-color: #592504;
+  background-color: #f58220;
+  background-image: linear-gradient(180deg, #ffa640 0%, #f58220 65%, #e26d0b 100%);
+  color: #1e0d02;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 238, 198, 0.72),
+    0 2.5px 0 #6e2f05;
+}
+
+.agent-p-hand-btn-primary:hover:not(:disabled),
+.owca-btn-amber:hover:not(:disabled) {
+  border-color: #471c02;
+  filter: brightness(1.05);
+}
+
+.agent-p-hand-btn-primary:active:not(:disabled),
+.owca-btn-amber:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 4px rgba(90, 34, 2, 0.42),
+    0 0.5px 0 #592504;
+}
+
+/* Crimson Enamel Emergency Stop / Danger Switch */
+.agent-p-hand-btn-danger {
+  border-color: #6b111a;
+  background-image: linear-gradient(180deg, #f0484f 0%, #cf222c 100%);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 214, 214, 0.48),
+    0 2.5px 0 #6b111a;
+}
+
+.agent-p-hand-btn-danger:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.agent-p-hand-btn-danger:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 4px rgba(80, 8, 14, 0.55),
+    0 0.5px 0 #6b111a;
+}
+
+/* ============================================================================
+   Inked O.W.C.A. Rubber Dossier Stamp (VERIFIED / SIGNED / DRAFT / REJECTED)
+   ============================================================================ */
+
 @keyframes agent-p-stamp-press {
   0% {
     opacity: 0;
-    transform: translate3d(10px, -6px, 0) scale(1.18) rotate(calc(var(--stamp-tilt, -2deg) - 4deg));
+    transform: translate3d(8px, -4px, 0) scale(1.18) rotate(calc(var(--stamp-tilt, -2.4deg) - 4deg));
   }
   72% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0) scale(0.97) rotate(var(--stamp-tilt, -2deg));
+    opacity: 0.96;
+    transform: translate3d(0, 0, 0) scale(0.97) rotate(var(--stamp-tilt, -2.4deg));
   }
   100% {
-    opacity: var(--stamp-opacity, 0.78);
-    transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt, -2deg));
+    opacity: var(--stamp-opacity, 0.88);
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt, -2.4deg));
   }
 }
 
@@ -732,284 +1410,84 @@ html.dark .agent-p-composer-well:focus-within {
   align-items: center;
   justify-content: center;
   padding: 2px;
-  border-radius: 7px;
-  border: 1.5px solid currentColor;
+  border-radius: 5px;
+  border: 1.75px solid currentColor;
   user-select: none;
   white-space: nowrap;
-  letter-spacing: 0.1em;
-  font-size: 12px;
+  letter-spacing: 0.11em;
+  font-size: 10.5px;
   --stamp-tilt: -2.4deg;
-  --stamp-opacity: 0.78;
+  --stamp-opacity: 0.9;
   opacity: var(--stamp-opacity);
   transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt));
   transform-origin: center center;
-  filter: drop-shadow(0 0 0 rgba(47, 39, 30, 0));
   will-change: transform, opacity;
-  /* Use backwards fill so the press-in keyframe yields cleanly to :hover CSS transitions */
-  animation: agent-p-stamp-press 240ms var(--ease-out) backwards;
-  /* Subtle dry ink-pad speckle without SVG filter overhead */
-  background-image:
-    radial-gradient(rgba(255, 253, 247, 0.34) 0.7px, transparent 0.7px),
-    radial-gradient(rgba(255, 253, 247, 0.22) 0.6px, transparent 0.6px);
-  background-size: 7px 7px, 11px 11px;
-  background-position: 0 0, 3px 4px;
+  animation: agent-p-stamp-press 210ms var(--ease-out) backwards;
   transition:
-    opacity 160ms var(--ease-out),
-    transform 180ms var(--ease-out),
-    filter 180ms var(--ease-out);
+    opacity 150ms var(--ease-out),
+    transform 160ms var(--ease-out);
 }
 
 .agent-p-reply-slip:hover .agent-p-rubber-stamp,
 [data-rubber-stamped='true']:hover .agent-p-rubber-stamp {
-  opacity: 0.94;
-  transform: translate3d(0, -2.5px, 0) scale(1.035) rotate(calc(var(--stamp-tilt) * 0.72));
-  filter: drop-shadow(0 3px 4px rgba(47, 39, 30, 0.14));
+  opacity: 0.98;
+  transform: translate3d(0, -1.5px, 0) scale(1.02) rotate(calc(var(--stamp-tilt) * 0.65));
 }
 
 .agent-p-rubber-stamp:hover {
-  opacity: 0.98;
-  transform: translate3d(0, -3px, 0) scale(1.05) rotate(calc(var(--stamp-tilt) * 0.55));
-  filter: drop-shadow(0 4px 5px rgba(47, 39, 30, 0.18));
+  opacity: 1;
+  transform: translate3d(0, -2px, 0) scale(1.04) rotate(calc(var(--stamp-tilt) * 0.4));
 }
 
 .agent-p-rubber-stamp__inner {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  padding: 0.14rem 0.48rem;
-  border-radius: 4.5px;
+  padding: 0.14rem 0.46rem;
+  border-radius: 3px;
   border: 1px dashed color-mix(in srgb, currentColor 58%, transparent);
   line-height: 1;
 }
 
 .agent-p-rubber-stamp--compact {
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .agent-p-rubber-stamp--compact .agent-p-rubber-stamp__inner {
-  padding: 0.08rem 0.38rem;
+  padding: 0.1rem 0.36rem;
 }
 
 .agent-p-rubber-stamp--verified {
   --stamp-tilt: -2.4deg;
-  --stamp-opacity: 0.8;
+  --stamp-opacity: 0.92;
   color: var(--ok);
-  background-color: color-mix(in srgb, var(--ok-subtle) 85%, transparent);
+  background-color: var(--ok-subtle);
 }
 
-/* Official agent-reviewed stamp: archival blue ink + crisp formal upright frame */
 .agent-p-rubber-stamp--signed {
-  --stamp-tilt: -0.6deg;
-  --stamp-opacity: 0.86;
+  --stamp-tilt: -0.9deg;
+  --stamp-opacity: 0.95;
   color: var(--signed);
-  background-color: color-mix(in srgb, var(--signed-subtle) 88%, transparent);
-  letter-spacing: 0.12em;
-}
-
-.agent-p-rubber-stamp--signed .agent-p-rubber-stamp__inner {
-  border-style: solid;
-  border-color: color-mix(in srgb, currentColor 54%, transparent);
+  background-color: var(--signed-subtle);
+  letter-spacing: 0.11em;
 }
 
 .agent-p-rubber-stamp--draft {
-  --stamp-tilt: 1.9deg;
-  --stamp-opacity: 0.72;
-  color: color-mix(in srgb, var(--warn) 76%, var(--muted) 24%);
-  background-color: color-mix(in srgb, var(--warn-subtle) 70%, transparent);
+  --stamp-tilt: 1.8deg;
+  --stamp-opacity: 0.86;
+  color: var(--warn);
+  background-color: var(--warn-subtle);
 }
 
 .agent-p-rubber-stamp--rejected {
   --stamp-tilt: -1.8deg;
-  --stamp-opacity: 0.82;
+  --stamp-opacity: 0.94;
   color: var(--danger);
-  background-color: color-mix(in srgb, var(--danger-subtle) 82%, transparent);
-}
-
-html.dark .agent-p-rubber-stamp {
-  background-image:
-    radial-gradient(rgba(25, 22, 19, 0.34) 0.7px, transparent 0.7px),
-    radial-gradient(rgba(25, 22, 19, 0.22) 0.6px, transparent 0.6px);
-}
-
-html.dark .agent-p-reply-slip:hover .agent-p-rubber-stamp,
-html.dark [data-rubber-stamped='true']:hover .agent-p-rubber-stamp {
-  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.36));
-}
-
-html.dark .agent-p-rubber-stamp:hover {
-  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.44));
-}
-
-.agent-p-verified-stamp {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  border: 1.25px solid color-mix(in srgb, var(--ok) 65%, transparent);
-  border-radius: 6px;
-  padding: 0.06rem 0.42rem;
-  color: var(--ok);
-  background-color: var(--ok-subtle);
-  transform: rotate(-1.4deg);
-}
-
-/* Quiet reusable chips & nav tracks */
-.agent-p-soft-chip {
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-ink);
-  border-radius: 10px;
-}
-
-.agent-p-nav-track {
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-/* Die-cut tactile sticker button (purpl-inspired crisp ink border + ivory vinyl rim) */
-.agent-p-hand-btn,
-.agent-p-sticker-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 9999px;
-  border: 1.5px solid var(--line);
-  background-color: var(--sticker);
-  color: var(--ink);
-  transform: translate3d(0, 0, 0) scale(1);
-  transform-origin: center 65%;
-  will-change: transform, box-shadow;
-  box-shadow:
-    0 0 0 2px var(--sticker-rim),
-    0 2.5px 0 var(--sticker-edge),
-    0 4px 8px -3px rgba(47, 39, 30, 0.14);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color 150ms var(--ease-out),
-    border-color 150ms var(--ease-out),
-    box-shadow 190ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-html.dark .agent-p-hand-btn,
-html.dark .agent-p-sticker-btn {
-  border-color: var(--border-strong);
-  box-shadow:
-    0 0 0 1.5px var(--sticker-rim),
-    0 2.5px 0 var(--sticker-edge),
-    0 4px 10px -3px rgba(0, 0, 0, 0.48);
-}
-
-.agent-p-hand-btn:hover:not(:disabled),
-.agent-p-sticker-btn:hover:not(:disabled) {
-  background-color: var(--bg-elevated);
-  transform: translate3d(0, -1.5px, 0) scale(1.035);
-  box-shadow:
-    0 0 0 2px var(--sticker-rim),
-    0 4px 0 var(--sticker-edge),
-    0 8px 14px -4px rgba(47, 39, 30, 0.19);
-}
-
-html.dark .agent-p-hand-btn:hover:not(:disabled),
-html.dark .agent-p-sticker-btn:hover:not(:disabled) {
-  box-shadow:
-    0 0 0 1.5px var(--sticker-rim),
-    0 4px 0 var(--sticker-edge),
-    0 8px 16px -4px rgba(0, 0, 0, 0.58);
-}
-
-.agent-p-hand-btn:active:not(:disabled),
-.agent-p-sticker-btn:active:not(:disabled) {
-  transform: translate3d(0, 2px, 0) scale(0.955);
-  box-shadow:
-    0 0 0 2px var(--sticker-rim),
-    0 0.5px 0 var(--sticker-edge),
-    inset 0 1px 2px rgba(47, 39, 30, 0.16);
-  transition:
-    background-color 70ms ease-out,
-    border-color 70ms ease-out,
-    box-shadow 70ms cubic-bezier(0.2, 0.9, 0.3, 1),
-    transform 75ms cubic-bezier(0.2, 0.9, 0.3, 1);
-}
-
-html.dark .agent-p-hand-btn:active:not(:disabled),
-html.dark .agent-p-sticker-btn:active:not(:disabled) {
-  box-shadow:
-    0 0 0 1.5px var(--sticker-rim),
-    0 0.5px 0 var(--sticker-edge),
-    inset 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-
-.agent-p-hand-btn-soft {
-  background-color: color-mix(in srgb, var(--accent-subtle) 85%, var(--sticker) 15%);
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--line) 30%);
-  color: var(--ink);
-}
-
-.agent-p-hand-btn-soft:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--accent-subtle) 100%, var(--bg-elevated) 20%);
-}
-
-.agent-p-hand-btn-signed {
-  background-color: color-mix(in srgb, var(--signed-subtle) 90%, var(--sticker) 10%);
-  border-color: color-mix(in srgb, var(--signed) 72%, var(--line) 28%);
-  color: var(--signed);
-}
-
-.agent-p-hand-btn-signed:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--signed-subtle) 100%, var(--bg-elevated) 16%);
-}
-
-.agent-p-hand-btn-primary {
-  background-color: var(--accent);
-  border-color: var(--accent-hover);
-  color: var(--accent-fg);
-}
-
-.agent-p-hand-btn-primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-}
-
-.agent-p-hand-btn-danger {
   background-color: var(--danger-subtle);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.agent-p-hand-btn-danger:hover:not(:disabled) {
-  background-color: var(--danger);
-  border-color: var(--danger);
-  color: #fffdf7;
-}
-
-html.dark .agent-p-hand-btn-danger:hover:not(:disabled) {
-  color: #191613;
-}
-
-/* Segmented Sun / Moon sticker toggle */
-.agent-p-sunmoon-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 9999px;
-  border: 1.5px solid var(--line);
-  background-color: var(--sticker);
-  box-shadow:
-    0 0 0 2px var(--sticker-rim),
-    0 2px 0 var(--sticker-edge);
-}
-
-html.dark .agent-p-sunmoon-toggle {
-  border-color: var(--border-strong);
-  box-shadow:
-    0 0 0 1.5px var(--sticker-rim),
-    0 2px 0 var(--sticker-edge);
 }
 
 /* ============================================================================
-   Compositor-Only Motion Primitives (<= 220ms, transform + opacity only)
+   Compositor-Only Motion Primitives & Silent Hydraulic Perry-Teal Blast Doors
    ============================================================================ */
 
 @keyframes agent-p-fade-in {
@@ -1024,17 +1502,13 @@ html.dark .agent-p-sunmoon-toggle {
 }
 
 .workspace-fade-in {
-  animation: agent-p-fade-in 180ms var(--ease-out) both;
+  animation: agent-p-fade-in 160ms var(--ease-out) both;
 }
 
 @keyframes agent-p-surface-expand {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.985);
-  }
-  58% {
-    opacity: 0.98;
-    transform: translate3d(0, -0.5px, 0) scale(1.001);
+    transform: translate3d(0, 6px, 0) scale(0.99);
   }
   100% {
     opacity: 1;
@@ -1044,7 +1518,7 @@ html.dark .agent-p-sunmoon-toggle {
 
 .agent-p-surface-expand {
   will-change: transform, opacity;
-  animation: agent-p-surface-expand 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-surface-expand 220ms var(--ease-out) both;
 }
 
 @keyframes agent-p-popover-in {
@@ -1058,14 +1532,15 @@ html.dark .agent-p-sunmoon-toggle {
   }
 }
 
-.agent-p-popover-in {
-  animation: agent-p-popover-in 150ms var(--ease-out) both;
+.agent-p-popover-in,
+.agent-p-palette-pop {
+  animation: agent-p-popover-in 140ms var(--ease-out) both;
 }
 
 @keyframes agent-p-drawer-slide {
   from {
     opacity: 0;
-    transform: translateX(16px);
+    transform: translateX(18px);
   }
   to {
     opacity: 1;
@@ -1087,23 +1562,7 @@ html.dark .agent-p-sunmoon-toggle {
 }
 
 .agent-p-backdrop-fade {
-  animation: agent-p-backdrop-fade 160ms ease-out both;
-}
-
-/* Real-time multi-agent race beacon progress animation (compositor-safe) */
-@keyframes agent-p-verify-ripple {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.72;
-  }
-  70% {
-    transform: scale(1.65);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.65);
-    opacity: 0;
-  }
+  animation: agent-p-backdrop-fade 150ms ease-out both;
 }
 
 @keyframes agent-p-race-beacon {
@@ -1124,16 +1583,12 @@ html.dark .agent-p-sunmoon-toggle {
   0%,
   100% {
     transform: scale(0.9);
-    opacity: 0.6;
+    opacity: 0.68;
   }
   50% {
-    transform: scale(1.22);
+    transform: scale(1.18);
     opacity: 1;
   }
-}
-
-.agent-p-verify-ripple {
-  animation: agent-p-verify-ripple 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .agent-p-race-beacon {
@@ -1158,232 +1613,42 @@ html.dark .agent-p-sunmoon-toggle {
 
 .stream-caret {
   display: inline-block;
-  width: 0.45rem;
+  width: 0.48rem;
   height: 1em;
   margin-left: 0.15rem;
   vertical-align: -0.15em;
   border-radius: 2px;
-  background-color: var(--accent);
+  background-color: var(--bill-orange);
+  box-shadow: 0 0 6px rgba(245, 130, 32, 0.55);
   animation: agent-p-caret-blink 0.95s ease-in-out infinite;
 }
 
-/* Tactile paper-tear & physical notebook-opening expansion choreography */
 @keyframes agent-p-workbench-unfold {
   0% {
-    opacity: 0.12;
-    transform: translate3d(0, 8px, 0) scale(0.982);
-  }
-  28% {
-    opacity: 0.68;
-    transform: translate3d(0, 2px, 0) scale(0.994);
-  }
-  68% {
-    opacity: 0.98;
-    transform: translate3d(0, -0.5px, 0) scale(1.001);
+    opacity: 0.22;
+    transform: scale(0.985);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: scale(1);
   }
 }
 
 .agent-p-workbench-unfold {
   will-change: transform, opacity;
-  animation: agent-p-workbench-unfold 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes agent-p-tear-sheet-left {
-  0% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-    opacity: 0.99;
-  }
-  12% {
-    transform: translate3d(-0.9%, -0.1%, 0) rotate(-0.16deg);
-    opacity: 0.99;
-  }
-  28% {
-    transform: translate3d(-16%, -0.35%, 0) rotate(-0.52deg);
-    opacity: 0.98;
-  }
-  56% {
-    transform: translate3d(-62%, -0.45%, 0) rotate(-1.12deg);
-    opacity: 0.9;
-  }
-  82% {
-    transform: translate3d(-96%, -0.2%, 0) rotate(-1.48deg);
-    opacity: 0.42;
-  }
-  100% {
-    transform: translate3d(-108%, 0, 0) rotate(-1.65deg);
-    opacity: 0;
-  }
-}
-
-@keyframes agent-p-tear-sheet-right {
-  0% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-    opacity: 0.99;
-  }
-  12% {
-    transform: translate3d(0.9%, -0.1%, 0) rotate(0.16deg);
-    opacity: 0.99;
-  }
-  28% {
-    transform: translate3d(16%, -0.35%, 0) rotate(0.52deg);
-    opacity: 0.98;
-  }
-  56% {
-    transform: translate3d(62%, -0.45%, 0) rotate(1.12deg);
-    opacity: 0.9;
-  }
-  82% {
-    transform: translate3d(96%, -0.2%, 0) rotate(1.48deg);
-    opacity: 0.42;
-  }
-  100% {
-    transform: translate3d(108%, 0, 0) rotate(1.65deg);
-    opacity: 0;
-  }
-}
-
-@keyframes agent-p-tear-seam-line {
-  0% {
-    opacity: 0;
-    transform: translate3d(-50%, 0, 0) scaleY(0.06);
-  }
-  16% {
-    opacity: 0.92;
-    transform: translate3d(-50%, 0, 0) scaleY(0.72);
-  }
-  34% {
-    opacity: 0.88;
-    transform: translate3d(-50%, 0, 0) scaleY(1);
-  }
-  70% {
-    opacity: 0.28;
-    transform: translate3d(-50%, 0, 0) scaleY(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(-50%, 0, 0) scaleY(1);
-  }
-}
-
-@keyframes agent-p-tear-seam-glow {
-  0% {
-    opacity: 0;
-    transform: translate3d(-50%, 0, 0) scaleX(0.35);
-  }
-  24% {
-    opacity: 0.55;
-    transform: translate3d(-50%, 0, 0) scaleX(1);
-  }
-  64% {
-    opacity: 0.22;
-    transform: translate3d(-50%, 0, 0) scaleX(1.65);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(-50%, 0, 0) scaleX(2.1);
-  }
-}
-
-@keyframes agent-p-tear-fleck {
-  0% {
-    opacity: 0;
-    transform: translate3d(-50%, 0, 0) rotate(0deg) scale(0.55);
-  }
-  16% {
-    opacity: 0.88;
-    transform: translate3d(
-        calc(-50% + var(--fleck-dx, 24px) * 0.22),
-        calc(var(--fleck-dy, 12px) * 0.14 - 3px),
-        0
-      )
-      rotate(calc(var(--fleck-rot, 24deg) * 0.25))
-      scale(0.92);
-  }
-  52% {
-    opacity: 0.72;
-    transform: translate3d(
-        calc(-50% + var(--fleck-dx, 24px) * 0.74),
-        calc(var(--fleck-dy, 12px) * 0.62 - 2px),
-        0
-      )
-      rotate(calc(var(--fleck-rot, 24deg) * 0.72))
-      scale(1);
-  }
-  82% {
-    opacity: 0.26;
-    transform: translate3d(
-        calc(-50% + var(--fleck-dx, 24px) * 0.94),
-        calc(var(--fleck-dy, 12px) * 0.9),
-        0
-      )
-      rotate(calc(var(--fleck-rot, 24deg) * 0.92))
-      scale(0.9);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(
-        calc(-50% + var(--fleck-dx, 24px)),
-        var(--fleck-dy, 12px),
-        0
-      )
-      rotate(var(--fleck-rot, 24deg))
-      scale(0.78);
-  }
-}
-
-.agent-p-tear-sheet-left {
-  will-change: transform, opacity;
-  transform-origin: left center;
-  animation: agent-p-tear-sheet-left 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
-}
-
-.agent-p-tear-sheet-right {
-  will-change: transform, opacity;
-  transform-origin: right center;
-  animation: agent-p-tear-sheet-right 560ms cubic-bezier(0.25, 0.9, 0.32, 1) both;
-}
-
-.agent-p-tear-seam-line {
-  will-change: transform, opacity;
-  transform-origin: center top;
-  animation: agent-p-tear-seam-line 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.agent-p-tear-seam-glow {
-  will-change: transform, opacity;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--sticker-rim) 50%,
-    transparent 100%
-  );
-  animation: agent-p-tear-seam-glow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.agent-p-tear-fleck {
-  will-change: transform, opacity;
-  animation: agent-p-tear-fleck 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-p-workbench-unfold 400ms var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-fade-in,
   .agent-p-surface-expand,
   .agent-p-workbench-unfold,
-  .agent-p-tear-sheet-left,
-  .agent-p-tear-sheet-right,
-  .agent-p-tear-seam-line,
-  .agent-p-tear-seam-glow,
-  .agent-p-tear-fleck,
   .agent-p-companion-card,
   .agent-p-companion-bleed,
   .agent-p-popover-in,
+  .agent-p-palette-pop,
   .agent-p-drawer-slide,
   .agent-p-backdrop-fade,
-  .agent-p-verify-ripple,
   .agent-p-race-beacon,
   .agent-p-lane-dot-pulse,
   .stream-caret,
@@ -1399,25 +1664,29 @@ html.dark .agent-p-sunmoon-toggle {
   [data-rubber-stamped='true']:hover .agent-p-rubber-stamp,
   .agent-p-rubber-stamp:hover {
     transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt));
-    filter: none;
   }
 }
 
-/* Clean custom scrollbars */
+/* Machined O.W.C.A. Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(16, 42, 46, 0.06);
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.25);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(124, 113, 99, 0.28);
+  background: #0d8581;
+  border: 1.5px solid rgba(16, 38, 42, 0.35);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 113, 99, 0.46);
+  background: #f58220;
 }

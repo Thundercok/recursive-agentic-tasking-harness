@@ -15,7 +15,8 @@ import {
   registerAgentPCoreRoutes,
 } from './server/agentPCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
-import { registerDebugTerminalRoutes } from './server/debugTerminalRoutes.ts';
+import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
+import { isStubModeEnabled, registerStubModeRoutes } from './server/stubMode.ts';
 
 export interface CreateAppOptions {
   /** Skip mounting Vite/static frontend serving (useful for API-only tests). */
@@ -65,8 +66,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       workspaceStorage: 'local-file',
       model: MODEL,
       debugTerminalEnabled,
+      stubMode: isStubModeEnabled(),
     });
   });
+
+  registerStubModeRoutes(app);
 
   registerLocalStoreRoutes(app, {
     hasAgentPCore,
@@ -85,7 +89,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
 
   let attachDebugWebSocket: ((server: HttpServer) => () => void) | undefined;
   if (debugTerminalEnabled) {
-    const debugHandles = registerDebugTerminalRoutes(app);
+    const debugHandles = registerDebugTerminalPtyRoutes(app);
     attachDebugWebSocket = debugHandles.attachWebSocket;
   }
 

@@ -123,7 +123,7 @@ export function TranslateWorkspace({
               ? 'Paste English technical documentation, papers, or excerpts…'
               : 'Enter Vietnamese text to translate into technical English…'
           }
-          className="w-full resize-y rounded-2xl border border-[var(--border-ink)] bg-[var(--sticker)] p-3.5 text-[13.5px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+          className="w-full resize-y rounded-xl border border-[var(--border-ink)] bg-[var(--sticker)] p-3.5 text-[13.5px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
         />
 
         <div className="flex items-center justify-between gap-3">
@@ -133,7 +133,7 @@ export function TranslateWorkspace({
           <button
             type="submit"
             disabled={loading || !sourceText.trim()}
-            className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1.5 font-hand text-[15.5px] disabled:opacity-45 disabled:cursor-not-allowed"
+            className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1.5 text-[12.5px] font-medium disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{loading ? 'Translating…' : 'Translate'}</span>
@@ -184,7 +184,7 @@ export function TranslateWorkspace({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
                 <span>{copied ? 'Copied' : 'Copy'}</span>
@@ -195,7 +195,7 @@ export function TranslateWorkspace({
                   onSaveToNotes(activeRecord);
                   setSavedId(activeRecord.id);
                 }}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {savedId === activeRecord.id ? (
                   <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
@@ -207,7 +207,7 @@ export function TranslateWorkspace({
             </div>
           </div>
 
-          <p className="whitespace-pre-wrap rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-4 text-[14px] leading-[1.7] text-[var(--ink)]">
+          <p className="whitespace-pre-wrap rounded-xl border border-[var(--border)] bg-[var(--sticker)] p-4 text-[14px] leading-[1.7] text-[var(--ink)]">
             {activeRecord.translatedText}
           </p>
 

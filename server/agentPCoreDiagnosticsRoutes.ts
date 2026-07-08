@@ -3,6 +3,7 @@ import { ALLOWED_AGENT_P_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { loadWebDietDisk } from './dietStore.ts';
 import { mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
+import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createAgentPCoreExecutors } from './agentPCoreExecutors.ts';
 
 export function registerAgentPCoreDiagnosticsRoutes(
@@ -13,6 +14,11 @@ export function registerAgentPCoreDiagnosticsRoutes(
 
   // 1. Probe agent_p_core runtimes, quotas, 5-signal chat health & token diet savings
   app.get('/api/agent-p-core/status', async (_req, res) => {
+    if (isStubModeEnabled()) {
+      res.json(buildStubCoreStatus(loadWebDietDisk()));
+      return;
+    }
+
     const script = [
       'import json',
       'from pathlib import Path',

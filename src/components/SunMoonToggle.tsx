@@ -22,12 +22,12 @@ export function SunMoonToggle({ theme, onChange, compact = false }: SunMoonToggl
         type="button"
         onClick={() => onChange('light')}
         aria-pressed={isLight}
-        aria-label="Switch to light linen theme"
-        title="Sun — Warm linen theme"
-        className={`inline-flex ${btnSize} items-center justify-center rounded-full transition-colors cursor-pointer ${
+        aria-label="Switch to O.W.C.A. Daylight Lab light theme"
+        title="O.W.C.A. Daylight Lab (light)"
+        className={`inline-flex ${btnSize} items-center justify-center rounded-[5px] transition-all cursor-pointer ${
           isLight
-            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            ? 'owca-rocker-thumb text-[#d9650a]'
+            : 'hover:text-white'
         }`}
       >
         <Sun className={iconSize} />
@@ -36,12 +36,12 @@ export function SunMoonToggle({ theme, onChange, compact = false }: SunMoonToggl
         type="button"
         onClick={() => onChange('dark')}
         aria-pressed={!isLight}
-        aria-label="Switch to dark parchment theme"
-        title="Moon — Evening parchment theme"
-        className={`inline-flex ${btnSize} items-center justify-center rounded-full transition-colors cursor-pointer ${
+        aria-label="Switch to Underground Lair dark theme"
+        title="Underground Lair (dark)"
+        className={`inline-flex ${btnSize} items-center justify-center rounded-[5px] transition-all cursor-pointer ${
           !isLight
-            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            ? 'owca-rocker-thumb text-[#5eead4]'
+            : 'hover:text-white'
         }`}
       >
         <Moon className={iconSize} />

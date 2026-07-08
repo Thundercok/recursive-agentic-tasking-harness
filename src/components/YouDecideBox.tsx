@@ -1,4 +1,5 @@
 import type { YouDecideAsk } from '../engine/youDecide';
+import { HardwareLed } from './HardwareOrnaments';
 
 interface YouDecideBoxProps {
   ask: YouDecideAsk;
@@ -26,25 +27,26 @@ export function YouDecideBox({
       aria-label="You decide"
       data-testid="you-decide-box"
       data-pending={isPending ? 'true' : 'false'}
-      className={`agent-p-decide-box workspace-fade-in space-y-2.5 px-3.5 py-3 sm:px-4 sm:py-3.5 ${
+      className={`agent-p-decide-box workspace-fade-in relative space-y-2.5 px-4 py-3.5 sm:px-5 sm:py-4 ${
         isPending ? '' : 'agent-p-decide-box--settled opacity-85'
       }`}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="owca-seam-b flex flex-wrap items-center justify-between gap-2 pb-2">
         <span
-          className={`font-hand text-[15.5px] leading-none tracking-wide ${
+          className={`inline-flex items-center gap-2 font-display text-[12.5px] font-bold tracking-tight ${
             isPending ? 'text-[var(--warn)]' : 'text-[var(--muted)]'
           }`}
         >
-          ▸ you decide
+          <HardwareLed tone={isPending ? 'amber' : 'green'} size="xs" pulse={isPending} />
+          <span>Decision required</span>
         </span>
         {isPending ? (
           <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
             {keyHint}
           </span>
         ) : (
-          <span className="font-hand text-[13.5px] leading-none text-[var(--muted)]">
-            answered
+          <span className="text-[11.5px] font-semibold text-[var(--ok)]">
+            Answered
           </span>
         )}
       </div>
@@ -77,8 +79,8 @@ export function YouDecideBox({
                   {opt}
                 </span>
                 {isRecommended && (
-                  <span className="shrink-0 font-hand text-[14px] leading-none text-[var(--ok)]">
-                    recommended
+                  <span className="shrink-0 text-[11.5px] font-medium text-[var(--accent)]">
+                    Recommended
                   </span>
                 )}
               </button>

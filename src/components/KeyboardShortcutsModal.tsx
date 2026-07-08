@@ -117,37 +117,36 @@ export function KeyboardShortcutsModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(34,27,20,0.34)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
+      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
     >
-      <div className="agent-p-paper-sheet agent-p-popover-in flex max-h-[82vh] w-full max-w-[660px] flex-col overflow-hidden rounded-[22px]">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dashed border-[var(--border-ink)]/65 px-4 py-3.5 sm:px-5">
+      <div className="agent-p-paper-sheet agent-p-popover-in relative flex max-h-[82vh] w-full max-w-[668px] flex-col overflow-hidden rounded-2xl">
+        <div className="owca-brushed-bar flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5">
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <Keyboard className="h-4 w-4 shrink-0 self-center text-[var(--accent)]" aria-hidden="true" />
-            <h2 className="font-hand text-[24px] leading-none text-[var(--ink)]">
+            <Keyboard className="h-4 w-4 shrink-0 self-center text-[#ffd180]" aria-hidden="true" />
+            <h2 className="font-display text-[17px] font-bold leading-none text-[#faf8f0] drop-shadow-[0_1px_0_rgba(6,40,40,0.65)]">
               Keyboard Shortcuts
             </h2>
-            <span className="hidden font-mono-tabular text-[11px] text-[var(--muted)] sm:inline">
+            <span className="hidden font-mono-tabular text-[11px] text-[#c2f2ec] sm:inline">
               · {KEYBOARD_SHORTCUTS.length} bindings
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {/* Interactive Mac / Win keycap toggle */}
+            {/* Machined Mac / Win rocker toggle */}
             <div
               role="group"
               aria-label="Keycap layout"
-              className="inline-flex items-center rounded-lg border border-[var(--border-ink)] bg-[var(--bg-elevated)] p-0.5 font-mono-tabular text-[11px]"
+              className="owca-rocker-track inline-flex items-center font-mono-tabular text-[11px]"
             >
               <button
                 type="button"
                 data-testid="shortcuts-platform-mac"
                 aria-pressed={platformMode === 'mac'}
                 onClick={() => setPlatformMode('mac')}
-                className={`rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                className={`rounded-[5px] px-2 py-0.5 font-bold transition-all cursor-pointer ${
                   platformMode === 'mac'
-                    ? 'bg-[var(--sticker)] font-medium text-[var(--ink)] shadow-xs'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    ? 'owca-rocker-thumb'
+                    : 'hover:text-white'
                 }`}
               >
                 ⌘ Mac
@@ -157,10 +156,10 @@ export function KeyboardShortcutsModal({
                 data-testid="shortcuts-platform-pc"
                 aria-pressed={platformMode === 'pc'}
                 onClick={() => setPlatformMode('pc')}
-                className={`rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                className={`rounded-[5px] px-2 py-0.5 font-bold transition-all cursor-pointer ${
                   platformMode === 'pc'
-                    ? 'bg-[var(--sticker)] font-medium text-[var(--ink)] shadow-xs'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    ? 'owca-rocker-thumb'
+                    : 'hover:text-white'
                 }`}
               >
                 Ctrl
@@ -172,7 +171,7 @@ export function KeyboardShortcutsModal({
               data-testid="shortcuts-close-btn"
               onClick={onClose}
               aria-label="Close keyboard shortcuts"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 font-mono-tabular text-[11px] text-[var(--muted)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+              className="agent-p-sticker-btn h-8 gap-1 px-2.5 font-mono-tabular text-[11px]"
             >
               <span>esc</span>
               <X className="h-3.5 w-3.5" />
@@ -181,8 +180,8 @@ export function KeyboardShortcutsModal({
         </div>
 
         {/* Search & Interactive Category Tabs */}
-        <div className="space-y-2.5 border-b border-dashed border-[var(--border-ink)]/50 bg-[var(--bg-surface)] px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-2 focus-within:border-[var(--line)]">
+        <div className="owca-seam-b space-y-2.5 bg-[var(--bg-elevated)]/55 px-4 py-3 sm:px-5">
+          <div className="owca-recessed-slot flex items-center gap-2 px-3 py-2 focus-within:border-[var(--accent)]">
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <input
               ref={searchInputRef}
@@ -214,26 +213,28 @@ export function KeyboardShortcutsModal({
             aria-label="Shortcut categories"
             className="flex items-center gap-1 overflow-x-auto pb-0.5"
           >
-            {SHORTCUT_CATEGORIES.map((tab) => {
-              const active = category === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`shortcuts-cat-${tab.id}`}
-                  onClick={() => setCategory(tab.id)}
-                  className={`shrink-0 rounded-lg px-3 py-1 text-[12px] transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+            <div className="owca-rocker-track inline-flex items-center gap-0.5">
+              {SHORTCUT_CATEGORIES.map((tab) => {
+                const active = category === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`shortcuts-cat-${tab.id}`}
+                    onClick={() => setCategory(tab.id)}
+                    className={`shrink-0 rounded-[5px] px-3 py-1 text-[11.5px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'owca-rocker-thumb text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -245,7 +246,7 @@ export function KeyboardShortcutsModal({
         >
           {grouped.length === 0 ? (
             <div className="py-10 text-center">
-              <p className="font-hand text-[20px] text-[var(--ink)]">
+              <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
                 No matching shortcuts found
               </p>
               <p className="mt-1 text-[12.5px] text-[var(--muted)]">
@@ -256,7 +257,7 @@ export function KeyboardShortcutsModal({
             <div className="space-y-5">
               {grouped.map((group) => (
                 <section key={group.category} aria-label={group.label} className="space-y-1">
-                  <h3 className="pb-1 font-hand text-[16px] leading-none text-[var(--accent)]">
+                  <h3 className="pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] leading-none text-[var(--accent)]">
                     {group.label}
                   </h3>
                   <div className="divide-y divide-[var(--border)]/70">
@@ -327,7 +328,7 @@ export function KeyboardShortcutsModal({
                                 }}
                                 aria-label={`${item.actionLabel ?? 'Run'} ${item.title}`}
                                 title={`Run: ${item.title}`}
-                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+                                className="agent-p-sticker-btn h-7 gap-1 px-2.5 text-[11.5px] whitespace-nowrap"
                               >
                                 <Play className="h-2.5 w-2.5 text-[var(--accent)]" />
                                 <span>{item.actionLabel ?? 'Run'}</span>
@@ -344,8 +345,8 @@ export function KeyboardShortcutsModal({
           )}
         </div>
 
-        {/* Calm Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[var(--border-ink)]/60 bg-[var(--bg-elevated)]/45 px-4 py-2.5 font-mono-tabular text-[11px] text-[var(--muted)] sm:px-5">
+        {/* Machined Footer */}
+        <div className="owca-seam-t flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-elevated)]/60 px-4 py-2.5 font-mono-tabular text-[11px] text-[var(--muted)] sm:px-5">
           <span>
             Press {platformMode === 'mac' ? '⌘/' : 'Ctrl+/'} anytime · Press any combo to spotlight
           </span>

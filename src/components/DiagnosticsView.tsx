@@ -29,6 +29,7 @@ export interface ServerHealthInfo {
   workspaceStorage?: string;
   model: string;
   debugTerminalEnabled?: boolean;
+  stubMode?: boolean;
 }
 
 interface DiagnosticsViewProps {
@@ -57,7 +58,7 @@ export function DiagnosticsView({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
           <div className="min-w-0 flex-1">
-            <h1 className="font-hand text-[26px] text-[var(--ink)]">
+            <h1 className="font-display text-[19px] font-semibold tracking-tight text-[var(--ink)]">
               System &amp; Diagnostics
             </h1>
             <p className="mt-0.5 text-[12.5px] text-[var(--muted)]">
@@ -69,7 +70,7 @@ export function DiagnosticsView({
             data-testid="diagnostics-refresh-btn"
             disabled={isRefreshing}
             onClick={onRefreshAll}
-            className="agent-p-hand-btn shrink-0 px-3 py-1 font-hand text-[14.5px] disabled:opacity-50"
+            className="agent-p-hand-btn shrink-0 px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -80,7 +81,7 @@ export function DiagnosticsView({
         <section className="space-y-3">
           <div className="flex items-center gap-2 text-[var(--ink)]">
             <Server className="h-4 w-4 text-[var(--accent)]" />
-            <h2 className="font-hand text-[20px]">Server &amp; Local Inference</h2>
+            <h2 className="font-display text-[15px] font-semibold">Server &amp; Local Inference</h2>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -103,13 +104,21 @@ export function DiagnosticsView({
               detail={core.status?.local_model ? `Local triage: ${core.status.local_model}` : 'Isolated git worktree engine'}
             />
             <StatusTile
-              label="Gemini Model API"
-              ready={Boolean(health?.hasGeminiKey)}
-              value={health?.hasGeminiKey ? health.model : 'not configured'}
+              label={health?.stubMode ? 'Stubs Mode (Zero API)' : 'Gemini Model API'}
+              ready={Boolean(health?.stubMode || health?.hasGeminiKey)}
+              value={
+                health?.stubMode
+                  ? 'stub/agent-p-local'
+                  : health?.hasGeminiKey
+                    ? health.model
+                    : 'not configured'
+              }
               detail={
-                health?.hasGeminiKey
-                  ? 'Streaming chat, multimodal vision & fallback'
-                  : 'Running local deterministic mode only'
+                health?.stubMode
+                  ? 'All chat, race, Q&A, translate & terminal calls run locally with 0 paid API'
+                  : health?.hasGeminiKey
+                    ? 'Streaming chat, multimodal vision & fallback'
+                    : 'Running local deterministic mode only'
               }
             />
           </div>
@@ -119,7 +128,7 @@ export function DiagnosticsView({
         <section className="space-y-3 border-t border-[var(--border)] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-hand text-[20px] text-[var(--ink)]">
+              <h2 className="font-display text-[15px] font-semibold text-[var(--ink)]">
                 Agent Runtimes &amp; Quotas
               </h2>
               <p className="text-[12px] text-[var(--muted)]">
@@ -136,7 +145,7 @@ export function DiagnosticsView({
           </div>
 
           {core.status?.runtimes && core.status.runtimes.length > 0 ? (
-            <div className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--sticker)]">
+            <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--sticker)]">
               <table className="w-full border-collapse text-left text-[12.5px]">
                 <thead>
                   <tr className="border-b border-[var(--border)] bg-[var(--bg-elevated)]/60 text-[11.5px] text-[var(--muted)]">
@@ -222,9 +231,9 @@ export function DiagnosticsView({
                                 (isPinned ? 'auto' : rt.name) as AgentPCoreLaneSelection
                               )
                             }
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
                               isPinned
-                                ? 'border-[var(--line)] bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
+                                ? 'border-[var(--accent)] bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
                                 : 'border-[var(--border-ink)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)]'
                             }`}
                           >
@@ -239,7 +248,7 @@ export function DiagnosticsView({
               </table>
             </div>
           ) : (
-            <p className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3 text-[12.5px] text-[var(--muted)]">
+            <p className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3 text-[12.5px] text-[var(--muted)]">
               No runtime probes returned yet.
             </p>
           )}
@@ -251,7 +260,7 @@ export function DiagnosticsView({
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-[var(--accent)]" />
               <div>
-                <h2 className="font-hand text-[20px] text-[var(--ink)]">
+                <h2 className="font-display text-[15px] font-semibold text-[var(--ink)]">
                   Session Vitals &amp; Context Health
                 </h2>
                 <p className="text-[12px] text-[var(--muted)]">
@@ -336,7 +345,7 @@ export function DiagnosticsView({
               })}
             </div>
           ) : (
-            <p className="rounded-2xl border border-[var(--border)] bg-[var(--sticker)]/70 px-4 py-3 text-[12.5px] text-[var(--muted)]">
+            <p className="rounded-xl border border-[var(--border)] bg-[var(--sticker)]/70 px-4 py-3 text-[12.5px] text-[var(--muted)]">
               No active Claude Code (~/.claude/projects) or Antigravity session logs detected on this host.
             </p>
           )}
@@ -399,7 +408,7 @@ function StatusTile({
   detail: string;
 }) {
   return (
-    <div className="space-y-1.5 rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3.5">
+    <div className="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--sticker)] p-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-[var(--ink)]">{label}</span>
         {ready ? (

@@ -44,7 +44,6 @@ import type { ServerHealthInfo } from './components/DiagnosticsView';
 import { QuietStatusBar } from './components/QuietStatusBar';
 import { CompanionCardSurface } from './components/CompanionCardSurface';
 import { DeskDrawerStack } from './components/DeskDrawerStack';
-import { PaperTearTransition } from './components/PaperTearTransition';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 const STORAGE_THEME_KEY = 'rat_theme_v3';
@@ -77,28 +76,11 @@ function AgentPDeskApp() {
   const postureMode = posture.mode;
   const expanded = postureMode !== 'companion';
   const sidebarOpen = posture.sidebarOpen;
-  const [paperTearing, setPaperTearing] = useState(false);
-  const postureModeRef = useRef<DeskPostureMode>(postureMode);
-  postureModeRef.current = postureMode;
-
   const setPostureMode = useCallback(
     (next: DeskPostureMode | ((m: DeskPostureMode) => DeskPostureMode)) => {
-      const prevMode = postureModeRef.current;
-      const nextMode = typeof next === 'function' ? next(prevMode) : next;
-      if (prevMode !== 'workbench' && nextMode === 'workbench') {
-        const prefersReducedMotion =
-          typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!prefersReducedMotion) {
-          setPaperTearing(true);
-        }
-      } else if (nextMode !== 'workbench') {
-        setPaperTearing(false);
-      }
       setPosture((prev) => ({
         ...prev,
-        mode: nextMode,
+        mode: typeof next === 'function' ? next(prev.mode) : next,
       }));
     },
     []
@@ -167,9 +149,10 @@ function AgentPDeskApp() {
   const [bypassDietNextTurn, setBypassDietNextTurn] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Server health
+  // Server health & Stubs Mode (zero paid API testing)
   const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
+  const [stubMode, setStubMode] = useState(false);
   const debugTerminalAvailable = import.meta.env.DEV && Boolean(serverHealth?.debugTerminalEnabled);
 
   // agent_p_core runtime hook
@@ -198,7 +181,11 @@ function AgentPDeskApp() {
     try {
       const resp = await fetch('/api/health');
       if (resp.ok) {
-        setServerHealth((await resp.json()) as ServerHealthInfo);
+        const data = (await resp.json()) as ServerHealthInfo;
+        setServerHealth(data);
+        if (typeof data.stubMode === 'boolean') {
+          setStubMode(data.stubMode);
+        }
       }
     } catch {
       setServerHealth(null);
@@ -206,6 +193,33 @@ function AgentPDeskApp() {
       setLoadingHealth(false);
     }
   }, []);
+
+  const handleToggleStubMode = useCallback(async () => {
+    const next = !stubMode;
+    try {
+      const resp = await fetch('/api/stub-mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      const data = (await resp.json()) as { ok?: boolean; enabled?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        notify(data.error || 'Could not update Stubs Mode.');
+        return;
+      }
+      const enabled = Boolean(data.enabled);
+      setStubMode(enabled);
+      setServerHealth((prev) => (prev ? { ...prev, stubMode: enabled } : prev));
+      void agentPCore.refreshStatusAndVitals();
+      notify(
+        enabled
+          ? 'Stubs Mode ON — all chat, race, Q&A & terminal calls use local stubs (0 paid API).'
+          : 'Stubs Mode OFF — switched back to live runtimes.'
+      );
+    } catch {
+      notify('Could not reach server to toggle Stubs Mode.');
+    }
+  }, [agentPCore, notify, stubMode]);
 
   useEffect(() => {
     void fetchServerHealth();
@@ -423,6 +437,9 @@ function AgentPDeskApp() {
         case 'toggle-race':
           setRaceMode((v) => !v);
           break;
+        case 'toggle-stub-mode':
+          void handleToggleStubMode();
+          break;
         case 'run-handoff':
           void execution.handleRunHandoff();
           break;
@@ -477,6 +494,7 @@ function AgentPDeskApp() {
     [
       debugTerminalAvailable,
       execution,
+      handleToggleStubMode,
       notify,
       agentPCore,
       setExpanded,
@@ -695,6 +713,8 @@ function AgentPDeskApp() {
       onNewConversation={() =>
         setWorkspace((prev) => createConversation(prev, prev.activeProjectId))
       }
+      stubMode={stubMode}
+      onToggleStubMode={() => void handleToggleStubMode()}
     />
   );
 
@@ -738,6 +758,7 @@ function AgentPDeskApp() {
         onApplyUndoPatch={(id, patch) => void execution.handleApplyUndoPatch(id, patch)}
         onToggleSignMessage={handleToggleSignMessage}
         hasGeminiKey={Boolean(serverHealth?.hasGeminiKey)}
+        stubMode={stubMode}
         docCount={docCount}
       />
     </main>
@@ -763,6 +784,8 @@ function AgentPDeskApp() {
           }
           onOpenSheet={() => setPostureMode('sheet')}
           onExpand={() => setPostureMode('workbench')}
+          stubMode={stubMode}
+          onToggleStubMode={() => void handleToggleStubMode()}
         >
           {sharedComposer('companion')}
         </CompanionCardSurface>
@@ -885,6 +908,7 @@ function AgentPDeskApp() {
         theme={theme}
         docCount={docCount}
         debugTerminalAvailable={debugTerminalAvailable}
+        stubMode={stubMode}
       />
 
       {/* Subtle completion toast */}
@@ -893,14 +917,16 @@ function AgentPDeskApp() {
           role="status"
           aria-live="polite"
           data-testid="desk-toast"
-          className="agent-p-paper-sheet agent-p-popover-in fixed bottom-5 right-5 z-50 rounded-lg px-3 py-1.5 text-[12px] text-[var(--ink)]"
+          className="agent-p-paper-sheet agent-p-popover-in fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-[10px] px-3.5 py-2 text-[12px] font-medium text-[var(--ink)]"
         >
-          {toastMessage}
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent-glow)]"
+          />
+          <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Tactile paper-tear reveal when expanding Companion Card -> Full-Height Workbench */}
-      <PaperTearTransition active={paperTearing} onComplete={() => setPaperTearing(false)} />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { resolveMessageStamp } from '../engine/rubberStamp';
 import { formatPlainReply, hideAskBlocks, parseYouDecide } from '../engine/youDecide';
 import type { ConversationMessage } from '../engine/workspaceStore';
 import { InlineLiveRaceCard, InlineVerifiedDiffCard } from './ConversationRunCards';
+import { HardwareLed } from './HardwareOrnaments';
 import { MarkdownPreview } from './MarkdownPreview';
 import { RubberStamp } from './RubberStamp';
 import { YouDecideBox } from './YouDecideBox';
@@ -38,6 +39,7 @@ interface ConversationViewProps {
   onApplyUndoPatch: (messageId: string, patch: string) => void;
   onToggleSignMessage: (messageId: string, signer?: string) => void;
   hasGeminiKey: boolean;
+  stubMode?: boolean;
   docCount: number;
 }
 
@@ -53,13 +55,11 @@ export function ConversationView({
   onRunQuickPrompt,
   onOpenPalette,
   onToggleRaceMode,
-  onOpenVitals,
-  onOpenKnowledge,
   onCheckUndoPatch,
   onApplyUndoPatch,
   onToggleSignMessage,
   hasGeminiKey,
-  docCount,
+  stubMode = false,
 }: ConversationViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const userScrolledUpRef = useRef(false);
@@ -104,56 +104,46 @@ export function ConversationView({
         ref={scrollRef}
         className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8"
       >
-        <div className="mx-auto w-full max-w-[740px] space-y-5">
-          <div className="space-y-2">
-            <p className="flex flex-wrap items-baseline gap-1.5 text-[var(--muted)]">
-              <span className="font-hand text-[16px] leading-none text-[var(--ink-secondary)]">
-                desk
+        <div className="agent-p-reply-slip mx-auto w-full max-w-[660px] space-y-5 p-6 sm:p-8">
+          <div className="space-y-3">
+            <span className="block text-[12px] font-medium text-[var(--muted)]">
+              {projectName || 'Local Workspace'} ·{' '}
+              <span className="text-[var(--accent)]">
+                {stubMode ? 'Stubs Mode · 0 paid API' : hasGeminiKey ? 'Local + Gemini' : 'Local-first'}
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-hand text-[16px] leading-none">
-                {projectName || 'Local Workspace'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-hand text-[15px] leading-none text-[var(--ok)]">
-                {hasGeminiKey ? 'local + gemini ready' : 'local-first'}
-              </span>
-            </p>
+            </span>
 
-            <h1 className="font-hand text-[32px] leading-[1.12] text-[var(--ink)] sm:text-[36px]">
-              one calm desk for agents, races, and verified diffs
+            <h1 className="font-display text-[24px] font-extrabold leading-[1.18] tracking-[-0.025em] text-[var(--ink)] sm:text-[28px]">
+              Ready when you are.
             </h1>
 
-            <p className="max-w-[64ch] text-[14px] leading-[1.65] text-[var(--ink-secondary)]">
-              Switch modes with{' '}
-              <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">Shift+Tab</kbd>, toggle{' '}
-              <code className="font-mono-tabular text-[12px] text-[var(--ink)]">race</code> for isolated git worktrees, press{' '}
-              <kbd className="font-mono-tabular text-[12px] text-[var(--ink)]">⌘K</kbd> to jump anywhere, or open modular external tools from the sidebar.
+            <p className="max-w-[58ch] text-[13.5px] leading-[1.65] text-[var(--ink-secondary)]">
+              Ask a question, edit code in <span className="font-semibold text-[var(--ink)]">build</span> mode, or compare multiple agents side-by-side with <span className="font-semibold text-[var(--ink)]">Race</span>.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+          <div className="owca-seam-t flex flex-wrap items-center gap-2.5 pt-4">
             <button
               type="button"
               onClick={onOpenPalette}
-              className="agent-p-hand-btn agent-p-hand-btn-soft items-baseline px-4 py-1.5"
+              className="agent-p-hand-btn agent-p-hand-btn-primary h-9 px-4 text-[13px]"
             >
-              <kbd className="font-mono-tabular text-[11px] leading-normal opacity-80">⌘K</kbd>
-              <span className="font-hand text-[15.5px] leading-normal">Jump &amp; Commands</span>
+              <kbd className="font-mono-tabular text-[11px] opacity-90">⌘K</kbd>
+              <span>Command Palette</span>
             </button>
             <button
               type="button"
               onClick={onToggleRaceMode}
-              className="agent-p-hand-btn px-4 py-1.5"
+              className={`agent-p-hand-btn h-9 px-3.5 text-[13px] ${
+                raceMode ? 'owca-btn-amber' : ''
+              }`}
             >
-              <span className="font-hand text-[15.5px] leading-normal">
-                {raceMode ? 'Race Armed' : 'Parallel Race'}
-              </span>
+              <span>{raceMode ? 'Race Armed' : 'Parallel Race'}</span>
             </button>
             <button
               type="button"
               onClick={() => onRunQuickPrompt('/p status')}
-              className="agent-p-hand-btn px-4 py-1.5 font-mono-tabular text-[12px]"
+              className="agent-p-hand-btn h-9 px-3.5 font-mono-tabular text-[12px]"
             >
               /p status
             </button>
@@ -181,7 +171,7 @@ export function ConversationView({
                       att.kind === 'image' && att.previewDataUrl ? (
                         <div
                           key={att.id}
-                          className="overflow-hidden rounded-2xl border border-[var(--border-ink)] bg-[var(--sticker)]"
+                          className="overflow-hidden rounded-xl border border-[var(--border-ink)] bg-[var(--bg-surface)]"
                         >
                           <img
                             src={att.previewDataUrl}
@@ -195,7 +185,7 @@ export function ConversationView({
                       ) : (
                         <div
                           key={att.id}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-3 py-1 text-[11.5px] text-[var(--ink-secondary)]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)]"
                         >
                           {att.kind === 'image' ? (
                             <ImageIcon className="h-3.5 w-3.5 text-[var(--muted)]" />
@@ -214,14 +204,14 @@ export function ConversationView({
                   </div>
                 )}
 
-                {/* Signature dashed-border ASK stationery slip */}
+                {/* Recessed Prompt Slip */}
                 <div className="flex items-start gap-2.5">
                   <div
                     data-testid="user-ask-slip"
                     className="agent-p-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
                   >
-                    <span className="mr-2.5 inline-block font-hand text-[15px] leading-none tracking-wide text-[var(--accent)]">
-                      ASK
+                    <span className="mr-2.5 inline-flex items-center rounded-[5px] border border-[#592504] bg-[#f58220] px-1.5 py-0.5 align-baseline font-mono-tabular text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#1e0d02] shadow-[0_1.5px_0_#6e2f05]">
+                      You
                     </span>
                     <span className="whitespace-pre-wrap break-words">{msg.content}</span>
                   </div>
@@ -235,7 +225,7 @@ export function ConversationView({
           const { variant: stampVariant, label: stampLabel } = resolveMessageStamp(msg);
           const isSigned = stampVariant === 'signed';
           const stampTitle = isSigned
-            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'Agent-P desk'}`
+            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'Agent-P'}`
             : undefined;
           const parsedDecide = msg.streaming
             ? { body: hideAskBlocks(msg.content), ask: null }
@@ -254,17 +244,22 @@ export function ConversationView({
               data-rubber-stamped="true"
               className="agent-p-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
             >
-              {/* Hand-labeled execution metadata header + dynamic editorial rubber stamp */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-ink)]/50 pb-2.5">
+              {/* Embossed O.W.C.A. dossier header + security rubber stamp */}
+              <div className="owca-seam-b flex flex-wrap items-center justify-between gap-2 pb-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-[var(--muted)]">
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="font-hand text-[17.5px] leading-normal text-[var(--ink)]">
-                      {exec?.agent || 'Agent-P desk'}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <HardwareLed
+                      tone={msg.streaming ? 'teal' : msg.error ? 'red' : 'green'}
+                      size="xs"
+                      pulse={Boolean(msg.streaming)}
+                    />
+                    <span className="agent-p-engraved-text font-display text-[13.5px] font-bold text-[var(--ink)]">
+                      {exec?.agent || 'Agent-P'}
                     </span>
                     {exec?.escalated && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-hand text-[14px] leading-normal text-[var(--warn)]">
+                        <span className="text-[12px] font-medium text-[var(--warn)]">
                           escalated
                         </span>
                       </>
@@ -272,7 +267,7 @@ export function ConversationView({
                     {exec && exec.stage !== 'completed' && msg.streaming && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-hand text-[14.5px] leading-normal text-[var(--accent)]">
+                        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)]">
                           <Loader2 className="h-3 w-3 animate-spin" />
                           <span>{exec.stage}</span>
                         </span>
@@ -281,7 +276,7 @@ export function ConversationView({
                     {exec?.seconds != null && !msg.streaming && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono-tabular text-[11px] leading-normal">
+                        <span className="font-mono-tabular text-[11px]">
                           {exec.seconds}s
                         </span>
                       </>
@@ -313,14 +308,12 @@ export function ConversationView({
                           : 'Mark as officially reviewed by agent (blue signed stamp)'
                       }
                       onClick={() => onToggleSignMessage(msg.id, exec?.agent)}
-                      className={`agent-p-sticker-btn h-6 px-2.5 ${
+                      className={`agent-p-sticker-btn h-7 px-2.5 text-[11.5px] ${
                         isSigned ? 'agent-p-hand-btn-signed' : ''
                       }`}
                     >
                       <Feather className="h-3 w-3" />
-                      <span className="font-hand text-[13.5px] leading-none">
-                        {isSigned ? 'signed' : 'sign'}
-                      </span>
+                      <span>{isSigned ? 'Signed' : 'Sign'}</span>
                     </button>
                   )}
 
@@ -328,17 +321,17 @@ export function ConversationView({
                     <button
                       type="button"
                       onClick={() => handleCopy(msg)}
-                      className="agent-p-sticker-btn h-6 px-2.5"
+                      className="agent-p-sticker-btn h-7 px-2.5 text-[11.5px]"
                     >
                       {copiedId === msg.id ? (
                         <>
                           <Check className="h-3 w-3 text-[var(--ok)]" />
-                          <span className="font-hand text-[13.5px] leading-none">copied</span>
+                          <span>Copied</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span className="font-hand text-[13.5px] leading-none">copy</span>
+                          <span>Copy</span>
                         </>
                       )}
                     </button>
@@ -349,14 +342,12 @@ export function ConversationView({
                       type="button"
                       data-testid="inspect-execution-btn"
                       onClick={() => onInspectMessage(msg.id)}
-                      className={`agent-p-sticker-btn h-6 px-2.5 ${
+                      className={`agent-p-sticker-btn h-7 px-2.5 text-[11.5px] ${
                         isInspected ? 'agent-p-hand-btn-soft' : ''
                       }`}
                     >
                       <Layers className="h-3 w-3" />
-                      <span className="font-hand text-[13.5px] leading-none">
-                        {isInspected ? 'trace open' : 'trace'}
-                      </span>
+                      <span>{isInspected ? 'Trace open' : 'Trace'}</span>
                     </button>
                   )}
                 </div>
@@ -366,26 +357,26 @@ export function ConversationView({
               {msg.error && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-dashed border-[var(--danger)]/50 bg-[var(--danger-subtle)] px-3.5 py-2 text-[12.5px] text-[var(--ink)]"
+                  className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-3.5 py-2 text-[12.5px] text-[var(--ink)]"
                 >
                   {msg.error}
                 </div>
               )}
 
-              {/* Primary Markdown answer (skip duplicating identical error copy) */}
+              {/* Primary Markdown answer */}
               {renderedBody && (!msg.error || renderedBody.trim() !== msg.error.trim()) && (
                 <div className="min-w-0">
                   <MarkdownPreview content={renderedBody} />
                   {msg.streaming && (
                     <span
                       aria-hidden="true"
-                      className="ml-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-[var(--accent)] align-middle"
+                      className="stream-caret"
                     />
                   )}
                 </div>
               )}
 
-              {/* Tactile "You Decide" stationery box for agent <ask> prompts */}
+              {/* Decision box for agent <ask> prompts */}
               {parsedDecide.ask && !msg.streaming && (
                 <YouDecideBox
                   ask={parsedDecide.ask}
@@ -395,7 +386,7 @@ export function ConversationView({
                 />
               )}
 
-              {/* Inline Verified Run & Diff Card (when a agent_p_core coding task or race ran in flow) */}
+              {/* Inline Verified Run & Diff Card */}
               {msg.coreRun && !msg.streaming && (
                 <InlineVerifiedDiffCard
                   messageId={msg.id}
@@ -406,78 +397,82 @@ export function ConversationView({
                 />
               )}
 
-              {/* Structured CLI ViewSpec Table (when /p command ran) */}
+              {/* Structured CLI ViewSpec Table (Feel 2 Blueprint Bay when /p command ran) */}
               {msg.commandSpec && (
-                <div className="space-y-2 rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/80 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                    <span className="inline-flex items-center gap-1.5 font-mono-tabular font-medium text-[var(--ink)]">
-                      <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <div className="owca-code-bay overflow-hidden">
+                  <div className="owca-code-bay-header flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]">
+                    <span className="inline-flex items-center gap-2 font-mono-tabular font-semibold text-[#d9f4f2]">
+                      <Terminal className="h-3.5 w-3.5 text-[#38e0dc]" />
                       <span>{msg.commandSpec.command}</span>
                     </span>
-                    <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
-                      {msg.commandSpec.source === 'python-cli' ? 'python-cli' : 'browser-fallback'}
-                      {typeof msg.commandSpec.exitCode === 'number'
-                        ? ` · exit ${msg.commandSpec.exitCode}`
-                        : ''}
-                      {typeof msg.commandSpec.latencyMs === 'number'
-                        ? ` · ${msg.commandSpec.latencyMs}ms`
-                        : ''}
+                    <span className="inline-flex items-center gap-2 font-mono-tabular text-[11px] text-[#8dbec2]">
+                      <span>
+                        {msg.commandSpec.source === 'python-cli' ? 'python-cli' : 'browser-fallback'}
+                        {typeof msg.commandSpec.exitCode === 'number'
+                          ? ` · exit ${msg.commandSpec.exitCode}`
+                          : ''}
+                        {typeof msg.commandSpec.latencyMs === 'number'
+                          ? ` · ${msg.commandSpec.latencyMs}ms`
+                          : ''}
+                      </span>
                     </span>
                   </div>
 
-                  {msg.commandSpec.refusalNote && (
-                    <p className="rounded-xl border border-[var(--warn)]/35 bg-[var(--warn-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink)]">
-                      {msg.commandSpec.refusalNote}
-                    </p>
-                  )}
+                  <div className="space-y-2.5 p-3.5 text-[var(--code-ink)]">
+                    {msg.commandSpec.refusalNote && (
+                      <p className="rounded-lg border border-[#f5b44c]/40 bg-[#f5b44c]/15 px-2.5 py-1.5 text-[12px] text-[#fde4b8]">
+                        {msg.commandSpec.refusalNote}
+                      </p>
+                    )}
 
-                  {msg.commandSpec.columns.length > 0 && msg.commandSpec.rows.length > 0 && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-left font-mono-tabular text-[11.5px]">
-                        <thead>
-                          <tr className="border-b border-[var(--border)] text-[var(--muted)]">
-                            {msg.commandSpec.columns.map((col, idx) => (
-                              <th key={idx} className="py-1.5 pr-3 font-medium">
-                                {col}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[var(--border)]">
-                          {msg.commandSpec.rows.map((row, rIdx) => (
-                            <tr key={rIdx}>
-                              {row.map((cell, cIdx) => (
-                                <td key={cIdx} className="py-1.5 pr-3 text-[var(--ink)]">
-                                  {cell}
-                                </td>
+                    {msg.commandSpec.columns.length > 0 && msg.commandSpec.rows.length > 0 && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left font-mono-tabular text-[11.5px]">
+                          <thead>
+                            <tr className="border-b border-[#253a46] text-[#8db2c0]">
+                              {msg.commandSpec.columns.map((col, idx) => (
+                                <th key={idx} className="py-1.5 pr-3 font-semibold">
+                                  {col}
+                                </th>
                               ))}
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                          </thead>
+                          <tbody className="divide-y divide-[#1e313c]">
+                            {msg.commandSpec.rows.map((row, rIdx) => (
+                              <tr key={rIdx}>
+                                {row.map((cell, cIdx) => (
+                                  <td key={cIdx} className="py-1.5 pr-3 text-[var(--code-ink)]">
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
 
-                  {msg.commandSpec.actions && msg.commandSpec.actions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {msg.commandSpec.actions.map((act) => (
-                        <button
-                          key={act.command}
-                          type="button"
-                          onClick={() => onRunQuickPrompt(act.command)}
-                          className="rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-hand text-[14px] leading-snug text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
-                        >
-                          {act.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                    {msg.commandSpec.actions && msg.commandSpec.actions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {msg.commandSpec.actions.map((act) => (
+                          <button
+                            key={act.command}
+                            type="button"
+                            onClick={() => onRunQuickPrompt(act.command)}
+                            className="inline-flex items-center rounded-[6px] border border-[#2d4452] bg-gradient-to-b from-[#253844] to-[#16242d] px-2.5 py-1 text-[11.5px] font-medium text-[#d2e6ec] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.45)] transition-all hover:border-[#38e0dc] hover:brightness-110 active:translate-y-[1px] cursor-pointer"
+                          >
+                            {act.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
               {/* Hybrid Search Hits (clickable to open exact page) */}
               {msg.searchHits && msg.searchHits.length > 0 && (
-                <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/80">
+                <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]">
                   {msg.searchHits.map((hit) => (
                     <button
                       key={`${hit.docId}-${hit.pageNumber}`}
@@ -498,7 +493,7 @@ export function ConversationView({
                           {hit.snippet}
                         </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1 font-mono-tabular text-[11px] text-[var(--accent)]">
+                      <div className="flex shrink-0 items-center gap-1 font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
                         <span>{Math.min(100, Math.round(hit.score * 100))}%</span>
                         <ChevronRight className="h-3.5 w-3.5" />
                       </div>
@@ -509,8 +504,8 @@ export function ConversationView({
 
               {/* Grounded Citations */}
               {msg.citations && msg.citations.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px]">
-                  <span className="font-hand text-[14.5px] leading-none text-[var(--muted)]">
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px]">
+                  <span className="text-[11.5px] font-medium text-[var(--muted)]">
                     Sources:
                   </span>
                   {msg.citations.map((src, idx) => (
@@ -518,7 +513,7 @@ export function ConversationView({
                       key={`${src.docId}-${src.pageNumber}-${idx}`}
                       type="button"
                       onClick={() => onOpenPage(src.docId, src.pageNumber)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-ink)] bg-[var(--bg-elevated)]/60 px-2 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       <span>{src.docName}</span>
                       <span className="text-[var(--muted)]">p.{src.pageNumber}</span>
@@ -533,19 +528,17 @@ export function ConversationView({
                   <button
                     type="button"
                     onClick={() => handleSave(msg)}
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
                   >
                     {savedId === msg.id ? (
                       <>
-                        <Check className="h-3 w-3 text-[var(--ok)]" />
-                        <span className="font-hand text-[14px] leading-none text-[var(--ok)]">
-                          Saved to notes
-                        </span>
+                        <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
+                        <span className="text-[var(--ok)]">Saved to notes</span>
                       </>
                     ) : (
                       <>
-                        <BookmarkPlus className="h-3 w-3" />
-                        <span className="font-hand text-[14px] leading-none">Save note</span>
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                        <span>Save note</span>
                       </>
                     )}
                   </button>
@@ -555,7 +548,7 @@ export function ConversationView({
           );
         })}
 
-        {/* Live Multi-Agent Race / Worktree Execution Card inline in the single-flow stream */}
+        {/* Live Multi-Agent Race / Worktree Execution Card */}
         {activeTask && <InlineLiveRaceCard task={activeTask} />}
       </div>
     </div>

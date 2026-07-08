@@ -129,7 +129,7 @@ export function NotesWorkspace({
             aria-pressed={active}
             data-testid={`notes-mode-${m.id}`}
             onClick={() => setEditorMode(m.id)}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
               active
                 ? 'bg-[var(--sticker)] font-medium text-[var(--ink)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -156,7 +156,7 @@ export function NotesWorkspace({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter notes…"
               aria-label="Filter notes"
-              className="w-full rounded-full border border-[var(--border-ink)] bg-[var(--bg-elevated)]/55 py-1.5 pl-8 pr-3 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] focus:bg-[var(--sticker)]"
+              className="w-full rounded-lg border border-[var(--border-ink)] bg-[var(--bg-elevated)]/55 py-1.5 pl-8 pr-3 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] focus:bg-[var(--sticker)]"
             />
           </div>
           <button
@@ -182,7 +182,7 @@ export function NotesWorkspace({
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as NoteSortOption)}
             aria-label="Sort notes by"
-            className="w-full cursor-pointer rounded-full border border-[var(--border)] bg-[var(--sticker)] px-3 py-1 text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--sticker)] px-2.5 py-1 text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
           >
             <option value="updatedAt">Last Updated</option>
             <option value="createdAt">Date Created</option>
@@ -232,7 +232,7 @@ export function NotesWorkspace({
         {creating ? (
           <form onSubmit={handleSaveNew} className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-hand text-[20px] text-[var(--ink)]">New Note</h2>
+              <h2 className="font-display text-[16px] font-semibold text-[var(--ink)]">New Note</h2>
               {modeSwitcher}
             </div>
             <div>
@@ -296,13 +296,13 @@ export function NotesWorkspace({
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="agent-p-hand-btn px-3.5 py-1 font-hand text-[14.5px]"
+                className="agent-p-hand-btn px-3.5 py-1.5 text-[12px] font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1 font-hand text-[15px]"
+                className="agent-p-hand-btn agent-p-hand-btn-primary px-4 py-1.5 text-[12px] font-medium"
               >
                 Save Note
               </button>
@@ -349,13 +349,13 @@ export function NotesWorkspace({
                   onClick={() => handleExportMarkdown(activeNote)}
                   aria-label={`Export ${activeNote.title} as Markdown`}
                   title="Download .md"
-                  className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 font-mono-tabular text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 font-mono-tabular text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>.md</span>
                 </button>
                 {confirmDeleteId === activeNote.id ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-2.5 py-1 text-[11px]">
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-2.5 py-1 text-[11px]">
                     <button
                       type="button"
                       onClick={() => {
@@ -380,7 +380,7 @@ export function NotesWorkspace({
                     onClick={() => setConfirmDeleteId(activeNote.id)}
                     aria-label={`Delete note ${activeNote.title}`}
                     title="Delete note"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-ink)] bg-[var(--sticker)] text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:text-[var(--danger)] cursor-pointer"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] text-[var(--muted)] transition-colors hover:border-[var(--danger)]/50 hover:text-[var(--danger)] cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -423,14 +423,14 @@ export function NotesWorkspace({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-ink)] bg-[var(--sticker)]/65 px-5 py-10 text-center">
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--sticker)]/65 px-5 py-10 text-center">
             <p className="max-w-sm text-[13px] text-[var(--muted)]">
               No notes saved yet. Save any workspace response or create a Markdown note here.
             </p>
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="agent-p-hand-btn agent-p-hand-btn-primary mt-3.5 px-4 py-1.5 font-hand text-[15.5px]"
+              className="agent-p-hand-btn agent-p-hand-btn-primary mt-3.5 px-4 py-1.5 text-[12.5px] font-medium"
             >
               Create first note
             </button>

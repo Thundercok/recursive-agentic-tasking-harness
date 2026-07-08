@@ -34,7 +34,7 @@ interface ExecutionInspectorProps {
 }
 
 /**
- * Floating warm linen Execution Transparency Sheet (⌘I).
+ * Floating Execution Transparency Sheet (⌘I).
  * Separates Process Exit from Verification Verdict explicitly.
  */
 export function ExecutionInspector({
@@ -80,7 +80,7 @@ export function ExecutionInspector({
       aria-label="Execution transparency inspector"
     >
       <div
-        className="fixed inset-0 bg-[rgba(34,27,20,0.26)] backdrop-blur-[2px]"
+        className="fixed inset-0 bg-[rgba(11,18,21,0.38)] backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -90,14 +90,14 @@ export function ExecutionInspector({
         className="agent-p-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[380px] flex-col overflow-hidden text-[12.5px]"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
-          <span className="font-hand text-[22px] leading-none text-[var(--ink)]">
+          <span className="font-display text-[15.5px] font-semibold leading-none text-[var(--ink)]">
             Execution Trace
           </span>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close execution inspector"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -106,7 +106,9 @@ export function ExecutionInspector({
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
           {!exec ? (
             <div className="space-y-2 py-8 text-[13px] text-[var(--muted)]">
-              <p className="font-hand text-[19px] text-[var(--ink)]">Nothing inspected yet</p>
+              <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
+                Nothing inspected yet
+              </p>
               <p className="leading-relaxed">
                 Send a message, run a <code className="font-mono-tabular text-[11.5px]">/p</code> command, or click <strong className="font-medium text-[var(--ink)]">Inspect</strong> on any reply to review routing, process exit, verification, and diffs.
               </p>
@@ -115,7 +117,9 @@ export function ExecutionInspector({
             <>
               {/* Routing & Agent */}
               <section className="space-y-2">
-                <h3 className="font-hand text-[15px] text-[var(--muted)]">Routing &amp; Agent</h3>
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                  Routing &amp; Agent
+                </h3>
                 <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-1.5 text-[12px]">
                   <dt className="text-[var(--muted)]">Handled by</dt>
                   <dd className="font-mono-tabular font-medium text-[var(--ink)]">{exec.agent}</dd>
@@ -142,11 +146,11 @@ export function ExecutionInspector({
 
               {/* Process vs Verification (Explicit Separation) */}
               <section className="space-y-2.5 border-t border-[var(--border)] pt-4">
-                <h3 className="font-hand text-[15px] text-[var(--muted)]">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
                   Process vs. Verification
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3">
+                  <div className="rounded-xl border border-[var(--border)] bg-[var(--sticker)] p-3">
                     <div className="text-[11px] text-[var(--muted)]">Process</div>
                     <div className="mt-1 flex items-center gap-1.5 font-mono-tabular text-[12px] font-medium text-[var(--ink)]">
                       {exec.processStatus === 'ok' ? (
@@ -166,7 +170,7 @@ export function ExecutionInspector({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--sticker)] p-3">
+                  <div className="rounded-xl border border-[var(--border)] bg-[var(--sticker)] p-3">
                     <div className="text-[11px] text-[var(--muted)]">Verification</div>
                     <div
                       className={`mt-1 flex items-center gap-1.5 font-mono-tabular text-[12px] font-medium ${
@@ -195,7 +199,7 @@ export function ExecutionInspector({
 
                 {exec.verification.unsupportedClaims &&
                   exec.verification.unsupportedClaims.length > 0 && (
-                    <ul className="list-disc space-y-1 rounded-2xl border border-[var(--warn)]/35 bg-[var(--warn-subtle)] py-2 pl-6 pr-3 text-[11.5px] text-[var(--ink)]">
+                    <ul className="list-disc space-y-1 rounded-xl border border-[var(--warn)]/35 bg-[var(--warn-subtle)] py-2 pl-6 pr-3 text-[11.5px] text-[var(--ink)]">
                       {exec.verification.unsupportedClaims.map((claim, idx) => (
                         <li key={idx}>{claim}</li>
                       ))}
@@ -206,7 +210,9 @@ export function ExecutionInspector({
               {/* Execution Steps */}
               {exec.steps.length > 0 && (
                 <section className="space-y-2 border-t border-[var(--border)] pt-4">
-                  <h3 className="font-hand text-[15px] text-[var(--muted)]">Steps</h3>
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                    Steps
+                  </h3>
                   <ol className="space-y-1.5">
                     {exec.steps.map((step) => (
                       <li
@@ -237,7 +243,9 @@ export function ExecutionInspector({
               {/* Executed Commands */}
               {exec.commands && exec.commands.length > 0 && (
                 <section className="space-y-2 border-t border-[var(--border)] pt-4">
-                  <h3 className="font-hand text-[15px] text-[var(--muted)]">Commands</h3>
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                    Commands
+                  </h3>
                   <div className="space-y-1.5">
                     {exec.commands.map((cmd, idx) => (
                       <div
@@ -260,7 +268,7 @@ export function ExecutionInspector({
               {(diffContent || stdoutContent || stderrContent || exec.taskId) && (
                 <section className="space-y-2 border-t border-[var(--border)] pt-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="font-hand text-[15px] text-[var(--muted)]">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
                       Diff &amp; Raw Logs
                     </h3>
                     {diffContent ? (
@@ -323,7 +331,9 @@ export function ExecutionInspector({
 
               {/* Cost & Active Runtime */}
               <section className="space-y-1.5 border-t border-[var(--border)] pt-4">
-                <h3 className="font-hand text-[15px] text-[var(--muted)]">Cost &amp; Runtime</h3>
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                  Cost &amp; Runtime
+                </h3>
                 <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-1 font-mono-tabular text-[11.5px]">
                   <dt className="font-sans text-[var(--muted)]">Tokens</dt>
                   <dd className="text-[var(--ink)]">

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense } from 'react';
 import {
   Activity,
   BookOpen,
@@ -6,7 +6,6 @@ import {
   Loader2,
   Puzzle,
   StickyNote,
-  Terminal,
 } from 'lucide-react';
 import type { AgentPCoreAgentName } from '../engine/agentPCoreBridge';
 import type { PaletteItem, PaletteScope } from '../engine/commandPalette';
@@ -91,6 +90,7 @@ interface DeskDrawerStackProps {
   theme: 'dark' | 'light';
   docCount: number;
   debugTerminalAvailable: boolean;
+  stubMode?: boolean;
 }
 
 export function DeskDrawerStack({
@@ -129,9 +129,8 @@ export function DeskDrawerStack({
   theme,
   docCount,
   debugTerminalAvailable,
+  stubMode = false,
 }: DeskDrawerStackProps) {
-  const [debugTerminalFullWidth, setDebugTerminalFullWidth] = useState(false);
-
   const activeToolDrawerMeta =
     drawer.kind === 'tool'
       ? DEFAULT_EXTERNAL_TOOLS.find((t) => t.id === drawer.toolId) ?? null
@@ -260,38 +259,21 @@ export function DeskDrawerStack({
         onFetchRawLog={(taskId) => void agentPCore.inspectRawLog(taskId)}
       />
 
-      {/* Development-Only Debug Terminal Drawer (omitted in production builds) */}
-      {import.meta.env.DEV && debugTerminalAvailable && DebugTerminalDrawer && (
-        <QuietSlideDrawer
-          open={drawer.kind === 'debug-terminal'}
-          title="Debug Terminal"
-          subtitle="dev only · interactive PTY"
-          icon={<Terminal className="h-4 w-4 text-[var(--accent)]" />}
-          testId="debug-terminal-drawer"
-          maxWidthClassName={debugTerminalFullWidth ? 'max-w-none' : 'max-w-[980px]'}
-          onClose={() => setDrawer({ kind: 'none' })}
+      {/* Development-Only Floating Resizable Desktop Terminal Window (omitted in production builds) */}
+      {import.meta.env.DEV && debugTerminalAvailable && DebugTerminalDrawer && drawer.kind === 'debug-terminal' && (
+        <ErrorBoundary
+          scopeLabel="Debug Terminal"
+          compact
+          onReset={() => setDrawer({ kind: 'none' })}
         >
-          <ErrorBoundary
-            scopeLabel="Debug Terminal"
-            compact
-            onReset={() => setDrawer({ kind: 'none' })}
-          >
-            <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center gap-2 text-[12.5px] text-[var(--muted)]">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Loading debug terminal…</span>
-                </div>
-              }
-            >
-              <DebugTerminalDrawer
-                onNotify={notify}
-                expandedWidth={debugTerminalFullWidth}
-                onToggleExpandWidth={() => setDebugTerminalFullWidth((v) => !v)}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        </QuietSlideDrawer>
+          <Suspense fallback={null}>
+            <DebugTerminalDrawer
+              open={drawer.kind === 'debug-terminal'}
+              onClose={() => setDrawer({ kind: 'none' })}
+              onNotify={notify}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Global Command Palette (⌘K) */}
@@ -315,6 +297,7 @@ export function DeskDrawerStack({
         noteCount={notes.length}
         enabledTools={enabledTools}
         debugTerminalEnabled={debugTerminalAvailable}
+        stubMode={stubMode}
       />
 
       {/* Interactive Keyboard Shortcut Reference Modal (⌘/) */}

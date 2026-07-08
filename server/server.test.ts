@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server.ts';
 import { resolveContainedPath } from './env.ts';
-import { parseAgentPCoreRunBody, sanitizeArgv } from './agentPCoreExecutors.ts';
+import { buildAgentPCoreRunScript, parseAgentPCoreRunBody, sanitizeArgv } from './agentPCoreExecutors.ts';
 
 test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containment', () => {
   const valid = sanitizeArgv(['status', '--json']);
@@ -192,4 +192,130 @@ test('Express API server routes enforce health, security headers, JSON errors, a
     body: JSON.stringify({ patch: 'a'.repeat(513 * 1024) }),
   });
   assert.equal(undoOversized.status, 413);
+});
+
+test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status with zero paid API', async (t) => {
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevApiKey = process.env.API_KEY;
+  const prevStubEnv = process.env.AGENT_P_STUB_MODE;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  delete process.env.AGENT_P_STUB_MODE;
+
+  const { app } = await createApp({ apiOnly: true });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const initialStubState = (await (await fetch(`${baseUrl}/api/stub-mode`)).json()) as {
+    enabled: boolean;
+  };
+
+  t.after(async () => {
+    await fetch(`${baseUrl}/api/stub-mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: initialStubState.enabled }),
+    }).catch(() => {});
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+    if (prevApiKey !== undefined) process.env.API_KEY = prevApiKey;
+    if (prevStubEnv !== undefined) process.env.AGENT_P_STUB_MODE = prevStubEnv;
+  });
+
+  // Enable Stubs Mode via API
+  const enableRes = await fetch(`${baseUrl}/api/stub-mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enableRes.status, 200);
+  const enableBody = (await enableRes.json()) as { ok: boolean; enabled: boolean };
+  assert.equal(enableBody.ok, true);
+  assert.equal(enableBody.enabled, true);
+
+  // Health & core status report stub mode active
+  const health = (await (await fetch(`${baseUrl}/api/health`)).json()) as { stubMode: boolean };
+  assert.equal(health.stubMode, true);
+
+  const status = (await (await fetch(`${baseUrl}/api/agent-p-core/status`)).json()) as {
+    available: boolean;
+    stub_mode: boolean;
+    runtimes: Array<{ name: string; healthy: boolean }>;
+  };
+  assert.equal(status.available, true);
+  assert.equal(status.stub_mode, true);
+  assert.ok(status.runtimes.length >= 2);
+  assert.ok(status.runtimes.every((r) => r.healthy));
+
+  // Streaming chat SSE works without GEMINI_API_KEY
+  const chatRes = await fetch(`${baseUrl}/api/chat/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'draft a plan for auth', mode: 'plan' }),
+  });
+  assert.equal(chatRes.status, 200);
+  const chatSse = await chatRes.text();
+  assert.match(chatSse, /"type":"delta"/);
+  assert.match(chatSse, /"type":"done"/);
+  assert.match(chatSse, /stub\/agent-p-local/);
+
+  // Parallel race run returns multiple candidates + winner with 0 tokens
+  const raceRes = await fetch(`${baseUrl}/api/agent-p-core/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: 'refactor parser',
+      raceAgents: ['agy-claude', 'ollama'],
+      mode: 'build',
+    }),
+  });
+  assert.equal(raceRes.status, 200);
+  const raceBody = (await raceRes.json()) as {
+    ok: boolean;
+    mode: string;
+    candidates: Array<{ agent: string; tokens: number; diff: string }>;
+    winner: { agent: string; is_winner: boolean };
+  };
+  assert.equal(raceBody.ok, true);
+  assert.equal(raceBody.mode, 'race');
+  assert.equal(raceBody.candidates.length, 2);
+  assert.equal(raceBody.winner.is_winner, true);
+  assert.equal(raceBody.candidates[0].tokens, 0);
+  assert.match(raceBody.candidates[0].diff, /diff --git/);
+
+  // Grounded Q&A & Translate return stub responses cleanly
+  const askRes = await fetch(`${baseUrl}/api/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query: 'How does cache work?',
+      passages: [{ docName: 'spec.pdf', pageNumber: 2, text: 'The cache stores tokens locally.' }],
+    }),
+  });
+  assert.equal(askRes.status, 200);
+  const askBody = (await askRes.json()) as { found: boolean; source: string };
+  assert.equal(askBody.found, true);
+  assert.equal(askBody.source, 'stub');
+
+  const trRes = await fetch(`${baseUrl}/api/translate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Local workspace test', direction: 'en-vi' }),
+  });
+  assert.equal(trRes.status, 200);
+  const trBody = (await trRes.json()) as { source: string; translatedText: string };
+  assert.equal(trBody.source, 'stub');
+  assert.match(trBody.translatedText, /Local workspace test/);
+});
+
+test('Web Desk execution bridge delegates to the shared application entry point', () => {
+  const jsonScript = buildAgentPCoreRunScript(false);
+  const streamScript = buildAgentPCoreRunScript(true);
+  assert.match(jsonScript, /from agent_p_core\.application import main/);
+  assert.match(streamScript, /AGENT_P_EMIT_EVENTS/);
+  assert.doesNotMatch(jsonScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);
+  assert.doesNotMatch(streamScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);
 });

@@ -26,6 +26,7 @@ import type {
 import type { RunLogEntryItem } from '../engine/agentPCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
 import type { ExternalToolId, ExternalToolManifest } from '../tools/registry';
+import { HardwareLed } from './HardwareOrnaments';
 
 interface WorkspaceSidebarProps {
   open: boolean;
@@ -129,12 +130,11 @@ export function WorkspaceSidebar({
     <aside
       data-testid="workspace-sidebar"
       aria-label="Workspace navigation"
-      className="flex h-full w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[13px] select-none"
+      className="owca-sidebar-rack flex h-full w-[258px] shrink-0 flex-col text-[13px] select-none"
     >
-      {/* Top Rail Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-3.5">
-        <span className="font-hand text-[21px] leading-none text-[var(--ink)] whitespace-nowrap">
-          Agent-P desk
+      <div className="owca-brushed-bar flex h-12 shrink-0 items-center justify-between gap-2 px-3.5">
+        <span className="font-display text-[13px] font-bold tracking-[-0.01em] text-[#faf8f0]">
+          Workspace
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -142,7 +142,7 @@ export function WorkspaceSidebar({
             data-testid="sidebar-new-chat"
             onClick={onCreateConversation}
             title="New thread"
-            className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-2.5 text-[12px] font-medium"
+            className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-2.5 text-[12px]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New</span>
@@ -153,22 +153,24 @@ export function WorkspaceSidebar({
             onClick={onCollapse}
             aria-label="Collapse sidebar"
             title="Collapse sidebar (⌘B)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+            className="agent-p-sticker-btn h-7 w-7 p-0"
           >
-            <PanelLeftClose className="h-4 w-4" />
+            <PanelLeftClose className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Project Switcher */}
-      <div className="shrink-0 border-b border-[var(--hairline)] px-3.5 py-2.5">
+      {/* Project Switcher Bay */}
+      <div className="owca-seam-b shrink-0 px-3.5 py-2.5">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[11.5px] font-medium text-[var(--muted)]">Project</span>
+          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+            Project
+          </span>
           <button
             type="button"
             data-testid="new-project-toggle"
             onClick={() => setCreatingProject((v) => !v)}
-            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="h-3 w-3" />
             <span>New</span>
@@ -181,7 +183,7 @@ export function WorkspaceSidebar({
             data-testid="project-select"
             value={activeProject.id}
             onChange={(e) => onSelectProject(e.target.value)}
-            className="w-full appearance-none rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] py-1.5 pl-2.5 pr-7 text-[12.5px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] cursor-pointer"
+            className="owca-recessed-slot w-full appearance-none py-1.5 pl-2.5 pr-7 text-[12.5px] font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)] cursor-pointer"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -204,12 +206,12 @@ export function WorkspaceSidebar({
               placeholder="Project name…"
               data-testid="new-project-input"
               autoFocus
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-ink)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+              className="owca-recessed-slot min-w-0 flex-1 px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
             />
             <button
               type="submit"
               data-testid="new-project-submit"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] cursor-pointer"
+              className="agent-p-hand-btn agent-p-hand-btn-primary h-7 w-7 shrink-0 p-0"
               aria-label="Save project"
             >
               <Check className="h-3.5 w-3.5" />
@@ -221,7 +223,7 @@ export function WorkspaceSidebar({
       {/* Scrollable Threads + Recent Runs */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 pt-2.5">
         <div className="mb-1.5 flex items-center justify-between px-1">
-          <span className="text-[11.5px] font-medium text-[var(--muted)]">
+          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
             {showArchived ? 'Archived threads' : 'Threads'}
           </span>
           {(archivedCount > 0 || showArchived) && (
@@ -229,7 +231,7 @@ export function WorkspaceSidebar({
               type="button"
               data-testid="toggle-archived-threads"
               onClick={() => setShowArchived((v) => !v)}
-              className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+              className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
             >
               {showArchived ? 'Active' : `Archived (${archivedCount})`}
             </button>
@@ -244,12 +246,12 @@ export function WorkspaceSidebar({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter threads…"
             aria-label="Filter conversations"
-            className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] py-1 pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+            className="owca-recessed-slot w-full py-1 pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
           />
         </div>
 
         <div
-          className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5"
+          className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5"
           data-testid="conversation-list"
         >
           {visibleConversations.length === 0 ? (
@@ -270,7 +272,7 @@ export function WorkspaceSidebar({
                       e.preventDefault();
                       handleCommitRename(conv.id);
                     }}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--bg-surface)] px-2 py-1"
+                    className="owca-recessed-slot flex items-center gap-1 border-[var(--accent)] px-2 py-1"
                   >
                     <input
                       type="text"
@@ -289,7 +291,7 @@ export function WorkspaceSidebar({
                 return (
                   <div
                     key={conv.id}
-                    className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-2 py-1 text-[11.5px]"
+                    className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--danger)]/50 bg-[var(--danger-subtle)] px-2 py-1 text-[11.5px]"
                   >
                     <span className="truncate text-[var(--ink)]">Delete thread?</span>
                     <div className="flex shrink-0 items-center gap-1">
@@ -299,7 +301,7 @@ export function WorkspaceSidebar({
                           onDeleteConversation(conv.id);
                           setConfirmDeleteId(null);
                         }}
-                        className="rounded bg-[var(--danger)] px-2 py-0.5 text-[11px] font-medium text-white cursor-pointer"
+                        className="agent-p-hand-btn agent-p-hand-btn-danger h-6 px-2 text-[11px]"
                       >
                         Delete
                       </button>
@@ -318,12 +320,13 @@ export function WorkspaceSidebar({
               return (
                 <div
                   key={conv.id}
-                  className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition-colors ${
+                  className={`group flex items-center justify-between gap-1.5 rounded-[8px] px-2 py-1.5 transition-all ${
                     active
-                      ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                      ? 'border border-[var(--accent)]/45 bg-[var(--accent-subtle)] font-semibold text-[var(--ink)] shadow-[inset_0_1px_0_var(--specular-edge),0_1px_2px_rgba(6,16,24,0.12)]'
+                      : 'border border-transparent text-[var(--ink-secondary)] hover:border-[var(--border)] hover:bg-[var(--bg-surface)]/75 hover:text-[var(--ink)]'
                   }`}
                 >
+                  {active && <HardwareLed tone="teal" size="xs" />}
                   <button
                     type="button"
                     onClick={() => onSelectConversation(conv.id)}
@@ -376,9 +379,11 @@ export function WorkspaceSidebar({
 
         {/* Recent Verified Runs */}
         {topRuns.length > 0 && (
-          <div className="mt-2 shrink-0 border-t border-[var(--hairline)] pt-2.5 pb-1">
+          <div className="owca-seam-t mt-2 shrink-0 pt-2.5 pb-1">
             <div className="mb-1 flex items-center justify-between px-1">
-              <span className="text-[11.5px] font-medium text-[var(--muted)]">Recent runs</span>
+              <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+                Recent runs
+              </span>
               <Activity className="h-3 w-3 text-[var(--muted)]" aria-hidden="true" />
             </div>
             <div className="space-y-0.5">
@@ -387,10 +392,22 @@ export function WorkspaceSidebar({
                   key={entry.task_id}
                   type="button"
                   onClick={() => onInspectRun(entry.task_id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-surface)]/80 hover:text-[var(--ink)] cursor-pointer"
                   title={`${entry.agent} · ${entry.verdict} · ${entry.seconds}s`}
                 >
-                  <span className="truncate font-mono-tabular">{entry.agent}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <HardwareLed
+                      tone={
+                        entry.verdict === 'verified'
+                          ? 'green'
+                          : entry.verdict === 'rejected'
+                            ? 'red'
+                            : 'amber'
+                      }
+                      size="xs"
+                    />
+                    <span className="truncate font-mono-tabular">{entry.agent}</span>
+                  </span>
                   <span
                     className={`shrink-0 font-mono-tabular text-[10.5px] ${
                       entry.verdict === 'verified'
@@ -412,16 +429,18 @@ export function WorkspaceSidebar({
       {/* Modular External Tools Section */}
       <div
         data-testid="sidebar-external-tools"
-        className="shrink-0 border-t border-[var(--hairline)] px-2.5 py-2.5"
+        className="owca-seam-t shrink-0 px-2.5 py-2.5"
       >
         <div className="mb-1.5 flex items-center justify-between px-1">
-          <span className="text-[11.5px] font-medium text-[var(--muted)]">External tools</span>
+          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+            External tools
+          </span>
           <button
             type="button"
             data-testid="sidebar-manage-tools"
             onClick={onManageTools}
             title="Enable or disable external tool modules"
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
           >
             <SlidersHorizontal className="h-3 w-3" />
             <span>Manage</span>
@@ -444,10 +463,10 @@ export function WorkspaceSidebar({
                   type="button"
                   data-testid={`sidebar-tool-${tool.id}`}
                   onClick={() => onOpenTool(tool.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] transition-all cursor-pointer ${
                     isOpen
-                      ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]'
+                      ? 'border border-[var(--accent)]/45 bg-[var(--accent-subtle)] font-semibold text-[var(--ink)] shadow-[inset_0_1px_0_var(--specular-edge)]'
+                      : 'border border-transparent text-[var(--ink-secondary)] hover:border-[var(--border)] hover:bg-[var(--bg-surface)]/75 hover:text-[var(--ink)]'
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -456,7 +475,7 @@ export function WorkspaceSidebar({
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5 font-mono-tabular text-[10.5px] text-[var(--muted)]">
                     {itemCount !== null && itemCount > 0 && (
-                      <span className="text-[var(--ink-secondary)]">{itemCount}</span>
+                      <span className="font-semibold text-[var(--ink-secondary)]">{itemCount}</span>
                     )}
                     <span>{tool.slashCommands[0]?.cmd.trim()}</span>
                   </span>
@@ -467,30 +486,37 @@ export function WorkspaceSidebar({
         )}
       </div>
 
-      {/* Quiet Local Workspace Persistence & Backup Footer */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--hairline)] px-3 py-2 text-[11px] text-[var(--muted)]">
-        <span
-          data-testid="workspace-sync-status"
-          className={`truncate font-mono-tabular ${
-            syncState === 'synced'
-              ? 'text-[var(--ok)]'
+      {/* Hardware Sync & Backup Plate Footer */}
+      <div className="owca-seam-t flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--muted)]">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <HardwareLed
+            tone={syncState === 'synced' ? 'green' : syncState === 'saving' ? 'teal' : 'off'}
+            size="xs"
+            pulse={syncState === 'saving'}
+          />
+          <span
+            data-testid="workspace-sync-status"
+            className={`truncate font-mono-tabular ${
+              syncState === 'synced'
+                ? 'text-[var(--ok)]'
+                : syncState === 'saving'
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--muted)]'
+            }`}
+            title={
+              syncState === 'synced'
+                ? 'Synced to local workspace storage'
+                : syncState === 'saving'
+                  ? 'Saving workspace to disk…'
+                  : 'Using browser localStorage fallback'
+            }
+          >
+            {syncState === 'synced'
+              ? 'saved locally'
               : syncState === 'saving'
-                ? 'text-[var(--accent)]'
-                : 'text-[var(--muted)]'
-          }`}
-          title={
-            syncState === 'synced'
-              ? 'Synced to local .rat_workspace.json'
-              : syncState === 'saving'
-                ? 'Saving workspace to disk…'
-                : 'Using browser localStorage fallback'
-          }
-        >
-          {syncState === 'synced'
-            ? 'saved locally'
-            : syncState === 'saving'
-              ? 'saving…'
-              : 'browser cache'}
+                ? 'saving…'
+                : 'browser cache'}
+          </span>
         </span>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -513,7 +539,7 @@ export function WorkspaceSidebar({
             onClick={onExportWorkspace}
             title="Export workspace JSON backup"
             aria-label="Export workspace JSON backup"
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+            className="agent-p-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
           >
             <Download className="h-3 w-3" />
             <span>Export</span>
@@ -524,7 +550,7 @@ export function WorkspaceSidebar({
             onClick={() => importInputRef.current?.click()}
             title="Import workspace JSON backup"
             aria-label="Import workspace JSON backup"
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer"
+            className="agent-p-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
           >
             <Upload className="h-3 w-3" />
             <span>Import</span>

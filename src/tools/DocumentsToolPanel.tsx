@@ -337,7 +337,7 @@ export function DocumentsToolPanel({
       <div className="space-y-1.5 border-t border-[var(--hairline)] pt-3">
         <p className="text-[11.5px] font-medium text-[var(--muted)]">Indexed files</p>
         {documents.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[var(--border)] px-4 py-8 text-center">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/70 px-4 py-8 text-center">
             <BookOpen className="mx-auto mb-2 h-5 w-5 text-[var(--muted)]" />
             <p className="text-[13px] text-[var(--ink)]">No documents indexed yet</p>
             <p className="mt-1 text-[12px] text-[var(--muted)]">

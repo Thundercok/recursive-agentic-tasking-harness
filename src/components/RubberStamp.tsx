@@ -60,7 +60,7 @@ export function RubberStamp({
         ) : (
           <FileEdit className="h-2.5 w-2.5 shrink-0 stroke-[2.1]" aria-hidden="true" />
         )}
-        <span className="font-hand leading-none">{displayLabel}</span>
+        <span className="font-mono-tabular font-semibold leading-none">{displayLabel}</span>
       </span>
     </span>
   );

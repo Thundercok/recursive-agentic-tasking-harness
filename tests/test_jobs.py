@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -50,3 +51,99 @@ def test_job_survives_its_caller_process_group_and_can_be_cancelled(tmp_path, mo
     assert os.getpgid(pid) != os.getpgrp()
     assert jobs.claim_finished(jobs_dir) == []
     assert jobs.cancel(record["id"], jobs_dir)
+
+
+def _job_record(job_id, **overrides):
+    record = {
+        "id": job_id,
+        "command": "true",
+        "cwd": ".",
+        "project": "",
+        "chat_id": "chat-1",
+        "owner": 0,
+        "log": "",
+        "started": time.time(),
+        "status": "done",
+        "pid": 0,
+        "exit_code": 0,
+        "finished": time.time(),
+    }
+    record.update(overrides)
+    return record
+
+
+def test_dead_supervisor_is_reported_as_lost_once(tmp_path, monkeypatch):
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    path = jobs_dir / "deadbeef.json"
+    path.write_text(
+        json.dumps(
+            _job_record("deadbeef", status="running", pid=987654321, exit_code=None, finished=None)
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(jobs, "_alive", lambda _pid: False)
+
+    (record,) = jobs.claim_finished(jobs_dir)
+
+    assert record["status"] == "lost"
+    assert record["id"] == "deadbeef"
+    assert jobs.claim_finished(jobs_dir) == []
+    assert (jobs_dir / "deadbeef.delivered").exists()
+
+
+def test_running_job_without_supervisor_pid_expires_after_start_grace(tmp_path):
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    path = jobs_dir / "nopid000.json"
+    path.write_text(
+        __import__("json").dumps(
+            _job_record("nopid000", status="running", pid=0, started=time.time() - jobs.START_GRACE_S - 1,
+                        exit_code=None, finished=None)
+        ),
+        encoding="utf-8",
+    )
+
+    (record,) = jobs.claim_finished(jobs_dir)
+
+    assert record["status"] == "lost"
+    assert jobs.claim_finished(jobs_dir) == []
+
+
+def test_malformed_and_unowned_jobs_are_not_delivered(tmp_path):
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    malformed = jobs_dir / "malformed.json"
+    malformed.write_text("{not json", encoding="utf-8")
+    no_chat = jobs_dir / "nochat00.json"
+    no_chat.write_text(__import__("json").dumps(_job_record("nochat00", chat_id="")), encoding="utf-8")
+
+    assert jobs.claim_finished(jobs_dir) == []
+    assert malformed.exists()
+    assert no_chat.exists()
+
+
+def test_two_claimers_deliver_a_finished_job_only_once(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    path = jobs_dir / "race0001.json"
+    path.write_text(__import__("json").dumps(_job_record("race0001")), encoding="utf-8")
+
+    original_read = jobs._read
+    both_read = threading.Barrier(2)
+
+    def synchronized_read(candidate):
+        record = original_read(candidate)
+        if candidate == path and record is not None:
+            both_read.wait(timeout=5)
+        return record
+
+    monkeypatch.setattr(jobs, "_read", synchronized_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _n: jobs.claim_finished(jobs_dir), range(2)))
+
+    assert sum(len(result) for result in results) == 1
+    assert (jobs_dir / "race0001.delivered").exists()

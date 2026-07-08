@@ -3,63 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../server.ts';
-import {
-  buildSanitizedDebugEnv,
-  parseDebugCommand,
-  resolveDebugCwd,
-  stripAnsi,
-  tokenizeDebugCommand,
-} from './debugTerminalParser.ts';
-
-test('tokenizeDebugCommand parses quotes/escapes and rejects shell control operators', () => {
-  const simple = tokenizeDebugCommand('git log -n 5 --oneline');
-  assert.equal(simple.ok, true);
-  if (simple.ok) {
-    assert.deepEqual(simple.tokens, ['git', 'log', '-n', '5', '--oneline']);
-  }
-
-  const quoted = tokenizeDebugCommand(`echo "hello world" 'raw ; ok' foo\\ bar`);
-  assert.equal(quoted.ok, true);
-  if (quoted.ok) {
-    assert.deepEqual(quoted.tokens, ['echo', 'hello world', 'raw ; ok', 'foo bar']);
-  }
-
-  // Reject shell injection metacharacters
-  assert.equal(tokenizeDebugCommand('echo ok; id').ok, false);
-  assert.equal(tokenizeDebugCommand('echo ok && id').ok, false);
-  assert.equal(tokenizeDebugCommand('echo ok | sh').ok, false);
-  assert.equal(tokenizeDebugCommand('echo $(whoami)').ok, false);
-  assert.equal(tokenizeDebugCommand('echo "$(whoami)"').ok, false);
-  assert.equal(tokenizeDebugCommand('echo `whoami`').ok, false);
-  assert.equal(tokenizeDebugCommand('echo hi > /tmp/out').ok, false);
-  assert.equal(tokenizeDebugCommand('echo hi\nid').ok, false);
-  assert.equal(tokenizeDebugCommand('echo "unclosed').ok, false);
-  assert.equal(tokenizeDebugCommand('   ').ok, false);
-});
-
-test('parseDebugCommand classifies built-ins and enforces allowlisted binaries', () => {
-  const cdCmd = parseDebugCommand('cd server');
-  assert.equal(cdCmd.ok, true);
-  if (cdCmd.ok && cdCmd.kind === 'builtin') {
-    assert.equal(cdCmd.name, 'cd');
-    assert.deepEqual(cdCmd.args, ['server']);
-  }
-
-  const gitCmd = parseDebugCommand('git status -sb');
-  assert.equal(gitCmd.ok, true);
-  if (gitCmd.ok && gitCmd.kind === 'exec') {
-    assert.equal(gitCmd.binary, 'git');
-    assert.deepEqual(gitCmd.args, ['status', '-sb']);
-  }
-
-  // Disallow shells, destructive commands, and path-qualified executables
-  assert.equal(parseDebugCommand('bash -c id').ok, false);
-  assert.equal(parseDebugCommand('sh -c id').ok, false);
-  assert.equal(parseDebugCommand('/bin/sh').ok, false);
-  assert.equal(parseDebugCommand('./script.sh').ok, false);
-  assert.equal(parseDebugCommand('rm -rf /').ok, false);
-  assert.equal(parseDebugCommand('sudo ls').ok, false);
-});
+import { buildSanitizedDebugEnv, resolveDebugCwd } from './debugTerminalPtyRoutes.ts';
 
 test('resolveDebugCwd confines directory navigation strictly inside workspace root', () => {
   const root = '/tmp/agent-p-workspace';
@@ -76,7 +20,6 @@ test('resolveDebugCwd confines directory navigation strictly inside workspace ro
     assert.equal(back.relPath, '.');
   }
 
-  // Reject path traversal, absolute paths, and sibling prefix tricks
   assert.equal(resolveDebugCwd('.', '../agent-p-workspace-evil', root).ok, false);
   assert.equal(resolveDebugCwd('server', '../../etc', root).ok, false);
   assert.equal(resolveDebugCwd('.', '/etc', root).ok, false);
@@ -100,112 +43,6 @@ test('buildSanitizedDebugEnv strips API keys and secret variables while keeping 
   assert.equal(clean.DATABASE_URL, undefined);
 });
 
-test('stripAnsi removes ANSI color sequences cleanly', () => {
-  assert.equal(stripAnsi('\u001b[32mPASS\u001b[0m all tests'), 'PASS all tests');
-});
-
-test('Dev-only debug terminal routes stream safe commands and strip secrets in development', async (t) => {
-  const prevNodeEnv = process.env.NODE_ENV;
-  const prevSecret = process.env.GEMINI_API_KEY;
-  process.env.NODE_ENV = 'development';
-  process.env.GEMINI_API_KEY = 'TEST_SENTINEL_SECRET_DO_NOT_LEAK';
-
-  t.after(() => {
-    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prevNodeEnv;
-    if (prevSecret === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = prevSecret;
-  });
-
-  const { app, isProduction } = await createApp({ apiOnly: true });
-  assert.equal(isProduction, false);
-
-  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s));
-  });
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-
-  const { port } = server.address() as AddressInfo;
-  const baseUrl = `http://127.0.0.1:${port}`;
-
-  // Health reports debugTerminalEnabled: true in development
-  const healthRes = await fetch(`${baseUrl}/api/health`);
-  const health = (await healthRes.json()) as { debugTerminalEnabled?: boolean };
-  assert.equal(health.debugTerminalEnabled, true);
-
-  // Info endpoint returns dev metadata
-  const infoRes = await fetch(`${baseUrl}/api/debug/terminal/info`);
-  assert.equal(infoRes.status, 200);
-  const info = (await infoRes.json()) as { ok: boolean; devOnly: boolean; allowedCommands: string[] };
-  assert.equal(info.ok, true);
-  assert.equal(info.devOnly, true);
-  assert.ok(info.allowedCommands.includes('git'));
-
-  // Built-in cd works inside repo and blocks traversal outside repo
-  const cdOk = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'cd server', cwd: '.' }),
-  });
-  assert.equal(cdOk.status, 200);
-  const cdOkJson = (await cdOk.json()) as { ok: boolean; cwd: string };
-  assert.equal(cdOkJson.ok, true);
-  assert.equal(cdOkJson.cwd, 'server');
-
-  const cdEscape = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'cd ../../etc', cwd: '.' }),
-  });
-  assert.equal(cdEscape.status, 400);
-
-  // Shell injection is rejected with 400
-  const injectRes = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'echo ok; id', cwd: '.' }),
-  });
-  assert.equal(injectRes.status, 400);
-
-  // Streaming SSE echo succeeds with stdout + exitCode 0
-  const echoRes = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'echo "hello debug"', cwd: '.' }),
-  });
-  assert.equal(echoRes.status, 200);
-  assert.match(echoRes.headers.get('content-type') || '', /text\/event-stream/i);
-  const sseBody = await echoRes.text();
-  assert.match(sseBody, /event: meta/);
-  assert.match(sseBody, /hello debug/);
-  assert.match(sseBody, /event: done/);
-  assert.match(sseBody, /"exitCode":0/);
-
-  // Streaming SSE `ls` inside `server` completes cleanly without premature disconnect kill
-  const lsRes = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'ls', cwd: 'server' }),
-  });
-  assert.equal(lsRes.status, 200);
-  const lsBody = await lsRes.text();
-  assert.match(lsBody, /debugTerminalRoutes\.ts/);
-  assert.match(lsBody, /"exitCode":0/);
-
-  // Running `env` never leaks server secrets like GEMINI_API_KEY
-  const envRes = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'env', cwd: '.' }),
-  });
-  assert.equal(envRes.status, 200);
-  const envBody = await envRes.text();
-  assert.equal(envBody.includes('TEST_SENTINEL_SECRET_DO_NOT_LEAK'), false);
-  assert.equal(envBody.includes('GEMINI_API_KEY'), false);
-});
-
 test('Production mode completely disables and omits debug terminal routes (404)', async (t) => {
   const { app, isProduction, attachDebugWebSocket } = await createApp({
     apiOnly: true,
@@ -227,23 +64,6 @@ test('Production mode completely disables and omits debug terminal routes (404)'
   const healthRes = await fetch(`${baseUrl}/api/health`);
   const health = (await healthRes.json()) as { debugTerminalEnabled?: boolean };
   assert.equal(health.debugTerminalEnabled, false);
-
-  const infoRes = await fetch(`${baseUrl}/api/debug/terminal/info`);
-  assert.equal(infoRes.status, 404);
-
-  const execRes = await fetch(`${baseUrl}/api/debug/terminal/exec`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'pwd', cwd: '.' }),
-  });
-  assert.equal(execRes.status, 404);
-
-  const killRes = await fetch(`${baseUrl}/api/debug/terminal/kill`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ runId: 'dbg_123456' }),
-  });
-  assert.equal(killRes.status, 404);
 
   const ptyCaps = await fetch(`${baseUrl}/api/debug/terminal/pty/capabilities`);
   assert.equal(ptyCaps.status, 404);

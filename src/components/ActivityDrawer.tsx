@@ -204,7 +204,7 @@ export function ActivityDrawer({
               </table>
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/70 px-4 py-5 text-[12.5px] text-[var(--muted)]">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/70 px-4 py-5 text-[12.5px] text-[var(--muted)]">
               No logged runs in <code className="font-mono-tabular text-[11.5px]">runlog.jsonl</code> match this filter yet.
               Run any task with a pinned lane or <code className="font-mono-tabular text-[11.5px]">/race</code> in the main composer to record verified runs here.
             </div>
@@ -290,7 +290,7 @@ export function ActivityDrawer({
         >
           <div className="agent-p-paper-sheet flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
             <div className="space-y-0.5">
-              <h2 className="font-hand text-[22px] leading-tight text-[var(--ink)]">
+              <h2 className="font-display text-[17px] font-semibold leading-tight text-[var(--ink)]">
                 Evolve Analysis
               </h2>
               <p className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
@@ -346,7 +346,7 @@ export function ActivityDrawer({
               </table>
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-[var(--border-ink)] bg-[var(--bg-surface)]/70 px-4 py-4 text-[12.5px] text-[var(--muted)]">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/70 px-4 py-4 text-[12.5px] text-[var(--muted)]">
               Not enough runlog data yet to compare agent accuracy and token efficiency.
             </div>
           )}

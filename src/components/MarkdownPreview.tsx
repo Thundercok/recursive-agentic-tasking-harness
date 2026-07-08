@@ -7,6 +7,7 @@ import {
   type InlineToken,
   type SyntaxTokenKind,
 } from '../engine/markdownPreview';
+import { HardwareLed } from './HardwareOrnaments';
 
 interface MarkdownPreviewProps {
   content: string;
@@ -15,7 +16,7 @@ interface MarkdownPreviewProps {
 }
 
 const SYNTAX_COLOR: Record<SyntaxTokenKind, string> = {
-  plain: 'text-[var(--ink)]',
+  plain: 'text-[var(--code-ink)]',
   keyword: 'text-[var(--syn-kw)]',
   string: 'text-[var(--syn-str)]',
   number: 'text-[var(--syn-num)]',
@@ -43,7 +44,7 @@ function renderInlineTokens(tokens: InlineToken[]) {
         return (
           <code
             key={idx}
-            className="rounded bg-[var(--bg-elevated)] border border-[var(--border)] px-1.5 py-0.5 font-mono-tabular text-[12px] text-[var(--accent)]"
+            className="rounded-[5px] border border-[var(--border-ink)] bg-[var(--bg-recessed)] px-1.5 py-0.5 font-mono-tabular text-[12px] font-medium text-[var(--accent)] shadow-[inset_0_1px_2px_rgba(6,16,24,0.1)]"
           >
             {tok.text}
           </code>
@@ -78,28 +79,35 @@ function CodeBlock({ language, content }: { language: string; content: string })
   }
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-code)]">
-      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
-        <span className="font-mono-tabular">{language || 'text'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)]"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-[var(--ok)]" />
-              <span className="text-[var(--ok)]">Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              <span>Copy</span>
-            </>
-          )}
-        </button>
+    <div className="owca-code-bay my-3 overflow-hidden" data-surface="code-blueprint">
+      <div className="owca-code-bay-header flex items-center justify-between px-3 py-1.5 text-[11px]">
+        <div className="flex items-center gap-2">
+          <HardwareLed tone={copied ? 'green' : isDiff ? 'amber' : 'teal'} size="xs" />
+          <span className="font-mono-tabular font-semibold uppercase tracking-[0.06em] text-[#bce6e6]">
+            {language || 'text'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[6px] border border-[#1f5c66] bg-[#10363e] px-2.5 py-0.5 text-[11px] font-semibold text-[#daf6f4] transition-all hover:border-[#26d6cd] hover:brightness-110"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-[#4ee89b]" />
+                <span className="text-[#4ee89b]">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3 text-[#5eead4]" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
-      <div className="max-h-[420px] overflow-auto px-3 py-2.5 font-mono-tabular text-[12px] leading-[1.6]">
+      <div className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono-tabular text-[12px] leading-[1.62] text-[var(--code-ink)]">
         <pre className="m-0">
           <code>
             {lines.map((line, lineIdx) => {
@@ -110,14 +118,14 @@ function CodeBlock({ language, content }: { language: string; content: string })
                 return (
                   <div
                     key={lineIdx}
-                    className={`-mx-3 px-3 ${
+                    className={`-mx-3.5 px-3.5 ${
                       isAdd
                         ? 'bg-[var(--syn-diff-add-bg)] text-[var(--syn-diff-add-fg)]'
                         : isDel
                           ? 'bg-[var(--syn-diff-del-bg)] text-[var(--syn-diff-del-fg)]'
                           : isHunk
                             ? 'text-[var(--syn-diff-hunk)]'
-                            : 'text-[var(--ink-secondary)]'
+                            : 'text-[var(--code-muted)]'
                     }`}
                   >
                     {line || ' '}

@@ -78,7 +78,7 @@ export function PageReaderPane({
         type="button"
         aria-label="Close page reader"
         onClick={onClose}
-        className="fixed inset-0 bg-[rgba(34,27,20,0.28)] backdrop-blur-[2px]"
+        className="fixed inset-0 bg-[rgba(11,18,21,0.42)] backdrop-blur-[2px]"
       />
 
       <aside
@@ -88,7 +88,7 @@ export function PageReaderPane({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="truncate font-hand text-[22px] text-[var(--ink)]">
+            <h2 className="truncate font-display text-[15.5px] font-semibold text-[var(--ink)]">
               {doc.name}
             </h2>
             <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-[11.5px] text-[var(--muted)]">
@@ -167,7 +167,7 @@ export function PageReaderPane({
           <button
             type="button"
             onClick={() => onAskAboutPage(doc, currentPage.pageNumber)}
-            className="agent-p-hand-btn agent-p-hand-btn-primary px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn agent-p-hand-btn-primary px-3 py-1.5 text-[12px] font-medium"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             <span>Ask about page</span>
@@ -175,7 +175,7 @@ export function PageReaderPane({
           <button
             type="button"
             onClick={() => onTranslatePage(currentPage.text, doc.name, currentPage.pageNumber)}
-            className="agent-p-hand-btn px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn px-3 py-1.5 text-[12px] font-medium"
           >
             <Languages className="h-3.5 w-3.5" />
             <span>Translate</span>
@@ -190,7 +190,7 @@ export function PageReaderPane({
                 currentPage.text
               )
             }
-            className="agent-p-hand-btn px-3 py-1 font-hand text-[15px]"
+            className="agent-p-hand-btn px-3 py-1.5 text-[12px] font-medium"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
             <span>Save excerpt</span>

@@ -3,20 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent-P — Local Assistant &amp; Agent Harness</title>
+    <title>Agent-P — Local Coding & Research Workbench</title>
     <meta
       name="description"
-      content="Deterministic local AI development workspace with multi-agent routing, isolated worktree execution, verification, and local document search."
+      content="Agent-P — Local-first coding and research workbench with multi-agent races, verified diffs, and interactive terminal."
     />
-    <meta property="og:title" content="Agent-P — Local Assistant &amp; Agent Harness" />
+    <meta property="og:title" content="Agent-P — Coding & Research Workbench" />
     <meta
       property="og:description"
-      content="Deterministic local AI development workspace with multi-agent routing, isolated worktree execution, verification, and local document search."
+      content="Local-first coding workbench with multi-agent races, verified diffs, interactive terminal, and notes."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Patrick+Hand&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -25,14 +25,12 @@
           var saved = localStorage.getItem('rat_theme_v3');
           if (saved === 'dark') {
             document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
           }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="antialiased">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
