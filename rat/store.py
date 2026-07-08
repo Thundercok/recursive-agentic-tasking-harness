@@ -25,7 +25,7 @@ class WakeupState:
     pinned_agent: str | None = None
     pinned_model: str | None = None
     effort: str = "medium"
-    mode: str = "build"
+    mode: str = "auto"
     recent_models: dict[str, list[str]] | None = None
     queued_messages: list[dict[str, str | None]] | None = None
     session_configs: dict[str, dict[str, str | None]] | None = None
@@ -184,7 +184,7 @@ class WorkspaceStore(QuotaCache):
             "agent": state.pinned_agent,
             "model": state.pinned_model,
             "effort": state.effort or "medium",
-            "mode": state.mode or "build",
+            "mode": state.mode or "auto",
         }
 
     def set_chat_config(self, state: WakeupState, chat_id: str, agent: str | None, model: str | None, effort: str, mode: str) -> None:

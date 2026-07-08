@@ -5,10 +5,11 @@ import os
 import queue
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Union
 
+from rat.automode import AUTO, resolve_mode
 from rat.log import warn
 from rat.outcomes import TurnOutcome
 
@@ -411,6 +412,8 @@ class ExecutionManager:
         bypass_budget: bool = False,
     ) -> None:
         skey = session_key(project_dir, chat_id)
+        if cfg.mode == AUTO:  # resolve once so every layer below sees a concrete mode
+            cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
         recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
         has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
         dec = self.engine.choose_agent(

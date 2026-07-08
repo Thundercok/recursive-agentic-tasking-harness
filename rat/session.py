@@ -20,7 +20,7 @@ def session_key(project_dir: Path, chat_id: str) -> str:
 class SessionConfig:
     agent: str | None = None
     model: str | None = None
-    mode: str = "build"
+    mode: str = "auto"
     effort: str = "medium"
 
 
@@ -90,7 +90,7 @@ class SessionManager:
             return SessionConfig(
                 agent=self.state.pinned_agent,
                 model=self.state.pinned_model,
-                mode=str(self.state.mode or "build"),
+                mode=str(self.state.mode or "auto"),
                 effort=str(self.state.effort or "medium"),
             )
 

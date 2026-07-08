@@ -84,7 +84,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
 # What plain /help shows, grouped by when you reach for it. `/help all` prints SLASH_COMMANDS.
 EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Talk", (
-        ("⇧Tab", "cycle mode: build → plan → architect → ask"),
+        ("⇧Tab", "cycle mode: auto → build → plan → architect → ask"),
         ("/agent", "switch agent / model / effort"),
         ("^X^E", "edit the prompt in $EDITOR"),
         ("/retry", "run the last prompt again"),

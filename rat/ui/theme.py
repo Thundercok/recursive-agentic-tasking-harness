@@ -28,8 +28,9 @@ from rat.style import (  # noqa: F401  (re-exported: the palette lives in rat.st
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
-MODE_ORDER: tuple[str, ...] = ("build", "plan", "architect", "ask")
+MODE_ORDER: tuple[str, ...] = ("auto", "build", "plan", "architect", "ask")
 AGENT_MODES: tuple[tuple[str, str], ...] = (
+    ("auto", "picks build / plan / architect / ask for each prompt"),
     ("build", "read/write & shell execution (default)"),
     ("plan", "read-only analysis & step-by-step plan (enforced)"),
     ("architect", "read-only system design & trade-offs (enforced)"),

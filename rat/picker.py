@@ -20,7 +20,7 @@ from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_RULE, C_
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
-_MODES: tuple[str, ...] = ("build", "plan", "architect", "ask")
+_MODES: tuple[str, ...] = ("auto", "build", "plan", "architect", "ask")
 
 
 def _strip_ansi(s: str) -> str:

@@ -41,6 +41,7 @@ C_ARCH = _sgr("38;5;183")
 C_ASK = _sgr("38;5;117")
 
 MODE_STYLES: dict[str, str] = {
+    "auto": C_ACCENT,
     "build": C_OK,
     "plan": C_WARN,
     "architect": C_ARCH,

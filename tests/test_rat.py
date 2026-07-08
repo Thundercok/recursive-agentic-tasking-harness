@@ -801,7 +801,8 @@ def test_enforced_modes_effort_and_action_intent_routing(tmp_path: Path) -> None
     assert _cycle_mode("build") == "plan"
     assert _cycle_mode("plan") == "architect"
     assert _cycle_mode("architect") == "ask"
-    assert _cycle_mode("ask") == "build"
+    assert _cycle_mode("ask") == "auto"
+    assert _cycle_mode("auto") == "build"
 
     repo_sub = tmp_path / "myrepo" / "pkg"
     (tmp_path / "myrepo" / ".git").mkdir(parents=True)
