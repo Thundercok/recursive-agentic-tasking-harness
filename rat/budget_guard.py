@@ -10,6 +10,7 @@ from typing import Literal
 from rat.log import warn
 from rat.jsonio import atomic_write_json
 from rat.lanes import quota_pool
+from rat.tokens import estimate_tokens
 
 ExceedAction = Literal["ask", "downgrade", "block"]
 
@@ -101,7 +102,7 @@ def chat_spent_tokens(store, project_dir: Path, chat_id: str = "default") -> int
         elif isinstance(t.breakdown, dict) and isinstance(t.breakdown.get("total"), int):
             total += int(t.breakdown["total"])
         else:
-            total += max(1, (len(t.prompt or "") + len(t.response or "")) // 4)
+            total += estimate_tokens((t.prompt or "") + (t.response or ""))
     return total
 
 

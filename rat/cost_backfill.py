@@ -24,6 +24,25 @@ def result_cost(ev: dict) -> float | None:
     return None
 
 
+MAX_RUN_COST_USD = 25.0  # one run above this is almost surely an accounting bug (9x and cumulative totals happened)
+
+
+def sane_cost(cost: float | None, ceiling: float | None = None) -> float | None:
+    """`cost` unchanged, or None (with a warning) when it is negative, not finite, or above the per-run ceiling.
+    The ceiling is `RAT_MAX_RUN_COST_USD` (0 disables) or MAX_RUN_COST_USD."""
+    if cost is None:
+        return None
+    if ceiling is None:
+        try:
+            ceiling = float(os.environ.get("RAT_MAX_RUN_COST_USD", MAX_RUN_COST_USD))
+        except ValueError:
+            ceiling = MAX_RUN_COST_USD
+    if cost != cost or cost < 0 or (ceiling > 0 and cost > ceiling):
+        warn("cost_backfill: dropped implausible run cost %r (ceiling %s)", cost, ceiling)
+        return None
+    return cost
+
+
 def raw_cost(path: str) -> float | None:
     """Dollars of the last run in one raw log's stdout; None if absent or unreadable."""
     try:
@@ -40,7 +59,7 @@ def raw_cost(path: str) -> float | None:
         except ValueError:
             continue
         if isinstance(ev, dict) and ev.get("type") == "result":
-            c = result_cost(ev)
+            c = sane_cost(result_cost(ev))
             cost = c if c is not None else cost
     return cost
 

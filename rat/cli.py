@@ -114,7 +114,7 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         print("Missing task prompt.", file=sys.stderr)
         return 2
     workdir = Path(args.workdir).resolve()
-    budget = Budget(max_steps=10, max_seconds=args.timeout, max_tokens=16000)
+    budget = Budget(max_steps=10, max_seconds=args.timeout)
 
     if args.race:
         agents = [a.strip() for a in args.race.split(",") if a.strip()]

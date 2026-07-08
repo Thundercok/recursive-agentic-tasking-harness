@@ -322,7 +322,6 @@ class WakeupEngine:
             b = Budget(
                 max_steps=10,
                 max_seconds=self.cfg.default_timeout,
-                max_tokens=16000,
                 turn_token_cap=cap_tok,
                 max_model_calls=cap_calls,
             )
@@ -826,7 +825,7 @@ class WakeupEngine:
             exec_kw["steer_queue"] = steer_queue
         if ladder_plan is not None:
             exec_kw["budget"] = Budget(
-                max_steps=10, max_seconds=self.cfg.default_timeout, max_tokens=16000,
+                max_steps=10, max_seconds=self.cfg.default_timeout,
                 turn_token_cap=ladder_plan.cap_tokens, max_model_calls=ladder_plan.max_model_calls,
             )
         outcome = self.execute_once(**exec_kw)

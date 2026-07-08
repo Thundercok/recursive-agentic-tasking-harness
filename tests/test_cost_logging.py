@@ -89,3 +89,23 @@ def test_unpinned_claude_defaults_to_sonnet(monkeypatch) -> None:
     assert claude_default_model() is None
     monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "opus")
     assert claude_default_model() == "opus"
+
+
+def test_result_cost_is_per_run_not_cumulative() -> None:
+    from rat.cost_backfill import result_cost
+    ev = {"total_cost_usd": 9.0,
+          "model_usage_since_last_result": {"a": {"costUSD": 0.25}, "b": {"costUSD": 0.5}}}
+    assert result_cost(ev) == 0.75                      # sums models, ignores the cumulative total
+    assert result_cost({"total_cost_usd": 9.0}) is None  # cumulative alone is not trusted
+    assert result_cost({"model_usage_since_last_result": {"a": {"costUSD": "x"}}}) is None
+
+
+def test_sane_cost_drops_implausible_values(monkeypatch) -> None:
+    from rat.cost_backfill import sane_cost
+    assert sane_cost(0.42) == 0.42 and sane_cost(None) is None
+    assert sane_cost(-1.0) is None and sane_cost(float("nan")) is None
+    assert sane_cost(26.0) is None
+    monkeypatch.setenv("RAT_MAX_RUN_COST_USD", "0")      # 0 disables the ceiling
+    assert sane_cost(500.0) == 500.0
+    monkeypatch.setenv("RAT_MAX_RUN_COST_USD", "1")
+    assert sane_cost(2.0) is None

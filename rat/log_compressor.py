@@ -1,6 +1,7 @@
 """Deterministic structural tool-output and log compressor (0 LLM tokens)."""
 from __future__ import annotations
 
+from rat.tokens import estimate_tokens  # noqa: F401  (re-exported; importers use it from here)
 import re
 from dataclasses import dataclass
 
@@ -57,10 +58,6 @@ class LogCompressionResult:
     omitted_lines: int = 0
 
 
-def estimate_tokens(text: str) -> int:
-    if not text:
-        return 0
-    return max(1, (len(text) + 3) // 4)
 
 
 def strip_ansi_and_progress(raw: str) -> str:
