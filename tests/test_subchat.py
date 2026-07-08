@@ -114,6 +114,7 @@ def test_switcher_nests_subchat_under_parent(tmp_path):
 def test_subchat_prompt_gets_parent_notes_not_parent_chat(tmp_path, monkeypatch):
     """The engine gives a subchat its parent's state ledger, never the parent's turns."""
     from rat import engine as eng_mod
+    from rat import turn_context
 
     store, proj = _store(tmp_path), _proj(tmp_path)
     store.append_turn(proj, SessionTurn.make("claude", "SECRET PARENT TALK", "a", "ok"), chat_id="c-main")
@@ -127,9 +128,9 @@ def test_subchat_prompt_gets_parent_notes_not_parent_chat(tmp_path, monkeypatch)
         captured["max_chars"] = kw.get("max_chars")
         raise RuntimeError("stop")
 
-    monkeypatch.setattr(eng_mod, "build_contextual_prompt", fake_build)
+    monkeypatch.setattr(turn_context, "build_contextual_prompt", fake_build)
     e = eng_mod.WakeupEngine.__new__(eng_mod.WakeupEngine)
-    e.cfg, e.store = store.cfg, store
+    e.cfg, e.store, e.warm_pool = store.cfg, store, None  # no rotation in this turn, so the pool is never touched
     monkeypatch.setattr(e, "choose_agent", lambda **kw: SimpleNamespace(agent="ollama", triaged_local=False))
     try:
         e.execute_chat_turn("go", proj, sub, WakeupState())

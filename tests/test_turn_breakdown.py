@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from rat.engine import _prompt_breakdown
+from rat.turn_context import prompt_breakdown as _prompt_breakdown
 from rat.store import SessionTurn
 
 

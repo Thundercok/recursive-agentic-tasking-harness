@@ -1,0 +1,345 @@
+"""What one turn sends, and how its conversation thread is settled afterwards.
+
+Before the run: `prepare_turn_context` decides whether to rotate a bloated upstream thread, then builds the prompt
+(missed turns for a resumed thread, history for a fresh one, plus state, radar and framing).
+After the run: `settle_conversation` stores or clears the conversation id; `record_diet_events` books the savings.
+Everything takes the store explicitly, so none of it needs the engine.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rat import github_ctx, model_ladder, subchat
+from rat.adapters import adapter_class
+from rat.context_controller import (
+    ContextDecision,
+    ContextInputs,
+    build_working_set_seed,
+    decide_context,
+    idle_seconds_for_lane,
+    prompt_overlap_score,
+)
+from rat.health import ChatHealth
+from rat.lanes import canonical
+from rat.ledger import render_state_block
+from rat.log_compressor import estimate_tokens
+from rat.outcomes import RouteDecision, TurnOutcome
+from rat.prompt_cache import (
+    deduplicate_history_turns,
+    filter_unchanged_resumed_context,
+    get_seen_radar_targets,
+    load_project_instructions,
+    record_radar_targets,
+    record_resumed_context,
+)
+from rat.prompting import (
+    DEFAULT_REPLY_STYLE,
+    build_contextual_prompt,
+    frame_prompt,
+    missed_turns_prompt,
+)
+from rat.store import SessionTurn, WakeupState, WorkspaceStore
+from rat.token_diet import build_repo_radar
+from rat.turn_budget import FailStreaks, cap_reset_due, turn_failed
+from rat.warm_pool import WarmProcessPool
+
+RESET_ACTIONS = ("cold_reset", "surgical_reset")
+
+
+def lane_is_stateful(agent: str) -> bool:
+    """Does this lane resume a conversation across turns? Asked of the adapter, so aliases (orch, antigravity) agree."""
+    try:
+        return adapter_class(agent).stateful
+    except ValueError:
+        return False
+
+
+def prompt_breakdown(user_request: str, context_prompt: str, radar_block: str, final_prompt: str) -> dict[str, int]:
+    """Estimated tokens per part of the prompt sent this turn. Estimates only (len/4), not provider counts."""
+    user_t = estimate_tokens(user_request)
+    radar_t = estimate_tokens(radar_block) if radar_block else 0
+    context_t = max(0, estimate_tokens(context_prompt) - user_t - radar_t)
+    total_t = estimate_tokens(final_prompt)
+    return {
+        "user_request": user_t,
+        "context_history_state": context_t,
+        "radar": radar_t,
+        "framing_style_mode": max(0, total_t - estimate_tokens(context_prompt)),
+        "total": total_t,
+    }
+
+
+def sticky_lane(store: WorkspaceStore, workdir: Path, state: WakeupState, chat_id: str,
+                recent_turns: list[SessionTurn], pinned_agent: str | None) -> str | None:
+    """The lane still holding this chat's upstream conversation, so routing can keep it. None when pinned or nothing to keep."""
+    if pinned_agent or not recent_turns:
+        return None
+    last_lane = canonical(recent_turns[-1].agent or "")
+    if (
+        last_lane not in ("ollama", "handoff")
+        and lane_is_stateful(last_lane)
+        and store.get_conversation_id(workdir, last_lane, state, chat_id=chat_id)
+    ):
+        return last_lane
+    return None
+
+
+@dataclass
+class TurnContext:
+    """The prompt for one turn plus what the engine needs afterwards to settle the thread and book savings."""
+    agent: str
+    is_stateful: bool
+    conv_id: str | None
+    base_ctx: int  # context tokens the agent starts the turn with (0 after a rotation)
+    rotated_from: int  # tokens of the thread that was rotated away, 0 if none
+    ctx_decision: ContextDecision | None
+    ledger_state_block: str  # session + parent notes, before any working-set seed
+    state_block: str  # ledger_state_block plus a working-set seed after a rotation
+    proj_instructions: str
+    eff_bypass: bool
+    resumed_thread: bool
+    resumed_saved: int
+    dedup_history_saved: int
+    context_prompt: str  # history/state/request, before framing
+    full_prompt: str  # what the agent receives
+    radar_block: str
+    radar_saved: int
+    radar_labels: list[str]
+    r_hits: list
+    breakdown: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def rotation_saved_tokens(self) -> int:
+        d = self.ctx_decision
+        return max(0, d.net_saving) if d is not None and d.action in RESET_ACTIONS else 0
+
+
+def prepare_turn_context(
+    store: WorkspaceStore,
+    warm_pool: WarmProcessPool,
+    workdir: Path,
+    chat_id: str,
+    state: WakeupState,
+    chat_key: str,
+    prompt: str,
+    mode: str,
+    decision: RouteDecision,
+    all_turns: list[SessionTurn],
+    recent_turns: list[SessionTurn],
+    profile,
+    chat_health: ChatHealth,
+    *,
+    lean: bool,
+    eff_bypass: bool,
+    ladder_plan,
+    role: str,
+) -> TurnContext:
+    agent = decision.agent
+    is_stateful = lane_is_stateful(agent)
+    conv_id = store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
+    base_ctx = chat_health.last_tokens
+    session_state = store.get_session_state(workdir, chat_id=chat_id)
+    ledger_state_block = render_state_block(session_state, workdir.name)
+    parent_id = subchat.parent_of(store, workdir, chat_id)
+    if parent_id:
+        # A subchat sees its parent's project notes, never the parent's conversation.
+        parent_state = store.get_session_state(workdir, chat_id=parent_id)
+        if not parent_state.is_empty():
+            parent_block = render_state_block(parent_state, workdir.name)
+            ledger_state_block = f"{parent_block}\n\n{ledger_state_block}" if not session_state.is_empty() else parent_block
+    state_block = ledger_state_block
+    rotated_from = 0
+    ctx_decision: ContextDecision | None = None
+    if conv_id and not lean and is_stateful:
+        active_files = tuple(session_state.files[-5:])
+        _, earlier_preview = store.get_rolling_summary(workdir, chat_id=chat_id)
+        hist_est = min(
+            profile.history_chars // 4,
+            sum(estimate_tokens(t.prompt) + min(125, estimate_tokens(t.response)) for t in recent_turns),
+        )
+        ws_est = min(2000, 400 * len(active_files)) if active_files else 0
+        seed_est = max(500, estimate_tokens(ledger_state_block) + estimate_tokens(earlier_preview) + hist_est + ws_est)
+        ctx_decision = decide_context(
+            ContextInputs(
+                lane=agent,
+                mode=mode,
+                task_tier=decision.task_tier or "routine",
+                context_tokens=base_ctx,
+                seed_tokens=seed_est,
+                idle_seconds=idle_seconds_for_lane(all_turns, agent),
+                health=chat_health,
+                prompt_overlap=prompt_overlap_score(prompt, recent_turns),
+                active_files=active_files,
+                hard_cap=profile.rotate_tokens,
+                cache_known=any(t.cache_read_tokens is not None for t in recent_turns[-2:]),
+                has_working_set=bool(active_files),
+            )
+        )
+        if ctx_decision.action in RESET_ACTIONS:
+            # Start a fresh upstream thread; the else-branch below rebuilds context from compact summary + ledger.
+            store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
+            warm_pool.close_session(chat_key)
+            conv_id = None
+            rotated_from = base_ctx
+            base_ctx = 0
+            ws_digest = build_working_set_seed(workdir, active_files, prompt=prompt)
+            if ws_digest:
+                state_block = f"{state_block.strip()}\n\n{ws_digest}" if state_block.strip() else ws_digest
+    proj_instructions = "" if lean else load_project_instructions(workdir)
+    dedup_history_saved = 0
+    resumed_thread = bool(conv_id and not eff_bypass and not lean)
+    resumed_saved = 0
+    eff_state_block = state_block
+    eff_proj_instructions = proj_instructions
+    if resumed_thread and conv_id:
+        eff_state_block, eff_proj_instructions, resumed_saved = filter_unchanged_resumed_context(
+            f"{chat_key}:{agent}:{conv_id}",
+            state_block=state_block,
+            project_instructions=proj_instructions,
+        )
+        style_txt = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip()
+        if style_txt:
+            resumed_saved += estimate_tokens(f"[REPLY STYLE: {style_txt}]")
+    if lean:
+        # Check-fix retry: the prompt already carries the check output and diff; skip history and state.
+        full_prompt = prompt
+    elif conv_id:
+        synced_n = store.get_synced_turn_count(workdir, agent, state, chat_id=chat_id)
+        missed_turns = all_turns[synced_n:]
+        full_prompt = missed_turns_prompt(prompt, missed_turns)
+        if eff_state_block.strip():
+            if missed_turns:
+                full_prompt = f"{eff_state_block.strip()}\n\n{full_prompt}"
+            else:
+                full_prompt = f"{eff_state_block.strip()}\n\nCurrent user request:\n{prompt}"
+    else:
+        if not eff_bypass and recent_turns:
+            _, dedup_history_saved = deduplicate_history_turns(
+                [(t.agent, t.prompt, t.response) for t in recent_turns]
+            )
+        covered, earlier = store.get_rolling_summary(workdir, chat_id=chat_id)
+        if covered > len(all_turns) - len(recent_turns):
+            earlier = ""  # stale (turns were popped or trimmed): ignore
+        full_prompt = build_contextual_prompt(
+            prompt,
+            recent_turns,
+            state_block=state_block,
+            bypass_diet=eff_bypass,
+            earlier_summary=earlier,
+            max_chars=profile.history_chars,
+        )
+
+    radar_block = ""
+    radar_saved = 0
+    radar_labels: list[str] = []
+    r_hits: list = []
+    if (
+        not eff_bypass
+        and getattr(state, "assist_mode", True)
+        and not lean
+        and os.environ.get("WAKEUP_NO_ASSIST") != "1"
+        and agent != "ollama"
+    ):
+        seen_radar = get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}") if conv_id else None
+        radar_block, r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns, seen_targets=seen_radar)
+        radar_labels = [f"{h.rel_path}#{h.symbol}" if h.symbol else h.rel_path for h in r_hits[:2]]
+
+    if not lean and agent != "ollama":
+        try:
+            gh_block = github_ctx.turn_block(workdir, prompt)
+        except Exception:  # GitHub context is a bonus; never fail a turn over it
+            gh_block = ""
+        if gh_block:
+            radar_block = f"{radar_block.strip()}\n\n{gh_block}".strip()
+
+    context_prompt = full_prompt
+    full_prompt = frame_prompt(
+        full_prompt,
+        mode,
+        radar_block=radar_block,
+        project_instructions=eff_proj_instructions,
+        include_reply_style=not resumed_thread,
+    )
+    if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
+        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction()}"
+    return TurnContext(
+        agent=agent, is_stateful=is_stateful, conv_id=conv_id, base_ctx=base_ctx, rotated_from=rotated_from,
+        ctx_decision=ctx_decision, ledger_state_block=ledger_state_block, state_block=state_block,
+        proj_instructions=proj_instructions, eff_bypass=eff_bypass, resumed_thread=resumed_thread,
+        resumed_saved=resumed_saved, dedup_history_saved=dedup_history_saved, context_prompt=context_prompt,
+        full_prompt=full_prompt, radar_block=radar_block, radar_saved=radar_saved, radar_labels=radar_labels,
+        r_hits=r_hits, breakdown=prompt_breakdown(prompt, context_prompt, radar_block, full_prompt),
+    )
+
+
+def settle_conversation(
+    store: WorkspaceStore,
+    workdir: Path,
+    state: WakeupState,
+    chat_id: str,
+    chat_key: str,
+    agent: str,
+    outcome: TurnOutcome,
+    *,
+    conv_id: str | None,
+    cancelled: bool,
+    lean: bool,
+    fail_streaks: FailStreaks,
+    ledger_state_block: str,
+    proj_instructions: str,
+    r_hits: list,
+) -> str | None:
+    """Store or clear the lane's conversation id after a turn; the conversation id the next turn resumes, or None.
+
+    `agent` is the lane that answered (it may have escalated). A turn that stopped on its cap, or the third failure
+    in a row on a lane, clears the id so the next turn starts a fresh thread.
+    """
+    stateful = lane_is_stateful(agent)
+    if outcome.result.conversation_id and stateful:
+        store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
+    reset = cap_reset_due(outcome.result.stopped_reason, stateful=stateful, cancelled=cancelled)
+    if not cancelled and stateful:
+        failed = turn_failed(outcome.result.exit_code, outcome.verdict.status)
+        if fail_streaks.note(f"{chat_key}:{agent}", failed):
+            reset = True  # retries on a long failing thread re-read it every time; start clean instead
+    if reset:  # a capped or repeatedly failing turn leaves a bloated thread; the next turn starts fresh
+        store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
+    eff_conv_id = None if reset else (outcome.result.conversation_id or conv_id)
+    if not cancelled and not lean and eff_conv_id and stateful:
+        key = f"{chat_key}:{agent}:{eff_conv_id}"
+        record_resumed_context(key, state_block=ledger_state_block, project_instructions=proj_instructions)
+        if r_hits:
+            record_radar_targets(key, r_hits)
+    return eff_conv_id
+
+
+def record_diet_events(store: WorkspaceStore, state: WakeupState, ctx: TurnContext, *, lean_mode_on: bool) -> None:
+    """Book what this turn's context choices saved (rotation, resume dedup, lean thread, radar, history dedup)."""
+    d = ctx.ctx_decision
+    if d is not None and d.action in RESET_ACTIONS and d.net_saving > 0:
+        store.record_diet_event(
+            state, category="handoff_saved_tokens", strategy="context_reset", label=d.action,
+            original_tokens=d.keep_cost, compressed_tokens=d.reset_cost, saved_tokens=d.net_saving, preview_note=d.reason,
+        )
+    if ctx.resumed_saved > 0:
+        store.record_diet_event(
+            state, category="dedup_saved_tokens", strategy="resume_dedup", label="resumed thread framing/state",
+            original_tokens=ctx.resumed_saved, compressed_tokens=0, saved_tokens=ctx.resumed_saved,
+            preview_note="omitted redundant reply style and unchanged instructions/state",
+        )
+    if not ctx.eff_bypass and lean_mode_on and not ctx.conv_id and ctx.is_stateful:
+        store.record_diet_savings(state, "lean_saved_tokens", 12_000)
+    if ctx.radar_saved > 0:
+        store.record_diet_event(
+            state, category="radar_saved_tokens", strategy="code_slice", label=", ".join(ctx.radar_labels) or "repo radar",
+            original_tokens=ctx.radar_saved + 80, compressed_tokens=80, saved_tokens=ctx.radar_saved,
+            preview_note="local multi-lang radar map avoided broad search",
+        )
+    if ctx.dedup_history_saved > 0:
+        store.record_diet_event(
+            state, category="dedup_saved_tokens", strategy="cache_dedup", label="session turn history",
+            original_tokens=ctx.dedup_history_saved + 60, compressed_tokens=60, saved_tokens=ctx.dedup_history_saved,
+            preview_note="repeated earlier prompt collapsed to back-reference",
+        )
