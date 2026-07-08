@@ -60,7 +60,7 @@ def test_unknown_lane_is_refused() -> None:
 @pytest.mark.parametrize("name", LANE_NAMES)
 def test_every_lane_can_be_pinned(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # codex was offered by /model but `/agent codex` failed: it was never probed, so routing called it unknown.
-    monkeypatch.setattr(engine_mod.shutil, "which", lambda b: f"/usr/bin/{b}")
+    monkeypatch.setattr("shutil.which", lambda b: f"/usr/bin/{b}")
     eng = engine_mod.WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     assert eng.choose_agent(preferred=name).agent == name
 

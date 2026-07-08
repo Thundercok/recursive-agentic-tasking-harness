@@ -39,7 +39,7 @@ def test_no_summary_leaves_prompt_unchanged() -> None:
 
 
 def test_refresh_folds_only_aged_turns(tmp_path: Path, monkeypatch) -> None:
-    from rat import engine as engine_mod
+    from rat import turn_record as engine_mod
     from rat.config import WakeupConfig
     from rat.engine import WakeupEngine
 

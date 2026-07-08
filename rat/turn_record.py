@@ -1,0 +1,106 @@
+"""After a turn is verified: write it to the session (turn, rolling summary, state ledger)."""
+from __future__ import annotations
+
+import shutil
+import threading
+from pathlib import Path
+
+from rat import subchat
+from rat.ledger import extract_diff_events, extract_ollama_events
+from rat.outcomes import TurnOutcome, denied_dicts
+from rat.rolling_summary import fold_turns
+from rat.store import SessionTurn, WorkspaceStore
+
+
+def refresh_rolling_summary(store: WorkspaceStore, local_model: str | None, workdir: Path, chat_id: str) -> None:
+    """Fold turns that left the prompt window into the summary, in the background."""
+    turns = store.load_turns(workdir, chat_id=chat_id)
+    aged_end = len(turns) - subchat.profile_for(store, workdir, chat_id).recent_window
+    covered, prev = store.get_rolling_summary(workdir, chat_id=chat_id)
+    if covered > aged_end or aged_end <= covered:
+        return
+    aged = turns[covered:aged_end]
+
+    def _run() -> None:
+        text = fold_turns(prev, aged, local_model=local_model)
+        store.set_rolling_summary(workdir, chat_id, aged_end, text)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def record_turn(
+    store: WorkspaceStore,
+    local_model: str | None,
+    workdir: Path,
+    chat_id: str,
+    prompt: str,
+    outcome: TurnOutcome,
+    breakdown: dict[str, int],
+    *,
+    cancelled: bool,
+    extract_state: bool,
+) -> int:
+    """Append the turn, refresh the rolling summary and update the ledger. Returns the number of diff events added.
+
+    A cancelled turn is kept only when it left edits, so /undo can find them; nothing else is written for it.
+    """
+    if cancelled:
+        if outcome.result.diff.strip():
+            store.append_turn(
+                workdir,
+                SessionTurn.make(
+                    agent=outcome.result.agent_name,
+                    prompt=prompt,
+                    response=outcome.response_text or "(cancelled)",
+                    verdict="cancelled",
+                    diff=outcome.result.diff,
+                    tokens=outcome.result.tokens,
+                    context_tokens=outcome.result.context_tokens,
+                    denied=denied_dicts(outcome),
+                    breakdown=breakdown,
+                    raw_path=str(outcome.raw_path),
+                ),
+                chat_id=chat_id,
+            )
+        return 0
+
+    store.append_turn(
+        workdir,
+        SessionTurn.make(
+            agent=outcome.result.agent_name,
+            prompt=prompt,
+            response=outcome.response_text,
+            verdict=outcome.verdict.status,
+            diff=outcome.result.diff,
+            tokens=outcome.result.tokens,
+            cache_read_tokens=(
+                outcome.result.cache_read_tokens
+                if (outcome.result.cache_read_tokens > 0 or outcome.result.uncached_tokens is not None)
+                else None
+            ),
+            context_tokens=outcome.result.context_tokens,
+            unsupported_claims=outcome.verdict.unsupported_claims,
+            denied=denied_dicts(outcome),
+            breakdown=breakdown,
+            check_passed=outcome.check.passed if outcome.check is not None else None,
+            raw_path=str(outcome.raw_path),
+        ),
+        chat_id=chat_id,
+    )
+    # Not set_active_chat here: a turn finishing in the background must not pull the user to its chat.
+    refresh_rolling_summary(store, local_model, workdir, chat_id)
+
+    # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)
+    turn_num = len(store.load_turns(workdir, chat_id=chat_id))
+    diff_evs = extract_diff_events(outcome.result.diff or "", turn=turn_num)
+    if diff_evs:
+        store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
+
+    if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
+        def _bg_extract() -> None:
+            evs = extract_ollama_events(prompt, outcome.response_text, turn=turn_num, local_model=local_model)
+            if evs:
+                store.append_ledger_events(workdir, evs, chat_id=chat_id)
+
+        threading.Thread(target=_bg_extract, daemon=True).start()
+    return len(diff_evs)
