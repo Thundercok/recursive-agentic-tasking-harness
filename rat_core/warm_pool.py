@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+from rat_core import lifeline
 from rat_core.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool_call
 from rat_core.adapters.base import AgentResult, Budget, start_cancel_watcher, terminate_process_group
 from rat_core.models import resolve_agy_model_and_effort
@@ -60,7 +61,7 @@ class WarmAgySession:
         if self.eff_effort:
             cmd.extend(["--effort", self.eff_effort])
 
-        self.proc = subprocess.Popen(
+        self.proc = lifeline.popen(
             cmd,
             cwd=str(self.workdir),
             stdin=subprocess.PIPE,
@@ -80,6 +81,7 @@ class WarmAgySession:
                 self.proc.wait(timeout=1.5)
             except Exception:
                 pass
+        lifeline.release(self.proc)
         self.proc = None
 
     def run_turn(
