@@ -373,9 +373,14 @@ def test_unified_project_instructions_and_ledger_across_adapters(tmp_path: Path,
     eng.execute_chat_turn("summarize", tmp_path, "c1", st, pinned_agent="ollama", extract_state=False, auto_escalate=False)
 
     assert len(seen_prompts) == 3
-    for ag, pr in seen_prompts:
+    # Turn 1 (fresh claude) and Turn 3 (stateless ollama) receive instructions and ledger;
+    # Turn 2 (resumed claude, unchanged) omits redundant framing/instructions/ledger.
+    for idx in (0, 2):
+        ag, pr = seen_prompts[idx]
         assert "[PROJECT INSTRUCTIONS (Agent-P.md)]" in pr, f"{ag} missing project instructions"
         assert "Never break API" in pr, f"{ag} missing ledger constraint"
+    assert "[PROJECT INSTRUCTIONS (Agent-P.md)]" not in seen_prompts[1][1]
+    assert "Never break API" not in seen_prompts[1][1]
 
 
 # ── Backlog Quick Wins: /projects & /brainstorm ──────────────────────────────

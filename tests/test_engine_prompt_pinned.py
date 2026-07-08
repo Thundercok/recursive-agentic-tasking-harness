@@ -55,6 +55,45 @@ def test_context_and_missed_turns_prompts(tmp_path: Path, monkeypatch) -> None:
     assert seen[1].startswith(STYLE + "Conversation context from earlier turns in this project:")
     assert seen[1].index("[MODE: ASK — Read-only Q&A mode.") > seen[1].index("Assistant (agy-claude): ans from agy-claude")
     assert seen[1].endswith("Current user request:\nturn 2")
-    assert seen[2].startswith(STYLE + "[MISSED TURNS FROM OTHER AGENTS]")
+    assert seen[2].startswith("[MISSED TURNS FROM OTHER AGENTS]")
+    assert "[REPLY STYLE:" not in seen[2]
     assert seen[2].index("[MODE: ARCHITECT — Read-only architecture mode.") > seen[2].index("[/MISSED TURNS]")
     assert seen[2].endswith("Current user request:\nturn 3")
+
+
+def test_resumed_thread_skips_unchanged_state_and_instructions(tmp_path: Path, monkeypatch) -> None:
+    from agent_p_core.ledger import StateEvent
+    from agent_p_core.prompt_cache import clear_session_fingerprints
+
+    clear_session_fingerprints()
+    (tmp_path / "AGENTS.md").write_text("Always run pytest before finishing.", encoding="utf-8")
+    seen: list[str] = []
+    eng = _engine(tmp_path, monkeypatch, seen)
+    st = eng.store.load_state()
+    eng.store.append_ledger_events(tmp_path, [StateEvent(turn=1, type="decision", key="db", value="sqlite", source="diff")], chat_id="c2")
+
+    # Turn 1 (fresh): includes reply style, project instructions, and state ledger
+    eng.execute_chat_turn("turn 1", tmp_path, "c2", st, pinned_agent="agy-claude", extract_state=False)
+    assert "[REPLY STYLE:" in seen[0]
+    assert "[PROJECT INSTRUCTIONS (AGENTS.md)]" in seen[0]
+    assert "[SESSION STATE LEDGER" in seen[0]
+
+    # Turn 2 (resumed, unchanged): skips reply style, instructions, and state ledger
+    eng.execute_chat_turn("turn 2", tmp_path, "c2", st, pinned_agent="agy-claude", extract_state=False)
+    assert "[REPLY STYLE:" not in seen[1]
+    assert "[PROJECT INSTRUCTIONS" not in seen[1]
+    assert "[SESSION STATE LEDGER" not in seen[1]
+    assert (st.diet_stats or {}).get("dedup_saved_tokens", 0) > 0
+
+    # Turn 3 (resumed, ledger changed): re-sends updated state ledger only
+    eng.store.append_ledger_events(tmp_path, [StateEvent(turn=2, type="file_touched", key="a.py", value="a.py", source="diff")], chat_id="c2")
+    eng.execute_chat_turn("turn 3", tmp_path, "c2", st, pinned_agent="agy-claude", extract_state=False)
+    assert "[REPLY STYLE:" not in seen[2]
+    assert "[PROJECT INSTRUCTIONS" not in seen[2]
+    assert "[SESSION STATE LEDGER" in seen[2]
+
+    # Turn 4 (resumed with bypass_diet=/raw): sends everything
+    eng.execute_chat_turn("turn 4", tmp_path, "c2", st, pinned_agent="agy-claude", extract_state=False, bypass_diet=True)
+    assert "[REPLY STYLE:" in seen[3]
+    assert "[PROJECT INSTRUCTIONS (AGENTS.md)]" in seen[3]
+    assert "[SESSION STATE LEDGER" in seen[3]
