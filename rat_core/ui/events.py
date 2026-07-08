@@ -35,6 +35,7 @@ class ShellEventView:
         self.runtime = runtime
         self.in_flight_rendered: dict[str, list[str]] = {}
         self.unread_finished: dict[str, TurnFinishedEvent] = {}
+        self.pending_allow: set[str] = set()  # sessions whose last turn was blocked; the shell asks before the next prompt
         self.pending_steps: dict[str, list[StepRecord]] = {}
         self.last_steps: dict[str, tuple[float, list[StepRecord]]] = {}
         # Short paragraph held back until we know if tools follow it (narration) or not (answer).
@@ -118,6 +119,8 @@ class ShellEventView:
 
                 if is_active:
                     self._emit_finished(ev, write_fn)
+                    if _was_blocked(ev):
+                        self.pending_allow.add(ev.session_key)
                 else:
                     if not ev.cancelled:
                         self.sessions.mark_unread(ev.project_dir, ev.chat_id, True)
@@ -282,3 +285,11 @@ class ShellEventView:
             qn = len(self.sessions.list_queue(project_dir, chat_id))
             if qn > 0:
                 write_fn(f"  {C_WARN}· {qn} queued message(s) waiting{RESET} {C_MUTED}(/queue · /queue run · /queue clear){RESET}")
+
+
+def _was_blocked(ev: TurnFinishedEvent) -> bool:
+    """True when the agent was denied a tool in this turn, so we can offer to allow it right away."""
+    from rat_core.permissions import parse_denials
+
+    res = getattr(getattr(ev, "outcome", None), "result", None)
+    return bool(res is not None and not ev.cancelled and parse_denials(getattr(res, "stdout", "") or ""))

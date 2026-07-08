@@ -56,6 +56,25 @@ def _cmd_cd(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/ref")
+def _cmd_ref(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Point at any file or folder on the machine; the path lands in your next prompt."""
+    from rat_core.commands.pickers import ref_into_draft
+
+    ref_into_draft(ctx)
+    return CommandResult()
+
+
+INBOX_DIR = Path.home() / "github" / "_inbox"
+
+
+@command("/inbox")
+def _cmd_inbox(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Projectless chats: a shared folder for chats that belong to no project."""
+    INBOX_DIR.mkdir(parents=True, exist_ok=True)
+    return _cmd_cd(f"/cd {INBOX_DIR}", ctx)
+
+
 @command("/p", "/project")
 def _cmd_p(line: str, ctx: CommandContext) -> CommandResult | None:
     pick_project(ctx)

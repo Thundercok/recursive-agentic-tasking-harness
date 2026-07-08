@@ -8,6 +8,11 @@ continues. The stream-json output records it two ways (observed with agy 1.5.25)
 - `result.denied_actions`: [{"action": "command", "display_name": "Bash"}] (no target).
 
 Granting writes `permissions.allow` in agy's settings.json; agy applies Deny > Ask > Allow.
+
+Claude Code (`claude -p`) reports denials in its final `result` event as
+`permission_denials: [{"tool_name": "Bash", "tool_input": {"command": "..."}}]`. Those become
+Claude-style rules (`Bash(git push:*)`, `Edit(/abs/file)`) that go into the project's
+`.claude/settings.local.json`, which has the same `permissions.allow` shape.
 """
 from __future__ import annotations
 
@@ -33,6 +38,41 @@ class Denial:
 
     def label(self) -> str:
         return self.target or f"{self.action} (target not reported)"
+
+
+_CLAUDE_FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+_CLAUDE_RULE_RE = re.compile(r"^(Bash|Edit|Write|MultiEdit|NotebookEdit)\(.+\)$")
+
+
+def is_claude_rule(rule: str) -> bool:
+    return bool(_CLAUDE_RULE_RE.match(rule))
+
+
+def claude_settings_path(project_dir: Path) -> Path:
+    """Project-local Claude Code settings; kept out of git by Claude Code itself."""
+    return project_dir / ".claude" / "settings.local.json"
+
+
+def settings_for_rule(rule: str, project_dir: Path) -> Path:
+    return claude_settings_path(project_dir) if is_claude_rule(rule) else settings_path()
+
+
+def _claude_denial(item: dict) -> Denial:
+    tool = str(item.get("tool_name") or "tool")
+    inp = item.get("tool_input") if isinstance(item.get("tool_input"), dict) else {}
+    if tool == "Bash":
+        target = str(inp.get("command") or "")
+        rules = []
+        for seg in _CHAIN_RE.split(target):
+            p = _command_prefix(seg)
+            r = f"Bash({p}:*)" if p else ""
+            if r and r not in rules:
+                rules.append(r)
+        return Denial("command", target, rules)
+    if tool in _CLAUDE_FILE_TOOLS:
+        path = next((str(inp[k]) for k in _PATH_KEYS if inp.get(k)), "")
+        return Denial("write_file", path, [f"{tool}({path})"] if path else [])
+    return Denial(tool, "")
 
 
 def settings_path() -> Path:
@@ -95,6 +135,9 @@ def parse_denials(stdout: str) -> list[Denial]:
                 path = next((str(params[k]) for k in _PATH_KEYS if params.get(k)), "")
                 action, target = ("write_file", path) if path else (str(su.get("tool_name", "tool")), "")
             found.append(Denial(action, target, suggest_rules(action, target)))
+        pd = ev.get("permission_denials")
+        if isinstance(pd, list):
+            found.extend(_claude_denial(x) for x in pd if isinstance(x, dict))
         # agy puts denied_actions in a result object; Claude's "result" is the reply text, never a denial.
         res = ev.get("result") if isinstance(ev.get("result"), dict) else ev
         for d in res.get("denied_actions") or []:
@@ -104,6 +147,12 @@ def parse_denials(stdout: str) -> list[Denial]:
 
 
 def _is_self_escalation(rule: str, settings: Path) -> bool:
+    cm = re.fullmatch(r"(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)", rule)
+    if cm:  # never let the agent grant itself edits to Claude's own settings or a catch-all
+        t = cm.group(1).strip()
+        return t == "*" or t.endswith(".claude") or "/.claude/" in t or t.startswith(".claude/")
+    if rule.startswith("Bash(") and rule.removeprefix("Bash(").rstrip(")") in ("*", ":*"):
+        return True
     m = re.fullmatch(r"write_file\((.+)\)", rule)
     if not m:
         return False

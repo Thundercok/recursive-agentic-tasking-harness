@@ -105,3 +105,36 @@ def test_claude_result_text_is_not_a_denial() -> None:
 
 def test_non_dict_step_update_is_ignored() -> None:
     assert parse_denials(json.dumps({"event": "step_update", "step_update": "x"})) == []
+
+
+def test_claude_code_permission_denials_become_claude_rules(tmp_path) -> None:
+    import json
+
+    from rat_core.permissions import add_allow_rules, claude_settings_path, parse_denials, rule_state
+
+    result = {"type": "result", "result": "done", "permission_denials": [
+        {"tool_name": "Bash", "tool_input": {"command": "git push origin main && ./aio-messenger --stop"}},
+        {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/a.txt"}},
+    ]}
+    got = parse_denials(json.dumps(result) + "\n")
+    assert got[0].rules == ["Bash(git push:*)", "Bash(./aio-messenger:*)"]
+    assert got[1].rules == ["Edit(/tmp/a.txt)"]
+
+    dest = claude_settings_path(tmp_path)
+    added = add_allow_rules(["Bash(git push:*)", "Edit(/x/.claude/settings.json)", "Bash(*)"], dest)
+    assert added == ["Bash(git push:*)"]  # self-escalation and catch-alls are refused
+    assert rule_state("Bash(git push:*)", dest) == "allow"
+
+
+def test_blocked_turn_is_flagged_for_an_immediate_allow_prompt() -> None:
+    import json
+    from types import SimpleNamespace
+
+    from rat_core.ui.events import _was_blocked
+
+    denied = json.dumps({"type": "result", "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "ls"}}]})
+    mk = lambda out, cancelled=False: SimpleNamespace(cancelled=cancelled, outcome=SimpleNamespace(result=SimpleNamespace(stdout=out)))
+    assert _was_blocked(mk(denied)) is True
+    assert _was_blocked(mk('{"type": "result"}')) is False
+    assert _was_blocked(mk(denied, cancelled=True)) is False
+    assert _was_blocked(SimpleNamespace(cancelled=False, outcome=None)) is False

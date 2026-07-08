@@ -80,9 +80,12 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/allow", "/allow all")
 def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    from rat_core.permissions import add_allow_rules, rule_state, settings_path
+    from rat_core.permissions import add_allow_rules, rule_state, settings_for_rule, settings_path
 
-    allow_all = line == "/allow all"
+    from rat_core.commands.types import TURBO_MAX_STEPS
+
+    turbo = ctx.sessions.state.turbo and ctx.turbo_streak < TURBO_MAX_STEPS
+    allow_all = line == "/allow all" or turbo
     last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     denied = last[-1].denied if last else []
     if not denied:
@@ -93,26 +96,31 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"\n  {C_ERROR}× {d.get('target') or d.get('action', 'tool') + ' (target not reported)'}{RESET}")
         rules = d.get("rules") or []
         if not rules:
-            print(f"{C_MUTED}  agy didn't report the target; add a rule by hand in {settings_path()}{RESET}")
+            print(f"{C_MUTED}  the agent didn't report the target; add a rule by hand in {settings_path()} (agy) or .claude/settings.local.json (Claude Code){RESET}")
             continue
         for rule in rules:
-            state = rule_state(rule)
+            dest = settings_for_rule(rule, ctx.cwd)
+            state = rule_state(rule, dest)
             if state == "deny":
-                print(f"{C_MUTED}  {rule} is in your deny list; edit {settings_path()} to change that{RESET}")
+                print(f"{C_MUTED}  {rule} is in your deny list; edit {dest} to change that{RESET}")
             elif state == "allow":
                 print(f"{C_MUTED}  {rule} is already allowed{RESET}")
             elif allow_all:
-                granted += add_allow_rules([rule])
+                granted += add_allow_rules([rule], dest)
             else:
                 ans = input(f"  Always allow {rule}? [y/a(ll)/N] ").strip().lower()
                 if ans in ("a", "all"):
                     allow_all = True
-                    granted += add_allow_rules([rule])
+                    granted += add_allow_rules([rule], dest)
                 elif ans == "y":
-                    granted += add_allow_rules([rule])
+                    granted += add_allow_rules([rule], dest)
     if granted:
-        print(f"{C_OK}  ✓ added to {settings_path()}: {', '.join(granted)}{RESET}")
+        print(f"{C_OK}  ✓ allowed: {', '.join(granted)}{RESET}")
         if last and last[-1].prompt.strip():
+            if turbo:
+                ctx.turbo_streak += 1
+                print(f"{C_MUTED}  ⚡ turbo: retrying ({ctx.turbo_streak}/{TURBO_MAX_STEPS}){RESET}")
+                return CommandResult(handled=True, inline_prompt=last[-1].prompt)
             if input("  Retry last turn now? [Y/n] ").strip().lower() in ("", "y", "yes"):
                 return CommandResult(handled=True, inline_prompt=last[-1].prompt)
     return CommandResult()

@@ -17,8 +17,10 @@ from rat_core.commands import (
     pin_prompt_slices_async,
 )
 from rat_core.commands.dispatch import dispatch_command_async
+from rat_core.commands.types import TURBO_MAX_STEPS
 from rat_core.commands.cmd_env import guard_prompt
 from rat_core.engine import WakeupEngine
+from rat_core.ui.prompter import PromptAction
 from rat_core.ui.text import diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
@@ -240,7 +242,23 @@ async def _run_interactive(ctx: CommandContext) -> int:
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
 
     while True:
-        action = await prompter.prompt_once(ctx.cwd, ctx.chat_id)
+        skey_now = session_key(ctx.cwd, ctx.chat_id)
+        turbo_on = ctx.sessions.state.turbo and ctx.turbo_streak < TURBO_MAX_STEPS
+        auto_ask = ctx.view.pending_ask.get(skey_now) if turbo_on else None
+        if skey_now in ctx.view.pending_allow:  # the turn was blocked: ask now instead of waiting for /allow
+            ctx.view.pending_allow.discard(skey_now)
+            action = PromptAction(kind="submit", text="/allow")
+        elif auto_ask is not None and auto_ask.recommended is not None and auto_ask.options:
+            ctx.turbo_streak += 1  # turbo: take the agent's recommended option instead of waiting
+            ctx.view.pending_ask.pop(skey_now, None)
+            pick = auto_ask.options[auto_ask.recommended]
+            print(f"{C_WARN}  ⚡ turbo ▸ {pick}{RESET} {C_MUTED}({ctx.turbo_streak}/{TURBO_MAX_STEPS}){RESET}")
+            action = PromptAction(kind="submit", text=pick)
+        else:
+            if ctx.sessions.state.turbo and ctx.turbo_streak >= TURBO_MAX_STEPS:
+                print(f"{C_MUTED}  ⚡ turbo paused after {TURBO_MAX_STEPS} steps in a row; your call{RESET}")
+            action = await prompter.prompt_once(ctx.cwd, ctx.chat_id)
+            ctx.turbo_streak = 0  # a human prompt resets the hands-off budget
         ctx.view.drain_events(session_key(ctx.cwd, ctx.chat_id), print)
 
         if action.kind == "eof":
@@ -254,7 +272,7 @@ async def _run_interactive(ctx: CommandContext) -> int:
             return _graceful_exit(ctx)
 
         ctx.confirm_exit = False
-        key_line = {"switch": "/c", "project": "/p", "agent": "/agent"}.get(action.kind)
+        key_line = {"switch": "/c", "project": "/p", "agent": "/agent", "ref": "/ref"}.get(action.kind)
         if key_line:                    # ^O ^P ^A take the same route as typing the command
             await dispatch_command_async(key_line, ctx)
             continue

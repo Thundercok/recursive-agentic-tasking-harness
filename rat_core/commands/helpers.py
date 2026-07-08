@@ -109,6 +109,43 @@ def _browse_folders(start_dir: Path) -> Path | None:
             cur = nxt
 
 
+_QUICK_ROOTS = ("Downloads", "Desktop", "Documents", "github")
+
+
+def _browse_pick_path(start_dir: Path | None = None) -> Path | None:
+    """Browse from `~` (or `start_dir`) with fuzzy search at every level; pick a file or a folder.
+
+    Folders open on Enter. `✓ use this folder` picks the folder you are in. Returns None on cancel.
+    """
+    home = Path.home().resolve()
+    cur = (start_dir or home).expanduser().resolve()
+    while True:
+        items: list[tuple[str, str]] = [("__SELECT__", f"✓ use this folder: {_short_cwd_for(cur)}")]
+        if cur.parent != cur:
+            items.append(("__UP__", "  .. (parent folder)"))
+        try:
+            entries = [p for p in cur.iterdir() if not p.name.startswith((".", "$"))]
+        except OSError:
+            entries = []
+        quick = {home / n for n in _QUICK_ROOTS} if cur == home else set()
+        entries.sort(key=lambda p: (0 if p in quick else 1, 0 if p.is_dir() else 1, p.name.lower()))
+        for p in entries[:800]:
+            items.append((str(p), f"  {p.name}/" if p.is_dir() else f"  {p.name}"))
+        picked, _ = _fzf_pick(f"point to · {_short_cwd_for(cur)}", items)
+        if picked is None:
+            return None
+        if picked == "__SELECT__":
+            return cur
+        if picked == "__UP__":
+            cur = cur.parent
+            continue
+        nxt = Path(picked)
+        if nxt.is_dir():
+            cur = nxt
+            continue
+        return nxt
+
+
 def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
     if (cwd / ".git").exists():
         proc = subprocess.run(
@@ -179,9 +216,62 @@ def _build_completer():
                                 yield Completion(f"@{rel_part}#{sym}", start_position=-len(word), display_meta=span)
                     return
                 query = raw_at.lower()
-                for rel in _list_repo_files(cwd):
+                files = _list_repo_files(cwd)
+                for rel in files:
                     if not query or query in rel.lower():
                         yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
+                dirs = sorted({str(Path(f).parent) + "/" for f in files if "/" in f})
+                for d in dirs:
+                    if d != "./" and (not query or query in d.lower()):
+                        yield Completion(f"@{d}", start_position=-len(word), display_meta="folder")
+                projects = _catalog_projects()
+                for name, root in projects:
+                    if not query or query in name.lower():
+                        yield Completion(f"@{root}/", start_position=-len(word), display_meta="project")
+                # Common personal folders, and their direct subfolders, so `@down` finds ~/Downloads
+                if query:
+                    for base in _COMMON_FOLDERS:
+                        if not base.is_dir():
+                            continue
+                        candidates = [base] + [p for p in sorted(base.iterdir()) if p.is_dir() and not p.name.startswith((".", "$"))]
+                        for folder in candidates:
+                            if query in folder.name.lower():
+                                yield Completion(f"@{folder}/", start_position=-len(word), display_meta="folder")
+                # `@<project-id>/<part>`: files inside another catalogued project, one step away
+                head, sep, part = raw_at.partition("/")
+                if sep:
+                    for name, root in projects:
+                        if name.lower() == head.lower():
+                            part_q = part.lower()
+                            for rel in _list_repo_files(root):
+                                if not part_q or part_q in rel.lower():
+                                    yield Completion(f"@{root}/{rel}", start_position=-len(word), display_meta=f"{name} file")
+
+    return _WakeupCompleter()
+
+
+_CATALOG = Path.home() / "github" / "projects.json"
+_COMMON_FOLDERS = [Path.home() / n for n in ("Downloads", "Desktop", "Documents")]
+
+
+def _catalog_projects() -> list[tuple[str, Path]]:
+    """Live projects from the catalog: (id, absolute path). Read-only; missing catalog gives none."""
+    import json
+
+    try:
+        data = json.loads(_CATALOG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    root = Path(str(data.get("root_directory") or ""))
+    out: list[tuple[str, Path]] = []
+    for p in data.get("projects") or []:
+        if p.get("status") != "live":
+            continue
+        base = Path(p.get("real_path") or p.get("path") or "")
+        target = base if base.is_absolute() else root / base
+        if target.is_dir():
+            out.append((str(p.get("id") or target.name), target))
+    return out
 
     return _WakeupCompleter()
 

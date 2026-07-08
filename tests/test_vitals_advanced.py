@@ -28,7 +28,8 @@ def test_check_pass_rate_and_fix_retries() -> None:
     ]
     h = evaluate_chat_health(turns, cap=180_000)
     assert (h.check_n, h.check_pass_pct, h.fix_retries) == (3, 67, 1)
-    assert "Checks: 67% passed over 3 · 1 fix retries" in h.detail_lines()
+    assert "Checks: 2 of 3 passed recently · 1 auto-fix retry" in h.detail_lines()
+    assert h.verdict() == "Chat is fine."
 
 
 def test_cache_trend_up_and_down() -> None:

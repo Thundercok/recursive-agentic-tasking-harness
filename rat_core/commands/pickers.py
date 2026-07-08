@@ -33,7 +33,7 @@ async def run_doctor_async(ctx: CommandContext) -> None:
     h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
     skey = session_key(ctx.cwd, ctx.chat_id)
     col = {"ok": C_OK, "drifting": C_WARN, "rot": C_ERROR}[h.level]
-    print(f"  {col}♥ {h.score}% ({h.syndrome}){RESET} {C_MUTED}· {h.reason}{RESET}")
+    print(f"  {col}{h.verdict()}{RESET} {C_MUTED}· {h.reason}{RESET}")
 
     all_opts: dict[str, tuple[str, str]] = {
         "trim": ("trim", "Trim tool sludge in-place (/trim · 0 quota, keep this chat)"),
@@ -78,6 +78,18 @@ async def run_doctor_async(ctx: CommandContext) -> None:
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
         print(f"{C_OK}  ✓ compacted ~{pkt.tokens_before // 1000}k -> ~{pkt.tokens_after} tok{RESET}")
         print(render_markdown_ansi(pkt.summary))
+
+
+def ref_into_draft(ctx: CommandContext) -> None:
+    """^F and /ref: browse for any file or folder and add it to the draft as `@path`."""
+    from rat_core.commands.helpers import _browse_pick_path
+
+    picked = _browse_pick_path()
+    if picked is None:
+        return
+    ref = f"@{picked}/" if picked.is_dir() else f"@{picked}"
+    draft = ctx.sessions.get_draft(ctx.cwd, ctx.chat_id)
+    ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, f"{draft.rstrip()} {ref} " if draft.strip() else f"{ref} ")
 
 
 async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_draft: bool = False) -> str | None:

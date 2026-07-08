@@ -66,16 +66,16 @@ def test_status_bar_is_one_line_and_alerts_add_a_line(tmp_path, monkeypatch) -> 
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 140)
     lines = _toolbar(tmp_path).split("\n")
-    assert len(lines) == 3  # rule, status bar, then the working notice on its own line
-    assert "working" in lines[2] and "working" not in lines[1]
+    assert len(lines) == 3  # rule, working notice above, then the status bar
+    assert "working" in lines[1] and "working" not in lines[2]
 
 
 def test_dock_is_a_rule_then_compact_packed_lines(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 140)
     rows = _toolbar(tmp_path).split("\n")[1:]
-    assert len(rows) <= 2
-    assert tmp_path.name in rows[0] and "context" not in rows[0]
+    assert len(rows) <= 3
+    assert tmp_path.name in rows[-1] and "context" not in rows[-1]  # status is last, working notice above it
 
 
 def test_dock_rows_never_reach_the_edge_on_a_narrow_terminal(tmp_path, monkeypatch) -> None:
@@ -128,3 +128,8 @@ def test_short_paths_drops_the_project_and_home_prefix(tmp_path, monkeypatch) ->
     proj = tmp_path / "Documents" / "Github"
     assert short_paths(f"mkdir -p {proj}/messenger-bridge", proj) == "mkdir -p messenger-bridge"
     assert short_paths(f"cat {tmp_path}/notes.txt", proj) == "cat ~/notes.txt"
+
+
+def test_turbo_shows_on_the_top_row_only_when_on() -> None:
+    assert "turbo" in _ANSI_VIS_RE.sub("", dock._dock_sessions_row(0, 0, 0, True))
+    assert dock._dock_sessions_row(0, 0, 0) == ""

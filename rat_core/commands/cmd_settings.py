@@ -7,7 +7,7 @@ from rich.panel import Panel
 from rat_core.commands.helpers import _pick_effort, _pick_mode, _pick_model, _remember_model
 from rat_core.commands.pickers import pick_agent_or_setting
 from rat_core.commands.table import SLASH_COMMANDS
-from rat_core.commands.types import CommandContext, CommandResult
+from rat_core.commands.types import TURBO_MAX_STEPS, CommandContext, CommandResult
 from rat_core.session import SessionConfig, session_key
 from rat_core.token_diet import format_diet_report, scout_candidate_targets
 from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, MODE_ORDER, _invalidate_toolbar_cache
@@ -121,6 +121,26 @@ def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
     qc = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
     if wc or uc or qc:
         print(f"  {C_MUTED}sessions: {wc} working · {uc} unread · {qc} queued here{RESET}")
+    return CommandResult()
+
+
+@command("/turbo", args=("/turbo",))
+def _cmd_turbo(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Hands-off mode: answer the agent's questions with its recommendation and allow what it was blocked from."""
+    arg = line[6:].strip().lower()
+    if arg in ("on", "1", "true"):
+        ctx.sessions.state.turbo = True
+    elif arg in ("off", "0", "false"):
+        ctx.sessions.state.turbo = False
+    else:
+        ctx.sessions.state.turbo = not ctx.sessions.state.turbo
+    ctx.turbo_streak = 0
+    ctx.engine.store.save_state(ctx.sessions.state)
+    _invalidate_toolbar_cache()
+    if ctx.sessions.state.turbo:
+        print(f"{C_WARN}  ⚡ turbo ▸ on{RESET} {C_MUTED}· takes the recommended answer and allows blocked tools (max {TURBO_MAX_STEPS} in a row; /turbo off){RESET}")
+    else:
+        print(f"{C_ACCENT}  turbo ▸ off{RESET}")
     return CommandResult()
 
 
@@ -322,11 +342,17 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
     h = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
-    if not turns or h.level == "ok":
-        print(f"{C_OK}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
-    else:
-        print(f"{C_WARN}  ♥ {h.score}% ({h.syndrome}) · {h.reason}{RESET}")
-        print(f"{C_MUTED}  what to do: {h.prescription}{RESET}")
+    col = C_OK if (not turns or h.level == "ok") else C_WARN
+    print(f"{col}  {h.verdict()}{RESET}")
+    if turns:
+        tilde = "" if h.tokens_exact else "~"
+        pct = round(100 * h.last_tokens / max(1, h.token_cap))
+        print(f"{C_MUTED}  Context: {tilde}{h.last_tokens / 1000:.1f}k of {h.token_cap // 1000}k used ({pct}%){RESET}")
+        for ln in h.detail_lines().splitlines():
+            print(f"{C_MUTED}  {ln}{RESET}")
+        if h.level != "ok":
+            print(f"{C_MUTED}  Why: {h.reason}{RESET}")
+            print(f"{C_MUTED}  What to do: {h.prescription}{RESET}")
     return CommandResult()
 
 

@@ -27,6 +27,7 @@ from rat_core.ui.theme import (
     _format_duration,
     _vis_len,
 )
+from rat_core.health import VERDICTS
 from rat_core.style import BOLD, RESET
 
 _TOOLBAR_TTL_SECONDS = 10.0  # cache hits clear on every turn/settings event, so this only bounds external writes
@@ -161,7 +162,7 @@ def _last_run_alert(cfg, last=_UNREAD) -> str:
         last = _read_last_run(cfg)
     if not last or last.get("verdict") in ("verified", "low", None, ""):
         return ""
-    return f"{C_DANGER}✕ last run failed ({last.get('agent', '?')}){RESET}"
+    return f"{C_DANGER}✕ {last.get('agent', '?')} run failed{RESET} {C_MUTED}(/why){RESET}"
 
 
 def _quota_alert(engine, pool: str | None) -> str:
@@ -263,15 +264,18 @@ def _format_toolbar(
         _TOOLBAR_CACHE["quota_row"] = quota_row
         _TOOLBAR_CACHE["quota_alert"] = quota_alert
 
-    sess_row = _dock_sessions_row(wc, uc, qc)  # working, unread, queued: notifications, so they get the alerts line
+    sess_row = _dock_sessions_row(wc, uc, qc, bool(getattr(getattr(sessions, "state", None), "turbo", False)))  # working, unread, queued: notifications, so they get the alerts line
     route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
-    alerts = [a for a in (sess_row, _dock_notices(health), quota_alert, last_alert) if a]
+    alerts = [a for a in (_dock_notices(health), quota_alert, last_alert) if a]
     status = _status_line(
         {"repo": repo_row, "route": route_row, "context": ctx_row, "quota": quota_row, "run": last_run}, cols
     )
-    rows = [status]
-    if alerts:  # attention items get their own line, and the line goes away once they clear
+    rows = []
+    if sess_row:  # working / unread / queued sit at the top of the dock, above the status line
+        rows.append(_fit(" " + sess_row, cols - 1))
+    if alerts:  # attention items sit at the top too, and the line goes away once they clear
         rows.append(_fit(" " + _SEP.join(alerts), cols - 1))
+    rows.append(status)
 
     top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}{RESET}"
     if runtime is not None and not live_steps_enabled():
@@ -378,6 +382,11 @@ _HEALTH_WORDS = {
 }
 
 
+def _k(tokens: int) -> str:
+    """Tokens as k: one decimal under 10k (0.4k, 4.2k), whole k above."""
+    return f"{tokens / 1000:.1f}k" if tokens < 10_000 else f"{tokens // 1000}k"
+
+
 def _dock_context_row(health) -> str:
     cap_k = f"{health.token_cap // 1000}k"
     if health.turns == 0:
@@ -385,15 +394,17 @@ def _dock_context_row(health) -> str:
     tilde = "" if health.tokens_exact else "~"
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
     bar = _bar(health.last_tokens / max(1, health.token_cap), col)
-    used = f"{tilde}{health.last_tokens // 1000}k/{cap_k}"
+    used = f"{tilde}{_k(health.last_tokens)}/{cap_k}"
     tail = ""
-    if health.level == "ok" and health.est_turns_left is not None:
-        tail = f"  {C_MUTED}~{health.est_turns_left} turns left{RESET}"
-    elif health.level != "ok":  # the state word stays on the status line; only rot raises an alert
+    if health.level == "ok":
+        # Say something only when it helps: a runway guess means nothing while the chat is tiny.
+        if health.est_turns_left is not None and health.est_turns_left <= 15 and health.last_tokens >= health.token_cap * 0.05:
+            tail = f"  {C_WARN}~{health.est_turns_left} turns left{RESET}"
+    elif health.level == "drifting":  # rot gets its own alert line, so it is not repeated here
         label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
-        tail = f"  {col}{label}{RESET}"
+        tail = f"  {col}♥ {health.score}% {label}{RESET}"
     cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if getattr(health, "cache_hit_pct", 0) >= 20 else ""
-    return f"{bar} {C_TEXT}{used}{RESET}  {col}♥ {health.score}%{RESET}{tail}{cache}"
+    return f"{bar} {C_TEXT}{used}{RESET}{tail}{cache}"
 
 
 def _dock_notices(health) -> str:
@@ -403,7 +414,9 @@ def _dock_notices(health) -> str:
         col = C_DANGER if health.level == "rot" else C_WARN
         label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
         cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
-        head = f"{col}♥ {health.score}% {label}{RESET}" + (f"  {C_WARN}→ {cmd}{RESET}" if cmd else "")
+        state = health.syndrome if health.syndrome != "healthy" else health.level
+        said = VERDICTS.get(state, "Chat needs attention.").rstrip(".")
+        head = f"{col}⚠ {said}{RESET}" + (f"  {C_WARN}→ {cmd}{RESET}" if cmd else "")
         parts.append(head)
         why = _dock_why_row(health)
         if why:
@@ -538,12 +551,14 @@ def _dock_why_row(health) -> str:
     return f"{col}" + f"{RESET} {C_MUTED}·{RESET} {col}".join(reasons) + f"{RESET}"
 
 
-def _dock_sessions_row(working: int, unread: int, queued: int) -> str:
+def _dock_sessions_row(working: int, unread: int, queued: int, turbo: bool = False) -> str:
     parts = []
+    if turbo:
+        parts.append(f"{C_WARN}⚡ turbo{RESET}")
     if working:
         parts.append(f"{C_ACCENT}● {working} working{RESET}")
     if unread:
-        parts.append(f"{C_OK}◆ {unread} unread{RESET}  {C_MUTED}(^O){RESET}")
+        parts.append(f"{C_OK}◆ {unread} new {'reply' if unread == 1 else 'replies'}{RESET}  {C_MUTED}(^O){RESET}")
     if queued:
         parts.append(f"{C_WARN}{queued} queued{RESET}  {C_MUTED}(/queue){RESET}")
     return (" " + f"  {C_MUTED}·{RESET}  ".join(parts)) if parts else ""

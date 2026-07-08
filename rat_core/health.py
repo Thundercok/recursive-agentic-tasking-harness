@@ -17,6 +17,14 @@ Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic
 _KW_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_./-]{3,}\b")
 
 
+VERDICTS = {
+    "drifting": "Chat is getting long.", "rot": "Chat is too long.",
+    "bloat": "Chat is carrying too much context.", "sludge": "Chat is full of old tool output.",
+    "thrashing": "Edits are going in circles.", "spinning": "Chat is repeating itself.",
+    "topic_shift": "Topic changed mid-chat.",
+}
+
+
 @dataclass(frozen=True)
 class ChatHealth:
     level: ChatHealthLevel
@@ -48,17 +56,28 @@ class ChatHealth:
     cache_series: tuple[int, ...] = ()  # cache-hit % of recent turns, oldest first
     cache_trend: str = "flat"  # up / down / flat
 
+    def verdict(self) -> str:
+        """One plain sentence on the chat's state."""
+        if self.level == "ok":
+            return "Chat is fine."
+        return VERDICTS.get(self.syndrome if self.syndrome != "healthy" else self.level, "Chat needs attention.")
+
     def detail_lines(self) -> str:
-        """Multi-line vitals for /doctor-style views. Only lines with data are shown."""
+        """Plain-language extras for /doctor. Only lines with data are shown."""
         lines: list[str] = []
         if self.prompt_mix:
             m = self.prompt_mix
-            lines.append(f"Mix: user {m.get('user_request', 0)}% · history {m.get('context_history_state', 0)}% · radar {m.get('radar', 0)}%")
+            lines.append(
+                f"Last prompt: {m.get('user_request', 0)}% your request · "
+                f"{m.get('context_history_state', 0)}% chat history · {m.get('radar', 0)}% repo map"
+            )
         if self.check_n:
-            lines.append(f"Checks: {self.check_pass_pct}% passed over {self.check_n} · {self.fix_retries} fix retries")
+            passed = round(self.check_pass_pct * self.check_n / 100)
+            retries = f" · {self.fix_retries} auto-fix {'retry' if self.fix_retries == 1 else 'retries'}" if self.fix_retries else ""
+            lines.append(f"Checks: {passed} of {self.check_n} passed recently{retries}")
         if self.cache_series:
-            arrow = {"up": "↑", "down": "↓", "flat": "→"}[self.cache_trend]
-            lines.append(f"Cache: {' '.join(f'{c}%' for c in self.cache_series)} {arrow}")
+            word = {"up": "rising", "down": "falling", "flat": "steady"}[self.cache_trend]
+            lines.append(f"Cache hits: {self.cache_series[0]}% → {self.cache_series[-1]}% ({word})")
         return "\n".join(lines)
 
     @property
@@ -230,7 +249,10 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     prescription = ""
 
     if recent_corrections >= 2 or (recent_corrections >= 1 and recent_failures >= 1) or recent_failures >= 2 or corrections >= 4:
-        rot_reasons.append(f"{recent_corrections} corrections / {recent_failures} failures recently")
+        rot_reasons.append(
+            f"{recent_corrections} correction{'' if recent_corrections == 1 else 's'} / "
+            f"{recent_failures} failure{'' if recent_failures == 1 else 's'} recently"
+        )
         syndrome = "spinning"
         rec_cmd = "/rewind 1"
         prescription = "Run /rewind 1 to undo the bad turn"

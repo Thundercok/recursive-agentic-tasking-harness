@@ -34,7 +34,7 @@ def _safe_history(path: str):
 
 @dataclass
 class PromptAction:
-    kind: Literal["submit", "switch", "project", "agent", "pin", "new", "archive", "clear", "eof"]
+    kind: Literal["submit", "switch", "project", "agent", "pin", "ref", "new", "archive", "clear", "eof"]
     text: str = ""
 
 
@@ -123,6 +123,7 @@ class TerminalPrompter:
         kb.add("c-p")(lambda ev: _save_draft_and_exit(ev, "project"))
         kb.add("c-a")(lambda ev: _save_draft_and_exit(ev, "agent"))
         kb.add("c-g")(_pin_draft_and_exit)
+        kb.add("c-f")(lambda ev: _save_draft_and_exit(ev, "ref"))
         kb.add("c-n")(lambda ev: _save_draft_and_exit(ev, "new"))
         kb.add("c-x")(lambda ev: _save_draft_and_exit(ev, "archive"))
         kb.add("c-l")(lambda ev: _save_draft_and_exit(ev, "clear"))
