@@ -79,6 +79,12 @@ def claude_default_model() -> str | None:
     return None if v.lower() in ("", "cli", "default") else v
 
 
+def claude_default_effort() -> str | None:
+    """Effort for a Claude turn nobody set (output + thinking are ~20% of spend). RAT_CLAUDE_DEFAULT_EFFORT overrides; "cli" leaves it to the CLI."""
+    v = os.environ.get("RAT_CLAUDE_DEFAULT_EFFORT", "medium").strip()
+    return None if v.lower() in ("", "cli", "default") else v
+
+
 def _lane_is_stateful(agent: str) -> bool:
     """Does this lane resume a conversation across turns? Asked of the adapter, so aliases (orch, antigravity) agree."""
     try:
@@ -334,6 +340,8 @@ class WakeupEngine:
             )
             if not eff_model and agent in ("claude", "claude_code"):
                 eff_model = claude_default_model()  # unpinned Claude turns defaulted to Opus: 60% of spend
+            if not effort and agent in ("claude", "claude_code"):
+                effort = claude_default_effort()
             persist_claude = conversation_id == "__NEW__" or bool(conversation_id)
             eff_conv_id = None if conversation_id == "__NEW__" else conversation_id
             adp = get_adapter(
@@ -954,7 +962,15 @@ class WakeupEngine:
 
         if outcome.result.conversation_id and _lane_is_stateful(agent):  # agent may have escalated above
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
-        eff_conv_id = outcome.result.conversation_id or conv_id
+        cap_reset = (
+            not cancelled
+            and outcome.result.stopped_reason == "turn_cap"
+            and os.environ.get("RAT_CAP_RESET", "1") != "0"
+            and _lane_is_stateful(agent)
+        )
+        if cap_reset:  # a capped turn leaves a bloated thread; the next turn starts fresh instead of re-reading it
+            self.store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
+        eff_conv_id = None if cap_reset else (outcome.result.conversation_id or conv_id)
         if not cancelled and not lean and eff_conv_id and _lane_is_stateful(agent):
             eff_conv_key = f"{chat_key}:{agent}:{eff_conv_id}"
             record_resumed_context(

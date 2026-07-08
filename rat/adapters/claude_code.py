@@ -136,6 +136,12 @@ def _mcp_args(workdir: Path) -> list[str]:
         args.extend(["--mcp-config", str(proj)])
     return args
 
+EXPLORE_HINT = (
+    "To explore code, prefer the Grep, Glob and Read tools over Bash grep/sed/cat/ls/find: "
+    "their output is smaller. Read a file with offset/limit when you only need part of it."
+)
+
+
 def _settings_args() -> list[str]:
     """Skip user-level settings but keep the user's CLAUDE.md (RAT_CLAUDE_USER=1: load everything).
 
@@ -150,6 +156,8 @@ def _settings_args() -> list[str]:
         rules = (home / "CLAUDE.md").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         rules = ""
+    if os.environ.get("RAT_EXPLORE_HINT", "1") != "0":
+        rules = f"{rules}\n\n{EXPLORE_HINT}".strip()
     if rules:
         args.extend(["--append-system-prompt", rules])
     return args

@@ -62,3 +62,9 @@ RAT passed no `--model`, so unpinned turns ran on Opus (75 runs, $62, ~47% of sp
 ## The 95h resume that "skipped" the reset
 
 Not a bug. A `/trim` sat between the two Claude turns (`trim_chat` clears the conversation id), so the next turn started a fresh thread. `ctx_decision` only runs when a conversation id exists, so `context_action` was logged as `''`. The turn began at 50k tokens, not 134k. Gap measures must count `/trim` and `/handoff` turns as resets, not skip them.
+
+## Cost controls (untested in real runs)
+
+- **Turn-cap reset:** a turn that stops on its cap clears that lane's conversation id, so the next turn starts fresh. `RAT_CAP_RESET=0` turns it off.
+- **Explore hint:** Claude turns get a system-prompt line preferring Grep/Glob/Read over Bash `grep`/`sed`/`cat`. `RAT_EXPLORE_HINT=0` turns it off.
+- **Default effort:** unset Claude turns run at `medium` (`RAT_CLAUDE_DEFAULT_EFFORT`; `cli` restores the CLI default). Check `/cost` after a few days.
