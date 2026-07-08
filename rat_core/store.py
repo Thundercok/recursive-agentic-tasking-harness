@@ -467,6 +467,24 @@ class WorkspaceStore(QuotaCache):
         self.set_active_chat(project_dir, cid, state)
         return cid
 
+    def ensure_chat(self, project_dir: Path, chat_id: str, first_prompt: str = "") -> None:
+        """Make a chat listable as soon as a turn is sent, not when its first reply is saved.
+
+        Chats are listed from their turn files. Without this, a new chat whose first turn is still running vanished
+        from the switcher once you switched away from it.
+        """
+        with self._lock:
+            fp = self._chat_file(project_dir, chat_id)
+            if fp.exists():
+                return
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.touch()
+            line = next((ln.strip() for ln in first_prompt.splitlines() if ln.strip()), "")
+            titles = self._load_titles(project_dir)
+            if line and chat_id not in titles:
+                titles[chat_id] = line[:52]
+                atomic_write_json(self._titles_file(project_dir), titles)
+
     def rename_chat(self, project_dir: Path, chat_id: str, new_title: str) -> None:
         titles = self._load_titles(project_dir)
         titles[chat_id] = new_title.strip()[:60]

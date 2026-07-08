@@ -267,6 +267,7 @@ class ExecutionManager:
         proj = project_dir.resolve()
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
+        self.engine.store.ensure_chat(proj, chat_id, prompt)
 
         with self._lock:
             if skey in self._runs and not use_worktree:

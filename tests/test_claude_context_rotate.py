@@ -112,3 +112,38 @@ def test_trim_resets_known_size():
     assert not evaluate_chat_health(turns, cap=180_000).tokens_exact
     turns.append(SessionTurn.make("claude", "b", "ok", "verified", context_tokens=30_000))
     assert evaluate_chat_health(turns, cap=180_000).last_tokens == 30_000
+
+
+def test_new_chat_listed_while_first_turn_runs(tmp_path):
+    from rat_core.store import WakeupState, WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    st = WakeupState()
+    a = store.create_chat(proj, st)
+    b = store.create_chat(proj, st)
+    store.ensure_chat(proj, a, "fix the parser\nmore")
+    store.ensure_chat(proj, b, "write docs")
+    store.set_active_chat(proj, a, st)  # user switched back to A while B's turn runs
+    listed = {c.chat_id: c.title for c in store.list_chats(proj)}
+    assert listed == {a: "fix the parser", b: "write docs"}
+
+
+def test_background_turn_does_not_steal_active_chat(tmp_path, monkeypatch):
+    from rat_core.adapters.base import AgentResult
+    from rat_core.engine import WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.verifier import VerificationReport
+
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
+    monkeypatch.setattr(eng, "execute_once", lambda agent, prompt, **_kw: TurnOutcome(
+        "t", AgentResult(stdout="", stderr="", exit_code=0, diff="", agent_name=agent),
+        VerificationReport(status="verified"), tmp_path / "raw", "ok"))
+    st = eng.store.load_state()
+    eng.store.set_active_chat(tmp_path, "c-aaa", st)
+    eng.execute_chat_turn("bg task", tmp_path, "c-bbb", st, pinned_agent="claude", extract_state=False)
+    assert eng.store.get_active_chat(tmp_path, st) == "c-aaa"
