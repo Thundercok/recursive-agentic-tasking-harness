@@ -78,3 +78,14 @@ def test_backfill_fills_claude_rows_from_raw_logs_and_is_idempotent(tmp_path: Pa
     assert [e.cost_usd for e in read_entries(log)] == [0.25, None]
     assert log.with_suffix(".jsonl.bak").exists()
     assert backfill(log) == {"filled": 0, "no_cost_in_raw": 0}
+
+
+def test_unpinned_claude_defaults_to_sonnet(monkeypatch) -> None:
+    from rat.engine import claude_default_model
+
+    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    assert claude_default_model() == "sonnet"
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "cli")
+    assert claude_default_model() is None
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "opus")
+    assert claude_default_model() == "opus"

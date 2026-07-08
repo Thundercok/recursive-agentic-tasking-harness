@@ -73,6 +73,12 @@ def _env_on(name: str) -> bool:
     return os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def claude_default_model() -> str | None:
+    """Model for a Claude turn nobody pinned. RAT_CLAUDE_DEFAULT_MODEL overrides; "" or "cli" leaves it to the CLI (Opus)."""
+    v = os.environ.get("RAT_CLAUDE_DEFAULT_MODEL", "sonnet").strip()
+    return None if v.lower() in ("", "cli", "default") else v
+
+
 def _lane_is_stateful(agent: str) -> bool:
     """Does this lane resume a conversation across turns? Asked of the adapter, so aliases (orch, antigravity) agree."""
     try:
@@ -319,6 +325,8 @@ class WakeupEngine:
             eff_model = model or (
                 self.cfg.local_model if agent == "ollama" else (self._cheap_agy_model() if agent == "agy-cheap" else None)
             )
+            if not eff_model and agent in ("claude", "claude_code"):
+                eff_model = claude_default_model()  # unpinned Claude turns defaulted to Opus: 60% of spend
             persist_claude = conversation_id == "__NEW__" or bool(conversation_id)
             eff_conv_id = None if conversation_id == "__NEW__" else conversation_id
             adp = get_adapter(
