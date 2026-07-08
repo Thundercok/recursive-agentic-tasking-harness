@@ -30,9 +30,26 @@ _TEST_CLAIM_RE = re.compile(r"\b(all\s+tests?\s+pass\w*|tests?\s+pass\w*|pytest\
 # Test-runner summary lines only (pytest "3 passed", unittest "OK"); bare words in prose do not count.
 _TEST_PASS_RAW_RE = re.compile(r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$", re.MULTILINE)
 _TEST_FAIL_RAW_RE = re.compile(
-    r"\b\d+\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b",
+    r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b",
     re.MULTILINE,
 )
+
+
+def last_test_outcome(evidence: str) -> Literal["pass", "fail", None]:
+    """Outcome of the last test run in the log: the last line with a pass or fail marker decides.
+
+    An agent often runs the tests, fixes the failure and runs them again in one turn; only the final run counts.
+    A summary line with both ("1 failed, 3 passed") is a failure.
+    """
+    outcome: Literal["pass", "fail", None] = None
+    for line in evidence.splitlines():
+        if _TEST_FAIL_RAW_RE.search(line):
+            outcome = "fail"
+        elif _TEST_PASS_RAW_RE.search(line):
+            outcome = "pass"
+    return outcome
+
+
 _FILE_REF_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.(?:py|md|json|yaml|yml|toml|txt|sh))\b")
 _FILE_EDIT_CLAIM_RE = re.compile(
     r"\b(edit(?:ed|ing)?|modif(?:ied|y)|updat(?:ed|e)|wrot?e|creat(?:ed|e)|chang(?:ed|e)|"
@@ -137,8 +154,9 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     files_checked = True
     numbers_checked = True
 
-    has_raw_test_pass = bool(_TEST_PASS_RAW_RE.search(evidence))
-    has_raw_test_fail = bool(_TEST_FAIL_RAW_RE.search(evidence)) or (result.exit_code != 0)
+    last_run = last_test_outcome(evidence)
+    has_raw_test_pass = last_run == "pass"
+    has_raw_test_fail = last_run == "fail" or (result.exit_code != 0)
 
     for claim in result.reported_claims:
         # (a) Test-pass claim check

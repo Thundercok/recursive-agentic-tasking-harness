@@ -10,7 +10,7 @@ from rat.outcomes import TurnOutcome, score_candidate
 from rat.runlog import read_entries
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 from rat.ui.text import diff_stats
-from rat.verifier import _TEST_FAIL_RAW_RE, _TEST_PASS_RAW_RE, evidence_log, run_check
+from rat.verifier import evidence_log, last_test_outcome, run_check
 
 _PASS_COUNT_RE = re.compile(r"\b(\d+)\s+passed\b")
 _FAIL_COUNT_RE = re.compile(r"\b(\d+)\s+(?:failed|errors?)\b")
@@ -67,9 +67,10 @@ def _score_test_output(raw_evidence: str, exit_code: int, check_passed: bool | N
         return "check ok (100%)", 100.0
     if check_passed is False:
         return "check fail (0%)", 0.0
-    if _TEST_PASS_RAW_RE.search(raw_evidence) and not _TEST_FAIL_RAW_RE.search(raw_evidence):
+    last_run = last_test_outcome(raw_evidence)
+    if last_run == "pass":
         return "ok (100%)", 100.0
-    if _TEST_FAIL_RAW_RE.search(raw_evidence) or exit_code != 0:
+    if last_run == "fail" or exit_code != 0:
         return "fail (0%)", 0.0
     return "n/a", None
 
