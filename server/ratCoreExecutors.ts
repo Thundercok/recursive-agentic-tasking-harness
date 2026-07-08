@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
-  ALLOWED_AGENT_P_COMMANDS,
-  ALLOWED_AGENT_P_CORE_AGENTS,
-  ALLOWED_AGENT_P_EFFORTS,
-  ALLOWED_AGENT_P_MODES,
+  ALLOWED_RAT_COMMANDS,
+  ALLOWED_RAT_CORE_AGENTS,
+  ALLOWED_RAT_EFFORTS,
+  ALLOWED_RAT_MODES,
   ROOT_DIR,
   SAFE_MODEL_SLUG_RE,
 } from './env.ts';
@@ -16,13 +16,13 @@ export interface PythonRunnerConfig {
   label: string;
 }
 
-export function hasAgentPCorePackage(): boolean {
-  return fs.existsSync(path.join(ROOT_DIR, 'agent_p_core', 'cli.py'));
+export function hasRatCorePackage(): boolean {
+  return fs.existsSync(path.join(ROOT_DIR, 'rat_core', 'cli.py'));
 }
 
 export function detectPythonRunner(): PythonRunnerConfig | null {
-  const customBin = process.env.AGENT_P_PYTHON_BIN?.trim();
-  const customEntry = process.env.AGENT_P_CLI_ENTRY?.trim();
+  const customBin = process.env.RAT_PYTHON_BIN?.trim();
+  const customEntry = process.env.RAT_CLI_ENTRY?.trim();
   const rootMain = path.join(ROOT_DIR, 'main.py');
   const legacyMain = path.join(ROOT_DIR, 'legacy_python', 'main.py');
 
@@ -33,7 +33,7 @@ export function detectPythonRunner(): PythonRunnerConfig | null {
         return { bin: customBin, baseArgs: [resolvedEntry], label: `${customBin} ${customEntry}` };
       }
     }
-    return { bin: customBin, baseArgs: ['-m', 'agent_p.main'], label: `${customBin} -m agent_p.main` };
+    return { bin: customBin, baseArgs: ['-m', 'rat.main'], label: `${customBin} -m rat.main` };
   }
 
   if (fs.existsSync(rootMain)) {
@@ -42,8 +42,8 @@ export function detectPythonRunner(): PythonRunnerConfig | null {
   if (fs.existsSync(legacyMain)) {
     return { bin: 'python3', baseArgs: [legacyMain], label: 'python3 legacy_python/main.py' };
   }
-  if (fs.existsSync(path.join(ROOT_DIR, 'agent_p', 'main.py'))) {
-    return { bin: 'python3', baseArgs: ['-m', 'agent_p.main'], label: 'python3 -m agent_p.main' };
+  if (fs.existsSync(path.join(ROOT_DIR, 'rat', 'main.py'))) {
+    return { bin: 'python3', baseArgs: ['-m', 'rat.main'], label: 'python3 -m rat.main' };
   }
   return null;
 }
@@ -71,8 +71,8 @@ export function sanitizeArgv(
   }
 
   const command = argv[0];
-  if (!ALLOWED_AGENT_P_COMMANDS.has(command)) {
-    return { ok: false, error: `Command "${command}" is not in the Agent-P CLI allowlist.` };
+  if (!ALLOWED_RAT_COMMANDS.has(command)) {
+    return { ok: false, error: `Command "${command}" is not in the RAT CLI allowlist.` };
   }
 
   if (command === 'ask-file' && argv[1]) {
@@ -85,7 +85,7 @@ export function sanitizeArgv(
   return { ok: true, command, argv };
 }
 
-export function parseAgentPCoreRunBody(rawBody: unknown):
+export function parseRatCoreRunBody(rawBody: unknown):
   | {
       ok: true;
       prompt: string;
@@ -116,7 +116,7 @@ export function parseAgentPCoreRunBody(rawBody: unknown):
   for (const item of rawRace) {
     if (typeof item !== 'string') continue;
     const clean = item.trim().toLowerCase();
-    if (!ALLOWED_AGENT_P_CORE_AGENTS.has(clean)) {
+    if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
       return { ok: false, error: `Invalid race agent "${item}".` };
     }
     if (!raceAgents.includes(clean)) raceAgents.push(clean);
@@ -125,7 +125,7 @@ export function parseAgentPCoreRunBody(rawBody: unknown):
   let pinnedAgent: string | null = null;
   if (typeof body.agent === 'string' && body.agent.trim() && body.agent.trim() !== 'auto') {
     const clean = body.agent.trim().toLowerCase();
-    if (!ALLOWED_AGENT_P_CORE_AGENTS.has(clean)) {
+    if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
       return { ok: false, error: `Invalid agent "${body.agent}".` };
     }
     pinnedAgent = clean;
@@ -135,26 +135,26 @@ export function parseAgentPCoreRunBody(rawBody: unknown):
   const model = rawModel && SAFE_MODEL_SLUG_RE.test(rawModel) ? rawModel : null;
 
   const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : 'medium';
-  const effort = ALLOWED_AGENT_P_EFFORTS.has(rawEffort) ? rawEffort : 'medium';
+  const effort = ALLOWED_RAT_EFFORTS.has(rawEffort) ? rawEffort : 'medium';
 
   const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'build';
-  const mode = ALLOWED_AGENT_P_MODES.has(rawMode) ? rawMode : 'build';
+  const mode = ALLOWED_RAT_MODES.has(rawMode) ? rawMode : 'build';
 
   const bypassDiet = body.bypassDiet === true;
 
   return { ok: true, prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet };
 }
 
-export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | null, hasAgentPCore: boolean) {
-  async function runAgentPCorePython<T = Record<string, unknown>>(
+export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, hasRatCore: boolean) {
+  async function runRatCorePython<T = Record<string, unknown>>(
     script: string,
     stdinPayload?: unknown,
     timeoutMs = 12000
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
-    if (!hasAgentPCore) {
-      return { ok: false, reason: 'agent_p_core package not present' };
+    if (!hasRatCore) {
+      return { ok: false, reason: 'rat_core package not present' };
     }
-    const pyBin = pythonRunner?.bin || process.env.AGENT_P_PYTHON_BIN?.trim() || 'python3';
+    const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
@@ -176,7 +176,7 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
 
         const timer = setTimeout(() => {
           child.kill('SIGTERM');
-          done({ ok: false, reason: 'agent_p_core timed out' });
+          done({ ok: false, reason: 'rat_core timed out' });
         }, timeoutMs);
 
         child.stdout.on('data', (chunk: Buffer) => {
@@ -203,7 +203,7 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
           } catch {
             done({
               ok: false,
-              reason: stderr.trim().split(/\r?\n/).pop() || 'agent_p_core returned invalid JSON',
+              reason: stderr.trim().split(/\r?\n/).pop() || 'rat_core returned invalid JSON',
             });
           }
         });
@@ -211,28 +211,28 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));
         child.stdin.end();
       } catch (err) {
-        done({ ok: false, reason: err instanceof Error ? err.message : 'agent_p_core spawn error' });
+        done({ ok: false, reason: err instanceof Error ? err.message : 'rat_core spawn error' });
       }
     });
   }
 
-  function runAgentPCorePythonStream<T = Record<string, unknown>>(
+  function runRatCorePythonStream<T = Record<string, unknown>>(
     script: string,
     stdinPayload: unknown,
     onEvent: (event: Record<string, unknown>) => void,
     timeoutMs = 125000,
     signal?: AbortSignal
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
-    if (!hasAgentPCore) {
-      return Promise.resolve({ ok: false, reason: 'agent_p_core package not present' });
+    if (!hasRatCore) {
+      return Promise.resolve({ ok: false, reason: 'rat_core package not present' });
     }
-    const pyBin = pythonRunner?.bin || process.env.AGENT_P_PYTHON_BIN?.trim() || 'python3';
+    const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
     return new Promise((resolve) => {
       let stdoutBuf = '';
       let lastNonEventLine = '';
       let stderr = '';
       let settled = false;
-      const EVENT_PREFIX = '__AGENT_P_EVENT__';
+      const EVENT_PREFIX = '__RAT_EVENT__';
 
       const done = (val: { ok: true; data: T } | { ok: false; reason: string }) => {
         if (!settled) {
@@ -262,7 +262,7 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
 
         const timer = setTimeout(() => {
           child.kill('SIGTERM');
-          done({ ok: false, reason: 'agent_p_core timed out' });
+          done({ ok: false, reason: 'rat_core timed out' });
         }, timeoutMs);
 
         const processLine = (line: string) => {
@@ -310,7 +310,7 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
           } catch {
             done({
               ok: false,
-              reason: stderr.trim().split(/\r?\n/).pop() || 'agent_p_core returned invalid JSON',
+              reason: stderr.trim().split(/\r?\n/).pop() || 'rat_core returned invalid JSON',
             });
           }
         });
@@ -318,19 +318,19 @@ export function createAgentPCoreExecutors(pythonRunner: PythonRunnerConfig | nul
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));
         child.stdin.end();
       } catch (err) {
-        done({ ok: false, reason: err instanceof Error ? err.message : 'agent_p_core spawn error' });
+        done({ ok: false, reason: err instanceof Error ? err.message : 'rat_core spawn error' });
       }
     });
   }
 
-  return { runAgentPCorePython, runAgentPCorePythonStream };
+  return { runRatCorePython, runRatCorePythonStream };
 }
 
-export function buildAgentPCoreRunScript(emitEvents: boolean): string {
+export function buildRatCoreRunScript(emitEvents: boolean): string {
   return [
     'import os',
-    ...(emitEvents ? ['os.environ["AGENT_P_EMIT_EVENTS"] = "1"'] : []),
-    'from agent_p_core.application import main',
+    ...(emitEvents ? ['os.environ["RAT_EMIT_EVENTS"] = "1"'] : []),
+    'from rat_core.application import main',
     'raise SystemExit(main())',
   ].join('\n');
 }

@@ -1,5 +1,5 @@
 import type { CitationSource, SearchHit, ViewSpec } from '../types';
-import type { AgentPCoreRunResponse } from './agentPCoreBridge';
+import type { RatCoreRunResponse } from './ratCoreBridge';
 
 export type WorkspaceSection = 'workspace' | 'agent' | 'knowledge' | 'diagnostics';
 export type KnowledgeSubTab = 'documents' | 'notes' | 'translate';
@@ -75,7 +75,7 @@ export interface ConversationMessage {
   searchHits?: SearchHit[];
   commandSpec?: ViewSpec;
   execution?: ExecutionTrace;
-  coreRun?: AgentPCoreRunResponse;
+  coreRun?: RatCoreRunResponse;
   undoState?: MessageUndoState;
 }
 
@@ -104,7 +104,7 @@ export interface WorkspaceSnapshot {
   activeConversationId: string;
 }
 
-export const WORKSPACE_STORAGE_KEY = 'agent_p_workspace_state_v2';
+export const WORKSPACE_STORAGE_KEY = 'rat_workspace_state_v2';
 export const DEFAULT_PROJECT_ID = 'proj-local-workspace';
 
 export function makeId(prefix: string): string {
@@ -346,7 +346,7 @@ export function toggleMessageSigned(
         ...msg,
         reviewStatus: 'signed' as const,
         signedAt: now,
-        signedBy: signer?.trim() || msg.execution?.agent || 'Agent-P',
+        signedBy: signer?.trim() || msg.execution?.agent || 'RAT',
       };
     });
     return changed ? { ...conv, updatedAt: now, messages: nextMessages } : conv;

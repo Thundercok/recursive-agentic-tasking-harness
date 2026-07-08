@@ -7,13 +7,13 @@ import {
   formatTokensCompact,
   formatVitalsCompact,
   mapVitalsLevelToHealth,
-  normalizeAgentPCoreEvolve,
-  normalizeAgentPCoreHistory,
-  normalizeAgentPCoreStatus,
-  normalizeAgentPCoreVitals,
+  normalizeRatCoreEvolve,
+  normalizeRatCoreHistory,
+  normalizeRatCoreStatus,
+  normalizeRatCoreVitals,
   resolveActiveRuntime,
   validateRaceLanes,
-} from './agentPCoreBridge';
+} from './ratCoreBridge';
 
 test('maps vitals levels to explicit ok/drifting/rot health states', () => {
   assert.equal(mapVitalsLevelToHealth('green'), 'ok');
@@ -120,11 +120,11 @@ test('validates race lane allowlist and minimum/maximum bounds', () => {
 });
 
 test('normalizes status, vitals, history, and evolve payloads safely with honest offline defaults', () => {
-  const offline = normalizeAgentPCoreStatus(null);
+  const offline = normalizeRatCoreStatus(null);
   assert.equal(offline.available, false);
   assert.equal(offline.runtimes.length, 0);
 
-  const status = normalizeAgentPCoreStatus({
+  const status = normalizeRatCoreStatus({
     available: true,
     auto_triage: true,
     local_model: 'qwen2.5:7b',
@@ -151,7 +151,7 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(resolveActiveRuntime(status, 'auto')?.name, 'agy-claude');
   assert.equal(resolveActiveRuntime(status, 'ollama')?.name, 'ollama');
 
-  const vitals = normalizeAgentPCoreVitals({
+  const vitals = normalizeRatCoreVitals({
     available: true,
     sessions: [
       {
@@ -169,7 +169,7 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(formatVitalsCompact(vitals), 'C:49%');
   assert.equal(vitals.overall, 'ok');
 
-  const hist = normalizeAgentPCoreHistory({
+  const hist = normalizeRatCoreHistory({
     available: true,
     entries: [
       {
@@ -187,7 +187,7 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(hist.entries.length, 1);
   assert.equal(formatTokensCompact(hist.entries[0].tokens), '1.4k');
 
-  const evolve = normalizeAgentPCoreEvolve({
+  const evolve = normalizeRatCoreEvolve({
     available: true,
     total_runs: 5,
     by_agent: {
@@ -202,14 +202,14 @@ test('normalizes status, vitals, history, and evolve payloads safely with honest
   assert.equal(evolve.by_agent[0].verified_pct, 100);
 });
 
-test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from synced agent_p_core', () => {
+test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from synced rat_core', () => {
   const raceCheck = validateRaceLanes(['agy-orch', 'ollama']);
   assert.equal(raceCheck.ok, true);
   if (raceCheck.ok) {
     assert.deepEqual(raceCheck.lanes, ['agy-orch', 'ollama']);
   }
 
-  const status = normalizeAgentPCoreStatus({
+  const status = normalizeRatCoreStatus({
     available: true,
     auto_triage: true,
     local_model: 'qwen3:4b-instruct',
@@ -260,7 +260,7 @@ test('supports agy-orch lane, 5-signal chat_health, and token diet_savings from 
 });
 
 test('normalizes runtime eta_seconds and formats compact run-out ETA cleanly', () => {
-  const status = normalizeAgentPCoreStatus({
+  const status = normalizeRatCoreStatus({
     available: true,
     runtimes: [
       {

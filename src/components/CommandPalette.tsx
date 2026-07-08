@@ -167,12 +167,12 @@ export function CommandPalette({
       aria-label="Command palette"
       data-testid="command-palette"
       onKeyDown={handleKeyDown}
-      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[10vh] backdrop-blur-[2px] sm:px-6"
+      className="rat-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[10vh] backdrop-blur-[2px] sm:px-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="agent-p-sheet agent-p-palette-pop relative flex w-full max-w-[608px] flex-col overflow-hidden">
+      <div className="rat-sheet rat-palette-pop relative flex w-full max-w-[608px] flex-col overflow-hidden">
         <div className="owca-brushed-bar flex items-center gap-2.5 px-5 py-3">
           <div className="owca-recessed-slot flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5">
             <Search className="h-4 w-4 shrink-0 text-[#5eead4]" aria-hidden="true" />
@@ -204,7 +204,7 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="agent-p-sticker-btn h-7 px-2.5 font-mono-tabular text-[10.5px]"
+            className="rat-sticker-btn h-7 px-2.5 font-mono-tabular text-[10.5px]"
           >
             esc
           </button>
@@ -321,7 +321,7 @@ export function CommandPalette({
                         <span className="text-[var(--ink-secondary)]">{item.badge}</span>
                       )}
                       {item.shortcut && (
-                        <kbd className="agent-p-shortcut-keycap font-mono-tabular">
+                        <kbd className="rat-shortcut-keycap font-mono-tabular">
                           {item.shortcut}
                         </kbd>
                       )}

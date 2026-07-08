@@ -12,17 +12,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_p_core import engine as engine_mod
-from agent_p_core.adapters.base import AgentResult
-from agent_p_core.config import WakeupConfig
-from agent_p_core.efficiency import format_report, summarize
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.outcomes import RuntimeStatus, TurnOutcome
-from agent_p_core.resource_policy import classify_task, quota_trust, skips_in_default_pass
-from agent_p_core.rolling_summary import SUMMARY_CAP, fold_turns
-from agent_p_core.runlog import RunLogEntry, append_entry, read_entries
-from agent_p_core.store import SessionTurn
-from agent_p_core.verifier import verify_result
+from rat_core import engine as engine_mod
+from rat_core.adapters.base import AgentResult
+from rat_core.config import WakeupConfig
+from rat_core.efficiency import format_report, summarize
+from rat_core.engine import WakeupEngine
+from rat_core.outcomes import RuntimeStatus, TurnOutcome
+from rat_core.resource_policy import classify_task, quota_trust, skips_in_default_pass
+from rat_core.rolling_summary import SUMMARY_CAP, fold_turns
+from rat_core.runlog import RunLogEntry, append_entry, read_entries
+from rat_core.store import SessionTurn
+from rat_core.verifier import verify_result
 
 LIGHT = "what is a closure?"
 ROUTINE = "fix the typo in README.md"
@@ -73,7 +73,7 @@ def test_light_question_goes_local_and_never_touches_premium(tmp_path: Path) -> 
 
 
 def test_stale_claude_is_passed_over_for_routine_work(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     eng = _engine(tmp_path, _fleet(claude_trust="stale", claude_age=50_000))
     decision = eng.choose_agent(prompt=ROUTINE)
     assert decision.agent == "ollama"
@@ -81,7 +81,7 @@ def test_stale_claude_is_passed_over_for_routine_work(tmp_path: Path, monkeypatc
 
 
 def test_policy_off_restores_the_old_route(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "0")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "0")
     eng = _engine(tmp_path, _fleet(claude_trust="stale", claude_age=50_000))
     decision = eng.choose_agent(prompt=ROUTINE)
     assert decision.agent == "claude" and decision.policy_notes == ()
@@ -90,14 +90,14 @@ def test_policy_off_restores_the_old_route(tmp_path: Path, monkeypatch) -> None:
 # ── 2. Complex tasks can still escalate to premium ────────────────────────────
 
 def test_complex_work_keeps_premium_even_with_stale_quota(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     eng = _engine(tmp_path, _fleet(claude_trust="stale", claude_age=50_000))
     decision = eng.choose_agent(prompt=COMPLEX)
     assert decision.agent == "claude" and decision.task_tier == "complex"
 
 
 def test_pinned_lane_is_never_overridden_by_policy(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     eng = _engine(tmp_path, _fleet(claude_trust="stale", claude_age=50_000))
     assert eng.choose_agent(prompt=ROUTINE, preferred="claude").agent == "claude"
 
@@ -105,14 +105,14 @@ def test_pinned_lane_is_never_overridden_by_policy(tmp_path: Path, monkeypatch) 
 # ── 3. Stale or missing quota is handled safely ───────────────────────────────
 
 def test_stale_snapshot_still_serves_when_nothing_else_is_available(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     runtimes = (_rt("claude", trust="stale", age=50_000, d7=40.0),)
     decision = _engine(tmp_path, runtimes).choose_agent(prompt=ROUTINE)
     assert decision.agent == "claude"  # fallback: a stale reading delays nothing, it only loses priority
 
 
 def test_unknown_quota_routes_as_before(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     decision = _engine(tmp_path, _fleet(claude_trust="unknown", claude_age=None)).choose_agent(prompt=ROUTINE)
     assert decision.agent == "claude" and decision.policy_notes == ()
 
@@ -137,7 +137,7 @@ def test_only_stale_non_complex_lanes_are_passed_over() -> None:
 
 
 def test_probe_marks_an_old_claude_snapshot_stale(tmp_path: Path, monkeypatch) -> None:
-    from agent_p_core import probe
+    from rat_core import probe
 
     monkeypatch.setattr(probe.shutil, "which", lambda name: "/bin/claude" if name == "claude" else None)
     cfg = WakeupConfig(state_dir=tmp_path / "state")
@@ -271,7 +271,7 @@ def test_old_run_log_rows_still_load_and_count_as_untracked(tmp_path: Path) -> N
 # ── 8. Existing behaviour stays put ───────────────────────────────────────────
 
 def test_existing_default_order_still_drives_routing_when_quota_is_fresh(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", "1")
+    monkeypatch.setenv("RAT_RESOURCE_POLICY", "1")
     runtimes = (
         _rt("agy-claude", trust="estimated", d7=50.0, age=60),
         _rt("agy-gemini", trust="estimated", d7=50.0, age=60),
@@ -306,7 +306,7 @@ def test_benchmark_policy_reduces_premium_routes_without_touching_complex(tmp_pa
     premium = {"claude", "agy-claude", "agy-gemini", "agy-orch"}
     counts = {}
     for policy in ("0", "1"):
-        monkeypatch.setenv("AGENT_P_RESOURCE_POLICY", policy)
+        monkeypatch.setenv("RAT_RESOURCE_POLICY", policy)
         eng = _engine(tmp_path, _fleet(claude_trust="stale", claude_age=50_000))
         chosen = [eng.choose_agent(prompt=p).agent for p, _ in REPRESENTATIVE]
         counts[policy] = sum(1 for a in chosen if a in premium)

@@ -11,17 +11,17 @@ __pycache__/
 .coverage
 htmlcov/
 *.db
-.agent-p/
-# Legacy RAT state dir (left in place by older checkouts)
 .rat/
+# Agent-P state dir name (Dec 2026), left in place by older checkouts
+.agent-p/
 build/
 dist/
 *.dmg
 
 # Pinned models restored by tools
-agent_p/assets/translation/*/model/
-agent_p/assets/translation/*/sentencepiece.model
-agent_p/assets/embedding/models--*/
+rat/assets/translation/*/model/
+rat/assets/translation/*/sentencepiece.model
+rat/assets/embedding/models--*/
 
 # Benchmark data and generated runs
 data/

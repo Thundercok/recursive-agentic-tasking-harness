@@ -1,4 +1,4 @@
-from agent_p_core.routing_log import append_routing, error_report, read_routing, snippet
+from rat_core.routing_log import append_routing, error_report, read_routing, snippet
 
 
 def _row(tmp_path, **kw):

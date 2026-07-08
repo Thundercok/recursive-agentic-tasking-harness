@@ -1,0 +1,67 @@
+"""Routing decision log: one row per turn, so local-vs-cloud routing can be labeled and measured later.
+
+Stores a short redacted prompt snippet (never the full prompt) in routing.jsonl, apart from runlog.jsonl.
+`label` is empty until a human fills it: "local" (should have stayed local) or "cloud" (needed the cloud lane).
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rat_core.secret_guard import find_secrets, redact
+
+SNIPPET_CHARS = 200
+
+
+def snippet(prompt: str) -> str:
+    text = " ".join((prompt or "").split())[:SNIPPET_CHARS]
+    return redact(text, find_secrets(text))
+
+
+def append_routing(path: Path, *, turn_id: str, prompt: str, intent: str, route_agent: str, route_reason: str,
+                   triaged_local: bool, epistemic_label: str, escalated: bool, final_agent: str,
+                   completed: bool | None, notes: tuple[str, ...] = ()) -> None:
+    row = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "turn_id": turn_id,
+        "prompt_snippet": snippet(prompt),
+        "prompt_chars": len(prompt or ""),
+        "intent": intent,
+        "route_agent": route_agent,
+        "route_reason": route_reason,
+        "triaged_local": triaged_local,
+        "epistemic_label": epistemic_label,
+        "escalated": escalated,
+        "final_agent": final_agent,
+        "completed": completed,
+        "notes": list(notes),
+        "label": "",
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def read_routing(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def error_report(rows: list[dict]) -> dict:
+    """Routing error rates over labeled rows. Both error directions, plus how many rows are still unlabeled."""
+    labeled = [r for r in rows if r.get("label") in ("local", "cloud")]
+    went_local = [r for r in labeled if r["triaged_local"] and not r["escalated"]]
+    went_cloud = [r for r in labeled if not r["triaged_local"] or r["escalated"]]
+    local_wrong = [r for r in went_local if r["label"] == "cloud"]
+    cloud_wasted = [r for r in went_cloud if r["label"] == "local"]
+    return {
+        "rows": len(rows),
+        "labeled": len(labeled),
+        "unlabeled": len(rows) - len(labeled),
+        "went_local": len(went_local),
+        "local_should_have_been_cloud": len(local_wrong),
+        "went_cloud": len(went_cloud),
+        "cloud_could_have_been_local": len(cloud_wasted),
+    }

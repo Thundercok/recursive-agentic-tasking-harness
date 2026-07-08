@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, FileText, Image as ImageIcon, Paperclip, Square, X } from 'lucide-react';
 import type {
-  AgentPCoreAgentName,
-  AgentPCoreLaneSelection,
-  AgentPCoreModelOption,
+  RatCoreAgentName,
+  RatCoreLaneSelection,
+  RatCoreModelOption,
   RuntimeStatusItem,
-} from '../engine/agentPCoreBridge';
+} from '../engine/ratCoreBridge';
 import { resolveComposerShortcuts } from '../engine/composerShortcuts';
 import { formatAskComposerPlaceholder, type YouDecideAsk } from '../engine/youDecide';
 import type { MessageAttachment } from '../engine/workspaceStore';
-import type { AgentPCoreEffortLevel, AgentPCoreSessionMode } from '../hooks/useAgentPCore';
+import type { RatCoreEffortLevel, RatCoreSessionMode } from '../hooks/useRatCore';
 import type { ExternalToolSlashCommand } from '../tools/registry';
 import {
   ComposerLeftPopovers,
@@ -28,21 +28,21 @@ interface MessageComposerProps {
   onAttachFiles: (files: FileList) => void;
   onRemoveAttachment: (id: string) => void;
   routeHint: string | null;
-  sessionMode: AgentPCoreSessionMode;
-  onChangeMode: (mode: AgentPCoreSessionMode) => void;
+  sessionMode: RatCoreSessionMode;
+  onChangeMode: (mode: RatCoreSessionMode) => void;
   onCycleMode: () => void;
-  pinnedLane: AgentPCoreLaneSelection;
-  onSelectLane: (lane: AgentPCoreLaneSelection) => void;
+  pinnedLane: RatCoreLaneSelection;
+  onSelectLane: (lane: RatCoreLaneSelection) => void;
   selectedModel: string;
-  availableModels: AgentPCoreModelOption[];
+  availableModels: RatCoreModelOption[];
   onSelectModel: (model: string) => void;
-  effort: AgentPCoreEffortLevel;
-  onSelectEffort: (effort: AgentPCoreEffortLevel) => void;
+  effort: RatCoreEffortLevel;
+  onSelectEffort: (effort: RatCoreEffortLevel) => void;
   raceMode: boolean;
-  raceLanes: AgentPCoreAgentName[];
+  raceLanes: RatCoreAgentName[];
   runtimes: RuntimeStatusItem[];
   onToggleRaceMode: () => void;
-  onToggleRaceLane: (lane: AgentPCoreAgentName) => void;
+  onToggleRaceLane: (lane: RatCoreAgentName) => void;
   toolSlashHints: ExternalToolSlashCommand[];
   onOpenPalette: () => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -67,8 +67,8 @@ const CORE_SLASH_HINTS: ExternalToolSlashCommand[] = [
   { cmd: '/vitals', desc: 'Open Health & Quotas drawer' },
   { cmd: '/history', desc: 'Open Run History & Diff ledger' },
   { cmd: '/evolve', desc: 'Open Evolve diagnostics & proposals' },
-  { cmd: '/p status', desc: 'Check local workspace & CLI status' },
-  { cmd: '/p help', desc: 'Show full Agent-P command guide' },
+  { cmd: '/rat status', desc: 'Check local workspace & CLI status' },
+  { cmd: '/rat help', desc: 'Show full RAT command guide' },
 ];
 
 export function MessageComposer({
@@ -351,7 +351,7 @@ export function MessageComposer({
             role="listbox"
             aria-label="Slash commands"
             data-testid="composer-slash-menu"
-            className="agent-p-paper-sheet agent-p-popover-in absolute bottom-full left-4 right-4 z-30 mx-auto mb-2 max-w-[820px] overflow-hidden rounded-xl py-1"
+            className="rat-paper-sheet rat-popover-in absolute bottom-full left-4 right-4 z-30 mx-auto mb-2 max-w-[820px] overflow-hidden rounded-xl py-1"
           >
             {matchingSlashes.map((item, idx) => {
               const active = idx === clampedSlashIdx;
@@ -386,7 +386,7 @@ export function MessageComposer({
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
           data-dragging={dragging ? 'true' : undefined}
-          className="agent-p-composer-well"
+          className="rat-composer-well"
         >
           {/* Diet bypass / paused strip */}
           {(bypassDietNextTurn || dietPaused) && (
@@ -471,7 +471,7 @@ export function MessageComposer({
           {/* Tight Control Rail + Primary Actions */}
           <div
             ref={toolbarRef}
-            className="agent-p-composer-rail flex items-center justify-between gap-2 px-3 py-2"
+            className="rat-composer-rail flex items-center justify-between gap-2 px-3 py-2"
           >
             <ComposerLeftPopovers
               openMenu={openMenu}
@@ -511,7 +511,7 @@ export function MessageComposer({
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach files or images"
                 aria-label="Attach files or images"
-                className="agent-p-sticker-btn h-8 w-8 p-0 text-[var(--ink-secondary)]"
+                className="rat-sticker-btn h-8 w-8 p-0 text-[var(--ink-secondary)]"
               >
                 <Paperclip className="h-3.5 w-3.5" />
               </button>
@@ -533,7 +533,7 @@ export function MessageComposer({
                   onClick={onStopStreaming}
                   aria-label="Stop generation (Esc)"
                   title="Stop generation (Esc)"
-                  className="agent-p-hand-btn agent-p-hand-btn-danger h-8 px-3 text-[12.5px]"
+                  className="rat-hand-btn rat-hand-btn-danger h-8 px-3 text-[12.5px]"
                 >
                   <Square className="h-3 w-3 fill-current" />
                   <span>Stop</span>
@@ -546,7 +546,7 @@ export function MessageComposer({
                   onClick={onSubmit}
                   aria-label={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
                   title={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
-                  className={`agent-p-hand-btn agent-p-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
+                  className={`rat-hand-btn rat-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
                     showAdaptiveActionText ? 'px-3 text-[12.5px]' : 'w-8 p-0'
                   }`}
                 >

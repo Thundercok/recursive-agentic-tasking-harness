@@ -15,10 +15,10 @@ import {
   formatQuotaCompact,
   formatTokensCompact,
   resolveActiveRuntime,
-  type AgentPCoreLaneSelection,
-  type AgentPCoreStatus,
+  type RatCoreLaneSelection,
+  type RatCoreStatus,
   type RawLogPreview,
-} from '../engine/agentPCoreBridge';
+} from '../engine/ratCoreBridge';
 import { MarkdownPreview } from './MarkdownPreview';
 import { AnsiOutputView } from './AnsiOutputView';
 
@@ -26,8 +26,8 @@ interface ExecutionInspectorProps {
   open: boolean;
   onClose: () => void;
   message: ConversationMessage | null;
-  status: AgentPCoreStatus | null;
-  pinnedLane: AgentPCoreLaneSelection;
+  status: RatCoreStatus | null;
+  pinnedLane: RatCoreLaneSelection;
   rawPreview: RawLogPreview | null;
   loadingRaw: boolean;
   onFetchRawLog: (taskId: string) => void;
@@ -87,7 +87,7 @@ export function ExecutionInspector({
 
       <aside
         data-testid="execution-inspector"
-        className="agent-p-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[380px] flex-col overflow-hidden text-[12.5px]"
+        className="rat-sheet workspace-fade-in relative z-10 flex h-full w-full max-w-[380px] flex-col overflow-hidden text-[12.5px]"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
           <span className="font-display text-[15.5px] font-semibold leading-none text-[var(--ink)]">
@@ -110,7 +110,7 @@ export function ExecutionInspector({
                 Nothing inspected yet
               </p>
               <p className="leading-relaxed">
-                Send a message, run a <code className="font-mono-tabular text-[11.5px]">/p</code> command, or click <strong className="font-medium text-[var(--ink)]">Inspect</strong> on any reply to review routing, process exit, verification, and diffs.
+                Send a message, run a <code className="font-mono-tabular text-[11.5px]">/rat</code> command, or click <strong className="font-medium text-[var(--ink)]">Inspect</strong> on any reply to review routing, process exit, verification, and diffs.
               </p>
             </div>
           ) : (

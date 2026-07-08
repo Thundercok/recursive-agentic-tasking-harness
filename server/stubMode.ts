@@ -5,7 +5,7 @@ import type { AskPassagePayload } from './localPythonAi.ts';
 import type { TokenDietLedger } from '../src/engine/tokenDiet.ts';
 
 const STUB_MODE_FILE = resolveContainedPath('.rat_stub_mode.json');
-export const STUB_MODEL_LABEL = 'stub/agent-p-local';
+export const STUB_MODEL_LABEL = 'stub/rat-local';
 
 interface StubModeDiskState {
   enabled: boolean;
@@ -43,7 +43,7 @@ function writeStubModeDisk(enabled: boolean): void {
 let cachedStubMode: boolean | null = null;
 
 export function isStubModeEnabled(): boolean {
-  const envVal = parseBoolEnv(process.env.AGENT_P_STUB_MODE);
+  const envVal = parseBoolEnv(process.env.RAT_STUB_MODE);
   if (envVal !== null) return envVal;
   if (cachedStubMode !== null) return cachedStubMode;
   const diskVal = readStubModeDisk();
@@ -67,7 +67,7 @@ export function setStubModeEnabled(enabled: boolean): boolean {
 
 export function registerStubModeRoutes(app: Express): void {
   app.get('/api/stub-mode', (_req, res) => {
-    const envOverride = parseBoolEnv(process.env.AGENT_P_STUB_MODE);
+    const envOverride = parseBoolEnv(process.env.RAT_STUB_MODE);
     res.json({
       ok: true,
       enabled: isStubModeEnabled(),
@@ -82,13 +82,13 @@ export function registerStubModeRoutes(app: Express): void {
       res.status(400).json({ ok: false, error: 'Field "enabled" (boolean) is required.' });
       return;
     }
-    const envOverride = parseBoolEnv(process.env.AGENT_P_STUB_MODE);
+    const envOverride = parseBoolEnv(process.env.RAT_STUB_MODE);
     if (envOverride !== null) {
       res.status(409).json({
         ok: false,
         enabled: envOverride,
         lockedByEnv: true,
-        error: 'Stubs mode is currently locked by the AGENT_P_STUB_MODE environment variable.',
+        error: 'Stubs mode is currently locked by the RAT_STUB_MODE environment variable.',
       });
       return;
     }
@@ -556,7 +556,7 @@ function extractUserPromptFromFramed(raw: string): string {
   if (markerIdx >= 0) {
     text = text.slice(markerIdx + marker.length).trim();
   } else {
-    // Strip leading [REPLY STYLE: ...] and [MODE: ...] blocks injected by agent_p_core
+    // Strip leading [REPLY STYLE: ...] and [MODE: ...] blocks injected by rat_core
     while (/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]/.test(text)) {
       text = text.replace(/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]\s*/, '').trim();
     }
@@ -573,9 +573,9 @@ export function buildStubTerminalGeminiReply(prompt: string, model?: string): {
   return {
     model: model ? `stub/${model}` : STUB_MODEL_LABEL,
     text: [
-      `[agent-p stub] Received: "${snippet}"`,
+      `[rat stub] Received: "${snippet}"`,
       '- Stubs Mode is ON (0 paid API calls).',
-      '- Real bash PTY, `p` TUI, and window resizing are live.',
+      '- Real bash PTY, `rat` TUI, and window resizing are live.',
     ].join('\n'),
   };
 }

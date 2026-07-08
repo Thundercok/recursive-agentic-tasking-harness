@@ -1,30 +1,30 @@
 import type { VerifierVerdictStatus } from './caseContract';
 import { normalizeCaseReport } from './caseContract';
 import {
-  AGENT_P_CORE_LANES,
+  RAT_CORE_LANES,
   type ChatHealthState,
   type DiffStats,
   type EvolveAgentStat,
   type PrepaidQuotaEvent,
   type PrepaidQuotaSnapshot,
-  type AgentPCoreAgentName,
-  type AgentPCoreChatHealth,
-  type AgentPCoreDietSavings,
-  type AgentPCoreEvolveReport,
-  type AgentPCoreHealthSyndrome,
-  type AgentPCoreHistoryResponse,
-  type AgentPCoreLaneSelection,
-  type AgentPCoreRaceCandidate,
-  type AgentPCoreRunResponse,
-  type AgentPCoreStatus,
-  type AgentPCoreVitals,
+  type RatCoreAgentName,
+  type RatCoreChatHealth,
+  type RatCoreDietSavings,
+  type RatCoreEvolveReport,
+  type RatCoreHealthSyndrome,
+  type RatCoreHistoryResponse,
+  type RatCoreLaneSelection,
+  type RatCoreRaceCandidate,
+  type RatCoreRunResponse,
+  type RatCoreStatus,
+  type RatCoreVitals,
   type RunLogEntryItem,
   type RuntimeStatusItem,
   type SessionVitalsItem,
-} from './agentPCoreTypes';
+} from './ratCoreTypes';
 import type { DietStrategyId, TokenDietEvent } from './tokenDiet';
 
-const VALID_LANES_SET = new Set<string>(AGENT_P_CORE_LANES);
+const VALID_LANES_SET = new Set<string>(RAT_CORE_LANES);
 
 export function computeDiffStats(diffText: string | null | undefined): DiffStats {
   if (!diffText || !diffText.trim()) {
@@ -48,7 +48,7 @@ export function computeDiffStats(diffText: string | null | undefined): DiffStats
   return { files: files.size, additions, deletions };
 }
 
-export function isValidAgentPCoreAgent(value: string): value is AgentPCoreAgentName {
+export function isValidRatCoreAgent(value: string): value is RatCoreAgentName {
   return VALID_LANES_SET.has(value);
 }
 
@@ -108,7 +108,7 @@ export function formatQuotaCompact(rt: RuntimeStatusItem | null | undefined): st
   return rt.healthy ? 'ready' : rt.note || 'limited';
 }
 
-export function formatVitalsCompact(vitals: AgentPCoreVitals | null): string {
+export function formatVitalsCompact(vitals: RatCoreVitals | null): string {
   if (!vitals || !vitals.available || vitals.sessions.length === 0) {
     return 'no session';
   }
@@ -118,8 +118,8 @@ export function formatVitalsCompact(vitals: AgentPCoreVitals | null): string {
 }
 
 export function resolveActiveRuntime(
-  status: AgentPCoreStatus | null,
-  pinnedLane: AgentPCoreLaneSelection
+  status: RatCoreStatus | null,
+  pinnedLane: RatCoreLaneSelection
 ): RuntimeStatusItem | null {
   if (!status || status.runtimes.length === 0) return null;
   if (pinnedLane !== 'auto') {
@@ -145,11 +145,11 @@ export function resolveActiveRuntime(
 
 export function validateRaceLanes(
   lanes: string[]
-): { ok: true; lanes: AgentPCoreAgentName[] } | { ok: false; error: string } {
-  const unique: AgentPCoreAgentName[] = [];
+): { ok: true; lanes: RatCoreAgentName[] } | { ok: false; error: string } {
+  const unique: RatCoreAgentName[] = [];
   for (const raw of lanes) {
     const clean = raw.trim().toLowerCase();
-    if (!isValidAgentPCoreAgent(clean)) {
+    if (!isValidRatCoreAgent(clean)) {
       return { ok: false, error: `Invalid lane "${raw}".` };
     }
     if (!unique.includes(clean)) {
@@ -174,7 +174,7 @@ function asVerdict(v: unknown): VerifierVerdictStatus {
   return 'low';
 }
 
-function normalizeAgentPCoreChatHealth(raw: unknown): AgentPCoreChatHealth | null {
+function normalizeRatCoreChatHealth(raw: unknown): RatCoreChatHealth | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const level: ChatHealthState =
@@ -191,7 +191,7 @@ function normalizeAgentPCoreChatHealth(raw: unknown): AgentPCoreChatHealth | nul
     typeof obj.syndrome === 'string' && validSyndromes.has(obj.syndrome)
       ? obj.syndrome
       : 'healthy'
-  ) as AgentPCoreHealthSyndrome;
+  ) as RatCoreHealthSyndrome;
   return {
     level,
     score: Math.max(0, Math.min(100, Math.round(Number(obj.score) || 100))),
@@ -216,7 +216,7 @@ const VALID_DIET_STRATEGIES = new Set<DietStrategyId>([
   'compaction',
 ]);
 
-export function normalizeAgentPCoreDietSavings(raw: unknown): AgentPCoreDietSavings | null {
+export function normalizeRatCoreDietSavings(raw: unknown): RatCoreDietSavings | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const lean = Math.max(0, Math.round(Number(obj.lean_saved_tokens) || 0));
@@ -272,11 +272,11 @@ export function normalizeAgentPCoreDietSavings(raw: unknown): AgentPCoreDietSavi
   };
 }
 
-export function normalizeAgentPCoreStatus(raw: unknown): AgentPCoreStatus {
+export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
   if (!raw || typeof raw !== 'object') {
     return {
       available: false,
-      reason: 'agent_p_core did not respond',
+      reason: 'rat_core did not respond',
       auto_triage: true,
       local_model: 'qwen3:4b-instruct',
       credits: null,
@@ -321,8 +321,8 @@ export function normalizeAgentPCoreStatus(raw: unknown): AgentPCoreStatus {
     credits: asNumberOrNull(obj.credits),
     lean_mode: obj.lean_mode !== false,
     assist_mode: obj.assist_mode !== false,
-    chat_health: normalizeAgentPCoreChatHealth(obj.chat_health),
-    diet_savings: normalizeAgentPCoreDietSavings(obj.diet_savings),
+    chat_health: normalizeRatCoreChatHealth(obj.chat_health),
+    diet_savings: normalizeRatCoreDietSavings(obj.diet_savings),
     route:
       routeObj && typeof routeObj.agent === 'string'
         ? {
@@ -335,7 +335,7 @@ export function normalizeAgentPCoreStatus(raw: unknown): AgentPCoreStatus {
   };
 }
 
-export function normalizeAgentPCoreVitals(raw: unknown): AgentPCoreVitals {
+export function normalizeRatCoreVitals(raw: unknown): RatCoreVitals {
   if (!raw || typeof raw !== 'object') {
     return {
       available: false,
@@ -379,7 +379,7 @@ export function normalizeAgentPCoreVitals(raw: unknown): AgentPCoreVitals {
   };
 }
 
-export function normalizeAgentPCoreHistory(raw: unknown): AgentPCoreHistoryResponse {
+export function normalizeRatCoreHistory(raw: unknown): RatCoreHistoryResponse {
   if (!raw || typeof raw !== 'object') {
     return { available: false, entries: [], reason: 'history unavailable' };
   }
@@ -407,7 +407,7 @@ export function normalizeAgentPCoreHistory(raw: unknown): AgentPCoreHistoryRespo
   };
 }
 
-export function normalizeAgentPCoreEvolve(raw: unknown): AgentPCoreEvolveReport {
+export function normalizeRatCoreEvolve(raw: unknown): RatCoreEvolveReport {
   if (!raw || typeof raw !== 'object') {
     return {
       available: false,
@@ -447,12 +447,12 @@ export function normalizeAgentPCoreEvolve(raw: unknown): AgentPCoreEvolveReport 
   };
 }
 
-export function normalizeAgentPCoreRunResponse(raw: unknown): AgentPCoreRunResponse {
+export function normalizeRatCoreRunResponse(raw: unknown): RatCoreRunResponse {
   if (!raw || typeof raw !== 'object') {
     return { ok: false, available: false, mode: 'unavailable', reason: 'no response received' };
   }
   const obj = raw as Record<string, unknown>;
-  const normalizeCand = (c: Record<string, unknown>): AgentPCoreRaceCandidate => ({
+  const normalizeCand = (c: Record<string, unknown>): RatCoreRaceCandidate => ({
     task_id: typeof c.task_id === 'string' ? c.task_id : '',
     agent: typeof c.agent === 'string' ? c.agent : 'unknown',
     version: typeof c.version === 'string' ? c.version : '',
@@ -493,7 +493,7 @@ export function normalizeAgentPCoreRunResponse(raw: unknown): AgentPCoreRunRespo
       normalizeCaseReport(
         obj.case_report,
         winner?.task_id || `case-${Date.now().toString(36)}`,
-        winner?.agent || 'agent_p_core'
+        winner?.agent || 'rat_core'
       ) ?? undefined,
   };
 }

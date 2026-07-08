@@ -246,7 +246,7 @@ export function AnsiOutputView({
             type="button"
             data-testid="ansi-jump-latest"
             onClick={handleJumpToLatest}
-            className="agent-p-hand-btn agent-p-hand-btn-primary absolute bottom-3 right-3 z-20 h-7 px-3 font-mono-tabular text-[11px]"
+            className="rat-hand-btn rat-hand-btn-primary absolute bottom-3 right-3 z-20 h-7 px-3 font-mono-tabular text-[11px]"
           >
             <ArrowDown className="h-3 w-3" />
             <span>

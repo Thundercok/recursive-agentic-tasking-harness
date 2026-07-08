@@ -1,0 +1,197 @@
+"""Per-chat token/cost budget circuit breaker, 80% dock warning, and auto-downgrade."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+from rat_core.jsonio import atomic_write_json
+from rat_core.lanes import quota_pool
+
+ExceedAction = Literal["ask", "downgrade", "block"]
+
+
+class BudgetExceededError(RuntimeError):
+    """Raised when a chat hits its hard token cap (`on_exceed == 'block'`)."""
+
+
+@dataclass(frozen=True)
+class ChatBudget:
+    cap_tokens: int | None = None
+    warn_pct: int = 80
+    on_exceed: ExceedAction = "ask"
+    downgrade_lane: str = "agy-cheap"
+
+
+@dataclass(frozen=True)
+class BudgetEvaluation:
+    cap_tokens: int | None
+    spent_tokens: int
+    pct_used: float
+    level: Literal["ok", "warn", "exceeded"]
+    on_exceed: ExceedAction
+    should_auto_downgrade: bool = False
+    target_downgrade_lane: str | None = None
+    blocked: bool = False
+    prompt_needed: bool = False
+    quota_note: str = ""
+
+
+def _budget_file(store, project_dir: Path, chat_id: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
+    return store._project_dir(project_dir) / f"{safe}.budget.json"
+
+
+def load_chat_budget(store, project_dir: Path, chat_id: str = "default") -> ChatBudget:
+    fp = _budget_file(store, project_dir, chat_id)
+    if not fp.is_file():
+        return ChatBudget()
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            return ChatBudget()
+        cap = d.get("cap_tokens")
+        warn_pct = int(d.get("warn_pct") or 80)
+        on_exceed_raw = str(d.get("on_exceed") or "ask").strip().lower()
+        on_exceed: ExceedAction = on_exceed_raw if on_exceed_raw in ("ask", "downgrade", "block") else "ask"  # type: ignore[assignment]
+        lane = str(d.get("downgrade_lane") or "agy-cheap").strip() or "agy-cheap"
+        return ChatBudget(
+            cap_tokens=int(cap) if isinstance(cap, int) and cap > 0 else None,
+            warn_pct=max(10, min(99, warn_pct)),
+            on_exceed=on_exceed,
+            downgrade_lane=lane,
+        )
+    except (OSError, ValueError, TypeError):
+        return ChatBudget()
+
+
+def save_chat_budget(store, project_dir: Path, chat_id: str, budget: ChatBudget) -> Path:
+    fp = _budget_file(store, project_dir, chat_id)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(fp, asdict(budget))
+    return fp
+
+
+def clear_chat_budget(store, project_dir: Path, chat_id: str) -> None:
+    _budget_file(store, project_dir, chat_id).unlink(missing_ok=True)
+
+
+def parse_token_amount(raw: str) -> int | None:
+    s = raw.strip().lower().replace(",", "").replace("_", "")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km]?)", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2)
+    mult = 1_000_000 if unit == "m" else (1_000 if unit == "k" else 1)
+    res = int(round(val * mult))
+    return res if res > 0 else None
+
+
+def chat_spent_tokens(store, project_dir: Path, chat_id: str = "default") -> int:
+    """Cumulative tokens spent across all turns in `chat_id` (actual tokens, falling back to prompt+reply est)."""
+    turns = store.load_turns(project_dir, chat_id=chat_id, limit=0)
+    total = 0
+    for t in turns:
+        if isinstance(t.tokens, int) and t.tokens > 0:
+            total += t.tokens
+        elif isinstance(t.breakdown, dict) and isinstance(t.breakdown.get("total"), int):
+            total += int(t.breakdown["total"])
+        else:
+            total += max(1, (len(t.prompt or "") + len(t.response or "")) // 4)
+    return total
+
+
+def resolve_downgrade_lane(engine, preferred_lane: str) -> str:
+    """Pick the configured cheap lane if available, falling back to `ollama`."""
+    try:
+        dec = engine.choose_agent(preferred=preferred_lane)
+        return dec.agent
+    except Exception:
+        pass
+    if preferred_lane != "ollama":
+        try:
+            dec = engine.choose_agent(preferred="ollama")
+            return dec.agent
+        except Exception:
+            pass
+    return "ollama"
+
+
+def _quota_warning_for_lane(store, lane: str | None, model: str | None = None) -> str:
+    if not lane or lane in ("ollama",):
+        return ""
+    pool = quota_pool(lane, model)
+    if not pool:
+        return ""
+    try:
+        if pool == "claude":
+            h5, d7 = store.read_claude_limits()
+        else:
+            d7, h5 = store.effective_agy_quota(pool)
+        vals = [v for v in (d7, h5) if isinstance(v, (int, float))]
+        if vals and min(vals) <= 20.0:
+            return f"{pool} quota low ({min(vals):.0f}% left)"
+    except Exception:
+        pass
+    return ""
+
+
+def evaluate_chat_budget(
+    store,
+    project_dir: Path,
+    chat_id: str,
+    *,
+    engine=None,
+    lane: str | None = None,
+    model: str | None = None,
+    task_tier: str = "routine",
+) -> BudgetEvaluation:
+    cfg = load_chat_budget(store, project_dir, chat_id)
+    spent = chat_spent_tokens(store, project_dir, chat_id)
+    quota_note = _quota_warning_for_lane(store, lane, model)
+    if cfg.cap_tokens is None or cfg.cap_tokens <= 0:
+        return BudgetEvaluation(
+            cap_tokens=None,
+            spent_tokens=spent,
+            pct_used=0.0,
+            level="ok",
+            on_exceed=cfg.on_exceed,
+            quota_note=quota_note,
+        )
+
+    pct = round((spent / cfg.cap_tokens) * 100.0, 1)
+    if spent >= cfg.cap_tokens:
+        level: Literal["ok", "warn", "exceeded"] = "exceeded"
+    elif pct >= cfg.warn_pct:
+        level = "warn"
+    else:
+        level = "ok"
+
+    already_cheap = lane in ("ollama", cfg.downgrade_lane)
+    routine_warn_downgrade = (
+        level == "warn"
+        and cfg.on_exceed == "downgrade"
+        and task_tier in ("light", "routine")
+        and not already_cheap
+    )
+    exceeded_downgrade = level == "exceeded" and cfg.on_exceed == "downgrade" and not already_cheap
+    should_downgrade = routine_warn_downgrade or exceeded_downgrade
+    target_lane = None
+    if should_downgrade:
+        target_lane = resolve_downgrade_lane(engine, cfg.downgrade_lane) if engine is not None else cfg.downgrade_lane
+
+    return BudgetEvaluation(
+        cap_tokens=cfg.cap_tokens,
+        spent_tokens=spent,
+        pct_used=pct,
+        level=level,
+        on_exceed=cfg.on_exceed,
+        should_auto_downgrade=should_downgrade,
+        target_downgrade_lane=target_lane,
+        blocked=(level == "exceeded" and cfg.on_exceed == "block"),
+        prompt_needed=(level == "exceeded" and cfg.on_exceed == "ask"),
+        quota_note=quota_note,
+    )

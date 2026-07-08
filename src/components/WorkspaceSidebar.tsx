@@ -23,7 +23,7 @@ import type {
   WorkspaceConversation,
   WorkspaceProject,
 } from '../engine/workspaceStore';
-import type { RunLogEntryItem } from '../engine/agentPCoreBridge';
+import type { RunLogEntryItem } from '../engine/ratCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
 import type { ExternalToolId, ExternalToolManifest } from '../tools/registry';
 import { HardwareLed } from './HardwareOrnaments';
@@ -142,7 +142,7 @@ export function WorkspaceSidebar({
             data-testid="sidebar-new-chat"
             onClick={onCreateConversation}
             title="New thread"
-            className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-2.5 text-[12px]"
+            className="rat-hand-btn rat-hand-btn-primary h-7 px-2.5 text-[12px]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New</span>
@@ -153,7 +153,7 @@ export function WorkspaceSidebar({
             onClick={onCollapse}
             aria-label="Collapse sidebar"
             title="Collapse sidebar (⌘B)"
-            className="agent-p-sticker-btn h-7 w-7 p-0"
+            className="rat-sticker-btn h-7 w-7 p-0"
           >
             <PanelLeftClose className="h-3.5 w-3.5" />
           </button>
@@ -163,7 +163,7 @@ export function WorkspaceSidebar({
       {/* Project Switcher Bay */}
       <div className="owca-seam-b shrink-0 px-3.5 py-2.5">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+          <span className="rat-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
             Project
           </span>
           <button
@@ -211,7 +211,7 @@ export function WorkspaceSidebar({
             <button
               type="submit"
               data-testid="new-project-submit"
-              className="agent-p-hand-btn agent-p-hand-btn-primary h-7 w-7 shrink-0 p-0"
+              className="rat-hand-btn rat-hand-btn-primary h-7 w-7 shrink-0 p-0"
               aria-label="Save project"
             >
               <Check className="h-3.5 w-3.5" />
@@ -223,7 +223,7 @@ export function WorkspaceSidebar({
       {/* Scrollable Threads + Recent Runs */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 pt-2.5">
         <div className="mb-1.5 flex items-center justify-between px-1">
-          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+          <span className="rat-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
             {showArchived ? 'Archived threads' : 'Threads'}
           </span>
           {(archivedCount > 0 || showArchived) && (
@@ -301,7 +301,7 @@ export function WorkspaceSidebar({
                           onDeleteConversation(conv.id);
                           setConfirmDeleteId(null);
                         }}
-                        className="agent-p-hand-btn agent-p-hand-btn-danger h-6 px-2 text-[11px]"
+                        className="rat-hand-btn rat-hand-btn-danger h-6 px-2 text-[11px]"
                       >
                         Delete
                       </button>
@@ -381,7 +381,7 @@ export function WorkspaceSidebar({
         {topRuns.length > 0 && (
           <div className="owca-seam-t mt-2 shrink-0 pt-2.5 pb-1">
             <div className="mb-1 flex items-center justify-between px-1">
-              <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+              <span className="rat-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
                 Recent runs
               </span>
               <Activity className="h-3 w-3 text-[var(--muted)]" aria-hidden="true" />
@@ -432,7 +432,7 @@ export function WorkspaceSidebar({
         className="owca-seam-t shrink-0 px-2.5 py-2.5"
       >
         <div className="mb-1.5 flex items-center justify-between px-1">
-          <span className="agent-p-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
+          <span className="rat-engraved-text text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--muted)]">
             External tools
           </span>
           <button
@@ -539,7 +539,7 @@ export function WorkspaceSidebar({
             onClick={onExportWorkspace}
             title="Export workspace JSON backup"
             aria-label="Export workspace JSON backup"
-            className="agent-p-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
+            className="rat-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
           >
             <Download className="h-3 w-3" />
             <span>Export</span>
@@ -550,7 +550,7 @@ export function WorkspaceSidebar({
             onClick={() => importInputRef.current?.click()}
             title="Import workspace JSON backup"
             aria-label="Import workspace JSON backup"
-            className="agent-p-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
+            className="rat-sticker-btn h-6 gap-1 px-1.5 text-[10.5px]"
           >
             <Upload className="h-3 w-3" />
             <span>Import</span>

@@ -3,9 +3,9 @@ import json
 import sys
 from pathlib import Path
 
-from agent_p_core.routing_log import error_report, read_routing
+from rat_core.routing_log import error_report, read_routing
 
-PATH = Path.home() / ".local" / "state" / "agent-p" / "routing.jsonl"
+PATH = Path.home() / ".local" / "state" / "rat" / "routing.jsonl"
 
 
 def main() -> None:

@@ -5,12 +5,12 @@ import { JSON_VIEW_COMMANDS, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
 import {
-  buildAgentPCoreRunScript,
-  parseAgentPCoreRunBody,
+  buildRatCoreRunScript,
+  parseRatCoreRunBody,
   sanitizeArgv,
   type PythonRunnerConfig,
-  type createAgentPCoreExecutors,
-} from './agentPCoreExecutors.ts';
+  type createRatCoreExecutors,
+} from './ratCoreExecutors.ts';
 import {
   buildStubCoreRunResult,
   isStubModeEnabled,
@@ -39,7 +39,7 @@ async function runServerGeminiSingleFallback(
       model: MODEL,
       contents: prompt,
       config: {
-        systemInstruction: `You are the Gemini agent inside Agent-P Desk. ${modeDirective} Reply in crisp English unless the user explicitly writes in another language. Use fenced code blocks when sharing code. Never fabricate git diffs or command outputs. No emojis.`,
+        systemInstruction: `You are the Gemini agent inside RAT Desk. ${modeDirective} Reply in crisp English unless the user explicitly writes in another language. Use fenced code blocks when sharing code. Never fabricate git diffs or command outputs. No emojis.`,
       },
     });
     const text = (response.text ?? '').trim() || '(no output)';
@@ -95,16 +95,16 @@ async function runServerGeminiSingleFallback(
   }
 }
 
-export function registerAgentPCoreExecutionRoutes(
+export function registerRatCoreExecutionRoutes(
   app: Express,
   pythonRunner: PythonRunnerConfig | null,
-  executors: ReturnType<typeof createAgentPCoreExecutors>
+  executors: ReturnType<typeof createRatCoreExecutors>
 ): void {
-  const { runAgentPCorePython, runAgentPCorePythonStream } = executors;
+  const { runRatCorePython, runRatCorePythonStream } = executors;
 
   // 1. Execute single routed/pinned run OR multi-agent --race on isolated worktrees (JSON)
-  app.post('/api/agent-p-core/run', async (req, res) => {
-    const parsed = parseAgentPCoreRunBody(req.body);
+  app.post('/api/rat-core/run', async (req, res) => {
+    const parsed = parseRatCoreRunBody(req.body);
     if (!parsed.ok) {
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
       return;
@@ -117,9 +117,9 @@ export function registerAgentPCoreExecutionRoutes(
       return;
     }
 
-    const script = buildAgentPCoreRunScript(false);
+    const script = buildRatCoreRunScript(false);
 
-    const result = await runAgentPCorePython(
+    const result = await runRatCorePython(
       script,
       { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
       125000
@@ -128,7 +128,7 @@ export function registerAgentPCoreExecutionRoutes(
     const rawData = result.ok
       ? (result.data as { schema?: string; ok?: boolean; operation?: string; payload?: Record<string, unknown>; error?: string; reason?: string; [key: string]: unknown })
       : null;
-    const executionEnvelope = rawData?.schema === 'agent_p.execution/1' ? rawData : null;
+    const executionEnvelope = rawData?.schema === 'rat.execution/1' ? rawData : null;
     const parsedData = executionEnvelope
       ? (executionEnvelope.payload as { ok?: boolean; reason?: string; [key: string]: unknown })
       : rawData;
@@ -156,9 +156,9 @@ export function registerAgentPCoreExecutionRoutes(
     res.json(parsedData);
   });
 
-  // 1b. Live SSE streaming execution with real agent_p_core runtime feedback events
-  app.post('/api/agent-p-core/run/stream', async (req, res) => {
-    const parsed = parseAgentPCoreRunBody(req.body);
+  // 1b. Live SSE streaming execution with real rat_core runtime feedback events
+  app.post('/api/rat-core/run/stream', async (req, res) => {
+    const parsed = parseRatCoreRunBody(req.body);
     if (!parsed.ok) {
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
       return;
@@ -199,9 +199,9 @@ export function registerAgentPCoreExecutionRoutes(
       return;
     }
 
-    const script = buildAgentPCoreRunScript(true);
+    const script = buildRatCoreRunScript(true);
 
-    const result = await runAgentPCorePythonStream(
+    const result = await runRatCorePythonStream(
       script,
       { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
       (evt) => {
@@ -217,7 +217,7 @@ export function registerAgentPCoreExecutionRoutes(
     const rawData = result.ok
       ? (result.data as { schema?: string; ok?: boolean; operation?: string; payload?: Record<string, unknown>; error?: string; reason?: string; [key: string]: unknown })
       : null;
-    const executionEnvelope = rawData?.schema === 'agent_p.execution/1' ? rawData : null;
+    const executionEnvelope = rawData?.schema === 'rat.execution/1' ? rawData : null;
     const parsedData = executionEnvelope
       ? (executionEnvelope.payload as { ok?: boolean; reason?: string; [key: string]: unknown })
       : rawData;
@@ -269,12 +269,12 @@ export function registerAgentPCoreExecutionRoutes(
   });
 
   // 2. Zero-quota structured session handoff
-  app.post('/api/agent-p-core/handoff', async (_req, res) => {
+  app.post('/api/rat-core/handoff', async (_req, res) => {
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.engine import WakeupEngine',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
@@ -295,7 +295,7 @@ export function registerAgentPCoreExecutionRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, { workdir: ROOT_DIR }, 30000);
+    const result = await runRatCorePython(script, { workdir: ROOT_DIR }, 30000);
     if (!result.ok) {
       res.json({
         ok: false,
@@ -312,12 +312,12 @@ export function registerAgentPCoreExecutionRoutes(
   });
 
   // 2b. Zero-quota in-place /trim
-  app.post('/api/agent-p-core/trim', async (_req, res) => {
+  app.post('/api/rat-core/trim', async (_req, res) => {
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.engine import WakeupEngine',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
@@ -334,7 +334,7 @@ export function registerAgentPCoreExecutionRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, { workdir: ROOT_DIR }, 15000);
+    const result = await runRatCorePython(script, { workdir: ROOT_DIR }, 15000);
     if (!result.ok) {
       res.json({
         ok: false,
@@ -350,7 +350,7 @@ export function registerAgentPCoreExecutionRoutes(
   });
 
   // 3. Safe non-destructive reverse-patch check & apply
-  app.post('/api/agent-p-core/undo', async (req, res) => {
+  app.post('/api/rat-core/undo', async (req, res) => {
     const body = (req.body ?? {}) as { patch?: unknown; apply?: unknown };
     const patch = typeof body.patch === 'string' ? body.patch : '';
     const apply = body.apply === true;
@@ -367,7 +367,7 @@ export function registerAgentPCoreExecutionRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from agent_p_core.worktree import undo_patch',
+      'from rat_core.worktree import undo_patch',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'patch = str(payload.get("patch") or "")',
@@ -380,7 +380,7 @@ export function registerAgentPCoreExecutionRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython<{ ok: boolean; applied: boolean; message: string }>(
+    const result = await runRatCorePython<{ ok: boolean; applied: boolean; message: string }>(
       script,
       { workdir: ROOT_DIR, patch, apply },
       15000
@@ -392,13 +392,13 @@ export function registerAgentPCoreExecutionRoutes(
     res.json(result.data);
   });
 
-  // 4. Agent-P Local Python CLI Bridge (agent_p.cli/1 envelope + exit code 0/1/2/3 preservation)
-  app.post('/api/agent-p/exec', async (req, res) => {
+  // 4. RAT Local Python CLI Bridge (rat.cli/1 envelope + exit code 0/1/2/3 preservation)
+  app.post('/api/rat/exec', async (req, res) => {
     const startedAt = Date.now();
     const parsed = sanitizeArgv((req.body as { argv?: unknown })?.argv);
     if (!parsed.ok) {
       res.status(400).json({
-        schema: 'agent_p.cli/1',
+        schema: 'rat.cli/1',
         command: null,
         argv: [],
         ok: false,
@@ -422,7 +422,7 @@ export function registerAgentPCoreExecutionRoutes(
     if (!pythonRunner) {
       res.json({
         bridgeAvailable: false,
-        reason: 'Python Agent-P runner not detected in host environment.',
+        reason: 'Python RAT runner not detected in host environment.',
         command: parsed.command,
         argv: parsed.argv,
       });
@@ -447,7 +447,7 @@ export function registerAgentPCoreExecutionRoutes(
       if (trimmed.startsWith('{')) {
         try {
           const envelope = JSON.parse(trimmed);
-          if (envelope && envelope.schema === 'agent_p.cli/1') {
+          if (envelope && envelope.schema === 'rat.cli/1') {
             res.json({
               bridgeAvailable: true,
               envelope: {
@@ -466,7 +466,7 @@ export function registerAgentPCoreExecutionRoutes(
       res.json({
         bridgeAvailable: true,
         envelope: {
-          schema: 'agent_p.cli/1',
+          schema: 'rat.cli/1',
           command: parsed.command,
           argv: parsed.argv,
           ok: true,
@@ -476,7 +476,7 @@ export function registerAgentPCoreExecutionRoutes(
             schema_version: 1,
             artifact_id: `cli:${parsed.command}`,
             revision: 1,
-            title: `Agent-P ${parsed.argv.join(' ')}`,
+            title: `RAT ${parsed.argv.join(' ')}`,
             blocks: [
               {
                 type: 'details',
@@ -504,7 +504,7 @@ export function registerAgentPCoreExecutionRoutes(
       if (rawStdout.startsWith('{')) {
         try {
           const envelope = JSON.parse(rawStdout);
-          if (envelope && envelope.schema === 'agent_p.cli/1') {
+          if (envelope && envelope.schema === 'rat.cli/1') {
             const numericCode = [0, 1, 2, 3].includes(Number(envelope.exit_code))
               ? Number(envelope.exit_code)
               : 1;
@@ -533,7 +533,7 @@ export function registerAgentPCoreExecutionRoutes(
       if (missingDeps) {
         res.json({
           bridgeAvailable: false,
-          reason: 'Python environment or Agent-P runtime dependencies are not installed in this container.',
+          reason: 'Python environment or RAT runtime dependencies are not installed in this container.',
           command: parsed.command,
           argv: parsed.argv,
           latency_ms: latencyMs,
@@ -546,12 +546,12 @@ export function registerAgentPCoreExecutionRoutes(
       res.json({
         bridgeAvailable: true,
         envelope: {
-          schema: 'agent_p.cli/1',
+          schema: 'rat.cli/1',
           command: parsed.command,
           argv: parsed.argv,
           ok: false,
           exit_code: numericExit,
-          data: { error: stderrText.trim() || execErr.message || 'Agent-P CLI execution failed.' },
+          data: { error: stderrText.trim() || execErr.message || 'RAT CLI execution failed.' },
           view: {
             schema_version: 1,
             artifact_id: `cli:${parsed.command}`,
@@ -562,7 +562,7 @@ export function registerAgentPCoreExecutionRoutes(
                 type: 'summary',
                 data: {
                   title: numericExit === 3 ? 'Refused by guard' : 'Execution error',
-                  text: stderrText.trim() || execErr.message || 'Agent-P CLI execution failed.',
+                  text: stderrText.trim() || execErr.message || 'RAT CLI execution failed.',
                   badge: `exit ${numericExit}`,
                 },
               },

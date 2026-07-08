@@ -1,4 +1,4 @@
-from agent_p_core.pastes import PasteBox, collapse, strip_pasted
+from rat_core.pastes import PasteBox, collapse, strip_pasted
 
 
 def test_short_paste_stays_inline():

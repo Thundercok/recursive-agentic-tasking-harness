@@ -1,26 +1,26 @@
 import type {
   PrepaidQuotaSnapshot,
-  AgentPCoreDietSavings,
-  AgentPCoreModelOption,
-  AgentPCoreTrimResponse,
-  AgentPCoreUndoResponse,
-} from './agentPCoreTypes';
-import { normalizePrepaidQuota, normalizeAgentPCoreDietSavings } from './agentPCoreNormalizers';
+  RatCoreDietSavings,
+  RatCoreModelOption,
+  RatCoreTrimResponse,
+  RatCoreUndoResponse,
+} from './ratCoreTypes';
+import { normalizePrepaidQuota, normalizeRatCoreDietSavings } from './ratCoreNormalizers';
 
-export * from './agentPCoreTypes';
-export * from './agentPCoreNormalizers';
+export * from './ratCoreTypes';
+export * from './ratCoreNormalizers';
 
 export async function requestUndoPatch(
   patch: string,
   apply: boolean
-): Promise<AgentPCoreUndoResponse> {
+): Promise<RatCoreUndoResponse> {
   try {
-    const resp = await fetch('/api/agent-p-core/undo', {
+    const resp = await fetch('/api/rat-core/undo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patch, apply }),
     });
-    const data = (await resp.json().catch(() => null)) as Partial<AgentPCoreUndoResponse> | null;
+    const data = (await resp.json().catch(() => null)) as Partial<RatCoreUndoResponse> | null;
     if (!data) {
       return { ok: false, applied: false, message: `HTTP ${resp.status}` };
     }
@@ -67,11 +67,11 @@ export async function updatePrepaidQuota(payload: {
   }
 }
 
-export async function fetchDietStatus(): Promise<AgentPCoreDietSavings | null> {
+export async function fetchDietStatus(): Promise<RatCoreDietSavings | null> {
   try {
     const resp = await fetch('/api/diet/status');
     if (!resp.ok) return null;
-    return normalizeAgentPCoreDietSavings(await resp.json());
+    return normalizeRatCoreDietSavings(await resp.json());
   } catch {
     return null;
   }
@@ -80,7 +80,7 @@ export async function fetchDietStatus(): Promise<AgentPCoreDietSavings | null> {
 export async function updateDietSettings(payload: {
   dietPaused?: boolean;
   resetStats?: boolean;
-}): Promise<AgentPCoreDietSavings | null> {
+}): Promise<RatCoreDietSavings | null> {
   try {
     const resp = await fetch('/api/diet/settings', {
       method: 'POST',
@@ -88,16 +88,16 @@ export async function updateDietSettings(payload: {
       body: JSON.stringify(payload),
     });
     if (!resp.ok) return null;
-    return normalizeAgentPCoreDietSavings(await resp.json());
+    return normalizeRatCoreDietSavings(await resp.json());
   } catch {
     return null;
   }
 }
 
-export async function requestAgentPCoreTrim(): Promise<AgentPCoreTrimResponse> {
+export async function requestRatCoreTrim(): Promise<RatCoreTrimResponse> {
   try {
-    const resp = await fetch('/api/agent-p-core/trim', { method: 'POST' });
-    const data = (await resp.json().catch(() => null)) as Partial<AgentPCoreTrimResponse> | null;
+    const resp = await fetch('/api/rat-core/trim', { method: 'POST' });
+    const data = (await resp.json().catch(() => null)) as Partial<RatCoreTrimResponse> | null;
     if (!data) {
       return {
         ok: false,
@@ -124,16 +124,16 @@ export async function requestAgentPCoreTrim(): Promise<AgentPCoreTrimResponse> {
       tokens_before: 0,
       tokens_after: 0,
       saved: 0,
-      reason: err instanceof Error ? err.message : 'Could not reach /api/agent-p-core/trim.',
+      reason: err instanceof Error ? err.message : 'Could not reach /api/rat-core/trim.',
     };
   }
 }
 
-export async function fetchAgentPCoreModels(agent: string): Promise<AgentPCoreModelOption[]> {
+export async function fetchRatCoreModels(agent: string): Promise<RatCoreModelOption[]> {
   try {
-    const resp = await fetch(`/api/agent-p-core/models?agent=${encodeURIComponent(agent)}`);
+    const resp = await fetch(`/api/rat-core/models?agent=${encodeURIComponent(agent)}`);
     if (!resp.ok) return [];
-    const data = (await resp.json()) as { ok?: boolean; models?: AgentPCoreModelOption[] };
+    const data = (await resp.json()) as { ok?: boolean; models?: RatCoreModelOption[] };
     return Array.isArray(data.models) ? data.models : [];
   } catch {
     return [];

@@ -6,12 +6,12 @@ import { createApp } from '../server.ts';
 import { buildSanitizedDebugEnv, resolveDebugCwd } from './debugTerminalPtyRoutes.ts';
 
 test('resolveDebugCwd confines directory navigation strictly inside workspace root', () => {
-  const root = '/tmp/agent-p-workspace';
+  const root = '/tmp/rat-workspace';
   const sub = resolveDebugCwd('.', 'server', root);
   assert.equal(sub.ok, true);
   if (sub.ok) {
     assert.equal(sub.relPath, 'server');
-    assert.equal(sub.absPath, '/tmp/agent-p-workspace/server');
+    assert.equal(sub.absPath, '/tmp/rat-workspace/server');
   }
 
   const back = resolveDebugCwd('server', '..', root);
@@ -20,7 +20,7 @@ test('resolveDebugCwd confines directory navigation strictly inside workspace ro
     assert.equal(back.relPath, '.');
   }
 
-  assert.equal(resolveDebugCwd('.', '../agent-p-workspace-evil', root).ok, false);
+  assert.equal(resolveDebugCwd('.', '../rat-workspace-evil', root).ok, false);
   assert.equal(resolveDebugCwd('server', '../../etc', root).ok, false);
   assert.equal(resolveDebugCwd('.', '/etc', root).ok, false);
   assert.equal(resolveDebugCwd('../outside', undefined, root).ok, false);
@@ -197,7 +197,7 @@ test('Dev-only interactive PTY launches a real shell with input, resize, and sec
 
   try {
     // Run real shell commands including checking that server API secrets are stripped
-    // and that `wakeup`, `Agent-P`, and `gemini` resolve on PATH inside the dev shell
+    // and that `wakeup`, `RAT`, and `gemini` resolve on PATH inside the dev shell
     const inputRes = await fetch(`${baseUrl}/api/debug/terminal/pty/input`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -327,7 +327,7 @@ test('Dev-only WebSocket PTY transport delivers full-duplex input, resize, and U
     assert.equal(wsMetaTransport, 'ws');
     assert.ok(decodedOutput.includes('WS_EMU_OK:'));
     assert.ok(decodedOutput.includes('UTF-8'));
-    assert.ok(decodedOutput.includes('Agent-P-Dev-Terminal'));
+    assert.ok(decodedOutput.includes('RAT-Dev-Terminal'));
     assert.ok(decodedOutput.includes('26 90'));
   } finally {
     ws.close();

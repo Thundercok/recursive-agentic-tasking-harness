@@ -3,9 +3,9 @@ import { Plus, RotateCcw } from 'lucide-react';
 import type { ContextHealthSnapshot } from '../engine/contextHealth';
 import type {
   PrepaidQuotaSnapshot,
-  AgentPCoreChatHealth,
-  AgentPCoreDietSavings,
-} from '../engine/agentPCoreBridge';
+  RatCoreChatHealth,
+  RatCoreDietSavings,
+} from '../engine/ratCoreBridge';
 import { HardwareLed } from './HardwareOrnaments';
 
 interface PrepaidQuotaPopoverProps {
@@ -17,8 +17,8 @@ interface PrepaidQuotaPopoverProps {
     topUpTokens?: number;
     resetUsage?: boolean;
   }) => Promise<void>;
-  coreHealth: AgentPCoreChatHealth | null;
-  dietSavings: AgentPCoreDietSavings | null;
+  coreHealth: RatCoreChatHealth | null;
+  dietSavings: RatCoreDietSavings | null;
   contextHealth: ContextHealthSnapshot;
   runningHandoff: boolean;
   runningTrim: boolean;
@@ -167,7 +167,7 @@ export function PrepaidQuotaPopover({
           role="dialog"
           aria-label="Prepaid quota and health details"
           data-testid="prepaid-quota-popover"
-          className="agent-p-paper-sheet agent-p-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-4 font-sans text-[12px] text-[var(--ink)]"
+          className="rat-paper-sheet rat-popover-in absolute left-1/2 top-full z-40 mt-2 w-[min(320px,calc(100vw-2rem))] -translate-x-1/2 space-y-2.5 rounded-xl p-4 font-sans text-[12px] text-[var(--ink)]"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-display text-[13.5px] font-bold leading-none text-[var(--ink)]">
@@ -271,8 +271,8 @@ export function PrepaidQuotaPopover({
                       onClick={() => void onMutatePrepaidQuota({ balanceTokens: preset.value })}
                       className={`h-6 px-2 font-mono-tabular text-[10.5px] ${
                         active
-                          ? 'agent-p-hand-btn agent-p-hand-btn-primary'
-                          : 'agent-p-sticker-btn text-[var(--ink-secondary)]'
+                          ? 'rat-hand-btn rat-hand-btn-primary'
+                          : 'rat-sticker-btn text-[var(--ink-secondary)]'
                       }`}
                     >
                       {preset.label}
@@ -288,7 +288,7 @@ export function PrepaidQuotaPopover({
                 data-testid="prepaid-topup-btn"
                 disabled={loadingQuota}
                 onClick={() => void onMutatePrepaidQuota({ topUpTokens: 100_000 })}
-                className="agent-p-sticker-btn h-7 gap-1 px-2.5 font-mono-tabular text-[11px] disabled:opacity-45"
+                className="rat-sticker-btn h-7 gap-1 px-2.5 font-mono-tabular text-[11px] disabled:opacity-45"
               >
                 <Plus className="h-3 w-3 text-[var(--accent)]" />
                 <span>100k</span>
@@ -299,7 +299,7 @@ export function PrepaidQuotaPopover({
                 data-testid="prepaid-reset-btn"
                 disabled={loadingQuota || (prepaidQuota?.usedTokens ?? 0) === 0}
                 onClick={() => void onMutatePrepaidQuota({ resetUsage: true })}
-                className="agent-p-sticker-btn h-7 gap-1 px-2.5 text-[11px] disabled:opacity-40"
+                className="rat-sticker-btn h-7 gap-1 px-2.5 text-[11px] disabled:opacity-40"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset cycle</span>
@@ -321,7 +321,7 @@ export function PrepaidQuotaPopover({
                   setPopoverOpen(false);
                   onNewConversation();
                 }}
-                className="agent-p-sticker-btn h-6 px-2 text-[11px]"
+                className="rat-sticker-btn h-6 px-2 text-[11px]"
               >
                 new
               </button>
@@ -334,7 +334,7 @@ export function PrepaidQuotaPopover({
                     onRunTrim();
                   }}
                   title="Drop hidden tool sludge in-place (0 quota)"
-                  className="agent-p-sticker-btn h-6 px-2 font-mono-tabular text-[11px] disabled:opacity-45"
+                  className="rat-sticker-btn h-6 px-2 font-mono-tabular text-[11px] disabled:opacity-45"
                 >
                   /trim
                 </button>
@@ -347,7 +347,7 @@ export function PrepaidQuotaPopover({
                   onRunHandoff();
                 }}
                 title="Compress active session context (0 cloud quota)"
-                className="agent-p-hand-btn agent-p-hand-btn-primary h-6 px-2 font-mono-tabular text-[11px]"
+                className="rat-hand-btn rat-hand-btn-primary h-6 px-2 font-mono-tabular text-[11px]"
               >
                 /handoff
               </button>

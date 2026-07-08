@@ -104,7 +104,7 @@ export function ConversationView({
         ref={scrollRef}
         className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8"
       >
-        <div className="agent-p-reply-slip mx-auto w-full max-w-[660px] space-y-5 p-6 sm:p-8">
+        <div className="rat-reply-slip mx-auto w-full max-w-[660px] space-y-5 p-6 sm:p-8">
           <div className="space-y-3">
             <span className="block text-[12px] font-medium text-[var(--muted)]">
               {projectName || 'Local Workspace'} ·{' '}
@@ -126,7 +126,7 @@ export function ConversationView({
             <button
               type="button"
               onClick={onOpenPalette}
-              className="agent-p-hand-btn agent-p-hand-btn-primary h-9 px-4 text-[13px]"
+              className="rat-hand-btn rat-hand-btn-primary h-9 px-4 text-[13px]"
             >
               <kbd className="font-mono-tabular text-[11px] opacity-90">⌘K</kbd>
               <span>Command Palette</span>
@@ -134,7 +134,7 @@ export function ConversationView({
             <button
               type="button"
               onClick={onToggleRaceMode}
-              className={`agent-p-hand-btn h-9 px-3.5 text-[13px] ${
+              className={`rat-hand-btn h-9 px-3.5 text-[13px] ${
                 raceMode ? 'owca-btn-amber' : ''
               }`}
             >
@@ -142,10 +142,10 @@ export function ConversationView({
             </button>
             <button
               type="button"
-              onClick={() => onRunQuickPrompt('/p status')}
-              className="agent-p-hand-btn h-9 px-3.5 font-mono-tabular text-[12px]"
+              onClick={() => onRunQuickPrompt('/rat status')}
+              className="rat-hand-btn h-9 px-3.5 font-mono-tabular text-[12px]"
             >
-              /p status
+              /rat status
             </button>
           </div>
         </div>
@@ -208,7 +208,7 @@ export function ConversationView({
                 <div className="flex items-start gap-2.5">
                   <div
                     data-testid="user-ask-slip"
-                    className="agent-p-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
+                    className="rat-ask-slip min-w-0 flex-1 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink)]"
                   >
                     <span className="mr-2.5 inline-flex items-center rounded-[5px] border border-[#592504] bg-[#f58220] px-1.5 py-0.5 align-baseline font-mono-tabular text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#1e0d02] shadow-[0_1.5px_0_#6e2f05]">
                       You
@@ -225,7 +225,7 @@ export function ConversationView({
           const { variant: stampVariant, label: stampLabel } = resolveMessageStamp(msg);
           const isSigned = stampVariant === 'signed';
           const stampTitle = isSigned
-            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'Agent-P'}`
+            ? `Officially reviewed & signed by ${msg.signedBy || exec?.agent || 'RAT'}`
             : undefined;
           const parsedDecide = msg.streaming
             ? { body: hideAskBlocks(msg.content), ask: null }
@@ -242,7 +242,7 @@ export function ConversationView({
               key={msg.id}
               data-testid={`assistant-message-${msg.id}`}
               data-rubber-stamped="true"
-              className="agent-p-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
+              className="rat-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
             >
               {/* Embossed O.W.C.A. dossier header + security rubber stamp */}
               <div className="owca-seam-b flex flex-wrap items-center justify-between gap-2 pb-2.5">
@@ -253,8 +253,8 @@ export function ConversationView({
                       size="xs"
                       pulse={Boolean(msg.streaming)}
                     />
-                    <span className="agent-p-engraved-text font-display text-[13.5px] font-bold text-[var(--ink)]">
-                      {exec?.agent || 'Agent-P'}
+                    <span className="rat-engraved-text font-display text-[13.5px] font-bold text-[var(--ink)]">
+                      {exec?.agent || 'RAT'}
                     </span>
                     {exec?.escalated && (
                       <>
@@ -308,8 +308,8 @@ export function ConversationView({
                           : 'Mark as officially reviewed by agent (blue signed stamp)'
                       }
                       onClick={() => onToggleSignMessage(msg.id, exec?.agent)}
-                      className={`agent-p-sticker-btn h-7 px-2.5 text-[11.5px] ${
-                        isSigned ? 'agent-p-hand-btn-signed' : ''
+                      className={`rat-sticker-btn h-7 px-2.5 text-[11.5px] ${
+                        isSigned ? 'rat-hand-btn-signed' : ''
                       }`}
                     >
                       <Feather className="h-3 w-3" />
@@ -321,7 +321,7 @@ export function ConversationView({
                     <button
                       type="button"
                       onClick={() => handleCopy(msg)}
-                      className="agent-p-sticker-btn h-7 px-2.5 text-[11.5px]"
+                      className="rat-sticker-btn h-7 px-2.5 text-[11.5px]"
                     >
                       {copiedId === msg.id ? (
                         <>
@@ -342,8 +342,8 @@ export function ConversationView({
                       type="button"
                       data-testid="inspect-execution-btn"
                       onClick={() => onInspectMessage(msg.id)}
-                      className={`agent-p-sticker-btn h-7 px-2.5 text-[11.5px] ${
-                        isInspected ? 'agent-p-hand-btn-soft' : ''
+                      className={`rat-sticker-btn h-7 px-2.5 text-[11.5px] ${
+                        isInspected ? 'rat-hand-btn-soft' : ''
                       }`}
                     >
                       <Layers className="h-3 w-3" />
@@ -397,7 +397,7 @@ export function ConversationView({
                 />
               )}
 
-              {/* Structured CLI ViewSpec Table (Feel 2 Blueprint Bay when /p command ran) */}
+              {/* Structured CLI ViewSpec Table (Feel 2 Blueprint Bay when /rat command ran) */}
               {msg.commandSpec && (
                 <div className="owca-code-bay overflow-hidden">
                   <div className="owca-code-bay-header flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]">

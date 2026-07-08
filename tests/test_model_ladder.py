@@ -9,15 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from agent_p_core import model_ladder as ml
-from agent_p_core.adapters.agy import AgyAdapter
-from agent_p_core.adapters.base import AgentResult, Budget, turn_cap_hit
-from agent_p_core.config import WakeupConfig
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.outcomes import RouteDecision, TurnOutcome
-from agent_p_core.store import project_slug
-from agent_p_core.verifier import CheckResult, VerificationReport
-from agent_p_core.warm_pool import WarmAgySession
+from rat_core import model_ladder as ml
+from rat_core.adapters.agy import AgyAdapter
+from rat_core.adapters.base import AgentResult, Budget, turn_cap_hit
+from rat_core.config import WakeupConfig
+from rat_core.engine import WakeupEngine
+from rat_core.outcomes import RouteDecision, TurnOutcome
+from rat_core.store import project_slug
+from rat_core.verifier import CheckResult, VerificationReport
+from rat_core.warm_pool import WarmAgySession
 
 ON = ml.LadderSettings(enabled=True)
 SMALL = ml.LadderSettings(enabled=True, profile="small")
@@ -26,7 +26,7 @@ COMPLEX = "refactor the router across the codebase"
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for name in ("AGENT_P_LADDER", "AGENT_P_ROUTER", "AGENT_P_ESCALATE_CHECK", "AGENT_P_FIX_CHECK"):
+    for name in ("RAT_LADDER", "RAT_ROUTER", "RAT_ESCALATE_CHECK", "RAT_FIX_CHECK"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -130,7 +130,7 @@ def test_settings_round_trip_and_a_yes_is_used_once(tmp_path: Path) -> None:
 
 
 def test_env_turns_the_ladder_on_where_no_chat_file_exists(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_LADDER", "small")
+    monkeypatch.setenv("RAT_LADDER", "small")
     s = ml.load_ladder(_Store(tmp_path), tmp_path, "c")
     assert s.enabled and s.profile == "small"
 
@@ -202,7 +202,7 @@ def test_warm_session_stops_at_the_cap(tmp_path: Path) -> None:
 
 def _engine(tmp_path: Path, monkeypatch, replies: list[dict], calls: list[dict]) -> WakeupEngine:
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("AGENT_P_ROUTER", "order")
+    monkeypatch.setenv("RAT_ROUTER", "order")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
 
     def fake_choose(prompt="", preferred=None, **_kw):
@@ -289,7 +289,7 @@ def test_failed_check_twice_becomes_an_offer_not_a_lane_switch(tmp_path: Path, m
 
 
 def test_ladder_command_and_table(tmp_path: Path) -> None:
-    from agent_p_core.commands.table import SLASH_COMMANDS
+    from rat_core.commands.table import SLASH_COMMANDS
 
     assert any(name == "/ladder" for name, _ in SLASH_COMMANDS)
     text = ml.format_settings(replace(SMALL, always_tiers=("complex",)))
@@ -303,7 +303,7 @@ def test_ladder_command_and_table(tmp_path: Path) -> None:
 def _ctx(tmp_path: Path, agent=None, model=None):
     from types import SimpleNamespace
 
-    from agent_p_core.session import SessionConfig
+    from rat_core.session import SessionConfig
 
     store = _Store(tmp_path)
     cfg = SessionConfig(agent, model, "build", "medium")
@@ -312,7 +312,7 @@ def _ctx(tmp_path: Path, agent=None, model=None):
 
 
 def _keys(monkeypatch, pressed: str, seen: list):
-    from agent_p_core import shell
+    from rat_core import shell
 
     async def fake_select(title, items, expect_keys=(), **_kw):
         seen.append((title, [k for k, _ in items], expect_keys))
@@ -358,7 +358,7 @@ def test_offer_yes_grants_the_rung_and_sends_the_escalation(tmp_path: Path, monk
 
 def test_real_turn_keeps_check_and_worktree_so_the_fix_retry_runs(tmp_path: Path, monkeypatch) -> None:
     """Regression: the chat turn's final outcome used to drop check and worktree_*, so the check-fix retry never ran."""
-    monkeypatch.setenv("AGENT_P_ESCALATE_CHECK", "0")
+    monkeypatch.setenv("RAT_ESCALATE_CHECK", "0")
     calls: list[dict] = []
     eng = _engine(tmp_path, monkeypatch, [{"diff": "+x"}, {"diff": "+y"}], calls)
     work = tmp_path / "proj"
@@ -377,9 +377,9 @@ def test_real_turn_keeps_check_and_worktree_so_the_fix_retry_runs(tmp_path: Path
     real_once = eng2.execute_once
 
     def once_in_worktree(agent, prompt, **kw):
-        return replace(real_once(agent, prompt, **kw), worktree_path=wt, worktree_branch="agent-p/t")
+        return replace(real_once(agent, prompt, **kw), worktree_path=wt, worktree_branch="rat/t")
 
     monkeypatch.setattr(eng2, "execute_once", once_in_worktree)
     out2 = eng2.execute_chat_turn("fix the parser", work, "c2", st, pinned_agent="agy-claude", mode="build")
-    assert (out2.worktree_path, out2.worktree_branch) == (wt, "agent-p/t")
+    assert (out2.worktree_path, out2.worktree_branch) == (wt, "rat/t")
     assert out2.check is not None and not out2.check.passed and len(calls) == 1

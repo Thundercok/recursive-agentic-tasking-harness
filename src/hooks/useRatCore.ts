@@ -2,44 +2,44 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchDietStatus,
   fetchPrepaidQuota,
-  fetchAgentPCoreModels,
-  normalizeAgentPCoreDietSavings,
-  normalizeAgentPCoreEvolve,
-  normalizeAgentPCoreHistory,
-  normalizeAgentPCoreRunResponse,
-  normalizeAgentPCoreStatus,
-  normalizeAgentPCoreVitals,
-  requestAgentPCoreTrim,
+  fetchRatCoreModels,
+  normalizeRatCoreDietSavings,
+  normalizeRatCoreEvolve,
+  normalizeRatCoreHistory,
+  normalizeRatCoreRunResponse,
+  normalizeRatCoreStatus,
+  normalizeRatCoreVitals,
+  requestRatCoreTrim,
   updateDietSettings,
   updatePrepaidQuota,
   type AgentSubView,
   type PrepaidQuotaSnapshot,
-  type AgentPCoreDietSavings,
-  type AgentPCoreEvolveReport,
-  type AgentPCoreHandoffResponse,
-  type AgentPCoreHistoryResponse,
-  type AgentPCoreLaneSelection,
-  type AgentPCoreModelOption,
-  type AgentPCoreProposalResponse,
-  type AgentPCoreRunResponse,
-  type AgentPCoreStatus,
-  type AgentPCoreTrimResponse,
-  type AgentPCoreVitals,
+  type RatCoreDietSavings,
+  type RatCoreEvolveReport,
+  type RatCoreHandoffResponse,
+  type RatCoreHistoryResponse,
+  type RatCoreLaneSelection,
+  type RatCoreModelOption,
+  type RatCoreProposalResponse,
+  type RatCoreRunResponse,
+  type RatCoreStatus,
+  type RatCoreTrimResponse,
+  type RatCoreVitals,
   type RawLogPreview,
-} from '../engine/agentPCoreBridge';
+} from '../engine/ratCoreBridge';
 import {
   applyRaceProgressEvent,
   buildActiveCoreTask,
   computeRaceProgressRatio,
   type ActiveCoreTask,
-  type AgentPCoreProgressEvent,
+  type RatCoreProgressEvent,
 } from '../engine/raceProgress';
 
-export type AgentPCoreSessionMode = 'build' | 'plan' | 'architect' | 'ask';
-export type AgentPCoreEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type RatCoreSessionMode = 'build' | 'plan' | 'architect' | 'ask';
+export type RatCoreEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-export const AGENT_P_CORE_MODES: readonly AgentPCoreSessionMode[] = ['build', 'plan', 'architect', 'ask'];
-export const AGENT_P_CORE_EFFORTS: readonly AgentPCoreEffortLevel[] = [
+export const RAT_CORE_MODES: readonly RatCoreSessionMode[] = ['build', 'plan', 'architect', 'ask'];
+export const RAT_CORE_EFFORTS: readonly RatCoreEffortLevel[] = [
   'low',
   'medium',
   'high',
@@ -47,28 +47,28 @@ export const AGENT_P_CORE_EFFORTS: readonly AgentPCoreEffortLevel[] = [
   'max',
 ];
 
-export interface UseAgentPCoreReturn {
-  pinnedLane: AgentPCoreLaneSelection;
-  setPinnedLane: (lane: AgentPCoreLaneSelection) => void;
-  sessionMode: AgentPCoreSessionMode;
-  setSessionMode: (mode: AgentPCoreSessionMode) => void;
-  cycleSessionMode: () => AgentPCoreSessionMode;
-  effort: AgentPCoreEffortLevel;
-  setEffort: (effort: AgentPCoreEffortLevel) => void;
+export interface UseRatCoreReturn {
+  pinnedLane: RatCoreLaneSelection;
+  setPinnedLane: (lane: RatCoreLaneSelection) => void;
+  sessionMode: RatCoreSessionMode;
+  setSessionMode: (mode: RatCoreSessionMode) => void;
+  cycleSessionMode: () => RatCoreSessionMode;
+  effort: RatCoreEffortLevel;
+  setEffort: (effort: RatCoreEffortLevel) => void;
   selectedModel: string;
   setSelectedModel: (model: string) => void;
-  availableModels: AgentPCoreModelOption[];
+  availableModels: RatCoreModelOption[];
   loadingModels: boolean;
 
   activeSubView: AgentSubView;
   setActiveSubView: (view: AgentSubView) => void;
 
-  status: AgentPCoreStatus | null;
-  vitals: AgentPCoreVitals | null;
+  status: RatCoreStatus | null;
+  vitals: RatCoreVitals | null;
   prepaidQuota: PrepaidQuotaSnapshot | null;
-  dietLedger: AgentPCoreDietSavings | null;
-  history: AgentPCoreHistoryResponse | null;
-  evolve: AgentPCoreEvolveReport | null;
+  dietLedger: RatCoreDietSavings | null;
+  history: RatCoreHistoryResponse | null;
+  evolve: RatCoreEvolveReport | null;
 
   loadingStatus: boolean;
   loadingQuota: boolean;
@@ -82,10 +82,10 @@ export interface UseAgentPCoreReturn {
   runningTrim: boolean;
   draftingProposal: boolean;
 
-  lastRun: AgentPCoreRunResponse | null;
-  lastHandoff: AgentPCoreHandoffResponse | null;
-  lastTrim: AgentPCoreTrimResponse | null;
-  lastProposal: AgentPCoreProposalResponse | null;
+  lastRun: RatCoreRunResponse | null;
+  lastHandoff: RatCoreHandoffResponse | null;
+  lastTrim: RatCoreTrimResponse | null;
+  lastProposal: RatCoreProposalResponse | null;
 
   selectedRawTaskId: string | null;
   rawPreview: RawLogPreview | null;
@@ -107,37 +107,37 @@ export interface UseAgentPCoreReturn {
   clearRawLog: () => void;
   runCoreTask: (opts: {
     prompt: string;
-    agent?: AgentPCoreLaneSelection;
+    agent?: RatCoreLaneSelection;
     raceAgents?: string[];
     model?: string;
     effort?: string;
     mode?: string;
     bypassDiet?: boolean;
     signal?: AbortSignal;
-  }) => Promise<AgentPCoreRunResponse>;
-  runHandoff: () => Promise<AgentPCoreHandoffResponse>;
-  runTrim: () => Promise<AgentPCoreTrimResponse>;
-  draftEvolveProposal: () => Promise<AgentPCoreProposalResponse>;
+  }) => Promise<RatCoreRunResponse>;
+  runHandoff: () => Promise<RatCoreHandoffResponse>;
+  runTrim: () => Promise<RatCoreTrimResponse>;
+  draftEvolveProposal: () => Promise<RatCoreProposalResponse>;
 }
 
-export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
-  const [pinnedLane, setPinnedLane] = useState<AgentPCoreLaneSelection>('auto');
-  const [sessionMode, setSessionMode] = useState<AgentPCoreSessionMode>('build');
-  const [effort, setEffort] = useState<AgentPCoreEffortLevel>('medium');
+export function useRatCore(active: boolean): UseRatCoreReturn {
+  const [pinnedLane, setPinnedLane] = useState<RatCoreLaneSelection>('auto');
+  const [sessionMode, setSessionMode] = useState<RatCoreSessionMode>('build');
+  const [effort, setEffort] = useState<RatCoreEffortLevel>('medium');
   const [selectedModel, setSelectedModel] = useState<string>('default');
-  const [availableModels, setAvailableModels] = useState<AgentPCoreModelOption[]>([
+  const [availableModels, setAvailableModels] = useState<RatCoreModelOption[]>([
     { slug: 'default', label: 'default' },
   ]);
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [activeSubView, setActiveSubView] = useState<AgentSubView>('run');
 
-  const [status, setStatus] = useState<AgentPCoreStatus | null>(null);
-  const [vitals, setVitals] = useState<AgentPCoreVitals | null>(null);
+  const [status, setStatus] = useState<RatCoreStatus | null>(null);
+  const [vitals, setVitals] = useState<RatCoreVitals | null>(null);
   const [prepaidQuota, setPrepaidQuota] = useState<PrepaidQuotaSnapshot | null>(null);
-  const [dietLedger, setDietLedger] = useState<AgentPCoreDietSavings | null>(null);
-  const [history, setHistory] = useState<AgentPCoreHistoryResponse | null>(null);
-  const [evolve, setEvolve] = useState<AgentPCoreEvolveReport | null>(null);
+  const [dietLedger, setDietLedger] = useState<RatCoreDietSavings | null>(null);
+  const [history, setHistory] = useState<RatCoreHistoryResponse | null>(null);
+  const [evolve, setEvolve] = useState<RatCoreEvolveReport | null>(null);
 
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [loadingQuota, setLoadingQuota] = useState(false);
@@ -151,10 +151,10 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   const [runningTrim, setRunningTrim] = useState(false);
   const [draftingProposal, setDraftingProposal] = useState(false);
 
-  const [lastRun, setLastRun] = useState<AgentPCoreRunResponse | null>(null);
-  const [lastHandoff, setLastHandoff] = useState<AgentPCoreHandoffResponse | null>(null);
-  const [lastTrim, setLastTrim] = useState<AgentPCoreTrimResponse | null>(null);
-  const [lastProposal, setLastProposal] = useState<AgentPCoreProposalResponse | null>(null);
+  const [lastRun, setLastRun] = useState<RatCoreRunResponse | null>(null);
+  const [lastHandoff, setLastHandoff] = useState<RatCoreHandoffResponse | null>(null);
+  const [lastTrim, setLastTrim] = useState<RatCoreTrimResponse | null>(null);
+  const [lastProposal, setLastProposal] = useState<RatCoreProposalResponse | null>(null);
 
   const [selectedRawTaskId, setSelectedRawTaskId] = useState<string | null>(null);
   const [rawPreview, setRawPreview] = useState<RawLogPreview | null>(null);
@@ -163,11 +163,11 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   const hasLoadedInitialRef = useRef(false);
   const phaseTimersRef = useRef<number[]>([]);
 
-  const cycleSessionMode = useCallback((): AgentPCoreSessionMode => {
-    let next: AgentPCoreSessionMode = 'build';
+  const cycleSessionMode = useCallback((): RatCoreSessionMode => {
+    let next: RatCoreSessionMode = 'build';
     setSessionMode((prev) => {
-      const idx = AGENT_P_CORE_MODES.indexOf(prev);
-      next = AGENT_P_CORE_MODES[(idx + 1) % AGENT_P_CORE_MODES.length];
+      const idx = RAT_CORE_MODES.indexOf(prev);
+      next = RAT_CORE_MODES[(idx + 1) % RAT_CORE_MODES.length];
       return next;
     });
     return next;
@@ -217,7 +217,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   );
 
   const ingestDietSnapshot = useCallback((raw: unknown) => {
-    const normalized = normalizeAgentPCoreDietSavings(raw);
+    const normalized = normalizeRatCoreDietSavings(raw);
     if (normalized) {
       setDietLedger(normalized);
       setStatus((prev) => (prev ? { ...prev, diet_savings: normalized } : prev));
@@ -246,14 +246,14 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
     setLoadingDiet(true);
     try {
       const [statusRes, vitalsRes, quotaSnap, dietSnap] = await Promise.all([
-        fetch('/api/agent-p-core/status').then((r) => r.json()).catch(() => null),
-        fetch('/api/agent-p-core/vitals').then((r) => r.json()).catch(() => null),
+        fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null),
+        fetch('/api/rat-core/vitals').then((r) => r.json()).catch(() => null),
         fetchPrepaidQuota(),
         fetchDietStatus(),
       ]);
-      const normStatus = normalizeAgentPCoreStatus(statusRes);
+      const normStatus = normalizeRatCoreStatus(statusRes);
       setStatus(normStatus);
-      setVitals(normalizeAgentPCoreVitals(vitalsRes));
+      setVitals(normalizeRatCoreVitals(vitalsRes));
       if (dietSnap) {
         setDietLedger(dietSnap);
       } else if (normStatus.diet_savings) {
@@ -275,10 +275,10 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   const refreshHistory = useCallback(async () => {
     setLoadingHistory(true);
     try {
-      const data = await fetch('/api/agent-p-core/history?limit=30')
+      const data = await fetch('/api/rat-core/history?limit=30')
         .then((r) => r.json())
         .catch(() => null);
-      setHistory(normalizeAgentPCoreHistory(data));
+      setHistory(normalizeRatCoreHistory(data));
     } finally {
       setLoadingHistory(false);
     }
@@ -287,16 +287,16 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   const refreshEvolve = useCallback(async () => {
     setLoadingEvolve(true);
     try {
-      const data = await fetch('/api/agent-p-core/evolve')
+      const data = await fetch('/api/rat-core/evolve')
         .then((r) => r.json())
         .catch(() => null);
-      setEvolve(normalizeAgentPCoreEvolve(data));
+      setEvolve(normalizeRatCoreEvolve(data));
     } finally {
       setLoadingEvolve(false);
     }
   }, []);
 
-  // Sync live model catalog from agent_p_core whenever active lane changes
+  // Sync live model catalog from rat_core whenever active lane changes
   const effectiveModelAgent =
     pinnedLane !== 'auto'
       ? pinnedLane
@@ -306,7 +306,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
     let cancelled = false;
     setLoadingModels(true);
     setSelectedModel('default');
-    void fetchAgentPCoreModels(effectiveModelAgent)
+    void fetchRatCoreModels(effectiveModelAgent)
       .then((models) => {
         if (cancelled) return;
         if (models.length > 0) {
@@ -334,7 +334,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
       setLoadingRaw(true);
       setRawPreview(null);
       try {
-        const resp = await fetch(`/api/agent-p-core/raw?taskId=${encodeURIComponent(taskId)}`);
+        const resp = await fetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
         const data = (await resp.json()) as RawLogPreview;
         setRawPreview(data);
       } catch (err) {
@@ -370,14 +370,14 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
   const runCoreTask = useCallback(
     async (opts: {
       prompt: string;
-      agent?: AgentPCoreLaneSelection;
+      agent?: RatCoreLaneSelection;
       raceAgents?: string[];
       model?: string;
       effort?: string;
       mode?: string;
       bypassDiet?: boolean;
       signal?: AbortSignal;
-    }): Promise<AgentPCoreRunResponse> => {
+    }): Promise<RatCoreRunResponse> => {
       clearPhaseTimers();
       setRunningTask(true);
       setActiveTask(buildActiveCoreTask(opts));
@@ -429,7 +429,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
       });
 
       try {
-        const resp = await fetch('/api/agent-p-core/run/stream', {
+        const resp = await fetch('/api/rat-core/run/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: requestBody,
@@ -467,7 +467,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
                 const parsed = JSON.parse(dataLines.join('\n')) as unknown;
                 if (eventName === 'progress' && parsed && typeof parsed === 'object') {
                   setActiveTask((prev) =>
-                    prev ? applyRaceProgressEvent(prev, parsed as AgentPCoreProgressEvent) : null
+                    prev ? applyRaceProgressEvent(prev, parsed as RatCoreProgressEvent) : null
                   );
                 } else if (eventName === 'result') {
                   finalRaw = parsed;
@@ -481,7 +481,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
           finalRaw = await resp.json().catch(() => null);
         }
 
-        const normalized = normalizeAgentPCoreRunResponse(finalRaw);
+        const normalized = normalizeRatCoreRunResponse(finalRaw);
         setLastRun(normalized);
         if (normalized.ok) {
           void refreshHistory();
@@ -490,7 +490,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
         return normalized;
       } catch (err) {
         const isAbort = err instanceof DOMException && err.name === 'AbortError';
-        const failed: AgentPCoreRunResponse = {
+        const failed: RatCoreRunResponse = {
           ok: false,
           available: !isAbort,
           mode: 'unavailable',
@@ -498,7 +498,7 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
             ? 'Run cancelled by user.'
             : err instanceof Error
               ? err.message
-              : 'Could not connect to agent_p_core.',
+              : 'Could not connect to rat_core.',
         };
         setLastRun(failed);
         return failed;
@@ -511,16 +511,16 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
     [clearPhaseTimers, effort, pinnedLane, refreshHistory, refreshStatusAndVitals, selectedModel, sessionMode]
   );
 
-  const runHandoff = useCallback(async (): Promise<AgentPCoreHandoffResponse> => {
+  const runHandoff = useCallback(async (): Promise<RatCoreHandoffResponse> => {
     setRunningHandoff(true);
     try {
-      const resp = await fetch('/api/agent-p-core/handoff', { method: 'POST' });
-      const data = (await resp.json()) as AgentPCoreHandoffResponse;
+      const resp = await fetch('/api/rat-core/handoff', { method: 'POST' });
+      const data = (await resp.json()) as RatCoreHandoffResponse;
       setLastHandoff(data);
       void refreshStatusAndVitals();
       return data;
     } catch (err) {
-      const failed: AgentPCoreHandoffResponse = {
+      const failed: RatCoreHandoffResponse = {
         ok: false,
         available: false,
         summary: '',
@@ -536,10 +536,10 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
     }
   }, [refreshStatusAndVitals]);
 
-  const runTrim = useCallback(async (): Promise<AgentPCoreTrimResponse> => {
+  const runTrim = useCallback(async (): Promise<RatCoreTrimResponse> => {
     setRunningTrim(true);
     try {
-      const data = await requestAgentPCoreTrim();
+      const data = await requestRatCoreTrim();
       setLastTrim(data);
       void refreshStatusAndVitals();
       return data;
@@ -548,15 +548,15 @@ export function useAgentPCore(active: boolean): UseAgentPCoreReturn {
     }
   }, [refreshStatusAndVitals]);
 
-  const draftEvolveProposal = useCallback(async (): Promise<AgentPCoreProposalResponse> => {
+  const draftEvolveProposal = useCallback(async (): Promise<RatCoreProposalResponse> => {
     setDraftingProposal(true);
     try {
-      const resp = await fetch('/api/agent-p-core/evolve/propose', { method: 'POST' });
-      const data = (await resp.json()) as AgentPCoreProposalResponse;
+      const resp = await fetch('/api/rat-core/evolve/propose', { method: 'POST' });
+      const data = (await resp.json()) as RatCoreProposalResponse;
       setLastProposal(data);
       return data;
     } catch (err) {
-      const failed: AgentPCoreProposalResponse = {
+      const failed: RatCoreProposalResponse = {
         ok: false,
         available: false,
         reason: err instanceof Error ? err.message : 'Could not reach Ollama.',

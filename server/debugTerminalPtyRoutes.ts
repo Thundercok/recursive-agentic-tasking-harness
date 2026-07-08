@@ -23,7 +23,7 @@ const SAFE_ENV_KEYS = [
   'LC_CTYPE',
   'TZ',
   'TMPDIR',
-  'AGENT_P_STATE_DIR',
+  'RAT_STATE_DIR',
   'VIRTUAL_ENV',
   'CONDA_PREFIX',
   'PYTHONPATH',
@@ -180,7 +180,7 @@ function buildShellPtyEnv(
   env.SHELL = shellBin;
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
-  env.TERM_PROGRAM = 'Agent-P-Dev-Terminal';
+  env.TERM_PROGRAM = 'RAT-Dev-Terminal';
   if (!env.LANG || !/utf-?8/i.test(env.LANG)) {
     env.LANG = 'C.UTF-8';
   }
@@ -189,8 +189,8 @@ function buildShellPtyEnv(
     env.HISTFILE = process.env.HISTFILE;
   }
   if (proxyConfig) {
-    env.AGENT_P_DEV_GEMINI_URL = proxyConfig.url;
-    env.AGENT_P_DEV_GEMINI_TOKEN = proxyConfig.token;
+    env.RAT_DEV_GEMINI_URL = proxyConfig.url;
+    env.RAT_DEV_GEMINI_TOKEN = proxyConfig.token;
     if (!env.WAKEUP_ORDER) {
       env.WAKEUP_ORDER = 'agy-claude,agy-gemini,agy-orch,claude,ollama,gemini';
     }
@@ -206,12 +206,12 @@ function buildShellPtyEnv(
     pathParts.push(venvBin);
   }
 
-  // 2. Keep host PATH so locally installed `wakeup` / `p` / agent CLIs take precedence
+  // 2. Keep host PATH so locally installed `rat` / `p` / `wakeup` / agent CLIs take precedence
   if (env.PATH) {
     pathParts.push(env.PATH);
   }
 
-  // 3. Append dev-only repo shims (`wakeup`, `p`, `gemini`) as fallback when not already on PATH
+  // 3. Append dev-only repo shims (`rat`, `p`, `wakeup`, `gemini`) as fallback when not already on PATH
   const devBinDir = path.join(ROOT_DIR, 'server', 'devBin');
   if (fs.existsSync(devBinDir)) {
     try {
@@ -228,7 +228,7 @@ function buildShellPtyEnv(
   }
   env.PATH = pathParts.join(':');
 
-  // Expose workspace root and any .venv site-packages on PYTHONPATH for `python3 -m agent_p_core.cli`
+  // Expose workspace root and any .venv site-packages on PYTHONPATH for `python3 -m rat_core.cli`
   const pyParts: string[] = [];
   const venvLibDir = path.join(venvDir, 'lib');
   if (fs.existsSync(venvLibDir)) {

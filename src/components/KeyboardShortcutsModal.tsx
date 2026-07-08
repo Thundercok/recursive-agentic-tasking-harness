@@ -117,9 +117,9 @@ export function KeyboardShortcutsModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="agent-p-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
+      className="rat-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[7vh] pb-6 backdrop-blur-[2px] sm:px-6 sm:pt-[9vh]"
     >
-      <div className="agent-p-paper-sheet agent-p-popover-in relative flex max-h-[82vh] w-full max-w-[668px] flex-col overflow-hidden rounded-2xl">
+      <div className="rat-paper-sheet rat-popover-in relative flex max-h-[82vh] w-full max-w-[668px] flex-col overflow-hidden rounded-2xl">
         <div className="owca-brushed-bar flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5">
           <div className="flex min-w-0 items-baseline gap-2.5">
             <Keyboard className="h-4 w-4 shrink-0 self-center text-[#ffd180]" aria-hidden="true" />
@@ -171,7 +171,7 @@ export function KeyboardShortcutsModal({
               data-testid="shortcuts-close-btn"
               onClick={onClose}
               aria-label="Close keyboard shortcuts"
-              className="agent-p-sticker-btn h-8 gap-1 px-2.5 font-mono-tabular text-[11px]"
+              className="rat-sticker-btn h-8 gap-1 px-2.5 font-mono-tabular text-[11px]"
             >
               <span>esc</span>
               <X className="h-3.5 w-3.5" />
@@ -273,7 +273,7 @@ export function KeyboardShortcutsModal({
                           data-highlighted={isHighlighted ? 'true' : 'false'}
                           className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors sm:flex-nowrap ${
                             isHighlighted
-                              ? 'agent-p-shortcut-row--highlighted'
+                              ? 'rat-shortcut-row--highlighted'
                               : 'hover:bg-[var(--bg-elevated)]/65'
                           }`}
                         >
@@ -310,7 +310,7 @@ export function KeyboardShortcutsModal({
                                 ) : (
                                   <kbd
                                     key={`${item.id}-key-${kIdx}`}
-                                    className="agent-p-shortcut-keycap font-mono-tabular"
+                                    className="rat-shortcut-keycap font-mono-tabular"
                                   >
                                     {k}
                                   </kbd>
@@ -328,7 +328,7 @@ export function KeyboardShortcutsModal({
                                 }}
                                 aria-label={`${item.actionLabel ?? 'Run'} ${item.title}`}
                                 title={`Run: ${item.title}`}
-                                className="agent-p-sticker-btn h-7 gap-1 px-2.5 text-[11.5px] whitespace-nowrap"
+                                className="rat-sticker-btn h-7 gap-1 px-2.5 text-[11.5px] whitespace-nowrap"
                               >
                                 <Play className="h-2.5 w-2.5 text-[var(--accent)]" />
                                 <span>{item.actionLabel ?? 'Run'}</span>

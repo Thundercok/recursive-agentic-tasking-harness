@@ -1,6 +1,6 @@
 import type { ConversationMessage, MessageAttachment } from './workspaceStore';
 import type { WorkspaceDocument } from '../types';
-import type { SessionVitalsItem } from './agentPCoreBridge';
+import type { SessionVitalsItem } from './ratCoreBridge';
 
 export type ContextHealthLevel = 'fresh' | 'healthy' | 'warming' | 'heavy';
 

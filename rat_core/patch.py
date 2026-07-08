@@ -1,0 +1,198 @@
+"""/patch: unified diff hunk parser, builder, and selective apply/stage engine."""
+from __future__ import annotations
+
+import re
+import subprocess
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+from rat_core.hooks import HookResult, run_hooks
+
+_HUNK_HDR_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+@dataclass(frozen=True)
+class DiffHunk:
+    index: int
+    file_path: str
+    file_header: str
+    hunk_header: str
+    body: str
+    ins: int
+    dels: int
+
+    @property
+    def summary(self) -> str:
+        hdr = self.hunk_header.strip() or "(file header change)"
+        return f"{self.file_path}  {hdr} (+{self.ins} -{self.dels})"
+
+    @property
+    def preview_lines(self) -> list[str]:
+        return [ln for ln in self.body.splitlines()[:10]]
+
+
+def _extract_file_path(header_lines: list[str]) -> str:
+    for ln in header_lines:
+        if ln.startswith("+++ b/"):
+            return ln[6:].strip()
+    for ln in header_lines:
+        if ln.startswith("--- a/"):
+            return ln[6:].strip()
+    for ln in header_lines:
+        if ln.startswith("diff --git "):
+            parts = ln.split()
+            if len(parts) >= 4 and parts[3].startswith("b/"):
+                return parts[3][2:]
+    return "unknown"
+
+
+def parse_diff_hunks(diff_text: str) -> list[DiffHunk]:
+    """Split a unified git diff into individually selectable `DiffHunk` items."""
+    if not diff_text or not diff_text.strip():
+        return []
+    lines = diff_text.splitlines()
+    file_blocks: list[list[str]] = []
+    cur: list[str] = []
+    for ln in lines:
+        if ln.startswith("diff --git ") and cur:
+            file_blocks.append(cur)
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        file_blocks.append(cur)
+
+    hunks: list[DiffHunk] = []
+    next_idx = 1
+    for block in file_blocks:
+        hdr_lines: list[str] = []
+        i = 0
+        while i < len(block) and not _HUNK_HDR_RE.match(block[i]):
+            hdr_lines.append(block[i])
+            i += 1
+        file_header = "\n".join(hdr_lines)
+        file_path = _extract_file_path(hdr_lines)
+
+        if i >= len(block):
+            # File creation/deletion/rename/mode change with no @@ hunk body
+            hunks.append(DiffHunk(next_idx, file_path, file_header, "", "", 0, 0))
+            next_idx += 1
+            continue
+
+        while i < len(block):
+            if not _HUNK_HDR_RE.match(block[i]):
+                i += 1
+                continue
+            h_hdr = block[i]
+            i += 1
+            b_lines: list[str] = []
+            ins = dels = 0
+            while i < len(block) and not _HUNK_HDR_RE.match(block[i]):
+                ln = block[i]
+                b_lines.append(ln)
+                if ln.startswith("+") and not ln.startswith("+++"):
+                    ins += 1
+                elif ln.startswith("-") and not ln.startswith("---"):
+                    dels += 1
+                i += 1
+            hunks.append(
+                DiffHunk(
+                    index=next_idx,
+                    file_path=file_path,
+                    file_header=file_header,
+                    hunk_header=h_hdr,
+                    body="\n".join(b_lines),
+                    ins=ins,
+                    dels=dels,
+                )
+            )
+            next_idx += 1
+    return hunks
+
+
+def build_patch(hunks: list[DiffHunk]) -> str:
+    """Reassemble a valid unified patch from a subset of `DiffHunk` objects."""
+    if not hunks:
+        return ""
+    grouped: OrderedDict[tuple[str, str], list[DiffHunk]] = OrderedDict()
+    for h in hunks:
+        grouped.setdefault((h.file_path, h.file_header), []).append(h)
+
+    chunks: list[str] = []
+    for (_fp, fhdr), group in grouped.items():
+        if fhdr:
+            chunks.append(fhdr)
+        for h in group:
+            if h.hunk_header:
+                chunks.append(h.hunk_header)
+            if h.body:
+                chunks.append(h.body)
+    return "\n".join(chunks) + "\n"
+
+
+def parse_hunk_selection(spec: str, max_index: int) -> list[int]:
+    """Parse specs like `1,3-5` or `all` into sorted 1-based hunk indices."""
+    raw = spec.strip().lower()
+    if not raw or raw == "all":
+        return list(range(1, max_index + 1))
+    picked: set[int] = set()
+    for part in raw.replace(" ", ",").split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            a_s, b_s = tok.split("-", 1)
+            if a_s.isdigit() and b_s.isdigit():
+                lo, hi = min(int(a_s), int(b_s)), max(int(a_s), int(b_s))
+                for k in range(max(1, lo), min(max_index, hi) + 1):
+                    picked.add(k)
+        elif tok.isdigit():
+            val = int(tok)
+            if 1 <= val <= max_index:
+                picked.add(val)
+    return sorted(picked)
+
+
+def apply_patch_subset(
+    workdir: Path,
+    patch_text: str,
+    *,
+    stage: bool = False,
+    run_before_hooks: bool = True,
+) -> tuple[bool, str, list[HookResult]]:
+    """Run `before_apply` hooks, check patch cleanly, then apply (or stage via `--cached`)."""
+    if not patch_text.strip():
+        return False, "no hunks selected", []
+    hook_results: list[HookResult] = []
+    if run_before_hooks:
+        hook_results = run_hooks("before_apply", workdir, changed=True, mode="build", stop_on_fail=True)
+        failed = [h for h in hook_results if not h.passed]
+        if failed:
+            f = failed[0]
+            return False, f"before_apply hook `{f.name}` failed (exit {f.exit_code}): {f.last_line}", hook_results
+
+    base_args = ["git", "apply", "--whitespace=nowarn"]
+    if stage:
+        base_args.append("--cached")
+    chk = subprocess.run(
+        [*base_args, "--check", "-"],
+        cwd=str(workdir),
+        input=patch_text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if chk.returncode != 0:
+        return False, chk.stderr.strip() or "patch does not apply cleanly", hook_results
+    proc = subprocess.run(
+        [*base_args, "-"],
+        cwd=str(workdir),
+        input=patch_text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return False, proc.stderr.strip() or f"git apply failed (exit {proc.returncode})", hook_results
+    return True, "", hook_results

@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_p_core.config import WakeupConfig
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.prompting import check_fix_prompt
-from agent_p_core.verifier import CheckResult
+from rat_core.config import WakeupConfig
+from rat_core.engine import WakeupEngine
+from rat_core.prompting import check_fix_prompt
+from rat_core.verifier import CheckResult
 
 FAIL = CheckResult("pytest -q", 1, 2.0, "E   assert 1 == 2\n1 failed")
 PASS = CheckResult("pytest -q", 0, 2.0, "1 passed")
@@ -22,7 +22,7 @@ def _out(check, worktree=None, diff="", tokens=1000, agent="claude"):
 
 @pytest.fixture(autouse=True)
 def _no_escalation_by_default(monkeypatch):
-    monkeypatch.setenv("AGENT_P_ESCALATE_CHECK", "0")  # the retry tests below are about the single retry only
+    monkeypatch.setenv("RAT_ESCALATE_CHECK", "0")  # the retry tests below are about the single retry only
 
 
 def _engine(tmp_path, replies):
@@ -68,7 +68,7 @@ def test_fix_retry_is_lean_and_carries_diff(tmp_path: Path) -> None:
 ])
 def test_no_retry(tmp_path, monkeypatch, first, kw, env) -> None:
     if env is not None:
-        monkeypatch.setenv("AGENT_P_FIX_CHECK", env)
+        monkeypatch.setenv("RAT_FIX_CHECK", env)
     if "cancel_event" in kw:
         kw["cancel_event"].set()
     eng, prompts = _engine(tmp_path, [first])
@@ -82,7 +82,7 @@ def test_fix_prompt_has_command_exit_and_output() -> None:
 
 
 def test_second_failure_escalates_to_another_lane(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_ESCALATE_CHECK", "1")
+    monkeypatch.setenv("RAT_ESCALATE_CHECK", "1")
     eng, prompts = _engine(tmp_path, [_out(FAIL), _out(FAIL, diff="+x = 2"), _out(PASS, agent="agy-gemini")])
     monkeypatch.setattr(eng, "_escalation_lane", lambda tried: "agy-gemini" if tried == "claude" else None)
     out = eng.execute_chat_turn("fix bug", tmp_path, "c", None)
@@ -92,8 +92,8 @@ def test_second_failure_escalates_to_another_lane(tmp_path, monkeypatch) -> None
 
 
 def test_no_escalation_when_retry_passes_or_budget_spent_or_no_lane(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_ESCALATE_CHECK", "1")
-    monkeypatch.setenv("AGENT_P_LOOP_TOKEN_BUDGET", "1500")
+    monkeypatch.setenv("RAT_ESCALATE_CHECK", "1")
+    monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "1500")
     cases = [
         ([_out(FAIL), _out(PASS)], "agy-gemini"),  # retry fixed it
         ([_out(FAIL), _out(FAIL)], "agy-gemini"),  # 2 x 1000 tokens >= 1500 budget
@@ -103,7 +103,7 @@ def test_no_escalation_when_retry_passes_or_budget_spent_or_no_lane(tmp_path, mo
         monkeypatch.setattr(eng, "_escalation_lane", lambda tried, lane=lane: lane)
         eng.execute_chat_turn("fix bug", tmp_path, "c", None)
         assert len(prompts) == 2
-    monkeypatch.setenv("AGENT_P_LOOP_TOKEN_BUDGET", "10000")
+    monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "10000")
     eng, prompts = _engine(tmp_path, [_out(FAIL), _out(FAIL)])
     monkeypatch.setattr(eng, "_escalation_lane", lambda tried: None)  # nothing else available
     eng.execute_chat_turn("fix bug", tmp_path, "c", None)

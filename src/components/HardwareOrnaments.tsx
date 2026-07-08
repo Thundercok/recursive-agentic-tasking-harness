@@ -34,7 +34,7 @@ export function HardwareLed({
       aria-hidden="true"
       title={title}
       className={`inline-block shrink-0 rounded-full ${LED_TONE_CLASS[tone]} ${LED_SIZE_CLASS[size]} ${
-        pulse ? 'agent-p-lane-dot-pulse' : ''
+        pulse ? 'rat-lane-dot-pulse' : ''
       } ${className}`.trim()}
     />
   );

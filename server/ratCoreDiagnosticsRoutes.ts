@@ -1,19 +1,19 @@
 import type { Express } from 'express';
-import { ALLOWED_AGENT_P_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
+import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { loadWebDietDisk } from './dietStore.ts';
 import { mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
-import type { createAgentPCoreExecutors } from './agentPCoreExecutors.ts';
+import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 
-export function registerAgentPCoreDiagnosticsRoutes(
+export function registerRatCoreDiagnosticsRoutes(
   app: Express,
-  executors: ReturnType<typeof createAgentPCoreExecutors>
+  executors: ReturnType<typeof createRatCoreExecutors>
 ): void {
-  const { runAgentPCorePython } = executors;
+  const { runRatCorePython } = executors;
 
-  // 1. Probe agent_p_core runtimes, quotas, 5-signal chat health & token diet savings
-  app.get('/api/agent-p-core/status', async (_req, res) => {
+  // 1. Probe rat_core runtimes, quotas, 5-signal chat health & token diet savings
+  app.get('/api/rat-core/status', async (_req, res) => {
     if (isStubModeEnabled()) {
       res.json(buildStubCoreStatus(loadWebDietDisk()));
       return;
@@ -22,8 +22,8 @@ export function registerAgentPCoreDiagnosticsRoutes(
     const script = [
       'import json',
       'from pathlib import Path',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.engine import WakeupEngine',
+      'from rat_core.config import load_config',
+      'from rat_core.engine import WakeupEngine',
       'cfg = load_config()',
       'eng = WakeupEngine(cfg)',
       'runtimes = eng.probe_runtimes()',
@@ -106,7 +106,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, {}, 8000);
     const hasGeminiApi = Boolean(getGeminiApiKey());
     const webDiet = loadWebDietDisk();
 
@@ -210,16 +210,16 @@ export function registerAgentPCoreDiagnosticsRoutes(
     res.json(data);
   });
 
-  // 1b. Live model catalog from agent_p_core.models
-  app.get('/api/agent-p-core/models', async (req, res) => {
+  // 1b. Live model catalog from rat_core.models
+  app.get('/api/rat-core/models', async (req, res) => {
     const rawAgent =
       typeof req.query.agent === 'string' ? req.query.agent.trim().toLowerCase() : 'agy-claude';
-    const agent = ALLOWED_AGENT_P_CORE_AGENTS.has(rawAgent) ? rawAgent : 'agy-claude';
+    const agent = ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : 'agy-claude';
 
     const script = [
       'import json, sys',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.models import models_for_agent',
+      'from rat_core.config import load_config',
+      'from rat_core.models import models_for_agent',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'agent = str(payload.get("agent") or "agy-claude")',
       'cfg = load_config()',
@@ -227,7 +227,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       'print(json.dumps({"ok": True, "available": True, "agent": agent, "models": [{"slug": s, "label": l} for s, l in opts]}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, { agent }, 6000);
+    const result = await runRatCorePython(script, { agent }, 6000);
     if (!result.ok) {
       res.json({ ok: false, available: false, agent, models: [], reason: result.reason });
       return;
@@ -236,12 +236,12 @@ export function registerAgentPCoreDiagnosticsRoutes(
   });
 
   // 2. Inspect Claude Code & Antigravity session vitals
-  app.get('/api/agent-p-core/vitals', async (_req, res) => {
+  app.get('/api/rat-core/vitals', async (_req, res) => {
     const script = [
       'import json',
-      'from agent_p_core.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.store import WorkspaceStore',
+      'from rat_core.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
+      'from rat_core.config import load_config',
+      'from rat_core.store import WorkspaceStore',
       'latest = find_latest_sessions()',
       'sessions = []',
       'if latest.get("claude") is not None:',
@@ -255,7 +255,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       'print(json.dumps({"available": True, "sessions": sessions, "claude_limits": {"h5_rem": h5, "d7_rem": d7}}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, {}, 8000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, sessions: [], claude_limits: null });
       return;
@@ -264,13 +264,13 @@ export function registerAgentPCoreDiagnosticsRoutes(
   });
 
   // 3. Read recent append-only runlog.jsonl entries
-  app.get('/api/agent-p-core/history', async (req, res) => {
+  app.get('/api/rat-core/history', async (req, res) => {
     const rawLimit = Number(req.query.limit);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(80, Math.floor(rawLimit))) : 25;
     const script = [
       'import json, sys',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.runlog import read_entries',
+      'from rat_core.config import load_config',
+      'from rat_core.runlog import read_entries',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'limit = max(1, min(80, int(payload.get("limit") or 25)))',
       'cfg = load_config()',
@@ -288,7 +288,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       '} for e in recent]}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, { limit }, 6000);
+    const result = await runRatCorePython(script, { limit }, 6000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, entries: [] });
       return;
@@ -297,7 +297,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
   });
 
   // 4. Strictly confined raw log & diff preview (only inside cfg.raw_dir)
-  app.get('/api/agent-p-core/raw', async (req, res) => {
+  app.get('/api/rat-core/raw', async (req, res) => {
     const taskId = typeof req.query.taskId === 'string' ? req.query.taskId.trim() : '';
     if (!taskId || !SAFE_TASK_ID_RE.test(taskId) || taskId.includes('..')) {
       res.status(400).json({ ok: false, error: 'Invalid taskId.' });
@@ -306,7 +306,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from agent_p_core.config import load_config',
+      'from rat_core.config import load_config',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'task_id = str(payload.get("taskId") or "").strip()',
       'cfg = load_config()',
@@ -334,7 +334,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, { taskId }, 6000);
+    const result = await runRatCorePython(script, { taskId }, 6000);
     if (!result.ok) {
       res.json({ ok: false, error: result.reason });
       return;
@@ -343,11 +343,11 @@ export function registerAgentPCoreDiagnosticsRoutes(
   });
 
   // 5. Evolve diagnostics & local-Ollama proposal drafting (0 cloud quota)
-  app.get('/api/agent-p-core/evolve', async (_req, res) => {
+  app.get('/api/rat-core/evolve', async (_req, res) => {
     const script = [
       'import json',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.evolve import analyze_runs',
+      'from rat_core.config import load_config',
+      'from rat_core.evolve import analyze_runs',
       'rep = analyze_runs(load_config())',
       'print(json.dumps({',
       '    "available": True,',
@@ -359,7 +359,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, {}, 8000);
     if (!result.ok) {
       res.json({
         available: false,
@@ -375,11 +375,11 @@ export function registerAgentPCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
-  app.post('/api/agent-p-core/evolve/propose', async (_req, res) => {
+  app.post('/api/rat-core/evolve/propose', async (_req, res) => {
     const script = [
       'import json',
-      'from agent_p_core.config import load_config',
-      'from agent_p_core.evolve import analyze_runs, draft_proposal_with_ollama',
+      'from rat_core.config import load_config',
+      'from rat_core.evolve import analyze_runs, draft_proposal_with_ollama',
       'cfg = load_config()',
       'rep = analyze_runs(cfg)',
       'out = draft_proposal_with_ollama(rep, cfg)',
@@ -390,7 +390,7 @@ export function registerAgentPCoreDiagnosticsRoutes(
       '    print(json.dumps({"ok": True, "available": True, "proposal_path": out.name, "content": text}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runAgentPCorePython(script, {}, 50000);
+    const result = await runRatCorePython(script, {}, 50000);
     if (!result.ok) {
       res.json({ ok: false, available: false, reason: result.reason });
       return;

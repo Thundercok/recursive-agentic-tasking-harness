@@ -5,11 +5,11 @@ import type {
   MessageAttachment,
 } from '../engine/workspaceStore';
 import type {
-  AgentPCoreAgentName,
-  AgentPCoreLaneSelection,
-  AgentPCoreRunResponse,
-} from '../engine/agentPCoreBridge';
-import type { AgentPCoreSessionMode } from './useAgentPCore';
+  RatCoreAgentName,
+  RatCoreLaneSelection,
+  RatCoreRunResponse,
+} from '../engine/ratCoreBridge';
+import type { RatCoreSessionMode } from './useRatCore';
 import {
   DEFAULT_EXTERNAL_TOOLS,
   matchExternalToolSlashCommand,
@@ -37,27 +37,27 @@ export function readIndexedDocuments(): WorkspaceDocument[] {
 
 export function computeRouteHint(
   input: string,
-  sessionMode: AgentPCoreSessionMode,
+  sessionMode: RatCoreSessionMode,
   raceMode: boolean,
   raceLaneCount: number,
   enabledToolIds: ExternalToolId[]
 ): string | null {
   const trimmed = input.trim();
-  if (!trimmed) return raceMode ? `agent_p_core · parallel race (${raceLaneCount} lanes)` : null;
+  if (!trimmed) return raceMode ? `rat_core · parallel race (${raceLaneCount} lanes)` : null;
   if (/^\/(build|plan|architect|ask)\b/i.test(trimmed)) {
     const m = trimmed.slice(1).split(/\s+/)[0].toLowerCase();
-    return `agent_p_core · mode ${m}`;
+    return `rat_core · mode ${m}`;
   }
   if (/^\/raw\b/i.test(trimmed)) return 'raw turn · diet bypassed';
-  if (/^\/trim\b/i.test(trimmed)) return 'agent_p_core · /trim (0 quota)';
-  if (/^\/handoff\b/i.test(trimmed)) return 'agent_p_core · /handoff (0 quota)';
+  if (/^\/trim\b/i.test(trimmed)) return 'rat_core · /trim (0 quota)';
+  if (/^\/handoff\b/i.test(trimmed)) return 'rat_core · /handoff (0 quota)';
   if (/^\/vitals\b/i.test(trimmed)) return 'drawer · health & quotas';
   if (/^\/evolve\b/i.test(trimmed)) return 'drawer · evolve';
   if (/^\/history\b/i.test(trimmed)) return 'drawer · run history';
   if (/^\/race\b/i.test(trimmed) || raceMode) {
-    return `agent_p_core · parallel race (${raceLaneCount} lanes)`;
+    return `rat_core · parallel race (${raceLaneCount} lanes)`;
   }
-  if (/^\/p\b/i.test(trimmed)) return 'local CLI bridge';
+  if (/^\/(?:rat|p)\b/i.test(trimmed)) return 'local CLI bridge';
 
   const toolMatch = matchExternalToolSlashCommand(
     trimmed,
@@ -69,15 +69,15 @@ export function computeRouteHint(
     return `external tool · ${tool?.shortLabel ?? toolMatch.toolId}`;
   }
 
-  return `agent_p_core · ${sessionMode}`;
+  return `rat_core · ${sessionMode}`;
 }
 
 export function buildCoreRunExecutionTrace(opts: {
-  runRes: AgentPCoreRunResponse;
+  runRes: RatCoreRunResponse;
   shouldRunRace: boolean;
-  raceLanes: AgentPCoreAgentName[];
-  pinnedLane: AgentPCoreLaneSelection;
-  sessionMode: AgentPCoreSessionMode;
+  raceLanes: RatCoreAgentName[];
+  pinnedLane: RatCoreLaneSelection;
+  sessionMode: RatCoreSessionMode;
 }): { answer: string; trace: ExecutionTrace } {
   const { runRes, shouldRunRace, raceLanes, pinnedLane, sessionMode } = opts;
   const winner = runRes.winner;
@@ -85,7 +85,7 @@ export function buildCoreRunExecutionTrace(opts: {
     winner?.response ||
     runRes.case_report?.answer ||
     runRes.reason ||
-    'No output returned from agent_p_core.';
+    'No output returned from rat_core.';
 
   const verdictStatus =
     (winner?.verdict as 'verified' | 'low' | 'rejected' | 'unverified') ??
@@ -97,7 +97,7 @@ export function buildCoreRunExecutionTrace(opts: {
     agent: winner?.agent || pinnedLane,
     routeReason: shouldRunRace
       ? `Parallel worktree race (${raceLanes.join(' vs ')})`
-      : `agent_p_core · ${sessionMode} mode`,
+      : `rat_core · ${sessionMode} mode`,
     escalated: false,
     processStatus: runRes.ok ? 'ok' : 'error',
     exitCode: winner?.exit_code ?? (runRes.ok ? 0 : 1),

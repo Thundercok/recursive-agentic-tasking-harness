@@ -1,0 +1,145 @@
+"""/router (learned routing: mode, stats, warm start), /ladder (model ladder) and /gh (this project's GitHub repo, CI and PRs)."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+from dataclasses import replace
+
+from rat_core import github_ctx, model_ladder
+from rat_core.budget_guard import parse_token_amount
+from rat_core.commands.registry import command
+from rat_core.commands.types import CommandContext, CommandResult
+from rat_core.learned_router import MODES, format_stats, rows_from_runlog
+from rat_core.runlog import read_entries
+from rat_core.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_WARN, RESET
+
+_ROUTER_USAGE = "/router [stats · order · shadow · learned · fit · reset]"
+
+
+@command("/router", args=("/router",))
+def _cmd_router(line: str, ctx: CommandContext) -> CommandResult | None:
+    arg = line[len("/router"):].strip().lower()
+    router = ctx.engine.router
+    if arg in ("", "stats"):
+        print(format_stats(router))
+        print(f"{C_MUTED}  {_ROUTER_USAGE}{RESET}")
+        return CommandResult()
+    if arg in MODES:
+        router.set_mode(arg)
+        note = "  (RAT_ROUTER in the environment still wins)" if router.mode() != arg else ""
+        print(f"{C_ACCENT}  router mode: {arg}{RESET}{C_MUTED}{note}{RESET}")
+        return CommandResult()
+    if arg == "fit":
+        used = router.fit(rows_from_runlog(read_entries(ctx.engine.cfg.runlog_file)))
+        print(f"{C_ACCENT}  learned from {used} logged calls{RESET} {C_MUTED}(runlog.jsonl; earlier state replaced){RESET}")
+        return CommandResult()
+    if arg == "reset":
+        router.reset()
+        print(f"{C_MUTED}  learned routing cleared{RESET}")
+        return CommandResult()
+    print(f"{C_ERROR}  usage: {_ROUTER_USAGE}{RESET}")
+    return CommandResult()
+
+
+_LADDER_USAGE = ("/ladder [big · small · off · top <carbon-high|carbon-medium|hydrogen-low> · ask on|off · "
+                 "cap <light|routine|complex> <N>k · calls <N> · forget · reset]")
+
+
+@command("/ladder", args=("/ladder",))
+def _cmd_ladder(line: str, ctx: CommandContext) -> CommandResult | None:
+    parts = line[len("/ladder"):].strip().lower().split()
+    store, cwd, chat = ctx.engine.store, ctx.cwd, ctx.chat_id
+    cur = model_ladder.load_ladder(store, cwd, chat)
+    new = None
+    if not parts:
+        print(f"{C_ACCENT}  {model_ladder.format_settings(cur)}{RESET}")
+        print(f"{C_MUTED}  {_LADDER_USAGE}{RESET}")
+        return CommandResult()
+    head, rest = parts[0], parts[1:]
+    if head in ("big", "on", "small"):
+        new = replace(cur, enabled=True, profile="small" if head == "small" else "big")
+    elif head == "off":
+        new = replace(cur, enabled=False, grant_rung=None)
+    elif head == "top" and len(rest) == 1 and model_ladder.rung_by_name(rest[0]) is not None:
+        new = replace(cur, ceiling=model_ladder.rung_by_name(rest[0]))
+    elif head == "ask" and rest in (["on"], ["off"]):
+        new = replace(cur, ask=rest[0] == "on")
+    elif head == "cap" and len(rest) == 2 and rest[0] in model_ladder.TIERS and parse_token_amount(rest[1]):
+        new = replace(cur, caps={**cur.caps, rest[0]: parse_token_amount(rest[1])})
+    elif head == "calls" and len(rest) == 1 and rest[0].isdigit() and int(rest[0]) > 0:
+        new = replace(cur, max_model_calls=int(rest[0]))
+    elif head == "forget":
+        new = replace(cur, always_tiers=(), grant_rung=None)
+    elif head == "reset":
+        model_ladder.clear_ladder(store, cwd, chat)
+        print(f"{C_MUTED}  ladder settings cleared for this chat{RESET}")
+        return CommandResult()
+    if new is None:
+        print(f"{C_ERROR}  usage: {_LADDER_USAGE}{RESET}")
+        return CommandResult()
+    model_ladder.save_ladder(store, cwd, chat, new)
+    print(f"{C_ACCENT}  {model_ladder.format_settings(new)}{RESET}")
+    return CommandResult()
+
+
+def _gh_json(args: list[str], cwd) -> list | None:
+    try:
+        proc = subprocess.run(["gh", *args], cwd=str(cwd), capture_output=True, text=True, timeout=15.0,
+                              stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout or "[]")
+    except ValueError:
+        return None
+    return data if isinstance(data, list) else None
+
+
+@command("/gh")
+def _cmd_gh(line: str, ctx: CommandContext) -> CommandResult | None:
+    if github_ctx.is_github_workspace(ctx.cwd):
+        projects = github_ctx.workspace_projects(ctx.cwd)
+        print(f"{BOLD}github workspace{RESET}  {C_MUTED}{len(projects)} projects{RESET}")
+        for pid, root in projects[:60]:
+            repo = github_ctx.detect_repo(root)
+            where = f"{repo.slug} · {repo.branch or 'detached'}" if repo else "not a GitHub repo"
+            print(f"  {pid:<28} {C_MUTED}{where}{RESET}")
+        if len(projects) > 60:
+            print(f"  {C_MUTED}… +{len(projects) - 60} more{RESET}")
+        return CommandResult()
+    repo = github_ctx.detect_repo(ctx.cwd)
+    if repo is None:
+        print(f"{C_MUTED}  this project has no GitHub remote{RESET}")
+        return CommandResult()
+    print(f"{BOLD}{repo.slug}{RESET}  {C_MUTED}branch {repo.branch or 'detached'}"
+          f"{' · ' + ', '.join(repo.workflows) if repo.workflows else ''}{RESET}")
+    if not shutil.which("gh"):
+        print(f"{C_WARN}  install and sign in to the GitHub CLI (`gh`) to see runs and pull requests{RESET}")
+        return CommandResult()
+    run_args = ["run", "list", "--limit", "5", "--json", "databaseId,workflowName,status,conclusion,headSha"]
+    if repo.branch:
+        run_args[2:2] = ["--branch", repo.branch]
+    runs = _gh_json(run_args, repo.root)
+    if runs is None:
+        print(f"{C_WARN}  `gh run list` failed (signed in? `gh auth status`){RESET}")
+    else:
+        print(f"  {C_MUTED}runs{RESET}" if runs else f"  {C_MUTED}no runs on this branch{RESET}")
+        for r in runs:
+            concl = r.get("conclusion") or r.get("status") or "?"
+            color = C_ACCENT if concl == "success" else (C_ERROR if concl in ("failure", "timed_out") else C_MUTED)
+            print(f"    {color}{concl:<10}{RESET} {r.get('workflowName') or ''} #{r.get('databaseId')} "
+                  f"{C_MUTED}{str(r.get('headSha') or '')[:7]}{RESET}")
+    prs = _gh_json(["pr", "list", "--limit", "5", "--json", "number,title,headRefName,isDraft"], repo.root)
+    if prs:
+        print(f"  {C_MUTED}open pull requests{RESET}")
+        for p in prs:
+            draft = " (draft)" if p.get("isDraft") else ""
+            print(f"    #{p.get('number')} {p.get('title') or ''}{C_MUTED}{draft} · {p.get('headRefName') or ''}{RESET}")
+    elif prs is not None:
+        print(f"  {C_MUTED}no open pull requests{RESET}")
+    print(f"{C_MUTED}  ask about a red CI run and RAT attaches its failing log lines to the prompt{RESET}")
+    return CommandResult()

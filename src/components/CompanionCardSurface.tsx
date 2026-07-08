@@ -104,16 +104,16 @@ export function CompanionCardSurface({
           e.currentTarget.style.setProperty('--ink-x', '50%');
           e.currentTarget.style.setProperty('--ink-y', '50%');
         }}
-        className="agent-p-companion-shell agent-p-surface-expand w-full max-w-[740px]"
+        className="rat-companion-shell rat-surface-expand w-full max-w-[740px]"
       >
         <div
           aria-hidden="true"
           data-testid="companion-bleed"
-          className="agent-p-companion-bleed"
+          className="rat-companion-bleed"
         />
         <div
           data-testid="companion-card"
-          className="agent-p-companion-card relative w-full overflow-hidden p-4 sm:p-5"
+          className="rat-companion-card relative w-full overflow-hidden p-4 sm:p-5"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 px-1">
             <div className="flex min-w-0 items-center gap-2.5 whitespace-nowrap">
@@ -139,8 +139,8 @@ export function CompanionCardSurface({
                   }
                   className={`h-8 gap-1.5 px-2.5 text-[12px] whitespace-nowrap ${
                     stubMode
-                      ? 'agent-p-hand-btn owca-btn-amber'
-                      : 'agent-p-sticker-btn'
+                      ? 'rat-hand-btn owca-btn-amber'
+                      : 'rat-sticker-btn'
                   }`}
                 >
                   <FlaskConical className={`h-3.5 w-3.5 ${stubMode ? '' : 'text-[var(--accent)]'}`} />
@@ -154,7 +154,7 @@ export function CompanionCardSurface({
                   onClick={onOpenDebugTerminal}
                   aria-label="Open Terminal"
                   title="Terminal (⌃`)"
-                  className="agent-p-sticker-btn h-8 w-8 p-0 text-[var(--accent)]"
+                  className="rat-sticker-btn h-8 w-8 p-0 text-[var(--accent)]"
                 >
                   <Terminal className="h-3.5 w-3.5" />
                 </button>
@@ -168,7 +168,7 @@ export function CompanionCardSurface({
                 onClick={onOpenSheet}
                 aria-label="Open Floating Sheet"
                 title="Focused Sheet"
-                className="agent-p-sticker-btn h-8 px-3 text-[12px]"
+                className="rat-sticker-btn h-8 px-3 text-[12px]"
               >
                 <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span>
@@ -182,7 +182,7 @@ export function CompanionCardSurface({
                 onClick={onExpand}
                 aria-label="Expand to Full-Screen Workbench"
                 title="Full Workbench"
-                className="agent-p-hand-btn agent-p-hand-btn-primary h-8 px-3.5 text-[12px]"
+                className="rat-hand-btn rat-hand-btn-primary h-8 px-3.5 text-[12px]"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 <span>Full</span>
@@ -198,7 +198,7 @@ export function CompanionCardSurface({
               </h1>
               <p className="text-[12.5px] text-[var(--muted)]">
                 Ask anything, run a command with <code className="font-mono-tabular text-[var(--accent)]">/</code>, or press{' '}
-                <kbd className="agent-p-shortcut-keycap mx-0.5 inline-flex align-middle">⌘K</kbd>.
+                <kbd className="rat-shortcut-keycap mx-0.5 inline-flex align-middle">⌘K</kbd>.
               </p>
             </div>
 

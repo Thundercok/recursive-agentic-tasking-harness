@@ -2,7 +2,7 @@ import json
 import os
 import time
 
-from agent_p_core import jobs, lifeline
+from rat_core import jobs, lifeline
 
 
 def _wait(jobs_dir, timeout=20.0):
@@ -31,7 +31,7 @@ def test_job_reports_to_its_chat_once(tmp_path, monkeypatch):
 
 def test_spawn_inside_a_chat_gets_the_job_variables(tmp_path):
     with jobs.for_chat(tmp_path, tmp_path, "c2"):
-        proc = lifeline.popen(["sh", "-c", "echo $AGENT_P_JOB_CHAT"], stdout=-1, text=True, start_new_session=True)
+        proc = lifeline.popen(["sh", "-c", "echo $RAT_JOB_CHAT"], stdout=-1, text=True, start_new_session=True)
     out, _ = proc.communicate(timeout=10)
     lifeline.release(proc)
     assert out.strip() == "c2"
@@ -39,8 +39,8 @@ def test_spawn_inside_a_chat_gets_the_job_variables(tmp_path):
 
 
 def test_job_survives_its_caller_process_group_and_can_be_cancelled(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENT_P_JOB_CHAT", "c3")
-    monkeypatch.delenv("AGENT_P_JOB_OWNER", raising=False)
+    monkeypatch.setenv("RAT_JOB_CHAT", "c3")
+    monkeypatch.delenv("RAT_JOB_OWNER", raising=False)
     jobs_dir = tmp_path / "jobs"
     record = jobs.start("sleep 30", tmp_path, jobs_dir)
     path = jobs_dir / f"{record['id']}.json"

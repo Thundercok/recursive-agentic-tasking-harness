@@ -38,7 +38,7 @@ interface WindowRect {
   height: number;
 }
 
-const STORAGE_RECT_KEY = 'agent_p_terminal_window_v2';
+const STORAGE_RECT_KEY = 'rat_terminal_window_v2';
 const MIN_WIDTH = 340;
 const MIN_HEIGHT = 200;
 const VIEWPORT_MARGIN = 8;

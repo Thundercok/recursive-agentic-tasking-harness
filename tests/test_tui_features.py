@@ -1,4 +1,4 @@
-"""Comprehensive tests for new TUI & backend features in agent_p_core."""
+"""Comprehensive tests for new TUI & backend features in rat_core."""
 from __future__ import annotations
 
 import asyncio
@@ -13,26 +13,26 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
-from agent_p_core.adapters.agy import summarize_tool_call_stats
-from agent_p_core.adapters.base import AgentResult, emit_tool_hook, line_diff_counts, normalize_tool_verb
-from agent_p_core.adapters.claude_code import ClaudeCodeAdapter, summarize_claude_tool_stats
-from agent_p_core.commands import CommandContext, dispatch_command
-from agent_p_core.commands.cmd_projects import is_blocked_secret_path
-from agent_p_core.commands.registry import find_async_handler, find_handler
-from agent_p_core.config import WakeupConfig
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.ledger import StateEvent
-from agent_p_core.outcomes import RouteDecision, TurnOutcome
-from agent_p_core.picker import fuzzy_match_score, rank_filtered_items
-from agent_p_core.prompt_cache import load_project_instructions
-from agent_p_core.runtime import ExecutionManager, ToolEvent, TurnStartedEvent
-from agent_p_core.session import SessionConfig, SessionManager
-from agent_p_core.store import SessionTurn
-from agent_p_core.style import C_FAINT, C_MUTED, C_RULE
-from agent_p_core.ui import ShellEventView, dock
-from agent_p_core.ui.blocks import format_live_tool_line, format_turn_footer
-from agent_p_core.ui.theme import _ANSI_VIS_RE
-from agent_p_core.verifier import VerificationReport
+from rat_core.adapters.agy import summarize_tool_call_stats
+from rat_core.adapters.base import AgentResult, emit_tool_hook, line_diff_counts, normalize_tool_verb
+from rat_core.adapters.claude_code import ClaudeCodeAdapter, summarize_claude_tool_stats
+from rat_core.commands import CommandContext, dispatch_command
+from rat_core.commands.cmd_projects import is_blocked_secret_path
+from rat_core.commands.registry import find_async_handler, find_handler
+from rat_core.config import WakeupConfig
+from rat_core.engine import WakeupEngine
+from rat_core.ledger import StateEvent
+from rat_core.outcomes import RouteDecision, TurnOutcome
+from rat_core.picker import fuzzy_match_score, rank_filtered_items
+from rat_core.prompt_cache import load_project_instructions
+from rat_core.runtime import ExecutionManager, ToolEvent, TurnStartedEvent
+from rat_core.session import SessionConfig, SessionManager
+from rat_core.store import SessionTurn
+from rat_core.style import C_FAINT, C_MUTED, C_RULE
+from rat_core.ui import ShellEventView, dock
+from rat_core.ui.blocks import format_live_tool_line, format_turn_footer
+from rat_core.ui.theme import _ANSI_VIS_RE
+from rat_core.verifier import VerificationReport
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def test_emit_tool_hook_backward_compatible_and_greyed_live_lines() -> None:
 def test_shell_event_view_closes_live_rail_before_reply(env_ctx: CommandContext) -> None:
     out: list[str] = []
     view = env_ctx.view
-    from agent_p_core.session import session_key
+    from rat_core.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     env_ctx.runtime.event_queue.put(
@@ -125,7 +125,7 @@ def test_card_action_aliases_do_not_collide_with_agent(env_ctx: CommandContext) 
 
 def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext, monkeypatch) -> None:
     rt = env_ctx.runtime
-    from agent_p_core.session import session_key
+    from rat_core.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     # 1) Live steer when steer_queue is attached and active
@@ -140,7 +140,7 @@ def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext
     t = threading.Thread(target=slow_run, daemon=True)
     t.start()
     started.wait(timeout=1.0)
-    from agent_p_core.runtime import _ActiveRun
+    from rat_core.runtime import _ActiveRun
 
     rt._runs[skey] = _ActiveRun(
         session_key=skey,
@@ -239,13 +239,13 @@ def test_claude_stream_json_stdin_feeding(tmp_path: Path, monkeypatch) -> None:
         captured_cmd.extend(cmd)
         return _FakeProc()
 
-    monkeypatch.setattr("agent_p_core.adapters.claude_code.shutil.which", lambda _b: "/usr/bin/claude")
+    monkeypatch.setattr("rat_core.adapters.claude_code.shutil.which", lambda _b: "/usr/bin/claude")
     monkeypatch.setattr(adp, "version", lambda: "1.0.0")
-    monkeypatch.setattr("agent_p_core.adapters.claude_code.lifeline.popen", fake_popen)
-    monkeypatch.setattr("agent_p_core.adapters.claude_code.lifeline.release", lambda _p: None)
-    monkeypatch.setattr("agent_p_core.adapters.claude_code.capture_diff", lambda _w: "")
+    monkeypatch.setattr("rat_core.adapters.claude_code.lifeline.popen", fake_popen)
+    monkeypatch.setattr("rat_core.adapters.claude_code.lifeline.release", lambda _p: None)
+    monkeypatch.setattr("rat_core.adapters.claude_code.capture_diff", lambda _w: "")
 
-    from agent_p_core.adapters.base import Budget
+    from rat_core.adapters.base import Budget
 
     res = adp.run("initial prompt", tmp_path, Budget(10, 30, 4000), steer_queue=q)
     assert "--input-format" in captured_cmd and "stream-json" in captured_cmd
@@ -269,9 +269,9 @@ def test_steer_and_queue_commands_and_shell_choice(env_ctx: CommandContext, monk
     assert calls == [("steer", "tighten validation"), ("steer", "pivot now")]
 
     # Shell interactive prompt while active offers steer vs queue
-    from agent_p_core import shell
-    from agent_p_core.runtime import _ActiveRun
-    from agent_p_core.session import session_key
+    from rat_core import shell
+    from rat_core.runtime import _ActiveRun
+    from rat_core.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
     env_ctx.runtime._runs[skey] = _ActiveRun(skey, env_ctx.cwd, env_ctx.chat_id, "t", "claude", "build", threading.Event())
@@ -349,9 +349,9 @@ def test_unified_project_instructions_and_ledger_across_adapters(tmp_path: Path,
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.delenv("WAKEUP_REPLY_STYLE", raising=False)
     assert load_project_instructions(tmp_path) == ""
-    (tmp_path / "Agent-P.md").write_text("Always prefer strict types and small pure functions.\n", encoding="utf-8")
+    (tmp_path / "RAT.md").write_text("Always prefer strict types and small pure functions.\n", encoding="utf-8")
     loaded = load_project_instructions(tmp_path)
-    assert "[PROJECT INSTRUCTIONS (Agent-P.md)]" in loaded
+    assert "[PROJECT INSTRUCTIONS (RAT.md)]" in loaded
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     st = eng.store.load_state()
@@ -377,9 +377,9 @@ def test_unified_project_instructions_and_ledger_across_adapters(tmp_path: Path,
     # Turn 2 (resumed claude, unchanged) omits redundant framing/instructions/ledger.
     for idx in (0, 2):
         ag, pr = seen_prompts[idx]
-        assert "[PROJECT INSTRUCTIONS (Agent-P.md)]" in pr, f"{ag} missing project instructions"
+        assert "[PROJECT INSTRUCTIONS (RAT.md)]" in pr, f"{ag} missing project instructions"
         assert "Never break API" in pr, f"{ag} missing ledger constraint"
-    assert "[PROJECT INSTRUCTIONS (Agent-P.md)]" not in seen_prompts[1][1]
+    assert "[PROJECT INSTRUCTIONS (RAT.md)]" not in seen_prompts[1][1]
     assert "Never break API" not in seen_prompts[1][1]
 
 
@@ -433,7 +433,7 @@ def test_brainstorm_isolated_subchat_back_and_promote(env_ctx: CommandContext, c
     assert bid != parent_id and bid.startswith("b-")
     assert env_ctx.sessions.get_config(env_ctx.cwd, bid).mode == "architect"
 
-    from agent_p_core import subchat
+    from rat_core import subchat
 
     assert subchat.is_brainstorm(env_ctx.engine.store, env_ctx.cwd, bid) is True
     assert subchat.parent_of(env_ctx.engine.store, env_ctx.cwd, bid) is None  # no parent ledger leak

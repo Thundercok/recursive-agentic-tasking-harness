@@ -1,10 +1,10 @@
 import json
 
-from agent_p_core.adapters.claude_code import HELPER_AGENTS, _helper_args, summarize_claude_tool
+from rat_core.adapters.claude_code import HELPER_AGENTS, _helper_args, summarize_claude_tool
 
 
 def test_helpers_passed_as_agents_json(monkeypatch):
-    monkeypatch.delenv("AGENT_P_CLAUDE_HELPERS", raising=False)
+    monkeypatch.delenv("RAT_CLAUDE_HELPERS", raising=False)
     args = _helper_args("opus")
     assert args[0] == "--agents"
     agents = json.loads(args[1])
@@ -18,9 +18,9 @@ def test_helpers_never_edit():
 
 
 def test_helpers_off_by_env_or_haiku_main(monkeypatch):
-    monkeypatch.setenv("AGENT_P_CLAUDE_HELPERS", "0")
+    monkeypatch.setenv("RAT_CLAUDE_HELPERS", "0")
     assert _helper_args("opus") == []
-    monkeypatch.delenv("AGENT_P_CLAUDE_HELPERS")
+    monkeypatch.delenv("RAT_CLAUDE_HELPERS")
     assert _helper_args("claude-haiku-5-5") == []
     assert _helper_args(None)[0] == "--agents"
 

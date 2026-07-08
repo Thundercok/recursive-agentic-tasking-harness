@@ -8,20 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from agent_p_core import github_ctx
-from agent_p_core.adapters.base import AgentResult
-from agent_p_core.config import WakeupConfig
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.learned_router import WARMUP, LearnedRouter, format_stats, rows_from_runlog, token_cost
-from agent_p_core.outcomes import RouteDecision, RuntimeStatus, TurnOutcome
-from agent_p_core.runlog import RunLogEntry
-from agent_p_core.verifier import CheckResult, VerificationReport
+from rat_core import github_ctx
+from rat_core.adapters.base import AgentResult
+from rat_core.config import WakeupConfig
+from rat_core.engine import WakeupEngine
+from rat_core.learned_router import WARMUP, LearnedRouter, format_stats, rows_from_runlog, token_cost
+from rat_core.outcomes import RouteDecision, RuntimeStatus, TurnOutcome
+from rat_core.runlog import RunLogEntry
+from rat_core.verifier import CheckResult, VerificationReport
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for name in ("AGENT_P_ROUTER", "AGENT_P_BANDIT_COST", "AGENT_P_BANDIT_DECAY", "AGENT_P_STICKY_ROUTING",
-                 "AGENT_P_CHEAP_LIGHT", "AGENT_P_GITHUB", "AGENT_P_RESOURCE_POLICY"):
+    for name in ("RAT_ROUTER", "RAT_BANDIT_COST", "RAT_BANDIT_DECAY", "RAT_STICKY_ROUTING",
+                 "RAT_CHEAP_LIGHT", "RAT_GITHUB", "RAT_RESOURCE_POLICY"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -71,7 +71,7 @@ def test_mode_defaults_to_shadow_and_env_wins(tmp_path: Path, monkeypatch) -> No
     assert r.mode() == "shadow"
     r.set_mode("order")
     assert r.mode() == "order"
-    monkeypatch.setenv("AGENT_P_ROUTER", "learned")
+    monkeypatch.setenv("RAT_ROUTER", "learned")
     assert r.mode() == "learned"
     with pytest.raises(ValueError):
         r.set_mode("greedy")
@@ -89,7 +89,7 @@ def test_correction_turns_the_last_success_into_a_failure(tmp_path: Path) -> Non
 
 
 def test_decay_pulls_old_evidence_back_toward_the_prior(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_BANDIT_DECAY", "0.5")
+    monkeypatch.setenv("RAT_BANDIT_DECAY", "0.5")
     r = _router(tmp_path)
     for _ in range(10):
         r.observe("routine", "a", True, None, save=False)
@@ -142,7 +142,7 @@ def test_sticky_lane_keeps_the_conversation_and_can_be_switched_off(tmp_path: Pa
     assert eng.choose_agent(prompt="x.py", preferred="claude", runtimes=rts, sticky_lane="agy-gemini").agent == "claude"
     sick = tuple(RuntimeStatus(r.name, r.available, r.binary, r.name != "agy-gemini", r.note) for r in rts)
     assert eng.choose_agent(prompt="x.py", runtimes=sick, sticky_lane="agy-gemini").agent == "agy-claude"
-    monkeypatch.setenv("AGENT_P_STICKY_ROUTING", "0")
+    monkeypatch.setenv("RAT_STICKY_ROUTING", "0")
     assert eng.choose_agent(prompt="x.py", runtimes=rts, sticky_lane="agy-gemini").agent == "agy-claude"
 
 
@@ -155,7 +155,7 @@ def test_light_question_without_local_model_goes_to_the_cheap_lane(tmp_path: Pat
     # a chat already on a cloud lane keeps it (triage off), and repo work is unaffected
     assert eng.choose_agent(prompt="what is TCP?", runtimes=no_local, allow_local_triage=False).agent == "agy-claude"
     assert eng.choose_agent(prompt="fix io.py", runtimes=no_local).agent == "agy-claude"
-    monkeypatch.setenv("AGENT_P_CHEAP_LIGHT", "0")
+    monkeypatch.setenv("RAT_CHEAP_LIGHT", "0")
     assert eng.choose_agent(prompt="what is TCP?", runtimes=no_local).agent == "agy-claude"
 
 
@@ -170,7 +170,7 @@ def test_shadow_mode_routes_as_before_and_notes_the_learned_pick(tmp_path: Path)
 
 
 def test_learned_mode_waits_for_warmup_then_routes_by_outcome(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_ROUTER", "learned")
+    monkeypatch.setenv("RAT_ROUTER", "learned")
     eng = _engine(tmp_path)
     eng.router.observe("routine", "agy-gemini", True, 2_000, save=False)
     assert eng.router.observations("routine") < WARMUP
@@ -181,7 +181,7 @@ def test_learned_mode_waits_for_warmup_then_routes_by_outcome(tmp_path: Path, mo
         eng.router.observe("routine", "ollama", True, 10, save=False)  # never offered for repo work
     dec = eng.choose_agent(prompt="fix io.py", runtimes=_runtimes())
     assert dec.agent == "agy-gemini" and dec.reason.startswith("learned")
-    monkeypatch.setenv("AGENT_P_ROUTER", "order")
+    monkeypatch.setenv("RAT_ROUTER", "order")
     assert eng.choose_agent(prompt="fix io.py", runtimes=_runtimes()).agent == "agy-claude"
 
 
@@ -232,7 +232,7 @@ def test_chat_turns_feed_the_router_and_corrections_count_as_failures(tmp_path: 
 
 
 def test_order_mode_learns_nothing(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_ROUTER", "order")
+    monkeypatch.setenv("RAT_ROUTER", "order")
     eng = _turn_engine(tmp_path, monkeypatch, [{}], [], [])
     eng.execute_chat_turn("add a flag to cli.py", tmp_path, "c1", eng.store.load_state())
     assert eng.router.arms == {}
@@ -277,7 +277,7 @@ def test_parse_remote_url(url: str, expected) -> None:
 
 
 def test_detect_repo_reads_git_files_including_worktrees(tmp_path: Path) -> None:
-    root = _fake_repo(tmp_path / "agent-p")
+    root = _fake_repo(tmp_path / "rat")
     (root / "src").mkdir()
     repo = github_ctx.detect_repo(root / "src")
     assert repo is not None and repo.slug == "Thundercok/agent-p" and repo.branch == "main"
@@ -341,25 +341,25 @@ def test_turn_block_is_empty_unless_the_prompt_is_about_github(tmp_path: Path, m
     assert block.startswith("[GITHUB] Thundercok/agent-p · branch main · workflows: ci.yml")
     assert runner.calls == []  # no CI fetch unless asked about a failing run
     assert "[CI]" in github_ctx.turn_block(root, "why did CI fail?", runner=runner)
-    monkeypatch.setenv("AGENT_P_GITHUB", "0")
+    monkeypatch.setenv("RAT_GITHUB", "0")
     assert github_ctx.turn_block(root, "why did CI fail?", runner=runner) == ""
 
 
 def test_github_workspace_lists_catalogued_projects(tmp_path: Path) -> None:
     ws = tmp_path / "github"
-    (ws / "agent-p").mkdir(parents=True)
+    (ws / "rat").mkdir(parents=True)
     (ws / "vrptw").mkdir()
     (ws / "old").mkdir()
     (ws / "projects.json").write_text(json.dumps({"root_directory": str(ws), "projects": [
-        {"id": "agent-p", "path": "agent-p", "status": "live"},
+        {"id": "rat", "path": "rat", "status": "live"},
         {"id": "vrptw", "path": "vrptw", "status": "live"},
         {"id": "old", "path": "old", "status": "archived"},
     ]}), encoding="utf-8")
     assert github_ctx.is_github_workspace(ws)
-    assert [p for p, _ in github_ctx.workspace_projects(ws)] == ["agent-p", "vrptw"]
+    assert [p for p, _ in github_ctx.workspace_projects(ws)] == ["rat", "vrptw"]
     block = github_ctx.turn_block(ws, "which projects have no tests?")
-    assert "[WORKSPACE github] live projects: agent-p, vrptw" in block
-    assert github_ctx.turn_block(ws, "compare vrptw with agent-p") != ""
+    assert "[WORKSPACE github] live projects: rat, vrptw" in block
+    assert github_ctx.turn_block(ws, "compare vrptw with rat") != ""
     assert github_ctx.turn_block(ws, "what time is it") == ""
     # a folder named github without a catalog: its git subfolders
     bare = tmp_path / "x" / "GitHub"

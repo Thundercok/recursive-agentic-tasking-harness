@@ -17,11 +17,11 @@ import {
   formatQuotaCompact,
   resolveActiveRuntime,
   type PrepaidQuotaSnapshot,
-  type AgentPCoreDietSavings,
-  type AgentPCoreLaneSelection,
-  type AgentPCoreRunResponse,
-  type AgentPCoreStatus,
-} from '../engine/agentPCoreBridge';
+  type RatCoreDietSavings,
+  type RatCoreLaneSelection,
+  type RatCoreRunResponse,
+  type RatCoreStatus,
+} from '../engine/ratCoreBridge';
 import {
   computeRaceProgressRatio,
   formatElapsedSeconds,
@@ -35,8 +35,8 @@ interface QuietStatusBarProps {
   onChangePosture: (mode: DeskPostureMode) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  status: AgentPCoreStatus | null;
-  pinnedLane: AgentPCoreLaneSelection;
+  status: RatCoreStatus | null;
+  pinnedLane: RatCoreLaneSelection;
   prepaidQuota: PrepaidQuotaSnapshot | null;
   loadingQuota: boolean;
   quotaError: string | null;
@@ -45,7 +45,7 @@ interface QuietStatusBarProps {
     topUpTokens?: number;
     resetUsage?: boolean;
   }) => Promise<void>;
-  dietLedger?: AgentPCoreDietSavings | null;
+  dietLedger?: RatCoreDietSavings | null;
   loadingDiet?: boolean;
   bypassNextTurn?: boolean;
   onToggleBypassNextTurn?: () => void;
@@ -53,7 +53,7 @@ interface QuietStatusBarProps {
   onResetDietStats?: () => Promise<void>;
   contextHealth: ContextHealthSnapshot;
   activeTask: ActiveCoreTask | null;
-  lastRun: AgentPCoreRunResponse | null;
+  lastRun: RatCoreRunResponse | null;
   runningHandoff: boolean;
   runningTrim?: boolean;
   refreshing: boolean;
@@ -150,7 +150,7 @@ export function QuietStatusBar({
             onClick={onToggleSidebar}
             aria-label="Open sidebar"
             title="Open sidebar (⌘B)"
-            className="agent-p-sticker-btn h-7 w-7 shrink-0 p-0"
+            className="rat-sticker-btn h-7 w-7 shrink-0 p-0"
           >
             <PanelLeftOpen className="h-3.5 w-3.5" />
           </button>
@@ -258,7 +258,7 @@ export function QuietStatusBar({
           data-testid="header-palette-trigger"
           onClick={onOpenPalette}
           title="Command palette & shortcuts (⌘K)"
-          className="agent-p-sticker-btn hidden h-7 gap-1.5 px-2.5 sm:inline-flex whitespace-nowrap"
+          className="rat-sticker-btn hidden h-7 gap-1.5 px-2.5 sm:inline-flex whitespace-nowrap"
         >
           <Search className="h-3 w-3 text-[var(--accent)]" />
           <span className="font-mono-tabular text-[11px]">⌘K</span>
@@ -277,8 +277,8 @@ export function QuietStatusBar({
             }
             className={`h-7 gap-1.5 px-2 text-[11.5px] whitespace-nowrap ${
               stubMode
-                ? 'agent-p-hand-btn owca-btn-amber'
-                : 'agent-p-sticker-btn'
+                ? 'rat-hand-btn owca-btn-amber'
+                : 'rat-sticker-btn'
             }`}
           >
             <FlaskConical className={`h-3.5 w-3.5 ${stubMode ? '' : 'text-[var(--accent)]'}`} />
@@ -293,7 +293,7 @@ export function QuietStatusBar({
             onClick={onOpenDebugTerminal}
             aria-label="Open Terminal"
             title="Terminal (⌃`)"
-            className="agent-p-sticker-btn h-7 gap-1.5 px-2 text-[11.5px] whitespace-nowrap"
+            className="rat-sticker-btn h-7 gap-1.5 px-2 text-[11.5px] whitespace-nowrap"
           >
             <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span className="hidden xl:inline">Terminal</span>

@@ -5,7 +5,7 @@ import {
   filterPaletteItems,
   scoreFuzzyMatch,
 } from './commandPalette';
-import { computeDiffStats } from './agentPCoreBridge';
+import { computeDiffStats } from './ratCoreBridge';
 import { createDefaultSnapshot } from './workspaceStore';
 
 test('scoreFuzzyMatch prioritizes exact prefix over substring over ordered subsequence', () => {

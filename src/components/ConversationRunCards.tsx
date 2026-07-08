@@ -8,7 +8,7 @@ import {
   Swords,
   Trophy,
 } from 'lucide-react';
-import { computeDiffStats, type AgentPCoreRunResponse } from '../engine/agentPCoreBridge';
+import { computeDiffStats, type RatCoreRunResponse } from '../engine/ratCoreBridge';
 import {
   CORE_TASK_PHASES,
   formatElapsedSeconds,
@@ -34,13 +34,13 @@ export function InlineLiveRaceCard({ task }: { task: ActiveCoreTask }) {
     <section
       data-testid="inline-live-race-card"
       aria-live="polite"
-      className="agent-p-reply-slip workspace-fade-in relative space-y-3 p-4 sm:p-5"
+      className="rat-reply-slip workspace-fade-in relative space-y-3 p-4 sm:p-5"
     >
       <div className="owca-seam-b flex flex-wrap items-center justify-between gap-2 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <HardwareLed tone={task.isRace ? 'amber' : 'teal'} size="sm" pulse />
           <Swords className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="agent-p-engraved-text font-display text-[14px] font-bold text-[var(--ink)]">
+          <span className="rat-engraved-text font-display text-[14px] font-bold text-[var(--ink)]">
             {task.isRace
               ? `Live Multi-Agent Race (${task.lanes.length} lanes)`
               : `Running ${task.lanes[0]}`}
@@ -99,7 +99,7 @@ export function InlineLiveRaceCard({ task }: { task: ActiveCoreTask }) {
               </span>
               <div className="owca-led-track relative h-2.5 flex-1" aria-hidden="true">
                 <div
-                  className="agent-p-race-beacon absolute inset-y-0 left-0 w-[40%] rounded-full"
+                  className="rat-race-beacon absolute inset-y-0 left-0 w-[40%] rounded-full"
                   style={{
                     background: `linear-gradient(90deg, transparent 0%, ${accent.stroke} 50%, transparent 100%)`,
                     animationDelay: `${idx * 220}ms`,
@@ -125,7 +125,7 @@ export function InlineVerifiedDiffCard({
   onApplyUndoPatch,
 }: {
   messageId: string;
-  run: AgentPCoreRunResponse;
+  run: RatCoreRunResponse;
   undoState?: MessageUndoState;
   onCheckUndoPatch: (messageId: string, patch: string) => void;
   onApplyUndoPatch: (messageId: string, patch: string) => void;
@@ -153,7 +153,7 @@ export function InlineVerifiedDiffCard({
           <HardwareLed tone={verdictTone} size="xs" />
           <Trophy className="h-3.5 w-3.5 text-[#38e0dc]" aria-hidden="true" />
           <span className="font-semibold text-[var(--code-ink)]">
-            {run.winner?.agent || run.candidates?.[0]?.agent || 'agent_p_core'}
+            {run.winner?.agent || run.candidates?.[0]?.agent || 'rat_core'}
           </span>
           {run.winner?.verdict && (
             <span
@@ -198,7 +198,7 @@ export function InlineVerifiedDiffCard({
                 type="button"
                 data-testid="confirm-undo-patch-btn"
                 onClick={() => onApplyUndoPatch(messageId, diffText)}
-                className="agent-p-hand-btn agent-p-hand-btn-primary h-7 px-3 font-mono-tabular text-[11px]"
+                className="rat-hand-btn rat-hand-btn-primary h-7 px-3 font-mono-tabular text-[11px]"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Confirm Undo</span>

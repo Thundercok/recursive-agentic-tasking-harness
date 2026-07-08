@@ -1,6 +1,6 @@
-# Agent-P Case Contract (`case_brief` / `case_report`)
+# RAT Case Contract (`case_brief` / `case_report`)
 
-This contract defines the JSON boundary between any frontend (`agent_p_ui` or `cli`) and the benchmark-gated `agent_p_core` harness.
+This contract defines the JSON boundary between any frontend (`rat_ui` or `cli`) and the benchmark-gated `rat_core` harness.
 
 ## 1. Input: `case_brief`
 Schema: [`docs/schemas/case_brief.schema.json`](schemas/case_brief.schema.json)
@@ -8,7 +8,7 @@ Schema: [`docs/schemas/case_brief.schema.json`](schemas/case_brief.schema.json)
 Required fields:
 - `case_id` (`string`): unique task identifier.
 - `created_at` (`string`, ISO-8601 date-time): creation timestamp.
-- `source` (`"agent_p_ui" | "cli"`): origin of the request.
+- `source` (`"rat_ui" | "cli"`): origin of the request.
 - `question` (`string`): concrete task or question to solve.
 - `evidence` (`array`): initial context items `{path, excerpt, score}`.
 - `attempts_tried` (`array[string]`): prior attempts or commands already tried.
@@ -24,4 +24,4 @@ Required fields:
 - `answer` (`string`): concise human-readable summary.
 - `claims` (`array`): every claim object MUST include `text` and `evidence_refs` (`minItems: 1`) referencing at least one raw evidence or artifact ID.
 - `cost` (`object`): `{tokens, seconds, agents: [{name, version}]}`.
-- `verifier_verdict` (`object`): `{status: "verified" | "low" | "rejected", unsupported_claims: [...]}` emitted deterministically by `agent_p_core.verifier`.
+- `verifier_verdict` (`object`): `{status: "verified" | "low" | "rejected", unsupported_claims: [...]}` emitted deterministically by `rat_core.verifier`.

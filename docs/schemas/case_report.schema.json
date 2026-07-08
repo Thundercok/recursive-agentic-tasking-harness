@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Thundercok/agent-p/schemas/case_report.schema.json",
-  "title": "Agent-P Case Report",
+  "title": "RAT Case Report",
   "type": "object",
   "additionalProperties": false,
   "required": [

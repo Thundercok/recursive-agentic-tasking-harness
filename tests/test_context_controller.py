@@ -4,22 +4,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from agent_p_core.adapters.base import AgentResult
-from agent_p_core.config import WakeupConfig
-from agent_p_core.context_controller import (
+from rat_core.adapters.base import AgentResult
+from rat_core.config import WakeupConfig
+from rat_core.context_controller import (
     ContextInputs,
     build_working_set_seed,
     decide_context,
     idle_seconds_for_lane,
     prompt_overlap_score,
 )
-from agent_p_core.engine import WakeupEngine
-from agent_p_core.health import ChatHealth
-from agent_p_core.ledger import StateEvent
-from agent_p_core.outcomes import RouteDecision, TurnOutcome
-from agent_p_core.prompt_cache import clear_session_fingerprints
-from agent_p_core.store import SessionTurn
-from agent_p_core.verifier import VerificationReport
+from rat_core.engine import WakeupEngine
+from rat_core.health import ChatHealth
+from rat_core.ledger import StateEvent
+from rat_core.outcomes import RouteDecision, TurnOutcome
+from rat_core.prompt_cache import clear_session_fingerprints
+from rat_core.store import SessionTurn
+from rat_core.verifier import VerificationReport
 
 
 def _health(
@@ -48,7 +48,7 @@ def _health(
 
 
 def test_warm_healthy_ask_keeps_thread(monkeypatch) -> None:
-    monkeypatch.delenv("AGENT_P_CONTEXT_POLICY", raising=False)
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
     dec = decide_context(
         ContextInputs(
             lane="agy-claude",
@@ -69,7 +69,7 @@ def test_warm_healthy_ask_keeps_thread(monkeypatch) -> None:
 
 
 def test_cold_cache_after_idle_resets_cheaply(monkeypatch) -> None:
-    monkeypatch.delenv("AGENT_P_CONTEXT_POLICY", raising=False)
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
     dec = decide_context(
         ContextInputs(
             lane="agy-gemini",
@@ -92,7 +92,7 @@ def test_cold_cache_after_idle_resets_cheaply(monkeypatch) -> None:
 
 
 def test_warm_sludge_build_triggers_surgical_reset(monkeypatch) -> None:
-    monkeypatch.delenv("AGENT_P_CONTEXT_POLICY", raising=False)
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
     dec = decide_context(
         ContextInputs(
             lane="agy-claude",
@@ -116,7 +116,7 @@ def test_warm_sludge_build_triggers_surgical_reset(monkeypatch) -> None:
 
 
 def test_warm_topic_shift_advises_subchat(monkeypatch) -> None:
-    monkeypatch.delenv("AGENT_P_CONTEXT_POLICY", raising=False)
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
     dec = decide_context(
         ContextInputs(
             lane="agy-claude",
@@ -137,7 +137,7 @@ def test_warm_topic_shift_advises_subchat(monkeypatch) -> None:
 
 
 def test_context_policy_env_switch_disables(monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_P_CONTEXT_POLICY", "0")
+    monkeypatch.setenv("RAT_CONTEXT_POLICY", "0")
     dec = decide_context(
         ContextInputs(
             lane="agy-claude",
@@ -180,8 +180,8 @@ def test_build_working_set_seed_bounds_and_sandbox(tmp_path: Path) -> None:
 def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: Path, monkeypatch) -> None:
     clear_session_fingerprints()
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
-    monkeypatch.setenv("AGENT_P_FIX_CHECK", "0")
-    monkeypatch.setenv("AGENT_P_CACHE_TTL_SECONDS", "60")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    monkeypatch.setenv("RAT_CACHE_TTL_SECONDS", "60")
     (tmp_path / "app.py").write_text("def handle_turn(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))

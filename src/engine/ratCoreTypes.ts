@@ -1,7 +1,7 @@
 import type { CaseReport, VerifierVerdictStatus } from './caseContract';
 import type { TokenDietEvent } from './tokenDiet';
 
-export const AGENT_P_CORE_LANES = [
+export const RAT_CORE_LANES = [
   'agy-claude',
   'agy-gemini',
   'agy-orch',
@@ -11,8 +11,8 @@ export const AGENT_P_CORE_LANES = [
   'ollama',
 ] as const;
 
-export type AgentPCoreAgentName = (typeof AGENT_P_CORE_LANES)[number];
-export type AgentPCoreLaneSelection = 'auto' | AgentPCoreAgentName;
+export type RatCoreAgentName = (typeof RAT_CORE_LANES)[number];
+export type RatCoreLaneSelection = 'auto' | RatCoreAgentName;
 export type ChatHealthState = 'ok' | 'drifting' | 'rot';
 export type AgentSubView = 'run' | 'runtimes' | 'history' | 'evolve';
 
@@ -58,7 +58,7 @@ export interface PrepaidQuotaSnapshot {
   error?: string;
 }
 
-export type AgentPCoreHealthSyndrome =
+export type RatCoreHealthSyndrome =
   | 'healthy'
   | 'bloat'
   | 'sludge'
@@ -66,10 +66,10 @@ export type AgentPCoreHealthSyndrome =
   | 'spinning'
   | 'topic_shift';
 
-export interface AgentPCoreChatHealth {
+export interface RatCoreChatHealth {
   level: ChatHealthState;
   score: number;
-  syndrome: AgentPCoreHealthSyndrome;
+  syndrome: RatCoreHealthSyndrome;
   reason: string;
   prescription: string;
   recommended_cmd: string;
@@ -82,7 +82,7 @@ export interface AgentPCoreChatHealth {
   token_cap: number;
 }
 
-export interface AgentPCoreDietSavings {
+export interface RatCoreDietSavings {
   lean_saved_tokens: number;
   cache_read_tokens: number;
   dedup_saved_tokens: number;
@@ -97,12 +97,12 @@ export interface AgentPCoreDietSavings {
   recent_events: TokenDietEvent[];
 }
 
-export interface AgentPCoreModelOption {
+export interface RatCoreModelOption {
   slug: string;
   label: string;
 }
 
-export interface AgentPCoreTrimResponse {
+export interface RatCoreTrimResponse {
   ok: boolean;
   available: boolean;
   chat_id?: string;
@@ -112,7 +112,7 @@ export interface AgentPCoreTrimResponse {
   reason?: string;
 }
 
-export interface AgentPCoreStatus {
+export interface RatCoreStatus {
   available: boolean;
   reason?: string;
   auto_triage: boolean;
@@ -120,8 +120,8 @@ export interface AgentPCoreStatus {
   credits: number | null;
   lean_mode?: boolean;
   assist_mode?: boolean;
-  chat_health?: AgentPCoreChatHealth | null;
-  diet_savings?: AgentPCoreDietSavings | null;
+  chat_health?: RatCoreChatHealth | null;
+  diet_savings?: RatCoreDietSavings | null;
   route: {
     agent: string;
     reason: string;
@@ -141,7 +141,7 @@ export interface SessionVitalsItem {
   level: 'green' | 'yellow' | 'red';
 }
 
-export interface AgentPCoreVitals {
+export interface RatCoreVitals {
   available: boolean;
   reason?: string;
   sessions: SessionVitalsItem[];
@@ -160,7 +160,7 @@ export interface RunLogEntryItem {
   timestamp: string;
 }
 
-export interface AgentPCoreHistoryResponse {
+export interface RatCoreHistoryResponse {
   available: boolean;
   reason?: string;
   entries: RunLogEntryItem[];
@@ -190,7 +190,7 @@ export interface EvolveAgentStat {
   avg_tokens: number;
 }
 
-export interface AgentPCoreEvolveReport {
+export interface RatCoreEvolveReport {
   available: boolean;
   reason?: string;
   total_runs: number;
@@ -200,7 +200,7 @@ export interface AgentPCoreEvolveReport {
   recommendations: string[];
 }
 
-export interface AgentPCoreRaceCandidate {
+export interface RatCoreRaceCandidate {
   task_id: string;
   agent: string;
   version: string;
@@ -214,17 +214,17 @@ export interface AgentPCoreRaceCandidate {
   is_winner: boolean;
 }
 
-export interface AgentPCoreRunResponse {
+export interface RatCoreRunResponse {
   ok: boolean;
   available: boolean;
   mode: 'single' | 'race' | 'unavailable';
   reason?: string;
-  winner?: AgentPCoreRaceCandidate | null;
-  candidates?: AgentPCoreRaceCandidate[];
+  winner?: RatCoreRaceCandidate | null;
+  candidates?: RatCoreRaceCandidate[];
   case_report?: CaseReport;
 }
 
-export interface AgentPCoreHandoffResponse {
+export interface RatCoreHandoffResponse {
   ok: boolean;
   available: boolean;
   new_chat_id?: string;
@@ -235,7 +235,7 @@ export interface AgentPCoreHandoffResponse {
   reason?: string;
 }
 
-export interface AgentPCoreProposalResponse {
+export interface RatCoreProposalResponse {
   ok: boolean;
   available: boolean;
   proposal_path?: string;
@@ -249,7 +249,7 @@ export interface DiffStats {
   deletions: number;
 }
 
-export interface AgentPCoreUndoResponse {
+export interface RatCoreUndoResponse {
   ok: boolean;
   applied: boolean;
   message: string;

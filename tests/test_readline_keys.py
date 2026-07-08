@@ -1,4 +1,4 @@
-"""The prompt keeps the shell's editing keys; Agent-P's actions live in slash commands."""
+"""The prompt keeps the shell's editing keys; RAT's actions live in slash commands."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_p_core.commands.cmd_changes import _cmd_steps
-from agent_p_core.commands.table import EVERYDAY_HELP, SLASH_COMMANDS
-from agent_p_core.ui import dock
+from rat_core.commands.cmd_changes import _cmd_steps
+from rat_core.commands.table import EVERYDAY_HELP, SLASH_COMMANDS
+from rat_core.ui import dock
 
 READLINE_KEYS = ("c-a", "c-e", "c-p", "c-n", "c-f", "c-g", "c-x")
 
@@ -18,7 +18,7 @@ def _prompter(tmp_path: Path):
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
 
-    from agent_p_core.ui.prompter import TerminalPrompter
+    from rat_core.ui.prompter import TerminalPrompter
 
     engine = SimpleNamespace(cfg=SimpleNamespace(state_dir=tmp_path / "state"))
     with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
@@ -32,7 +32,7 @@ def test_readline_keys_are_not_rebound(tmp_path) -> None:
     bound = {b.keys[0] for b in prompter.session.key_bindings.bindings if len(b.keys) == 1}
     for key in READLINE_KEYS:
         assert Keys(key) not in bound, key
-    assert {Keys.ControlC, Keys.ControlO, Keys.ControlL, Keys.BackTab} <= bound  # the keys Agent-P keeps
+    assert {Keys.ControlC, Keys.ControlO, Keys.ControlL, Keys.BackTab} <= bound  # the keys RAT keeps
 
 
 def test_ctrl_x_ctrl_e_opens_the_editor_without_sending(tmp_path) -> None:

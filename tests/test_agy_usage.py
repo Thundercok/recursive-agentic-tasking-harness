@@ -2,10 +2,10 @@ import json
 import time
 from datetime import datetime, timezone
 
-from agent_p_core import agy_usage
-from agent_p_core.agy_usage import parse_reset_time, parse_usage
-from agent_p_core.config import WakeupConfig
-from agent_p_core.store import WorkspaceStore
+from rat_core import agy_usage
+from rat_core.agy_usage import parse_reset_time, parse_usage
+from rat_core.config import WakeupConfig
+from rat_core.store import WorkspaceStore
 
 SAMPLE = """Quota:
 Gemini Models          Weekly Limit Remaining     48%       2026-12-13 11:02 +07
@@ -64,7 +64,7 @@ def test_lines_without_reset_column_still_parse():
 
 
 def _store(tmp_path, monkeypatch) -> WorkspaceStore:
-    monkeypatch.setenv("AGENT_P_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
+    monkeypatch.setenv("RAT_ANTIGRAVITY_BRAIN_DIRS", str(tmp_path / "no-brain"))
     return WorkspaceStore(WakeupConfig(state_dir=tmp_path))
 
 

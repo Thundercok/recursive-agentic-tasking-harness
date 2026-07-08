@@ -1,9 +1,9 @@
 import {
-  AGENT_P_CORE_LANES,
+  RAT_CORE_LANES,
   formatQuotaCompact,
-  type AgentPCoreLaneSelection,
-  type AgentPCoreStatus,
-} from './agentPCoreBridge';
+  type RatCoreLaneSelection,
+  type RatCoreStatus,
+} from './ratCoreBridge';
 import type { DeskPostureMode } from './deskPosture';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
@@ -26,7 +26,7 @@ export interface PaletteItem {
     | { type: 'create-project' }
     | { type: 'select-thread'; conversationId: string }
     | { type: 'create-thread' }
-    | { type: 'select-lane'; lane: AgentPCoreLaneSelection }
+    | { type: 'select-lane'; lane: RatCoreLaneSelection }
     | { type: 'toggle-race' }
     | { type: 'toggle-stub-mode' }
     | { type: 'run-handoff' }
@@ -90,8 +90,8 @@ export interface BuildPaletteInput {
   activeProjectId: string;
   conversations: WorkspaceConversation[];
   activeConversationId: string;
-  pinnedLane: AgentPCoreLaneSelection;
-  status: AgentPCoreStatus | null;
+  pinnedLane: RatCoreLaneSelection;
+  status: RatCoreStatus | null;
   raceMode: boolean;
   raceLanes: string[];
   sheetOpen: boolean;
@@ -212,7 +212,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
     }
   );
 
-  // 2. Agent Lanes (auto + all agent_p_core lanes with honest live quotas)
+  // 2. Agent Lanes (auto + all rat_core lanes with honest live quotas)
   const autoRouteAgent = input.status?.route?.agent;
   items.push({
     id: 'lane-auto',
@@ -228,7 +228,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
     action: { type: 'select-lane', lane: 'auto' },
   });
 
-  for (const lane of AGENT_P_CORE_LANES) {
+  for (const lane of RAT_CORE_LANES) {
     const rt = input.status?.runtimes.find(
       (r) => r.name === (lane === 'agy-cheap' ? 'agy-gemini' : lane)
     );
@@ -340,7 +340,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       group: 'Drawers',
       scope: 'actions',
       title: 'Open Run History & Diffs',
-      subtitle: 'Browse previous agent_p_core worktree runs and raw execution logs',
+      subtitle: 'Browse previous rat_core worktree runs and raw execution logs',
       keywords: 'history diffs runs audit worktree',
       action: { type: 'open-drawer', drawer: 'vitals', subTab: 'history' },
     },

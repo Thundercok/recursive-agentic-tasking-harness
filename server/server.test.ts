@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server.ts';
 import { resolveContainedPath } from './env.ts';
-import { buildAgentPCoreRunScript, parseAgentPCoreRunBody, sanitizeArgv } from './agentPCoreExecutors.ts';
+import { buildRatCoreRunScript, parseRatCoreRunBody, sanitizeArgv } from './ratCoreExecutors.ts';
 
 test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containment', () => {
   const valid = sanitizeArgv(['status', '--json']);
@@ -24,16 +24,16 @@ test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containme
   assert.equal(safeAskFile.ok, true);
 });
 
-test('parseAgentPCoreRunBody validates agents, race lanes, model slugs, effort, and mode', () => {
-  assert.equal(parseAgentPCoreRunBody({}).ok, false);
-  assert.equal(parseAgentPCoreRunBody({ prompt: '   ' }).ok, false);
-  assert.equal(parseAgentPCoreRunBody({ prompt: 'fix bug', agent: 'evil-shell' }).ok, false);
+test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and mode', () => {
+  assert.equal(parseRatCoreRunBody({}).ok, false);
+  assert.equal(parseRatCoreRunBody({ prompt: '   ' }).ok, false);
+  assert.equal(parseRatCoreRunBody({ prompt: 'fix bug', agent: 'evil-shell' }).ok, false);
   assert.equal(
-    parseAgentPCoreRunBody({ prompt: 'fix bug', raceAgents: ['claude', 'unknown-agent'] }).ok,
+    parseRatCoreRunBody({ prompt: 'fix bug', raceAgents: ['claude', 'unknown-agent'] }).ok,
     false
   );
 
-  const parsed = parseAgentPCoreRunBody({
+  const parsed = parseRatCoreRunBody({
     prompt: '  audit routes  ',
     agent: 'auto',
     raceAgents: ['Claude', 'gemini', 'claude'],
@@ -52,7 +52,7 @@ test('parseAgentPCoreRunBody validates agents, race lanes, model slugs, effort, 
   }
 
   // Unsafe model slug is dropped cleanly rather than passed to subprocesses
-  const badModel = parseAgentPCoreRunBody({
+  const badModel = parseRatCoreRunBody({
     prompt: 'check',
     model: 'bad; rm -rf /',
     effort: 'invalid',
@@ -95,7 +95,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(healthJson.version, '1.0.0');
 
   // 2. Malformed JSON returns structured 400 JSON instead of HTML stack trace
-  const badJsonRes = await fetch(`${baseUrl}/api/agent-p/exec`, {
+  const badJsonRes = await fetch(`${baseUrl}/api/rat/exec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{"argv": [',
@@ -106,7 +106,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.match(badJsonBody.error, /invalid json/i);
 
   // 3. Disallowed CLI command rejected with 400
-  const execRes = await fetch(`${baseUrl}/api/agent-p/exec`, {
+  const execRes = await fetch(`${baseUrl}/api/rat/exec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ argv: ['sh', '-c', 'echo pwned'] }),
@@ -121,16 +121,16 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(execBody.exit_code, 2);
   assert.match(execBody.data.error, /allowlist/i);
 
-  // 4. agent-p-core run validation rejects empty prompt and unknown agent
-  const runBadRes = await fetch(`${baseUrl}/api/agent-p-core/run`, {
+  // 4. rat-core run validation rejects empty prompt and unknown agent
+  const runBadRes = await fetch(`${baseUrl}/api/rat-core/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: 'test', agent: 'not-allowed' }),
   });
   assert.equal(runBadRes.status, 400);
 
-  // 5. agent-p-core raw rejects unsafe taskId traversal
-  const rawBadRes = await fetch(`${baseUrl}/api/agent-p-core/raw?taskId=../secret`);
+  // 5. rat-core raw rejects unsafe taskId traversal
+  const rawBadRes = await fetch(`${baseUrl}/api/rat-core/raw?taskId=../secret`);
   assert.equal(rawBadRes.status, 400);
 
   // 6. Workspace endpoints validate reads & reject malformed writes
@@ -178,15 +178,15 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   });
   assert.equal(chatEmpty.status, 400);
 
-  // 8. agent-p-core undo rejects empty and oversized (>512KB) patches
-  const undoEmpty = await fetch(`${baseUrl}/api/agent-p-core/undo`, {
+  // 8. rat-core undo rejects empty and oversized (>512KB) patches
+  const undoEmpty = await fetch(`${baseUrl}/api/rat-core/undo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ patch: '   ' }),
   });
   assert.equal(undoEmpty.status, 400);
 
-  const undoOversized = await fetch(`${baseUrl}/api/agent-p-core/undo`, {
+  const undoOversized = await fetch(`${baseUrl}/api/rat-core/undo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ patch: 'a'.repeat(513 * 1024) }),
@@ -197,10 +197,10 @@ test('Express API server routes enforce health, security headers, JSON errors, a
 test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status with zero paid API', async (t) => {
   const prevGemini = process.env.GEMINI_API_KEY;
   const prevApiKey = process.env.API_KEY;
-  const prevStubEnv = process.env.AGENT_P_STUB_MODE;
+  const prevStubEnv = process.env.RAT_STUB_MODE;
   delete process.env.GEMINI_API_KEY;
   delete process.env.API_KEY;
-  delete process.env.AGENT_P_STUB_MODE;
+  delete process.env.RAT_STUB_MODE;
 
   const { app } = await createApp({ apiOnly: true });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
@@ -222,7 +222,7 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
     if (prevApiKey !== undefined) process.env.API_KEY = prevApiKey;
-    if (prevStubEnv !== undefined) process.env.AGENT_P_STUB_MODE = prevStubEnv;
+    if (prevStubEnv !== undefined) process.env.RAT_STUB_MODE = prevStubEnv;
   });
 
   // Enable Stubs Mode via API
@@ -240,7 +240,7 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
   const health = (await (await fetch(`${baseUrl}/api/health`)).json()) as { stubMode: boolean };
   assert.equal(health.stubMode, true);
 
-  const status = (await (await fetch(`${baseUrl}/api/agent-p-core/status`)).json()) as {
+  const status = (await (await fetch(`${baseUrl}/api/rat-core/status`)).json()) as {
     available: boolean;
     stub_mode: boolean;
     runtimes: Array<{ name: string; healthy: boolean }>;
@@ -260,10 +260,10 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
   const chatSse = await chatRes.text();
   assert.match(chatSse, /"type":"delta"/);
   assert.match(chatSse, /"type":"done"/);
-  assert.match(chatSse, /stub\/agent-p-local/);
+  assert.match(chatSse, /stub\/rat-local/);
 
   // Parallel race run returns multiple candidates + winner with 0 tokens
-  const raceRes = await fetch(`${baseUrl}/api/agent-p-core/run`, {
+  const raceRes = await fetch(`${baseUrl}/api/rat-core/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -312,10 +312,10 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
 });
 
 test('Web Desk execution bridge delegates to the shared application entry point', () => {
-  const jsonScript = buildAgentPCoreRunScript(false);
-  const streamScript = buildAgentPCoreRunScript(true);
-  assert.match(jsonScript, /from agent_p_core\.application import main/);
-  assert.match(streamScript, /AGENT_P_EMIT_EVENTS/);
+  const jsonScript = buildRatCoreRunScript(false);
+  const streamScript = buildRatCoreRunScript(true);
+  assert.match(jsonScript, /from rat_core\.application import main/);
+  assert.match(streamScript, /RAT_EMIT_EVENTS/);
   assert.doesNotMatch(jsonScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);
   assert.doesNotMatch(streamScript, /WakeupEngine|execute_once|ThreadPoolExecutor/);
 });

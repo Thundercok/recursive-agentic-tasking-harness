@@ -1,0 +1,57 @@
+"""Append-only JSONL run log for passive benchmarking."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class RunLogEntry:
+    task_id: str
+    agent: str
+    version: str
+    budget: dict
+    tokens: int | None
+    seconds: float
+    verdict: str
+    raw_log_paths: list[str]
+    timestamp: str = ""
+    # One row per model call. The fields below were added later; rows written before them load with the defaults.
+    turn_id: str = ""  # groups the calls of one chat turn (primary, escalation, check-fix)
+    role: str = "primary"  # primary | escalation | check_fix
+    model: str = ""  # model slug the lane ran, "" for the lane default
+    route_reason: str = ""  # why the router picked this lane
+    task_tier: str = ""  # light | routine | complex
+    quota_trust: str = ""  # trust in the lane's quota reading when routed: fresh | estimated | stale | unknown | unlimited
+    token_source: str = ""  # where `tokens` came from: actual (provider usage) | none (not reported) | "" (row predates this field)
+    est_tokens: int | None = None  # len/4 estimate of prompt + response, for every call
+    completed: bool | None = None  # exit 0 and not rejected by verification
+    context_action: str = ""  # context_controller action for resumed stateful turns
+    context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by context reset
+
+    def with_timestamp(self) -> RunLogEntry:
+        if self.timestamp:
+            return self
+        return replace(self, timestamp=datetime.now(timezone.utc).isoformat())
+
+
+def append_entry(log_path: Path, entry: RunLogEntry) -> RunLogEntry:
+    """Append a single RunLogEntry as one JSONL line (append-only)."""
+    stamped = entry.with_timestamp()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(asdict(stamped), ensure_ascii=False) + "\n")
+    return stamped
+
+
+def read_entries(log_path: Path) -> list[RunLogEntry]:
+    """Read all entries from a JSONL run log."""
+    if not log_path.exists():
+        return []
+    out: list[RunLogEntry] = []
+    for ln in log_path.read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            out.append(RunLogEntry(**json.loads(ln)))
+    return out
