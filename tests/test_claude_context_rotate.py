@@ -69,3 +69,14 @@ def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
     assert convs[1][0] == "__NEW__"  # fresh CLI chat
     assert "turn 1" in convs[1][1] and "ans 1" in convs[1][1]  # rebuilt from rat's own turns
     assert second.rotated_from_tokens == 150_000
+
+
+def test_mcp_args_project_only(tmp_path, monkeypatch):
+    from rat_core.adapters.claude_code import _mcp_args
+
+    monkeypatch.delenv("RAT_CLAUDE_MCP", raising=False)
+    assert _mcp_args(tmp_path) == ["--strict-mcp-config"]
+    (tmp_path / ".mcp.json").write_text("{}")
+    assert _mcp_args(tmp_path) == ["--strict-mcp-config", "--mcp-config", str(tmp_path / ".mcp.json")]
+    monkeypatch.setenv("RAT_CLAUDE_MCP", "1")
+    assert _mcp_args(tmp_path) == []

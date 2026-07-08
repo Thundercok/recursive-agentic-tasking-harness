@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -86,6 +87,21 @@ def _context_size(usage: object) -> tuple[int | None, int]:
     total = _n("input_tokens") + _n("cache_creation_input_tokens") + c_read + _n("output_tokens")
     return (total or None), c_read
 
+
+def _mcp_args(workdir: Path) -> list[str]:
+    """Load only the project's own MCP servers (RAT_CLAUDE_MCP=1: load all of the user's).
+
+    The user's connectors and plugins (Gmail, Drive, bio-research...) cost ~9.4k tokens on every call
+    (measured 35.6k vs 26.2k base context) and a coding turn in rat almost never uses them.
+    """
+    if os.environ.get("RAT_CLAUDE_MCP") == "1":
+        return []
+    args = ["--strict-mcp-config"]
+    proj = workdir / ".mcp.json"
+    if proj.is_file():
+        args.extend(["--mcp-config", str(proj)])
+    return args
+
 class ClaudeCodeAdapter(AgentAdapter):
     stateful = True
     name = "claude_code"
@@ -136,6 +152,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         cmd = [exe, "-p"]
         if self.lean_mode:
             cmd.append("--disable-slash-commands")
+            cmd.extend(_mcp_args(workdir))
         if streaming:
             cmd.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
         else:
