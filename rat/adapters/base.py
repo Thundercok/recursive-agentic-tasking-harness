@@ -276,6 +276,7 @@ class AgentResult:
     agent_version: str = ""
     conversation_id: str | None = None
     response_text: str = ""
+    cost_usd: float | None = None  # what the provider billed for the run, when the CLI says (Claude does)
     stopped_reason: str = ""  # "turn_cap" when a Budget cap stopped the run; "" otherwise
     stopped_detail: str = ""  # human-readable detail for stopped_reason (e.g. from turn_cap_hit)
 

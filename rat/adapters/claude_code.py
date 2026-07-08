@@ -286,6 +286,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
         t0 = time.perf_counter()
         tokens: int | None = None
+        cost_usd: float | None = None
         cache_read = 0
         context: int | None = None  # only from a per-call usage; the run total is not a context size
         reported_claims: list[str] = []
@@ -415,6 +416,8 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     elif et == "result":
                         _save_claude_limits(ev)
+                        if isinstance(ev.get("total_cost_usd"), (int, float)):
+                            cost_usd = float(ev["total_cost_usd"])
                         if tokens is None:  # no per-call usage seen: fall back to the run total
                             tokens, cache_read = _context_size(ev.get("usage"))
                         res_txt = ev.get("result")
@@ -465,6 +468,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
                 tokens=tokens,
+                cost_usd=cost_usd,
                 cache_read_tokens=cache_read,
                 context_tokens=context,
                 wall_seconds=wall,
@@ -500,6 +504,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         cancelled = bool(cancel_event and cancel_event.is_set())
         exit_code = 130 if cancelled else (proc_s.returncode or 0)
 
+        json_cost: float | None = None
         try:
             payload = json.loads(stdout_str)
             if isinstance(payload, dict):
@@ -508,6 +513,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                 _save_claude_limits(payload)
                 # json mode only reports the run total: an upper bound on the context after several calls.
                 tokens, cache_read = _context_size(payload.get("usage"))
+                if isinstance(payload.get("total_cost_usd"), (int, float)):
+                    json_cost = float(payload["total_cost_usd"])
                 result_text = payload.get("result")
                 if isinstance(result_text, str) and result_text.strip():
                     clean_response = result_text.strip()
@@ -522,6 +529,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
+            cost_usd=json_cost,
             cache_read_tokens=cache_read,
             context_tokens=context,
             wall_seconds=wall,

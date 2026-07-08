@@ -413,6 +413,7 @@ class WakeupEngine:
                     task_tier=str(meta.get("task_tier", "")),
                     quota_trust=str(meta.get("quota_trust", "")),
                     token_source="actual" if res.tokens else "none",
+                    cost_usd=res.cost_usd,
                     est_tokens=estimate_tokens(prompt) + estimate_tokens(resp_text),
                     completed=res.exit_code == 0 and verdict.status != "rejected",
                     context_action=str(meta.get("context_action", "")),
