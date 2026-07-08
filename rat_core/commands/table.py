@@ -45,6 +45,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/bg", "run a prompt in a background worktree (/bg <prompt>), or list jobs"),
     ("/verify", "check the last answer by asking Ollama 3 times (no quota)"),
     ("/handoff", "summarize this chat with Ollama and continue in a fresh one"),
+    ("/sub", "hand one job to a small subchat; its result lands here (/sub <task>)"),
     ("/new", "new chat in this project"),
     ("/p", "switch project or browse folders"),
     ("/p add", "add this folder (or a path) to the projects"),
@@ -87,6 +88,7 @@ EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Chat getting heavy", (
         ("/trim", "drop tool output from context, keep the chat"),
         ("/handoff", "carry a summary into a fresh chat"),
+        ("/sub", "send a side job to a small subchat"),
         ("/doctor", "guided fix when the dock says unhealthy"),
     )),
     ("Moving around", (
