@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rat.config import DEFAULT_TOKENS_PER_PCT_5H, DEFAULT_TOKENS_PER_PCT_7D, WakeupConfig
 from rat.log import warn
-from rat.jsonio import atomic_write_json
+from rat.jsonio import atomic_write_json, file_lock
 
 
 def _antigravity_brain_roots() -> list[Path]:
@@ -214,44 +214,45 @@ class QuotaCache:
     ) -> None:
         """Store a lane's remaining % and, when `agy /usage` printed them, the epoch seconds each window reopens.
         A write without reset times drops the old ones: they belonged to the previous reading."""
-        data = self.read_agy_limits()
-        prev = data.get(lane) if isinstance(data.get(lane), dict) else {}
-        new_7d = max(0, min(100, int(seven_day_rem)))
-        new_5h = max(0, min(100, int(five_hour_rem))) if five_hour_rem is not None else None
+        with file_lock(self.cfg.agy_limits_file):
+            data = self.read_agy_limits()
+            prev = data.get(lane) if isinstance(data.get(lane), dict) else {}
+            new_7d = max(0, min(100, int(seven_day_rem)))
+            new_5h = max(0, min(100, int(five_hour_rem))) if five_hour_rem is not None else None
 
-        tpp_7d = int(prev.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D)
-        tpp_5h = int(prev.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H)
-        spent = int(prev.get("spent_tokens") or 0)
+            tpp_7d = int(prev.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D)
+            tpp_5h = int(prev.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H)
+            spent = int(prev.get("spent_tokens") or 0)
 
-        prev_7d = prev.get("seven_day_rem")
-        if isinstance(prev_7d, (int, float)) and spent >= 50_000 and prev_7d > new_7d:
-            tpp_7d = max(50_000, int(spent / (prev_7d - new_7d)))
-        prev_5h = prev.get("five_hour_rem")
-        if new_5h is not None and isinstance(prev_5h, (int, float)) and spent >= 50_000 and prev_5h > new_5h:
-            tpp_5h = max(20_000, int(spent / (prev_5h - new_5h)))
+            prev_7d = prev.get("seven_day_rem")
+            if isinstance(prev_7d, (int, float)) and spent >= 50_000 and prev_7d > new_7d:
+                tpp_7d = max(50_000, int(spent / (prev_7d - new_7d)))
+            prev_5h = prev.get("five_hour_rem")
+            if new_5h is not None and isinstance(prev_5h, (int, float)) and spent >= 50_000 and prev_5h > new_5h:
+                tpp_5h = max(20_000, int(spent / (prev_5h - new_5h)))
 
-        c_map, g_map = self._scan_ide_tokens_uncached()  # calibration baseline: never a memoized scan
-        ide_baseline = c_map if lane == "agy-claude" else g_map
+            c_map, g_map = self._scan_ide_tokens_uncached()  # calibration baseline: never a memoized scan
+            ide_baseline = c_map if lane == "agy-claude" else g_map
 
-        entry: dict[str, object] = {
-            "seven_day_rem": new_7d,
-            "spent_tokens": 0,
-            "tokens_per_pct_7d": tpp_7d,
-            "tokens_per_pct_5h": tpp_5h,
-            "ide_baseline": ide_baseline,
-            "updated_at": int(time.time()),
-        }
-        if new_5h is not None:
-            entry["five_hour_rem"] = new_5h
-        elif isinstance(prev_5h, (int, float)):
-            entry["five_hour_rem"] = int(prev_5h)
-        if isinstance(seven_day_resets_at, (int, float)):
-            entry["seven_day_resets_at"] = int(seven_day_resets_at)
-        if isinstance(five_hour_resets_at, (int, float)):
-            entry["five_hour_resets_at"] = int(five_hour_resets_at)
+            entry: dict[str, object] = {
+                "seven_day_rem": new_7d,
+                "spent_tokens": 0,
+                "tokens_per_pct_7d": tpp_7d,
+                "tokens_per_pct_5h": tpp_5h,
+                "ide_baseline": ide_baseline,
+                "updated_at": int(time.time()),
+            }
+            if new_5h is not None:
+                entry["five_hour_rem"] = new_5h
+            elif isinstance(prev_5h, (int, float)):
+                entry["five_hour_rem"] = int(prev_5h)
+            if isinstance(seven_day_resets_at, (int, float)):
+                entry["seven_day_resets_at"] = int(seven_day_resets_at)
+            if isinstance(five_hour_resets_at, (int, float)):
+                entry["five_hour_resets_at"] = int(five_hour_resets_at)
 
-        data[lane] = entry  # type: ignore[assignment]
-        atomic_write_json(self.cfg.agy_limits_file, data)
+            data[lane] = entry  # type: ignore[assignment]
+            atomic_write_json(self.cfg.agy_limits_file, data)
 
     def write_claude_limit(self, seven_day_rem: float, five_hour_rem: float | None = None) -> None:
         """Persist calibrated or synced Claude remaining% as used% in `claude_limits.json`."""
@@ -286,24 +287,26 @@ class QuotaCache:
         return None
 
     def write_credits(self, remaining: int) -> None:
-        data = self.read_agy_limits()
-        data["_credits"] = {"remaining": max(0, int(remaining)), "spent_tokens": 0, "updated_at": int(time.time())}  # type: ignore[assignment]
-        atomic_write_json(self.cfg.agy_limits_file, data)
+        with file_lock(self.cfg.agy_limits_file):
+            data = self.read_agy_limits()
+            data["_credits"] = {"remaining": max(0, int(remaining)), "spent_tokens": 0, "updated_at": int(time.time())}  # type: ignore[assignment]
+            atomic_write_json(self.cfg.agy_limits_file, data)
 
     def record_agy_usage(self, lane: str, tokens: int | None) -> None:
-        if not tokens or tokens <= 0 or lane not in ("agy-claude", "agy-gemini"):
-            return
-        data = self.read_agy_limits()
-        entry = data.get(lane)
-        if not isinstance(entry, dict):
-            return
-        d7_before, _ = self.effective_agy_quota(lane)
-        entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
-        data[lane] = entry
-        # If lane is already at 0% included quota, overflow burns AI Credits
-        if d7_before is not None and d7_before <= 0.0 and isinstance(data.get("_credits"), dict):
-            data["_credits"]["spent_tokens"] = int(data["_credits"].get("spent_tokens") or 0) + int(tokens)
-        atomic_write_json(self.cfg.agy_limits_file, data)
+        with file_lock(self.cfg.agy_limits_file):
+            if not tokens or tokens <= 0 or lane not in ("agy-claude", "agy-gemini"):
+                return
+            data = self.read_agy_limits()
+            entry = data.get(lane)
+            if not isinstance(entry, dict):
+                return
+            d7_before, _ = self.effective_agy_quota(lane)
+            entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
+            data[lane] = entry
+            # If lane is already at 0% included quota, overflow burns AI Credits
+            if d7_before is not None and d7_before <= 0.0 and isinstance(data.get("_credits"), dict):
+                data["_credits"]["spent_tokens"] = int(data["_credits"].get("spent_tokens") or 0) + int(tokens)
+            atomic_write_json(self.cfg.agy_limits_file, data)
 
     def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:
         data = self.read_agy_limits()

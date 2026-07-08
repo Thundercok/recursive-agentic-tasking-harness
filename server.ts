@@ -16,6 +16,7 @@ import {
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes } from './server/stubMode.ts';
+import { requestGuard } from './server/requestGuard.ts';
 
 export interface CreateAppOptions {
   /** Skip mounting Vite/static frontend serving (useful for API-only tests). */
@@ -48,6 +49,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     next();
   });
 
+  app.use(requestGuard());
   app.use(express.json({ limit: '12mb' }));
 
   const pythonRunner = detectPythonRunner();
