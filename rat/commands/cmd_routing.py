@@ -7,7 +7,7 @@ import subprocess
 
 from dataclasses import replace
 
-from rat import github_ctx, model_ladder
+from rat import cost_report, github_ctx, model_ladder
 from rat.budget_guard import parse_token_amount
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
@@ -142,4 +142,13 @@ def _cmd_gh(line: str, ctx: CommandContext) -> CommandResult | None:
     elif prs is not None:
         print(f"  {C_MUTED}no open pull requests{RESET}")
     print(f"{C_MUTED}  ask about a red CI run and RAT attaches its failing log lines to the prompt{RESET}")
+    return CommandResult()
+
+
+@command("/cost", args=("/cost",))
+def _cmd_cost(line: str, ctx: CommandContext) -> CommandResult | None:
+    arg = line[len("/cost"):].strip()
+    days = int(arg) if arg.isdigit() and int(arg) > 0 else 7
+    summary = cost_report.summarize(read_entries(ctx.engine.cfg.runlog_file), days)
+    print(f"{C_ACCENT}{cost_report.format_report(summary, days)}{RESET}")
     return CommandResult()

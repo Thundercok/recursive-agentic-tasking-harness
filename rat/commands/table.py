@@ -54,6 +54,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/gh", "this project's GitHub repo, latest CI runs and open PRs (in ~/github: every project's repo)"),
     ("/router", "learned routing: /router [stats · order · shadow · learned · fit · reset]"),
     ("/ladder", "model ladder: pinned model is a ceiling, asks before climbing (/ladder big · small · off · top · cap)"),
+    ("/cost", "dollars per day and model from the run log (/cost [days], default 7)"),
     ("/new", "new chat in this project"),
     ("/p", "switch project or browse folders"),
     ("/p add", "add this folder (or a path) to the projects"),

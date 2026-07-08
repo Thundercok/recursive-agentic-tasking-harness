@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from rat import lifeline
+from rat.cost_backfill import result_cost
 from rat.adapters.base import (
     AgentAdapter,
     AgentResult,
@@ -416,8 +417,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     elif et == "result":
                         _save_claude_limits(ev)
-                        if isinstance(ev.get("total_cost_usd"), (int, float)):
-                            cost_usd = float(ev["total_cost_usd"])
+                        cost_usd = result_cost(ev)  # per-run; total_cost_usd would count earlier turns of a live session
                         if tokens is None:  # no per-call usage seen: fall back to the run total
                             tokens, cache_read = _context_size(ev.get("usage"))
                         res_txt = ev.get("result")
