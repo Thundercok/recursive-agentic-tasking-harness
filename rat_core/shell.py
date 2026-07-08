@@ -17,6 +17,7 @@ from rat_core.commands import (
     pin_prompt_slices_async,
 )
 from rat_core.commands.dispatch import dispatch_command_async
+from rat_core.commands.cmd_env import guard_prompt
 from rat_core.engine import WakeupEngine
 from rat_core.ui.text import diff_stats
 from rat_core.picker import inline_select, inline_select_async
@@ -275,6 +276,11 @@ async def _run_interactive(ctx: CommandContext) -> int:
         line = action.text.strip()
         if not line:
             continue
+        if not line.startswith(("/", "!")):  # an API key typed as a prompt never reaches the agent
+            guarded = guard_prompt(ctx, line)
+            if guarded is None:
+                continue
+            line = guarded
 
         res = await dispatch_command_async(line, ctx)
         if res.exit_code is not None:

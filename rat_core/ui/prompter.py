@@ -18,6 +18,20 @@ from rat_core.ui.text import _cycle_mode, _short_model_name
 from rat_core.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES
 from rat_core.style import BOLD, C_FAINT, RESET
 
+def _safe_history(path: str):
+    """A FileHistory that never keeps a line holding an API key or token (see secret_guard)."""
+    from prompt_toolkit.history import FileHistory
+
+    from rat_core.secret_guard import find_secrets
+
+    class _SafeFileHistory(FileHistory):
+        def append_string(self, string: str) -> None:
+            if not find_secrets(string):
+                super().append_string(string)
+
+    return _SafeFileHistory(path)
+
+
 @dataclass
 class PromptAction:
     kind: Literal["submit", "switch", "project", "agent", "pin", "new", "archive", "clear", "eof"]
@@ -38,7 +52,6 @@ class TerminalPrompter:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.application.current import get_app
         from prompt_toolkit.filters import Condition
-        from prompt_toolkit.history import FileHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.styles import Style
 
@@ -118,7 +131,7 @@ class TerminalPrompter:
 
         engine.cfg.state_dir.mkdir(parents=True, exist_ok=True)
         self.session = PromptSession(
-            history=FileHistory(str(engine.cfg.state_dir / "wakeup_input_history")),
+            history=_safe_history(str(engine.cfg.state_dir / "wakeup_input_history")),
             completer=completer,
             complete_while_typing=True,
             key_bindings=kb,

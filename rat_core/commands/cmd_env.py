@@ -8,6 +8,7 @@ typed on the input line, since that line is saved to the prompt history file.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import webbrowser
@@ -19,8 +20,9 @@ from rat_core.commands.open_file import run_open
 from rat_core.commands.registry import command
 from rat_core.commands.types import CommandContext, CommandResult
 from rat_core.quick_actions import Action, extract_actions
+from rat_core.secret_guard import Found, find_secrets, redact
 from rat_core.store import project_slug
-from rat_core.style import C_ACCENT, C_MUTED, C_OK, C_WARN, RESET
+from rat_core.style import C_ACCENT, C_DANGER, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
 
 _ENV_USAGE = "/env · /env set KEY · /env rm KEY · /env edit"
 
@@ -40,13 +42,59 @@ def _set_hidden(ctx: CommandContext, key: str) -> None:
     if not value:
         print(f"{C_MUTED}  cancelled{RESET}")
         return
+    _save_value(ctx, key, value)
+
+
+def _save_value(ctx: CommandContext, key: str, value: str) -> bool:
     try:
         envfile.set_key(ctx.cwd, key, value)
     except ValueError as exc:
         print(f"{C_WARN}  {exc}{RESET}")
-        return
+        return False
     print(f"  {C_OK}✓{RESET} {key} saved to .env {C_MUTED}(next turn uses it){RESET}")
     _env_changed(ctx)
+    return True
+
+
+def _ask_name(found: Found, ask) -> str | None:
+    """The env name to save `found` under: Enter takes the suggestion, n drops it."""
+    try:
+        ans = ask(f"  save as {found.name} in .env? [Enter = yes · another NAME · n = drop]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if ans.lower() in ("n", "no"):
+        return None
+    return found.name if ans.lower() in ("", "y", "yes") else ans
+
+
+def _offer_save(ctx: CommandContext, found: Found, ask) -> str | None:
+    """Ask for a name and save; the name it was saved under, or None."""
+    name = _ask_name(found, ask)
+    if name and _save_value(ctx, name, found.value):
+        return name
+    print(f"{C_MUTED}  not saved · the key is gone from this line{RESET}")
+    return None
+
+
+def guard_prompt(ctx: CommandContext, line: str, ask=input) -> str | None:
+    """A typed prompt holding an API key never goes to the agent. Offers to save the key to .env, then
+    returns the prompt with the key swapped for a note, or None when nothing else was said."""
+    found = find_secrets(line)
+    if not found:
+        return line
+    names: dict[str, str] = {}
+    for f in found:
+        print(f"  {C_DANGER}⛔ not sent:{RESET} {C_TEXT}that looks like {f.label}.{RESET} "
+              f"{C_MUTED}(kept out of history too){RESET}")
+        saved = _offer_save(ctx, f, ask)
+        names[f.value] = f"{saved} in .env" if saved else "key removed"
+    rest = line
+    for value, note in names.items():
+        rest = rest.replace(value, f"[{note}]")
+    if len(re.sub(r"\[[^\]]*\]", "", rest).split()) < 3:
+        return None
+    print(f"  {C_MUTED}sending without the key:{RESET} {rest}")
+    return rest
 
 
 def _list_env(ctx: CommandContext) -> None:
@@ -62,10 +110,17 @@ def _list_env(ctx: CommandContext) -> None:
 @command("/env", args=("/env",))
 def _cmd_env(line: str, ctx: CommandContext) -> CommandResult | None:
     words = line.split(maxsplit=2)[1:]
-    sub = words[0] if words else ""
+    sub = words[0].lower() if words else ""
     arg = words[1].strip() if len(words) > 1 else ""
+    found = find_secrets(arg) if sub == "set" else []
     if not sub:
         _list_env(ctx)
+    elif found:  # the history skipped this line, so the value typed here is safe to save
+        key, eq, _ = arg.partition("=")
+        if eq and key.strip() and found[0].value not in key:
+            _save_value(ctx, key.strip(), found[0].value)
+        else:
+            _offer_save(ctx, found[0], input)
     elif sub == "set" and arg:
         if "=" in arg:
             key = arg.split("=", 1)[0].strip()
