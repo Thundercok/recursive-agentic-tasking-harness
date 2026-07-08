@@ -65,3 +65,31 @@ def test_turn_cap_reset_can_be_disabled(tmp_path, monkeypatch):
 def test_normal_turn_keeps_conversation(tmp_path, monkeypatch):
     monkeypatch.delenv("RAT_CAP_RESET", raising=False)
     assert _run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, None) == "conv-old"
+
+
+def _fail_run(eng, tmp_path, monkeypatch, n):
+    def fake_once(agent, prompt, conversation_id=None, **_kw):
+        res = AgentResult(stdout="x", stderr="boom", exit_code=1, diff="", agent_name=agent, context_tokens=1000,
+                          conversation_id=conversation_id or "conv-new")
+        return TurnOutcome("t", res, VerificationReport(status="rejected"), tmp_path / "raw", "no")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.store.set_conversation_id(tmp_path, "claude", "conv-old", st, chat_id="c1")
+    out = []
+    for i in range(n):
+        eng.execute_chat_turn(f"t{i}", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
+        out.append(eng.store.get_conversation_id(tmp_path, "claude", st, chat_id="c1"))
+    return out
+
+
+def test_failure_streak_starts_fresh_thread(tmp_path, monkeypatch):
+    monkeypatch.delenv("RAT_FAIL_STREAK", raising=False)
+    out = _fail_run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, 3)
+    assert out[0] == "conv-old" and out[1] == "conv-old" and out[2] is None
+
+
+def test_failure_streak_can_be_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAT_FAIL_STREAK", "0")
+    out = _fail_run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, 4)
+    assert out[-1] == "conv-old"

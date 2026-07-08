@@ -79,6 +79,13 @@ def claude_default_model() -> str | None:
     return None if v.lower() in ("", "cli", "default") else v
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
 def claude_default_effort() -> str | None:
     """Effort for a Claude turn nobody set (output + thinking are ~20% of spend). RAT_CLAUDE_DEFAULT_EFFORT overrides; "cli" leaves it to the CLI."""
     v = os.environ.get("RAT_CLAUDE_DEFAULT_EFFORT", "medium").strip()
@@ -150,6 +157,7 @@ class WakeupEngine:
         self.store = store or WorkspaceStore(self.cfg)
         self.warm_pool = WarmProcessPool()
         self._router: LearnedRouter | None = None
+        self._fail_streaks: dict[str, int] = {}
 
     @property
     def router(self) -> LearnedRouter:
@@ -967,7 +975,15 @@ class WakeupEngine:
             and os.environ.get("RAT_CAP_RESET", "1") != "0"
             and _lane_is_stateful(agent)
         )
-        if cap_reset:  # a capped turn leaves a bloated thread; the next turn starts fresh instead of re-reading it
+        streak_key = f"{chat_key}:{agent}"
+        if not cancelled and _lane_is_stateful(agent):
+            failed = outcome.result.exit_code != 0 or outcome.verdict.status in ("low", "rejected")
+            self._fail_streaks[streak_key] = self._fail_streaks.get(streak_key, 0) + 1 if failed else 0
+            limit = _env_int("RAT_FAIL_STREAK", 3)
+            if limit > 0 and self._fail_streaks[streak_key] >= limit:
+                cap_reset = True  # retries on a long failing thread re-read it every time; start clean instead
+                self._fail_streaks[streak_key] = 0
+        if cap_reset:  # a capped or repeatedly failing turn leaves a bloated thread; the next turn starts fresh
             self.store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
         eff_conv_id = None if cap_reset else (outcome.result.conversation_id or conv_id)
         if not cancelled and not lean and eff_conv_id and _lane_is_stateful(agent):
