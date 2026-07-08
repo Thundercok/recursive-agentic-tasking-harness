@@ -280,6 +280,32 @@ def _cmd_new(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/sub", args=("/sub",))
+def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Hand one job to a fresh, small subchat; its short result comes back to this chat as a turn."""
+    from dataclasses import replace
+
+    from rat_core import subchat
+
+    task = line[4:].strip()
+    if not task:
+        print(f"{C_MUTED}  usage: /sub <task>   (runs in a small subchat; result lands here){RESET}")
+        return CommandResult()
+    store = ctx.engine.store
+    # Subchats stay one level deep: a /sub from a subchat goes to its parent.
+    parent_id = subchat.parent_of(store, ctx.cwd, ctx.chat_id) or ctx.chat_id
+    store.ensure_chat(ctx.cwd, parent_id)
+    sub_id = subchat.create_subchat(store, ctx.cwd, parent_id, task)
+    pcfg = ctx.sessions.get_config(ctx.cwd, parent_id)
+    agent = subchat.sub_agent(pcfg.agent)
+    cfg = replace(pcfg, agent=agent, model=pcfg.model if agent == pcfg.agent else None, effort="low")
+    ctx.sessions.set_config(ctx.cwd, sub_id, cfg)
+    ctx.runtime.submit(ctx.cwd, sub_id, subchat.subchat_framing(task), config=cfg)
+    _invalidate_toolbar_cache()
+    print(f"{C_ACCENT}  ↳ subchat {sub_id} started on {agent or 'auto'} · result lands here · ^O to watch{RESET}")
+    return CommandResult()
+
+
 @command("/handoff", "/compact")
 def _cmd_handoff(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store

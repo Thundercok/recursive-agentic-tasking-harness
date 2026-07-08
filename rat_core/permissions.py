@@ -112,6 +112,8 @@ def suggest_rules(action: str, target: str) -> list[str]:
 def parse_denials(stdout: str) -> list[Denial]:
     found: list[Denial] = []
     fallback: list[Denial] = []
+    # Last known state of every command step, to recover targets agy left out of denied_actions.
+    cmd_steps: dict[str, tuple[str, str]] = {}
     for ln in stdout.splitlines():
         ln = ln.strip()
         if not ln.startswith("{"):
@@ -125,6 +127,9 @@ def parse_denials(stdout: str) -> list[Denial]:
         su = ev.get("step_update")
         if isinstance(su, dict) and su.get("step_type") == "tool" and su.get("state") == "ERROR":
             info = su.get("tool_info") or {}
+            cl = (info.get("parameters") or {}).get("CommandLine")
+            if cl:
+                cmd_steps[str(su.get("step_id") or len(cmd_steps))] = (str(cl), "ERROR")
             msg = str((info.get("error") or {}).get("message", ""))
             if not _DENIED_RE.search(msg):
                 continue
@@ -143,7 +148,15 @@ def parse_denials(stdout: str) -> list[Denial]:
         for d in res.get("denied_actions") or []:
             fallback.append(Denial(str(d.get("action", "tool")), ""))
     # Prefer detailed step events; fall back to the target-less summary only if there were none.
-    return found or fallback
+    if found or not fallback:
+        return found
+    # Failed command steps are the likeliest denied ones; pair them with target-less denials in order.
+    failed = [c for c, _ in cmd_steps.values()]
+    for d in fallback:
+        if d.action == "command" and failed:
+            d.target = failed.pop(0)
+            d.rules = suggest_rules("command", d.target)
+    return fallback
 
 
 def _is_self_escalation(rule: str, settings: Path) -> bool:

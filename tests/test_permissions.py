@@ -33,6 +33,14 @@ def test_falls_back_to_result_summary_without_target() -> None:
     assert [(d.action, d.target, d.rules) for d in ds] == [("command", "", [])]
 
 
+def test_recovers_target_from_failed_command_step_when_summary_has_none() -> None:
+    step = _DENIED_STEP.replace("permission check failed", "blocked").replace("denied permission", "blocked")
+    ds = parse_denials(step + "\n" + _RESULT)
+    assert len(ds) == 1
+    assert ds[0].target.startswith("git add")
+    assert ds[0].rules == ["command(git add)", "command(git commit)", "command(git push)"]
+
+
 def test_ordinary_tool_errors_are_not_denials() -> None:
     other = _DENIED_STEP.replace("permission check failed", "file not found").replace("denied permission", "oops")
     assert parse_denials(other) == []
