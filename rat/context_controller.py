@@ -24,6 +24,7 @@ _KW_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_./-]{3,}\b")
 
 CACHE_READ_ALPHA = 0.10
 DEFAULT_TTL_SECONDS = 300.0
+CLAUDE_TTL_SECONDS = 3600.0  # measured: Claude resumes up to 60 min idle stay cheap (write share 3%)
 MIN_CONTEXT_TOKENS = 20_000
 COLD_RESET_MIN_CTX = 25_000
 COLD_RESET_MIN_SAVING = 15_000
@@ -165,7 +166,8 @@ def decide_context(inp: ContextInputs) -> ContextDecision:
     k = expected_calls(inp.mode, inp.task_tier)
     alpha = CACHE_READ_ALPHA
     beta = 1.25 if "claude" in (inp.lane or "").lower() else 1.0
-    ttl = inp.ttl_seconds if inp.ttl_seconds is not None else _env_float("RAT_CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
+    default_ttl = CLAUDE_TTL_SECONDS if "claude" in (inp.lane or "").lower() else DEFAULT_TTL_SECONDS
+    ttl = inp.ttl_seconds if inp.ttl_seconds is not None else _env_float("RAT_CACHE_TTL_SECONDS", default_ttl)
 
     is_cold = (
         (inp.idle_seconds is not None and inp.idle_seconds > ttl)

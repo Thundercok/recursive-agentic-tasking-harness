@@ -472,3 +472,18 @@ def test_ndjson_stdout_never_leaks_into_response_text_on_early_stop(tmp_path: Pa
     rendered = "\n".join(written)
     assert "noisy config" not in rendered and "error: interrupted" not in rendered
     assert "safety cap" in rendered
+
+
+def test_claude_cache_ttl_is_an_hour_others_five_minutes(monkeypatch) -> None:
+    from rat.context_controller import ContextInputs, decide_context
+    from rat.health import ChatHealth
+
+    monkeypatch.delenv("RAT_CACHE_TTL_SECONDS", raising=False)
+    h = ChatHealth("ok", 5, 0, 0, 0, 130000, 130000, 200000, 70000, True, "")
+
+    def act(lane: str, idle: float) -> str:
+        return decide_context(ContextInputs(lane, "build", "routine", 130000, 3000, idle, h, 0.3, (), 0)).action
+
+    assert act("claude_code", 1800) == "keep"
+    assert act("claude_code", 7200) == "cold_reset"
+    assert act("agy-gemini", 1800) == "cold_reset"
