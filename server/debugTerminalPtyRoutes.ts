@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { buildStubTerminalGeminiReply, isStubModeEnabled } from './stubMode.ts';
+import { checkRequest, guardConfigFromEnv } from './requestGuard.ts';
 
 const SAFE_ENV_KEYS = [
   'PATH',
@@ -676,6 +677,12 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       }
 
       if (parsedUrl.pathname !== '/api/debug/terminal/pty/ws') {
+        return;
+      }
+
+      if (checkRequest(req.method || 'GET', req.headers, guardConfigFromEnv(), { upgrade: true })) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
         return;
       }
 

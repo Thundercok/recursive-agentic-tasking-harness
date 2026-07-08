@@ -36,10 +36,12 @@ for (const envFile of ['.env', '.env.local']) {
 }
 
 export const PORT = Number(process.env.PORT || 3000);
-// Loopback by default (the Web Desk can run a debug terminal). Container/Cloud Run deploys (NODE_ENV=production or
-// K_SERVICE set) bind all interfaces so probes succeed. HOST overrides both.
-export const HOST =
-  process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' || process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
+// Loopback by default, also for `NODE_ENV=production bun run start` on a laptop: the API can run agents and edit
+// the repo and has no login. Cloud Run (K_SERVICE set) binds all interfaces so probes succeed; containers set HOST.
+export function defaultHost(env: NodeJS.ProcessEnv = process.env): string {
+  return env.HOST?.trim() || (env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
+}
+export const HOST = defaultHost();
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
