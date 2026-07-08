@@ -181,6 +181,11 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
         rows.append(f"{C_DANGER}× blocked:{RESET} {C_TEXT}{_fit_plain(' '.join(d.label().split()), room - 12)}{RESET}")
     if denials:
         hints.append("/allow")
+    if out.rotated_from_tokens:
+        rows.append(
+            f"{C_WARN}↻{RESET} {C_TEXT}fresh agent chat: old one hit {out.rotated_from_tokens // 1000}k tokens"
+            f" (RAT_ROTATE_TOKENS){RESET}"
+        )
     if "escalation" in out.epistemic_note and not out.escalated_from:
         rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
 

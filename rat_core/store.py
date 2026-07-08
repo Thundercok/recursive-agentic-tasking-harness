@@ -589,6 +589,14 @@ class WorkspaceStore(QuotaCache):
                 }
             self.save_state(state)
 
+    def clear_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> None:
+        """Forget one agent's resumed conversation for this chat (others keep theirs)."""
+        key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
+        with self._lock:
+            (state.conversation_ids or {}).pop(key, None)
+            (state.conversation_turn_counts or {}).pop(key, None)
+            self.save_state(state)
+
     def get_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> str | None:
         key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
         return (state.conversation_ids or {}).get(key)

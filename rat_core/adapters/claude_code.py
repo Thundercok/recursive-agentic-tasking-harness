@@ -68,6 +68,24 @@ def _save_claude_limits(ev: dict) -> None:
         pass
 
 
+
+def _context_size(usage: object) -> tuple[int | None, int]:
+    """(context tokens, cache-read tokens) from a Claude usage dict.
+
+    Counts cached input too: Claude Code resends system prompt, tools and the whole resumed chat on every call, mostly
+    as cache reads. input+output alone reads ~3k on a 200k-token chat.
+    """
+    if not isinstance(usage, dict):
+        return None, 0
+
+    def _n(k: str) -> int:
+        v = usage.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    c_read = _n("cache_read_input_tokens")
+    total = _n("input_tokens") + _n("cache_creation_input_tokens") + c_read + _n("output_tokens")
+    return (total or None), c_read
+
 class ClaudeCodeAdapter(AgentAdapter):
     stateful = True
     name = "claude_code"
@@ -146,6 +164,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
         t0 = time.perf_counter()
         tokens: int | None = None
+        cache_read = 0
         reported_claims: list[str] = []
         clean_response = ""
 
@@ -205,6 +224,11 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     elif et == "assistant":
                         msg = ev.get("message") or {}
+                        if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+                            # Last API call = the real context window now (system, tools, history, cached or not).
+                            c_tok, c_read = _context_size(msg["usage"])
+                            if c_tok:
+                                tokens, cache_read = c_tok, c_read
                         content = msg.get("content") if isinstance(msg, dict) else None
                         if isinstance(content, list):
                             for blk in content:
@@ -235,15 +259,8 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     elif et == "result":
                         _save_claude_limits(ev)
-                        usage = ev.get("usage")
-                        if isinstance(usage, dict):
-                            tot = sum(
-                                int(usage.get(k, 0))
-                                for k in ("input_tokens", "output_tokens")
-                                if isinstance(usage.get(k), int)
-                            )
-                            if tot > 0:
-                                tokens = tot
+                        if tokens is None:  # no per-call usage seen: fall back to the run total
+                            tokens, cache_read = _context_size(ev.get("usage"))
                         res_txt = ev.get("result")
                         if isinstance(res_txt, str) and res_txt.strip():
                             clean_response = res_txt.strip()
@@ -279,6 +296,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
                 tokens=tokens,
+                cache_read_tokens=cache_read,
                 wall_seconds=wall,
                 agent_name=self.name,
                 agent_version=self.version(),
@@ -318,15 +336,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                 if isinstance(payload.get("session_id"), str) and payload["session_id"]:
                     conv_id = payload["session_id"]
                 _save_claude_limits(payload)
-                usage = payload.get("usage")
-                if isinstance(usage, dict):
-                    total = sum(
-                        int(usage.get(k, 0))
-                        for k in ("input_tokens", "output_tokens")
-                        if isinstance(usage.get(k), int)
-                    )
-                    if total > 0:
-                        tokens = total
+                # json mode only reports the run total: an upper bound on the context after several calls.
+                tokens, cache_read = _context_size(payload.get("usage"))
                 result_text = payload.get("result")
                 if isinstance(result_text, str) and result_text.strip():
                     clean_response = result_text.strip()
@@ -341,6 +352,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
+            cache_read_tokens=cache_read,
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),

@@ -1,0 +1,71 @@
+"""Claude context size counts cached input; long resumed chats rotate to a fresh one."""
+from __future__ import annotations
+
+from rat_core.adapters.claude_code import _context_size
+from rat_core.config import WakeupConfig
+from rat_core.engine import _rotate_limit
+from rat_core.store import WakeupState, WorkspaceStore
+
+
+def test_context_size_counts_cache_reads():
+    usage = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 190_000, "output_tokens": 400}
+    assert _context_size(usage) == (191_603, 190_000)
+
+
+def test_context_size_handles_junk():
+    assert _context_size(None) == (None, 0)
+    assert _context_size({"input_tokens": "x"}) == (None, 0)
+
+
+def test_rotate_limit_env(monkeypatch):
+    monkeypatch.delenv("RAT_ROTATE_TOKENS", raising=False)
+    assert _rotate_limit() == 80_000
+    monkeypatch.setenv("RAT_ROTATE_TOKENS", "0")
+    assert _rotate_limit() == 0
+    monkeypatch.setenv("RAT_ROTATE_TOKENS", "junk")
+    assert _rotate_limit() == 80_000
+
+
+def test_clear_conversation_id_keeps_other_agents(tmp_path):
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    st = WakeupState()
+    store.set_conversation_id(proj, "claude", "c-1", st, chat_id="x")
+    store.set_conversation_id(proj, "agy", "a-1", st, chat_id="x")
+    store.set_synced_turn_count(proj, "claude", 7, st, chat_id="x")
+    store.clear_conversation_id(proj, "claude", st, chat_id="x")
+    assert store.get_conversation_id(proj, "claude", st, chat_id="x") is None
+    assert store.get_synced_turn_count(proj, "claude", st, chat_id="x") == 0
+    assert store.get_conversation_id(proj, "agy", st, chat_id="x") == "a-1"
+
+
+def test_engine_rotates_big_claude_chat(tmp_path, monkeypatch):
+    from rat_core.adapters.base import AgentResult
+    from rat_core.engine import WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.verifier import VerificationReport
+
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("RAT_ROTATE_TOKENS", "100000")
+    monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
+    sizes = iter([150_000, 40_000])
+    convs: list = []
+
+    def fake_once(agent, prompt, conversation_id=None, **_kw):
+        convs.append((conversation_id, prompt))
+        res = AgentResult(stdout="ok", stderr="", exit_code=0, diff="", agent_name=agent, tokens=next(sizes),
+                          conversation_id="conv-new" if conversation_id == "__NEW__" else conversation_id)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"ans {len(convs)}")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.store.set_conversation_id(tmp_path, "claude", "conv-old", st, chat_id="c1")
+    first = eng.execute_chat_turn("turn 1", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
+    assert convs[0][0] == "conv-old" and first.rotated_from_tokens == 0
+    second = eng.execute_chat_turn("turn 2", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
+    assert convs[1][0] == "__NEW__"  # fresh CLI chat
+    assert "turn 1" in convs[1][1] and "ans 1" in convs[1][1]  # rebuilt from rat's own turns
+    assert second.rotated_from_tokens == 150_000

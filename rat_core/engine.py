@@ -64,6 +64,18 @@ def _prompt_breakdown(
 _FIX_DIFF_CAP = 6000  # chars of this turn's diff sent with a check-fix retry
 
 
+def _rotate_limit() -> int:
+    """Context size at which a resumed Claude chat restarts fresh (RAT_ROTATE_TOKENS, 0 = never).
+
+    Claude Code resends the whole resumed chat on every call; on real runs it reached 165-218k tokens (~$2 a turn)
+    while rat's own context for the same turn (recent turns, rolling summary, state block) stays under ~10k.
+    """
+    try:
+        return max(0, int(os.environ.get("RAT_ROTATE_TOKENS", "80000")))
+    except ValueError:
+        return 80000
+
+
 class WakeupEngine:
     """Single headless engine powering both `wakeup` CLI subcommands and 2-pane TUI."""
 
@@ -383,6 +395,14 @@ class WakeupEngine:
         is_stateful = _lane_is_stateful(agent)
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
+        rotated_from = 0
+        limit = _rotate_limit()
+        if conv_id and not lean and agent in ("claude", "claude_code") and limit and base_ctx >= limit:
+            # Start a fresh CLI chat; the else-branch below rebuilds context from rat's own turns and summary.
+            self.store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
+            conv_id = None
+            rotated_from = base_ctx
+            base_ctx = 0
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
         state_block = render_state_block(session_state, workdir.name)
         dedup_history_saved = 0
@@ -600,6 +620,7 @@ class WakeupEngine:
             epistemic_note=ep_note,
             escalated_from=escalated_from,
             ledger_added=len(diff_evs),
+            rotated_from_tokens=rotated_from,
         )
 
     def _refresh_rolling_summary(self, workdir: Path, chat_id: str) -> None:

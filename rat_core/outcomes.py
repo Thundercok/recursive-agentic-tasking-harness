@@ -46,6 +46,7 @@ class TurnOutcome:
     worktree_path: Path | None = None
     worktree_branch: str | None = None
     check: CheckResult | None = None  # the project check rat ran after this turn, if any
+    rotated_from_tokens: int = 0  # >0: the resumed chat had this many tokens, so this turn started a fresh one
 
 
 @dataclass(frozen=True)
