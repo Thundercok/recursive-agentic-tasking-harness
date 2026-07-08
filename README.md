@@ -39,6 +39,7 @@ Without them these routes use Gemini if `GEMINI_API_KEY` is set, and otherwise a
 
 Extracted from the Agent-P repo with history on 2026-12-15 (`rat_core` renamed to `rat`).
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current repository layout and execution flow.
+Failed experiments and dropped routes: [EXPERIMENTS](docs/EXPERIMENTS.md).
 Other docs: [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md).
 
 MIT license.
