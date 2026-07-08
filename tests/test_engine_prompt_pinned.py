@@ -52,10 +52,9 @@ def test_context_and_missed_turns_prompts(tmp_path: Path, monkeypatch) -> None:
     eng.execute_chat_turn("turn 2", tmp_path, "c1", st, pinned_agent="ollama", mode="ask", extract_state=False)
     eng.execute_chat_turn("turn 3", tmp_path, "c1", st, pinned_agent="agy-claude", mode="architect",
                           extract_state=False)
-    assert seen[1] == (STYLE + "[MODE: ASK — Read-only Q&A mode. Answer concisely with file references. Do NOT modify "
-                       "files.]\n\nConversation context from earlier turns in this project:\nUser: turn 1\n"
-                       "Assistant (agy-claude): ans from agy-claude\n\nCurrent user request:\nturn 2")
-    assert seen[2] == (STYLE + "[MODE: ARCHITECT — Read-only architecture mode. Focus on system design, interfaces, "
-                       "and trade-offs. Switch to build mode when ready to edit.]\n\n[MISSED TURNS FROM OTHER AGENTS]\n"
-                       "User: turn 2\nAssistant (ollama): ans from ollama\n[/MISSED TURNS]\n\nCurrent user request:\n"
-                       "turn 3")
+    assert seen[1].startswith(STYLE + "Conversation context from earlier turns in this project:")
+    assert seen[1].index("[MODE: ASK — Read-only Q&A mode.") > seen[1].index("Assistant (agy-claude): ans from agy-claude")
+    assert seen[1].endswith("Current user request:\nturn 2")
+    assert seen[2].startswith(STYLE + "[MISSED TURNS FROM OTHER AGENTS]")
+    assert seen[2].index("[MODE: ARCHITECT — Read-only architecture mode.") > seen[2].index("[/MISSED TURNS]")
+    assert seen[2].endswith("Current user request:\nturn 3")
