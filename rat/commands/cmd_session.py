@@ -385,6 +385,25 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/tree", args=("/tree",))
+def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Solve a task recursively: plan, split into sub-tasks, recurse, verify each leaf (`/tree <task>`)."""
+    from rat.recursive import RecursiveSolver, engine_callbacks
+
+    task = line[5:].strip()
+    if not task:
+        print(f"{C_MUTED}  usage: /tree <task>{RESET}")
+        return CommandResult()
+    decide, run = engine_callbacks(ctx.engine, ctx.cwd)
+    solver = RecursiveSolver(
+        decide, run,
+        on_event=lambda kind, n: print(f"{C_MUTED}  {'  ' * n.depth}{'▸' if kind == 'task' else '✓' if n.status == 'done' else '✗'} {n.goal.splitlines()[0][:90]}{RESET}"),
+    )
+    root = solver.solve(task)
+    print(f"{C_ACCENT}  {root.status}: {solver.nodes} tasks{RESET}")
+    return CommandResult()
+
+
 @command("/brainstorm", args=("/brainstorm",))
 def _cmd_brainstorm(line: str, ctx: CommandContext) -> CommandResult | None:
     """Start a lightweight isolated ideation subchat in architect mode (`/brainstorm [topic | back | promote]`)."""

@@ -1,0 +1,192 @@
+"""Recursive task solving: a task is either done directly or split into sub-tasks that are solved the same way.
+
+    solve(goal):
+        decide   a planner call answers {"action": "do"} or {"action": "split", "subtasks": [...]}
+        split    each sub-task goes through solve() again (depth + 1), in order; later siblings see earlier results
+        do       one agent turn runs the leaf, and the verifier says whether it passed
+        replan   when a sub-task fails, the planner sees the failure and may return a new split (bounded)
+
+Limits stop runaway trees: `max_depth` (at the limit a task must be done directly), `max_nodes` (total tasks in the
+tree) and `max_replans` per node. The model calls are injected (`Decider`, `Runner`), so the loop is testable without
+any agent CLI; `engine_callbacks` wires them to a `WakeupEngine`.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Literal
+
+Status = Literal["pending", "done", "failed", "skipped"]
+
+# decider(prompt) -> planner text.  runner(goal, context) -> (passed, text).
+Decider = Callable[[str], str]
+Runner = Callable[[str, str], tuple[bool, str]]
+
+
+@dataclass
+class TaskNode:
+    goal: str
+    depth: int = 0
+    status: Status = "pending"
+    result: str = ""
+    children: list["TaskNode"] = field(default_factory=list)
+    replans: int = 0
+
+    def walk(self):
+        yield self
+        for c in self.children:
+            yield from c.walk()
+
+    def render(self, indent: int = 0) -> str:
+        mark = {"done": "ok", "failed": "FAIL", "skipped": "skip", "pending": "..."}[self.status]
+        line = f"{'  ' * indent}[{mark}] {self.goal.splitlines()[0][:100]}"
+        return "\n".join([line, *(c.render(indent + 1) for c in self.children)])
+
+
+@dataclass
+class Limits:
+    max_depth: int = 3
+    max_nodes: int = 15
+    max_replans: int = 1
+    max_children: int = 6
+
+
+DECIDE_PROMPT = """You are the planner of a recursive task solver. Decide how to handle this task.
+
+Task: {goal}
+{ctx}
+Depth {depth} of {max_depth}.{force}
+
+Answer with ONE JSON object and nothing else:
+  {{"action": "do"}}                                  the task is small enough for one agent turn
+  {{"action": "split", "subtasks": ["...", "..."]}}   independent, ordered sub-tasks (2-{max_children}); each is solved the same way
+Split only when the parts are clearly simpler than the whole."""
+
+REPLAN_PROMPT = """A sub-task of this task failed.
+
+Task: {goal}
+Done so far:
+{done}
+Failed sub-task: {failed}
+Failure: {failure}
+
+Answer with ONE JSON object: {{"action": "split", "subtasks": [...]}} with new sub-tasks that finish the task
+(do not repeat the finished ones), or {{"action": "give_up"}}."""
+
+
+def parse_decision(text: str) -> dict:
+    """First JSON object in the planner's text; anything unparseable means "do" (the safe, non-recursive choice)."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if m:
+        try:
+            d = json.loads(m.group(0))
+            if isinstance(d, dict) and d.get("action") in ("do", "split", "give_up"):
+                return d
+        except ValueError:
+            pass
+    return {"action": "do"}
+
+
+def _subtasks(d: dict, limits: Limits) -> list[str]:
+    raw = d.get("subtasks") if d.get("action") == "split" else None
+    if not isinstance(raw, list):
+        return []
+    out = [str(s).strip() for s in raw if str(s).strip()]
+    return out[: limits.max_children]
+
+
+class RecursiveSolver:
+    def __init__(self, decide: Decider, run: Runner, limits: Limits | None = None, on_event=None) -> None:
+        self.decide = decide
+        self.run = run
+        self.limits = limits or Limits()
+        self.on_event = on_event or (lambda *_: None)
+        self.nodes = 0
+
+    def solve(self, goal: str, context: str = "", depth: int = 0) -> TaskNode:
+        node = TaskNode(goal=goal, depth=depth)
+        if self.nodes >= self.limits.max_nodes:
+            node.status = "skipped"
+            node.result = "node budget used up"
+            return node
+        self.nodes += 1
+        self.on_event("task", node)
+
+        subtasks = [] if depth >= self.limits.max_depth else self._plan(node, context)
+        if not subtasks:
+            self._do(node, context)
+        else:
+            self._split(node, subtasks, context)
+        self.on_event("done", node)
+        return node
+
+    def _plan(self, node: TaskNode, context: str) -> list[str]:
+        force = ""
+        if self.nodes >= self.limits.max_nodes - 1:
+            force = " The task budget is almost spent: answer do."
+        prompt = DECIDE_PROMPT.format(
+            goal=node.goal, ctx=f"Context:\n{context}\n" if context else "", depth=node.depth,
+            max_depth=self.limits.max_depth, force=force, max_children=self.limits.max_children,
+        )
+        return _subtasks(parse_decision(self.decide(prompt)), self.limits)
+
+    def _do(self, node: TaskNode, context: str) -> None:
+        ok, text = self.run(node.goal, context)
+        node.status = "done" if ok else "failed"
+        node.result = text
+
+    def _split(self, node: TaskNode, subtasks: list[str], context: str) -> None:
+        queue = list(subtasks)
+        while queue:
+            goal = queue.pop(0)
+            child = self.solve(goal, self._child_context(node, context), node.depth + 1)
+            node.children.append(child)
+            if child.status == "done":
+                continue
+            # a failed or skipped child: replan the rest once or twice, else the parent fails
+            if node.replans >= self.limits.max_replans or child.status == "skipped":
+                node.status = "failed"
+                node.result = f"sub-task failed: {child.goal[:80]}: {child.result[:300]}"
+                return
+            node.replans += 1
+            queue = self._replan(node, child)
+            if not queue:
+                node.status = "failed"
+                node.result = f"sub-task failed, no recovery: {child.goal[:80]}"
+                return
+        node.status = "done"
+        node.result = "\n".join(f"- {c.goal[:80]}: {c.result[:300]}" for c in node.children if c.status == "done")
+
+    def _replan(self, node: TaskNode, failed: TaskNode) -> list[str]:
+        done = "\n".join(f"- {c.goal[:100]}" for c in node.children if c.status == "done") or "(nothing)"
+        text = self.decide(REPLAN_PROMPT.format(goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600]))
+        return _subtasks(parse_decision(text), self.limits)
+
+    @staticmethod
+    def _child_context(node: TaskNode, context: str) -> str:
+        parts = [f"Parent task: {node.goal}"]
+        parts += [f"Finished sibling: {c.goal[:100]} -> {c.result[:300]}" for c in node.children if c.status == "done"]
+        if context:
+            parts.insert(0, context)
+        return "\n".join(parts)[-3000:]
+
+
+def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder: str | None = None) -> tuple[Decider, Runner]:
+    """Wire the solver to a `WakeupEngine`: the planner answers in plan mode, leaves run in build mode.
+    Leaves share `workdir` (no per-task worktree) so a later sub-task builds on what an earlier one wrote."""
+
+    def decide(prompt: str) -> str:
+        lane = planner or engine.choose_agent(prompt=prompt).agent
+        return engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="plan").response_text
+
+    def run(goal: str, context: str) -> tuple[bool, str]:
+        prompt = f"{context}\n\nYour task: {goal}" if context else goal
+        lane = builder or engine.choose_agent(prompt=prompt).agent
+        out = engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="build")
+        check_ok = out.check is None or out.check.passed
+        ok = out.result.exit_code == 0 and out.verdict.status != "rejected" and check_ok
+        return ok, out.response_text.strip()
+
+    return decide, run
