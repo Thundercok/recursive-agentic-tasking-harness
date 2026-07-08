@@ -59,7 +59,7 @@ def _save_claude_limits(ev: dict) -> None:
     """Cache Claude limits from a stream `rate_limit_event` or a legacy result's `rate_limits`."""
     try:
         from rat_core.config import load_config
-        from rat_core.store import claude_usage_from_event, save_claude_usage_file
+        from rat_core.quota_store import claude_usage_from_event, save_claude_usage_file
 
         snap = claude_usage_from_event(ev)
         if snap:

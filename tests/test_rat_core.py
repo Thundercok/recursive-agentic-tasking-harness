@@ -215,7 +215,9 @@ def test_vitals_corrections_diacritics_and_linear_paste_speed(tmp_path: Path) ->
 def test_engine_routing_auto_triage_and_arbiter(tmp_path: Path) -> None:
     from rat_core.adapters import AgyAdapter, ClaudeCodeAdapter, GeminiAdapter, OllamaAdapter, get_adapter
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RuntimeStatus, TurnOutcome, WakeupEngine, classify_intent, score_candidate
+    from rat_core.outcomes import RuntimeStatus, TurnOutcome, score_candidate
+    from rat_core.engine import WakeupEngine
+    from rat_core.intent import classify_intent
     from rat_core.verifier import VerificationReport
 
     assert isinstance(get_adapter("agy"), AgyAdapter)
@@ -254,7 +256,7 @@ def test_engine_routing_auto_triage_and_arbiter(tmp_path: Path) -> None:
     assert dec_pin.agent == "claude"
 
     # @file and dragged-path attachment expansion (respects byte cap & skips binaries)
-    from rat_core.engine import expand_file_attachments
+    from rat_core.intent import expand_file_attachments
 
     sample = tmp_path / "notes.py"
     sample.write_text("x = 42\nprint(x)\n", encoding="utf-8")
@@ -461,7 +463,7 @@ def test_slsc_ledger_replay_and_handoff_preservation(tmp_path: Path) -> None:
 
 
 def test_slsc_local_confidence_and_escalation() -> None:
-    from rat_core.engine import assess_local_confidence
+    from rat_core.intent import assess_local_confidence
 
     lbl_ok, _ = assess_local_confidence(
         "What is TCP?",
@@ -486,7 +488,9 @@ def test_slsc_local_confidence_and_escalation() -> None:
 def test_agent_routing_rules_and_verifier_readonly_fix(tmp_path: Path) -> None:
     from rat_core.adapters.base import AgentResult
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RuntimeStatus, WakeupEngine, classify_intent
+    from rat_core.outcomes import RuntimeStatus
+    from rat_core.engine import WakeupEngine
+    from rat_core.intent import classify_intent
     from rat_core.verifier import verify_result
 
     assert classify_intent("what is git rebase?") == "local"
@@ -534,7 +538,8 @@ def test_agent_routing_rules_and_verifier_readonly_fix(tmp_path: Path) -> None:
 def _escalation_engine(tmp_path: Path, monkeypatch, cloud_result):
     """Engine whose local agent gives a hedged answer; cloud_result is an AgentResult or an Exception."""
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.engine import WakeupEngine
     from rat_core.store import WakeupState
     from rat_core.verifier import VerificationReport
 
@@ -724,7 +729,7 @@ def test_toolbar_cache_avoids_repeated_probes(tmp_path: Path, monkeypatch) -> No
 def test_enforced_modes_effort_and_action_intent_routing(tmp_path: Path) -> None:
     from rat_core.adapters import AgyAdapter, ClaudeCodeAdapter, get_adapter
     from rat_core.adapters.agy import agy_cli_mode, summarize_tool_call
-    from rat_core.engine import classify_intent
+    from rat_core.intent import classify_intent
     from rat_core.shell import _cycle_mode, _diff_changed_files, _is_inside_project
 
     ag_plan = get_adapter("agy-claude", effort="high", mode="plan")
@@ -945,7 +950,8 @@ def test_execution_manager_concurrent_queue_cancel_and_view_replay(tmp_path: Pat
     import threading
     import time
     from rat_core.config import WakeupConfig
-    from rat_core.engine import TurnOutcome, WakeupEngine
+    from rat_core.outcomes import TurnOutcome
+    from rat_core.engine import WakeupEngine
     from rat_core.runtime import ExecutionManager
     from rat_core.session import SessionConfig, SessionManager, session_key
     from rat_core.ui import ShellEventView
@@ -966,7 +972,7 @@ def test_execution_manager_concurrent_queue_cancel_and_view_replay(tmp_path: Pat
     p1_release = threading.Event()
 
     def fake_choose(prompt="", preferred=None, **_kw):
-        from rat_core.engine import RouteDecision
+        from rat_core.outcomes import RouteDecision
         return RouteDecision(preferred or "agy-claude", "test", ())
 
     def fake_execute(prompt, workdir, chat_id, state, pinned_agent=None, on_delta=None, cancel_event=None, **_kw):
@@ -1099,7 +1105,8 @@ def test_engine_prompt_cleanliness_and_retry_command(tmp_path: Path, monkeypatch
     from rich.console import Console
     from rat_core.commands import CommandContext, dispatch_command
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.engine import WakeupEngine
     from rat_core.runtime import ExecutionManager
     from rat_core.session import SessionManager
     from rat_core.store import SessionTurn
@@ -1208,7 +1215,8 @@ def test_warm_agy_session_multi_turn_delta_and_cache_tokens(tmp_path: Path, monk
 
 def test_cross_agent_missed_turns_sync(tmp_path: Path, monkeypatch) -> None:
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.engine import WakeupEngine
     from rat_core.verifier import VerificationReport
 
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
@@ -1363,7 +1371,8 @@ def test_conversational_prompts_never_match_substring_symbols_or_hijack_submit(t
 
 def test_multi_signal_scout_traceback_diff_callgraph_and_silent_radar(tmp_path: Path, monkeypatch) -> None:
     from rat_core.config import WakeupConfig
-    from rat_core.engine import RouteDecision, TurnOutcome, WakeupEngine
+    from rat_core.outcomes import RouteDecision, TurnOutcome
+    from rat_core.engine import WakeupEngine
     from rat_core.store import SessionTurn
     from rat_core.token_diet import build_repo_radar, scout_candidate_targets
     from rat_core.verifier import VerificationReport

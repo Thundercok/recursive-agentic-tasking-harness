@@ -292,7 +292,7 @@ def find_latest_sessions() -> dict[SessionSource, Path | None]:
 
 def _read_cached_limits() -> tuple[str | None, str | None]:
     from rat_core.config import load_config
-    from rat_core.store import read_claude_limits_file
+    from rat_core.quota_store import read_claude_limits_file
 
     h5, d7 = read_claude_limits_file(load_config().claude_limits_file)
     return (f"{int(h5)}%" if h5 is not None else None, f"{int(d7)}%" if d7 is not None else None)

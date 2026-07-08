@@ -22,6 +22,7 @@ from typing import Literal
 
 from rat_core import lifeline
 from rat_core.adapters.base import AgentResult
+from rat_core.ledger import DIFF_FILE_RE
 
 VerdictStatus = Literal["verified", "low", "rejected"]
 
@@ -39,7 +40,6 @@ _FILE_EDIT_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_./-])")
-_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ class VerificationReport:
 
 def _extract_diff_files(diff_text: str) -> set[str]:
     files: set[str] = set()
-    for m in _DIFF_FILE_RE.finditer(diff_text):
+    for m in DIFF_FILE_RE.finditer(diff_text):
         p = m.group(1).strip()
         if p and p != "/dev/null":
             files.add(p)

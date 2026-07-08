@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from rat_core.adapters.base import AgentResult
-from rat_core.engine import TurnOutcome
+from rat_core.outcomes import TurnOutcome
 from rat_core.ui.blocks import format_turn_footer
 from rat_core.ui.text import diff_file_stats
 from rat_core.verifier import CheckResult, VerificationReport

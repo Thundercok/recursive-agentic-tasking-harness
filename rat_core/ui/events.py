@@ -7,7 +7,8 @@ import shutil
 from pathlib import Path
 from typing import Callable
 
-from rat_core.engine import WakeupEngine, diff_stats
+from rat_core.engine import WakeupEngine
+
 from rat_core.runtime import (
     ExecutionManager,
     ParagraphEvent,
@@ -19,7 +20,7 @@ from rat_core.runtime import (
 from rat_core.session import SessionManager, session_key
 from rat_core.ui.blocks import format_header, format_live_tool_line, format_turn_footer
 from rat_core.ui.dock import _invalidate_toolbar_cache
-from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags
+from rat_core.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, strip_internal_tags, diff_stats
 from rat_core.ui.theme import C_MUTED, C_OK, C_TEXT, C_WARN, _format_duration
 from rat_core.style import C_ERROR, RESET
 

@@ -4,10 +4,13 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from rat_core.engine import TurnOutcome, WakeupEngine, diff_stats
+from rat_core.outcomes import TurnOutcome
+
+from rat_core.engine import WakeupEngine
+
 from rat_core.runtime import ToolEvent
 from rat_core.session import SessionConfig
-from rat_core.ui.text import _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_file_stats
+from rat_core.ui.text import _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_file_stats, diff_stats
 from rat_core.ui.theme import (
     C_ACCENT,
     C_BRIGHT,

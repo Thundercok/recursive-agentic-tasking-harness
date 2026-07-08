@@ -8,11 +8,11 @@ from typing import Literal
 from rat_core.store import SessionTurn
 from rat_core.vitals import estimate_tokens, is_correction
 from rat_core.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
+from rat_core.ledger import DIFF_FILE_RE
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
 Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic_shift"]
 
-_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
 _KW_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_./-]{3,}\b")
 
 
@@ -133,7 +133,7 @@ def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
     file_counts: dict[str, int] = {}
     for t in turns[-4:]:
         seen_in_turn: set[str] = set()
-        for m in _DIFF_FILE_RE.finditer(t.diff or ""):
+        for m in DIFF_FILE_RE.finditer(t.diff or ""):
             fp = m.group(1).strip()
             if fp and fp != "/dev/null" and fp not in seen_in_turn:
                 seen_in_turn.add(fp)

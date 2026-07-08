@@ -7,7 +7,7 @@ import subprocess
 from rich.markdown import Markdown
 
 from rat_core.commands.types import CommandContext, CommandResult
-from rat_core.engine import diff_stats
+from rat_core.ui.text import diff_stats
 from rat_core.runtime import format_step_phrase
 from rat_core.session import session_key
 from rat_core.ui import _print_color_diff, render_markdown_ansi

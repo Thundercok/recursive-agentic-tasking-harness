@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rat_core.config import WakeupConfig, load_config
-from rat_core.engine import classify_intent
+from rat_core.intent import classify_intent
 from rat_core.runlog import read_entries
 from rat_core.vitals import is_correction
 
@@ -93,7 +93,7 @@ def analyze_runs(cfg: WakeupConfig | None = None) -> EvolveReport:
         ollama_corr = [x for x in corrected if x[0] == "ollama"]
         if ollama_corr:
             recs.append(
-                f"{len(ollama_corr)} user corrections followed `ollama` -> tighten `_REPO_SIGNAL_RE` in engine.py for those task types."
+                f"{len(ollama_corr)} user corrections followed `ollama` -> tighten `_REPO_REF_RE` in intent.py for those task types."
             )
         cloud_corr = [x for x in corrected if x[0] != "ollama"]
         if cloud_corr:

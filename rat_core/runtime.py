@@ -8,7 +8,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Union
 
-from rat_core.engine import TurnOutcome, WakeupEngine, expand_file_attachments
+from rat_core.outcomes import TurnOutcome
+
+from rat_core.engine import WakeupEngine
+
+from rat_core.intent import expand_file_attachments
 from rat_core.session import QueuedMessage, SessionConfig, SessionManager, session_key
 from rat_core.token_diet import expand_surgical_attachments
 

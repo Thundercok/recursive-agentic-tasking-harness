@@ -170,3 +170,32 @@ def _is_narration(markdown_text: str) -> bool:
     if not t or "\n" in t or len(t) > 180:
         return False
     return not t.startswith(("#", "-", "*", "|", "```", ">", "1.", "!"))
+
+
+_SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
+
+
+def smooth_bar(remaining_pct: float, width: int = 10) -> str:
+    """80-step sub-block progress bar (visibly moves on every ~1.25% change)."""
+    clamped = max(0.0, min(100.0, remaining_pct))
+    eighths = round((clamped / 100.0) * width * 8)
+    full, rem = divmod(eighths, 8)
+    if full >= width:
+        return "█" * width
+    if rem > 0:
+        return ("█" * full) + _SUB_BLOCKS[rem] + ("░" * (width - full - 1))
+    return ("█" * full) + ("░" * (width - full))
+
+
+def diff_stats(diff_text: str) -> tuple[int, int, int]:
+    """Return (files_changed, insertions, deletions) from a unified git diff."""
+    files: set[str] = set()
+    adds = dels = 0
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            files.add(ln)
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            adds += 1
+        elif ln.startswith("-") and not ln.startswith("---"):
+            dels += 1
+    return len(files), adds, dels

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from rat_core.adapters.base import Budget
 from rat_core.config import load_config
-from rat_core.engine import WakeupEngine, smooth_bar
+from rat_core.engine import WakeupEngine
+from rat_core.ui.text import smooth_bar
 from rat_core.runlog import read_entries
 from rat_core.vitals import find_latest_sessions, inspect_antigravity_session, inspect_claude_session
 from rat_core.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, paint

@@ -17,7 +17,8 @@ from rat_core.commands import (
     pin_prompt_slices_async,
 )
 from rat_core.commands.dispatch import dispatch_command_async
-from rat_core.engine import WakeupEngine, diff_stats
+from rat_core.engine import WakeupEngine
+from rat_core.ui.text import diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
 from rat_core.session import SessionConfig, SessionManager, session_key

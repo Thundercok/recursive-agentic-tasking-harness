@@ -62,7 +62,7 @@ def sync_claude_to_store(store, timeout: float = 30.0) -> tuple[float | None, fl
     result no longer carries them. Returns `(seven_day_rem, five_hour_rem)`, or `None` if `claude`
     is missing or reported no limits.
     """
-    from rat_core.store import claude_usage_from_event
+    from rat_core.quota_store import claude_usage_from_event
 
     if not shutil.which("claude"):
         return None

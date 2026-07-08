@@ -21,7 +21,8 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
     {"decision", "constraint", "file_touched", "task_open", "task_done", "fact"}
 )
 
-_DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
+# A changed file's path in a unified diff (`+++ b/path` or the `diff --git` header).
+DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
 
 
 @dataclass
@@ -169,7 +170,7 @@ def extract_diff_events(diff_text: str, turn: int) -> list[StateEvent]:
         return []
     events: list[StateEvent] = []
     seen: set[str] = set()
-    for m in _DIFF_FILE_RE.finditer(diff_text):
+    for m in DIFF_FILE_RE.finditer(diff_text):
         path = m.group(1).strip()
         if path and path != "/dev/null" and path not in seen:
             seen.add(path)
