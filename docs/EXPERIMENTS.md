@@ -38,12 +38,12 @@ Per-token rates fitted from the logs: Sonnet 5.5 is about $4/M cache write, $0.1
 - A cache read costs 1/40 of a write, so re-reading context is cheap and **writing new context is the expense**.
 - Chat length is not the driver: the starting context grows from 27k (turn 0) to 150k (turn 12+), but calls per turn fall from 9 to 4, and cost per turn stays flat at about $0.10–0.30.
 - In 31+ call runs the first call already carries a median 72k context, and only 22% of re-read tokens come from growth during the run.
-- **Idle gap over 1 hour:** 21 resumed turns cost $0.86 on average against $0.15 (under 5 min) and $0.23 (5–60 min). The cache is dead, so about 113k tokens are rewritten. That is about $15, 11% of spend, and no context action fires for it.
-- The 5–60 minute resumes stay cheap (write share 3%), so Claude's cache lives well past 5 minutes. `context_controller.py` assumes `DEFAULT_TTL_SECONDS = 300`, which is wrong for this lane.
+- **Idle gap over 1 hour:** 21 resumed turns cost $0.86 on average against $0.15 (under 5 min) and $0.23 (5–60 min). The cache is dead, so about 113k tokens are rewritten. That is about $15, 11% of spend. **Correction:** all 21 were logged before `context_action` existed, when no reset fired. Since then the 1h+ resumes that took a `cold_reset` (8 turns) cost $0.08 on average, so `context_controller.py` already handles this.
+- The 5–60 minute resumes stay cheap (write share 3%), so Claude's cache lives well past 5 minutes. `context_controller.py` now uses a 3600s TTL for Claude (`CLAUDE_TTL_SECONDS`); other lanes keep 300s.
 
 ## Routes not yet tried
 
-- **Handle the over-1-hour resume:** when the cache is dead, start from a compact summary instead of rewriting the whole old context. Biggest measured, fixable gap ($15 in 8 days).
+- ~~Handle the over-1-hour resume~~: already done by `cold_reset` in `context_controller.py`; the $15 was pre-feature runs.
 - **Fix the cache TTL assumption** for the Claude lane (300 s in `context_controller.py`; the data says at least 1 hour).
 - **Check output and thinking tokens** (18–23% of spend): is `--effort` set, and could a lower default cut them?
 - **Mask old tool output:** weak here. It targets re-reads, which are cheap, and only the 22% that comes from in-run growth. Rewriting earlier context also forces cache writes at 40x the read price. The research that reports large savings ([paper](https://arxiv.org/abs/2508.21433)) is not measured on Anthropic's cached pricing.
