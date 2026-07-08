@@ -395,16 +395,18 @@ export function QuietStatusBar({
                   />
                 </span>
 
-                <span className={`font-hand text-[15.5px] leading-none ${quotaToneClass}`}>
-                  {quotaStatusWord}
-                </span>
+                <span className="inline-flex items-baseline gap-1.5">
+                  <span className={`font-hand text-[15.5px] leading-normal ${quotaToneClass}`}>
+                    {quotaStatusWord}
+                  </span>
 
-                <span
-                  data-testid="prepaid-quota-readout"
-                  className="hidden font-mono-tabular text-[11px] text-[var(--ink-secondary)] sm:inline"
-                >
-                  {formatTokenShort(prepaidQuota?.usedTokens ?? 0)}/
-                  {formatTokenShort(prepaidQuota?.balanceTokens ?? 250_000)}
+                  <span
+                    data-testid="prepaid-quota-readout"
+                    className="hidden font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)] sm:inline"
+                  >
+                    {formatTokenShort(prepaidQuota?.usedTokens ?? 0)}/
+                    {formatTokenShort(prepaidQuota?.balanceTokens ?? 250_000)}
+                  </span>
                 </span>
               </>
             )}

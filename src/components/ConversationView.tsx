@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   BookmarkPlus,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -16,7 +14,6 @@ import {
   Swords,
   Terminal,
   Trophy,
-  XCircle,
 } from 'lucide-react';
 import { computeDiffStats, type RatCoreRunResponse } from '../engine/ratCoreBridge';
 import {
@@ -28,6 +25,7 @@ import {
 } from '../engine/raceProgress';
 import type { ConversationMessage, MessageUndoState } from '../engine/workspaceStore';
 import { MarkdownPreview } from './MarkdownPreview';
+import { RubberStamp, type RubberStampVariant } from './RubberStamp';
 
 interface ConversationViewProps {
   projectName: string;
@@ -141,17 +139,17 @@ export function ConversationView({
             <button
               type="button"
               onClick={onOpenPalette}
-              className="rat-hand-btn rat-hand-btn-soft px-4 py-1.5"
+              className="rat-hand-btn rat-hand-btn-soft items-baseline px-4 py-1.5"
             >
-              <kbd className="font-mono-tabular text-[11px] opacity-80">⌘K</kbd>
-              <span className="font-hand text-[15.5px] leading-none">Jump &amp; Commands</span>
+              <kbd className="font-mono-tabular text-[11px] leading-normal opacity-80">⌘K</kbd>
+              <span className="font-hand text-[15.5px] leading-normal">Jump &amp; Commands</span>
             </button>
             <button
               type="button"
               onClick={onToggleRaceMode}
               className="rat-hand-btn px-4 py-1.5"
             >
-              <span className="font-hand text-[15.5px] leading-none">
+              <span className="font-hand text-[15.5px] leading-normal">
                 {raceMode ? 'Race Armed' : 'Parallel Race'}
               </span>
             </button>
@@ -238,72 +236,67 @@ export function ConversationView({
           const exec = msg.execution;
           const isInspected = selectedTraceMessageId === msg.id;
           const verStatus = exec?.verification.status ?? 'unverified';
-          const verTone =
-            verStatus === 'verified'
-              ? 'text-[var(--ok)]'
-              : verStatus === 'rejected'
-                ? 'text-[var(--danger)]'
-                : verStatus === 'low'
-                  ? 'text-[var(--warn)]'
-                  : 'text-[var(--muted)]';
+          const stampVariant: RubberStampVariant = msg.streaming
+            ? 'draft'
+            : verStatus === 'verified' ||
+                msg.coreRun?.winner?.verdict === 'verified' ||
+                (msg.commandSpec != null && msg.commandSpec.exitCode === 0)
+              ? 'verified'
+              : verStatus === 'rejected' ||
+                  msg.coreRun?.winner?.verdict === 'rejected' ||
+                  Boolean(msg.error)
+                ? 'rejected'
+                : 'draft';
+
+          const stampLabel =
+            stampVariant === 'verified'
+              ? 'verified'
+              : stampVariant === 'rejected'
+                ? 'rejected'
+                : 'draft';
 
           return (
             <article
               key={msg.id}
               data-testid={`assistant-message-${msg.id}`}
+              data-rubber-stamped="true"
               className="rat-reply-slip workspace-fade-in group space-y-3 px-4 py-3.5 sm:px-5 sm:py-4"
             >
-              {/* Hand-labeled execution metadata header inside the dashed reply slip */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-ink)]/50 pb-2">
-                <div className="flex flex-wrap items-baseline gap-1.5 text-[var(--muted)]">
-                  <span className="font-hand text-[17.5px] leading-none text-[var(--ink)]">
-                    {exec?.agent || 'rat desk'}
-                  </span>
-                  {exec?.escalated && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-hand text-[14px] leading-none text-[var(--warn)]">
-                        escalated
-                      </span>
-                    </>
-                  )}
-                  {exec && exec.stage !== 'completed' && msg.streaming && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 font-hand text-[14.5px] leading-none text-[var(--accent)]">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>{exec.stage}</span>
-                      </span>
-                    </>
-                  )}
-                  {exec && !msg.streaming && verStatus !== 'unverified' && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      {verStatus === 'verified' ? (
-                        <span className="rat-verified-stamp font-hand text-[13.5px] leading-none">
-                          <CheckCircle2 className="h-3 w-3" />
-                          <span>{exec.verification.label}</span>
+              {/* Hand-labeled execution metadata header + dynamic editorial rubber stamp */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-ink)]/50 pb-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-[var(--muted)]">
+                  <div className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="font-hand text-[17.5px] leading-normal text-[var(--ink)]">
+                      {exec?.agent || 'rat desk'}
+                    </span>
+                    {exec?.escalated && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-hand text-[14px] leading-normal text-[var(--warn)]">
+                          escalated
                         </span>
-                      ) : (
-                        <span
-                          className={`inline-flex items-center gap-1 font-hand text-[14px] leading-none ${verTone}`}
-                        >
-                          {verStatus === 'rejected' ? (
-                            <XCircle className="h-3 w-3" />
-                          ) : (
-                            <AlertTriangle className="h-3 w-3" />
-                          )}
-                          <span>{exec.verification.label}</span>
+                      </>
+                    )}
+                    {exec && exec.stage !== 'completed' && msg.streaming && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 font-hand text-[14.5px] leading-normal text-[var(--accent)]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>{exec.stage}</span>
                         </span>
-                      )}
-                    </>
-                  )}
-                  {exec?.seconds != null && !msg.streaming && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular text-[11px]">{exec.seconds}s</span>
-                    </>
-                  )}
+                      </>
+                    )}
+                    {exec?.seconds != null && !msg.streaming && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular text-[11px] leading-normal">
+                          {exec.seconds}s
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <RubberStamp variant={stampVariant} label={stampLabel} compact />
                 </div>
 
                 <div className="flex items-center gap-1.5">

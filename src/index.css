@@ -512,7 +512,122 @@ html.dark .rat-composer-well:focus-within {
   background-color: var(--bg-elevated);
 }
 
-/* Subtle tilted editorial rubber stamp for verified runs */
+/* Handcrafted faded, slightly tilted ink-pad rubber stamp (verified / draft / rejected) */
+@keyframes rat-stamp-press {
+  0% {
+    opacity: 0;
+    transform: translate3d(10px, -6px, 0) scale(1.18) rotate(calc(var(--stamp-tilt, -2deg) - 4deg));
+  }
+  72% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(0.97) rotate(var(--stamp-tilt, -2deg));
+  }
+  100% {
+    opacity: var(--stamp-opacity, 0.78);
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt, -2deg));
+  }
+}
+
+.rat-rubber-stamp {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1.5px solid currentColor;
+  user-select: none;
+  white-space: nowrap;
+  letter-spacing: 0.1em;
+  font-size: 12px;
+  --stamp-tilt: -2.4deg;
+  --stamp-opacity: 0.78;
+  opacity: var(--stamp-opacity);
+  transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt));
+  transform-origin: center center;
+  filter: drop-shadow(0 0 0 rgba(47, 39, 30, 0));
+  will-change: transform, opacity;
+  /* Use backwards fill so the press-in keyframe yields cleanly to :hover CSS transitions */
+  animation: rat-stamp-press 240ms var(--ease-out) backwards;
+  /* Subtle dry ink-pad speckle without SVG filter overhead */
+  background-image:
+    radial-gradient(rgba(255, 253, 247, 0.34) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(255, 253, 247, 0.22) 0.6px, transparent 0.6px);
+  background-size: 7px 7px, 11px 11px;
+  background-position: 0 0, 3px 4px;
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    filter 180ms var(--ease-out);
+}
+
+.rat-reply-slip:hover .rat-rubber-stamp,
+[data-rubber-stamped='true']:hover .rat-rubber-stamp {
+  opacity: 0.94;
+  transform: translate3d(0, -2.5px, 0) scale(1.035) rotate(calc(var(--stamp-tilt) * 0.72));
+  filter: drop-shadow(0 3px 4px rgba(47, 39, 30, 0.14));
+}
+
+.rat-rubber-stamp:hover {
+  opacity: 0.98;
+  transform: translate3d(0, -3px, 0) scale(1.05) rotate(calc(var(--stamp-tilt) * 0.55));
+  filter: drop-shadow(0 4px 5px rgba(47, 39, 30, 0.18));
+}
+
+.rat-rubber-stamp__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 4.5px;
+  border: 1px dashed color-mix(in srgb, currentColor 58%, transparent);
+  line-height: 1;
+}
+
+.rat-rubber-stamp--compact {
+  font-size: 11px;
+}
+
+.rat-rubber-stamp--compact .rat-rubber-stamp__inner {
+  padding: 0.08rem 0.38rem;
+}
+
+.rat-rubber-stamp--verified {
+  --stamp-tilt: -2.4deg;
+  --stamp-opacity: 0.8;
+  color: var(--ok);
+  background-color: color-mix(in srgb, var(--ok-subtle) 85%, transparent);
+}
+
+.rat-rubber-stamp--draft {
+  --stamp-tilt: 1.9deg;
+  --stamp-opacity: 0.72;
+  color: color-mix(in srgb, var(--warn) 76%, var(--muted) 24%);
+  background-color: color-mix(in srgb, var(--warn-subtle) 70%, transparent);
+}
+
+.rat-rubber-stamp--rejected {
+  --stamp-tilt: -1.8deg;
+  --stamp-opacity: 0.82;
+  color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger-subtle) 82%, transparent);
+}
+
+html.dark .rat-rubber-stamp {
+  background-image:
+    radial-gradient(rgba(25, 22, 19, 0.34) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(25, 22, 19, 0.22) 0.6px, transparent 0.6px);
+}
+
+html.dark .rat-reply-slip:hover .rat-rubber-stamp,
+html.dark [data-rubber-stamped='true']:hover .rat-rubber-stamp {
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.36));
+}
+
+html.dark .rat-rubber-stamp:hover {
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.44));
+}
+
 .rat-verified-stamp {
   display: inline-flex;
   align-items: center;
@@ -906,10 +1021,18 @@ html.dark .rat-sunmoon-toggle {
   .rat-race-beacon,
   .rat-lane-dot-pulse,
   .stream-caret,
+  .rat-rubber-stamp,
   .rat-hand-btn,
   .rat-sticker-btn {
     animation: none !important;
     transition: none !important;
+  }
+
+  .rat-reply-slip:hover .rat-rubber-stamp,
+  [data-rubber-stamped='true']:hover .rat-rubber-stamp,
+  .rat-rubber-stamp:hover {
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--stamp-tilt));
+    filter: none;
   }
 }
 

@@ -515,19 +515,19 @@ function RatDeskApp() {
             <div data-testid="companion-card" className="rat-companion-card w-full p-5 sm:p-6">
               <div className="mb-4 flex items-center justify-between gap-3 border-b border-dashed border-[var(--border-ink)]/65 pb-3.5">
                 <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-                  <span className="font-hand text-[24px] leading-none text-[var(--ink)]">
+                  <span className="font-hand text-[24px] leading-normal text-[var(--ink)]">
                     rat desk
                   </span>
                   <span aria-hidden="true" className="text-[var(--border-ink)]">
                     ·
                   </span>
-                  <span className="truncate font-hand text-[15.5px] leading-none text-[var(--ink-secondary)]">
+                  <span className="truncate font-hand text-[15.5px] leading-normal text-[var(--ink-secondary)]">
                     {companionRuntimeName}
                     {companionRuntimeQuota ? (
                       <span
                         className={
                           /\d/.test(companionRuntimeQuota)
-                            ? ' ml-1.5 font-mono-tabular text-[11px] text-[var(--muted)]'
+                            ? ' ml-1.5 font-mono-tabular text-[11px] leading-normal text-[var(--muted)]'
                             : ' ml-1 text-[var(--muted)]'
                         }
                       >
@@ -543,10 +543,10 @@ function RatDeskApp() {
                         ·
                       </span>
                       <span className="hidden items-baseline gap-1.5 sm:inline-flex">
-                        <span className="font-hand text-[15.5px] leading-none text-[var(--ok)]">
+                        <span className="font-hand text-[15.5px] leading-normal text-[var(--ok)]">
                           prepaid
                         </span>
-                        <span className="font-mono-tabular text-[11px] text-[var(--ok)]">
+                        <span className="font-mono-tabular text-[11px] leading-normal text-[var(--ok)]">
                           {formatTokenCompact(ratCore.prepaidQuota.usedTokens)}/
                           {formatTokenCompact(ratCore.prepaidQuota.balanceTokens)}
                         </span>
@@ -565,10 +565,10 @@ function RatDeskApp() {
                     className="rat-sticker-btn h-8 px-3.5"
                   >
                     <Maximize2 className="h-3 w-3 text-[var(--accent)]" />
-                    <span className="font-hand text-[15.5px] leading-none">
-                      Expand
+                    <span className="inline-flex items-baseline gap-1 font-hand text-[15.5px] leading-normal">
+                      <span>Expand</span>
                       {activeThreadCount > 0 ? (
-                        <span className="ml-1 font-mono-tabular text-[11px] text-[var(--muted)]">
+                        <span className="font-mono-tabular text-[11px] leading-normal text-[var(--muted)]">
                           · {activeThreadCount}
                         </span>
                       ) : null}

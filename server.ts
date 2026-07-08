@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { HOST, MODEL, PORT, ROOT_DIR } from './server/env.ts';
 import { getGeminiApiKey } from './server/gemini.ts';
@@ -43,7 +44,13 @@ async function startServer() {
     runRatCorePython: ratCoreExecutors.runRatCorePython,
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = path.join(ROOT_DIR, 'dist-web');
+  const distIndex = path.join(distDir, 'index.html');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndex));
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -104,16 +111,29 @@ export class ErrorOverlay extends HTMLElement {}
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.join(ROOT_DIR, 'dist-web');
+    if (!fs.existsSync(distIndex)) {
+      throw new Error(
+        `Production bundle missing at ${distIndex}. Run "npm run build" before starting the server.`
+      );
+    }
     app.use(express.static(distDir));
     app.get('/{*splat}', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(distIndex);
     });
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`RAT host v1.0.0 listening on http://${HOST}:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(
+      `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST}:${PORT}`
+    );
   });
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

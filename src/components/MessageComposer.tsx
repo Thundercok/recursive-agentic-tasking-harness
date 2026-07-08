@@ -836,7 +836,7 @@ export function MessageComposer({
                   className="rat-hand-btn h-8 border-[var(--danger)] bg-[var(--danger-subtle)] px-3 text-[var(--danger)] hover:!bg-[var(--danger)] hover:!text-white"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  <span className="font-hand text-[15px] leading-none">Stop</span>
+                  <span className="font-hand text-[15px] leading-normal">Stop</span>
                 </button>
               ) : (
                 <button
@@ -847,15 +847,15 @@ export function MessageComposer({
                   aria-label={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
                   title={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
                   className={`rat-hand-btn rat-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
-                    showAdaptiveActionText ? 'px-3' : 'w-8 p-0'
+                    showAdaptiveActionText ? 'items-baseline px-3' : 'w-8 p-0'
                   }`}
                 >
                   {showAdaptiveActionText ? (
                     <>
-                      <span className="font-hand text-[15px] leading-none">
+                      <span className="font-hand text-[15px] leading-normal">
                         {shortcutCtx.primaryActionLabel}
                       </span>
-                      <kbd className="font-mono-tabular text-[10.5px] opacity-85">
+                      <kbd className="font-mono-tabular text-[11px] leading-normal opacity-85">
                         {shortcutCtx.primaryShortcut}
                       </kbd>
                     </>
@@ -868,38 +868,38 @@ export function MessageComposer({
           </div>
         </div>
 
-        {/* Quiet adaptive keyboard shortcut footer (Patrick Hand labels + mono keys, single ⌘K) */}
-        <div className="mt-2.5 flex items-center justify-between gap-3 px-1 text-[var(--muted)]">
+        {/* Quiet adaptive keyboard shortcut footer (strict shared baseline between mono keys & Patrick Hand labels) */}
+        <div className="mt-2.5 flex items-baseline justify-between gap-3 px-1 text-[var(--muted)]">
           <div
             data-testid="composer-shortcut-hints"
             data-context-mode={shortcutCtx.mode}
-            className="flex min-w-0 items-center gap-x-2.5 overflow-hidden whitespace-nowrap"
+            className="flex min-w-0 items-baseline gap-x-2.5 overflow-hidden whitespace-nowrap"
           >
             {routeHint && shortcutCtx.mode !== 'idle' && (
               <>
-                <span className="truncate font-hand text-[14px] text-[var(--accent)]">
+                <span className="truncate font-hand text-[14.5px] leading-normal text-[var(--accent)]">
                   → {routeHint}
                 </span>
-                <span aria-hidden="true" className="opacity-45">
+                <span aria-hidden="true" className="text-[12px] leading-normal opacity-45">
                   ·
                 </span>
               </>
             )}
-            <span className="flex min-w-0 items-center gap-x-2.5 truncate">
+            <span className="flex min-w-0 items-baseline gap-x-2.5 truncate">
               {shortcutCtx.hints.map((hint, idx) => (
                 <span
                   key={`${hint.keys}-${hint.label}`}
-                  className="inline-flex shrink-0 items-center gap-1"
+                  className="inline-flex shrink-0 items-baseline gap-1.5"
                 >
                   {idx > 0 && (
-                    <span aria-hidden="true" className="mr-1 opacity-40">
+                    <span aria-hidden="true" className="mr-0.5 text-[12px] leading-normal opacity-40">
                       ·
                     </span>
                   )}
-                  <kbd className="font-mono-tabular text-[10.5px] text-[var(--ink-secondary)]">
+                  <kbd className="font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)]">
                     {hint.keys}
                   </kbd>
-                  <span className="font-hand text-[14px] leading-none">{hint.label}</span>
+                  <span className="font-hand text-[14.5px] leading-normal">{hint.label}</span>
                 </span>
               ))}
             </span>
@@ -910,10 +910,12 @@ export function MessageComposer({
             data-testid="palette-trigger-dock"
             onClick={onOpenPalette}
             title="Open command palette (⌘K)"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-0.5 text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+            className="inline-flex shrink-0 items-baseline gap-1.5 rounded-lg px-2 py-0.5 text-[var(--muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
           >
-            <kbd className="font-mono-tabular text-[10.5px] text-[var(--ink-secondary)]">⌘K</kbd>
-            <span className="font-hand text-[14px] leading-none">jump</span>
+            <kbd className="font-mono-tabular text-[11px] leading-normal text-[var(--ink-secondary)]">
+              ⌘K
+            </kbd>
+            <span className="font-hand text-[14.5px] leading-normal">jump</span>
           </button>
         </div>
       </div>

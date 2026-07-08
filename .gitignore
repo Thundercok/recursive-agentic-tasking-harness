@@ -35,9 +35,11 @@ results/*.jsonl
 !/docs/mock/rat_desk_v8_qml_plan.md
 
 node_modules/
+dist-web/
 
 # Local runtime state & caches
 .rat_prepaid_quota.json
+.rat_workspace.json
 .ruff_cache/
 .claude/
 

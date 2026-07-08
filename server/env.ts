@@ -36,8 +36,8 @@ for (const envFile of ['.env', '.env.local']) {
 }
 
 export const PORT = Number(process.env.PORT || 3000);
-// Local host server executes repo commands with no auth, so bind loopback by default.
-export const HOST = process.env.HOST?.trim() || '127.0.0.1';
+// Bind all interfaces by default so container/Cloud Run probes succeed; override with HOST=127.0.0.1 locally if needed.
+export const HOST = process.env.HOST?.trim() || '0.0.0.0';
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
