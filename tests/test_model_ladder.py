@@ -426,3 +426,10 @@ def test_real_turn_keeps_check_and_worktree_so_the_fix_retry_runs(tmp_path: Path
     out2 = eng2.execute_chat_turn("fix the parser", work, "c2", st, pinned_agent="agy-claude", mode="build")
     assert (out2.worktree_path, out2.worktree_branch) == (wt, "rat/t")
     assert out2.check is not None and not out2.check.passed and len(calls) == 1
+
+
+def test_unpinned_claude_lane_runs_sonnet_not_cli_default_opus() -> None:
+    from rat.adapters import get_adapter  # noqa: PLC0415
+    assert get_adapter("claude", None).model == "sonnet"
+    assert get_adapter("claude", "default").model == "sonnet"
+    assert get_adapter("claude", "opus").model == "opus"

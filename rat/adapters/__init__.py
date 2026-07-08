@@ -13,6 +13,7 @@ DEFAULT_AGY_CLAUDE_MODEL = lane("agy-claude").default_model
 DEFAULT_AGY_GEMINI_MODEL = lane("agy-gemini").default_model
 DEFAULT_AGY_ORCH_MODEL = lane("agy-orch").default_model
 DEFAULT_AGY_CHEAP_MODEL = lane("agy-cheap").default_model
+DEFAULT_CLAUDE_MODEL = lane("claude").default_model   # Opus is opt-in: the CLI default would be Opus
 DEFAULT_AGY_CHEAP_CLAUDE_MODEL = lane("agy-cheap").models[0]
 
 ADAPTER_ALIASES: dict[str, type[AgentAdapter]] = {
@@ -89,7 +90,7 @@ def get_adapter(
     if cls is AgyAdapter:
         return AgyAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
     if cls is ClaudeCodeAdapter:
-        return ClaudeCodeAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
+        return ClaudeCodeAdapter(model=model if model and model != "default" else DEFAULT_CLAUDE_MODEL, effort=effort, mode=mode, conversation_id=conversation_id)
     if model is not None:
         if cls is OllamaAdapter:
             return OllamaAdapter(model=model)
