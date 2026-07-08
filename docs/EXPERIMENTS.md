@@ -11,7 +11,7 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 | 12-15 | Judge cost by the runlog `tokens` field | Misleading | Mixes cache writes with output; `est_tokens` sums to 0.49M against 29M actual, so the 16k `max_tokens` budget gates nothing | Log dollars (`cost_usd`), read with `/cost` |
 | 12-15 | Leave the `claude` lane with no model | 75 runs on Opus cost **$62** | RAT passed no `--model`, and `--setting-sources project,local` hides the user's own default, so the CLI fell back to Opus | Lane default is `sonnet`; Opus is opt-in (`rat/lanes.py`) |
 | 12-15 | Model ladder on Hydrogen low / Carbon medium / Carbon high | Replaced | Carbon is never worth its cost; Hydrogen only wins at the cheap, low-score end | Neon low / medium / high on `agy-gemini` |
-| 12-15 | Hard stop at about 30 model calls, then ask | **Not built** | See "Long turns" below: the long runs are not stuck, and an ask gets answered "go on" | Needs an automatic action, not a question |
+| 12-15 | Hard stop at about 30 model calls, then ask | **Not built** | The long runs are not stuck, an ask gets answered "go on", and people start a new chat when something is really wrong or the work is done. Turn limits never helped much | Needs an automatic action, not a question |
 | earlier | `/tree` real task: "Extend `common` with `http.server` JSON helpers" | Root failed | `max_replans=1` was used up by one leaf failure; the tree never went deeper than one level; the replan split 4 ways | Nested-split tests added (`tests/test_recursive.py`); the real task is **not re-run yet** |
 
 ## Long turns: what the data says
@@ -26,11 +26,28 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 - One project, `tempotec-v1-multitool`, is $87 of the $132.
 - Unpinned runs (then Opus) are 65% of the 31+ call runs.
 
+## Where the dollars go (fitted from 765 runs)
+
+Per-token rates fitted from the logs: Sonnet 5.5 is about $4/M cache write, $0.10/M cache read, $10/M output. Opus 5.5 is exactly 2x that.
+
+| Model | Cache write | Cache read | Output |
+|:---|---:|---:|---:|
+| Sonnet 5.5 | 56% | 26% | 18% |
+| Opus 5.5 | 38% | 39% | 23% |
+
+- A cache read costs 1/40 of a write, so re-reading context is cheap and **writing new context is the expense**.
+- Chat length is not the driver: the starting context grows from 27k (turn 0) to 150k (turn 12+), but calls per turn fall from 9 to 4, and cost per turn stays flat at about $0.10–0.30.
+- In 31+ call runs the first call already carries a median 72k context, and only 22% of re-read tokens come from growth during the run.
+- **Idle gap over 1 hour:** 21 resumed turns cost $0.86 on average against $0.15 (under 5 min) and $0.23 (5–60 min). The cache is dead, so about 113k tokens are rewritten. That is about $15, 11% of spend, and no context action fires for it.
+- The 5–60 minute resumes stay cheap (write share 3%), so Claude's cache lives well past 5 minutes. `context_controller.py` assumes `DEFAULT_TTL_SECONDS = 300`, which is wrong for this lane.
+
 ## Routes not yet tried
 
-- **Mask old tool output** in long runs. JetBrains Research and TUM report this roughly halves agent cost and can match LLM summarization ([paper](https://arxiv.org/abs/2508.21433)). A recent paper says masking every step breaks prefix caching, and masking in batches keeps 95–98% prefix reuse (reported in an abstract; not verified by us).
+- **Handle the over-1-hour resume:** when the cache is dead, start from a compact summary instead of rewriting the whole old context. Biggest measured, fixable gap ($15 in 8 days).
+- **Fix the cache TTL assumption** for the Claude lane (300 s in `context_controller.py`; the data says at least 1 hour).
+- **Check output and thinking tokens** (18–23% of spend): is `--effort` set, and could a lower default cut them?
+- **Mask old tool output:** weak here. It targets re-reads, which are cheap, and only the 22% that comes from in-run growth. Rewriting earlier context also forces cache writes at 40x the read price. The research that reports large savings ([paper](https://arxiv.org/abs/2508.21433)) is not measured on Anthropic's cached pricing.
 - **Steer the shell exploration:** nudge Bash `grep`/`sed`/`cat` toward the Read and Grep tools, whose output is smaller.
-- **Start long tasks on a fresh context**, since cost is re-reading, not new text. Needs a check against cache-write cost: a cache write that is never read back costs more than no caching.
 - **Find out why `tempotec-v1-multitool` loops so much.**
 - **Subagent cost:** no source we found measures whether helpers lower or raise cache cost. Measure from the usage block.
 
