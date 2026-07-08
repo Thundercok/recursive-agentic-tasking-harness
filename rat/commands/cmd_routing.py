@@ -148,6 +148,11 @@ def _cmd_gh(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/cost", args=("/cost",))
 def _cmd_cost(line: str, ctx: CommandContext) -> CommandResult | None:
     arg = line[len("/cost"):].strip()
+    if arg == "backfill":
+        from rat import cost_backfill  # noqa: PLC0415
+        r = cost_backfill.backfill(ctx.engine.cfg.runlog_file)
+        print(f"{C_ACCENT}  filled {r['filled']} runs from raw logs{RESET}{C_MUTED} ({r['no_cost_in_raw']} had no cost; backup: runlog.jsonl.bak){RESET}")
+        return CommandResult()
     days = int(arg) if arg.isdigit() and int(arg) > 0 else 7
     summary = cost_report.summarize(read_entries(ctx.engine.cfg.runlog_file), days)
     print(f"{C_ACCENT}{cost_report.format_report(summary, days)}{RESET}")

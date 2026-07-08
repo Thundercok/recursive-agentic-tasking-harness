@@ -1,0 +1,73 @@
+"""Fill `cost_usd` on old runlog rows from the raw Claude logs (the result event's `total_cost_usd`). Safe to rerun."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+
+
+def result_cost(ev: dict) -> float | None:
+    """Dollars for the run that ended with this `result` event.
+
+    `total_cost_usd` is cumulative for the whole process, so on a persistent session it counts every earlier turn too.
+    `model_usage_since_last_result` is the per-run figure; None when the event has neither a usable field."""
+    mu = ev.get("model_usage_since_last_result")
+    if isinstance(mu, dict) and mu:
+        vals = [u.get("costUSD") for u in mu.values() if isinstance(u, dict)]
+        if all(isinstance(v, (int, float)) for v in vals):
+            return float(sum(vals))
+    return None
+
+
+def raw_cost(path: str) -> float | None:
+    """Dollars of the last run in one raw log's stdout; None if absent or unreadable."""
+    try:
+        out = json.loads(Path(path).read_text(encoding="utf-8")).get("stdout", "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    cost = None
+    for ln in (out if isinstance(out, str) else "").splitlines():
+        if '"type":"result"' not in ln.replace(" ", ""):
+            continue
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            c = result_cost(ev)
+            cost = c if c is not None else cost
+    return cost
+
+
+def backfill(runlog: Path) -> dict:
+    """Rewrite `runlog` with cost_usd filled where it is missing; keeps `runlog.bak` first. Returns counts."""
+    lines = runlog.read_text(encoding="utf-8").splitlines()
+    out: list[str] = []
+    filled = skipped = 0
+    for ln in lines:
+        if not ln.strip():
+            continue
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            out.append(ln)
+            continue
+        if row.get("cost_usd") is None and row.get("agent") == "claude_code":
+            cost = next((c for p in row.get("raw_log_paths") or [] if (c := raw_cost(p)) is not None), None)
+            if cost is None:
+                skipped += 1
+            else:
+                row["cost_usd"] = cost
+                filled += 1
+            ln = json.dumps(row, ensure_ascii=False)
+        out.append(ln)
+    if filled:
+        shutil.copy2(runlog, runlog.with_suffix(".jsonl.bak"))
+        fd, tmp = tempfile.mkstemp(dir=runlog.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        os.replace(tmp, runlog)
+    return {"filled": filled, "no_cost_in_raw": skipped}
