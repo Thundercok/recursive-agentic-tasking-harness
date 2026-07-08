@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -30,8 +29,7 @@ from rat.learned_router import LearnedRouter
 from rat.routing_log import append_routing
 from rat.lanes import canonical, quota_pool
 from rat import model_ladder
-from rat.ledger import extract_diff_events, extract_ollama_events
-from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, denied_dicts, score_candidate
+from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, score_candidate
 from rat.log import warn
 from rat.log_compressor import estimate_tokens
 from rat.prompt_cache import (
@@ -42,7 +40,6 @@ from rat.prompting import (
     edit_prompt_from_plan,
 )
 from rat.resource_policy import classify_task
-from rat.rolling_summary import fold_turns
 from rat import subchat
 from rat.runlog import RunLogEntry, append_entry
 from rat.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
@@ -53,6 +50,7 @@ from rat.warm_pool import WarmProcessPool
 from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, snapshot_tree
 
 from rat.escalation import escalate_local
+from rat.turn_record import record_turn, refresh_rolling_summary
 from rat.turn_verify import verify_outcome
 from rat.turn_context import prepare_turn_context, record_diet_events, settle_conversation, sticky_lane  # noqa: E402
 from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells import these from here)
@@ -609,65 +607,12 @@ class WakeupEngine:
                 self.store.set_synced_turn_count(workdir, agent, len(all_turns) + 1, state, chat_id=chat_id)
             record_diet_events(self.store, state, tc, lean_mode_on=getattr(state, "lean_mode", True))
 
-        if cancelled:
-            if outcome.result.diff.strip():
-                self.store.append_turn(
-                    workdir,
-                    SessionTurn.make(
-                        agent=outcome.result.agent_name,
-                        prompt=prompt,
-                        response=outcome.response_text or "(cancelled)",
-                        verdict="cancelled",
-                        diff=outcome.result.diff,
-                        tokens=outcome.result.tokens,
-                        context_tokens=outcome.result.context_tokens,
-                        denied=denied_dicts(outcome),
-                        breakdown=tc.breakdown,
-                        raw_path=str(outcome.raw_path),
-                    ),
-                    chat_id=chat_id,
-                )
-            return outcome
-
-        self.store.append_turn(
-            workdir,
-            SessionTurn.make(
-                agent=outcome.result.agent_name,
-                prompt=prompt,
-                response=outcome.response_text,
-                verdict=outcome.verdict.status,
-                diff=outcome.result.diff,
-                tokens=outcome.result.tokens,
-                cache_read_tokens=(
-                    outcome.result.cache_read_tokens
-                    if (outcome.result.cache_read_tokens > 0 or outcome.result.uncached_tokens is not None)
-                    else None
-                ),
-                context_tokens=outcome.result.context_tokens,
-                unsupported_claims=outcome.verdict.unsupported_claims,
-                denied=denied_dicts(outcome),
-                breakdown=tc.breakdown,
-                check_passed=outcome.check.passed if outcome.check is not None else None,
-                raw_path=str(outcome.raw_path),
-            ),
-            chat_id=chat_id,
+        ledger_added = record_turn(
+            self.store, self.cfg.local_model, workdir, chat_id, prompt, outcome, tc.breakdown,
+            cancelled=cancelled, extract_state=extract_state,
         )
-        # Not set_active_chat here: a turn finishing in the background must not pull the user to its chat.
-        self._refresh_rolling_summary(workdir, chat_id)
-
-        # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)
-        turn_num = len(self.store.load_turns(workdir, chat_id=chat_id))
-        diff_evs = extract_diff_events(outcome.result.diff or "", turn=turn_num)
-        if diff_evs:
-            self.store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
-
-        if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
-            def _bg_extract() -> None:
-                evs = extract_ollama_events(prompt, outcome.response_text, turn=turn_num, local_model=self.cfg.local_model)
-                if evs:
-                    self.store.append_ledger_events(workdir, evs, chat_id=chat_id)
-
-            threading.Thread(target=_bg_extract, daemon=True).start()
+        if cancelled:
+            return outcome
 
         # replace(), not a fresh TurnOutcome: check, worktree_path/branch and ladder_offer must survive to the caller.
         return replace(
@@ -675,7 +620,7 @@ class WakeupEngine:
             epistemic_label=ep_label,
             epistemic_note=ep_note,
             escalated_from=escalated_from,
-            ledger_added=len(diff_evs),
+            ledger_added=ledger_added,
             rotated_from_tokens=tc.rotated_from,
             context_action=ctx_decision.action if ctx_decision is not None else "",
             context_reason=ctx_decision.reason if ctx_decision is not None else "",
@@ -702,20 +647,7 @@ class WakeupEngine:
             pass
 
     def _refresh_rolling_summary(self, workdir: Path, chat_id: str) -> None:
-        """Fold turns that left the prompt window into the summary, in the background."""
-        turns = self.store.load_turns(workdir, chat_id=chat_id)
-        aged_end = len(turns) - subchat.profile_for(self.store, workdir, chat_id).recent_window
-        covered, prev = self.store.get_rolling_summary(workdir, chat_id=chat_id)
-        if covered > aged_end or aged_end <= covered:
-            return
-        aged = turns[covered:aged_end]
-        model = self.cfg.local_model
-
-        def _run() -> None:
-            text = fold_turns(prev, aged, local_model=model)
-            self.store.set_rolling_summary(workdir, chat_id, aged_end, text)
-
-        threading.Thread(target=_run, daemon=True).start()
+        refresh_rolling_summary(self.store, self.cfg.local_model, workdir, chat_id)
 
     def execute_slsc_verify(
         self,
