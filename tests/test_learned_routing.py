@@ -304,6 +304,8 @@ def test_prompt_cues() -> None:
     assert github_ctx.wants_ci_log("why is CI red?")
     assert github_ctx.wants_ci_log("the build workflow failed")
     assert not github_ctx.wants_ci_log("add a CI job for lint")
+    assert not github_ctx.wants_ci_log("refactor the action handler, why does it error")
+    assert not github_ctx.wants_ci_log("check why the parser errors")
 
 
 class _Runner:
