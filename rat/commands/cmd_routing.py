@@ -43,7 +43,7 @@ def _cmd_router(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-_LADDER_USAGE = ("/ladder [big · small · off · top <carbon-high|carbon-medium|hydrogen-low> · ask on|off · "
+_LADDER_USAGE = ("/ladder [big · small · off · top <neon-high|neon-medium|neon-low> · ask on|off · "
                  "cap <light|routine|complex> <N>k · calls <N> · forget · reset]")
 
 

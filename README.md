@@ -38,7 +38,7 @@ Without them these routes use Gemini if `GEMINI_API_KEY` is set, and otherwise a
 ## Status
 
 Extracted from the Agent-P repo with history on 2026-12-15 (`rat_core` renamed to `rat`).
-[ARCHITECTURE.md](ARCHITECTURE.md) was written before the split and is out of date.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the current repository layout and execution flow.
 Other docs: [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md).
 
 MIT license.
