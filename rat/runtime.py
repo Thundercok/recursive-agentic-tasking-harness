@@ -214,6 +214,7 @@ class _ActiveRun:
     last_activity_at: float = field(default_factory=time.monotonic)
     steer_queue: queue.Queue[str] | None = None
     thread: threading.Thread | None = None
+    reserved: bool = False  # placeholder held by submit while the turn is being prepared
 
 
 class ExecutionManager:
@@ -289,62 +290,84 @@ class ExecutionManager:
         cfg = config or self.sessions.get_config(proj, chat_id)
         self.engine.store.ensure_chat(proj, chat_id, prompt)
 
+        # Auto mode is resolved for real in _start_turn; resolve it here too so two auto chats that both build in one
+        # repo still get worktree isolation.
+        eff_mode = resolve_mode(prompt, cfg.mode) if cfg.mode == AUTO else cfg.mode
         with self._lock:
             if skey in self._runs and not use_worktree:
                 qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg)
                 return "queued", qmsg, []
-            if not use_worktree and cfg.mode == "build" and (proj / ".git").exists():
+            if not use_worktree and eff_mode == "build" and (proj / ".git").exists():
                 for other_k, other_r in self._runs.items():
                     if other_k != skey and other_r.project_dir == proj and other_r.mode == "build":
                         use_worktree = True
                         break
+            # Hold the slot now: the prep below is slow, and a second submit on this chat must queue behind us.
+            reserved = self._reserve(skey, proj, chat_id, cfg, eff_mode)
 
-        eff_bypass = is_diet_bypassed(self.sessions.state, bypass_turn=bypass_diet)
-        surg = expand_surgical_attachments(prompt, proj, bypass_diet=eff_bypass)
-        expanded, attached = surg.expanded_prompt, surg.attached
-        for ev in surg.events:
-            self.engine.store.record_diet_event(
-                self.sessions.state,
-                category=str(ev.get("category") or "slice_saved_tokens"),
-                strategy=str(ev.get("strategy") or "code_slice"),
-                label=str(ev.get("label") or "attachment"),
-                original_tokens=int(ev.get("original_tokens") or 0),
-                compressed_tokens=int(ev.get("compressed_tokens") or 0),
-                saved_tokens=int(ev.get("saved_tokens") or 0),
-                language=str(ev.get("language") or ""),
-                preview_note=str(ev.get("preview_note") or ""),
+        try:
+            eff_bypass = is_diet_bypassed(self.sessions.state, bypass_turn=bypass_diet)
+            surg = expand_surgical_attachments(prompt, proj, bypass_diet=eff_bypass)
+            expanded, attached = surg.expanded_prompt, surg.attached
+            for ev in surg.events:
+                self.engine.store.record_diet_event(
+                    self.sessions.state,
+                    category=str(ev.get("category") or "slice_saved_tokens"),
+                    strategy=str(ev.get("strategy") or "code_slice"),
+                    label=str(ev.get("label") or "attachment"),
+                    original_tokens=int(ev.get("original_tokens") or 0),
+                    compressed_tokens=int(ev.get("compressed_tokens") or 0),
+                    saved_tokens=int(ev.get("saved_tokens") or 0),
+                    language=str(ev.get("language") or ""),
+                    preview_note=str(ev.get("preview_note") or ""),
+                )
+            if not surg.events and surg.tokens_saved > 0:
+                self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
+
+            turn_num = len(self.engine.store.load_turns(proj, chat_id=chat_id)) + 1
+            dedup = deduplicate_attachment_blocks(skey, expanded, turn_index=turn_num, bypass=eff_bypass)
+            expanded = dedup.text
+            if dedup.saved_tokens > 0:
+                self.engine.store.record_diet_event(
+                    self.sessions.state,
+                    category="dedup_saved_tokens",
+                    strategy="cache_dedup",
+                    label=", ".join(dedup.deduped_labels[:2]) or "duplicate attachment",
+                    original_tokens=dedup.saved_tokens + 24,
+                    compressed_tokens=24,
+                    saved_tokens=dedup.saved_tokens,
+                    preview_note="unchanged attachment replaced with SHA back-reference",
+                )
+
+            self._start_turn(
+                proj,
+                chat_id,
+                prompt,
+                expanded,
+                cfg,
+                use_worktree=use_worktree,
+                from_queue=False,
+                split=split,
+                bypass_diet=eff_bypass,
+                bypass_budget=bypass_budget,
             )
-        if not surg.events and surg.tokens_saved > 0:
-            self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
-
-        turn_num = len(self.engine.store.load_turns(proj, chat_id=chat_id)) + 1
-        dedup = deduplicate_attachment_blocks(skey, expanded, turn_index=turn_num, bypass=eff_bypass)
-        expanded = dedup.text
-        if dedup.saved_tokens > 0:
-            self.engine.store.record_diet_event(
-                self.sessions.state,
-                category="dedup_saved_tokens",
-                strategy="cache_dedup",
-                label=", ".join(dedup.deduped_labels[:2]) or "duplicate attachment",
-                original_tokens=dedup.saved_tokens + 24,
-                compressed_tokens=24,
-                saved_tokens=dedup.saved_tokens,
-                preview_note="unchanged attachment replaced with SHA back-reference",
-            )
-
-        self._start_turn(
-            proj,
-            chat_id,
-            prompt,
-            expanded,
-            cfg,
-            use_worktree=use_worktree,
-            from_queue=False,
-            split=split,
-            bypass_diet=eff_bypass,
-            bypass_budget=bypass_budget,
-        )
+        except BaseException:
+            self._release(skey, reserved)
+            raise
         return "started", None, attached
+
+    def _reserve(self, skey: str, proj: Path, chat_id: str, cfg: SessionConfig, mode: str) -> _ActiveRun:
+        """Placeholder run that marks the chat busy until _start_turn replaces it. Caller holds self._lock."""
+        run = _ActiveRun(session_key=skey, project_dir=proj, chat_id=chat_id, title=chat_id[:8],
+                         agent=cfg.agent or "", mode=mode, cancel_event=threading.Event(), reserved=True)
+        self._runs[skey] = run
+        return run
+
+    def _release(self, skey: str, run: _ActiveRun) -> None:
+        """Drop `run` from the table only if it is still the one registered for skey (a newer run may have replaced it)."""
+        with self._lock:
+            if self._runs.get(skey) is run:
+                del self._runs[skey]
 
     def steer(
         self,
@@ -377,8 +400,7 @@ class ExecutionManager:
 
         if had_active:
             self.cancel_session(skey, join_timeout=2.0)
-            with self._lock:
-                self._runs.pop(skey, None)
+            self._release(skey, run)
 
         self.submit(proj, chat_id, prompt, config=cfg, bypass_diet=bypass_diet)
         return "stop_and_steer" if had_active else "started"
@@ -392,9 +414,14 @@ class ExecutionManager:
             qmsg = self.sessions.pop_next_queued(proj, chat_id)
             if qmsg is None:
                 return False
-        cfg = SessionConfig(agent=qmsg.agent, model=qmsg.model, mode=qmsg.mode, effort=qmsg.effort)
-        expanded, _ = expand_file_attachments(qmsg.prompt, proj)
-        self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=False, from_queue=True)
+            cfg = SessionConfig(agent=qmsg.agent, model=qmsg.model, mode=qmsg.mode, effort=qmsg.effort)
+            reserved = self._reserve(skey, proj, chat_id, cfg, cfg.mode)
+        try:
+            expanded, _ = expand_file_attachments(qmsg.prompt, proj)
+            self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=False, from_queue=True)
+        except BaseException:
+            self._release(skey, reserved)
+            raise
         return True
 
     def _start_turn(
@@ -422,7 +449,10 @@ class ExecutionManager:
             allow_local_triage=not has_cloud_t,
         )
         title = self.engine.store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
-        cancel_ev = threading.Event()
+        with self._lock:
+            prev = self._runs.get(skey)
+        # A cancel that arrived while the slot was only reserved must reach the real run.
+        cancel_ev = prev.cancel_event if prev is not None and prev.reserved else threading.Event()
         use_live_steer = (
             dec.agent in ("claude", "claude_code")
             and os.environ.get("RAT_CLAUDE_STREAM_INPUT", "1") != "0"
@@ -573,7 +603,8 @@ class ExecutionManager:
 
                 cancelled = cancel_ev.is_set()
                 with self._lock:
-                    self._runs.pop(skey, None)
+                    if self._runs.get(skey) is run:
+                        del self._runs[skey]
                     if err_msg:
                         self._last_errors[skey] = err_msg[:80]
 
@@ -671,8 +702,7 @@ class ExecutionManager:
                 err_msg = str(exc)
                 warn("runtime: race %s failed", skey)
             finally:
-                with self._lock:
-                    self._runs.pop(skey, None)
+                self._release(skey, run)
                 self.event_queue.put(
                     TurnFinishedEvent(skey, proj, chat_id, title, winner, cancel_ev.is_set(), err_msg, False)
                 )
