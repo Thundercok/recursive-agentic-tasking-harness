@@ -29,7 +29,7 @@ from rat_core.ui.theme import (
 )
 from rat_core.style import BOLD, RESET
 
-_TOOLBAR_TTL_SECONDS = 2.0
+_TOOLBAR_TTL_SECONDS = 10.0  # cache hits clear on every turn/settings event, so this only bounds external writes
 _QUOTA_TTL_SECONDS = 30.0
 _TOOLBAR_CACHE: dict[str, object] = {"key": None, "ts": 0.0, "base": None, "score": 100, "quota_key": None, "quota_ts": 0.0, "quota_row": ""}
 _STEPS_EXPANDED: bool = True
@@ -134,9 +134,13 @@ def _read_last_run(cfg) -> dict | None:
         return None
 
 
-def _dock_last_run(cfg) -> str:
-    """The newest run: verdict, agent, time and tokens."""
-    last = _read_last_run(cfg)
+_UNREAD = object()
+
+
+def _dock_last_run(cfg, last=_UNREAD) -> str:
+    """The newest run: verdict, agent, time and tokens. Pass `last` to reuse one run-log read."""
+    if last is _UNREAD:
+        last = _read_last_run(cfg)
     if not last:
         return ""
     verdict = str(last.get("verdict") or "")
@@ -151,9 +155,10 @@ def _dock_last_run(cfg) -> str:
     return f" {C_MUTED}·{RESET} ".join(parts)
 
 
-def _last_run_alert(cfg) -> str:
+def _last_run_alert(cfg, last=_UNREAD) -> str:
     """Alert only while the newest run failed; it clears when the next run is verified."""
-    last = _read_last_run(cfg)
+    if last is _UNREAD:
+        last = _read_last_run(cfg)
     if not last or last.get("verdict") in ("verified", "low", None, ""):
         return ""
     return f"{C_DANGER}✕ last run failed ({last.get('agent', '?')}){RESET}"
@@ -213,8 +218,9 @@ def _format_toolbar(
         health_score = health.score
         repo_row = _dock_repo_row(cwd)
         ctx_row = _dock_context_row(health)
-        last_run = _dock_last_run(engine.cfg)
-        last_alert = _last_run_alert(engine.cfg)
+        last = _read_last_run(engine.cfg)  # one tail read serves both the run slot and the alert
+        last_run = _dock_last_run(engine.cfg, last)
+        last_alert = _last_run_alert(engine.cfg, last)
         _TOOLBAR_CACHE["key"] = cache_key
         _TOOLBAR_CACHE["ts"] = now
         _TOOLBAR_CACHE["base"] = (repo_row, ctx_row, last_run, health, last_alert)
@@ -334,13 +340,29 @@ def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
         return None
 
 
+_GIT_TTL_SECONDS = 15.0
+_GIT_CACHE: dict[str, tuple[float, tuple[int, int, int] | None]] = {}
+
+
+def _cached_git_changes(cwd: Path) -> tuple[int, int, int] | None:
+    """_git_changes, refreshed at most every _GIT_TTL_SECONDS: two git calls cost ~80 ms per dock refresh."""
+    key = str(cwd)
+    now = time.monotonic()
+    hit = _GIT_CACHE.get(key)
+    if hit is not None and now - hit[0] < _GIT_TTL_SECONDS:
+        return hit[1]
+    val = _git_changes(cwd)
+    _GIT_CACHE[key] = (now, val)
+    return val
+
+
 def _dock_repo_row(cwd: Path) -> str:
     branch = _read_git_branch(cwd)
     loc = f" {C_BRIGHT}{BOLD}{cwd.name}{RESET}"
     if not branch:
         return loc
     row = f"{loc} {C_MUTED}⎇ {branch}{RESET}"
-    ch = _git_changes(cwd)
+    ch = _cached_git_changes(cwd)
     if ch is None:
         return row
     files, ins, dels = ch
