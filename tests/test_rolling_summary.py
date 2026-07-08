@@ -5,7 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from rat_core.prompting import build_contextual_prompt
-from rat_core.rolling_summary import RECENT_WINDOW, SUMMARY_CAP, fold_turns
+from rat_core.rolling_summary import SUMMARY_CAP, fold_turns
+from rat_core.subchat import parent_profile
+
+RECENT_WINDOW = parent_profile().recent_window  # a top-level chat's verbatim window
 from rat_core.store import SessionTurn
 
 
