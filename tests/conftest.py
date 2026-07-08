@@ -24,3 +24,17 @@ def _picking_a_file_does_not_load_a_real_model(monkeypatch):
     from rat.engine.slm import SLMEngine
     monkeypatch.setattr(SLMEngine, "warm_up",
                         lambda self, timeout=60.0: {"error": "tests_do_not_warm", "duration_ms": 0.0})
+
+
+@pytest.fixture
+def agent_bins(tmp_path, monkeypatch):
+    """Stub `claude`, `agy` and `ollama` on PATH, so routing tests pass on machines (CI) without the real CLIs.
+    The stubs exit at once; tests that run a turn still patch the adapter."""
+    bindir = tmp_path / "_bin"
+    bindir.mkdir()
+    for name in ("claude", "agy", "ollama"):
+        stub = bindir / name
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return bindir

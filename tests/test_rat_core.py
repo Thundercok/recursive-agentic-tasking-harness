@@ -786,7 +786,7 @@ def test_enforced_modes_effort_and_action_intent_routing(tmp_path: Path) -> None
     assert _diff_changed_files(sample_diff) == ["rat_core/shell.py"]
 
 
-def test_cancel_watcher_kills_subprocess_and_records_undoable_diff(tmp_path: Path) -> None:
+def test_cancel_watcher_kills_subprocess_and_records_undoable_diff(tmp_path: Path, agent_bins) -> None:
     import sys
     import threading
     import time
@@ -1523,7 +1523,7 @@ def test_archived_chat_listing_restore_and_cross_chat_recall(tmp_path: Path) -> 
     assert restored == old_cid and eng.store.list_archived_chats(tmp_path) == []
 
 
-def test_per_model_effort_persistence_and_switching(tmp_path: Path) -> None:
+def test_per_model_effort_persistence_and_switching(tmp_path: Path, agent_bins) -> None:
     from rich.console import Console
     from rat_core.commands import CommandContext, dispatch_command
     from rat_core.config import WakeupConfig
