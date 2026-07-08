@@ -289,6 +289,13 @@ def test_store_diet_events_and_cli_bypass_commands(tmp_path: Path) -> None:
 
     report = format_diet_report(reloaded.diet_stats, paused=False)
     assert "Token Diet Ledger" in report
+    total_line = next(line for line in report.splitlines() if "total saved" in line)
+    assert f"{25 * 140:,}" in total_line
+
+    # Cache reads are shown but never counted as saved.
+    cache_report = format_diet_report({"cache_read_tokens": 1_000_000}, paused=False)
+    assert "kv cache reads (not counted)" in cache_report
+    assert "total saved:" in cache_report and "0 tok" in cache_report.split("total saved:")[1]
 
     # /diet off, /diet on, /diet reset & /raw
     dummy_ctx = SimpleNamespace(
