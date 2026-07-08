@@ -44,7 +44,15 @@ def start_token(pid: int) -> str:
 
 def popen(args, **kw) -> subprocess.Popen:
     """``subprocess.Popen(args, **kw)`` for a process that must not outlive us. Pass start_new_session=True so the
-    watcher can end the child's whole group (the agent CLIs start helpers of their own)."""
+    watcher can end the child's whole group (the agent CLIs start helpers of their own).
+
+    Inside ``envfile.use_project`` the child also gets that project's .env, unless ``env`` is passed."""
+    if "env" not in kw:
+        from rat_core.envfile import current_env  # here, not at the top: this file also runs as the bare watcher
+
+        project_env = current_env()
+        if project_env is not None:
+            kw["env"] = project_env
     child = subprocess.Popen(args, **kw)
     token = start_token(child.pid)
     if not token:

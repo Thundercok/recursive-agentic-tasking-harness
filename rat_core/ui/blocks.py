@@ -59,14 +59,6 @@ def _tool_head(verb: str, detail: str) -> tuple[str, str]:
     return f"{C_MUTED}· {verb}{RESET}", (f" {C_MUTED}{detail}{RESET}" if detail else "")
 
 
-def format_tool_line(ev: ToolEvent) -> str:
-    pfx = "" if ev.exact else "~"
-    k_s = f"{pfx}{ev.tokens / 1000:.0f}k" if ev.tokens >= 1000 else f"{pfx}{ev.tokens}"
-    head, det = _tool_head(ev.verb, ev.detail)
-    warn = f"  {C_WARN}(^C to stop){RESET}" if ev.tokens >= 100_000 else ""
-    return f"  {head}{det}  {C_MUTED}{k_s} · {ev.elapsed:.1f}s{RESET}{warn}"
-
-
 def format_live_tool_line(ev: ToolEvent, width: int) -> str:
     """One scrollback line per tool call as it happens; no token guesses, cut to the window width."""
     head, det = _tool_head(ev.verb, " ".join(ev.detail.split()))
@@ -86,6 +78,24 @@ _CARD_MAX_FILES = 6
 
 def _fit_plain(text: str, room: int) -> str:
     return text if len(text) <= room else text[: max(1, room - 1)] + "…"
+
+
+def _reply_asks(text: str, listed: set[str] = frozenset()) -> str:
+    """What /do could act on in the reply, in a few words: key names, then how many commands, files and links.
+    Files in `listed` (already on the card) are not counted again."""
+    from pathlib import Path
+
+    from rat_core.quick_actions import extract_actions
+
+    acts = [a for a in extract_actions(text, Path.cwd())
+            if not (a.kind == "file" and a.value.split(":")[0] in listed)]
+    keys = [a.value for a in acts if a.kind == "env"]
+    parts = keys[:3] + ([f"+{len(keys) - 3} keys"] if len(keys) > 3 else [])
+    for kind, word in (("run", "command"), ("file", "file"), ("open", "link")):
+        n = sum(a.kind == kind for a in acts)
+        if n:
+            parts.append(f"{n} {word}{'s' if n != 1 else ''}")
+    return " · ".join(parts)
 
 
 def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
@@ -158,6 +168,11 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
         hints.append("/allow")
     if "escalation" in out.epistemic_note and not out.escalated_from:
         rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
+
+    asks = _reply_asks(out.response_text or "", {p for p, _, _ in files})
+    if asks:
+        rows.append(f"{C_ACCENT}→{RESET} {C_TEXT}reply asks for: {_fit_plain(asks, room - 20)}{RESET}")
+        hints.append("/do")
 
     if not rows:
         return f"  {head}"

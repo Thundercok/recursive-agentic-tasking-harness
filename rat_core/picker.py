@@ -373,6 +373,21 @@ async def inline_agent_palette_async(
             state["idx"] = i
             break
 
+    quota_lines: dict[tuple[str | None, str | None], str] = {}
+
+    def _quota_line_for(pair: tuple[str | None, str | None]) -> str:
+        """Which quota the entry under the cursor uses, and what is left (looked up once per entry)."""
+        if pair[0] == "__CUSTOM__":
+            pair = (cur.agent, None)
+        if pair not in quota_lines:
+            from rat_core.ui.dock import selected_quota_line
+
+            try:
+                quota_lines[pair] = selected_quota_line(engine, *pair)
+            except Exception:
+                quota_lines[pair] = ""
+        return quota_lines[pair]
+
     def _filtered():
         q = str(state["query"]).lower().strip()
         if not q:
@@ -412,6 +427,9 @@ async def inline_agent_palette_async(
                     lines.append(f"  {BOLD}{C_ACCENT}▸{RESET}{cur_mark}{BOLD}{lbl}{RESET}")
                 else:
                     lines.append(f"   {cur_mark}{lbl}")
+            q_line = _quota_line_for(vis[idx][0])
+            if q_line:
+                lines.append(f"  {C_RULE}└{RESET} {q_line}")
         return ANSI("\n".join(lines))
 
     kb = KeyBindings()

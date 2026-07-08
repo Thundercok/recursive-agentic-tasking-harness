@@ -76,3 +76,28 @@ def test_open_by_number_uses_card_order(tmp_path: Path) -> None:
     assert resolve_numbered_target("1", d, tmp_path) == (None, "one.py was deleted or moved")
     assert resolve_numbered_target("7", d, tmp_path) == (None, "no file 7 in the last turn (1-2)")
     assert resolve_numbered_target("two.py", d, tmp_path) == ("two.py", None)
+
+
+def test_card_points_to_do_when_the_reply_asks_for_something() -> None:
+    res = AgentResult(stdout="", stderr="", exit_code=0, diff="", tokens=18_000, wall_seconds=42.1, agent_name="agy-gemini")
+    out = TurnOutcome("t1", res, VerificationReport(status="verified"), Path("/tmp/x.json"),
+                      "Export `GEMINI_API_KEY`, then see https://example.com/billing.")
+    card = _card(out)
+    assert "reply asks for: GEMINI_API_KEY · 1 link" in card
+    assert "/do" in card.splitlines()[-1]
+
+
+def test_plain_answer_has_no_do_hint() -> None:
+    assert "/do" not in _card(_outcome())
+
+
+def test_card_does_not_recount_files_it_already_lists(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "a.py").write_text("x\n")
+    (tmp_path / "b.py").write_text("x\n")
+    monkeypatch.chdir(tmp_path)
+    res = AgentResult(stdout="", stderr="", exit_code=0, diff=_diff(("a.py", 1, 0)), tokens=18_000,
+                      wall_seconds=42.1, agent_name="agy-gemini")
+    out = TurnOutcome("t1", res, VerificationReport(status="verified"), Path("/tmp/x.json"),
+                      "I changed `a.py`. The caller is in `b.py:3`.")
+    card = _card(out)
+    assert "reply asks for: 1 file" in card

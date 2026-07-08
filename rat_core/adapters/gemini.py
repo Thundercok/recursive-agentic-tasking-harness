@@ -3,10 +3,18 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from rat_core.adapters.base import AgentAdapter, AgentResult, Budget
+from rat_core import lifeline
+from rat_core.adapters.base import (
+    AgentAdapter,
+    AgentResult,
+    Budget,
+    start_cancel_watcher,
+    terminate_process_group,
+)
 from rat_core.worktree import capture_diff
 
 
@@ -37,7 +45,18 @@ class GeminiAdapter(AgentAdapter):
         proc = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
         return (proc.stdout or proc.stderr).strip() or "unknown"
 
-    def run(self, task: str, workdir: Path, budget: Budget) -> AgentResult:
+    def run(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
+        on_tool=None,
+        on_step=None,
+        cancel_event: threading.Event | None = None,
+    ) -> AgentResult:
         exe = self._resolve_bin()
         cmd = [exe, "--approval-mode", self.approval_mode]
         if self.model:
@@ -45,22 +64,36 @@ class GeminiAdapter(AgentAdapter):
         cmd.extend(["-p", task])
 
         t0 = time.perf_counter()
-        proc = subprocess.run(
+        proc = lifeline.popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=budget.max_seconds,
-            check=False,
+            start_new_session=True,
         )
+        stop_watch = start_cancel_watcher(proc, cancel_event)
+        try:
+            stdout_text, stderr_text = proc.communicate(timeout=budget.max_seconds)
+        except subprocess.TimeoutExpired:
+            terminate_process_group(proc)
+            stdout_text, stderr_text = proc.communicate()
+        except KeyboardInterrupt:
+            terminate_process_group(proc)
+            proc.wait()
+            raise
+        finally:
+            stop_watch.set()
+            lifeline.release(proc)
         wall = round(time.perf_counter() - t0, 3)
+        exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc.returncode or 0)
 
-        reported_claims = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        reported_claims = [ln.strip() for ln in stdout_text.splitlines() if ln.strip()]
         return AgentResult(
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            exit_code=proc.returncode,
+            stdout=stdout_text,
+            stderr=stderr_text,
+            exit_code=exit_code,
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=None,

@@ -26,11 +26,11 @@ def test_no_raw_color_codes_outside_style_module() -> None:
 def test_no_color_env_turns_every_style_off() -> None:
     probe = (
         "import rat_core.style as s; "
-        "from rat_core.ui.blocks import format_tool_line; "
+        "from rat_core.ui.blocks import format_live_tool_line; "
         "from rat_core.runtime import ToolEvent; "
         "names = [n for n in dir(s) if n.isupper() and isinstance(getattr(s, n), str)]; "
         "assert all(getattr(s, n) == '' for n in names), names; "
-        "assert '\\x1b' not in format_tool_line(ToolEvent('k', 1, 'run', 'ls', 10, True, 0.1)); "
+        "assert '\\x1b' not in format_live_tool_line(ToolEvent('k', 1, 'run', 'ls', 10, True, 0.1), 80); "
         "print('ok')"
     )
     env = dict(os.environ, NO_COLOR="1")

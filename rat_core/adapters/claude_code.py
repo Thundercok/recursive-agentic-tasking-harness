@@ -14,6 +14,7 @@ from rat_core.adapters.base import (
     AgentAdapter,
     AgentResult,
     Budget,
+    drain_stderr,
     start_cancel_watcher,
     terminate_process_group,
 )
@@ -68,6 +69,7 @@ def _save_claude_limits(ev: dict) -> None:
 
 
 class ClaudeCodeAdapter(AgentAdapter):
+    stateful = True
     name = "claude_code"
 
     def __init__(
@@ -165,6 +167,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 bufsize=1,
                 start_new_session=True,
             )
+            stderr_so_far = drain_stderr(proc)
             stop_watch = start_cancel_watcher(proc, cancel_event)
             try:
                 assert proc.stdout is not None
@@ -258,7 +261,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 lifeline.release(proc)
 
             stdout_str = "".join(raw_lines)
-            stderr_str = proc.stderr.read() if proc.stderr else ""
+            stderr_str = stderr_so_far()
             cancelled = bool(cancel_event and cancel_event.is_set())
             exit_code = 130 if cancelled else (proc.returncode or 0)
             if not clean_response:

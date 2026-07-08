@@ -14,13 +14,9 @@ from rat_core.commands import (
     _browse_folders,
     _build_completer,
     dispatch_command,
-    pick_agent_or_setting_async,
-    pick_and_switch_session_async,
-    pick_archived_chat_async,
-    pick_project_async,
     pin_prompt_slices_async,
-    run_doctor_async,
 )
+from rat_core.commands.dispatch import dispatch_command_async
 from rat_core.engine import WakeupEngine, diff_stats
 from rat_core.picker import inline_select, inline_select_async
 from rat_core.runtime import ExecutionManager
@@ -248,14 +244,9 @@ async def _run_interactive(ctx: CommandContext) -> int:
             return _graceful_exit(ctx)
 
         ctx.confirm_exit = False
-        if action.kind == "switch":
-            await pick_and_switch_session_async(ctx)
-            continue
-        if action.kind == "project":
-            await pick_project_async(ctx)
-            continue
-        if action.kind == "agent":
-            await pick_agent_or_setting_async(ctx)
+        key_line = {"switch": "/c", "project": "/p", "agent": "/agent"}.get(action.kind)
+        if key_line:                    # ^O ^P ^A take the same route as typing the command
+            await dispatch_command_async(key_line, ctx)
             continue
         if action.kind == "pin":
             await pin_prompt_slices_async(ctx, action.text, for_draft=True)
@@ -276,30 +267,12 @@ async def _run_interactive(ctx: CommandContext) -> int:
         if not line:
             continue
 
-        if line in ("/c", "/chats", "/switch"):
-            await pick_and_switch_session_async(ctx)
-            continue
-        if line == "/archived":
-            await pick_archived_chat_async(ctx)
-            continue
-        if line in ("/p", "/project"):
-            await pick_project_async(ctx)
-            continue
-        if line == "/agent":
-            await pick_agent_or_setting_async(ctx)
-            continue
-        if line == "/doctor":
-            await run_doctor_async(ctx)
-            continue
-        if line == "/pin" or line.startswith("/pin "):
-            pinned = await pin_prompt_slices_async(ctx, line[4:].strip())
-            if pinned:
-                _submit_prompt(ctx, pinned, echo_user=True)
-            continue
-
-        res = dispatch_command(line, ctx)
+        res = await dispatch_command_async(line, ctx)
         if res.exit_code is not None:
             return _graceful_exit(ctx)
+        if res.ready_prompt:
+            _submit_prompt(ctx, res.ready_prompt, echo_user=True)
+            continue
         if res.inline_prompt:
             await _assist_and_submit_async(ctx, res.inline_prompt)
             continue

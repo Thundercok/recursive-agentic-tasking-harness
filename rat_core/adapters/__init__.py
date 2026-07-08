@@ -7,12 +7,13 @@ from rat_core.adapters.claude_code import ClaudeCodeAdapter
 from rat_core.adapters.codex import CodexAdapter
 from rat_core.adapters.gemini import GeminiAdapter
 from rat_core.adapters.ollama import OllamaAdapter
+from rat_core.lanes import LANES, lane
 
-DEFAULT_AGY_CLAUDE_MODEL = "claude-sonnet-5-5-medium"
-DEFAULT_AGY_GEMINI_MODEL = "gemini-4-carbon-medium"
-DEFAULT_AGY_ORCH_MODEL = "gemini-pro-orchestrator-neon"
-DEFAULT_AGY_CHEAP_MODEL = "gemini-4-hydrogen-low"
-DEFAULT_AGY_CHEAP_CLAUDE_MODEL = "claude-sonnet-5-5-low"
+DEFAULT_AGY_CLAUDE_MODEL = lane("agy-claude").default_model
+DEFAULT_AGY_GEMINI_MODEL = lane("agy-gemini").default_model
+DEFAULT_AGY_ORCH_MODEL = lane("agy-orch").default_model
+DEFAULT_AGY_CHEAP_MODEL = lane("agy-cheap").default_model
+DEFAULT_AGY_CHEAP_CLAUDE_MODEL = lane("agy-cheap").models[0]
 
 ADAPTER_ALIASES: dict[str, type[AgentAdapter]] = {
     "agy": AgyAdapter,
@@ -22,6 +23,7 @@ ADAPTER_ALIASES: dict[str, type[AgentAdapter]] = {
     "orchestrator": AgyAdapter,
     "orch": AgyAdapter,
     "agy-cheap": AgyAdapter,
+    "cheap": AgyAdapter,
     "antigravity": AgyAdapter,
     "claude": ClaudeCodeAdapter,
     "claude_code": ClaudeCodeAdapter,
@@ -30,6 +32,14 @@ ADAPTER_ALIASES: dict[str, type[AgentAdapter]] = {
     "local": OllamaAdapter,
     "codex": CodexAdapter,
 }
+
+
+def adapter_class(name: str) -> type[AgentAdapter]:
+    """The adapter class behind a lane name or alias, for asking what a lane can do without starting it."""
+    cls = ADAPTER_ALIASES.get(name.strip().lower())
+    if cls is None:
+        raise ValueError(f"Unknown agent `{name}`.")
+    return cls
 
 
 def get_adapter(
@@ -64,7 +74,7 @@ def get_adapter(
             name_override="agy-orch",
             conversation_id=conversation_id,
         )
-    if key == "agy-cheap":
+    if key in ("agy-cheap", "cheap"):
         return AgyAdapter(
             model=model or DEFAULT_AGY_CHEAP_MODEL,
             effort=effort,
@@ -74,7 +84,7 @@ def get_adapter(
         )
     cls = ADAPTER_ALIASES.get(key)
     if cls is None:
-        known = ", ".join(sorted({"agy-claude", "agy-gemini", "agy-cheap", "claude", "gemini", "ollama", "codex"}))
+        known = ", ".join(ln.name for ln in LANES)
         raise ValueError(f"Unknown agent `{name}`. Known agents: {known}")
     if cls is AgyAdapter:
         return AgyAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
@@ -98,5 +108,6 @@ __all__ = [
     "CodexAdapter",
     "GeminiAdapter",
     "OllamaAdapter",
+    "adapter_class",
     "get_adapter",
 ]

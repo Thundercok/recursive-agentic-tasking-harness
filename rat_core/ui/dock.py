@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from rat_core.engine import WakeupEngine
+from rat_core.lanes import quota_pool
 from rat_core.runtime import ActiveRunSnapshot, ExecutionManager, format_step_phrase
 from rat_core.session import SessionManager, session_key
 from rat_core.ui.text import _read_git_branch
@@ -140,15 +141,17 @@ def _format_toolbar(
     else:
         set_terminal_title(f"wakeup · {cwd.name} · ♥ {health_score}%")
 
+    active_pool = quota_pool(pinned_agent, model)
+    quota_key = (id(engine), active_pool)
     if (
-        _TOOLBAR_CACHE.get("quota_key") == id(engine)
+        _TOOLBAR_CACHE.get("quota_key") == quota_key
         and (now - float(_TOOLBAR_CACHE.get("quota_ts") or 0.0)) < _QUOTA_TTL_SECONDS
         and _TOOLBAR_CACHE.get("quota_row")
     ):
         quota_row = str(_TOOLBAR_CACHE["quota_row"])
     else:
-        quota_row = _dock_quota_row(engine)
-        _TOOLBAR_CACHE["quota_key"] = id(engine)
+        quota_row = _dock_quota_row(engine, active=active_pool)
+        _TOOLBAR_CACHE["quota_key"] = quota_key
         _TOOLBAR_CACHE["quota_ts"] = now
         _TOOLBAR_CACHE["quota_row"] = quota_row
 
@@ -249,51 +252,81 @@ def _dock_context_row(health) -> str:
     return f" {C_MUTED}context{RESET} {bar} {C_TEXT}{used}{RESET}  {state}{tail}"
 
 
-def _dock_quota_row(engine: WakeupEngine) -> str:
-    """Compact live 7d/5h remaining quota row for active lanes (cached 30s, refreshed on turn/sync)."""
-    parts: list[str] = []
+_QUOTA_POOLS = ("agy-claude", "agy-gemini", "claude")
 
-    def _pct_col(v: float) -> str:
-        return C_DANGER if v < 15 else (C_WARN if v < 40 else C_OK)
 
-    def _fmt(name: str, d7: float | None, h5: float | None, tilde: str = "") -> str | None:
-        if d7 is None and h5 is None:
-            return None
-        vals = [v for v in (d7, h5) if v is not None]
-        col = _pct_col(min(vals))
-        d7_s = f"{tilde}{d7:.0f}%" if d7 is not None else "—"
-        h5_s = f"{tilde}{h5:.0f}%" if h5 is not None else "—"
-        return f"{C_TEXT}{name}{RESET} {col}{d7_s}/{h5_s}{RESET}"
-
-    raw_agy = engine.store.read_agy_limits()
-    now_s = time.time()
-    for lane in ("agy-claude", "agy-gemini"):
+def _pool_quota(engine: WakeupEngine, pool: str) -> tuple[float | None, float | None, bool]:
+    """(7d left %, 5h left %, exact) for one quota pool; exact means synced in the last 10 minutes
+    with nothing estimated on top."""
+    store = engine.store
+    if pool == "claude":
         try:
-            d7, h5 = engine.store.effective_agy_quota(lane)
+            h5, d7 = store.read_claude_limits()
         except Exception:
-            d7, h5 = None, None
-        entry = raw_agy.get(lane) if isinstance(raw_agy.get(lane), dict) else {}
-        fresh_exact = (
-            int(entry.get("spent_tokens") or 0) == 0
-            and isinstance(entry.get("updated_at"), (int, float))
-            and (now_s - float(entry["updated_at"])) < 600
-        )
-        item = _fmt(lane, d7, h5, "" if fresh_exact else "~")
-        if item:
-            parts.append(item)
-
+            h5, d7 = None, None
+        age = store.claude_limits_age()
+        return d7, h5, age is not None and age < 600
     try:
-        h5_c, d7_c = engine.store.read_claude_limits()
+        d7, h5 = store.effective_agy_quota(pool)
     except Exception:
-        h5_c, d7_c = None, None
-    c_age = engine.store.claude_limits_age()
-    c_item = _fmt("claude", d7_c, h5_c, "" if (c_age is not None and c_age < 600) else "~")
-    if c_item:
-        parts.append(c_item)
+        d7, h5 = None, None
+    raw = store.read_agy_limits()
+    entry = raw.get(pool) if isinstance(raw.get(pool), dict) else {}
+    exact = (
+        int(entry.get("spent_tokens") or 0) == 0
+        and isinstance(entry.get("updated_at"), (int, float))
+        and (time.time() - float(entry["updated_at"])) < 600
+    )
+    return d7, h5, exact
 
+
+def _pct_col(v: float) -> str:
+    return C_DANGER if v < 15 else (C_WARN if v < 40 else C_OK)
+
+
+def _pct_pair(d7: float | None, h5: float | None, exact: bool) -> tuple[str, str]:
+    """('20%/90%', color of the lower one); '~' marks estimates."""
+    tilde = "" if exact else "~"
+    vals = [v for v in (d7, h5) if v is not None]
+    d7_s = f"{tilde}{d7:.0f}%" if d7 is not None else "—"
+    h5_s = f"{tilde}{h5:.0f}%" if h5 is not None else "—"
+    return f"{d7_s}/{h5_s}", _pct_col(min(vals)) if vals else C_MUTED
+
+
+def _dock_quota_row(engine: WakeupEngine, active: str | None = None) -> str:
+    """Compact live 7d/5h remaining quota row for active lanes (cached 30s, refreshed on turn/sync).
+    `active` is the quota the selected agent and model draw from (lanes.quota_pool): marked ▸ and bold."""
+    parts: list[str] = []
+    active_seen = False
+    for pool in _QUOTA_POOLS:
+        d7, h5, exact = _pool_quota(engine, pool)
+        if d7 is None and h5 is None:
+            continue
+        pair, col = _pct_pair(d7, h5, exact)
+        if pool == active:
+            active_seen = True
+            parts.append(f"{C_ACCENT}▸{RESET} {BOLD}{C_BRIGHT}{pool}{RESET} {BOLD}{col}{pair}{RESET}")
+        else:
+            parts.append(f"{C_MUTED}{pool}{RESET} {col}{pair}{RESET}")
+    if active and not active_seen:
+        parts.insert(0, f"{C_ACCENT}▸{RESET} {BOLD}{C_BRIGHT}{active}{RESET} {C_WARN}not synced{RESET}")
     if not parts:
         return f" {C_MUTED}quota   not synced yet  (/quota sync){RESET}"
     return f" {C_MUTED}quota{RESET}   {C_MUTED}7d/5h{RESET}  " + f" {C_MUTED}·{RESET} ".join(parts) + f"  {C_MUTED}(/quota sync){RESET}"
+
+
+def selected_quota_line(engine: WakeupEngine, agent: str | None, model: str | None) -> str:
+    """One line for the agent picker: which quota the entry under the cursor uses and how much is left."""
+    if not agent:
+        return ""
+    pool = quota_pool(agent, model)
+    if pool is None:
+        return f"{C_MUTED}local · no quota{RESET}" if agent == "ollama" else ""
+    d7, h5, exact = _pool_quota(engine, pool)
+    if d7 is None and h5 is None:
+        return f"{C_MUTED}uses{RESET} {BOLD}{C_BRIGHT}{pool}{RESET} {C_MUTED}quota · not synced (/quota sync){RESET}"
+    pair, col = _pct_pair(d7, h5, exact)
+    return f"{C_MUTED}uses{RESET} {BOLD}{C_BRIGHT}{pool}{RESET} {C_MUTED}quota ·{RESET} {BOLD}{col}{pair}{RESET} {C_MUTED}left (7d/5h){RESET}"
 
 
 def _dock_why_row(health) -> str:

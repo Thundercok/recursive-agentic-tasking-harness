@@ -5,6 +5,7 @@ import re
 
 from rich.theme import Theme
 
+from rat_core.lanes import LANES, model_choices
 from rat_core.style import (  # noqa: F401  (re-exported: the palette lives in rat_core.style)
     BOLD,
     C_ACCENT,
@@ -26,7 +27,6 @@ from rat_core.style import (  # noqa: F401  (re-exported: the palette lives in r
 )
 
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-CYCLE_AGENTS: list[str | None] = [None, "agy-cheap", "agy-claude", "agy-gemini", "claude", "codex", "ollama"]
 EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 MODE_ORDER: tuple[str, ...] = ("build", "plan", "architect", "ask")
 AGENT_MODES: tuple[tuple[str, str], ...] = (
@@ -36,14 +36,7 @@ AGENT_MODES: tuple[tuple[str, str], ...] = (
     ("ask", "read-only Q&A, no file edits (enforced)"),
 )
 MODE_COLORS = MODE_STYLES  # old name, kept for importers
-RUNTIME_MODELS: dict[str, list[str]] = {
-    "agy-claude": ["default", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low"],
-    "agy-gemini": ["default", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"],
-    "agy-cheap": ["default", "gemini-4-hydrogen-low", "claude-sonnet-5-5-low"],
-    "claude": ["default", "sonnet", "opus", "haiku"],
-    "codex": ["default"],
-    "ollama": ["default", "qwen3:4b-instruct", "gemma4:e4b", "qwen3:4b", "qwen2.5:1.5b"],
-}
+RUNTIME_MODELS: dict[str, list[str]] = {ln.name: model_choices(ln) for ln in LANES if ln.pickable}
 
 _ANSI_VIS_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _INTERNAL_TAG_LINE_RE = re.compile(r"^\s*\[/?SESSION STATE LEDGER[^\]]*\]\s*$", re.MULTILINE)

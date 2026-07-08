@@ -168,3 +168,30 @@ def test_sync_claude_to_store_missing_binary(tmp_path: Path, monkeypatch) -> Non
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
     monkeypatch.setattr(agy_usage.shutil, "which", lambda name: None)
     assert agy_usage.sync_claude_to_store(store) is None
+
+
+def test_sync_claude_keeps_limits_when_the_probe_hits_max_turns(tmp_path: Path, monkeypatch) -> None:
+    # Seen live: run inside a repo, haiku reached for a tool, hit --max-turns 1 and exited 1. The rate-limit event
+    # had already arrived, but the sync threw it away and the dock kept a days-old reading.
+    import types
+    from rat_core import agy_usage
+    from rat_core.config import WakeupConfig
+    from rat_core.store import WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
+    monkeypatch.setattr(agy_usage.shutil, "which", lambda name: "/opt/homebrew/bin/claude")
+    far = int(time.time()) + 86400
+    lines = "\n".join([
+        json.dumps(_rate_limit_event(0.56, 0.21, far, far)),
+        json.dumps({"type": "result", "subtype": "error_max_turns", "stop_reason": "tool_use"}),
+    ])
+    seen: dict = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return types.SimpleNamespace(returncode=1, stdout=lines, stderr="")
+
+    monkeypatch.setattr(agy_usage.subprocess, "run", fake_run)
+    assert agy_usage.sync_claude_to_store(store) == (79.0, 44.0)
+    # Run outside any project, so no CLAUDE.md or repo is loaded into the probe.
+    assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()

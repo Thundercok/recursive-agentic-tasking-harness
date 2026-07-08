@@ -29,4 +29,5 @@ class CommandContext:
 class CommandResult:
     handled: bool = True
     exit_code: int | None = None
-    inline_prompt: str | None = None
+    inline_prompt: str | None = None   # send to the agent, after the assist pre-flight
+    ready_prompt: str | None = None    # send to the agent as is (already shaped, e.g. by /pin)

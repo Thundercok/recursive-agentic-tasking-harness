@@ -678,7 +678,7 @@ def test_execute_once_preserves_nonempty_worktree(tmp_path: Path, monkeypatch) -
     class FakeAdapter:
         name = "fake"
 
-        def run(self, _task, workdir: Path, _budget):
+        def run(self, _task, workdir: Path, _budget, **_hooks):
             (workdir / "generated.txt").write_text("kept\n")
             return AgentResult(
                 stdout="done",

@@ -8,10 +8,12 @@ import threading
 import time
 from pathlib import Path
 
+from rat_core import lifeline
 from rat_core.adapters.base import (
     AgentAdapter,
     AgentResult,
     Budget,
+    drain_stderr,
     start_cancel_watcher,
     terminate_process_group,
 )
@@ -148,6 +150,7 @@ def extract_agy_step(tool_name: str, step_update: dict, workdir: Path) -> tuple[
 
 
 class AgyAdapter(AgentAdapter):
+    stateful = True
     name = "agy"
 
     def __init__(
@@ -235,7 +238,7 @@ class AgyAdapter(AgentAdapter):
                 step_overhead = step_idx * max(3_500, base_est // 8)
                 return base_est + step_overhead + (streamed_chars // 4), False
 
-            proc = subprocess.Popen(
+            proc = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
                 stdin=subprocess.DEVNULL,
@@ -245,6 +248,7 @@ class AgyAdapter(AgentAdapter):
                 bufsize=1,
                 start_new_session=True,
             )
+            stderr_so_far = drain_stderr(proc)
             stop_watch = start_cancel_watcher(proc, cancel_event)
             try:
                 assert proc.stdout is not None
@@ -324,7 +328,8 @@ class AgyAdapter(AgentAdapter):
                 raise
             finally:
                 stop_watch.set()
-            stderr_text = proc.stderr.read() if proc.stderr else ""
+                lifeline.release(proc)
+            stderr_text = stderr_so_far()
             stdout_text = "".join(raw_lines)
             cancelled = bool(cancel_event and cancel_event.is_set())
             exit_code = 130 if cancelled else (proc.returncode or 0)
@@ -347,7 +352,7 @@ class AgyAdapter(AgentAdapter):
                 response_text=clean_response,
             )
 
-        proc_sync = subprocess.Popen(
+        proc_sync = lifeline.popen(
             cmd,
             cwd=str(workdir),
             stdin=subprocess.DEVNULL,
@@ -368,6 +373,7 @@ class AgyAdapter(AgentAdapter):
             raise
         finally:
             stop_watch.set()
+            lifeline.release(proc_sync)
         wall = round(time.perf_counter() - t0, 3)
         cancelled = bool(cancel_event and cancel_event.is_set())
         exit_code = 130 if cancelled else (proc_sync.returncode or 0)

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Callable
@@ -76,8 +77,11 @@ def sync_claude_to_store(store, timeout: float = 30.0) -> tuple[float | None, fl
         capture_output=True,
         text=True,
         timeout=timeout,
+        cwd=tempfile.gettempdir(),  # outside any project: no CLAUDE.md or repo context, so the probe stays tiny
     )
-    if r.returncode != 0 or not r.stdout.strip():
+    # The limits arrive as an event before the reply, so keep them even when the call itself fails (for example
+    # when the model reaches for a tool and hits --max-turns 1).
+    if not r.stdout.strip():
         return None
     snap: dict = {}
     for line in r.stdout.splitlines():

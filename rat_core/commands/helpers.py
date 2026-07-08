@@ -10,7 +10,7 @@ from pathlib import Path
 from rat_core.commands.table import SLASH_COMMANDS
 from rat_core.session import SessionManager
 from rat_core.ui import AGENT_MODES, EFFORT_LEVELS, RUNTIME_MODELS
-from rat_core.style import C_ACCENT, RESET
+from rat_core.style import C_ACCENT, C_MUTED, C_WARN, RESET
 
 
 def _short_cwd_for(p: Path) -> str:
@@ -252,3 +252,18 @@ def _pick_model(agent: str | None, cur_model: str | None, sessions: SessionManag
         _remember_model(sessions, eff_agent, val)
         return val or "default"
     return picked
+
+
+def run_inline_shell(cmd_str: str, cwd: Path) -> None:
+    """Run a `!` command (or one picked with /do) in `cwd`, with the project's .env on top of rat's environment."""
+    from rat_core import envfile
+
+    if not cmd_str:
+        return
+    print(f"\n  {C_MUTED}$ {cmd_str}{RESET}")
+    try:
+        proc = subprocess.run(cmd_str, cwd=str(cwd), shell=True, env=envfile.child_env(cwd))
+        if proc.returncode != 0:
+            print(f"{C_WARN}  exit={proc.returncode}{RESET}")
+    except KeyboardInterrupt:
+        print(f"\n{C_WARN}  ✕ cancelled shell command{RESET}")

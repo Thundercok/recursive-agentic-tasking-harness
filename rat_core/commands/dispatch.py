@@ -9,27 +9,17 @@ import subprocess
 from pathlib import Path
 
 # Importing the cmd_* modules registers their handlers.
-from rat_core.commands import cmd_changes, cmd_session, cmd_settings  # noqa: F401
-from rat_core.commands.registry import run_registered
+from rat_core import envfile
+from rat_core.commands import cmd_changes, cmd_env, cmd_session, cmd_settings, find_file, pickers  # noqa: F401
+from rat_core.commands.helpers import run_inline_shell
+from rat_core.commands.registry import find_async_handler, run_registered
 from rat_core.commands.types import CommandContext, CommandResult
-from rat_core.style import C_ERROR, C_MUTED, C_WARN, RESET
-
-
-def _run_inline_shell(cmd_str: str, cwd: Path) -> None:
-    if not cmd_str:
-        return
-    print(f"\n  {C_MUTED}$ {cmd_str}{RESET}")
-    try:
-        proc = subprocess.run(cmd_str, cwd=str(cwd), shell=True)
-        if proc.returncode != 0:
-            print(f"{C_WARN}  exit={proc.returncode}{RESET}")
-    except KeyboardInterrupt:
-        print(f"\n{C_WARN}  ✕ cancelled shell command{RESET}")
+from rat_core.style import C_ERROR, C_MUTED, RESET
 
 
 def _run_subshell(cwd: Path) -> None:
     shell = os.environ.get("SHELL") or "/bin/zsh"
-    env = dict(os.environ, WAKEUP_SUBSHELL="1")
+    env = dict(envfile.child_env(cwd), WAKEUP_SUBSHELL="1")
     print(f"{C_MUTED}  subshell: {shell} in {cwd}  (type `exit` or press Ctrl+D to return){RESET}")
     try:
         subprocess.run([shell, "-i"], cwd=str(cwd), env=env)
@@ -56,7 +46,16 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
             else:
                 print(f"{C_ERROR}  not a directory: {target}{RESET}")
             return CommandResult()
-        _run_inline_shell(bang, ctx.cwd)
+        run_inline_shell(bang, ctx.cwd)
         return CommandResult()
 
     return run_registered(line, ctx)
+
+
+async def dispatch_command_async(line: str, ctx: CommandContext) -> CommandResult:
+    """The interactive shell's router: a line's inline-picker handler when it has one, else dispatch_command."""
+    handler = find_async_handler(line)
+    if handler is None:
+        return dispatch_command(line, ctx)
+    res = await handler(line, ctx)
+    return res if res is not None else CommandResult(handled=False)

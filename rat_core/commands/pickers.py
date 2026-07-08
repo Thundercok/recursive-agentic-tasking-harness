@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 
 from rat_core.commands.helpers import _browse_folders, _fzf_pick, _pick_effort, _pick_mode, _pick_model
-from rat_core.commands.types import CommandContext
+from rat_core.commands.registry import interactive
+from rat_core.commands.types import CommandContext, CommandResult
 from rat_core.ledger import StateEvent
 from rat_core.picker import inline_agent_palette_async, inline_multiselect_async, inline_select_async
 from rat_core.session import SessionConfig, session_key
@@ -429,3 +430,42 @@ def pick_project(ctx: CommandContext) -> None:
         ctx.chat_id = ctx.engine.store.get_active_chat(target, ctx.sessions.state)
         _invalidate_toolbar_cache()
         ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+
+
+# Interactive twins of plain commands: the shell runs these inline pickers instead of the fzf/print versions.
+# Names are looked up at call time, so tests can replace the picker functions above.
+
+@interactive("/c", "/chats", "/switch")
+async def _ia_switch(line: str, ctx: CommandContext) -> CommandResult:
+    await pick_and_switch_session_async(ctx)
+    return CommandResult()
+
+
+@interactive("/archived")
+async def _ia_archived(line: str, ctx: CommandContext) -> CommandResult:
+    await pick_archived_chat_async(ctx)
+    return CommandResult()
+
+
+@interactive("/p", "/project")
+async def _ia_project(line: str, ctx: CommandContext) -> CommandResult:
+    await pick_project_async(ctx)
+    return CommandResult()
+
+
+@interactive("/agent")
+async def _ia_agent(line: str, ctx: CommandContext) -> CommandResult:
+    await pick_agent_or_setting_async(ctx)
+    return CommandResult()
+
+
+@interactive("/doctor")
+async def _ia_doctor(line: str, ctx: CommandContext) -> CommandResult:
+    await run_doctor_async(ctx)
+    return CommandResult()
+
+
+@interactive("/pin", args=("/pin",))
+async def _ia_pin(line: str, ctx: CommandContext) -> CommandResult:
+    pinned = await pin_prompt_slices_async(ctx, line[4:].strip())
+    return CommandResult(ready_prompt=pinned or None)

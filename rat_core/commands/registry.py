@@ -4,38 +4,64 @@
 ``/log`` and ``/log <anything>``. A line is looked up as an exact match first, then by its first word
 when it has an argument. A handler that returns ``None`` (or no match at all) means "not a command":
 the shell then sends the line to the agent as a prompt.
+
+``@interactive("/c")`` registers an async handler for the same line, used by the interactive shell (inline pickers).
+Every interactive line also keeps a plain handler, which answers when rat reads lines from stdin.
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Awaitable, Callable
 
 from rat_core.commands.types import CommandContext, CommandResult
 
 Handler = Callable[[str, CommandContext], "CommandResult | None"]
+AsyncHandler = Callable[[str, CommandContext], Awaitable["CommandResult | None"]]
 
 _EXACT: dict[str, Handler] = {}
 _WITH_ARGS: dict[str, Handler] = {}
+_ASYNC_EXACT: dict[str, AsyncHandler] = {}
+_ASYNC_WITH_ARGS: dict[str, AsyncHandler] = {}
+
+
+def _register(fn, pairs) -> None:
+    for table, keys in pairs:
+        for key in keys:
+            if key in table:
+                raise ValueError(f"{key!r} already handled by {table[key].__name__}")
+            table[key] = fn
+
+
+def _lookup(line: str, exact: dict, with_args: dict):
+    if line in exact:
+        return exact[line]
+    head, sep, rest = line.partition(" ")
+    if sep and rest.strip():
+        return with_args.get(head)
+    return None
 
 
 def command(*exact: str, args: tuple[str, ...] = ()) -> Callable[[Handler], Handler]:
     def register(fn: Handler) -> Handler:
-        for table, keys in ((_EXACT, exact), (_WITH_ARGS, args)):
-            for key in keys:
-                if key in table:
-                    raise ValueError(f"{key!r} already handled by {table[key].__name__}")
-                table[key] = fn
+        _register(fn, ((_EXACT, exact), (_WITH_ARGS, args)))
+        return fn
+
+    return register
+
+
+def interactive(*exact: str, args: tuple[str, ...] = ()) -> Callable[[AsyncHandler], AsyncHandler]:
+    def register(fn: AsyncHandler) -> AsyncHandler:
+        _register(fn, ((_ASYNC_EXACT, exact), (_ASYNC_WITH_ARGS, args)))
         return fn
 
     return register
 
 
 def find_handler(line: str) -> Handler | None:
-    if line in _EXACT:
-        return _EXACT[line]
-    head, sep, rest = line.partition(" ")
-    if sep and rest.strip():
-        return _WITH_ARGS.get(head)
-    return None
+    return _lookup(line, _EXACT, _WITH_ARGS)
+
+
+def find_async_handler(line: str) -> AsyncHandler | None:
+    return _lookup(line, _ASYNC_EXACT, _ASYNC_WITH_ARGS)
 
 
 def run_registered(line: str, ctx: CommandContext) -> CommandResult:

@@ -80,8 +80,10 @@ def parse_denials(stdout: str) -> list[Denial]:
             ev = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        su = ev.get("step_update") or {}
-        if su.get("step_type") == "tool" and su.get("state") == "ERROR":
+        if not isinstance(ev, dict):
+            continue
+        su = ev.get("step_update")
+        if isinstance(su, dict) and su.get("step_type") == "tool" and su.get("state") == "ERROR":
             info = su.get("tool_info") or {}
             msg = str((info.get("error") or {}).get("message", ""))
             if not _DENIED_RE.search(msg):
@@ -93,7 +95,8 @@ def parse_denials(stdout: str) -> list[Denial]:
                 path = next((str(params[k]) for k in _PATH_KEYS if params.get(k)), "")
                 action, target = ("write_file", path) if path else (str(su.get("tool_name", "tool")), "")
             found.append(Denial(action, target, suggest_rules(action, target)))
-        res = ev.get("result") or (ev if ev.get("denied_actions") else {})
+        # agy puts denied_actions in a result object; Claude's "result" is the reply text, never a denial.
+        res = ev.get("result") if isinstance(ev.get("result"), dict) else ev
         for d in res.get("denied_actions") or []:
             fallback.append(Denial(str(d.get("action", "tool")), ""))
     # Prefer detailed step events; fall back to the target-less summary only if there were none.

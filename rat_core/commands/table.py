@@ -25,7 +25,10 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/diet", "show cumulative token savings ledger"),
     ("/status", "compact runtime, quota & active session summary"),
     ("/diff", "colorized git diff from last turn (or working tree)"),
+    ("/do", "act on the last reply: set a key, run a command, edit a file it names, open a link (/do N)"),
+    ("/env", "project .env: list keys, /env set KEY (hidden prompt), /env rm KEY, /env edit"),
     ("/open", "open a changed file in $EDITOR (/open N from the turn card, or path[:line])"),
+    ("/f", "fuzzy-find any project file and open it in $EDITOR (/f [words])"),
     ("/undo", "revert files modified in the last turn"),
     ("/why", "show full text of the last turn's unverified claims"),
     ("/check", "project check rat runs after build turns (/check <cmd> · run · last · off)"),
@@ -69,6 +72,7 @@ EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("/retry", "run the last prompt again"),
     )),
     ("After a turn", (
+        ("/do", "act on the reply: set a key, run a command, open a file or link"),
         ("/open", "open a changed file in your editor"),
         ("/diff", "see what changed"),
         ("/undo", "revert the last turn's edits"),
@@ -82,8 +86,10 @@ EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     )),
     ("Moving around", (
         ("^O", "switch chats · ^N new chat · ^P project"),
+        ("/f", "find any file and open it in your editor"),
         ("/log", "read earlier turns"),
         ("!cmd", "run a shell command (!git status)"),
         ("/status", "quotas and runtimes"),
+        ("/env", "project .env: keys for the agents (hidden prompt)"),
     )),
 )

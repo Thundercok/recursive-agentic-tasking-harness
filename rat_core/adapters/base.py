@@ -9,6 +9,7 @@ import signal
 import subprocess
 import threading
 import time
+from typing import Callable
 
 
 def terminate_process_group(proc: subprocess.Popen) -> None:
@@ -59,6 +60,37 @@ def start_cancel_watcher(
     return stop_watch
 
 
+def drain_stderr(proc: subprocess.Popen, keep: int | None = None) -> Callable[[], str]:
+    """Read `proc.stderr` on a thread while stdout streams, so a CLI that writes a lot to stderr cannot fill the pipe
+    and stall the turn. Returns a function that gives what was read; `keep` caps it to the last `keep` characters.
+    Once the process has ended it waits briefly for the reader to finish; while it runs it returns what is read so far."""
+    parts: list[str] = []
+    size = 0
+    if proc.stderr is None:
+        return lambda: ""
+
+    def _read() -> None:
+        nonlocal size
+        for chunk in iter(proc.stderr.readline, ""):
+            parts.append(chunk)
+            size += len(chunk)
+            if keep is not None and size > 2 * keep:
+                tail = "".join(parts)[-keep:]
+                parts[:] = [tail]
+                size = len(tail)
+
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
+
+    def _get() -> str:
+        if proc.poll() is not None:
+            reader.join(timeout=2.0)
+        text = "".join(parts)
+        return text[-keep:] if keep is not None else text
+
+    return _get
+
+
 @dataclass(frozen=True)
 class Budget:
     max_steps: int = 10
@@ -84,14 +116,31 @@ class AgentResult:
 
 
 class AgentAdapter(ABC):
-    """Abstract adapter for a scriptable headless coding agent."""
+    """Abstract adapter for a scriptable headless coding agent.
+
+    Every lane takes the same run() hooks, so the engine makes one call for every lane instead of choosing keyword
+    arguments by lane name. A hook a lane cannot honor (live text, tool lines) is accepted and ignored; cancel_event is
+    the exception: setting it must end the lane's process.
+    """
 
     name: str
+    stateful: bool = False      # resumes one conversation across turns through conversation_id
 
     @abstractmethod
     def version(self) -> str:
         """Return installed CLI/model version string."""
 
     @abstractmethod
-    def run(self, task: str, workdir: Path, budget: Budget) -> AgentResult:
+    def run(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
+        on_tool=None,
+        on_step=None,
+        cancel_event: threading.Event | None = None,
+    ) -> AgentResult:
         """Run `task` non-interactively inside `workdir` within `budget`."""

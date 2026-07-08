@@ -12,10 +12,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from rat_core.adapters import get_adapter
+from rat_core.adapters import AgyAdapter, adapter_class, get_adapter
 from rat_core.adapters.base import AgentResult, Budget
+from rat_core import envfile
 from rat_core.config import RUNTIME_BINARIES, WakeupConfig, load_config
 from rat_core.health import ChatHealth, evaluate_chat_health
+from rat_core.lanes import canonical, quota_pool
 from rat_core.token_diet import build_repo_radar, expand_surgical_attachments
 from rat_core.warm_pool import WarmProcessPool
 from rat_core.ledger import (
@@ -273,6 +275,14 @@ def score_candidate(outcome: TurnOutcome) -> tuple[int, int, int, float]:
     )
 
 
+def _lane_is_stateful(agent: str) -> bool:
+    """Does this lane resume a conversation across turns? Asked of the adapter, so aliases (orch, antigravity) agree."""
+    try:
+        return adapter_class(agent).stateful
+    except ValueError:
+        return False
+
+
 class WakeupEngine:
     """Single headless engine powering both `wakeup` CLI subcommands and 2-pane TUI."""
 
@@ -378,16 +388,7 @@ class WakeupEngine:
         agy_avail = any((by_name.get(k) and by_name[k].available) for k in ("agy-claude", "agy-gemini"))
 
         if preferred:
-            aliases = {
-                "agy": "agy-claude",
-                "antigravity": "agy-claude",
-                "orch": "agy-orch",
-                "orchestrator": "agy-orch",
-                "cheap": "agy-cheap",
-                "claude_code": "claude",
-                "local": "ollama",
-            }
-            key = aliases.get(preferred.strip().lower(), preferred.strip().lower())
+            key = canonical(preferred)
             if key == "agy-cheap":
                 if not agy_avail:
                     raise RuntimeError("Agent `agy-cheap` requires `agy` on PATH.")
@@ -561,7 +562,12 @@ class WakeupEngine:
             return DEFAULT_AGY_CHEAP_CLAUDE_MODEL
         return DEFAULT_AGY_CHEAP_MODEL
 
-    def execute_once(
+    def execute_once(self, agent: str, prompt: str, workdir: Path, *args, **kwargs) -> TurnOutcome:
+        """One agent turn in `workdir`; every process it starts gets the project's .env (see envfile)."""
+        with envfile.use_project(workdir):
+            return self._execute_once(agent, prompt, workdir, *args, **kwargs)
+
+    def _execute_once(
         self,
         agent: str,
         prompt: str,
@@ -611,11 +617,7 @@ class WakeupEngine:
             if hasattr(adp, "lean_mode"):
                 adp.lean_mode = lean_mode  # type: ignore[attr-defined]
 
-            if (
-                warm_key
-                and agent in ("agy", "agy-claude", "agy-gemini", "agy-orch", "agy-cheap")
-                and getattr(adp, "binary", None) == "agy"
-            ):
+            if warm_key and isinstance(adp, AgyAdapter) and adp.binary == "agy":
                 res, cache_read_tok = self.warm_pool.run_turn(
                     skey=warm_key,
                     binary="agy",
@@ -637,7 +639,7 @@ class WakeupEngine:
                 )
                 if cache_read_tok > 0:
                     self.store.record_diet_savings(diet_state or self.store.load_state(), "cache_read_tokens", cache_read_tok)
-            elif (on_delta is not None or on_tool is not None or on_step is not None) and agent in ("agy", "agy-claude", "agy-gemini", "agy-orch", "agy-cheap", "claude", "claude_code"):
+            else:
                 res = adp.run(
                     prompt,
                     run_dir,
@@ -648,14 +650,8 @@ class WakeupEngine:
                     on_tool=on_tool,
                     on_step=on_step,
                     cancel_event=cancel_event,
-                )  # type: ignore[call-arg]
-            elif on_delta is not None and agent == "ollama":
-                res = adp.run(prompt, run_dir, b, on_delta=on_delta, cancel_event=cancel_event)  # type: ignore[call-arg]
-            elif cancel_event is not None and agent in ("agy", "agy-claude", "agy-gemini", "agy-cheap", "claude", "claude_code", "ollama"):
-                res = adp.run(prompt, run_dir, b, cancel_event=cancel_event)  # type: ignore[call-arg]
-            else:
-                res = adp.run(prompt, run_dir, b)
-            verdict = verify_result(res)
+                )
+            verdict = verify_result(res, prompt=prompt)
             resp_text = (
                 res.response_text
                 if res.response_text
@@ -698,13 +694,9 @@ class WakeupEngine:
             billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
             if billable == 0 and res.cache_read_tokens > 0:
                 billable = max(1, res.cache_read_tokens // 10)
-            if agent in ("agy-claude", "agy-gemini") and billable:
-                self.store.record_agy_usage(agent, billable)
-            elif agent == "agy-orch" and billable:
-                self.store.record_agy_usage("agy-gemini", billable)
-            elif agent == "agy-cheap" and billable:
-                lane_key = "agy-claude" if (eff_model or "").startswith("claude") else "agy-gemini"
-                self.store.record_agy_usage(lane_key, billable)
+            pool = quota_pool(agent, eff_model)
+            if pool in ("agy-claude", "agy-gemini") and billable:
+                self.store.record_agy_usage(pool, billable)
 
             # Never silently discard generated changes in an isolated worktree.
             if wt is not None and (keep_worktree or bool(res.diff.strip())):
@@ -724,7 +716,12 @@ class WakeupEngine:
             if wt is not None and not preserved_wt:
                 cleanup_worktree(wt)
 
-    def execute_chat_turn(
+    def execute_chat_turn(self, prompt: str, workdir: Path, *args, **kwargs) -> TurnOutcome:
+        """A chat turn, its escalation and the project check; every process started gets the project's .env."""
+        with envfile.use_project(workdir):
+            return self._execute_chat_turn(prompt, workdir, *args, **kwargs)
+
+    def _execute_chat_turn(
         self,
         prompt: str,
         workdir: Path,
@@ -752,7 +749,7 @@ class WakeupEngine:
             allow_local_triage=not has_cloud_thread,
         )
         agent = decision.agent
-        is_stateful = agent.startswith("agy") or agent in ("claude", "claude_code")
+        is_stateful = _lane_is_stateful(agent)
         conv_id = self.store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
         base_ctx = self.assess_chat_health(recent_turns, lane=agent).last_tokens
         session_state = self.store.get_session_state(workdir, chat_id=chat_id)
@@ -880,7 +877,7 @@ class WakeupEngine:
             self.store.save_last_check(workdir, check)
             outcome = replace(outcome, verdict=apply_check(outcome.verdict, check))
 
-        if outcome.result.conversation_id and (agent.startswith("agy") or agent in ("claude", "claude_code")):
+        if outcome.result.conversation_id and _lane_is_stateful(agent):  # agent may have escalated above
             self.store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
         if not cancelled and is_stateful:
             self.store.set_synced_turn_count(workdir, agent, len(all_turns) + 1, state, chat_id=chat_id)

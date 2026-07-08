@@ -7,10 +7,12 @@ import threading
 import time
 from pathlib import Path
 
+from rat_core import lifeline
 from rat_core.adapters.base import (
     AgentAdapter,
     AgentResult,
     Budget,
+    drain_stderr,
     start_cancel_watcher,
     terminate_process_group,
 )
@@ -45,6 +47,10 @@ class OllamaAdapter(AgentAdapter):
         workdir: Path,
         budget: Budget,
         on_delta=None,
+        base_ctx_tokens: int = 0,
+        on_progress=None,
+        on_tool=None,
+        on_step=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
         exe = self._resolve_bin()
@@ -53,7 +59,7 @@ class OllamaAdapter(AgentAdapter):
         t0 = time.perf_counter()
         if on_delta is not None:
             chunks: list[str] = []
-            proc = subprocess.Popen(
+            proc = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
                 stdin=subprocess.DEVNULL,
@@ -63,6 +69,7 @@ class OllamaAdapter(AgentAdapter):
                 bufsize=1,
                 start_new_session=True,
             )
+            stderr_so_far = drain_stderr(proc)
             stop_watch = start_cancel_watcher(proc, cancel_event)
             try:
                 assert proc.stdout is not None
@@ -85,11 +92,12 @@ class OllamaAdapter(AgentAdapter):
                 raise
             finally:
                 stop_watch.set()
+                lifeline.release(proc)
             stdout_text = "".join(chunks)
-            stderr_text = proc.stderr.read() if proc.stderr else ""
+            stderr_text = stderr_so_far()
             exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc.returncode or 0)
         else:
-            proc_r = subprocess.Popen(
+            proc_r = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
                 stdin=subprocess.DEVNULL,
@@ -110,6 +118,7 @@ class OllamaAdapter(AgentAdapter):
                 raise
             finally:
                 stop_watch.set()
+                lifeline.release(proc_r)
             exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc_r.returncode or 0)
 
         wall = round(time.perf_counter() - t0, 3)

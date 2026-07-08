@@ -5,13 +5,10 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-RUNTIME_BINARIES: dict[str, str] = {
-    "agy-claude": "agy",
-    "agy-gemini": "agy",
-    "agy-orch": "agy",
-    "claude": "claude",
-    "ollama": "ollama",
-}
+from rat_core.lanes import LANES
+
+# Lanes probed on PATH. agy-cheap is left out: it runs on the agy binary and routing checks agy for it.
+RUNTIME_BINARIES: dict[str, str] = {ln.name: ln.binary for ln in LANES if ln.name != "agy-cheap"}
 
 DEFAULT_ORDER: tuple[str, ...] = ("agy-claude", "agy-gemini", "agy-orch", "claude", "ollama")
 DEFAULT_CHAT_TOKEN_CAP = 180_000

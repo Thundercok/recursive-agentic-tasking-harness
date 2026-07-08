@@ -2,13 +2,15 @@
 
 Never trusts an agent's self-report. Checks:
   (a) Claimed tests were actually executed and passed in raw stdout/stderr (no failures/errors).
+      "Raw" means what the agent did not write: its reply is taken out of stream-JSON stdout first.
   (b) Claimed file paths actually appear in the git diff.
-  (c) Numbers cited in reported_claims appear verbatim in the raw logs.
+  (c) Numbers cited in reported_claims appear verbatim in the raw logs or in the prompt the agent was sent.
   (d) Optional project check: a command rat runs itself after a build turn (`/check`), so the verdict
       rests on evidence rat produced, not only on what the agent printed.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -18,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
+from rat_core import lifeline
 from rat_core.adapters.base import AgentResult
 
 VerdictStatus = Literal["verified", "low", "rejected"]
@@ -89,9 +92,44 @@ def _extract_diff_files(diff_text: str) -> set[str]:
     return files
 
 
-def verify_result(result: AgentResult) -> VerificationReport:
-    """Verify an AgentResult strictly against raw stdout/stderr and git diff."""
-    raw_log = f"{result.stdout}\n{result.stderr}"
+def _is_agent_text(ev: dict) -> bool:
+    """Stream-JSON events that carry the agent's own words rather than tool results."""
+    if ev.get("event") == "result" or ev.get("type") in ("result", "assistant", "stream_event"):
+        return True  # agy and Claude final reply, Claude assistant turns and text deltas
+    if "event" not in ev and "type" not in ev:
+        return any(isinstance(ev.get(k), str) for k in ("result", "response", "text", "output"))  # one-object reply
+    su = ev.get("step_update")
+    return isinstance(su, dict) and su.get("step_type") == "agent_response"
+
+
+def evidence_log(stdout: str) -> str:
+    """stdout without the agent's own reply, so a claim cannot back itself up.
+
+    Plain-text lines are kept: lanes that print plain text (ollama, codex) have nothing else to check against.
+    A one-object JSON reply (agy or Claude without streaming) is all agent text and is dropped.
+    """
+    kept: list[str] = []
+    for ln in stdout.splitlines():
+        s = ln.strip()
+        if s.startswith("{"):
+            try:
+                ev = json.loads(s)
+            except json.JSONDecodeError:
+                ev = None
+            if isinstance(ev, dict) and _is_agent_text(ev):
+                continue
+        kept.append(ln)
+    return "\n".join(kept)
+
+
+def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
+    """Verify an AgentResult against evidence the agent did not write: tool output, stderr and the git diff.
+
+    `prompt` is what the agent was sent. Numbers in it count as evidence (the user or rat supplied them), but it never
+    proves a test claim.
+    """
+    evidence = f"{evidence_log(result.stdout)}\n{result.stderr}"
+    number_log = f"{evidence}\n{prompt}"
     diff_files = _extract_diff_files(result.diff)
     unsupported: list[str] = []
 
@@ -99,8 +137,8 @@ def verify_result(result: AgentResult) -> VerificationReport:
     files_checked = True
     numbers_checked = True
 
-    has_raw_test_pass = bool(_TEST_PASS_RAW_RE.search(raw_log))
-    has_raw_test_fail = bool(_TEST_FAIL_RAW_RE.search(raw_log)) or (result.exit_code != 0)
+    has_raw_test_pass = bool(_TEST_PASS_RAW_RE.search(evidence))
+    has_raw_test_fail = bool(_TEST_FAIL_RAW_RE.search(evidence)) or (result.exit_code != 0)
 
     for claim in result.reported_claims:
         # (a) Test-pass claim check
@@ -120,7 +158,7 @@ def verify_result(result: AgentResult) -> VerificationReport:
 
         # (c) Numbers in claim must appear in raw logs
         for num in _NUMBER_RE.findall(claim):
-            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])", raw_log):
+            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])", number_log):
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")
 
@@ -146,7 +184,7 @@ def verify_result(result: AgentResult) -> VerificationReport:
 def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int = 30) -> CheckResult:
     """Run the project check `cmd` through the shell in `workdir`; kill its process group on timeout."""
     t0 = time.perf_counter()
-    proc = subprocess.Popen(
+    proc = lifeline.popen(
         cmd,
         shell=True,
         cwd=str(workdir),
@@ -165,6 +203,8 @@ def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int =
         except Exception:
             proc.kill()
         out, _ = proc.communicate()
+    finally:
+        lifeline.release(proc)
     tail = "\n".join((out or "").splitlines()[-tail_lines:])
     return CheckResult(
         cmd=cmd,

@@ -95,3 +95,13 @@ def test_old_turn_lines_without_new_fields_still_load(tmp_path: Path) -> None:
     fp.write_text(json.dumps({"timestamp": "t", "agent": "agy", "prompt": "p", "response": "r", "verdict": "verified"}) + "\n")
     t = store.load_turns(proj, chat_id="c1")[-1]
     assert t.unsupported_claims == [] and t.denied == []
+
+
+def test_claude_result_text_is_not_a_denial() -> None:
+    # Claude's stream ends in {"type": "result", "result": "<reply text>"}; it is parsed on every turn.
+    line = json.dumps({"type": "result", "subtype": "success", "result": "All done"})
+    assert parse_denials(line) == []
+
+
+def test_non_dict_step_update_is_ignored() -> None:
+    assert parse_denials(json.dumps({"event": "step_update", "step_update": "x"})) == []

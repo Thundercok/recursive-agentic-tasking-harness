@@ -11,7 +11,7 @@ from pathlib import Path
 
 from rat_core import lifeline
 from rat_core.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool_call
-from rat_core.adapters.base import AgentResult, Budget, start_cancel_watcher, terminate_process_group
+from rat_core.adapters.base import AgentResult, Budget, drain_stderr, start_cancel_watcher, terminate_process_group
 from rat_core.models import resolve_agy_model_and_effort
 from rat_core.worktree import capture_diff
 
@@ -71,6 +71,8 @@ class WarmAgySession:
             bufsize=1,
             start_new_session=True,
         )
+        # Read stderr for the life of the session so it cannot fill the pipe; keep the tail for failed turns.
+        self.stderr_tail = drain_stderr(self.proc, keep=8_000)
         self.alive = True
 
     def close(self) -> None:
@@ -208,6 +210,10 @@ class WarmAgySession:
             raise
         finally:
             stop_watch.set()
+        if cancel_event is not None and cancel_event.is_set() and not self.alive:
+            # Cancelled mid-turn; the cancel watcher may have killed the process before the loop saw the event.
+            self.close()
+            exit_code = 130
 
         if not clean_response and streamed_parts:
             clean_response = "".join(streamed_parts).strip()
@@ -218,7 +224,7 @@ class WarmAgySession:
         return (
             AgentResult(
                 stdout="".join(raw_lines),
-                stderr="",
+                stderr=self.stderr_tail() if exit_code not in (0, 130) else "",
                 exit_code=exit_code,
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
@@ -306,6 +312,13 @@ class WarmProcessPool:
             sess = self._sessions.pop(skey, None)
         if sess is not None:
             sess.close()
+
+    def close_project(self, slug: str) -> None:
+        """Close every warm session of one project (its environment changed), keyed `<slug>:<chat_id>`."""
+        with self._lock:
+            keys = [k for k in self._sessions if k.startswith(f"{slug}:")]
+        for k in keys:
+            self.close_session(k)
 
     def close_all(self) -> None:
         with self._lock:
