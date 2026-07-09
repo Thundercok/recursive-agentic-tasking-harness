@@ -300,6 +300,9 @@ class QuotaCache:
             entry = data.get(lane)
             if not isinstance(entry, dict):
                 return
+            if self._roll_agy_windows(lane, entry, int(time.time())):
+                data[lane] = entry
+                atomic_write_json(self.cfg.agy_limits_file, data)
             d7_before, _ = self.effective_agy_quota(lane)
             entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
             data[lane] = entry
@@ -307,6 +310,46 @@ class QuotaCache:
             if d7_before is not None and d7_before <= 0.0 and isinstance(data.get("_credits"), dict):
                 data["_credits"]["spent_tokens"] = int(data["_credits"].get("spent_tokens") or 0) + int(tokens)
             atomic_write_json(self.cfg.agy_limits_file, data)
+
+    def _roll_agy_windows(self, lane: str, entry: dict, now: int) -> bool:
+        """Start a fresh window once its reset time has passed, so spend after the reset counts.
+
+        Without this the lane reads 100% forever after the printed reset time, whatever it spends.
+        Spend so far is folded into the 7-day base before `spent_tokens` restarts at zero, and the
+        IDE baseline moves to now. Reset times roll forward by whole windows. Returns True if changed."""
+        d7_reset = entry.get("seven_day_resets_at")
+        h5_reset = entry.get("five_hour_resets_at")
+        if not isinstance(h5_reset, (int, float)) and isinstance(entry.get("five_hour_rem"), (int, float)):
+            h5_reset = int(entry["updated_at"]) + 5 * 3600 if entry.get("updated_at") else None
+        week_over = isinstance(d7_reset, (int, float)) and now >= d7_reset
+        h5_over = isinstance(h5_reset, (int, float)) and now >= h5_reset
+        if not (week_over or h5_over):
+            return False
+        spent = int(entry.get("spent_tokens") or 0)
+        tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
+        if week_over:
+            entry["seven_day_rem"] = 100
+            entry["five_hour_rem"] = 100
+            nxt = int(d7_reset)
+            while nxt <= now:
+                nxt += 7 * 86400
+            entry["seven_day_resets_at"] = nxt
+            entry.pop("five_hour_resets_at", None)
+        else:
+            base_7d = entry.get("seven_day_rem")
+            if isinstance(base_7d, (int, float)):
+                entry["seven_day_rem"] = round(max(0.0, min(100.0, float(base_7d) - spent / tpp_7d)), 2)
+            entry["five_hour_rem"] = 100
+        if h5_over or week_over:
+            nxt5 = int(h5_reset) if isinstance(h5_reset, (int, float)) else now
+            while nxt5 <= now:
+                nxt5 += 5 * 3600
+            entry["five_hour_resets_at"] = nxt5
+        if isinstance(entry.get("ide_baseline"), dict):
+            c_map, g_map = self._scan_ide_tokens_uncached()
+            entry["ide_baseline"] = c_map if lane == "agy-claude" else g_map
+        entry["spent_tokens"] = 0
+        return True
 
     def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:
         data = self.read_agy_limits()
