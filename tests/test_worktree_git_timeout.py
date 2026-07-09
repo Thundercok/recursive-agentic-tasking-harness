@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
@@ -48,7 +48,7 @@ def test_undo_check_reports_timeout(hung_git):
 
 def test_create_worktree_raises_instead_of_hanging(hung_git):
     t0 = time.monotonic()
-    with pytest.raises(Exception):
+    with pytest.raises(subprocess.CalledProcessError):
         worktree.create_worktree(hung_git, "t1", parent_dir=hung_git / "wts")
     assert time.monotonic() - t0 < 4
 

@@ -76,10 +76,20 @@ def test_env_set_reads_a_hidden_value_and_never_prints_it(ctx, monkeypatch, caps
 
 
 def test_env_set_refuses_a_value_typed_on_the_line(ctx, capsys) -> None:
-    # A value typed on the input line would land in the prompt history file.
-    dispatch_command("/env set GEMINI_API_KEY=AIza-secret", ctx)
+    # A value the secret guard doesn't spot would land in the prompt history file.
+    dispatch_command("/env set GEMINI_API_KEY=short", ctx)
     assert envfile.read(ctx.cwd) == {}
     assert "hidden prompt" in capsys.readouterr().out
+
+
+def test_env_set_saves_a_value_the_guard_kept_out_of_history(ctx) -> None:
+    # The prompter skips history for lines with a spotted secret, so this one is safe to save.
+    from rat.secret_guard import find_secrets
+
+    line = "/env set GEMINI_API_KEY=AIza-secret"
+    assert find_secrets(line)
+    dispatch_command(line, ctx)
+    assert envfile.read(ctx.cwd) == {"GEMINI_API_KEY": "AIza-secret"}
 
 
 def test_env_rm(ctx) -> None:
