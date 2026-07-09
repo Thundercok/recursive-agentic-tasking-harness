@@ -143,16 +143,63 @@ export function reconcileWorkspaceBundles(
   serverRaw: unknown | null
 ): {
   resolved: PersistedWorkspaceBundle;
-  source: 'server' | 'migrate-browser' | 'browser';
+  source: 'server' | 'merge-browser' | 'migrate-browser' | 'browser';
 } {
   const serverBundle = normalizeWorkspaceBundle(serverRaw);
   if (serverBundle) {
-    return { resolved: serverBundle, source: 'server' };
+    const merged = mergeOfflineEdits(serverBundle, browserBundle);
+    return merged ? { resolved: merged, source: 'merge-browser' } : { resolved: serverBundle, source: 'server' };
   }
   if (hasSubstantiveBrowserData(browserBundle)) {
     return { resolved: browserBundle, source: 'migrate-browser' };
   }
   return { resolved: browserBundle, source: 'browser' };
+}
+
+const ts = (iso: string | undefined): number => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? t : 0;
+};
+
+/**
+ * Threads and notes the browser changed after the server copy was last saved (edits made while the server was
+ * down, or a save that failed). Taking the server copy alone dropped them on the next load. Returns the server
+ * bundle with those items added or replaced, or null when the browser has nothing newer.
+ */
+export function mergeOfflineEdits(
+  server: PersistedWorkspaceBundle,
+  browser: PersistedWorkspaceBundle
+): PersistedWorkspaceBundle | null {
+  const savedAt = ts(server.updatedAt);
+  if (!savedAt) return null;
+  const serverConvIds = new Set(server.conversations.map((c) => c.id));
+  const newerConvs = browser.conversations.filter(
+    (c) => ts(c.updatedAt) > savedAt && (serverConvIds.has(c.id) || c.messages.length > 0)
+  );
+  const newerNotes = browser.notes.filter((n) => ts(n.updatedAt) > savedAt);
+  if (newerConvs.length === 0 && newerNotes.length === 0) return null;
+
+  const convById = new Map(server.conversations.map((c) => [c.id, c]));
+  for (const c of newerConvs) convById.set(c.id, c);
+  const conversations = [
+    ...newerConvs.filter((c) => !serverConvIds.has(c.id)),
+    ...server.conversations.map((c) => convById.get(c.id) ?? c),
+  ];
+
+  const projectIds = new Set(server.projects.map((p) => p.id));
+  const neededProjects = browser.projects.filter(
+    (p) => !projectIds.has(p.id) && newerConvs.some((c) => c.projectId === p.id)
+  );
+
+  const noteById = new Map(server.notes.map((n) => [n.id, n]));
+  const serverNoteIds = new Set(server.notes.map((n) => n.id));
+  for (const n of newerNotes) noteById.set(n.id, n);
+  const notes = [
+    ...newerNotes.filter((n) => !serverNoteIds.has(n.id)),
+    ...server.notes.map((n) => noteById.get(n.id) ?? n),
+  ];
+
+  return { ...server, projects: [...server.projects, ...neededProjects], conversations, notes };
 }
 
 export function serializeWorkspaceForExport(bundle: PersistedWorkspaceBundle): string {

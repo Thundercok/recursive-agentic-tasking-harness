@@ -12,7 +12,7 @@ from pathlib import Path
 from rat import envfile
 from rat.commands import cmd_changes, cmd_env, cmd_projects, cmd_routing, cmd_session, cmd_settings, find_file, pickers  # noqa: F401
 from rat.commands.helpers import run_inline_shell
-from rat.commands.registry import find_async_handler, run_registered
+from rat.commands.registry import command_failed, find_async_handler, run_registered
 from rat.commands.types import CommandContext, CommandResult
 from rat.style import C_ERROR, C_MUTED, RESET
 
@@ -57,5 +57,8 @@ async def dispatch_command_async(line: str, ctx: CommandContext) -> CommandResul
     handler = find_async_handler(line)
     if handler is None:
         return dispatch_command(line, ctx)
-    res = await handler(line, ctx)
+    try:
+        res = await handler(line, ctx)
+    except Exception as exc:  # noqa: BLE001
+        return command_failed(line, exc)
     return res if res is not None else CommandResult(handled=False)

@@ -119,7 +119,14 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           setEnabledToolIds(resolved.enabledToolIds);
           setSyncState('synced');
         } else {
-          // Persist initial or migrated browser workspace to the server file
+          if (source === 'merge-browser') {
+            // State changes trigger the debounced save as well; skip it, the push below covers it.
+            skipNextRemoteSaveRef.current = true;
+            setWorkspace(extractSnapshotFromBundle(resolved));
+            setNotes(resolved.notes);
+            setEnabledToolIds(resolved.enabledToolIds);
+          }
+          // Persist initial, migrated or merged browser workspace to the server file
           const ok = await pushToServer(
             extractSnapshotFromBundle(resolved),
             resolved.notes,
@@ -127,6 +134,9 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           );
           if (!cancelled && ok && source === 'migrate-browser') {
             notify('Migrated local threads & notes to workspace storage.');
+          }
+          if (!cancelled && ok && source === 'merge-browser') {
+            notify('Saved threads & notes edited while the workspace file was out of reach.');
           }
         }
       } catch {
