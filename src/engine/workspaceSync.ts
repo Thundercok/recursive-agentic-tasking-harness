@@ -24,13 +24,15 @@ const VALID_TOOL_IDS = new Set<ExternalToolId>(['documents', 'notes', 'translate
 
 /**
  * Strip transient streaming flags and large base64 previews before persistence/export.
+ * Keeps every thread and message: this bundle is the server copy and the export, so a cap here deletes history
+ * on the next save. (The localStorage cache in workspaceStore.ts keeps its own, smaller cap.)
  */
 export function compactWorkspaceForStorage(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   return {
     ...snapshot,
-    conversations: snapshot.conversations.slice(0, 60).map((c) => ({
+    conversations: snapshot.conversations.map((c) => ({
       ...c,
-      messages: c.messages.slice(-60).map((m) => ({
+      messages: c.messages.map((m) => ({
         ...m,
         streaming: false,
         attachments: m.attachments?.map((att) => ({
@@ -57,7 +59,7 @@ export function buildWorkspaceBundle(
     activeProjectId: compact.activeProjectId,
     conversations: compact.conversations,
     activeConversationId: compact.activeConversationId,
-    notes: notes.slice(0, 300),
+    notes,
     enabledToolIds: enabledToolIds.filter((id) => VALID_TOOL_IDS.has(id)),
   };
 }

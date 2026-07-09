@@ -124,3 +124,33 @@ test('serializeWorkspaceForExport and parseImportedWorkspace round-trip and reje
   const missingFields = parseImportedWorkspace(JSON.stringify({ version: 1, notes: [] }));
   assert.equal(missingFields.ok, false);
 });
+
+test('saving a large workspace keeps every thread, message and note', () => {
+  const snapshot = createDefaultSnapshot();
+  const projectId = snapshot.activeProjectId;
+  const conversations = Array.from({ length: 70 }, (_, i) => ({
+    ...snapshot.conversations[0],
+    id: `c${i}`,
+    projectId,
+    title: `thread ${i}`,
+    messages: Array.from({ length: 100 }, (_, j) => ({
+      id: `m${i}-${j}`,
+      role: 'user' as const,
+      content: `message ${j}`,
+      createdAt: '2026-12-15T00:00:00.000Z',
+    })),
+  }));
+  const notes = Array.from({ length: 320 }, (_, i) => ({
+    id: `n${i}`,
+    title: `note ${i}`,
+    content: '',
+    tags: [],
+    updatedAt: '2026-12-15',
+  }));
+  const bundle = buildWorkspaceBundle({ ...snapshot, conversations }, notes, ['notes']);
+  const roundTrip = reconcileWorkspaceBundles(bundle, JSON.parse(serializeWorkspaceForExport(bundle))).resolved;
+  assert.equal(roundTrip.conversations.length, 70);
+  assert.equal(roundTrip.conversations[0].messages.length, 100);
+  assert.equal(roundTrip.conversations[0].messages[0].content, 'message 0');
+  assert.equal(roundTrip.notes.length, 320);
+});

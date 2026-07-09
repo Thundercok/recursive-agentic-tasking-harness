@@ -142,9 +142,11 @@ export function recordPrepaidUsage(
 function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const projects = Array.isArray(obj.projects) ? obj.projects.slice(0, 200) : null;
-  const conversations = Array.isArray(obj.conversations) ? obj.conversations.slice(0, 500) : null;
-  const notes = Array.isArray(obj.notes) ? obj.notes.slice(0, 500) : [];
+  // No count caps: cutting arrays here deleted the oldest threads and notes on every save. The 12 MB body limit
+  // bounds the file, and an oversized save fails visibly (413) instead.
+  const projects = Array.isArray(obj.projects) ? obj.projects : null;
+  const conversations = Array.isArray(obj.conversations) ? obj.conversations : null;
+  const notes = Array.isArray(obj.notes) ? obj.notes : [];
   if (!projects || !conversations) return null;
 
   const enabledToolIds = Array.isArray(obj.enabledToolIds)
