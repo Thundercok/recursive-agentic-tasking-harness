@@ -9,6 +9,23 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+GIT_TIMEOUT_S = 120  # a git that waits on a lock, a prompt or a slow disk must not freeze the turn
+
+
+def _run_git(cwd: Path, *args: str, env: dict[str, str] | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run git with no terminal input and a time limit. A timeout reads as exit code 124."""
+    cmd = ["git", *args]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            check=False, timeout=GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        proc = subprocess.CompletedProcess(cmd, 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s")
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, proc.stdout, proc.stderr)
+    return proc
+
 
 @dataclass(frozen=True)
 class TaskWorktree:
@@ -27,13 +44,7 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
         _exclude_from_git(repo_root, "/.rat_worktrees/")
     wt_path = base_dir / safe_id
 
-    subprocess.run(
-        ["git", "worktree", "add", "-b", branch, str(wt_path), base_ref],
-        cwd=str(repo_root),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    _run_git(repo_root, "worktree", "add", "-b", branch, str(wt_path), base_ref, check=True)
     return TaskWorktree(repo_root=repo_root, path=wt_path, branch=branch)
 
 
@@ -67,41 +78,28 @@ def capture_diff(workdir: Path) -> str:
 
 def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
     """Remove the task worktree and optionally delete its temporary branch."""
-    subprocess.run(
-        ["git", "worktree", "remove", "--force", str(wt.path)],
-        cwd=str(wt.repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    _run_git(wt.repo_root, "worktree", "remove", "--force", str(wt.path))
     if wt.path.exists():
         shutil.rmtree(wt.path, ignore_errors=True)
-    subprocess.run(
-        ["git", "worktree", "prune"],
-        cwd=str(wt.repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    _run_git(wt.repo_root, "worktree", "prune")
     if delete_branch:
-        subprocess.run(
-            ["git", "branch", "-D", wt.branch],
-            cwd=str(wt.repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        _run_git(wt.repo_root, "branch", "-D", wt.branch)
 
 
 def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Run git with byte-exact I/O. text=True would turn CRLF into LF in diffs, so they could never be re-applied."""
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=str(workdir),
-        input=stdin.encode("utf-8", "surrogateescape") if stdin is not None else None,
-        capture_output=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=str(workdir),
+            input=stdin.encode("utf-8", "surrogateescape") if stdin is not None else None,
+            stdin=subprocess.DEVNULL if stdin is None else None,
+            capture_output=True,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["git", *args], 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s")
     return subprocess.CompletedProcess(
         proc.args, proc.returncode, proc.stdout.decode("utf-8", "surrogateescape"), proc.stderr.decode("utf-8", "replace")
     )
@@ -122,32 +120,11 @@ def snapshot_tree(workdir: Path) -> str | None:
     env = dict(os.environ, GIT_INDEX_FILE=tmp_index)
     try:
         if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0:
-            subprocess.run(
-                ["git", "read-tree", "HEAD"],
-                cwd=str(workdir),
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        add_proc = subprocess.run(
-            ["git", "add", "-A"],
-            cwd=str(workdir),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+            _run_git(workdir, "read-tree", "HEAD", env=env)
+        add_proc = _run_git(workdir, "add", "-A", env=env)
         if add_proc.returncode != 0:
             return None
-        tree_proc = subprocess.run(
-            ["git", "write-tree"],
-            cwd=str(workdir),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        tree_proc = _run_git(workdir, "write-tree", env=env)
         if tree_proc.returncode != 0:
             return None
         return tree_proc.stdout.strip() or None
