@@ -16,6 +16,22 @@ from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
+def clip_diff(diff: str, limit: int) -> str:
+    """The first `limit` chars of a diff. When that cuts it, say so and name the files left out, so the model
+    does not review or describe half a change as if it were all of it."""
+    if len(diff) <= limit:
+        return diff
+    from rat.ui.text import _diff_changed_files
+
+    shown = set(_diff_changed_files(diff[:limit]))
+    left_out = [f for f in _diff_changed_files(diff) if f not in shown]
+    note = f"\n[diff cut at {limit} of {len(diff)} chars"
+    if left_out:
+        more = f" and {len(left_out) - 20} more" if len(left_out) > 20 else ""
+        note += "; files not shown: " + ", ".join(left_out[:20]) + more
+    return diff[:limit] + note + "]"
+
+
 @command("/verify", args=("/verify",))
 def _cmd_verify(line: str, ctx: CommandContext) -> CommandResult | None:
     q = line[8:].strip()
@@ -132,18 +148,38 @@ def _cmd_review(line: str, ctx: CommandContext) -> CommandResult | None:
     if not (ctx.cwd / ".git").exists():
         print(f"{C_WARN}  /review requires a git repository{RESET}")
         return CommandResult()
-    proc = subprocess.run(["git", "diff", "HEAD"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False)
-    diff_txt = proc.stdout.strip()
+    diff_txt = review_diff(ctx.cwd)
     if not diff_txt:
         print(f"{C_MUTED}  no changes to review{RESET}")
         return CommandResult()
     review_prompt = (
         "Review this git diff concisely for bugs, edge cases, and regressions. "
         "Bullet points only, max 150 words.\n\n```diff\n"
-        + diff_txt[:12000]
+        + clip_diff(diff_txt, 12000)
         + "\n```"
     )
     return CommandResult(handled=True, inline_prompt=review_prompt)
+
+
+def _git_out(cwd, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False,
+                          stdin=subprocess.DEVNULL, timeout=60)
+
+
+def review_diff(cwd, max_new_files: int = 20) -> str:
+    """Everything /review should see: changes against HEAD (or, before the first commit, staged and unstaged
+    changes), plus new files git does not track yet. `git diff HEAD` alone showed nothing in a fresh repo and
+    never showed new files."""
+    has_head = _git_out(cwd, "rev-parse", "--verify", "-q", "HEAD").returncode == 0
+    parts = [_git_out(cwd, "diff", "HEAD").stdout] if has_head else [
+        _git_out(cwd, "diff", "--cached").stdout, _git_out(cwd, "diff").stdout]
+    untracked = [f for f in _git_out(cwd, "ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0") if f]
+    for f in untracked[:max_new_files]:
+        # --no-index exits 1 when the files differ, which is always the case here
+        parts.append(_git_out(cwd, "diff", "--no-index", "--", "/dev/null", f).stdout)
+    if len(untracked) > max_new_files:
+        parts.append(f"[{len(untracked) - max_new_files} more new files not shown]\n")
+    return "".join(p if p.endswith("\n") or not p else p + "\n" for p in parts).strip()
 
 
 @command("/prdraft")
@@ -167,7 +203,7 @@ def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
     prompt = (
         "Draft a pull request for this diff. First line: a title under 70 chars, no quotes. "
         "Then a blank line, then a body with a 2-4 bullet summary of what changed and why. No preamble.\n\n"
-        + diff[:12000]
+        + clip_diff(diff, 12000)
     )
     try:
         print(f"{C_MUTED}  · drafting PR [ollama]...{RESET}")
@@ -202,7 +238,7 @@ def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     msg_prompt = (
         "Write a single-line conventional git commit message (max 72 chars, no quotes, no preamble) "
-        "for this staged diff:\n\n" + staged[:8000]
+        "for this staged diff:\n\n" + clip_diff(staged, 8000)
     )
     try:
         print(f"{C_MUTED}  · drafting commit [ollama]...{RESET}")
