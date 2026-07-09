@@ -573,9 +573,18 @@ def _cmd_rewind(line: str, ctx: CommandContext) -> CommandResult | None:
     diffs = [t.diff for t in popped if t.diff.strip()]
     if diffs and (ctx.cwd / ".git").exists():
         if input("  Revert file changes from rewound turn(s)? [y/N] ").strip().lower() == "y":
+            done = 0
             for d_txt in reversed(diffs):
-                undo_patch(ctx.cwd, d_txt, apply=True)
-            print(f"{C_OK}  ✓ reverted file changes{RESET}")
+                ok, msg = undo_patch(ctx.cwd, d_txt, apply=True)
+                if not ok:
+                    # Older turns' changes sit under this one, so stop rather than half-revert them.
+                    first = (msg.splitlines() or ["the files changed since"])[0]
+                    print(f"{C_ERROR}  ✗ could not revert {len(diffs) - done} of {len(diffs)} turn(s): {first}{RESET}")
+                    print(f"{C_MUTED}  files from those turns were left as they are{RESET}")
+                    break
+                done += 1
+            else:
+                print(f"{C_OK}  ✓ reverted file changes{RESET}")
     return CommandResult()
 
 
