@@ -7,27 +7,12 @@ import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
 import { buildRatCoreRunScript } from './ratCoreExecutors.ts';
+import { normalizeChatBody } from './chatBody.ts';
 
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
   // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat fallback)
   app.post('/api/chat/stream', async (req, res) => {
-    const body = (req.body ?? {}) as {
-      messages?: Array<{ role?: string; content?: string }>;
-      message?: string;
-      history?: Array<{ role?: string; content?: string }>;
-      attachments?: Array<{ name?: string; mimeType?: string; data?: string; textExcerpt?: string }>;
-      images?: Array<{ name?: string; mimeType?: string; data?: string }>;
-      textExcerpts?: Array<{ name?: string; excerpt?: string }>;
-      projectName?: string;
-      mode?: string;
-      docNames?: string[];
-      bypassDiet?: boolean;
-      projectContext?: {
-        projectName?: string;
-        docNames?: string[];
-        activeLane?: string;
-      };
-    };
+    const body = normalizeChatBody(req.body);
 
     const combinedRawMessages: Array<{ role?: string; content?: string }> = Array.isArray(body.messages)
       ? body.messages

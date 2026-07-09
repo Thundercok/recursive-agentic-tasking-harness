@@ -31,12 +31,13 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   // 1. Grounded Page-Cited Q&A: Local Python SLM first, Gemini fallback if configured
   app.post('/api/ask', async (req, res) => {
     try {
-      const { query, passages } = req.body as {
-        query?: string;
-        passages?: AskPassagePayload[];
-      };
+      const body = (req.body ?? {}) as { query?: unknown; passages?: unknown };
+      const query = typeof body.query === 'string' ? body.query : '';
+      const passages = Array.isArray(body.passages)
+        ? (body.passages.filter((p) => typeof p === 'object' && p !== null) as AskPassagePayload[])
+        : [];
 
-      if (!query || !query.trim()) {
+      if (!query.trim()) {
         res.status(400).json({ error: 'Query is required.' });
         return;
       }
@@ -137,12 +138,11 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   // 2. Bilingual En <-> Vi Translation: Local Python (OPUS-MT / Argos) first, Gemini fallback if configured
   app.post('/api/translate', async (req, res) => {
     try {
-      const { text, direction } = req.body as {
-        text?: string;
-        direction?: 'en-vi' | 'vi-en';
-      };
+      const body = (req.body ?? {}) as { text?: unknown; direction?: unknown };
+      const text = typeof body.text === 'string' ? body.text : '';
+      const direction = body.direction;
 
-      if (!text || !text.trim()) {
+      if (!text.trim()) {
         res.status(400).json({ error: 'Text to translate is required.' });
         return;
       }
