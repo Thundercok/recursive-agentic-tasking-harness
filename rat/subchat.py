@@ -143,9 +143,9 @@ def subchat_framing(task: str) -> str:
     )
 
 
-def result_card(sub_id: str, title: str, response: str, ok: bool) -> str:
+def result_card(sub_id: str, title: str, response: str, ok: bool, head: str | None = None) -> str:
     body = (response or "").strip() or "(no output)"
     if len(body) > CARD_MAX_CHARS:
         body = body[: CARD_MAX_CHARS - 3].rstrip() + "..."
-    head = "done" if ok else "failed"
+    head = head or ("done" if ok else "failed")
     return f"[SUBCHAT RESULT · {head} · {title} ({sub_id})]\n{body}\n[/SUBCHAT RESULT]"

@@ -608,8 +608,10 @@ class ExecutionManager:
                     if err_msg:
                         self._last_errors[skey] = err_msg[:80]
 
-                if not cancelled:
-                    self._deliver_subchat_result(project_dir, chat_id, title, outcome, err_msg)
+                try:  # a failure here must not keep TurnFinishedEvent from the UI
+                    self._deliver_subchat_result(project_dir, chat_id, title, outcome, err_msg, cancelled=cancelled)
+                except Exception:
+                    warn("runtime: subchat result for %s not delivered", skey)
 
                 self.event_queue.put(
                     TurnFinishedEvent(
@@ -639,9 +641,17 @@ class ExecutionManager:
         t.start()
 
     def _deliver_subchat_result(
-        self, project_dir: Path, chat_id: str, title: str, outcome: TurnOutcome | None, err_msg: str | None
+        self,
+        project_dir: Path,
+        chat_id: str,
+        title: str,
+        outcome: TurnOutcome | None,
+        err_msg: str | None,
+        cancelled: bool = False,
     ) -> None:
-        """When a subchat's turn ends, add its short result card to the parent as a turn."""
+        """When a subchat's turn ends, add its short result card to the parent as a turn.
+
+        A cancelled subchat gets a card too, or the parent waits for a result that never comes."""
         from rat import subchat
         from rat.store import SessionTurn
 
@@ -649,16 +659,19 @@ class ExecutionManager:
         parent_id = subchat.parent_of(store, project_dir, chat_id)
         if not parent_id:
             return
-        ok = err_msg is None and outcome is not None and outcome.result.exit_code == 0
+        ok = not cancelled and err_msg is None and outcome is not None and outcome.result.exit_code == 0
         text = outcome.response_text if outcome is not None else ""
-        card = subchat.result_card(chat_id, title, text or (err_msg or ""), ok)
+        if cancelled:
+            card = subchat.result_card(chat_id, title, "cancelled before it finished", False, head="cancelled")
+        else:
+            card = subchat.result_card(chat_id, title, text or (err_msg or ""), ok)
         task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
         store.append_turn(
             project_dir,
             SessionTurn.make(subchat.SUBCHAT_AGENT, f"/sub {task}".strip(), card, "ok" if ok else "failed"),
             chat_id=parent_id,
         )
-        subchat.set_status(store, project_dir, chat_id, "done" if ok else "failed")
+        subchat.set_status(store, project_dir, chat_id, "cancelled" if cancelled else ("done" if ok else "failed"))
 
     def cancel_session(self, skey: str, join_timeout: float = 1.5) -> bool:
         with self._lock:
