@@ -458,14 +458,18 @@ class WorkspaceStore(QuotaCache):
             cid = fp.stem
             if cid in archived:
                 continue
-            turns = self.load_turns(project_dir, chat_id=cid, limit=0)
-            title = titles.get(cid) or (collapse(turns[0].prompt).strip().splitlines()[0][:52] if turns else cid)
+            last = self.load_turns(project_dir, chat_id=cid, limit=1)
+            title = titles.get(cid)
+            if not title:
+                first = self.first_turn(project_dir, cid) if last else None
+                title = (collapse(first.prompt).strip().splitlines() or [cid])[0][:52] if first else cid
             updated = (
-                turns[-1].timestamp
-                if turns
+                last[-1].timestamp
+                if last
                 else datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
             )
-            chats.append(ChatMeta(cid, title, updated, len(turns), turns[-1].agent if turns else ""))
+            count = self.turn_count(project_dir, cid) if last else 0
+            chats.append(ChatMeta(cid, title, updated, count, last[-1].agent if last else ""))
         seen = {c.chat_id for c in chats}
         for cid, title in titles.items():
             if cid not in seen and cid not in archived:
@@ -536,38 +540,38 @@ class WorkspaceStore(QuotaCache):
         fp = self._chat_file(project_dir, chat_id)
         if not fp.is_file():
             return []
-        turns: list[SessionTurn] = []
-        for ln in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if not ln.strip():
-                continue
-            try:
-                d = json.loads(ln)
-                turns.append(
-                    SessionTurn(
-                        timestamp=str(d.get("timestamp", "")),
-                        agent=str(d.get("agent", "")),
-                        prompt=str(d.get("prompt", "")),
-                        response=str(d.get("response", "")),
-                        verdict=str(d.get("verdict", "")),
-                        diff=str(d.get("diff", "")),
-                        tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
-                        cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
-                        context_tokens=d.get("context_tokens") if isinstance(d.get("context_tokens"), int) else None,
-                        unsupported_claims=[str(x) for x in d.get("unsupported_claims") or []],
-                        denied=[x for x in d.get("denied") or [] if isinstance(x, dict)],
-                        breakdown=(
-                            {str(k): int(v) for k, v in d["breakdown"].items() if isinstance(v, int)}
-                            if isinstance(d.get("breakdown"), dict)
-                            else None
-                        ),
-                        check_passed=d.get("check_passed") if isinstance(d.get("check_passed"), bool) else None,
-                        raw_path=str(d.get("raw_path") or ""),
-                    )
-                )
-            except Exception:
-                warn("store: skipped a malformed turn line")
-                continue
-        return turns[-limit:] if limit > 0 else turns
+        if limit > 0:
+            # Most callers want the last turn or two; parsing a long chat's every diff for that made each
+            # command slower as the chat grew. Read lines from the end until enough of them parse.
+            want = limit
+            while True:
+                lines, whole = _tail_lines(fp, want)
+                turns = _parse_turns(lines)
+                if len(turns) >= limit or whole:
+                    return turns[-limit:]
+                want *= 2
+        return _parse_turns(fp.read_text(encoding="utf-8", errors="ignore").splitlines())
+
+    def turn_count(self, project_dir: Path, chat_id: str = "default") -> int:
+        """Non-empty lines in the chat file, without parsing them."""
+        fp = self._chat_file(project_dir, chat_id)
+        try:
+            with fp.open("rb") as fh:
+                return sum(1 for ln in fh if ln.strip())
+        except OSError:
+            return 0
+
+    def first_turn(self, project_dir: Path, chat_id: str = "default") -> SessionTurn | None:
+        fp = self._chat_file(project_dir, chat_id)
+        try:
+            with fp.open("r", encoding="utf-8", errors="ignore") as fh:
+                for ln in fh:
+                    turns = _parse_turns([ln])
+                    if turns:
+                        return turns[0]
+        except OSError:
+            pass
+        return None
 
     def append_turn(self, project_dir: Path, turn: SessionTurn, chat_id: str = "default") -> Path:
         with self._lock:
@@ -729,3 +733,54 @@ class WorkspaceStore(QuotaCache):
             state.diet_stats = {}
             state.diet_events = []
             self.save_state(state)
+
+def _tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
+    """About the last `n` non-empty lines of `fp`, and whether that is the whole file."""
+    with fp.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        pos = fh.tell()
+        buf = b""
+        while pos > 0 and buf.count(b"\n") <= n + 1:
+            step = min(chunk, pos)
+            pos -= step
+            fh.seek(pos)
+            buf = fh.read(step) + buf
+    lines = [ln for ln in buf.decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+    if pos > 0:
+        lines = lines[1:]  # the first piece may start mid-line
+    return lines[-n:] if pos > 0 else lines, pos == 0
+
+
+def _parse_turns(lines: list[str]) -> list[SessionTurn]:
+    turns: list[SessionTurn] = []
+    for ln in lines:
+        if not ln.strip():
+            continue
+        try:
+            d = json.loads(ln)
+            turns.append(
+                SessionTurn(
+                    timestamp=str(d.get("timestamp", "")),
+                    agent=str(d.get("agent", "")),
+                    prompt=str(d.get("prompt", "")),
+                    response=str(d.get("response", "")),
+                    verdict=str(d.get("verdict", "")),
+                    diff=str(d.get("diff", "")),
+                    tokens=d.get("tokens") if isinstance(d.get("tokens"), int) else None,
+                    cache_read_tokens=d.get("cache_read_tokens") if isinstance(d.get("cache_read_tokens"), int) else None,
+                    context_tokens=d.get("context_tokens") if isinstance(d.get("context_tokens"), int) else None,
+                    unsupported_claims=[str(x) for x in d.get("unsupported_claims") or []],
+                    denied=[x for x in d.get("denied") or [] if isinstance(x, dict)],
+                    breakdown=(
+                        {str(k): int(v) for k, v in d["breakdown"].items() if isinstance(v, int)}
+                        if isinstance(d.get("breakdown"), dict)
+                        else None
+                    ),
+                    check_passed=d.get("check_passed") if isinstance(d.get("check_passed"), bool) else None,
+                    raw_path=str(d.get("raw_path") or ""),
+                )
+            )
+        except Exception:
+            warn("store: skipped a malformed turn line")
+            continue
+    return turns

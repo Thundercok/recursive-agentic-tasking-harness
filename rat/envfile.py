@@ -65,6 +65,10 @@ def read(project: Path) -> dict[str, str]:
 def _quote(value: str) -> str:
     if value and re.fullmatch(r"[A-Za-z0-9_./:@%+,=-]+", value):
         return value
+    # Single quotes are literal for every .env reader (docker compose, dotenv-expand, Vite). In double quotes
+    # those readers expand `$NAME`, so a key like `pa$$word` reached the project's own tools changed.
+    if "'" not in value:
+        return f"'{value}'"
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
