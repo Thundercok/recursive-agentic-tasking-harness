@@ -7,7 +7,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 |:---|:---|
 | `RAT_AGENT` | `rat/turn_verify.py` |
 | `RAT_AGENTP_HOME` | `server/localPythonAi.ts` |
-| `RAT_AGENTP_PYTHON_BIN` | `server/localPythonAi.ts` |
+| `RAT_AGENTP_PYTHON_BIN` | `server/localPythonAi.test.ts`, `server/localPythonAi.ts` |
 | `RAT_ALLOWED_HOSTS` | `server/requestGuard.test.ts`, `server/requestGuard.ts` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | `rat/quota_store.py` |
 | `RAT_BANDIT_COST` | `rat/learned_router.py` |

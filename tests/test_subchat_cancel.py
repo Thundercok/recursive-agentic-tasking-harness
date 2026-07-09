@@ -1,6 +1,7 @@
 """A cancelled or broken subchat still tells its parent, and never keeps the UI waiting."""
 from __future__ import annotations
 
+import queue
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,6 @@ from rat.config import WakeupConfig
 from rat.engine import WakeupEngine
 from rat.runtime import ExecutionManager, TurnFinishedEvent
 from rat.session import SessionManager, session_key
-
 
 
 def _manager(tmp_path: Path) -> ExecutionManager:
@@ -71,7 +71,7 @@ def test_failed_delivery_still_finishes_the_turn(tmp_path, monkeypatch):
     while time.monotonic() < deadline and not seen:
         try:
             ev = m.event_queue.get(timeout=0.2)
-        except Exception:
+        except queue.Empty:
             continue
         if isinstance(ev, TurnFinishedEvent):
             seen.append(ev)
