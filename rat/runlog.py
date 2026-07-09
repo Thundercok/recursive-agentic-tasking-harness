@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from rat.jsonio import tail_lines
+
 
 @dataclass(frozen=True)
 class RunLogEntry:
@@ -55,14 +57,25 @@ def append_entry(log_path: Path, entry: RunLogEntry) -> RunLogEntry:
     return stamped
 
 
-def read_entries(log_path: Path) -> list[RunLogEntry]:
-    """Read all entries from a JSONL run log."""
+def read_entries(log_path: Path, last: int = 0) -> list[RunLogEntry]:
+    """Read the entries of a JSONL run log; `last` > 0 reads only about that many from the end.
+
+    The log only grows. The Web Desk asks for its last 30 rows after every turn, and reading the whole file for
+    them took longer than the 6 s the history panel waits once the log reached a few hundred thousand calls.
+    """
     if not log_path.exists():
         return []
+    if last > 0:
+        lines, _ = tail_lines(log_path, last)
+        return _parse(lines, log_path)[-last:]
+    return _parse(log_path.read_text(encoding="utf-8", errors="replace").splitlines(), log_path)
+
+
+def _parse(lines: list[str], log_path: Path) -> list[RunLogEntry]:
     out: list[RunLogEntry] = []
     known = {f.name for f in fields(RunLogEntry)}
     bad = 0
-    for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for ln in lines:
         if not ln.strip():
             continue
         try:

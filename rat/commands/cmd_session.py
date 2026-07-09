@@ -594,7 +594,7 @@ def _cmd_log(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/h", "/history")
 def _cmd_h(line: str, ctx: CommandContext) -> CommandResult | None:
-    for e in read_entries(ctx.engine.cfg.runlog_file)[-10:]:
+    for e in read_entries(ctx.engine.cfg.runlog_file, last=10):
         ic = f"{C_OK}✓{RESET}" if e.verdict == "verified" else (f"{C_WARN}◐{RESET}" if e.verdict == "low" else f"{C_ERROR}✕{RESET}")
         print(f"  {ic} {e.task_id:<24} {e.agent:<11} {e.seconds:>5.1f}s  {C_MUTED}{e.timestamp}{RESET}")
     return CommandResult()

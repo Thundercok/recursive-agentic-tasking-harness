@@ -274,7 +274,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'payload = json.loads(sys.stdin.read() or "{}")',
       'limit = max(1, min(80, int(payload.get("limit") or 25)))',
       'cfg = load_config()',
-      'entries = read_entries(cfg.runlog_file)',
+      'entries = read_entries(cfg.runlog_file, last=limit)',
       'recent = list(reversed(entries[-limit:]))',
       'print(json.dumps({"available": True, "entries": [{',
       '    "task_id": e.task_id,',

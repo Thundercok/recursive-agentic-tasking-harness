@@ -56,3 +56,20 @@ def atomic_write_json(path: Path, payload: object) -> None:
     with WRITE_LOCK:
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
+
+
+def tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
+    """About the last `n` non-empty lines of `fp`, and whether that is the whole file."""
+    with fp.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        pos = fh.tell()
+        buf = b""
+        while pos > 0 and buf.count(b"\n") <= n + 1:
+            step = min(chunk, pos)
+            pos -= step
+            fh.seek(pos)
+            buf = fh.read(step) + buf
+    lines = [ln for ln in buf.decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+    if pos > 0:
+        lines = lines[1:]  # the first piece may start mid-line
+    return lines[-n:] if pos > 0 else lines, pos == 0

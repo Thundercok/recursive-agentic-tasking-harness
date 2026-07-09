@@ -61,7 +61,7 @@ def summarize_claude_tool_stats(tool_name: str, tool_input: dict, workdir: Path)
         ins = len(content.splitlines()) if content else 0
         return "write", _rel_path(raw_p, workdir), ins, 0
     if low == "bash":
-        cmd = str(tool_input.get("command") or "").strip().splitlines()[0] if tool_input.get("command") else ""
+        cmd = (str(tool_input.get("command") or "").strip().splitlines() or [""])[0]
         return "run", cmd[:56], 0, 0
     if low in ("grep", "glob"):
         pat = str(tool_input.get("pattern") or "")

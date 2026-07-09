@@ -14,7 +14,7 @@ from pathlib import Path
 
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
-from rat.jsonio import atomic_write_json, file_lock
+from rat.jsonio import atomic_write_json, file_lock, tail_lines
 from rat.log import warn
 from rat.quota_store import QuotaCache
 
@@ -545,7 +545,7 @@ class WorkspaceStore(QuotaCache):
             # command slower as the chat grew. Read lines from the end until enough of them parse.
             want = limit
             while True:
-                lines, whole = _tail_lines(fp, want)
+                lines, whole = tail_lines(fp, want)
                 turns = _parse_turns(lines)
                 if len(turns) >= limit or whole:
                     return turns[-limit:]
@@ -733,23 +733,6 @@ class WorkspaceStore(QuotaCache):
             state.diet_stats = {}
             state.diet_events = []
             self.save_state(state)
-
-def _tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
-    """About the last `n` non-empty lines of `fp`, and whether that is the whole file."""
-    with fp.open("rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        pos = fh.tell()
-        buf = b""
-        while pos > 0 and buf.count(b"\n") <= n + 1:
-            step = min(chunk, pos)
-            pos -= step
-            fh.seek(pos)
-            buf = fh.read(step) + buf
-    lines = [ln for ln in buf.decode("utf-8", errors="ignore").splitlines() if ln.strip()]
-    if pos > 0:
-        lines = lines[1:]  # the first piece may start mid-line
-    return lines[-n:] if pos > 0 else lines, pos == 0
-
 
 def _parse_turns(lines: list[str]) -> list[SessionTurn]:
     turns: list[SessionTurn] = []

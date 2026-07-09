@@ -87,7 +87,7 @@ def run_bench(
     """Race `agents` on `task` in isolated worktrees and assemble a side-by-side scorecard."""
     outcomes, winner = engine.execute_race(agents, task, workdir, budget=budget)
     eff_check = check_cmd or engine.store.get_check_cmd(workdir)
-    runlog_by_task = {e.task_id: e for e in read_entries(engine.cfg.runlog_file)[-50:]}
+    runlog_by_task = {e.task_id: e for e in read_entries(engine.cfg.runlog_file, last=50)}
 
     rows: list[BenchRow] = []
     # Keep track of runlog + check verification per candidate
