@@ -163,6 +163,25 @@ def _list_repo_files(cwd: Path, limit: int | None = 200) -> list[str]:
     return files if limit is None else files[:limit]
 
 
+_COMPLETION_CAP = 200
+_COMPLETION_TTL_S = 3.0
+_completion_lists: dict[str, tuple[float, list[str]]] = {}
+
+
+def _completion_files(cwd: Path) -> list[str]:
+    """Every project file, listed once per few seconds: completion runs on each key press."""
+    import time
+
+    key = str(cwd)
+    hit = _completion_lists.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < _COMPLETION_TTL_S:
+        return hit[1]
+    files = _list_repo_files(cwd, limit=None)
+    _completion_lists[key] = (now, files)
+    return files
+
+
 def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
     """Return `(symbol_name, Lstart-end)` pairs for top-level defs/classes and methods."""
     try:
@@ -220,14 +239,15 @@ def _build_completer():
                                 yield Completion(f"@{rel_part}#{sym}", start_position=-len(word), display_meta=span)
                     return
                 query = raw_at.lower()
-                files = _list_repo_files(cwd)
-                for rel in files:
-                    if not query or query in rel.lower():
-                        yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
+                # Match first, then cap: capping the file list first meant files past the 200th could never be completed.
+                files = _completion_files(cwd)
+                hits = [rel for rel in files if not query or query in rel.lower()]
+                for rel in hits[:_COMPLETION_CAP]:
+                    yield Completion(f"@{rel}", start_position=-len(word), display_meta="file")
                 dirs = sorted({str(Path(f).parent) + "/" for f in files if "/" in f})
-                for d in dirs:
-                    if d != "./" and (not query or query in d.lower()):
-                        yield Completion(f"@{d}", start_position=-len(word), display_meta="folder")
+                dir_hits = [d for d in dirs if d != "./" and (not query or query in d.lower())]
+                for d in dir_hits[:_COMPLETION_CAP]:
+                    yield Completion(f"@{d}", start_position=-len(word), display_meta="folder")
                 projects = _catalog_projects()
                 for name, root in projects:
                     if not query or query in name.lower():
@@ -247,9 +267,10 @@ def _build_completer():
                     for name, root in projects:
                         if name.lower() == head.lower():
                             part_q = part.lower()
-                            for rel in _list_repo_files(root):
-                                if not part_q or part_q in rel.lower():
-                                    yield Completion(f"@{root}/{rel}", start_position=-len(word), display_meta=f"{name} file")
+                            for rel in [r for r in _completion_files(Path(root)) if not part_q or part_q in r.lower()][
+                                :_COMPLETION_CAP
+                            ]:
+                                yield Completion(f"@{root}/{rel}", start_position=-len(word), display_meta=f"{name} file")
 
     return _WakeupCompleter()
 

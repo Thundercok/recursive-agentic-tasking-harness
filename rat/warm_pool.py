@@ -50,7 +50,7 @@ class WarmAgySession:
         self.cli_mode = cli_mode
         self.lean_mode = lean_mode
         self.conversation_id = conversation_id
-        self.config_sig = (str(self.workdir), eff_model or "", cli_mode, lean_mode)
+        self.config_sig = (str(self.workdir), eff_model or "", eff_effort or "", cli_mode, lean_mode)
         self.prev_cum_tokens: int = 0
         self.prev_cum_cache_read: int = 0
         self.alive: bool = False
@@ -314,7 +314,7 @@ class WarmProcessPool:
     ) -> tuple[AgentResult, int]:
         eff_model, eff_effort = resolve_agy_model_and_effort(model, effort)
         cli_mode = agy_cli_mode(mode)
-        want_sig = (str(workdir.resolve()), eff_model or "", cli_mode, lean_mode)
+        want_sig = (str(workdir.resolve()), eff_model or "", eff_effort or "", cli_mode, lean_mode)
 
         with self._lock:
             sess = self._sessions.get(skey)
