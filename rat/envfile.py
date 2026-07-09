@@ -69,10 +69,22 @@ def _quote(value: str) -> str:
 
 
 def _write(fp: Path, lines: list[str]) -> None:
-    fd = os.open(fp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("".join(ln if ln.endswith("\n") else ln + "\n" for ln in lines))
-    os.chmod(fp, 0o600)
+    # Write a private temp file and rename it over .env: truncating .env in place lost every key in it when the
+    # write failed halfway (full disk, a crash).
+    if fp.is_symlink():  # a symlinked .env is written through to its target, so the link stays
+        fp = fp.resolve()
+    tmp = fp.with_name(f".{fp.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(ln if ln.endswith("\n") else ln + "\n" for ln in lines))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, fp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def set_key(project: Path, key: str, value: str) -> Path:
