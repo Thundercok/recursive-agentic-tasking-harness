@@ -25,6 +25,7 @@ import struct
 import subprocess
 import sys
 import termios
+import time
 
 
 def _set_winsize(fd: int, rows: int, cols: int) -> None:
@@ -109,16 +110,23 @@ def main() -> int:
     stdin_buf = b""
     stdin_open = True
 
+    kill_deadline: list[float] = []  # set once a stop was asked for; SIGKILL after it passes
+
     def _terminate_child() -> None:
+        """Hang up the shell like a closed terminal would. An interactive bash ignores SIGTERM, so SIGHUP goes first,
+        and the main loop sends SIGKILL if the group is still there after a grace period."""
+        if not kill_deadline:
+            kill_deadline.append(time.monotonic() + 1.5)
         if proc.poll() is not None:
             return
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except OSError:
+        for sig in (signal.SIGHUP, signal.SIGTERM):
             try:
-                proc.terminate()
+                os.killpg(proc.pid, sig)
             except OSError:
-                pass
+                try:
+                    proc.send_signal(sig)
+                except OSError:
+                    pass
 
     def _on_sigterm(_signum, _frame) -> None:
         _terminate_child()
@@ -195,6 +203,12 @@ def main() -> int:
                                 pass
                         elif msg_type == "kill":
                             _terminate_child()
+
+            if kill_deadline and proc.poll() is None and time.monotonic() > kill_deadline[0]:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
 
             if proc.poll() is not None:
                 # Drain any remaining buffered PTY output before exiting

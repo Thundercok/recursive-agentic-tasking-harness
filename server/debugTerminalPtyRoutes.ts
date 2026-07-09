@@ -763,6 +763,8 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     return () => {
       server.off('upgrade', onUpgrade);
       wss.close();
+      // Server shutdown: end every shell, or the bridges and their shells outlive the server.
+      for (const id of [...sessions.keys()]) teardownSession(id);
     };
   };
 
