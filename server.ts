@@ -17,6 +17,7 @@ import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
+import { killAllGroups } from './server/childGroups.ts';
 
 export interface CreateAppOptions {
   /** Skip mounting Vite/static frontend serving (useful for API-only tests). */
@@ -204,6 +205,7 @@ async function startServer() {
 
   const shutdown = () => {
     detachDebugWs?.();
+    killAllGroups();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };

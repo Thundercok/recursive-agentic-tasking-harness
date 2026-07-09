@@ -119,11 +119,18 @@ export function registerRatCoreExecutionRoutes(
 
     const script = buildRatCoreRunScript(false);
 
+    // A closed tab should stop the agents, not leave them running for up to two minutes.
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
     const result = await runRatCorePython(
       script,
       { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
-      125000
+      125000,
+      controller.signal
     );
+    if (controller.signal.aborted) return;
 
     const rawData = result.ok
       ? (result.data as { schema?: string; ok?: boolean; operation?: string; payload?: Record<string, unknown>; error?: string; reason?: string; [key: string]: unknown })

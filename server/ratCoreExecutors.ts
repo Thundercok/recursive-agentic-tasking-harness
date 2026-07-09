@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { killGroup, spawnGroup } from './childGroups.ts';
 import {
   ALLOWED_RAT_COMMANDS,
   ALLOWED_RAT_CORE_AGENTS,
@@ -165,7 +165,8 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
   async function runRatCorePython<T = Record<string, unknown>>(
     script: string,
     stdinPayload?: unknown,
-    timeoutMs = 12000
+    timeoutMs = 12000,
+    signal?: AbortSignal
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
     if (!hasRatCore) {
       return { ok: false, reason: 'rat package not present' };
@@ -184,14 +185,25 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
       };
 
       try {
-        const child = spawn(pyBin, ['-c', script], {
+        const child = spawnGroup(pyBin, ['-c', script], {
           cwd: ROOT_DIR,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
+        const handleAbort = () => {
+          killGroup(child);
+          done({ ok: false, reason: 'Request cancelled by client' });
+        };
+        if (signal) {
+          if (signal.aborted) {
+            handleAbort();
+            return;
+          }
+          signal.addEventListener('abort', handleAbort, { once: true });
+        }
+
         const timer = setTimeout(() => {
-          child.kill('SIGTERM');
+          killGroup(child);
           done({ ok: false, reason: 'rat timed out' });
         }, timeoutMs);
 
@@ -207,10 +219,12 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         });
         child.on('error', (err) => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', handleAbort);
           done({ ok: false, reason: err.message });
         });
         child.on('close', () => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', handleAbort);
           const trimmed = stdout.trim();
           const lastLine = trimmed.split(/\r?\n/).pop() || '';
           try {
@@ -258,14 +272,13 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
       };
 
       try {
-        const child = spawn(pyBin, ['-u', '-c', script], {
+        const child = spawnGroup(pyBin, ['-u', '-c', script], {
           cwd: ROOT_DIR,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
-          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
         const handleAbort = () => {
-          child.kill('SIGTERM');
+          killGroup(child);
           done({ ok: false, reason: 'Request cancelled by client' });
         };
         if (signal) {
@@ -277,7 +290,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         }
 
         const timer = setTimeout(() => {
-          child.kill('SIGTERM');
+          killGroup(child);
           done({ ok: false, reason: 'rat timed out' });
         }, timeoutMs);
 
