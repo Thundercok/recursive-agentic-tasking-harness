@@ -134,8 +134,9 @@ def snapshot_tree(workdir: Path) -> str | None:
 
 # A diff RAT stores must re-apply with `git apply` whatever the user's git config says: diff.noprefix,
 # diff.external, diff.relative, mnemonicPrefix or color.diff=always each produced diffs /undo couldn't reverse
-# and the change ledger couldn't read.
-_DIFF_ARGS = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
+# and the change ledger couldn't read. core.quotePath=false keeps names like "ghi_chú.md" readable: quoted as
+# "b/ghi_ch\303\272.md" they were left out of the ledger, /open and the patch view.
+_DIFF_ARGS = ("-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
               "--src-prefix=a/", "--dst-prefix=b/", "-M")
 
 
