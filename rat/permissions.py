@@ -16,12 +16,17 @@ Claude-style rules (`Bash(git push:*)`, `Edit(/abs/file)`) that go into the proj
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shlex
+import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from rat.jsonio import file_lock
 
 _DENIED_RE = re.compile(r"permission check failed|denied permission", re.IGNORECASE)
 _CHAIN_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
@@ -228,6 +233,19 @@ def add_allow_rules(rules: list[str], path: Path | None = None) -> list[str]:
     since that would let it grant itself further permissions.
     """
     path = path or settings_path()
+    # Two grants at once (the CLI and the Web Desk, or two shells) each read the file, added their rule and
+    # wrote back, so one rule was lost; both also wrote the same .json.tmp and one crashed on the rename.
+    with file_lock(path, _lock_file(path)):
+        return _add_allow_rules(rules, path)
+
+
+def _lock_file(path: Path) -> Path:
+    d = Path(tempfile.gettempdir()) / "rat-locks"
+    d.mkdir(exist_ok=True)
+    return d / (hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:16] + ".lock")
+
+
+def _add_allow_rules(rules: list[str], path: Path) -> list[str]:
     data: dict = {}
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8") or "{}")
@@ -242,7 +260,10 @@ def add_allow_rules(rules: list[str], path: Path | None = None) -> list[str]:
         ask.remove(r)
     allow.extend(added)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return sorted(set(added) | set(moved), key=rules.index)
