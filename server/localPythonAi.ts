@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { killGroup, spawnGroup } from './childGroups.ts';
 import { ROOT_DIR } from './env.ts';
 
 // Local Q&A and translation are Agent-P features, not RAT's. They run in Agent-P's Python
@@ -129,7 +129,14 @@ const LOCAL_TRANSLATE_PY = [
   'print(json.dumps({"ok": False, "reason": reason or "local_translation_unavailable"}, ensure_ascii=False))',
 ].join('\n');
 
-export function createLocalPythonAiHelpers(fallbackPyBin: string) {
+// The local model loads in threads and may start helper processes; a timeout that signalled only the Python
+// process left them running and holding memory. Each call runs in its own process group, and a timeout ends it.
+export function createLocalPythonAiHelpers(
+  fallbackPyBin: string,
+  opts: { askTimeoutMs?: number; translateTimeoutMs?: number } = {}
+) {
+  const askTimeoutMs = opts.askTimeoutMs ?? 25000;
+  const translateTimeoutMs = opts.translateTimeoutMs ?? 12000;
   const pyBin = process.env.RAT_AGENTP_PYTHON_BIN?.trim() || fallbackPyBin;
   function tryLocalPythonAsk(
     query: string,
@@ -146,16 +153,15 @@ export function createLocalPythonAiHelpers(fallbackPyBin: string) {
       };
 
       try {
-        const child = spawn(pyBin, ['-c', LOCAL_ASK_PY], {
+        const child = spawnGroup(pyBin, ['-c', LOCAL_ASK_PY], {
           cwd: RAT_AGENTP_HOME,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
         const timer = setTimeout(() => {
-          child.kill('SIGTERM');
+          killGroup(child);
           done({ ok: false, reason: 'Local Q&A timed out.' });
-        }, 25000);
+        }, askTimeoutMs);
 
         child.stdout.on('data', (chunk: Buffer) => {
           stdout += chunk.toString('utf-8');
@@ -216,16 +222,15 @@ export function createLocalPythonAiHelpers(fallbackPyBin: string) {
       };
 
       try {
-        const child = spawn(pyBin, ['-c', LOCAL_TRANSLATE_PY], {
+        const child = spawnGroup(pyBin, ['-c', LOCAL_TRANSLATE_PY], {
           cwd: RAT_AGENTP_HOME,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
         const timer = setTimeout(() => {
-          child.kill('SIGTERM');
+          killGroup(child);
           done({ ok: false, reason: 'Local translation timed out.' });
-        }, 12000);
+        }, translateTimeoutMs);
 
         child.stdout.on('data', (chunk: Buffer) => {
           stdout += chunk.toString('utf-8');
