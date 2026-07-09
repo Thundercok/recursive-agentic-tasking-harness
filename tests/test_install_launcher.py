@@ -1,7 +1,6 @@
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +31,7 @@ def test_installed_launcher_runs_job_not_run(tmp_path):
     text = launcher.read_text(encoding="utf-8").replace(
         'exec "', 'echo "ARGV:$*"; exit 0; exec "', 1)
     launcher.write_text(text, encoding="utf-8")
-    out = subprocess.run([str(launcher), "job", "list"], env=env, capture_output=True, text=True, cwd=tmp_path)
+    out = subprocess.run([str(launcher), "job", "list"], env=env, capture_output=True, text=True, cwd=tmp_path, check=False)
     assert out.stdout.strip() == "ARGV:job list"
-    out = subprocess.run([str(launcher), "fix", "the", "bug"], env=env, capture_output=True, text=True, cwd=tmp_path)
+    out = subprocess.run([str(launcher), "fix", "the", "bug"], env=env, capture_output=True, text=True, cwd=tmp_path, check=False)
     assert out.stdout.strip() == "ARGV:run fix the bug"

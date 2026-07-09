@@ -15,7 +15,7 @@ def _load():
 
 
 def test_config_doc_is_current():
-    r = subprocess.run([sys.executable, str(TOOL), "--check"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(TOOL), "--check"], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stdout + r.stderr
 
 

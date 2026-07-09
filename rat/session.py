@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+from rat.log import warn
 from rat.store import WakeupState, WorkspaceStore, project_slug
 
 
@@ -62,16 +63,25 @@ class SessionManager:
         self._last_worktrees: dict[str, tuple[Path, str, str]] = {}
 
     def set_last_worktree(self, project_dir: Path, chat_id: str, wt_path: Path, branch: str, diff: str) -> None:
+        """Remember the latest worktree diff for /apply. The diff text is kept here and in the turn record, so the
+        worktree it replaces is removed: nothing else points at it and it would otherwise stay on disk forever."""
         with self._lock:
-            self._last_worktrees[session_key(project_dir, chat_id)] = (wt_path, branch, diff)
+            key = session_key(project_dir, chat_id)
+            prev = self._last_worktrees.get(key)
+            self._last_worktrees[key] = (wt_path, branch, diff)
+        if prev is not None and prev[0] != wt_path:
+            _remove_worktree(project_dir, prev[0], prev[1])
 
     def get_last_worktree(self, project_dir: Path, chat_id: str) -> tuple[Path, str, str] | None:
         with self._lock:
             return self._last_worktrees.get(session_key(project_dir, chat_id))
 
-    def clear_last_worktree(self, project_dir: Path, chat_id: str) -> None:
+    def clear_last_worktree(self, project_dir: Path, chat_id: str, *, remove: bool = True) -> None:
+        """Forget the pending worktree (after /apply) and, by default, delete its directory and rat-task branch."""
         with self._lock:
-            self._last_worktrees.pop(session_key(project_dir, chat_id), None)
+            prev = self._last_worktrees.pop(session_key(project_dir, chat_id), None)
+        if prev is not None and remove:
+            _remove_worktree(project_dir, prev[0], prev[1])
 
     def get_config(self, project_dir: Path, chat_id: str) -> SessionConfig:
         with self._lock:
@@ -359,3 +369,12 @@ def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> li
         out.append(s)
         out.extend(children.get(s.session_key, []))
     return out
+
+
+def _remove_worktree(project_dir: Path, wt_path: Path, branch: str) -> None:
+    from rat.worktree import TaskWorktree, cleanup_worktree
+
+    try:
+        cleanup_worktree(TaskWorktree(project_dir, Path(wt_path), branch), delete_branch=bool(branch))
+    except OSError:
+        warn("session: could not remove worktree %s", wt_path)
