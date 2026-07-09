@@ -154,3 +154,43 @@ test('saving a large workspace keeps every thread, message and note', () => {
   assert.equal(roundTrip.conversations[0].messages[0].content, 'message 0');
   assert.equal(roundTrip.notes.length, 320);
 });
+
+test('reconcile keeps threads and notes edited after the server copy was saved', () => {
+  const server = buildWorkspaceBundle(makeSnapshotWithAttachments(), [], ['documents'], '2026-12-10T10:00:00.000Z');
+  const serverConv = server.conversations[0];
+  const offlineEdit = {
+    ...serverConv,
+    updatedAt: '2026-12-10T11:00:00.000Z',
+    messages: [
+      ...serverConv.messages,
+      { id: 'm-offline', role: 'user' as const, content: 'typed while the server was down', createdAt: '2026-12-10T11:00:00.000Z' },
+    ],
+  };
+  const newThread = {
+    ...serverConv,
+    id: 'conv-offline',
+    title: 'New offline thread',
+    updatedAt: '2026-12-10T11:05:00.000Z',
+    messages: [{ id: 'm2', role: 'user' as const, content: 'hello', createdAt: '2026-12-10T11:05:00.000Z' }],
+  };
+  const staleEmpty = { ...serverConv, id: 'conv-empty', messages: [], updatedAt: '2026-12-10T12:00:00.000Z' };
+  const browser = {
+    ...server,
+    updatedAt: '2026-12-10T12:00:00.000Z',
+    conversations: [newThread, offlineEdit, staleEmpty],
+    notes: [{ id: 'n-off', title: 'offline', content: 'x', tags: [], updatedAt: '2026-12-10T11:10:00.000Z' }],
+  };
+
+  const result = reconcileWorkspaceBundles(browser as never, server);
+  assert.equal(result.source, 'merge-browser');
+  const ids = result.resolved.conversations.map((c) => c.id);
+  assert.deepEqual(ids, ['conv-offline', serverConv.id]);
+  assert.equal(result.resolved.conversations[1].messages.at(-1)?.id, 'm-offline');
+  assert.deepEqual(result.resolved.notes.map((n) => n.id), ['n-off']);
+});
+
+test('reconcile takes the server copy when the browser has nothing newer', () => {
+  const server = buildWorkspaceBundle(makeSnapshotWithAttachments(), [], ['documents'], '2026-12-10T10:00:00.000Z');
+  const browser = { ...server, conversations: server.conversations.map((c) => ({ ...c, updatedAt: '2026-12-09T00:00:00.000Z' })) };
+  assert.equal(reconcileWorkspaceBundles(browser, server).source, 'server');
+});

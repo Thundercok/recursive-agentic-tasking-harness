@@ -14,6 +14,7 @@ from pathlib import Path
 from rat import lifeline
 from rat.cost_backfill import result_cost, sane_cost
 from rat.adapters.base import (
+    cli_version,
     AgentAdapter,
     AgentResult,
     Budget,
@@ -236,8 +237,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
     def version(self) -> str:
         exe = self._resolve_bin()
-        proc = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
-        return (proc.stdout or proc.stderr).strip() or "unknown"
+        return cli_version(exe)
 
     def run(
         self,

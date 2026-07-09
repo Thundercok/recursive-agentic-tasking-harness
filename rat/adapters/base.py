@@ -284,6 +284,39 @@ class AgentResult:
     stopped_detail: str = ""  # human-readable detail for stopped_reason (e.g. from turn_cap_hit)
 
 
+_VERSION_CACHE: dict[tuple[str, float], str] = {}
+_VERSION_LOCK = threading.Lock()
+VERSION_TIMEOUT_S = 10
+
+
+def cli_version(exe: str) -> str:
+    """`exe --version`, run once per binary (re-run when the file changes) and never longer than VERSION_TIMEOUT_S.
+
+    Adapters stamp every result with the CLI version. Spawning the CLI again for each turn cost a second of
+    startup per turn, and a CLI that hung on --version (update or login prompt) froze the finished turn."""
+    try:
+        key = (exe, os.stat(exe).st_mtime)
+    except OSError:
+        key = (exe, 0.0)
+    with _VERSION_LOCK:
+        hit = _VERSION_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        proc = subprocess.run(
+            [exe, "--version"], capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, timeout=VERSION_TIMEOUT_S,
+        )
+        ver = (proc.stdout or proc.stderr).strip() or "unknown"
+    except subprocess.TimeoutExpired:
+        return "unknown"  # not cached: the next turn may get an answer
+    except OSError:
+        ver = "unknown"
+    with _VERSION_LOCK:
+        _VERSION_CACHE[key] = ver
+    return ver
+
+
 class AgentAdapter(ABC):
     """Abstract adapter for a scriptable headless coding agent.
 

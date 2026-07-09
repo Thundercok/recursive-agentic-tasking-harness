@@ -9,6 +9,7 @@ from pathlib import Path
 
 from rat import lifeline
 from rat.adapters.base import (
+    cli_version,
     AgentAdapter,
     AgentResult,
     Budget,
@@ -37,8 +38,7 @@ class OllamaAdapter(AgentAdapter):
 
     def version(self) -> str:
         exe = self._resolve_bin()
-        proc = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
-        ver = (proc.stdout or proc.stderr).strip() or "unknown"
+        ver = cli_version(exe)
         return f"{ver} ({self.model})"
 
     def run(
