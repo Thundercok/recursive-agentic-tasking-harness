@@ -13,8 +13,10 @@ APPLY_TIMEOUT_S = 60  # a hung `git apply` (index lock, slow fs) must not freeze
 
 
 def _git_apply(args: list[str], workdir: Path, patch_text: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, cwd=str(workdir), input=patch_text, capture_output=True, text=True,
-                          check=False, timeout=APPLY_TIMEOUT_S)
+    proc = subprocess.run(args, cwd=str(workdir), input=patch_text.encode("utf-8", "surrogateescape"),
+                          capture_output=True, check=False, timeout=APPLY_TIMEOUT_S)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, proc.stdout.decode("utf-8", "replace"),
+                                       proc.stderr.decode("utf-8", "replace"))
 
 
 _HUNK_HDR_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -37,7 +39,7 @@ class DiffHunk:
 
     @property
     def preview_lines(self) -> list[str]:
-        return [ln for ln in self.body.splitlines()[:10]]
+        return [ln.rstrip("\r") for ln in self.body.split("\n")[:10]]
 
 
 def _extract_file_path(header_lines: list[str]) -> str:
@@ -59,7 +61,10 @@ def parse_diff_hunks(diff_text: str) -> list[DiffHunk]:
     """Split a unified git diff into individually selectable `DiffHunk` items."""
     if not diff_text or not diff_text.strip():
         return []
-    lines = diff_text.splitlines()
+    # split("\n"), not splitlines(): a CRLF file's diff lines end in "\r", and \f or U+2028 inside a line is content.
+    lines = diff_text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     file_blocks: list[list[str]] = []
     cur: list[str] = []
     for ln in lines:

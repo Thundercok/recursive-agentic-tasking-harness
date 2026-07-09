@@ -23,6 +23,8 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
     branch = f"rat-task/{safe_id}"
     base_dir = parent_dir if parent_dir is not None else (repo_root / ".rat_worktrees")
     base_dir.mkdir(parents=True, exist_ok=True)
+    if parent_dir is None:
+        _exclude_from_git(repo_root, "/.rat_worktrees/")
     wt_path = base_dir / safe_id
 
     subprocess.run(
@@ -33,6 +35,25 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
         text=True,
     )
     return TaskWorktree(repo_root=repo_root, path=wt_path, branch=branch)
+
+
+def _exclude_from_git(repo_root: Path, pattern: str) -> None:
+    """Keep RAT's worktrees out of the user's `git status` and diffs via .git/info/exclude (never the tracked .gitignore)."""
+    proc = _git(repo_root, "rev-parse", "--git-common-dir")
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return
+    git_dir = Path(proc.stdout.strip())
+    if not git_dir.is_absolute():
+        git_dir = repo_root / git_dir
+    exclude = git_dir / "info" / "exclude"
+    try:
+        existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        if pattern not in existing.splitlines():
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            sep = "" if not existing or existing.endswith("\n") else "\n"
+            exclude.write_text(f"{existing}{sep}{pattern}\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def capture_diff(workdir: Path) -> str:
