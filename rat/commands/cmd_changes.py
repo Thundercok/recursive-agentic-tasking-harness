@@ -97,7 +97,7 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/allow", "/allow all")
 def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    from rat.permissions import add_allow_rules, rule_state, settings_for_rule, settings_path
+    from rat.permissions import add_allow_rules, rule_state, settings_for_rule, settings_path, would_grant
 
     from rat.commands.types import TURBO_MAX_STEPS
 
@@ -122,6 +122,8 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
                 print(f"{C_MUTED}  {rule} is in your deny list; edit {dest} to change that{RESET}")
             elif state == "allow":
                 print(f"{C_MUTED}  {rule} is already allowed{RESET}")
+            elif not would_grant(rule, dest):
+                print(f"{C_WARN}  {rule} would allow far more than this command or file; not granted{RESET}")
             elif allow_all:
                 granted += add_allow_rules([rule], dest)
             else:

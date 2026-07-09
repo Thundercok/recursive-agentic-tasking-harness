@@ -84,6 +84,22 @@ def _parse_entry(event: HookEvent, raw: object) -> HookSpec | None:
     return None
 
 
+class HooksFileError(ValueError):
+    """The hooks file exists but is not a JSON object."""
+
+
+def hooks_file_error(workdir: Path) -> str | None:
+    """Why the hooks file cannot be read, or None when it is fine or absent."""
+    fp = hooks_file(workdir)
+    if not fp.is_file():
+        return None
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"{fp} could not be read: {exc}"
+    return None if isinstance(data, dict) else f"{fp} is not a JSON object"
+
+
 def load_hooks(workdir: Path) -> dict[HookEvent, list[HookSpec]]:
     out: dict[HookEvent, list[HookSpec]] = {ev: [] for ev in VALID_HOOK_EVENTS}
     fp = hooks_file(workdir)
@@ -126,6 +142,13 @@ def save_hooks(workdir: Path, hooks: dict[HookEvent, list[HookSpec]]) -> Path:
     return fp
 
 
+def _refuse_broken(workdir: Path) -> None:
+    # A broken file reads as "no hooks"; saving over it would wipe every hook the user had.
+    err = hooks_file_error(workdir)
+    if err:
+        raise HooksFileError(f"{err}. Fix it by hand first; nothing was changed.")
+
+
 def add_hook(
     workdir: Path,
     event: HookEvent,
@@ -135,12 +158,14 @@ def add_hook(
     when: WhenClause = "always",
     timeout: float = 45.0,
 ) -> Path:
+    _refuse_broken(workdir)
     hooks = load_hooks(workdir)
     hooks[event].append(HookSpec(event=event, cmd=cmd.strip(), name=name.strip(), timeout=timeout, when=when))
     return save_hooks(workdir, hooks)
 
 
 def remove_hook(workdir: Path, event: HookEvent, selector: str) -> HookSpec | None:
+    _refuse_broken(workdir)
     hooks = load_hooks(workdir)
     items = hooks.get(event, [])
     if not items:
@@ -225,7 +250,13 @@ def run_hooks(
     extra_env: dict[str, str] | None = None,
     stop_on_fail: bool = False,
 ) -> list[HookResult]:
-    """Run configured hooks for `event` matching `changed`/`mode` in `workdir`."""
+    """Run configured hooks for `event` matching `changed`/`mode` in `workdir`.
+
+    A hooks file that cannot be read gives one failed result instead of none: those hooks are checks the user
+    set up (before_apply above all), and a typo must not switch them off without a word."""
+    err = hooks_file_error(workdir)
+    if err:
+        return [HookResult(event=event, name="hooks file", cmd="", exit_code=2, seconds=0.0, tail=err)]
     specs = load_hooks(workdir).get(event, [])
     results: list[HookResult] = []
     for spec in specs:
