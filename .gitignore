@@ -42,6 +42,7 @@ dist-web/
 # Local runtime state & caches
 .rat_prepaid_quota.json
 .rat_workspace.json
+.rat_workspace.json.unreadable-*
 .ruff_cache/
 .claude/
 

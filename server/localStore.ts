@@ -167,16 +167,38 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
   };
 }
 
-function readWorkspaceDisk(): WorkspaceDiskPayload | null {
-  if (!fs.existsSync(WORKSPACE_STORE_FILE)) {
-    return null;
-  }
+/**
+ * Reads the workspace file. A file that exists but cannot be read as a workspace reads as missing, and the
+ * browser then saves its own copy over it; so first keep the unreadable file beside it, named
+ * `<file>.unreadable-<time>`, where it can still be recovered by hand.
+ */
+export function readWorkspaceFile(file: string): WorkspaceDiskPayload | null {
+  let raw: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(WORKSPACE_STORE_FILE, 'utf8'));
-    return normalizeWorkspacePayload(raw);
+    raw = fs.readFileSync(file, 'utf8');
   } catch {
     return null;
   }
+  let normalized: WorkspaceDiskPayload | null = null;
+  try {
+    normalized = normalizeWorkspacePayload(JSON.parse(raw));
+  } catch {
+    normalized = null;
+  }
+  if (normalized === null && raw.trim()) {
+    const backup = `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+      console.error(`Workspace file could not be read; kept a copy at ${backup}`);
+    } catch (err) {
+      console.error('Workspace file could not be read, and keeping a copy failed:', err);
+    }
+  }
+  return normalized;
+}
+
+function readWorkspaceDisk(): WorkspaceDiskPayload | null {
+  return readWorkspaceFile(WORKSPACE_STORE_FILE);
 }
 
 export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): void {
