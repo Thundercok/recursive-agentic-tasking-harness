@@ -194,3 +194,35 @@ test('reconcile takes the server copy when the browser has nothing newer', () =>
   const browser = { ...server, conversations: server.conversations.map((c) => ({ ...c, updatedAt: '2026-12-09T00:00:00.000Z' })) };
   assert.equal(reconcileWorkspaceBundles(browser, server).source, 'server');
 });
+
+test('merging a browser copy keeps the older server messages it no longer holds', () => {
+  const snap = makeSnapshotWithAttachments();
+  const many = [
+    snap.conversations[0].messages[0],
+    ...Array.from({ length: 59 }, (_, i) => ({
+      id: `m${i + 2}`,
+      role: 'user' as const,
+      content: `message ${i + 2}`,
+      createdAt: '2026-12-10T09:00:00.000Z',
+    })),
+  ];
+  snap.conversations[0] = { ...snap.conversations[0], messages: many };
+  const server = buildWorkspaceBundle(snap, [], ['documents'], '2026-12-10T10:00:00.000Z');
+  const serverConv = server.conversations[0];
+  // what saveWorkspaceSnapshot keeps: the last 40 messages
+  const browserConv = {
+    ...serverConv,
+    updatedAt: '2026-12-10T11:00:00.000Z',
+    messages: [
+      ...many.slice(-40),
+      { id: 'm-new', role: 'user' as const, content: 'offline', createdAt: '2026-12-10T11:00:00.000Z' },
+    ],
+  };
+  const browser = { ...server, conversations: [browserConv] };
+  const result = reconcileWorkspaceBundles(browser as never, server);
+  assert.equal(result.source, 'merge-browser');
+  const msgs = result.resolved.conversations[0].messages;
+  assert.equal(msgs.length, 61);
+  assert.equal(msgs.at(-1)?.id, 'm-new');
+  assert.equal(msgs[0].id, 'msg-1');
+});

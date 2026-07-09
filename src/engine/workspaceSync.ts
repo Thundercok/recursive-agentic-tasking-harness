@@ -180,7 +180,10 @@ export function mergeOfflineEdits(
   if (newerConvs.length === 0 && newerNotes.length === 0) return null;
 
   const convById = new Map(server.conversations.map((c) => [c.id, c]));
-  for (const c of newerConvs) convById.set(c.id, c);
+  for (const c of newerConvs) {
+    const prev = convById.get(c.id);
+    convById.set(c.id, prev ? { ...c, messages: mergeMessages(prev.messages, c.messages) } : c);
+  }
   const conversations = [
     ...newerConvs.filter((c) => !serverConvIds.has(c.id)),
     ...server.conversations.map((c) => convById.get(c.id) ?? c),
@@ -200,6 +203,18 @@ export function mergeOfflineEdits(
   ];
 
   return { ...server, projects: [...server.projects, ...neededProjects], conversations, notes };
+}
+
+type Message = PersistedWorkspaceBundle['conversations'][number]['messages'][number];
+
+/**
+ * The browser copy keeps only a thread's last 40 messages, so it cannot replace the server's messages wholesale.
+ * Keep every server message, take the browser's version of the ones it also has, and add the ones only it has.
+ */
+function mergeMessages(server: Message[], browser: Message[]): Message[] {
+  const browserById = new Map(browser.map((m) => [m.id, m]));
+  const serverIds = new Set(server.map((m) => m.id));
+  return [...server.map((m) => browserById.get(m.id) ?? m), ...browser.filter((m) => !serverIds.has(m.id))];
 }
 
 export function serializeWorkspaceForExport(bundle: PersistedWorkspaceBundle): string {
