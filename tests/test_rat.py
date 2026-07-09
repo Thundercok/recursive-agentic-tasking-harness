@@ -764,7 +764,7 @@ def test_toolbar_budget_alert_is_cached_with_the_dock(tmp_path: Path, monkeypatc
     t1 = _format_toolbar(eng, "ollama", "default")
     t2 = _format_toolbar(eng, "ollama", "default")
     assert "budget 90%" in t1
-    assert t1 == t2 and calls == 2  # health + spent tokens, once each per cache fill
+    assert t1 == t2 and calls == 1  # health once per cache fill; spent tokens are read from the file
 
 
 def test_enforced_modes_effort_and_action_intent_routing(tmp_path: Path) -> None:

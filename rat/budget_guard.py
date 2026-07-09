@@ -1,6 +1,7 @@
 """Per-chat token/cost budget circuit breaker, 80% dock warning, and auto-downgrade."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -92,17 +93,46 @@ def parse_token_amount(raw: str) -> int | None:
     return res if res > 0 else None
 
 
+def _turn_tokens(t) -> int:
+    if isinstance(t.tokens, int) and t.tokens > 0:
+        return t.tokens
+    if isinstance(t.breakdown, dict) and isinstance(t.breakdown.get("total"), int):
+        return int(t.breakdown["total"])
+    return estimate_tokens((t.prompt or "") + (t.response or ""))
+
+
+# Chat file -> (bytes summed, where the last summed line starts, hash of that line, tokens in those bytes).
+# Each turn and each /budget check summed the whole chat again; now only turns added since the last sum are read.
+# The last line holds its turn's timestamp, so a chat that undo cut back and refilled no longer matches it.
+_SPENT: dict[str, tuple[int, int, str, int]] = {}
+
+
 def chat_spent_tokens(store, project_dir: Path, chat_id: str = "default") -> int:
     """Cumulative tokens spent across all turns in `chat_id` (actual tokens, falling back to prompt+reply est)."""
-    turns = store.load_turns(project_dir, chat_id=chat_id, limit=0)
-    total = 0
-    for t in turns:
-        if isinstance(t.tokens, int) and t.tokens > 0:
-            total += t.tokens
-        elif isinstance(t.breakdown, dict) and isinstance(t.breakdown.get("total"), int):
-            total += int(t.breakdown["total"])
-        else:
-            total += estimate_tokens((t.prompt or "") + (t.response or ""))
+    from rat.store import _parse_turns
+
+    fp = store._chat_file(project_dir, chat_id)
+    key = str(fp)
+    try:
+        with fp.open("rb") as fh:
+            done, last, digest, total = _SPENT.get(key, (0, 0, "", 0))
+            size = fh.seek(0, 2)
+            if done:
+                fh.seek(last)
+                if size < done or hashlib.sha1(fh.read(done - last)).hexdigest() != digest:
+                    done, last, total = 0, 0, 0  # cut back or rewritten: sum it again
+            fh.seek(done)
+            new = fh.read()
+    except OSError:
+        _SPENT.pop(key, None)
+        return 0
+    end = new.rfind(b"\n") + 1  # a line still being written is left for the next call
+    if not end:
+        return total
+    total += sum(_turn_tokens(t) for t in _parse_turns(new[:end].decode("utf-8", errors="ignore").splitlines()))
+    last = done + new.rfind(b"\n", 0, end - 1) + 1
+    done += end
+    _SPENT[key] = (done, last, hashlib.sha1(new[last - (done - end) : end]).hexdigest(), total)
     return total
 
 
