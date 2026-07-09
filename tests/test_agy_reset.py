@@ -48,7 +48,7 @@ def test_warm_pool_restarts_on_fresh_request(tmp_path, monkeypatch):
     class FakeSession:
         def __init__(self, **kw):
             self.conversation_id = kw.get("conversation_id") or f"new-{len(made)}"
-            self.config_sig = (str(kw["workdir"].resolve()), kw["eff_model"] or "", kw["cli_mode"], kw["lean_mode"])
+            self.config_sig = (str(kw["workdir"].resolve()), kw["eff_model"] or "", kw.get("eff_effort") or "", kw["cli_mode"], kw["lean_mode"])
             self.alive = True
             self.closed = False
             made.append(self)
