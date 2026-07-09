@@ -358,9 +358,10 @@ export function registerRatCoreExecutionRoutes(
 
   // 3. Safe non-destructive reverse-patch check & apply
   app.post('/api/rat-core/undo', async (req, res) => {
-    const body = (req.body ?? {}) as { patch?: unknown; apply?: unknown };
+    const body = (req.body ?? {}) as { patch?: unknown; apply?: unknown; taskId?: unknown };
     const patch = typeof body.patch === 'string' ? body.patch : '';
     const apply = body.apply === true;
+    const taskId = typeof body.taskId === 'string' ? body.taskId : '';
 
     if (!patch.trim()) {
       res.status(400).json({ ok: false, applied: false, message: 'No diff patch provided to undo.' });
@@ -374,12 +375,17 @@ export function registerRatCoreExecutionRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
-      'from rat.worktree import undo_patch',
+      'from rat.config import load_config',
+      'from rat.worktree import find_recorded_diff, undo_patch',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'workdir = Path(payload.get("workdir") or ".").resolve()',
       'patch = str(payload.get("patch") or "")',
       'apply_flag = bool(payload.get("apply", False))',
-      'ok, msg = undo_patch(workdir, patch, apply=apply_flag)',
+      'full = find_recorded_diff(load_config().raw_dir, patch, str(payload.get("taskId") or "") or None)',
+      'if full is None:',
+      '    print(json.dumps({"ok": False, "applied": False, "message": "This diff does not match any recorded RAT run, so it was not applied."}))',
+      '    raise SystemExit(0)',
+      'ok, msg = undo_patch(workdir, full, apply=apply_flag)',
       'print(json.dumps({',
       '    "ok": bool(ok),',
       '    "applied": bool(ok and apply_flag),',
@@ -389,7 +395,7 @@ export function registerRatCoreExecutionRoutes(
 
     const result = await runRatCorePython<{ ok: boolean; applied: boolean; message: string }>(
       script,
-      { workdir: ROOT_DIR, patch, apply },
+      { workdir: ROOT_DIR, patch, apply, taskId },
       15000
     );
     if (!result.ok) {

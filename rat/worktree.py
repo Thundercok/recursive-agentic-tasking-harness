@@ -163,3 +163,41 @@ def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, st
         return True, ""
     done = _git(workdir, *args, "-", stdin=patch)
     return done.returncode == 0, done.stderr.strip()
+
+
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def _stored_diff(fp: Path) -> str | None:
+    import json
+
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8", errors="surrogateescape"))
+    except (OSError, ValueError):
+        return None
+    diff = d.get("diff") if isinstance(d, dict) else None
+    return diff if isinstance(diff, str) and diff.strip() else None
+
+
+def find_recorded_diff(raw_dir: Path, patch: str, task_id: str | None = None, scan_limit: int = 500) -> str | None:
+    """The full diff of a recorded run that `patch` comes from, or None.
+
+    Web undo must only reverse what a RAT run wrote, never an arbitrary patch from a request. Clients see run
+    diffs cut at a size cap, so `patch` may be a prefix: the stored diff is returned whole, which also makes
+    long diffs undoable. With `task_id`, only that run's record is checked; otherwise the newest records are."""
+    if not patch.strip() or not raw_dir.is_dir():
+        return None
+    if task_id:
+        if not _TASK_ID_RE.match(task_id):
+            return None
+        files = [raw_dir / f"{task_id}.json"]
+    else:
+        try:
+            files = sorted(raw_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:scan_limit]
+        except OSError:
+            return None
+    for fp in files:
+        stored = _stored_diff(fp) if fp.is_file() else None
+        if stored is not None and stored.startswith(patch):
+            return stored
+    return None
