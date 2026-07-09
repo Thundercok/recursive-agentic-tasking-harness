@@ -62,14 +62,7 @@ def capture_diff(workdir: Path) -> str:
     if snap is not None:
         base = "HEAD" if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0 else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
         return diff_between(workdir, base, snap)
-    proc = subprocess.run(
-        ["git", "diff", "HEAD"],
-        cwd=str(workdir),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.stdout
+    return _git(workdir, "diff", "HEAD").stdout
 
 
 def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
@@ -101,7 +94,17 @@ def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
 
 
 def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=str(workdir), input=stdin, capture_output=True, text=True, check=False)
+    """Run git with byte-exact I/O. text=True would turn CRLF into LF in diffs, so they could never be re-applied."""
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(workdir),
+        input=stdin.encode("utf-8", "surrogateescape") if stdin is not None else None,
+        capture_output=True,
+        check=False,
+    )
+    return subprocess.CompletedProcess(
+        proc.args, proc.returncode, proc.stdout.decode("utf-8", "surrogateescape"), proc.stderr.decode("utf-8", "replace")
+    )
 
 
 def snapshot_tree(workdir: Path) -> str | None:

@@ -19,8 +19,20 @@ _KNOWN: list[tuple[str, str, str]] = [  # (env name, label, pattern)
     ("GROQ_API_KEY", "a Groq API key", r"gsk_[A-Za-z0-9]{30,}"),
     ("AWS_ACCESS_KEY_ID", "an AWS access key", r"AKIA[0-9A-Z]{16}"),
     ("SLACK_TOKEN", "a Slack token", r"xox[abprs]-[A-Za-z0-9\-]{20,}"),
+    ("STRIPE_SECRET_KEY", "a Stripe secret key", r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    ("PRIVATE_KEY", "a private key",
+     r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|[\s\S]*)"),
+    # Only the password part of scheme://user:password@host is the secret.
+    ("DATABASE_PASSWORD", "a password inside a URL", r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@]+:([^\s@/]{4,})@"),
 ]
 _KNOWN_RE = [(name, label, re.compile(_EDGE + pat)) for name, label, pat in _KNOWN]
+# NAME=value / NAME: value where the name says it is a secret (AWS_SECRET_ACCESS_KEY=..., DB_PASSWORD: ...).
+_ASSIGN_RE = re.compile(
+    r"\b([A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY))"
+    r"\s*[=:]\s*[\"']?([A-Za-z0-9_\-./+=~!@#%^&*]{8,})(?![\w(])",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_RE = re.compile(r"^(?:\$\{?\w+\}?|<[^>]*>|x+|\*+|\.{3}.*|your[_\-].*|changeme|example.*)$", re.IGNORECASE)
 _GENERIC_RE = re.compile(r"[A-Za-z0-9._\-+=]{32,}")
 _HEX_RE = re.compile(r"[0-9a-fA-F\-]+")
 
@@ -46,9 +58,16 @@ def find_secrets(text: str) -> list[Found]:
     seen: set[str] = set()
     for name, label, rx in _KNOWN_RE:
         for m in rx.finditer(text or ""):
-            if m.group(0) not in seen:
-                seen.add(m.group(0))
-                found.append(Found(m.group(0), name, label))
+            value = m.group(1) if rx.groups else m.group(0)
+            if value not in seen:
+                seen.add(value)
+                found.append(Found(value, name, label))
+    for m in _ASSIGN_RE.finditer(text or ""):
+        var, value = m.group(1), m.group(2)
+        if value in seen or value.isdigit() or any(value in f.value for f in found) or _PLACEHOLDER_RE.match(value):
+            continue
+        seen.add(value)
+        found.append(Found(value, var.upper(), f"a secret ({var})"))
     if not found:
         g = _generic(text or "")
         if g:
