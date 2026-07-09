@@ -37,13 +37,13 @@ def _extract_tool_trace(stdout: str, limit: int = 30) -> list[str]:
                         inp = blk.get("input") or {}
                         det = ""
                         if isinstance(inp, dict):
-                            det = str(
+                            det = (str(
                                 inp.get("file_path")
                                 or inp.get("path")
                                 or inp.get("command")
                                 or inp.get("pattern")
                                 or ""
-                            ).strip().splitlines()[0][:60]
+                            ).strip().splitlines() or [""])[0][:60]
                         trace.append(f"{name}: {det}" if det else name)
         # AGY step_update
         su = ev.get("step_update")

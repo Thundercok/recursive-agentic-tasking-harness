@@ -184,19 +184,33 @@ def review_diff(cwd, max_new_files: int = 20) -> str:
     return "".join(p if p.endswith("\n") or not p else p + "\n" for p in parts).strip()
 
 
-@command("/prdraft")
+def default_base(cwd) -> str:
+    """The branch a PR would go to: origin's default branch, else main, else master."""
+    head = _git_out(cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+    if head:
+        return head
+    for name in ("main", "master"):
+        if _git_out(cwd, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").returncode == 0:
+            return name
+    return "main"
+
+
+@command("/prdraft", args=("/prdraft",))
 def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
     """Draft a PR title and body from the branch's commits vs the base branch, with local Ollama (0 cloud tokens).
     Prints the draft only; nothing is pushed or opened."""
     if not (ctx.cwd / ".git").exists():
         print(f"{C_WARN}  /prdraft requires a git repository{RESET}")
         return CommandResult()
-    base = line[len("/prdraft"):].strip() or "main"
+    base = line[len("/prdraft"):].strip() or default_base(ctx.cwd)
     proc = subprocess.run(
         ["git", "diff", f"{base}...HEAD", "--stat", "--patch"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False
     )
     diff = proc.stdout.strip()
-    if proc.returncode != 0 or not diff:
+    if proc.returncode != 0:
+        print(f"{C_WARN}  can't diff against {base}: {(proc.stderr.strip().splitlines() or ['git failed'])[0]}{RESET}")
+        return CommandResult()
+    if not diff:
         print(f"{C_MUTED}  no changes against {base}{RESET}")
         return CommandResult()
     if not shutil.which("ollama"):
