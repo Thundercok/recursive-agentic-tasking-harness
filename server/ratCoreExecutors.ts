@@ -20,20 +20,34 @@ export function hasRatCorePackage(): boolean {
   return fs.existsSync(path.join(ROOT_DIR, 'rat', 'cli.py'));
 }
 
-export function detectPythonRunner(): PythonRunnerConfig | null {
-  const customBin = process.env.RAT_PYTHON_BIN?.trim();
-  const customEntry = process.env.RAT_CLI_ENTRY?.trim();
-  const rootMain = path.join(ROOT_DIR, 'main.py');
-  const legacyMain = path.join(ROOT_DIR, 'legacy_python', 'main.py');
+/** The checkout's virtualenv interpreter (`uv sync` creates it), if there is one. */
+export function venvPython(root: string = ROOT_DIR): string | null {
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(root, '.venv', 'Scripts', 'python.exe')]
+      : [path.join(root, '.venv', 'bin', 'python')];
+  return candidates.find((p) => fs.existsSync(p)) ?? null;
+}
+
+export function detectPythonRunner(
+  env: NodeJS.ProcessEnv = process.env,
+  root: string = ROOT_DIR
+): PythonRunnerConfig | null {
+  const customBin = env.RAT_PYTHON_BIN?.trim();
+  const customEntry = env.RAT_CLI_ENTRY?.trim();
+  const rootMain = path.join(root, 'main.py');
+  const legacyMain = path.join(root, 'legacy_python', 'main.py');
+  // The CLI is the `rat` package (rat/__main__.py -> rat.cli); there is no rat.main module.
+  const hasRatPackage = fs.existsSync(path.join(root, 'rat', '__main__.py'));
 
   if (customBin) {
     if (customEntry) {
-      const resolvedEntry = path.resolve(ROOT_DIR, customEntry);
-      if (resolvedEntry.startsWith(ROOT_DIR + path.sep) && fs.existsSync(resolvedEntry)) {
+      const resolvedEntry = path.resolve(root, customEntry);
+      if (resolvedEntry.startsWith(root + path.sep) && fs.existsSync(resolvedEntry)) {
         return { bin: customBin, baseArgs: [resolvedEntry], label: `${customBin} ${customEntry}` };
       }
     }
-    return { bin: customBin, baseArgs: ['-m', 'rat.main'], label: `${customBin} -m rat.main` };
+    return { bin: customBin, baseArgs: ['-m', 'rat'], label: `${customBin} -m rat` };
   }
 
   if (fs.existsSync(rootMain)) {
@@ -42,8 +56,10 @@ export function detectPythonRunner(): PythonRunnerConfig | null {
   if (fs.existsSync(legacyMain)) {
     return { bin: 'python3', baseArgs: [legacyMain], label: 'python3 legacy_python/main.py' };
   }
-  if (fs.existsSync(path.join(ROOT_DIR, 'rat', 'main.py'))) {
-    return { bin: 'python3', baseArgs: ['-m', 'rat.main'], label: 'python3 -m rat.main' };
+  if (hasRatPackage) {
+    const venv = venvPython(root);
+    if (venv) return { bin: venv, baseArgs: ['-m', 'rat'], label: '.venv python -m rat' };
+    return { bin: 'python3', baseArgs: ['-m', 'rat'], label: 'python3 -m rat' };
   }
   return null;
 }
