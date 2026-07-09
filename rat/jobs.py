@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -28,6 +29,7 @@ TAIL_LINES = 40
 TAIL_CHARS = 4000
 START_GRACE_S = 60.0
 CANCEL_GRACE_S = 3.0
+BOOT_DRIFT_S = 5.0
 _chat: ContextVar[tuple[str, str, str] | None] = ContextVar("rat_job_chat", default=None)
 
 
@@ -106,6 +108,7 @@ def start(command: str, cwd: Path, jobs_dir: Path) -> dict:
         "started": time.time(),
         "status": "running",
         "pid": 0,
+        "boot": _boot_time(),
         "exit_code": None,
     }
     path = jobs_dir / f"{job_id}.json"
@@ -144,10 +147,38 @@ def supervise(path: Path) -> int:
     return 0
 
 
+_BOOT: list[float | None] = []
+
+
+def _boot_time() -> float | None:
+    """When this machine last started, from the OS, or None where it can't be read. (Wall clock minus
+    time.monotonic() would drift by every sleep of a laptop.)"""
+    if _BOOT:
+        return _BOOT[0]
+    boot: float | None = None
+    try:
+        with open("/proc/stat", encoding="ascii") as fh:
+            boot = next((float(ln.split()[1]) for ln in fh if ln.startswith("btime ")), None)
+    except OSError:
+        try:
+            out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2,
+                                 check=False).stdout
+            m = re.search(r"sec\s*=\s*(\d+)", out)
+            boot = float(m.group(1)) if m else None
+        except (OSError, subprocess.SubprocessError):
+            boot = None
+    _BOOT.append(boot)
+    return boot
+
+
 def _lost(record: dict) -> bool:
     """Still marked running, but nothing is running it (reboot, kill -9)."""
     if record.get("status") != "running":
         return False
+    boot, now_boot = record.get("boot"), _boot_time()
+    # After a reboot the old pid can belong to an unrelated process, which kept the job "running" forever.
+    if isinstance(boot, (int, float)) and now_boot is not None and abs(now_boot - boot) > BOOT_DRIFT_S:
+        return True
     pid = int(record.get("pid") or 0)
     if pid:
         return not _alive(pid)

@@ -159,13 +159,35 @@ def parse_denials(stdout: str) -> list[Denial]:
     return fallback
 
 
+# Commands that run whatever comes after them. A rule for one of these (`Bash(bash:*)`, `command(sudo)`) allows
+# every command, and in turbo mode it was granted without a question.
+_RUNS_ANY_COMMAND = {
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd",
+    "env", "sudo", "doas", "su", "eval", "exec", "xargs", "nohup", "timeout", "nice", "time", "command",
+    "builtin", "setsid", "stdbuf", "watch", "script",
+}
+_CATCH_ALL_PATHS = {"*", "**", "/**", "~/**", "//**", "./**", "/", "~", ".", "~/"}
+
+
+def would_grant(rule: str, settings: Path) -> bool:
+    """False for rules /allow refuses: catch-alls and edits to the agent's own permission settings."""
+    return not _is_self_escalation(rule, settings)
+
+
 def _is_self_escalation(rule: str, settings: Path) -> bool:
+    if rule in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"):  # a bare tool name allows every use
+        return True
     cm = re.fullmatch(r"(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)", rule)
     if cm:  # never let the agent grant itself edits to Claude's own settings or a catch-all
         t = cm.group(1).strip()
-        return t == "*" or t.endswith(".claude") or "/.claude/" in t or t.startswith(".claude/")
-    if rule.startswith("Bash(") and rule.removeprefix("Bash(").rstrip(")") in ("*", ":*"):
-        return True
+        return t in _CATCH_ALL_PATHS or t.endswith(".claude") or "/.claude/" in t or t.startswith(".claude/")
+    bm = re.fullmatch(r"Bash\((.+)\)", rule)
+    if bm:
+        body = bm.group(1).strip()
+        return body in ("*", ":*") or body.removesuffix(":*").split()[0] in _RUNS_ANY_COMMAND
+    am = re.fullmatch(r"command\((.+)\)", rule)
+    if am:
+        return am.group(1).strip() == "*" or am.group(1).split()[0] in _RUNS_ANY_COMMAND
     m = re.fullmatch(r"write_file\((.+)\)", rule)
     if not m:
         return False
