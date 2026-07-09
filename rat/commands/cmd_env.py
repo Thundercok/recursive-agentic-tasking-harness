@@ -20,7 +20,7 @@ from rat.commands.open_file import run_open
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
 from rat.quick_actions import Action, extract_actions
-from rat.secret_guard import Found, find_secrets, redact
+from rat.secret_guard import Found, find_secrets, redact, replace_secret
 from rat.store import project_slug
 from rat.style import C_ACCENT, C_DANGER, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
 
@@ -90,7 +90,7 @@ def guard_prompt(ctx: CommandContext, line: str, ask=input) -> str | None:
         names[f.value] = f"{saved} in .env" if saved else "key removed"
     rest = line
     for value, note in names.items():
-        rest = rest.replace(value, f"[{note}]")
+        rest = replace_secret(rest, value, f"[{note}]")
     if len(re.sub(r"\[[^\]]*\]", "", rest).split()) < 3:
         return None
     print(f"  {C_MUTED}sending without the key:{RESET} {rest}")

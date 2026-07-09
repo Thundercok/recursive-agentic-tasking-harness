@@ -66,7 +66,9 @@ def strip_ansi_and_progress(raw: str) -> str:
     cleaned = _ANSI_CSI_RE.sub("", cleaned)
     cleaned = _ANSI_ESC_RE.sub("", cleaned)
     out_lines: list[str] = []
-    for raw_line in cleaned.splitlines():
+    # split("\n"), not splitlines(): splitlines() also splits on "\r", so a progress bar's overwrites each became
+    # a line of their own and were never collapsed to the last one.
+    for raw_line in cleaned.replace("\r\n", "\n").split("\n"):
         if "\r" in raw_line:
             parts = [p for p in raw_line.split("\r") if p.strip()]
             raw_line = parts[-1] if parts else ""
@@ -93,6 +95,10 @@ def looks_like_log_or_tool_output(text: str) -> bool:
     return signals >= 4
 
 
+# (?!\w), not \b: after "%" a \b needs a word character next, so "progress 5%" lines never collapsed.
+_UNIT_NUM_RE = r"\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)(?!\w)"
+
+
 def _collapse_consecutive_repeats(lines: list[str]) -> tuple[list[str], int]:
     out: list[str] = []
     collapsed = 0
@@ -100,16 +106,16 @@ def _collapse_consecutive_repeats(lines: list[str]) -> tuple[list[str], int]:
     n = len(lines)
     while i < n:
         cur = lines[i]
-        norm = re.sub(r"\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)\b", "<N>", cur.strip())
+        norm = re.sub(_UNIT_NUM_RE, "<N>", cur.strip())
         run_len = 1
         while i + run_len < n:
-            nxt_norm = re.sub(r"\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)\b", "<N>", lines[i + run_len].strip())
+            nxt_norm = re.sub(_UNIT_NUM_RE, "<N>", lines[i + run_len].strip())
             if nxt_norm == norm and cur.strip():
                 run_len += 1
             else:
                 break
         if run_len >= 3:
-            out.append(f"{cur}  [×{run_len}]")
+            out.append(f"{lines[i + run_len - 1]}  [×{run_len}]")  # the last of a run is the latest progress
             collapsed += run_len - 1
         else:
             for k in range(run_len):

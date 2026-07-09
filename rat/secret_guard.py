@@ -80,7 +80,13 @@ def find_secrets(text: str) -> list[Found]:
     return found
 
 
+def replace_secret(text: str, value: str, label: str) -> str:
+    """Swap `value` for `label` only where it stands alone: a short URL password like "test" was also swapped
+    inside "tests", mangling the prompt the agent got."""
+    return re.sub(rf"(?<![A-Za-z0-9_]){re.escape(value)}(?![A-Za-z0-9_])", lambda _m: label, text)
+
+
 def redact(text: str, found: list[Found]) -> str:
     for f in found:
-        text = text.replace(f.value, f"[{f.name}]")
+        text = replace_secret(text, f.value, f"[{f.name}]")
     return text
