@@ -13,7 +13,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from rat.jsonio import atomic_write_json
+from rat.jsonio import atomic_write_json, file_lock
 
 SUBCHAT_AGENT = "subchat"   # agent name on the result-card turn added to the parent
 CARD_MAX_CHARS = 2000       # ~500 tokens
@@ -100,9 +100,10 @@ def create_subchat(store, project_dir: Path, parent_id: str, task: str) -> str:
     sub_id = f"s-{uuid.uuid4().hex[:6]}"
     title = next((ln.strip() for ln in task.splitlines() if ln.strip()), "subtask")
     store.rename_chat(project_dir, sub_id, f"↳ {title}"[:60])
-    links = load_links(store, project_dir)
-    links[sub_id] = {"parent": parent_id, "kind": "sub", "task": task.strip(), "status": "running"}
-    _save_links(store, project_dir, links)
+    with file_lock(_links_file(store, project_dir)):
+        links = load_links(store, project_dir)
+        links[sub_id] = {"parent": parent_id, "kind": "sub", "task": task.strip(), "status": "running"}
+        _save_links(store, project_dir, links)
     return sub_id
 
 
@@ -113,17 +114,19 @@ def create_brainstorm_chat(store, project_dir: Path, parent_id: str, topic: str)
     bid = f"b-{uuid.uuid4().hex[:6]}"
     title = next((ln.strip() for ln in topic.splitlines() if ln.strip()), "brainstorm")
     store.rename_chat(project_dir, bid, f"✦ {title}"[:60])
-    links = load_links(store, project_dir)
-    links[bid] = {"parent": parent_id, "kind": "brainstorm", "task": topic.strip() or "ideation", "status": "active"}
-    _save_links(store, project_dir, links)
+    with file_lock(_links_file(store, project_dir)):
+        links = load_links(store, project_dir)
+        links[bid] = {"parent": parent_id, "kind": "brainstorm", "task": topic.strip() or "ideation", "status": "active"}
+        _save_links(store, project_dir, links)
     return bid
 
 
 def set_status(store, project_dir: Path, sub_id: str, status: str) -> None:
-    links = load_links(store, project_dir)
-    if sub_id in links:
-        links[sub_id]["status"] = status
-        _save_links(store, project_dir, links)
+    with file_lock(_links_file(store, project_dir)):
+        links = load_links(store, project_dir)
+        if sub_id in links:
+            links[sub_id]["status"] = status
+            _save_links(store, project_dir, links)
 
 
 def sub_agent(parent_agent: str | None) -> str | None:

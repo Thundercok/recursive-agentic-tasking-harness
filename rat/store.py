@@ -14,7 +14,7 @@ from pathlib import Path
 
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
-from rat.jsonio import atomic_write_json
+from rat.jsonio import atomic_write_json, file_lock
 from rat.log import warn
 from rat.quota_store import QuotaCache
 
@@ -476,9 +476,10 @@ class WorkspaceStore(QuotaCache):
     def create_chat(self, project_dir: Path, state: WakeupState, title: str | None = None) -> str:
         cid = f"c-{uuid.uuid4().hex[:6]}"
         if title and title.strip():
-            titles = self._load_titles(project_dir)
-            titles[cid] = title.strip()[:60]
-            atomic_write_json(self._titles_file(project_dir), titles)
+            with file_lock(self._titles_file(project_dir)):
+                titles = self._load_titles(project_dir)
+                titles[cid] = title.strip()[:60]
+                atomic_write_json(self._titles_file(project_dir), titles)
         self.set_active_chat(project_dir, cid, state)
         return cid
 
@@ -495,15 +496,17 @@ class WorkspaceStore(QuotaCache):
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.touch()
             line = next((ln.strip() for ln in collapse(first_prompt).splitlines() if ln.strip()), "")
-            titles = self._load_titles(project_dir)
-            if line and chat_id not in titles:
-                titles[chat_id] = line[:52]
-                atomic_write_json(self._titles_file(project_dir), titles)
+            with file_lock(self._titles_file(project_dir)):
+                titles = self._load_titles(project_dir)
+                if line and chat_id not in titles:
+                    titles[chat_id] = line[:52]
+                    atomic_write_json(self._titles_file(project_dir), titles)
 
     def rename_chat(self, project_dir: Path, chat_id: str, new_title: str) -> None:
-        titles = self._load_titles(project_dir)
-        titles[chat_id] = new_title.strip()[:60]
-        atomic_write_json(self._titles_file(project_dir), titles)
+        with file_lock(self._titles_file(project_dir)):
+            titles = self._load_titles(project_dir)
+            titles[chat_id] = new_title.strip()[:60]
+            atomic_write_json(self._titles_file(project_dir), titles)
 
     def get_active_chat(self, project_dir: Path, state: WakeupState) -> str:
         slug = project_slug(project_dir)
