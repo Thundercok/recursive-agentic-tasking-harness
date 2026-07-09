@@ -73,7 +73,7 @@ def capture_diff(workdir: Path) -> str:
     if snap is not None:
         base = "HEAD" if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0 else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
         return diff_between(workdir, base, snap)
-    return _git(workdir, "diff", "HEAD").stdout
+    return _git(workdir, *_DIFF_ARGS, "HEAD").stdout
 
 
 def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
@@ -132,12 +132,19 @@ def snapshot_tree(workdir: Path) -> str | None:
         Path(tmp_index).unlink(missing_ok=True)
 
 
+# A diff RAT stores must re-apply with `git apply` whatever the user's git config says: diff.noprefix,
+# diff.external, diff.relative, mnemonicPrefix or color.diff=always each produced diffs /undo couldn't reverse
+# and the change ledger couldn't read.
+_DIFF_ARGS = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
+              "--src-prefix=a/", "--dst-prefix=b/", "-M")
+
+
 def diff_between(workdir: Path, before: str, after: str) -> str:
     """Unified diff of what changed between two snapshots (excludes changes that predate `before`).
 
     Binary files appear as one `Binary files ... differ` line, not base85 blobs, so the diff stays small.
     """
-    return _git(workdir, "diff", "-M", before, after).stdout
+    return _git(workdir, *_DIFF_ARGS, before, after).stdout
 
 
 def _drop_binary_stanzas(patch: str) -> str:
