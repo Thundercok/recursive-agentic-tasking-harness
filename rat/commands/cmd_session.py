@@ -515,7 +515,11 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
     elif rest.startswith("+task "):
         val = rest[6:].strip()
         if val:
-            key = f"t{len(store.get_session_state(ctx.cwd, chat_id=ctx.chat_id).open_tasks) + 1}"
+            st = store.get_session_state(ctx.cwd, chat_id=ctx.chat_id)
+            # Numbered past every task ever opened: counting only open ones reused t2 once t1 was done,
+            # and the new task replaced the open t2.
+            used = [int(k[1:]) for k in (*st.open_tasks, *st.completed_tasks) if k[:1] == "t" and k[1:].isdigit()]
+            key = f"t{max(used, default=0) + 1}"
             store.append_ledger_events(ctx.cwd, [StateEvent(turn_n, "task_open", key, val, "user")], chat_id=ctx.chat_id)
             print(f"{C_OK}  + open task [{key}]:{RESET} {val}")
     elif rest.startswith("done "):
