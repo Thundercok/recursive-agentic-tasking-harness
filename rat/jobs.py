@@ -27,6 +27,7 @@ from rat.jsonio import atomic_write_json
 TAIL_LINES = 40
 TAIL_CHARS = 4000
 START_GRACE_S = 60.0
+CANCEL_GRACE_S = 3.0
 _chat: ContextVar[tuple[str, str, str] | None] = ContextVar("rat_job_chat", default=None)
 
 
@@ -205,12 +206,43 @@ def cancel(job_id: str, jobs_dir: Path) -> bool:
         return False
     if not _alive(int(record["pid"])):
         return False
+    pgid = int(record["pid"])  # the supervisor starts its own session, so its pid is the job's process group
     try:
-        os.killpg(int(record["pid"]), signal.SIGTERM)
+        os.killpg(pgid, signal.SIGTERM)
     except OSError:
         return False
+    # A command that ignores SIGTERM would keep running with its record gone, out of reach of `rat job`.
+    deadline = time.monotonic() + CANCEL_GRACE_S
+    while time.monotonic() < deadline and _group_alive(pgid):
+        time.sleep(0.05)
+    if _group_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
     path.unlink(missing_ok=True)
     return True
+
+
+def _group_alive(pgid: int) -> bool:
+    """Whether any process of the group still runs. Zombies (an exited supervisor its parent has not reaped yet)
+    keep the group id taken but run nothing, so they do not count."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True, timeout=5,
+                             check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) == 2 and parts[0] == str(pgid) and not parts[1].startswith("Z"):
+            return True
+    return False
 
 
 USAGE = "usage: rat job run -- <command> | rat job list | rat job cancel <id>"

@@ -64,11 +64,25 @@ def find_async_handler(line: str) -> AsyncHandler | None:
     return _lookup(line, _ASYNC_EXACT, _ASYNC_WITH_ARGS)
 
 
+def command_failed(line: str, exc: Exception) -> CommandResult:
+    """One broken command (git missing, a bad file, a bug) must not end the whole session."""
+    from rat.log import warn
+    from rat.style import C_ERROR, RESET
+
+    name = line.split(" ", 1)[0]
+    warn("command %s failed", name)
+    print(f"{C_ERROR}  {name} failed: {type(exc).__name__}: {exc}{RESET}")
+    return CommandResult()
+
+
 def run_registered(line: str, ctx: CommandContext) -> CommandResult:
     handler = find_handler(line)
     if handler is None:
         return CommandResult(handled=False)
-    res = handler(line, ctx)
+    try:
+        res = handler(line, ctx)
+    except Exception as exc:  # noqa: BLE001
+        return command_failed(line, exc)
     return res if res is not None else CommandResult(handled=False)
 
 
