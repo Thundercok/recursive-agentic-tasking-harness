@@ -41,7 +41,7 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
     base_dir = parent_dir if parent_dir is not None else (repo_root / ".rat_worktrees")
     base_dir.mkdir(parents=True, exist_ok=True)
     if parent_dir is None:
-        _exclude_from_git(repo_root, "/.rat_worktrees/")
+        _exclude_from_git(repo_root, ".rat_worktrees/")  # any depth: RAT may run in a subfolder of the repo
     wt_path = base_dir / safe_id
 
     _run_git(repo_root, "worktree", "add", "-b", branch, str(wt_path), base_ref, check=True)

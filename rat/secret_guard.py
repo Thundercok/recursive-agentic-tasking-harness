@@ -33,6 +33,9 @@ _ASSIGN_RE = re.compile(
     re.IGNORECASE,
 )
 _PLACEHOLDER_RE = re.compile(r"^(?:\$\{?\w+\}?|<[^>]*>|x+|\*+|\.{3}.*|your[_\-].*|changeme|example.*)$", re.IGNORECASE)
+_CODE_REF_RE = re.compile(r"[A-Za-z_]{1,40}(?:\.[A-Za-z_]{1,40})+")  # no digits: JWTs and keys nearly always have some
+_IDENT_RE = re.compile(r"[A-Za-z_]+")
+_SECRET_WORD_RE = re.compile(r"secret|token|passw|api_?key|private_?key|access_?key", re.IGNORECASE)
 _GENERIC_RE = re.compile(r"[A-Za-z0-9._\-+=]{32,}")
 _HEX_RE = re.compile(r"[0-9a-fA-F\-]+")
 
@@ -66,6 +69,8 @@ def find_secrets(text: str) -> list[Found]:
         var, value = m.group(1), m.group(2)
         if value in seen or value.isdigit() or any(value in f.value for f in found) or _PLACEHOLDER_RE.match(value):
             continue
+        if _CODE_REF_RE.fullmatch(value) or (_IDENT_RE.fullmatch(value) and _SECRET_WORD_RE.search(value)):
+            continue  # `token = self.access_token`, `password: db_password`: code naming a secret, not one
         seen.add(value)
         found.append(Found(value, var.upper(), f"a secret ({var})"))
     if not found:
