@@ -33,10 +33,19 @@ def changed_files(last_diff: str, cwd: Path) -> list[str]:
 
     files = _diff_changed_files(last_diff) if last_diff.strip() else []
     if not files and (cwd / ".git").exists():
-        out = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, check=False).stdout
-        for ln in out.splitlines():
-            path = ln[3:].split(" -> ")[-1].strip().strip('"')
-            if path and not path.endswith("/"):
+        try:
+            out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=cwd, capture_output=True,
+                                 check=False, timeout=10).stdout.decode("utf-8", "surrogateescape")
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        entries = iter(out.split("\0"))
+        for ent in entries:
+            if len(ent) < 4:
+                continue
+            if ent[0] in "RC":
+                next(entries, None)  # -z puts a rename's old name in the next entry
+            path = ent[3:]
+            if not path.endswith("/"):
                 files.append(path)
     return [f for f in files if (cwd / f).is_file()]
 

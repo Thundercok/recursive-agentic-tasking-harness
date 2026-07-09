@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -157,27 +156,11 @@ def _browse_pick_path(start_dir: Path | None = None) -> Path | None:
         return nxt
 
 
-def _list_repo_files(cwd: Path, limit: int = 200) -> list[str]:
-    if (cwd / ".git").exists():
-        proc = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
-    files: list[str] = []
-    skip = {".git", ".venv", "node_modules", "__pycache__", ".build"}
-    for root, dirs, fnames in os.walk(cwd):
-        dirs[:] = [d for d in dirs if d not in skip]
-        for fn in fnames:
-            rel = os.path.relpath(os.path.join(root, fn), cwd)
-            files.append(rel)
-            if len(files) >= limit:
-                return files
-    return files
+def _list_repo_files(cwd: Path, limit: int | None = 200) -> list[str]:
+    from rat.commands.find_file import project_files
+
+    files = project_files(cwd)
+    return files if limit is None else files[:limit]
 
 
 def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
