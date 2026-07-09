@@ -209,6 +209,8 @@ def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int =
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
     )
     timed_out = False

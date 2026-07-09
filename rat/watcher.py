@@ -121,6 +121,8 @@ def _run_watch_cmd(cmd: str, workdir: Path, timeout: float = 120.0, tail_lines: 
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
     )
     timed_out = False
