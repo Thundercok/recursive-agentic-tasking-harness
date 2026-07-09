@@ -8,6 +8,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_AGENT` | `rat/turn_verify.py` |
 | `RAT_AGENTP_HOME` | `server/localPythonAi.ts` |
 | `RAT_AGENTP_PYTHON_BIN` | `server/localPythonAi.ts` |
+| `RAT_ALLOWED_HOSTS` | `server/requestGuard.test.ts`, `server/requestGuard.ts` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | `rat/quota_store.py` |
 | `RAT_BANDIT_COST` | `rat/learned_router.py` |
 | `RAT_BANDIT_DECAY` | `rat/learned_router.py` |
@@ -46,11 +47,11 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_MAX_MODEL_CALLS` | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | `rat/cost_backfill.py` |
 | `RAT_PREPAID_BALANCE_TOKENS` | `server/localStore.ts` |
-| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/ratCoreExecutors.ts` |
+| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/pythonRunner.test.ts`, `server/ratCoreExecutors.ts` |
 | `RAT_RESOURCE_POLICY` | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | `rat/subchat.py`, `rat/ui/blocks.py` |
 | `RAT_ROUTER` | `rat/commands/cmd_routing.py`, `rat/learned_router.py` |
-| `RAT_STATE_DIR` | `rat/config.py`, `server/debugTerminalPtyRoutes.ts` |
+| `RAT_STATE_DIR` | `rat/config.py`, `server/debugTerminalPtyRoutes.ts`, `server/pythonRunner.test.ts` |
 | `RAT_STICKY_ROUTING` | `rat/routing.py` |
 | `RAT_STUB_MODE` | `server/server.test.ts`, `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | `rat/subchat.py` |

@@ -35,13 +35,13 @@ _TEST_FAIL_RAW_RE = re.compile(
 )
 
 
-def last_test_outcome(evidence: str) -> Literal["pass", "fail", None]:
+def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
     """Outcome of the last test run in the log: the last line with a pass or fail marker decides.
 
     An agent often runs the tests, fixes the failure and runs them again in one turn; only the final run counts.
     A summary line with both ("1 failed, 3 passed") is a failure.
     """
-    outcome: Literal["pass", "fail", None] = None
+    outcome: Literal["pass", "fail"] | None = None
     for line in evidence.splitlines():
         if _TEST_FAIL_RAW_RE.search(line):
             outcome = "fail"
