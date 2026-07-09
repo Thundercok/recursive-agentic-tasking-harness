@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from rat import envfile, lifeline
-from rat.commands.find_file import SKIP_DIRS
+from rat.commands.find_file import SKIP_DIRS, project_files
 from rat.jsonio import atomic_write_json
 from rat.ledger import StateEvent
 
@@ -78,23 +78,36 @@ def load_watch_status(store, project_dir: Path) -> WatchStatus | None:
     return None
 
 
-def snapshot_mtimes(project_dir: Path, max_files: int = 4000) -> dict[str, int]:
+_LIST_TTL_S = 5.0
+_lists: dict[str, tuple[float, list[str]]] = {}
+
+
+def _watched_files(root: Path) -> list[str]:
+    """The project's files as git sees them (ignored ones left out), refreshed every few seconds. The old walk
+    stopped at 4000 files in folder order, so in a repo with generated or ignored files a source edit past the
+    cap never started a run."""
+    key = str(root)
+    hit = _lists.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < _LIST_TTL_S:
+        return hit[1]
+    files = [
+        f for f in project_files(root)
+        if not set(Path(f).parts[:-1]) & _WATCH_SKIP_DIRS and not f.endswith((".pyc", ".pyo", ".tmp"))
+    ]
+    _lists[key] = (now, files)
+    return files
+
+
+def snapshot_mtimes(project_dir: Path, max_files: int = 20000) -> dict[str, int]:
     out: dict[str, int] = {}
     root = project_dir.resolve()
-    count = 0
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in _WATCH_SKIP_DIRS]
-        for fn in filenames:
-            if fn.endswith((".pyc", ".pyo", ".tmp")):
-                continue
-            fp = os.path.join(dirpath, fn)
-            try:
-                out[fp] = os.stat(fp).st_mtime_ns
-            except OSError:
-                continue
-            count += 1
-            if count >= max_files:
-                return out
+    for rel in _watched_files(root)[:max_files]:
+        fp = os.path.join(root, rel)
+        try:
+            out[fp] = os.stat(fp).st_mtime_ns
+        except OSError:
+            continue
     return out
 
 
