@@ -115,7 +115,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         ? body.projectContext.activeLane.trim().toLowerCase()
         : null;
 
-    const hasGeminiKey = Boolean(getGeminiApiKey());
+    const hasGeminiKey = Boolean(deps.getAiClient || getGeminiApiKey());
 
     if (!hasGeminiKey) {
       const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
@@ -176,9 +176,11 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    // 'close' on the request fires as soon as its body has been read, so it says nothing about the client.
+    // The response closing before we end it does.
     let clientDisconnected = false;
-    req.on('close', () => {
-      clientDisconnected = true;
+    res.on('close', () => {
+      if (!res.writableEnded) clientDisconnected = true;
     });
 
     const writeEvent = (payload: Record<string, unknown>) => {
@@ -188,7 +190,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     };
 
     try {
-      const ai = getAiClient();
+      const ai = (deps.getAiClient ?? getAiClient)();
       const normalizedAttachments: Array<{
         name?: string;
         mimeType?: string;

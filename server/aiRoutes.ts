@@ -20,6 +20,8 @@ export interface AiRoutesDeps {
     stdinPayload?: unknown,
     timeoutMs?: number
   ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
+  /** Tests inject a fake Gemini client; production uses getAiClient(). */
+  getAiClient?: () => Pick<ReturnType<typeof getAiClient>, 'models'>;
 }
 
 export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
