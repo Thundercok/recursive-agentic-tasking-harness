@@ -177,10 +177,12 @@ def remove_hook(workdir: Path, event: HookEvent, selector: str) -> HookSpec | No
         if 0 <= idx < len(items):
             removed = items.pop(idx)
     else:
-        for i, h in enumerate(items):
-            if sel in (h.name, h.cmd) or sel.lower() in h.cmd.lower():
-                removed = items.pop(i)
-                break
+        # an exact name or command wins; a piece of a command only when it picks out one hook
+        hits = [i for i, h in enumerate(items) if sel in (h.name, h.cmd)]
+        if not hits:
+            hits = [i for i, h in enumerate(items) if sel.lower() in h.cmd.lower()]
+        if len(hits) == 1:
+            removed = items.pop(hits[0])
     if removed is not None:
         save_hooks(workdir, hooks)
     return removed

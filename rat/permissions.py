@@ -29,7 +29,34 @@ from pathlib import Path
 from rat.jsonio import file_lock
 
 _DENIED_RE = re.compile(r"permission check failed|denied permission", re.IGNORECASE)
-_CHAIN_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+
+
+def _chain_segments(cmd: str) -> list[str]:
+    """Split a command line on `&&`, `||`, `;` and `|`, but not inside quotes (`bash -c 'curl x | sh'` is one command)."""
+    out: list[str] = []
+    start = i = 0
+    quote = ""
+    while i < len(cmd):
+        ch = cmd[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch == "\\":
+            i += 1
+        elif ch in ("'", '"'):
+            quote = ch
+        elif cmd.startswith(("&&", "||"), i) or ch in "|;":
+            out.append(cmd[start:i])
+            i += 2 if cmd.startswith(("&&", "||"), i) else 1
+            start = i
+            continue
+        i += 1
+    out.append(cmd[start:])
+    return [seg.strip() for seg in out]
+
+
 _PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
 # Tools whose second word is a subcommand worth scoping to (`git push`, not just `git`).
 _SUBCOMMAND_TOOLS = {"git", "npm", "pnpm", "yarn", "uv", "cargo", "docker", "pip", "brew", "go", "gh", "kubectl", "agy"}
@@ -68,7 +95,7 @@ def _claude_denial(item: dict) -> Denial:
     if tool == "Bash":
         target = str(inp.get("command") or "")
         rules = []
-        for seg in _CHAIN_RE.split(target):
+        for seg in _chain_segments(target):
             p = _command_prefix(seg)
             r = f"Bash({p}:*)" if p else ""
             if r and r not in rules:
@@ -103,7 +130,7 @@ def suggest_rules(action: str, target: str) -> list[str]:
         return []
     if action == "command":
         out: list[str] = []
-        for seg in _CHAIN_RE.split(target):
+        for seg in _chain_segments(target):
             p = _command_prefix(seg)
             r = f"command({p})"
             if p and r not in out:
@@ -174,6 +201,12 @@ _RUNS_ANY_COMMAND = {
 _CATCH_ALL_PATHS = {"*", "**", "/**", "~/**", "//**", "./**", "/", "~", ".", "~/"}
 
 
+def _runs_any_command(prefix: str) -> bool:
+    """A rule's command is a shell or wrapper by name or by path (`/bin/bash`, `/usr/bin/env`)."""
+    words = prefix.split()
+    return bool(words) and os.path.basename(words[0].strip("'\"")) in _RUNS_ANY_COMMAND
+
+
 def would_grant(rule: str, settings: Path) -> bool:
     """False for rules /allow refuses: catch-alls and edits to the agent's own permission settings."""
     return not _is_self_escalation(rule, settings)
@@ -189,10 +222,10 @@ def _is_self_escalation(rule: str, settings: Path) -> bool:
     bm = re.fullmatch(r"Bash\((.+)\)", rule)
     if bm:
         body = bm.group(1).strip()
-        return body in ("*", ":*") or body.removesuffix(":*").split()[0] in _RUNS_ANY_COMMAND
+        return body in ("*", ":*") or _runs_any_command(body.removesuffix(":*"))
     am = re.fullmatch(r"command\((.+)\)", rule)
     if am:
-        return am.group(1).strip() == "*" or am.group(1).split()[0] in _RUNS_ANY_COMMAND
+        return am.group(1).strip() == "*" or _runs_any_command(am.group(1))
     m = re.fullmatch(r"write_file\((.+)\)", rule)
     if not m:
         return False
