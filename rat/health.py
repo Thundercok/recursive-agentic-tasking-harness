@@ -218,8 +218,12 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     if n == 0:
         return ChatHealth("ok", 0, 0, 0, 0, 0, 0, cap, cap, True, "fresh chat", score=100, syndrome="healthy")
 
-    corrections = sum(1 for t in turns[1:] if is_correction(t.prompt))
-    recent_corrections = sum(1 for t in turns[-4:] if is_correction(t.prompt)) if n > 1 else 0
+    # A check-fix retry is RAT's own prompt quoting the test log, not the user pushing back.
+    def _corrects(t: SessionTurn) -> bool:
+        return not t.prompt.startswith(CHECK_FIX_HEAD) and is_correction(t.prompt)
+
+    corrections = sum(1 for t in turns[1:] if _corrects(t))
+    recent_corrections = sum(1 for t in turns[-4:] if _corrects(t)) if n > 1 else 0
     window = turns[-8:]
     # A check-fix retry follows its failed attempt, so the pair counts once (via the attempt).
     recent_failures = sum(
