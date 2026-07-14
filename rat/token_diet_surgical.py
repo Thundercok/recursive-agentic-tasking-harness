@@ -279,6 +279,11 @@ def expand_surgical_attachments(
 
             if slice_spec is not None:
                 s_i, e_i = slice_spec
+                if s_i > len(all_lines):  # nothing there: say so, attach no empty slice, book no savings
+                    note = f"[{rel} has {len(all_lines)} lines; nothing at L{s_i}-{e_i}]"
+                    blocks.append(f"--- File: {rel}:{s_i}-{e_i} ---\n{note}")
+                    attached.append((p, 0, False))
+                    continue
                 e_i = min(len(all_lines), e_i)
                 body = "\n".join(f"L{idx}: {all_lines[idx - 1]}" for idx in range(s_i, e_i + 1))
                 blocks.append(f"--- File: {rel}:{s_i}-{e_i} ---\n{body}")
