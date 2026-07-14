@@ -56,7 +56,8 @@ _FILE_EDIT_CLAIM_RE = re.compile(
     r"fix(?:ed)?|patch(?:ed)?|delet(?:ed|e)|remov(?:ed|e)|sav(?:ed|e)|added\s+to|implemented\s+in)\b",
     re.IGNORECASE,
 )
-_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_./-])")
+# a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])")
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
 
         # (c) Numbers in claim must appear in raw logs
         for num in _NUMBER_RE.findall(claim):
-            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])", number_log):
+            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?!\d|\.\d)", number_log):
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")
 
