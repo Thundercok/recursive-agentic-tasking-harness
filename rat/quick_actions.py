@@ -93,7 +93,11 @@ def extract_actions(text: str, cwd: Path) -> list[Action]:
             add(files, f"{path}:{line}" if line else path)
 
     urls: list[str] = []
-    for u in _URL_RE.findall(text):
-        add(urls, u.rstrip(".,;:!?"))
+    for m in _URL_RE.finditer(text):
+        u = m.group(0).rstrip(".,;:!?")
+        wrap = re.search(r"[*_]*$", text[:m.start()]).group(0)  # **bold** or _italic_ markdown round the link
+        if wrap and u.endswith(wrap):
+            u = u[: -len(wrap)].rstrip(".,;:!?")
+        add(urls, u)
     return ([Action("env", v) for v in envs] + [Action("run", v) for v in runs]
             + [Action("file", v) for v in files] + [Action("open", v) for v in urls])

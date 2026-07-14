@@ -168,3 +168,11 @@ def test_do_opens_a_named_file_at_its_line(ctx, monkeypatch) -> None:
     monkeypatch.setattr(cmd_env, "open_in_editor", lambda target, cwd: opened.append((target, cwd)))
     dispatch_command("/do 1", ctx)
     assert opened == [("rat/engine.py:120", ctx.cwd)]
+
+
+def test_markdown_wrapped_links_drop_the_markers(tmp_path) -> None:
+    text = "See **https://console.anthropic.com/settings/keys** for a key, _https://x.io/y_ or __https://x.io/snake_case__."
+    assert [a.value for a in extract_actions(text, tmp_path)] == [
+        "https://console.anthropic.com/settings/keys", "https://x.io/y", "https://x.io/snake_case"]
+    assert [a.value for a in extract_actions("Plain https://x.io/snake_case_ here.", tmp_path)] == [
+        "https://x.io/snake_case_"]
