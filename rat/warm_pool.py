@@ -260,6 +260,9 @@ class WarmAgySession:
             self.close()
             exit_code = 130
 
+        if turn_total_tokens is None and calls_tokens > 0:
+            # Stopped before agy's result (turn cap, cancel, timeout): count the model calls already made.
+            turn_total_tokens = calls_tokens
         if not clean_response and streamed_parts:
             clean_response = "".join(streamed_parts).strip()
         if not reported_claims and clean_response:

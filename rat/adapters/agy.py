@@ -440,6 +440,9 @@ class AgyAdapter(AgentAdapter):
                 cache_read = step_cache_read
             if tokens is not None and (cache_read > 0 or saw_cache_field):
                 uncached_tokens = max(0, tokens - cache_read)
+            if tokens is None and calls_tokens > 0:
+                # Stopped before agy's result (turn cap, cancel, timeout): count the model calls already made.
+                tokens = calls_tokens
             wall = round(time.perf_counter() - t0, 3)
             return AgentResult(
                 stdout=stdout_text,
