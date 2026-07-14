@@ -746,7 +746,6 @@ export function optimizeChatTurnForCacheAndDiet(opts: {
 
   // Track SHA fingerprints across turns in this conversation window
   const seenTurnHashes = new Map<string, number>();
-  const seenAttachmentHashes = new Map<string, { turnIdx: number; tokens: number }>();
 
   const makeEvent = (
     strategy: DietStrategyId,
@@ -807,19 +806,19 @@ export function optimizeChatTurnForCacheAndDiet(opts: {
           const body = rawBody.trim();
           const blockOrigToks = estimateTokens(fullMatch);
           const fp = fingerprintText(`${fname}:${body}`);
-          const prev = seenAttachmentHashes.get(fname);
+          // The turn that carried this exact name + content, not just the last file with this name.
+          const prevTurn = seenTurnHashes.get(`att:${fp}`);
 
-          if (prev && prev.tokens >= 45 && fingerprintText(`${fname}:${body}`) === fp && seenTurnHashes.get(`att:${fp}`) !== undefined) {
-            const ref = `File: ${fname}\n[unchanged since turn #${prev.turnIdx + 1} · ref:${fp} · ~${prev.tokens} tok omitted]`;
+          if (prevTurn !== undefined && blockOrigToks >= 45) {
+            const ref = `File: ${fname}\n[unchanged since turn #${prevTurn + 1} · ref:${fp} · ~${blockOrigToks} tok omitted]`;
             const saved = Math.max(0, blockOrigToks - estimateTokens(ref));
             if (saved > 15) {
               dedupSavedTokens += saved;
-              makeEvent('cache_dedup', fname, blockOrigToks, estimateTokens(ref), saved, detectCodeLanguage(fname), `deduped vs turn #${prev.turnIdx + 1}`);
+              makeEvent('cache_dedup', fname, blockOrigToks, estimateTokens(ref), saved, detectCodeLanguage(fname), `deduped vs turn #${prevTurn + 1}`);
               return ref;
             }
           }
 
-          seenAttachmentHashes.set(fname, { turnIdx: idx, tokens: blockOrigToks });
           seenTurnHashes.set(`att:${fp}`, idx);
 
           // Multi-lang code slicing for large attached code files
