@@ -57,7 +57,8 @@ export function cosineSimilarity(a: Map<string, number>, b: Map<string, number>)
 }
 
 function extractSnippet(text: string, queryTokens: string[], maxLen = 220): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
+  // NFC first: folding strips combining marks, so on NFD text the folded index would land before the hit.
+  const clean = text.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   const folded = foldVietnamese(clean);
   let bestPos = -1;
