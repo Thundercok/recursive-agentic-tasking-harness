@@ -201,7 +201,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         ...m,
         undoState: { status: 'checking', message: 'Dry-running git apply --reverse…' },
       }));
-      const res = await requestUndoPatch(patch, false);
+      const taskId = activeConversation.messages.find((m) => m.id === messageId)?.execution?.taskId;
+      const res = await requestUndoPatch(patch, false, taskId);
       updateMessageInConversation(convId, messageId, (m) => ({
         ...m,
         undoState: {
@@ -221,7 +222,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         ...m,
         undoState: { status: 'checking', message: 'Reverting patch…' },
       }));
-      const res = await requestUndoPatch(patch, true);
+      const taskId = activeConversation.messages.find((m) => m.id === messageId)?.execution?.taskId;
+      const res = await requestUndoPatch(patch, true, taskId);
       updateMessageInConversation(convId, messageId, (m) => ({
         ...m,
         undoState: {

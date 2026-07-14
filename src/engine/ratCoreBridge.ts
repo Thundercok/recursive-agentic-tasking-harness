@@ -10,15 +10,17 @@ import { normalizePrepaidQuota, normalizeRatCoreDietSavings } from './ratCoreNor
 export * from './ratCoreTypes';
 export * from './ratCoreNormalizers';
 
+/** `taskId` names the run whose diff to undo; without it the server takes the newest run whose diff starts with `patch`. */
 export async function requestUndoPatch(
   patch: string,
-  apply: boolean
+  apply: boolean,
+  taskId?: string
 ): Promise<RatCoreUndoResponse> {
   try {
     const resp = await fetch('/api/rat-core/undo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patch, apply }),
+      body: JSON.stringify({ patch, apply, ...(taskId ? { taskId } : {}) }),
     });
     const data = (await resp.json().catch(() => null)) as Partial<RatCoreUndoResponse> | null;
     if (!data) {
