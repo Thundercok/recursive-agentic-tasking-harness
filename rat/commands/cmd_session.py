@@ -381,7 +381,7 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
     pcfg = ctx.sessions.get_config(ctx.cwd, parent_id)
     agent = subchat.sub_agent(pcfg.agent)
     cfg = replace(pcfg, agent=agent, model=pcfg.model if agent == pcfg.agent else None, effort="low")
-    ctx.sessions.set_config(ctx.cwd, sub_id, cfg)
+    ctx.sessions.set_config(ctx.cwd, sub_id, cfg, as_default=False)
     ctx.runtime.submit(ctx.cwd, sub_id, subchat.subchat_framing(task), config=cfg)
     _invalidate_toolbar_cache()
     print(f"{C_ACCENT}  ↳ subchat {sub_id} started on {agent or 'auto'} · result lands here · ^O to watch{RESET}")
@@ -460,7 +460,7 @@ def _cmd_brainstorm(line: str, ctx: CommandContext) -> CommandResult | None:
     bid = subchat.create_brainstorm_chat(store, ctx.cwd, origin, arg or "ideation")
     pcfg = ctx.sessions.get_config(ctx.cwd, origin)
     cfg = replace(pcfg, mode="architect")
-    ctx.sessions.set_config(ctx.cwd, bid, cfg)
+    ctx.sessions.set_config(ctx.cwd, bid, cfg, as_default=False)
     ctx.chat_id = bid
     store.set_active_chat(ctx.cwd, bid, ctx.sessions.state)
     _invalidate_toolbar_cache()

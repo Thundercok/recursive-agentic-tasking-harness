@@ -17,6 +17,7 @@ _SECRET_EXACT_NAMES = {
     ".npmrc",
     ".pypirc",
     ".netrc",
+    ".pgpass",
     ".htpasswd",
     "id_rsa",
     "id_ed25519",
@@ -38,7 +39,7 @@ def is_blocked_secret_path(rel_or_path: str | Path) -> bool:
         low = part.lower()
         if low in _SAFE_ENV_TEMPLATES:
             continue
-        if low == ".env" or low.startswith(".env.") or low.endswith(".env"):
+        if low.startswith(".env") or low.endswith(".env"):  # .env, .env.local, direnv's .envrc ...
             return True
         if low in _SECRET_EXACT_NAMES or low.startswith(("id_rsa", "id_ed25519", "id_ecdsa")):
             return True
