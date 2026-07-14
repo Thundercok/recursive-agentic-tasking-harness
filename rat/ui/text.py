@@ -114,13 +114,17 @@ def diff_file_stats(diff_text: str) -> list[tuple[str, int, int]]:
     """(path, inserted, deleted) per file, in diff order: the order the turn card numbers them."""
     stats: dict[str, list[int]] = {}
     cur: list[int] | None = None
+    in_header = True  # "--- a/x" / "+++ b/x" are headers only before a file's first @@
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
             path = diff_git_path(ln)
             cur = stats.setdefault(path, [0, 0]) if path and path != "/dev/null" else None
-        elif cur is not None and ln.startswith("+") and not ln.startswith("+++"):
+            in_header = True
+        elif ln.startswith("@@"):
+            in_header = False
+        elif cur is not None and not in_header and ln.startswith("+"):
             cur[0] += 1
-        elif cur is not None and ln.startswith("-") and not ln.startswith("---"):
+        elif cur is not None and not in_header and ln.startswith("-"):
             cur[1] += 1
     return [(p, a, d) for p, (a, d) in stats.items()]
 
@@ -212,12 +216,16 @@ def diff_stats(diff_text: str) -> tuple[int, int, int]:
     """Return (files_changed, insertions, deletions) from a unified git diff."""
     files: set[str] = set()
     adds = dels = 0
+    in_header = True  # "--- a/x" / "+++ b/x" are headers only before a file's first @@
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
             files.add(ln)
-        elif ln.startswith("+") and not ln.startswith("+++"):
+            in_header = True
+        elif ln.startswith("@@"):
+            in_header = False
+        elif not in_header and ln.startswith("+"):
             adds += 1
-        elif ln.startswith("-") and not ln.startswith("---"):
+        elif not in_header and ln.startswith("-"):
             dels += 1
     return len(files), adds, dels
 

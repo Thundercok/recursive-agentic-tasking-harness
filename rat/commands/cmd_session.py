@@ -248,8 +248,11 @@ def _cmd_recall(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     target = next(
         (c for c in arch if q and (q.lower() in c.chat_id.lower() or q.lower() in c.title.lower())),
-        arch[0],
+        None if q else arch[0],
     )
+    if target is None:
+        print(f"{C_MUTED}  no archived chat matches `{q}` · /archived lists them{RESET}")
+        return CommandResult()
     pkt = store.export_chat_context(ctx.cwd, target.chat_id)
     turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
     store.append_ledger_events(
