@@ -146,6 +146,55 @@ def _collapse_consecutive_repeats(lines: list[str]) -> tuple[list[str], int]:
     return out, collapsed
 
 
+_LONG_LINE_CAP = 200
+
+
+def _fit_char_cap(lines: list[str], max_chars: int, label: str) -> tuple[str, int]:
+    """Fit `lines` under `max_chars`: shorten long context lines, then drop context lines (nearest the middle
+    last kept), always keeping error/summary lines. Returns `(text, context_lines_dropped)`."""
+    important = [bool(_IMPORTANT_LINE_RE.search(ln) or _SUMMARY_LINE_RE.search(ln)) for ln in lines]
+    lines = [
+        ln if imp or len(ln) <= _LONG_LINE_CAP else ln[:_LONG_LINE_CAP] + " …"
+        for ln, imp in zip(lines, important)
+    ]
+    text = "\n".join(lines).strip()
+    if len(text) <= max_chars:
+        return text, 0
+
+    keep = {i for i, imp in enumerate(important) if imp}
+    marker_room = 70 * (len(keep) + 2)
+    budget = max_chars - marker_room - sum(len(lines[i]) + 1 for i in keep)
+    lo, hi = 0, len(lines) - 1
+    from_head = True
+    while lo <= hi and budget > 0:
+        i = lo if from_head else hi
+        if i not in keep:
+            if len(lines[i]) + 1 > budget:
+                break
+            keep.add(i)
+            budget -= len(lines[i]) + 1
+        if from_head:
+            lo += 1
+        else:
+            hi -= 1
+        from_head = not from_head
+
+    out: list[str] = []
+    gap = dropped = 0
+    for i, ln in enumerate(lines):
+        if i in keep:
+            if gap:
+                out.append(f"... [omitted {gap} lines — use /raw to inspect full {label}] ...")
+                gap = 0
+            out.append(ln)
+        else:
+            gap += 1
+            dropped += 1
+    if gap:
+        out.append(f"... [omitted {gap} lines — use /raw to inspect full {label}] ...")
+    return "\n".join(out).strip(), dropped
+
+
 def compress_tool_output(
     raw_text: str,
     *,
@@ -269,6 +318,11 @@ def compress_tool_output(
         filtered = framed
 
     compact = "\n".join(filtered).strip()
+    if len(compact) > max_chars:
+        # Long lines: a plain head/tail character cut would drop failures in the middle. Shorten and then drop
+        # context lines first, keeping every error/summary line.
+        compact, dropped = _fit_char_cap(filtered, max_chars, label)
+        omitted_lines += dropped
     if len(compact) > max_chars:
         head = compact[: max_chars // 2].rstrip()
         tail = compact[-(max_chars // 2 - 120) :].lstrip()

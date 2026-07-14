@@ -165,7 +165,12 @@ def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
         return {}
     out: dict[str, list[tuple[int, int]]] = {}
     diff_txt = ""
-    for cmd in (["git", "diff", "--unified=0", "HEAD"], ["git", "diff", "--unified=0"]):
+    # Fixed output format: the user's diff.noprefix / color.diff / external diff tool must not change what we parse.
+    base = [
+        "git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff",
+        "--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
+    ]
+    for cmd in ([*base, "HEAD"], base):
         try:
             proc = subprocess.run(cmd, cwd=str(workdir), capture_output=True, text=True, timeout=0.4, check=False)
             if proc.returncode == 0:
@@ -177,7 +182,9 @@ def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
         return out
     cur_rel = ""
     for ln in diff_txt.splitlines():
-        if ln.startswith("+++ b/"):
+        if ln.startswith("diff --git ") or ln.startswith("+++ /dev/null"):
+            cur_rel = ""  # a new file section; a deleted file has no new-side lines
+        elif ln.startswith("+++ b/"):
             cur_rel = ln[6:].strip()
         elif ln.startswith("@@ ") and cur_rel:
             m = _DIFF_HUNK_RE.match(ln)
