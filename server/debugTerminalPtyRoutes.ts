@@ -739,7 +739,14 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
 
           session.lastActivityAt = Date.now();
           if (msg.t === 'in' && typeof msg.d === 'string' && msg.d.length > 0) {
-            if (Buffer.byteLength(msg.d, 'utf8') > MAX_INPUT_BYTES) return;
+            if (Buffer.byteLength(msg.d, 'utf8') > MAX_INPUT_BYTES) {
+              // Say so instead of dropping the input without a word.
+              sendWsJson(ws, {
+                t: 'error',
+                message: `Input over ${MAX_INPUT_BYTES / 1024} KB was not sent to the shell.`,
+              });
+              return;
+            }
             sendBridgeFrame(session.proc, {
               t: 'in',
               d: Buffer.from(msg.d, 'utf8').toString('base64'),

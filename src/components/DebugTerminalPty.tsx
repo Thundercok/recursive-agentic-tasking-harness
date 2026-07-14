@@ -13,7 +13,12 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import { createPtyInputQueue, type PtyInputQueue } from '../engine/ptyInputQueue';
+import {
+  PTY_MAX_INPUT_BYTES,
+  createPtyInputQueue,
+  splitPtyInputByBytes,
+  type PtyInputQueue,
+} from '../engine/ptyInputQueue';
 import { isScrolledNearBottom } from '../engine/ansiRenderer';
 
 export type TerminalThemeMode = 'light' | 'dark';
@@ -213,7 +218,10 @@ export const DebugTerminalPty = forwardRef<DebugTerminalPtyHandle, DebugTerminal
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(JSON.stringify({ t: 'in', d: data }));
+          // The server rejects any message over 8 KB, so send a big paste in pieces.
+          for (const piece of splitPtyInputByBytes(data, PTY_MAX_INPUT_BYTES)) {
+            ws.send(JSON.stringify({ t: 'in', d: piece }));
+          }
           return;
         } catch {
           // Fall through to FIFO HTTP POST queue
