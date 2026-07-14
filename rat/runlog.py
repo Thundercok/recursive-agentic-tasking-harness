@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
@@ -46,15 +47,22 @@ def append_entry(log_path: Path, entry: RunLogEntry) -> RunLogEntry:
     stamped = entry.with_timestamp()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(asdict(stamped), ensure_ascii=False) + "\n"
-    with log_path.open("a", encoding="utf-8") as f:
-        try:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)  # one writer at a time across processes
-        except (ImportError, OSError):
-            pass
-        f.write(line)
-        f.flush()
-    return stamped
+    while True:
+        with log_path.open("a", encoding="utf-8") as f:
+            try:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX)  # one writer at a time across processes
+            except (ImportError, OSError):
+                pass
+            # `/cost backfill` may have replaced the file while this waited for the lock: write to the new one.
+            try:
+                if os.fstat(f.fileno()).st_ino != os.stat(log_path).st_ino:
+                    continue
+            except OSError:
+                pass
+            f.write(line)
+            f.flush()
+        return stamped
 
 
 def read_entries(log_path: Path, last: int = 0) -> list[RunLogEntry]:

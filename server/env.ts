@@ -45,20 +45,9 @@ export const HOST = defaultHost();
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
-export const ALLOWED_RAT_COMMANDS = new Set([
-  'status',
-  'search',
-  'ask-file',
-  'papers',
-  'runs',
-  'label',
-  'labels',
-  'tool',
-  'tasks',
-  'review',
-  'native-sync',
-  'doctor',
-]);
+// Only real read-only subcommands of `python -m rat` (rat/cli.py). Anything else is an argparse error there;
+// `/rat search`, `dedup`, `tools` and `help` run in the browser (BROWSER_ONLY_COMMANDS in slashCommands.ts).
+export const ALLOWED_RAT_COMMANDS = new Set(['status', 'vitals', 'efficiency', 'history']);
 
 export const JSON_VIEW_COMMANDS = new Set(['runs', 'papers', 'label', 'labels', 'tool', 'tasks']);
 
