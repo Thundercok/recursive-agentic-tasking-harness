@@ -78,3 +78,68 @@ def test_multiline_template_literal_does_not_close_enclosing_block() -> None:
     assert spans["Widget.draw"] == (14, 17)
     assert spans["Widget.size"] == (18, 20)
     assert spans["last"] == (23, 25)
+
+
+def test_braces_inside_parameter_list_do_not_end_the_function() -> None:
+    src = (
+        "export function Button({ label, onClick }: Props) {\n"
+        "  const cls = \"btn\";\n"
+        "  return <button className={cls} onClick={onClick}>{label}</button>;\n"
+        "}\n"
+        "\n"
+        "function retry(opts: { tries: number }) {\n"
+        "  for (let i = 0; i < opts.tries; i++) {\n"
+        "    attempt();\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "export function Card({\n"
+        "  title,\n"
+        "}: CardProps) {\n"
+        "  useEffect(() => {\n"
+        "    load();\n"
+        "  }, []);\n"
+        "  return title;\n"
+        "}\n"
+        "\n"
+        "export const Memo = memo(function Memo() {\n"
+        "  const a = 1;\n"
+        "  return a;\n"
+        "});\n"
+    )
+    spans = _spans(src, "typescript")
+    assert spans["Button"] == (1, 4)
+    assert spans["retry"] == (6, 10)
+    assert spans["Card"] == (12, 19)
+    assert spans["Memo"] == (21, 24)
+    got = extract_multilang_symbol(src, "Button", "typescript")
+    assert got is not None and got[:2] == (1, 4)
+
+
+def test_multiline_inline_param_type_does_not_end_the_function() -> None:
+    src = (
+        "function TabButton({\n"
+        "  active,\n"
+        "  label,\n"
+        "}: {\n"
+        "  active: boolean;\n"
+        "  label: string;\n"
+        "}) {\n"
+        "  return label;\n"
+        "}\n"
+    )
+    assert _spans(src, "typescript")["TabButton"] == (1, 9)
+
+
+def test_inline_object_return_type_does_not_end_the_function() -> None:
+    src = (
+        "export function build(opts: {\n"
+        "  raw: string;\n"
+        "}): {\n"
+        "  messages: Array<{ role: string }>;\n"
+        "} {\n"
+        "  const { raw } = opts;\n"
+        "  return { messages: [] };\n"
+        "}\n"
+    )
+    assert _spans(src, "typescript")["build"] == (1, 8)

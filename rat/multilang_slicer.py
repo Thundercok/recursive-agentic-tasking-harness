@@ -159,27 +159,49 @@ def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800, langu
     in_block_comment = False
     in_template = False
     limit = min(len(lines), start_idx + max_scan)
+    # Inside parentheses, a `{` right after `(` `,` `:` `=` `[` is a destructuring pattern, inline object type
+    # or object literal (`({ a, b }: Props)`, `opts: { n: number }`), not a body: it and its `}` don't count.
+    # Likewise an inline return type (`): { ok: boolean } {`) before the body opens.
+    paren = 0
+    prev = ""
+    opened: list[bool] = []  # per open `{`: does it count toward `depth`?
 
     for idx in range(start_idx, limit):
         clean, in_block_comment, in_template = _strip_comments_and_strings_line(
             lines[idx], in_block_comment, language, in_template
         )
         for ch in clean:
-            if ch == "{":
-                depth += 1
-                saw_open = True
+            if ch == "(":
+                paren += 1
+            elif ch == ")":
+                paren = max(0, paren - 1)
+            elif ch == "{":
+                counts = not (
+                    (opened and not opened[-1])  # nested inside a pattern/type/literal brace
+                    or (paren > 0 and prev in ("(", ",", ":", "=", "["))
+                    or (not saw_open and prev == ":")
+                )
+                opened.append(counts)
+                if counts:
+                    depth += 1
+                    saw_open = True
             elif ch == "}":
+                if opened and not opened.pop():
+                    prev = ch
+                    continue
                 if depth > 0:
                     depth -= 1
                 if saw_open and depth == 0:
                     return idx + 1
+            if not ch.isspace():
+                prev = ch
         # Single-line type alias / arrow expression without braces ending with ';'
-        if not saw_open and idx > start_idx and clean.rstrip().endswith(";"):
+        if not saw_open and not opened and idx > start_idx and clean.rstrip().endswith(";"):
             return idx + 1
         if not saw_open and idx == start_idx and clean.rstrip().endswith(";"):
             return idx + 1
         # Stop scanning if an unbraced expression ends cleanly after a few lines
-        if not saw_open and idx - start_idx >= 6 and not clean.strip():
+        if not saw_open and not opened and idx - start_idx >= 6 and not clean.strip():
             return idx
 
     return min(len(lines), start_idx + 1)

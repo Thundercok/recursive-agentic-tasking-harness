@@ -246,7 +246,9 @@ def build_working_set_seed(
     seen: set[str] = set()
 
     for rel in files[-5:]:
-        norm = rel.strip().lstrip("./")
+        norm = rel.strip()
+        while norm.startswith("./"):  # only a "./" prefix: .github/ and .eslintrc.js keep their dot
+            norm = norm[2:]
         if not norm or norm in seen:
             continue
         seen.add(norm)
