@@ -11,7 +11,7 @@ from rat.ui.text import diff_stats
 from rat.runtime import format_step_phrase
 from rat.session import session_key
 from rat.ui import _print_color_diff, render_markdown_ansi
-from rat.worktree import undo_patch
+from rat.worktree import git_toplevel, undo_patch
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
@@ -56,8 +56,9 @@ def _cmd_diff(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
-    if not diff_txt and (ctx.cwd / ".git").exists():
-        proc = subprocess.run(["git", "diff"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False)
+    root = git_toplevel(ctx.cwd) if not diff_txt else None
+    if root is not None:
+        proc = subprocess.run(["git", "diff"], cwd=str(root), capture_output=True, text=True, check=False)
         diff_txt = proc.stdout.strip()
     if diff_txt:
         _print_color_diff(diff_txt)
@@ -147,10 +148,11 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/review")
 def _cmd_review(line: str, ctx: CommandContext) -> CommandResult | None:
-    if not (ctx.cwd / ".git").exists():
+    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
+    if root is None:
         print(f"{C_WARN}  /review requires a git repository{RESET}")
         return CommandResult()
-    diff_txt = review_diff(ctx.cwd)
+    diff_txt = review_diff(root)
     if not diff_txt:
         print(f"{C_MUTED}  no changes to review{RESET}")
         return CommandResult()
@@ -199,7 +201,8 @@ def default_base(cwd) -> str:
 def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
     """Draft a PR title and body from the branch's commits vs the base branch, with local Ollama (0 cloud tokens).
     Prints the draft only; nothing is pushed or opened."""
-    if not (ctx.cwd / ".git").exists():
+    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
+    if root is None:
         print(f"{C_WARN}  /prdraft requires a git repository{RESET}")
         return CommandResult()
     base = line[len("/prdraft"):].strip() or default_base(ctx.cwd)
@@ -241,7 +244,8 @@ def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/commit")
 def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
-    if not (ctx.cwd / ".git").exists():
+    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
+    if root is None:
         print(f"{C_WARN}  /commit requires a git repository{RESET}")
         return CommandResult()
     proc = subprocess.run(["git", "diff", "--staged"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False)
@@ -286,12 +290,13 @@ def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/undo", "/u")
 def _cmd_undo(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    if not (ctx.cwd / ".git").exists():
+    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
+    if root is None:
         print(f"{C_WARN}  /undo requires a git repository{RESET}")
         return CommandResult()
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
-    ok, msg = undo_patch(ctx.cwd, diff_txt)
+    ok, msg = undo_patch(root, diff_txt)
     if not ok:
         print(f"{C_WARN}  cannot undo: {msg}{RESET}")
         return CommandResult()
@@ -299,7 +304,7 @@ def _cmd_undo(line: str, ctx: CommandContext) -> CommandResult | None:
     if input("  Revert exactly these changes? [y/N] ").strip().lower() != "y":
         print(f"{C_MUTED}  undo cancelled{RESET}")
         return CommandResult()
-    ok, msg = undo_patch(ctx.cwd, diff_txt, apply=True)
+    ok, msg = undo_patch(root, diff_txt, apply=True)
     print(f"{C_WARN}  ↺ reverted last turn{RESET}" if ok else f"{C_ERROR}  undo failed: {msg}{RESET}")
     return CommandResult()
 

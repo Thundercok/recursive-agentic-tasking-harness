@@ -31,8 +31,11 @@ def changed_files(last_diff: str, cwd: Path) -> list[str]:
     """Files the last turn touched; if it touched none, the working tree's changed files."""
     from rat.ui import _diff_changed_files
 
+    from rat.worktree import git_toplevel
+
     files = _diff_changed_files(last_diff) if last_diff.strip() else []
-    if not files and (cwd / ".git").exists():
+    root = git_toplevel(cwd) if not files else None
+    if root is not None:
         try:
             out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=cwd, capture_output=True,
                                  check=False, timeout=10).stdout.decode("utf-8", "surrogateescape")
@@ -44,9 +47,9 @@ def changed_files(last_diff: str, cwd: Path) -> list[str]:
                 continue
             if ent[0] in "RC":
                 next(entries, None)  # -z puts a rename's old name in the next entry
-            path = ent[3:]
+            path = ent[3:]  # relative to the repo's top folder, which may sit above cwd
             if not path.endswith("/"):
-                files.append(path)
+                files.append(os.path.relpath(root / path, cwd.resolve()))
     return [f for f in files if (cwd / f).is_file()]
 
 

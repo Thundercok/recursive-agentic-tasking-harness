@@ -105,6 +105,13 @@ def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.Comp
     )
 
 
+def git_toplevel(workdir: Path) -> Path | None:
+    """The repo's top folder when `workdir` is inside a git work tree (a subfolder too), else None."""
+    proc = _git(workdir, "rev-parse", "--show-toplevel")
+    top = proc.stdout.strip()
+    return Path(top) if proc.returncode == 0 and top else None
+
+
 def snapshot_tree(workdir: Path) -> str | None:
     """Return a git tree SHA capturing tracked and untracked files as they are now.
 

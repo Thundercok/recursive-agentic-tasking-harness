@@ -14,7 +14,7 @@ from rat.ledger import StateEvent
 from rat.runlog import read_entries
 from rat.session import session_key
 from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi
-from rat.worktree import undo_patch
+from rat.worktree import git_toplevel, undo_patch
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
@@ -574,11 +574,12 @@ def _cmd_rewind(line: str, ctx: CommandContext) -> CommandResult | None:
     _invalidate_toolbar_cache()
     print(f"{C_WARN}  ↺ rewound {len(popped)} turn(s) & cleared upstream memory{RESET}")
     diffs = [t.diff for t in popped if t.diff.strip()]
-    if diffs and (ctx.cwd / ".git").exists():
+    root = git_toplevel(ctx.cwd) if diffs else None  # rat may run in a subfolder of the repo
+    if root is not None:
         if input("  Revert file changes from rewound turn(s)? [y/N] ").strip().lower() == "y":
             done = 0
             for d_txt in reversed(diffs):
-                ok, msg = undo_patch(ctx.cwd, d_txt, apply=True)
+                ok, msg = undo_patch(root, d_txt, apply=True)
                 if not ok:
                     # Older turns' changes sit under this one, so stop rather than half-revert them.
                     first = (msg.splitlines() or ["the files changed since"])[0]
