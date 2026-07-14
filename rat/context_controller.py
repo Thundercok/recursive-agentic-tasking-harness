@@ -16,6 +16,7 @@ from rat.health import ChatHealth
 from rat.lanes import canonical
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
+from rat.token_diet_surgical import _python_ast_outline
 from rat.vitals import estimate_tokens
 
 Action = Literal["keep", "cold_reset", "surgical_reset", "isolate_subchat"]
@@ -266,7 +267,9 @@ def build_working_set_seed(
         if not text.strip():
             continue
         lang = detect_language(cand)
-        if lang:
+        if lang == "python":
+            body = _python_ast_outline(text, prompt_words, max_bodies=1)
+        elif lang != "text":
             body = multilang_code_outline(text, lang, prompt_words, max_bodies=1)
         else:
             lines = text.splitlines()
