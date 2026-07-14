@@ -18,6 +18,8 @@ interface PrepaidQuotaDiskState {
   breakdown: Record<PrepaidUsageSource, number>;
   recentEvents: PrepaidUsageEvent[];
   cycleStartedAt: string;
+  /** Set by "Reset usage": only rat run-log calls from then on count toward the meter. */
+  usageResetAt?: string;
   updatedAt: string;
 }
 
@@ -39,6 +41,8 @@ export interface LocalStoreDeps {
     stdinPayload?: unknown,
     timeoutMs?: number
   ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
+  /** Tests point the prepaid ledger at a temp file; production uses .rat_prepaid_quota.json in the repo root. */
+  prepaidQuotaFile?: string;
 }
 
 const PREPAID_QUOTA_FILE = resolveContainedPath('.rat_prepaid_quota.json');
@@ -71,12 +75,12 @@ function createInitialPrepaidState(): PrepaidQuotaDiskState {
   };
 }
 
-function loadPrepaidQuotaDisk(): PrepaidQuotaDiskState {
-  if (!fs.existsSync(PREPAID_QUOTA_FILE)) {
+function loadPrepaidQuotaDisk(file: string = PREPAID_QUOTA_FILE): PrepaidQuotaDiskState {
+  if (!fs.existsSync(file)) {
     return createInitialPrepaidState();
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(PREPAID_QUOTA_FILE, 'utf8')) as Partial<PrepaidQuotaDiskState>;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<PrepaidQuotaDiskState>;
     const base = createInitialPrepaidState();
     const balanceTokens =
       typeof raw.balanceTokens === 'number' && Number.isFinite(raw.balanceTokens) && raw.balanceTokens >= 10_000
@@ -103,6 +107,7 @@ function loadPrepaidQuotaDisk(): PrepaidQuotaDiskState {
       },
       recentEvents,
       cycleStartedAt: typeof raw.cycleStartedAt === 'string' ? raw.cycleStartedAt : base.cycleStartedAt,
+      ...(typeof raw.usageResetAt === 'string' ? { usageResetAt: raw.usageResetAt } : {}),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
     };
   } catch {
@@ -110,9 +115,9 @@ function loadPrepaidQuotaDisk(): PrepaidQuotaDiskState {
   }
 }
 
-function savePrepaidQuotaDisk(state: PrepaidQuotaDiskState): void {
+function savePrepaidQuotaDisk(state: PrepaidQuotaDiskState, file: string = PREPAID_QUOTA_FILE): void {
   try {
-    writeJsonAtomic(PREPAID_QUOTA_FILE, state);
+    writeJsonAtomic(file, state);
   } catch {
     // Ignore write failure on read-only environments
   }
@@ -202,6 +207,7 @@ function readWorkspaceDisk(): WorkspaceDiskPayload | null {
 }
 
 export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): void {
+  const quotaFile = deps.prepaidQuotaFile ?? PREPAID_QUOTA_FILE;
   // Workspace persistence routes
   app.get('/api/workspace', (_req, res) => {
     try {
@@ -260,23 +266,37 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
 
   // Prepaid quota routes
   async function buildPrepaidQuotaResponse() {
-    const state = loadPrepaidQuotaDisk();
+    const state = loadPrepaidQuotaDisk(quotaFile);
     let coreRunlogTokens = 0;
     let creditsRemaining: number | null = null;
 
     if (deps.hasRatCore) {
       const script = [
-        'import json',
+        'import json, sys',
+        'from datetime import datetime',
         'from rat.config import load_config',
         'from rat.runlog import read_entries',
         'from rat.store import WorkspaceStore',
+        'payload = json.loads(sys.stdin.read() or "{}")',
+        'def _ts(s):',
+        '    try:',
+        '        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))',
+        '    except ValueError:',
+        '        return None',
+        // After "Reset usage", count only the calls logged since then.
+        'since = _ts(payload["since"]) if payload.get("since") else None',
+        'def _counts(e):',
+        '    if since is None:',
+        '        return True',
+        '    t = _ts(e.timestamp) if e.timestamp else None',
+        '    return t is not None and t.tzinfo is not None and t >= since',
         'cfg = load_config()',
         'entries = read_entries(cfg.runlog_file)',
-        'tokens = sum(int(e.tokens or 0) for e in entries if e.tokens)',
+        'tokens = sum(int(e.tokens or 0) for e in entries if e.tokens and _counts(e))',
         'credits = WorkspaceStore(cfg).read_credits()',
         'print(json.dumps({"runlog_tokens": tokens, "credits": credits}))',
       ].join('\n');
-      const coreRes = await deps.runRatCorePython(script, {}, 3500);
+      const coreRes = await deps.runRatCorePython(script, { since: state.usageResetAt ?? null }, 3500);
       if (coreRes.ok && coreRes.data && typeof coreRes.data === 'object') {
         const d = coreRes.data as { runlog_tokens?: unknown; credits?: unknown };
         if (typeof d.runlog_tokens === 'number' && Number.isFinite(d.runlog_tokens) && d.runlog_tokens > 0) {
@@ -338,10 +358,11 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
         topUpTokens?: unknown;
         resetUsage?: unknown;
       };
-      const state = loadPrepaidQuotaDisk();
+      const state = loadPrepaidQuotaDisk(quotaFile);
       const nowIso = new Date().toISOString();
 
       if (body.resetUsage === true) {
+        state.usageResetAt = nowIso;
         state.usedTokens = 0;
         state.breakdown = { chat: 0, agent: 0, qa: 0, translate: 0 };
         state.recentEvents = [];
@@ -357,7 +378,7 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       }
 
       state.updatedAt = nowIso;
-      savePrepaidQuotaDisk(state);
+      savePrepaidQuotaDisk(state, quotaFile);
       res.json(await buildPrepaidQuotaResponse());
     } catch (err) {
       console.error('Failed to update prepaid quota:', err);
