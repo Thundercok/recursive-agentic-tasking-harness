@@ -72,9 +72,11 @@ Done so far:
 {done}
 Failed sub-task: {failed}
 Failure: {failure}
+Still queued (these run after your new sub-tasks; do not repeat them):
+{pending}
 
-Answer with ONE JSON object: {{"action": "split", "subtasks": [...]}} with new sub-tasks that finish the task
-(do not repeat the finished ones), or {{"action": "give_up"}}.
+Answer with ONE JSON object: {{"action": "split", "subtasks": [...]}} with new sub-tasks that replace the failed one
+(do not repeat the finished or queued ones), or {{"action": "give_up"}}.
 Use the fewest sub-tasks, at most {max_new}: usually one retry of the failed step, made smaller or different. Do not re-split work that already succeeded."""
 
 
@@ -154,20 +156,22 @@ class RecursiveSolver:
                 node.result = f"sub-task failed: {child.goal[:80]}: {child.result[:300]}"
                 return
             node.replans += 1
-            queue = self._replan(node, child)
-            if not queue:
+            fix = self._replan(node, child, queue)
+            if not fix:
                 node.status = "failed"
                 node.result = f"sub-task failed, no recovery: {child.goal[:80]}"
                 return
+            queue = fix + queue  # the replan replaces the failed step; the sub-tasks after it still run
         node.status = "done"
         node.result = "\n".join(f"- {c.goal[:80]}: {c.result[:300]}" for c in node.children if c.status == "done")
 
-    def _replan(self, node: TaskNode, failed: TaskNode) -> list[str]:
+    def _replan(self, node: TaskNode, failed: TaskNode, pending: list[str]) -> list[str]:
         done = "\n".join(f"- {c.goal[:100]}" for c in node.children if c.status == "done") or "(nothing)"
+        queued = "\n".join(f"- {g[:100]}" for g in pending) or "(nothing)"
         # each new sub-task costs at least one node: never plan more than the budget can still run
         max_new = max(1, min(self.limits.max_replan_children, self.limits.max_nodes - self.nodes))
         text = self.decide(REPLAN_PROMPT.format(
-            goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600], max_new=max_new))
+            goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600], pending=queued, max_new=max_new))
         return _subtasks(parse_decision(text), self.limits)[:max_new]
 
     @staticmethod

@@ -59,7 +59,7 @@ def test_failure_replans_once_then_succeeds():
 
     root = RecursiveSolver(decide, run).solve("r")
     assert root.status == "done"
-    assert [c.goal for c in root.children] == ["bad", "fix"]
+    assert [c.goal for c in root.children] == ["bad", "fix", "after"]
 
 
 def test_failure_without_replan_budget_fails_parent():
