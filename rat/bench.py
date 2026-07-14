@@ -160,5 +160,5 @@ def format_bench_report(report: BenchReport) -> str:
             f"{win_s}"
         )
     if report.winner_worktree_path is not None and report.winner_diff.strip():
-        lines.append(f"\n  {C_OK}winner worktree preserved ({report.winner_branch}) · `/apply` or `/patch` to merge{RESET}")
+        lines.append(f"\n  {C_OK}winner worktree preserved ({report.winner_worktree_branch}) · `/apply` or `/patch` to merge{RESET}")
     return "\n".join(lines)
