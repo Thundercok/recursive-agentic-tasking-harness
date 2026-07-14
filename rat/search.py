@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 from rat.pastes import collapse
 
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
+# \w, not [A-Za-z0-9_]: the ASCII class cut "đăng nhập" into "ng" and "nh", so Vietnamese queries found
+# nothing or matched unrelated turns.
+_TOKEN_RE = re.compile(r"\w{2,}")
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,8 @@ class _Doc:
 
 
 def _tokenize(text: str) -> list[str]:
-    return [m.group(0).lower() for m in _TOKEN_RE.finditer(text or "")]
+    # NFC: the same word typed with combining accents (macOS, some IMEs) must match the precomposed one.
+    return [m.group(0).lower() for m in _TOKEN_RE.finditer(unicodedata.normalize("NFC", text or ""))]
 
 
 def _make_snippet(text: str, query_terms: list[str], width: int = 120) -> str:
