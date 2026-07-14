@@ -31,3 +31,16 @@ def test_overflow_drops_context_before_failures() -> None:
     kept_failures = sum(1 for i in range(60) if f"test_mod{i}.py::test_case" in res.text)
     assert kept_failures > 30, f"only {kept_failures} of 60 failures kept"
     assert "use /raw" in res.text  # overflow is still marked, not silent
+
+
+def test_char_cap_keeps_failures_in_the_middle_of_long_lines() -> None:
+    pad = "x" * 140
+    lines = [f"INFO step {i} {pad}" for i in range(300)]
+    for k, at in enumerate((60, 120, 180, 240)):
+        lines[at] = f"FAILED tests/test_core.py::test_case_{k} - AssertionError: expected 3 got 4"
+    res = compress_tool_output("\n".join(lines))
+
+    assert res.compressed
+    assert len(res.text) <= 6000
+    for k in range(4):
+        assert f"test_case_{k}" in res.text, f"failure {k} was cut by the char cap"
