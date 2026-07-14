@@ -9,6 +9,11 @@ from pathlib import Path
 
 from rat.log import warn
 
+try:
+    import fcntl
+except ImportError:  # Windows: no flock
+    fcntl = None  # type: ignore[assignment]
+
 
 
 def result_cost(ev: dict) -> float | None:
@@ -65,17 +70,18 @@ def raw_cost(path: str) -> float | None:
 
 
 def backfill(runlog: Path) -> dict:
-    """Rewrite `runlog` with cost_usd filled where it is missing; keeps `runlog.bak` first. Returns counts."""
-    lines = runlog.read_text(encoding="utf-8").splitlines()
-    out: list[str] = []
+    """Rewrite `runlog` with cost_usd filled where it is missing; keeps `runlog.bak` first. Returns counts.
+
+    The raw logs are read without a lock (slow); the rewrite then holds the lock `runlog.append_entry` takes and
+    re-reads the file, so a run logged meanwhile is kept."""
+    updates: dict[str, str] = {}
     filled = skipped = 0
-    for ln in lines:
-        if not ln.strip():
+    for ln in runlog.read_text(encoding="utf-8").splitlines():
+        if not ln.strip() or ln in updates:
             continue
         try:
             row = json.loads(ln)
         except ValueError:
-            out.append(ln)
             continue
         if row.get("cost_usd") is None and row.get("agent") == "claude_code":
             cost = next((c for p in row.get("raw_log_paths") or [] if (c := raw_cost(p)) is not None), None)
@@ -84,12 +90,16 @@ def backfill(runlog: Path) -> dict:
             else:
                 row["cost_usd"] = cost
                 filled += 1
-            ln = json.dumps(row, ensure_ascii=False)
-        out.append(ln)
+                updates[ln] = json.dumps(row, ensure_ascii=False)
     if filled:
-        shutil.copy2(runlog, runlog.with_suffix(".jsonl.bak"))
-        fd, tmp = tempfile.mkstemp(dir=runlog.parent, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("\n".join(out) + "\n")
-        os.replace(tmp, runlog)
+        with runlog.open("a", encoding="utf-8") as held:
+            if fcntl is not None:
+                fcntl.flock(held, fcntl.LOCK_EX)  # released on close, after the replace
+            lines = runlog.read_text(encoding="utf-8").splitlines()
+            out = [updates.get(ln, ln) for ln in lines if ln.strip()]
+            shutil.copy2(runlog, runlog.with_suffix(".jsonl.bak"))
+            fd, tmp = tempfile.mkstemp(dir=runlog.parent, suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(out) + "\n")
+            os.replace(tmp, runlog)
     return {"filled": filled, "no_cost_in_raw": skipped}

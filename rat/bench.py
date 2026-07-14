@@ -55,11 +55,16 @@ def default_bench_agents(engine, count: int = 2) -> list[str]:
 
 
 def _score_test_output(raw_evidence: str, exit_code: int, check_passed: bool | None) -> tuple[str, float | None]:
-    p_nums = [int(m.group(1)) for m in _PASS_COUNT_RE.finditer(raw_evidence)]
-    f_nums = [int(m.group(1)) for m in _FAIL_COUNT_RE.finditer(raw_evidence)]
-    passed_n = sum(p_nums)
-    failed_n = sum(f_nums)
-    if passed_n or failed_n:
+    # Only the last summary line counts: an agent often runs the tests, fixes a failure and runs them again.
+    summary = next(
+        (ln for ln in reversed(raw_evidence.splitlines()) if _PASS_COUNT_RE.search(ln) or _FAIL_COUNT_RE.search(ln)),
+        "",
+    )
+    passed_n = sum(int(m.group(1)) for m in _PASS_COUNT_RE.finditer(summary))
+    failed_n = sum(int(m.group(1)) for m in _FAIL_COUNT_RE.finditer(summary))
+    # RAT's own check run outranks the counts when the two disagree.
+    agrees = check_passed is None or check_passed == (failed_n == 0)
+    if (passed_n or failed_n) and agrees:
         tot = passed_n + failed_n
         rate = round((passed_n / tot) * 100.0, 1) if tot else None
         return f"{passed_n}/{tot} pass ({rate:.0f}%)", rate
