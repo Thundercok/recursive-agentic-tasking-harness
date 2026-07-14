@@ -201,6 +201,7 @@ def run_one_hook(
     *,
     extra_env: dict[str, str] | None = None,
     tail_lines: int = 25,
+    cwd: Path | None = None,
 ) -> HookResult:
     t0 = time.perf_counter()
     env = envfile.child_env(workdir)
@@ -210,7 +211,7 @@ def run_one_hook(
     proc = lifeline.popen(
         spec.cmd,
         shell=True,
-        cwd=str(workdir),
+        cwd=str(cwd or workdir),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -251,8 +252,12 @@ def run_hooks(
     mode: str = "build",
     extra_env: dict[str, str] | None = None,
     stop_on_fail: bool = False,
+    cwd: Path | None = None,
 ) -> list[HookResult]:
     """Run configured hooks for `event` matching `changed`/`mode` in `workdir`.
+
+    `cwd` runs the commands elsewhere (a task worktree) while the hooks and .env still come from `workdir`:
+    .rat/ is untracked, so a worktree has no hooks file of its own.
 
     A hooks file that cannot be read gives one failed result instead of none: those hooks are checks the user
     set up (before_apply above all), and a typo must not switch them off without a word."""
@@ -266,7 +271,7 @@ def run_hooks(
             continue
         if spec.when == "build" and mode != "build":
             continue
-        res = run_one_hook(spec, workdir, extra_env=extra_env)
+        res = run_one_hook(spec, workdir, extra_env=extra_env, cwd=cwd)
         results.append(res)
         if stop_on_fail and not res.passed:
             break

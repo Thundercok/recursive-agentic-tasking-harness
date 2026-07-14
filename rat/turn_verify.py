@@ -8,7 +8,7 @@ from rat.hooks import run_hooks
 from rat.outcomes import TurnOutcome
 from rat.store import WorkspaceStore
 from rat.verifier import apply_check, run_check
-from rat.worktree import diff_between, snapshot_tree
+from rat.worktree import diff_between, repo_toplevel, snapshot_tree
 
 
 def verify_outcome(
@@ -34,7 +34,7 @@ def verify_outcome(
     # Project check: rat runs it itself, so "done" rests on evidence it produced, not the agent's word.
     check_cmd = store.get_check_cmd(workdir)
     changed = bool(outcome.result.diff.strip()) or outcome.worktree_path is not None
-    hook_dir = outcome.worktree_path or workdir
+    hook_dir = _worktree_dir(workdir, outcome.worktree_path) if outcome.worktree_path else workdir
     if check_cmd and not cancelled and mode == "build" and changed and outcome.result.exit_code == 0:
         check = run_check(check_cmd, hook_dir, timeout=timeout)
         store.save_last_check(workdir, check)
@@ -43,7 +43,9 @@ def verify_outcome(
     if not cancelled:
         hook_env = {"RAT_AGENT": agent, "RAT_VERDICT": outcome.verdict.status}
         if outcome.result.exit_code == 0:
-            tc_res = run_hooks("on_turn_complete", hook_dir, changed=changed, mode=mode, extra_env=hook_env)
+            tc_res = run_hooks(
+                "on_turn_complete", workdir, changed=changed, mode=mode, extra_env=hook_env, cwd=hook_dir,
+            )
             failed_tc = [h for h in tc_res if not h.passed]
             if failed_tc:
                 claims = [
@@ -53,5 +55,18 @@ def verify_outcome(
                 outcome = replace(outcome, verdict=replace(outcome.verdict, status="rejected", unsupported_claims=claims))
         if outcome.verdict.status in ("low", "rejected"):
             hook_env["RAT_VERDICT"] = outcome.verdict.status
-            run_hooks("on_verify_fail", hook_dir, changed=changed, mode=mode, extra_env=hook_env)
+            run_hooks("on_verify_fail", workdir, changed=changed, mode=mode, extra_env=hook_env, cwd=hook_dir)
     return outcome
+
+
+def _worktree_dir(workdir: Path, worktree: Path) -> Path:
+    """The worktree's copy of `workdir`: the same subfolder when RAT runs below the repo root."""
+    top = repo_toplevel(workdir)
+    if top is None:
+        return worktree
+    try:
+        rel = workdir.resolve().relative_to(top.resolve())
+    except ValueError:
+        return worktree
+    sub = worktree / rel
+    return sub if sub.is_dir() else worktree
