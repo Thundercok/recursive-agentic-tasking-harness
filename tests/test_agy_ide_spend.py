@@ -39,3 +39,15 @@ def test_five_hour_rollover_keeps_ide_spend_in_week(tmp_path, monkeypatch):
     assert after is not None and abs(after - 70.0) < 0.1, after
     assert h5 is not None and h5 > 99.0
 
+
+
+
+def test_calibration_counts_ide_spend(tmp_path, monkeypatch):
+    st, ide = _setup(tmp_path, monkeypatch)
+    ide(1)
+    st.write_agy_limit("agy-claude", 80, 90)
+    st.record_agy_usage("agy-claude", 100_000)
+    ide(1 + 15_000_000)
+    st.write_agy_limit("agy-claude", 70, 90)  # 10% gone for 15.1M tokens
+    tpp_7d = st.read_agy_limits()["agy-claude"]["tokens_per_pct_7d"]
+    assert abs(tpp_7d - 1_510_000) < 1_000, tpp_7d

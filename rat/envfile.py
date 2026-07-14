@@ -100,7 +100,8 @@ def set_key(project: Path, key: str, value: str) -> Path:
     fp = env_path(project)
     lines = fp.read_text(encoding="utf-8").splitlines(keepends=True) if fp.is_file() else []
     new_line = f"{key}={_quote(value)}\n"
-    for i, ln in enumerate(lines):
+    for i in range(len(lines) - 1, -1, -1):  # the last line of a repeated key is the one readers use
+        ln = lines[i]
         m = _LINE_RE.match(ln)
         if m and m.group(1) == key and not ln.lstrip().startswith("#"):
             lines[i] = new_line

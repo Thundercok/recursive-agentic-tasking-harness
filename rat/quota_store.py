@@ -228,6 +228,10 @@ class QuotaCache:
             tpp_7d = int(prev.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D)
             tpp_5h = int(prev.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H)
             spent = int(prev.get("spent_tokens") or 0)
+            c_map, g_map = self._scan_ide_tokens_uncached()  # calibration baseline: never a memoized scan
+            ide_baseline = c_map if lane == "agy-claude" else g_map
+            if isinstance(prev.get("ide_baseline"), dict):
+                spent += _ide_delta(prev["ide_baseline"], ide_baseline)  # the observed drop includes IDE spend
 
             prev_7d = prev.get("seven_day_rem")
             if isinstance(prev_7d, (int, float)) and spent >= 50_000 and prev_7d > new_7d:
@@ -235,9 +239,6 @@ class QuotaCache:
             prev_5h = prev.get("five_hour_rem")
             if new_5h is not None and isinstance(prev_5h, (int, float)) and spent >= 50_000 and prev_5h > new_5h:
                 tpp_5h = max(20_000, int(spent / (prev_5h - new_5h)))
-
-            c_map, g_map = self._scan_ide_tokens_uncached()  # calibration baseline: never a memoized scan
-            ide_baseline = c_map if lane == "agy-claude" else g_map
 
             entry: dict[str, object] = {
                 "seven_day_rem": new_7d,
