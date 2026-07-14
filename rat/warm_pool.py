@@ -137,7 +137,8 @@ class WarmAgySession:
         stopped_reason = ""
         stopped_detail = ""
 
-        stop_watch = start_cancel_watcher(self.proc, cancel_event)
+        # The deadline kills a stalled CLI; stdout then ends and the session is marked dead below.
+        stop_watch = start_cancel_watcher(self.proc, cancel_event, budget.max_seconds)
         try:
             for ln in self.proc.stdout:
                 if cancel_event is not None and cancel_event.is_set():
