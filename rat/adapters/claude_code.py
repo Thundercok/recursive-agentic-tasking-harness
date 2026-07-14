@@ -278,6 +278,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             cmd.extend(["--session-id", conv_id])
         else:
             cmd.append("--no-session-persistence")
+        unsaved = "--no-session-persistence" in cmd  # claude reports a session_id it never saved: not resumable
 
         m_low = (self.mode or "build").strip().lower()
         if m_low in ("plan", "ask", "architect"):
@@ -482,7 +483,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 wall_seconds=wall,
                 agent_name=self.name,
                 agent_version=self.version(),
-                conversation_id=conv_id,
+                conversation_id=None if unsaved else conv_id,
                 response_text=clean_response,
             )
 
@@ -543,6 +544,6 @@ class ClaudeCodeAdapter(AgentAdapter):
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),
-            conversation_id=conv_id,
+            conversation_id=None if unsaved else conv_id,
             response_text=clean_response,
         )
