@@ -30,14 +30,21 @@ EN_PATTERNS = (
     "you forgot",
     "i said",
     "again?",
-    "broken",
+    "still broken",
+    "broken again",
+    "now broken",
+    "broke",
     "didn't fix",
     "did not fix",
-    "regression",
+    "regressed",
+    "caused a regression",
+    "introduced a regression",
     "wrong file",
-    "revert",
+    "revert that",
+    "revert this",
+    "revert it",
+    "revert your",
     "wtf",
-    "broke ",
 )
 VI_PATTERNS_ACCENTED = (
     "vẫn sai",
@@ -51,7 +58,6 @@ VI_PATTERNS_ACCENTED = (
     "không chạy",
     "vẫn lỗi",
     "hỏng rồi",
-    "sửa lại",
     "lỗi rồi",
 )
 VI_PATTERNS_PLAIN = (
@@ -66,10 +72,19 @@ VI_PATTERNS_PLAIN = (
     "khong chay",
     "van loi",
     "hong roi",
-    "sua lai",
     "loi roi",
 )
-_DIACRITIC_RE = re.compile(r"[^\x00-\x7f]")
+
+
+def _phrase_re(patterns: tuple[str, ...]) -> re.Pattern[str]:
+    """Whole-word match of any phrase; a phrase inside quotes ("a 'try again' button") is not the user speaking."""
+    alts = "|".join(re.escape(p) for p in patterns)
+    return re.compile(rf"(?<![\w'\"“‘])(?:{alts})(?!\w)(?!['\"”](?!\w))")
+
+
+_EN_RE = _phrase_re(EN_PATTERNS)
+_VI_ACCENTED_RE = _phrase_re(VI_PATTERNS_ACCENTED)
+_VI_PLAIN_RE = _phrase_re(VI_PATTERNS_PLAIN)
 
 
 def normalize_plain(text: str) -> str:
@@ -95,13 +110,9 @@ def estimate_tokens(text: str) -> int:
 
 def is_correction(text: str) -> bool:
     """Return True if the user is telling the assistant its previous answer was wrong."""
-    low = text.lower().replace("’", "'")
-    if any(p in low for p in EN_PATTERNS):
-        return True
-    if _DIACRITIC_RE.search(low):
-        return any(p in low for p in VI_PATTERNS_ACCENTED)
-    plain = normalize_plain(low)
-    return any(p in plain for p in VI_PATTERNS_PLAIN)
+    low = unicodedata.normalize("NFC", text).lower().replace("’", "'")
+    # Plain (accent-free) phrases are matched on the text as typed, so "không dùng" never reads as "khong dung".
+    return bool(_EN_RE.search(low) or _VI_ACCENTED_RE.search(low) or _VI_PLAIN_RE.search(low))
 
 
 @dataclass(frozen=True)
@@ -182,7 +193,7 @@ def inspect_claude_session(jsonl_path: Path, context_limit: int = 200_000) -> Se
                     )
                     if ctx > 0:
                         latest_ctx = ctx
-            elif role == "user" and saw_assistant:
+            elif role == "user" and saw_assistant and not obj.get("isCompactSummary"):
                 utext = _extract_claude_user_text(obj)
                 if utext and is_correction(utext):
                     corrections += 1

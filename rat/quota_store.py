@@ -118,6 +118,11 @@ _SAMPLES_KEPT = 60
 _IDE_SCAN_TTL_S = 30.0  # seconds a transcript scan stays fresh enough for routing
 
 
+def _ide_delta(baseline: dict, current: dict[str, int]) -> int:
+    """IDE tokens spent since `baseline` (per-transcript totals from an earlier scan)."""
+    return sum(max(0, tok - int(baseline.get(fp, 0))) for fp, tok in current.items())
+
+
 class QuotaCache:
     """Quota reads and writes; mixed into `WorkspaceStore`, needs only `self.cfg`."""
 
@@ -315,7 +320,7 @@ class QuotaCache:
         """Start a fresh window once its reset time has passed, so spend after the reset counts.
 
         Without this the lane reads 100% forever after the printed reset time, whatever it spends.
-        Spend so far is folded into the 7-day base before `spent_tokens` restarts at zero, and the
+        RAT and IDE spend so far is folded into the 7-day base before `spent_tokens` restarts at zero, and the
         IDE baseline moves to now. Reset times roll forward by whole windows. Returns True if changed."""
         d7_reset = entry.get("seven_day_resets_at")
         h5_reset = entry.get("five_hour_resets_at")
@@ -326,6 +331,11 @@ class QuotaCache:
         if not (week_over or h5_over):
             return False
         spent = int(entry.get("spent_tokens") or 0)
+        ide_now: dict[str, int] | None = None
+        if isinstance(entry.get("ide_baseline"), dict):
+            c_map, g_map = self._scan_ide_tokens_uncached()
+            ide_now = c_map if lane == "agy-claude" else g_map
+            spent += _ide_delta(entry["ide_baseline"], ide_now)  # IDE spend since the baseline counts too
         tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
         if week_over:
             entry["seven_day_rem"] = 100
@@ -345,9 +355,8 @@ class QuotaCache:
             while nxt5 <= now:
                 nxt5 += 5 * 3600
             entry["five_hour_resets_at"] = nxt5
-        if isinstance(entry.get("ide_baseline"), dict):
-            c_map, g_map = self._scan_ide_tokens_uncached()
-            entry["ide_baseline"] = c_map if lane == "agy-claude" else g_map
+        if ide_now is not None:
+            entry["ide_baseline"] = ide_now
         entry["spent_tokens"] = 0
         return True
 
@@ -364,9 +373,7 @@ class QuotaCache:
         ide_base = entry.get("ide_baseline")
         if isinstance(ide_base, dict):
             c_map, g_map = self._scan_ide_tokens()
-            cur_map = c_map if lane == "agy-claude" else g_map
-            ide_delta = sum(max(0, tok - int(ide_base.get(fp, 0))) for fp, tok in cur_map.items())
-            spent += ide_delta
+            spent += _ide_delta(ide_base, c_map if lane == "agy-claude" else g_map)
 
         tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
         tpp_5h = max(1, int(entry.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H))
