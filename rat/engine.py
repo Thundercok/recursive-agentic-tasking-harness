@@ -229,7 +229,7 @@ class WakeupEngine:
                     binary="agy",
                     agent_name=agent,
                     workdir=run_dir,
-                    model=eff_model,
+                    model=adp.model,  # the lane default the cold path would pass to --model
                     effort=effort,
                     mode=mode,
                     lean_mode=lean_mode,

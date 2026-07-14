@@ -42,18 +42,26 @@ def terminate_process_group(proc: subprocess.Popen) -> None:
 def start_cancel_watcher(
     proc: subprocess.Popen,
     cancel_event: threading.Event | None,
+    max_seconds: float | None = None,
 ) -> threading.Event:
-    """Watch `cancel_event` and kill `proc`'s process group immediately when set."""
+    """Watch `cancel_event` and kill `proc`'s process group immediately when set.
+
+    With `max_seconds`, also kill it once that much time has passed: a streaming
+    reader blocks on stdout, so a timeout on the wait after the loop never fires
+    while the agent keeps the pipe open."""
     stop_watch = threading.Event()
-    if cancel_event is None:
+    if cancel_event is None and max_seconds is None:
         return stop_watch
-    if cancel_event.is_set():
+    if cancel_event is not None and cancel_event.is_set():
         terminate_process_group(proc)
         return stop_watch
+    deadline = None if max_seconds is None else time.monotonic() + max(0.0, float(max_seconds))
 
     def _watch() -> None:
         while not stop_watch.wait(0.05):
-            if cancel_event.is_set():
+            if (cancel_event is not None and cancel_event.is_set()) or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
                 terminate_process_group(proc)
                 return
 

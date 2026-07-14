@@ -70,7 +70,7 @@ class OllamaAdapter(AgentAdapter):
                 start_new_session=True,
             )
             stderr_so_far = drain_stderr(proc)
-            stop_watch = start_cancel_watcher(proc, cancel_event)
+            stop_watch = start_cancel_watcher(proc, cancel_event, budget.max_seconds)
             try:
                 assert proc.stdout is not None
                 while True:

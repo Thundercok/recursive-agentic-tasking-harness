@@ -320,7 +320,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 start_new_session=True,
             )
             stderr_so_far = drain_stderr(proc)
-            stop_watch = start_cancel_watcher(proc, cancel_event)
+            stop_watch = start_cancel_watcher(proc, cancel_event, budget.max_seconds)
             stop_steer = threading.Event()
             if live_stream_input and proc.stdin is not None:
                 def _write_user_json(msg_text: str) -> None:
