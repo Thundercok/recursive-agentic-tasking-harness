@@ -44,7 +44,7 @@ export function sanitizeMarkdownHref(rawUrl: string): string | null {
 }
 
 const INLINE_PATTERN =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|(?<!\w)__[^_\n]+?__(?!\w)|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+?\*|(?<!\w)_[^_\n]+?_(?!\w))/g;
+  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|(?<!\w)__[^_\n]+?__(?!\w)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))+\)|\*[^*\n]+?\*|(?<!\w)_[^_\n]+?_(?!\w))/g;
 
 export function parseInlineMarkdown(text: string): InlineToken[] {
   if (!text) return [];
@@ -70,7 +70,8 @@ export function parseInlineMarkdown(text: string): InlineToken[] {
     ) {
       tokens.push({ type: 'italic', text: raw.slice(1, -1) });
     } else if (raw.startsWith('[')) {
-      const linkMatch = raw.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      // The URL may hold one level of balanced parentheses, e.g. wikipedia's RAII_(programming).
+      const linkMatch = raw.match(/^\[([^\]]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)$/);
       if (linkMatch) {
         const safeHref = sanitizeMarkdownHref(linkMatch[2]);
         if (safeHref) {
