@@ -44,6 +44,28 @@ _SUMMARY_LINE_RE = re.compile(
 
 _SPINNER_ONLY_RE = re.compile(r"^[\s⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-─=█▓▒░#.]+$")
 
+# A line of source code: a statement keyword, an assignment, a lone closing bracket, or a block opener/terminator.
+_SOURCE_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:def|class|import|from|return|if|elif|else|for|while|try|except|finally|with|raise|async|await|yield|"
+    r"pass|break|continue|const|let|var|function|export|fn|pub|impl|func|package|public|private|protected|"
+    r"static|switch|case|struct|enum|interface|type)\b|"
+    r"@[A-Za-z_]|#include\b|"
+    r"[A-Za-z_][\w.\[\]]*(?:\s*:[^=]+)?\s+[-+*/%|&]?=\s|"  # `x = 1`, not logfmt `level=info`
+    r"[\]\)\}]+[;,]?$|"
+    r".*[{;:]$"
+    r")"
+)
+
+
+def _looks_like_source_code(lines: list[str]) -> bool:
+    """Mostly source code (a pasted module or file), even if a few lines say `except ValueError` or `raise`."""
+    code_lines = [ln for ln in lines if ln.strip()]
+    if len(code_lines) < 10:
+        return False
+    hits = sum(1 for ln in code_lines if _SOURCE_LINE_RE.match(ln))
+    return hits >= 0.6 * len(code_lines)
+
 
 @dataclass(frozen=True)
 class LogCompressionResult:
@@ -92,7 +114,7 @@ def looks_like_log_or_tool_output(text: str) -> bool:
             signals += 1
         elif "\x1b[" in ln or re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}", ln):
             signals += 1
-    return signals >= 4
+    return signals >= 4 and not _looks_like_source_code(lines)
 
 
 # (?!\w), not \b: after "%" a \b needs a word character next, so "progress 5%" lines never collapsed.

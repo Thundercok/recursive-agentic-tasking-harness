@@ -132,8 +132,14 @@ def deduplicate_attachment_blocks(
     *,
     turn_index: int,
     bypass: bool = False,
+    max_turn_gap: int | None = None,
 ) -> DedupResult:
-    """Replace identical re-sent `--- File: ... ---` blocks in a session with compact back-references."""
+    """Replace identical re-sent `--- File: ... ---` blocks in a session with compact back-references.
+
+    `max_turn_gap`: only back-reference a copy sent at most this many turns ago (the recent-turn window the
+    prompt is rebuilt from); an older copy is out of the model's view, so the block is resent and becomes the
+    new reference point.
+    """
     if bypass or "--- File: " not in expanded_prompt:
         return DedupResult(expanded_prompt, 0, ())
 
@@ -150,7 +156,8 @@ def deduplicate_attachment_blocks(
         orig_toks = estimate_tokens(match.group(0))
 
         prev = registry.get(target_key)
-        if prev is not None and prev.sha256 == digest and orig_toks >= 45:
+        in_view = prev is not None and (max_turn_gap is None or turn_index - prev.turn_index <= max_turn_gap)
+        if prev is not None and in_view and prev.sha256 == digest and orig_toks >= 45:
             ref = (
                 f"--- File: {header} ---\n"
                 f"[unchanged since turn #{prev.turn_index} · sha:{digest} · ~{prev.tokens} tok omitted; use /raw to resend full]"
