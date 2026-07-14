@@ -200,14 +200,17 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           done({ ok: false, reason: 'rat timed out' });
         }, timeoutMs);
 
-        child.stdout.on('data', (chunk: Buffer) => {
+        // setEncoding decodes through a StringDecoder, so a character split across chunks stays whole.
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => {
           if (stdout.length < MAX_BYTES) {
-            stdout += chunk.toString('utf-8');
+            stdout += chunk;
           }
         });
-        child.stderr.on('data', (chunk: Buffer) => {
+        child.stderr.on('data', (chunk: string) => {
           if (stderr.length < 32768) {
-            stderr += chunk.toString('utf-8');
+            stderr += chunk;
           }
         });
         child.on('error', (err) => {
@@ -302,17 +305,20 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           }
         };
 
-        child.stdout.on('data', (chunk: Buffer) => {
-          stdoutBuf += chunk.toString('utf-8');
+        // setEncoding decodes through a StringDecoder, so a character split across chunks stays whole.
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => {
+          stdoutBuf += chunk;
           const lines = stdoutBuf.split(/\r?\n/);
           stdoutBuf = lines.pop() ?? '';
           for (const ln of lines) {
             processLine(ln);
           }
         });
-        child.stderr.on('data', (chunk: Buffer) => {
+        child.stderr.on('data', (chunk: string) => {
           if (stderr.length < 32768) {
-            stderr += chunk.toString('utf-8');
+            stderr += chunk;
           }
         });
         child.on('error', (err) => {
