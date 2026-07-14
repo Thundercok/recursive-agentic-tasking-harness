@@ -478,11 +478,10 @@ async def _run_interactive(ctx: CommandContext) -> int:
         line = action.text.strip()
         if not line:
             continue
-        if not line.startswith(("/", "!")):  # an API key typed as a prompt never reaches the agent
-            guarded = guard_prompt(ctx, line)
-            if guarded is None:
-                continue
-            line = guarded
+        guarded = _guard_line(ctx, line)  # an API key typed as a prompt never reaches the agent
+        if guarded is None:
+            continue
+        line = guarded
 
         res = await dispatch_command_async(line, ctx)
         if res.exit_code is not None:
@@ -499,11 +498,22 @@ async def _run_interactive(ctx: CommandContext) -> int:
         await _assist_and_submit_async(ctx, line)
 
 
+def _guard_line(ctx: CommandContext, line: str, ask=input) -> str | None:
+    """guard_prompt for every typed line that can reach the agent: plain prompts, a command's prompt text
+    (/plan, /brainstorm ...) and a prompt that starts with a path. `!` runs locally and /env saves keys."""
+    if line.startswith("!") or line.split(maxsplit=1)[0].lower() == "/env":
+        return line
+    return guard_prompt(ctx, line, ask=ask)
+
+
 def _run_noninteractive(ctx: CommandContext) -> int:
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
+            continue
+        line = _guard_line(ctx, line, ask=lambda _p: "n")  # stdin is the prompt stream: never read an answer
+        if line is None:
             continue
         res = dispatch_command(line, ctx)
         if res.exit_code is not None:
