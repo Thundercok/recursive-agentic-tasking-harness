@@ -106,12 +106,19 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
       if (deps.hasRatCore && latestUserMsg) {
         const coreChatScript = buildRatCoreRunScript(false);
+        // Stop the rat run if the client goes away before we answer, as /api/rat-core/run does.
+        const controller = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) controller.abort();
+        });
 
         const coreFallback = await deps.runRatCorePython(
           coreChatScript,
           { prompt: latestUserMsg, agent: activeLaneHint, workdir: ROOT_DIR, format: 'chat', useWorktree: false, expandAttachments: false },
-          45000
+          45000,
+          controller.signal
         );
+        if (controller.signal.aborted) return;
         const coreData = coreFallback.ok
           ? (coreFallback.data as {
               ok?: boolean;

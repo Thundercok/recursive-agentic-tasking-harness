@@ -18,7 +18,8 @@ export interface AiRoutesDeps {
   runRatCorePython: <T = Record<string, unknown>>(
     script: string,
     stdinPayload?: unknown,
-    timeoutMs?: number
+    timeoutMs?: number,
+    signal?: AbortSignal
   ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
   /** Tests inject a fake Gemini client; production uses getAiClient(). */
   getAiClient?: () => Pick<ReturnType<typeof getAiClient>, 'models'>;
