@@ -18,7 +18,7 @@ from rat.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESE
 
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESET
 
-_AT_FILE_RE = re.compile(r"(?:^|\s)@([^\s]+)")
+_AT_FILE_RE = re.compile(r"(?:^|[\s(\[{<\"'`])@([^\s]+)")
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
 _SLICE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 _SYM_RE = re.compile(r"^(.+?)#([A-Za-z_][A-Za-z0-9_.]*)$")
@@ -123,14 +123,29 @@ def _extract_python_symbol(text: str, symbol: str) -> tuple[int, int, str] | Non
     except SyntaxError:
         return None
     lines = text.splitlines()
-    target = symbol.split(".")[-1].lower()
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+    def span(node) -> tuple[int, int, str]:
+        s_ln = max(1, int(node.lineno))
+        e_ln = min(len(lines), int(node.end_lineno or s_ln))
+        return s_ln, e_ln, "\n".join(f"L{idx}: {lines[idx - 1]}" for idx in range(s_ln, e_ln + 1))
+
+    parts = symbol.split(".")
+    if len(parts) > 1:
+        # Follow the dotted path (B.run is run inside class B): matching only "run" gave the first run in the
+        # file, often another class's.
+        body, node = tree.body, None
+        for part in parts:
+            node = next((n for n in body if isinstance(n, defs) and n.name.lower() == part.lower()), None)
+            if node is None:
+                break
+            body = node.body
+        if node is not None:
+            return span(node)
+    target = parts[-1].lower()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name.lower() == target and hasattr(node, "lineno") and hasattr(node, "end_lineno"):
-                s_ln = max(1, int(node.lineno))
-                e_ln = min(len(lines), int(node.end_lineno or s_ln))
-                body = "\n".join(f"L{idx}: {lines[idx - 1]}" for idx in range(s_ln, e_ln + 1))
-                return s_ln, e_ln, body
+        if isinstance(node, defs) and node.name.lower() == target:
+            return span(node)
     return None
 
 
@@ -221,6 +236,10 @@ def expand_surgical_attachments(
         if len(attached) >= max_files:
             break
         cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
+        # Sentence punctuation after the name ("look at @m.py.", "(see @m.py)") made it a file that doesn't
+        # exist, so nothing was attached and nothing said so. Trim it unless the name with it is a real file.
+        while cleaned and cleaned[-1] in ".!?)]}>" and not (workdir / cleaned).expanduser().exists():
+            cleaned = cleaned[:-1].rstrip("'\"`,;:")
         slice_spec: tuple[int, int] | None = None
         sym_spec: str | None = None
 
