@@ -5,7 +5,7 @@ import { createApp } from '../server.ts';
 import { resolveContainedPath } from './env.ts';
 import { buildRatCoreRunScript, parseRatCoreRunBody, sanitizeArgv } from './ratCoreExecutors.ts';
 
-test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containment', () => {
+test('sanitizeArgv enforces CLI allowlist and length bounds', () => {
   const valid = sanitizeArgv(['status', '--json']);
   assert.equal(valid.ok, true);
   if (valid.ok) {
@@ -17,11 +17,9 @@ test('sanitizeArgv enforces CLI allowlist, length bounds, and ask-file containme
   assert.equal(sanitizeArgv(['bash', '-c', 'whoami']).ok, false);
   assert.equal(sanitizeArgv(['status', 'bad\0arg']).ok, false);
   assert.equal(sanitizeArgv(Array.from({ length: 25 }, () => 'status')).ok, false);
+  // The Python CLI has no ask-file subcommand, so it is refused outright.
   assert.equal(sanitizeArgv(['ask-file', '../../etc/passwd']).ok, false);
-  assert.equal(sanitizeArgv(['ask-file', '/etc/passwd']).ok, false);
-
-  const safeAskFile = sanitizeArgv(['ask-file', 'README.md']);
-  assert.equal(safeAskFile.ok, true);
+  assert.equal(sanitizeArgv(['ask-file', 'README.md']).ok, false);
 });
 
 test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and mode', () => {

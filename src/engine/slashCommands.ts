@@ -47,7 +47,8 @@ interface RatExecResponse {
   transport?: string;
 }
 
-const BROWSER_ONLY_COMMANDS = new Set(['dedup', 'tools', 'help']);
+// The Python CLI has no search/dedup/tools/help subcommands, so these always run in the browser.
+const BROWSER_ONLY_COMMANDS = new Set(['search', 'dedup', 'tools', 'help']);
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

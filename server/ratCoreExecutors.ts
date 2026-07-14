@@ -91,13 +91,6 @@ export function sanitizeArgv(
     return { ok: false, error: `Command "${command}" is not in the RAT CLI allowlist.` };
   }
 
-  if (command === 'ask-file' && argv[1]) {
-    const resolved = path.resolve(ROOT_DIR, argv[1]);
-    if (!resolved.startsWith(ROOT_DIR + path.sep)) {
-      return { ok: false, error: 'File path must remain inside the workspace root.' };
-    }
-  }
-
   return { ok: true, command, argv };
 }
 
