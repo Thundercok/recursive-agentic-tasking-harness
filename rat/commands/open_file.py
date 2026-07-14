@@ -7,6 +7,7 @@ import shlex
 import subprocess
 from pathlib import Path
 from rat.style import C_ACCENT, C_ERROR, C_MUTED, RESET
+from rat.ui.text import diff_git_path
 
 _LINE_SUFFIX = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::\d+)?$")
 _HUNK_LINE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -18,8 +19,7 @@ def diff_first_lines(diff_text: str) -> dict[str, int]:
     cur_file = ""
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
-            parts = ln.split()
-            cur_file = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else (parts[3] if len(parts) >= 4 else "")
+            cur_file = diff_git_path(ln)
         elif cur_file and cur_file not in out:
             m = _HUNK_LINE.match(ln)
             if m:

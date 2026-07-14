@@ -86,17 +86,27 @@ def _cycle_mode(cur_mode: str | None) -> str:
     return MODE_ORDER[(MODE_ORDER.index(cur) + 1) % len(MODE_ORDER)]
 
 
+def diff_git_path(header: str) -> str:
+    """The new path in a `diff --git a/X b/Y` line. X and Y may hold spaces, so split where both halves match
+    (one file) or, for a rename, at the first " b/"."""
+    rest = header[len("diff --git "):]
+    half = len(rest) // 2
+    if len(rest) % 2 and rest[half] == " " and rest.startswith("a/") and rest[half + 1:].startswith("b/") \
+            and rest[2:half] == rest[half + 3:]:
+        return rest[half + 3:]
+    i = rest.find(" b/")
+    return rest[i + 3:] if i >= 0 else rest.rsplit(" ", 1)[-1]
+
+
 def _diff_changed_files(diff_text: str) -> list[str]:
     files: list[str] = []
     seen: set[str] = set()
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
-            parts = ln.split()
-            if len(parts) >= 4:
-                b_path = parts[3][2:] if parts[3].startswith("b/") else parts[3]
-                if b_path and b_path != "/dev/null" and b_path not in seen:
-                    seen.add(b_path)
-                    files.append(b_path)
+            b_path = diff_git_path(ln)
+            if b_path and b_path != "/dev/null" and b_path not in seen:
+                seen.add(b_path)
+                files.append(b_path)
     return files
 
 
@@ -106,8 +116,7 @@ def diff_file_stats(diff_text: str) -> list[tuple[str, int, int]]:
     cur: list[int] | None = None
     for ln in diff_text.splitlines():
         if ln.startswith("diff --git "):
-            parts = ln.split()
-            path = (parts[3][2:] if parts[3].startswith("b/") else parts[3]) if len(parts) >= 4 else ""
+            path = diff_git_path(ln)
             cur = stats.setdefault(path, [0, 0]) if path and path != "/dev/null" else None
         elif cur is not None and ln.startswith("+") and not ln.startswith("+++"):
             cur[0] += 1
