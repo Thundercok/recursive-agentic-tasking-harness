@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -190,33 +189,16 @@ def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
     return out
 
 
+SCOUT_MAX_FILES = 2000
+
+
 def _list_scout_files(workdir: Path) -> list[str]:
-    rel_files: list[str] = []
-    if (workdir / ".git").exists():
-        try:
-            proc = subprocess.run(
-                ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-                cwd=str(workdir),
-                capture_output=True,
-                text=True,
-                timeout=1.0,
-                check=False,
-            )
-            if proc.returncode == 0:
-                rel_files = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:150]
-        except Exception:
-            pass
-    if not rel_files:
-        skip = {".git", ".venv", "node_modules", "__pycache__", ".build"}
-        for root, dirs, fnames in os.walk(workdir):
-            dirs[:] = [d for d in dirs if d not in skip]
-            for fn in fnames:
-                rel_files.append(os.path.relpath(os.path.join(root, fn), workdir))
-                if len(rel_files) >= 150:
-                    break
-            if len(rel_files) >= 150:
-                break
-    return rel_files
+    """The project's code files (git's list in a repo). Only code files count toward the cap: the old cap of 150
+    on every file meant symbols in later files of a mid-sized repo could never be found."""
+    from rat.commands.find_file import project_files
+
+    files = [f for f in project_files(workdir) if Path(f).suffix.lower() in _CODE_EXTS]
+    return files[:SCOUT_MAX_FILES]
 
 
 def scout_candidate_targets(
