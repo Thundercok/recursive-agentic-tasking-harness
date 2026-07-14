@@ -46,7 +46,7 @@ from rat.token_diet import is_diet_bypassed
 from rat.verifier import verify_result
 from rat.vitals import is_correction
 from rat.warm_pool import WarmProcessPool
-from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, snapshot_tree
+from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, repo_toplevel, snapshot_tree
 
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
@@ -194,9 +194,13 @@ class WakeupEngine:
                 max_model_calls=cap_calls,
             )
         task_id = f"rat-{agent}-{uuid.uuid4().hex[:6]}"
-        is_git = (workdir / ".git").exists()
-        wt = create_worktree(workdir, task_id) if (is_git and use_worktree) else None
-        run_dir = wt.path if wt else workdir
+        # a subfolder of a repo has no .git of its own: isolate from the repo root and run in the same subfolder
+        top = repo_toplevel(workdir) if use_worktree else None
+        wt = create_worktree(top, task_id) if top is not None else None
+        run_dir = workdir
+        if wt is not None:
+            run_dir = wt.path / Path(os.path.relpath(workdir.resolve(), top.resolve()))
+            run_dir.mkdir(parents=True, exist_ok=True)
         self.cfg.raw_dir.mkdir(parents=True, exist_ok=True)
         raw_out = self.cfg.raw_dir / f"{task_id}.json"
         preserved_wt = False

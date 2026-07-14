@@ -48,6 +48,13 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
     return TaskWorktree(repo_root=repo_root, path=wt_path, branch=branch)
 
 
+def repo_toplevel(workdir: Path) -> Path | None:
+    """Root of the git work tree that holds `workdir` (it may be a subfolder), or None outside a repo."""
+    proc = _run_git(workdir, "rev-parse", "--show-toplevel")
+    top = proc.stdout.strip() if proc.returncode == 0 else ""
+    return Path(top) if top else None
+
+
 def _exclude_from_git(repo_root: Path, pattern: str) -> None:
     """Keep RAT's worktrees out of the user's `git status` and diffs via .git/info/exclude (never the tracked .gitignore)."""
     proc = _git(repo_root, "rev-parse", "--git-common-dir")
