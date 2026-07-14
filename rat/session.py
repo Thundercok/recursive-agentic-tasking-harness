@@ -362,12 +362,23 @@ def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> li
         if pk and pk in keys:
             children.setdefault(pk, []).append(s)
     out: list[SessionSummary] = []
+    seen: set[str] = set()
+
+    def _emit(s: SessionSummary) -> None:
+        if s.session_key in seen:
+            return
+        seen.add(s.session_key)
+        out.append(s)
+        for c in children.get(s.session_key, []):
+            _emit(c)  # a /sub inside a /brainstorm chat nests two levels deep
+
     for s in summaries:
         pk = parents.get(s.session_key)
         if pk and pk in keys:
             continue
-        out.append(s)
-        out.extend(children.get(s.session_key, []))
+        _emit(s)
+    for s in summaries:  # a parent loop leaves no root to start from: keep those chats listed
+        _emit(s)
     return out
 
 

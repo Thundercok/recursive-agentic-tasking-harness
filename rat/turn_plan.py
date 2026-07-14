@@ -66,7 +66,7 @@ def build_exec_kwargs(
         "on_delta": on_delta,
         "base_ctx_tokens": tc.base_ctx,
         "on_progress": on_progress,
-        "effort": effort,
+        "effort": None if ladder_plan is not None else effort,  # a rung's model already names its tier
         "mode": mode,
         "on_tool": on_tool,
         "on_step": on_step,
