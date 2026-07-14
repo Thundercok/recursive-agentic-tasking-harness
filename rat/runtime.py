@@ -325,7 +325,12 @@ class ExecutionManager:
                 self.engine.store.record_diet_savings(self.sessions.state, "slice_saved_tokens", surg.tokens_saved)
 
             turn_num = len(self.engine.store.load_turns(proj, chat_id=chat_id)) + 1
-            dedup = deduplicate_attachment_blocks(skey, expanded, turn_index=turn_num, bypass=eff_bypass)
+            from rat import subchat
+
+            window = subchat.profile_for(self.engine.store, proj, chat_id).recent_window
+            dedup = deduplicate_attachment_blocks(
+                skey, expanded, turn_index=turn_num, bypass=eff_bypass, max_turn_gap=window
+            )
             expanded = dedup.text
             if dedup.saved_tokens > 0:
                 self.engine.store.record_diet_event(
