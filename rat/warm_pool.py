@@ -116,8 +116,12 @@ class WarmAgySession:
 
         t0 = time.perf_counter()
         payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False)
-        self.proc.stdin.write(payload + "\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write(payload + "\n")
+            self.proc.stdin.flush()
+        except OSError:
+            self.close()  # the process ended unseen; mark it dead so the next turn starts a new one
+            raise
 
         raw_lines: list[str] = []
         streamed_parts: list[str] = []
@@ -324,7 +328,9 @@ class WarmProcessPool:
                 cid_mismatch = bool(
                     conversation_id and sess.conversation_id and conversation_id != sess.conversation_id
                 )
-                if not sess.alive or sess.config_sig != want_sig or want_fresh or cid_mismatch:
+                proc = getattr(sess, "proc", None)
+                proc_dead = proc is not None and proc.poll() is not None  # ended while idle
+                if not sess.alive or proc_dead or sess.config_sig != want_sig or want_fresh or cid_mismatch:
                     sess.close()
                     self._sessions.pop(skey, None)
                     sess = None

@@ -291,7 +291,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             cmd.extend(["--effort", self.effort])
         cmd.extend(_helper_args(self.model))
         if not live_stream_input:
-            cmd.append(task)
+            cmd.extend(["--", task])  # a task starting with '-' is the prompt, not an option
 
         t0 = time.perf_counter()
         tokens: int | None = None
