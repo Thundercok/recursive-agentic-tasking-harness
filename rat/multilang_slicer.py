@@ -101,12 +101,18 @@ def _split_ident_segments(name: str) -> set[str]:
     return {seg.lower() for seg in re.split(r"[^A-Za-z0-9]+", camel_split) if seg}
 
 
-def _strip_comments_and_strings_line(line: str, in_block_comment: bool, language: str = "") -> tuple[str, bool]:
-    """Return a brace-counting-safe version of a single line with strings/comments blanked out."""
+def _strip_comments_and_strings_line(
+    line: str, in_block_comment: bool, language: str = "", in_template: bool = False
+) -> tuple[str, bool, bool]:
+    """Return a brace-counting-safe version of a single line with strings/comments blanked out.
+
+    Backtick strings (JS/TS template literals, Go raw strings) may span lines: `in_template` says the line
+    starts inside one, and the third return value says whether the line ends inside one.
+    """
     out: list[str] = []
     i = 0
     n = len(line)
-    in_str: str | None = None
+    in_str: str | None = "`" if in_template else None
 
     while i < n:
         ch = line[i]
@@ -143,7 +149,7 @@ def _strip_comments_and_strings_line(line: str, in_block_comment: bool, language
         out.append(ch)
         i += 1
 
-    return "".join(out), in_block_comment
+    return "".join(out), in_block_comment, in_str == "`"
 
 
 def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800, language: str = "") -> int:
@@ -151,10 +157,13 @@ def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800, langu
     depth = 0
     saw_open = False
     in_block_comment = False
+    in_template = False
     limit = min(len(lines), start_idx + max_scan)
 
     for idx in range(start_idx, limit):
-        clean, in_block_comment = _strip_comments_and_strings_line(lines[idx], in_block_comment, language)
+        clean, in_block_comment, in_template = _strip_comments_and_strings_line(
+            lines[idx], in_block_comment, language, in_template
+        )
         for ch in clean:
             if ch == "{":
                 depth += 1
@@ -216,6 +225,7 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
     symbols: list[CodeSymbolInfo] = []
     seen_spans: set[tuple[str, int]] = set()
     in_block_comment = False
+    in_template = False
     brace_depth = 0
     # Stack of enclosing containers: (name, container_depth_after_open)
     containers: list[tuple[str, int]] = []
@@ -242,14 +252,16 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
 
     for idx, raw_line in enumerate(lines):
         stripped = raw_line.strip()
-        clean_line, next_block_comment = _strip_comments_and_strings_line(raw_line, in_block_comment, language)
+        clean_line, next_block_comment, next_template = _strip_comments_and_strings_line(
+            raw_line, in_block_comment, language, in_template
+        )
         depth_before = brace_depth
 
         # Pop containers that closed before this line
         while containers and depth_before < containers[-1][1]:
             containers.pop()
 
-        if not in_block_comment and stripped and not stripped.startswith(("//", "/*", "*", "#")):
+        if not in_block_comment and not in_template and stripped and not stripped.startswith(("//", "/*", "*", "#")):
             if language in ("typescript", "javascript"):
                 if depth_before == 0:
                     matched_top = False
@@ -316,6 +328,7 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
                                 _add(t_name, t_name, "type", idx, idx + 1)
 
         in_block_comment = next_block_comment
+        in_template = next_template
         for ch in clean_line:
             if ch == "{":
                 brace_depth += 1

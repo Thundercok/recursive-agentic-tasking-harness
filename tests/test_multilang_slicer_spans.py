@@ -41,3 +41,40 @@ def test_rust_lifetimes_are_not_char_literals() -> None:
     assert spans["Parser.peek"] == (11, 13)
     assert spans["Parser.next"] == (15, 18)
     assert spans["name"] == (21, 23)
+
+
+def test_multiline_template_literal_does_not_close_enclosing_block() -> None:
+    src = (
+        "export function render(name) {\n"
+        "  const html = `\n"
+        "    <div class=\"x\">\n"
+        "      ${name}\n"
+        "    </div>`;\n"
+        "  return html;\n"
+        "}\n"
+        "\n"
+        "export const tpl = `\n"
+        "export function fake() {\n"
+        "`;\n"
+        "\n"
+        "export class Widget {\n"
+        "  draw() {\n"
+        "    return `a\n"
+        "}`;\n"
+        "  }\n"
+        "  size() {\n"
+        "    return 2;\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "export function last() {\n"
+        "  return 3;\n"
+        "}\n"
+    )
+    spans = _spans(src, "javascript")
+    assert "fake" not in spans
+    assert spans["render"] == (1, 7)
+    assert spans["Widget"] == (13, 21)
+    assert spans["Widget.draw"] == (14, 17)
+    assert spans["Widget.size"] == (18, 20)
+    assert spans["last"] == (23, 25)
