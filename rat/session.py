@@ -104,7 +104,8 @@ class SessionManager:
                 effort=str(self.state.effort or "medium"),
             )
 
-    def set_config(self, project_dir: Path, chat_id: str, config: SessionConfig) -> None:
+    def set_config(self, project_dir: Path, chat_id: str, config: SessionConfig, *, as_default: bool = True) -> None:
+        """Set one chat's config; as_default also makes it what new chats start on (off for /sub, /brainstorm)."""
         with self._lock:
             skey = session_key(project_dir, chat_id)
             cfgs = dict(self.state.session_configs or {})
@@ -115,10 +116,11 @@ class SessionManager:
                 "effort": config.effort,
             }
             self.state.session_configs = cfgs
-            self.state.pinned_agent = config.agent
-            self.state.pinned_model = config.model
-            self.state.mode = config.mode
-            self.state.effort = config.effort
+            if as_default:
+                self.state.pinned_agent = config.agent
+                self.state.pinned_model = config.model
+                self.state.mode = config.mode
+                self.state.effort = config.effort
             self.store.save_state(self.state)
 
     # ── Independent per-session composer drafts ─────────────────────────────

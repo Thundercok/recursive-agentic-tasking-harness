@@ -49,6 +49,8 @@ _RUST_DECL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _GO_FUNC_RE = re.compile(r"^func\s+(?:\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\*?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*\)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(")
 _GO_TYPE_RE = re.compile(r"^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)\b")
 _GO_TYPE_ALIAS_RE = re.compile(r"^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+[^=\s]")
+# Rust char literal ('x', '\n', '\u{1F600}'); any other ' is a lifetime/label ('a, 'static) and opens no string.
+_RUST_CHAR_RE = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^\\'])'")
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,7 @@ def _split_ident_segments(name: str) -> set[str]:
     return {seg.lower() for seg in re.split(r"[^A-Za-z0-9]+", camel_split) if seg}
 
 
-def _strip_comments_and_strings_line(line: str, in_block_comment: bool) -> tuple[str, bool]:
+def _strip_comments_and_strings_line(line: str, in_block_comment: bool, language: str = "") -> tuple[str, bool]:
     """Return a brace-counting-safe version of a single line with strings/comments blanked out."""
     out: list[str] = []
     i = 0
@@ -130,6 +132,10 @@ def _strip_comments_and_strings_line(line: str, in_block_comment: bool) -> tuple
             in_block_comment = True
             i += 2
             continue
+        if ch == "'" and language == "rust":
+            m_char = _RUST_CHAR_RE.match(line, i)
+            i = m_char.end() if m_char else i + 1
+            continue
         if ch in ('"', "'", "`"):
             in_str = ch
             i += 1
@@ -140,7 +146,7 @@ def _strip_comments_and_strings_line(line: str, in_block_comment: bool) -> tuple
     return "".join(out), in_block_comment
 
 
-def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800) -> int:
+def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800, language: str = "") -> int:
     """Find 1-based end line of a brace-delimited declaration starting at 0-based `start_idx`."""
     depth = 0
     saw_open = False
@@ -148,7 +154,7 @@ def _find_block_end(lines: list[str], start_idx: int, max_scan: int = 800) -> in
     limit = min(len(lines), start_idx + max_scan)
 
     for idx in range(start_idx, limit):
-        clean, in_block_comment = _strip_comments_and_strings_line(lines[idx], in_block_comment)
+        clean, in_block_comment = _strip_comments_and_strings_line(lines[idx], in_block_comment, language)
         for ch in clean:
             if ch == "{":
                 depth += 1
@@ -236,7 +242,7 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
 
     for idx, raw_line in enumerate(lines):
         stripped = raw_line.strip()
-        clean_line, next_block_comment = _strip_comments_and_strings_line(raw_line, in_block_comment)
+        clean_line, next_block_comment = _strip_comments_and_strings_line(raw_line, in_block_comment, language)
         depth_before = brace_depth
 
         # Pop containers that closed before this line
@@ -251,21 +257,21 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
                         m = pat.match(stripped)
                         if m:
                             name = m.group(1)
-                            e_ln = _find_block_end(lines, idx)
+                            e_ln = _find_block_end(lines, idx, language=language)
                             _add(name, name, kind, idx, e_ln)
                             if kind == "class":
                                 containers.append((name, depth_before + 1))
                             matched_top = True
                             break
                     if not matched_top and stripped.startswith("export default function"):
-                        e_ln = _find_block_end(lines, idx)
+                        e_ln = _find_block_end(lines, idx, language=language)
                         _add("default", "default", "function", idx, e_ln)
                 elif containers and depth_before == containers[-1][1]:
                     m_meth = _TS_METHOD_RE.match(stripped)
                     if m_meth:
                         m_name = m_meth.group(1)
                         if m_name not in _TS_METHOD_SKIP:
-                            e_ln = _find_block_end(lines, idx)
+                            e_ln = _find_block_end(lines, idx, language=language)
                             parent = containers[-1][0]
                             _add(f"{parent}.{m_name}", m_name, "method", idx, e_ln)
 
@@ -275,7 +281,7 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
                         m = pat.match(stripped)
                         if m:
                             name = m.group(1)
-                            e_ln = _find_block_end(lines, idx)
+                            e_ln = _find_block_end(lines, idx, language=language)
                             qname = f"impl:{name}" if kind == "impl" else name
                             _add(qname, name, kind, idx, e_ln)
                             if kind in ("impl", "trait", "mod"):
@@ -285,7 +291,7 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
                     m_fn = _RUST_DECL_PATTERNS[0][1].match(stripped)
                     if m_fn:
                         fn_name = m_fn.group(1)
-                        e_ln = _find_block_end(lines, idx)
+                        e_ln = _find_block_end(lines, idx, language=language)
                         parent = containers[-1][0]
                         _add(f"{parent}.{fn_name}", fn_name, "fn", idx, e_ln)
 
@@ -295,13 +301,13 @@ def parse_multilang_symbols(text: str, language: str) -> tuple[CodeSymbolInfo, .
                     if m_fn:
                         recv, fn_name = m_fn.group(1), m_fn.group(2)
                         qname = f"{recv}.{fn_name}" if recv else fn_name
-                        e_ln = _find_block_end(lines, idx)
+                        e_ln = _find_block_end(lines, idx, language=language)
                         _add(qname, fn_name, "func", idx, e_ln)
                     else:
                         m_ty = _GO_TYPE_RE.match(stripped)
                         if m_ty:
                             t_name = m_ty.group(1)
-                            e_ln = _find_block_end(lines, idx)
+                            e_ln = _find_block_end(lines, idx, language=language)
                             _add(t_name, t_name, "type", idx, e_ln)
                         else:
                             m_al = _GO_TYPE_ALIAS_RE.match(stripped)
