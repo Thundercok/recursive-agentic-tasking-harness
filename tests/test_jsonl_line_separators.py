@@ -60,3 +60,9 @@ def test_agent_reply_with_line_separator_is_not_its_own_test_evidence():
     assert "14 passed" not in evidence_log(stdout)
     r = AgentResult(stdout=stdout, stderr="", exit_code=0, diff="", reported_claims=["All tests pass (14 passed)."])
     assert verify_result(r).status != "verified"
+
+
+def test_jsonl_lines_final_newline_adds_no_empty_line():
+    from rat.jsonio import jsonl_lines
+
+    assert jsonl_lines('{"a": 1}\n{"b": 2}\r\n') == ['{"a": 1}', '{"b": 2}']

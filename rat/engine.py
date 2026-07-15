@@ -48,6 +48,8 @@ from rat.vitals import is_correction
 from rat.warm_pool import WarmProcessPool
 from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, repo_toplevel, snapshot_tree
 
+from rat import turn_log
+from rat.turn_log import plain_stdout_fallback as _plain_stdout_fallback
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
 from rat.turn_verify import verify_outcome
@@ -60,27 +62,6 @@ from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells impo
     claude_default_model,
     loop_token_budget as _loop_token_budget,
 )
-
-
-def _plain_stdout_fallback(stdout: str) -> str:
-    """Return plain stdout as fallback reply text, never raw JSON/NDJSON event streams."""
-    text = (stdout or "").strip()
-    if not text:
-        return ""
-    first_line = text.splitlines()[0].strip()
-    if first_line.startswith("{"):
-        try:
-            obj = json.loads(first_line)
-        except json.JSONDecodeError:
-            return text
-        if isinstance(obj, dict) and (
-            "event" in obj
-            or "step_update" in obj
-            or obj.get("type") in ("system", "assistant", "user", "stream_event", "result", "content_block_delta", "message_start")
-            or ("conversation_id" in obj and ("usage" in obj or "response" in obj or "result" in obj))
-        ):
-            return ""
-    return text
 
 
 class WakeupEngine:
@@ -202,7 +183,6 @@ class WakeupEngine:
             run_dir = wt.path / Path(os.path.relpath(workdir.resolve(), top.resolve()))
             run_dir.mkdir(parents=True, exist_ok=True)
         self.cfg.raw_dir.mkdir(parents=True, exist_ok=True)
-        raw_out = self.cfg.raw_dir / f"{task_id}.json"
         preserved_wt = False
 
         try:
@@ -268,58 +248,10 @@ class WakeupEngine:
                 else ("\n".join(res.reported_claims) if res.reported_claims else _plain_stdout_fallback(res.stdout))
             )
 
-            raw_out.write_text(
-                json.dumps(
-                    {
-                        "task_id": task_id,
-                        "agent": res.agent_name,
-                        "version": res.agent_version,
-                        "workdir": str(workdir),
-                        "task": prompt,
-                        "exit_code": res.exit_code,
-                        "stdout": res.stdout,
-                        "stderr": res.stderr,
-                        "diff": res.diff,
-                        "verdict": verdict.status,
-                        "unsupported_claims": verdict.unsupported_claims,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
+            raw_out = turn_log.log_agent_call(
+                self.cfg, self.store, task_id=task_id, agent=agent, prompt=prompt, workdir=workdir, res=res,
+                verdict=verdict, resp_text=resp_text, budget=b, eff_model=eff_model, meta=dict(call_meta or {}),
             )
-            meta = dict(call_meta or {})
-            append_entry(
-                self.cfg.runlog_file,
-                RunLogEntry(
-                    task_id=task_id,
-                    agent=res.agent_name,
-                    version=res.agent_version,
-                    budget={"max_steps": b.max_steps, "max_seconds": b.max_seconds, "max_tokens": b.max_tokens},
-                    tokens=res.tokens,
-                    seconds=res.wall_seconds,
-                    verdict=verdict.status,
-                    raw_log_paths=[str(raw_out)],
-                    turn_id=str(meta.get("turn_id", "")),
-                    role=str(meta.get("role", "primary")),
-                    model=eff_model or "",
-                    route_reason=str(meta.get("route_reason", "")),
-                    task_tier=str(meta.get("task_tier", "")),
-                    quota_trust=str(meta.get("quota_trust", "")),
-                    token_source="actual" if res.tokens else "none",
-                    cost_usd=res.cost_usd,
-                    est_tokens=estimate_tokens(prompt) + estimate_tokens(resp_text),
-                    completed=res.exit_code == 0 and verdict.status != "rejected",
-                    context_action=str(meta.get("context_action", "")),
-                    context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
-                ),
-            )
-            billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
-            if billable == 0 and res.cache_read_tokens > 0:
-                billable = max(1, res.cache_read_tokens // 10)
-            pool = quota_pool(agent, eff_model)
-            if pool in ("agy-claude", "agy-gemini") and billable:
-                self.store.record_agy_usage(pool, billable)
 
             # Never silently discard generated changes in an isolated worktree.
             if wt is not None and (keep_worktree or bool(res.diff.strip())):
