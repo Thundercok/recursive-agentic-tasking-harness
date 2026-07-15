@@ -54,7 +54,12 @@ _MD_THEME = Theme({
 
 
 def _vis_len(s: str) -> int:
-    return len(_ANSI_VIS_RE.sub("", s))
+    """Terminal columns the text takes: wide glyphs (emoji, CJK) count 2, combining marks 0."""
+    from wcwidth import wcswidth
+
+    plain = _ANSI_VIS_RE.sub("", s)
+    w = wcswidth(plain)
+    return w if w >= 0 else len(plain)
 
 
 def _format_duration(secs: float) -> str:

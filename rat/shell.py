@@ -373,10 +373,7 @@ def _submit_prompt(
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     if agent_override:
         cfg = SessionConfig(agent_override, None, cfg.mode, cfg.effort)
-    if echo_user:
-        vis_p = collapse(prompt_text.split("\n[PINNED SCOPE:", 1)[0]).strip()
-        m_b = f"{_mode_badge(cfg.mode)} " if cfg.mode != "build" else ""
-        print(f"\n{m_b}{C_ACCENT}{BOLD}❯{RESET} {C_BRIGHT}{BOLD}{vis_p}{RESET}")
+    # no echo of the prompt here: the typed line stays on screen and the turn marker repeats it
     status, qmsg, attached = ctx.runtime.submit(
         ctx.cwd,
         ctx.chat_id,

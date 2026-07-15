@@ -23,6 +23,7 @@ from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
 from rat.model_ladder import LadderOffer
 from rat.session import SessionManager, session_key
 from rat.ui.blocks import format_header, format_turn_marker, format_live_tool_line, format_turn_footer
+from rat.ui.blocks import _fit_plain
 from rat.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
 from rat.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
 from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
@@ -165,7 +166,7 @@ class ShellEventView:
         if narration:
             cap = " ".join(re.sub(r"[`*_]", "", narration).split())
             room = max(20, cols - 8)
-            cap = cap if len(cap) <= room else cap[: room - 1] + "…"
+            cap = _fit_plain(cap, room)
             lines.append(f"  {C_RULE}│{RESET} {C_FAINT}⋯ {cap}{RESET}")
         lines.append(format_live_tool_line(ev, cols))
         text = "\n".join(lines)
@@ -207,7 +208,7 @@ class ShellEventView:
             cols = shutil.get_terminal_size((100, 24)).columns
             room = max(20, cols - len(head) - 8)
             cap = " ".join(re.sub(r"[`*_]", "", caption).split())
-            cap = cap if len(cap) <= room else cap[: room - 1] + "…"
+            cap = _fit_plain(cap, room)
             line = f"\n  {C_MUTED}{head} — {cap}{RESET}"
         else:
             line = f"\n  {C_MUTED}{head}  (/steps to expand){RESET}"
