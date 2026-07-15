@@ -14,9 +14,16 @@ from typing import Literal
 
 ActionKind = Literal["env", "run", "file", "open"]
 
-_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+_FENCE_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
+# Only lines of a shell fence (or one with no language) are commands; a ```python block is code.
+_SHELL_LANGS = {"", "sh", "bash", "shell", "zsh", "fish", "console", "terminal", "shell-session", "ps1",
+                "powershell", "pwsh", "cmd", "bat"}
 _SPAN_RE = re.compile(r"`([^`\n]+)`")
-_URL_RE = re.compile(r"https?://[^\s<>()\[\]`'\"]+")
+# "(...)" inside a link is kept when balanced, as in Wikipedia's /wiki/Python_(programming_language)
+_URL_RE = re.compile(r"https?://(?:[^\s<>()\[\]`'\"]|\([^\s<>()\[\]`'\"]*\))+")
+# A backticked name like `MAX_RETRIES` is a code constant unless the line speaks of the environment.
+_SENTENCE_END_RE = re.compile(r"\n|[.!?](?=\s)")
+_ENV_CONTEXT_RE = re.compile(r"\.env\b|\benv(?:ironment)?\b|\bexport", re.I)
 _EXPORT_RE = re.compile(r"\bexport\s+([A-Z][A-Z0-9_]*)=")
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 # Names that look like settings the user must supply, even when written as plain prose.
@@ -56,6 +63,12 @@ def _project_file(rel: str, cwd: Path) -> bool:
     return fp.is_file() and fp.is_relative_to(root)
 
 
+def _sentence(text: str, m: re.Match[str]) -> str:
+    starts = [m2.end() for m2 in _SENTENCE_END_RE.finditer(text, 0, m.start())]
+    end = _SENTENCE_END_RE.search(text, m.end())
+    return text[starts[-1] if starts else 0: end.start() if end else len(text)]
+
+
 def extract_actions(text: str, cwd: Path) -> list[Action]:
     """Keys first (they usually block the rest), then commands, files, links; each once, in reply order."""
     envs: list[str] = []
@@ -66,15 +79,20 @@ def extract_actions(text: str, cwd: Path) -> list[Action]:
             bucket.append(value)
 
     code_lines: list[str] = []
-    for block in _FENCE_RE.findall(text):
+    for lang, block in _FENCE_RE.findall(text):
+        if lang.strip().lower() not in _SHELL_LANGS:
+            continue
         code_lines += [ln.strip().removeprefix("$ ").strip() for ln in block.splitlines() if ln.strip()]
     prose = _FENCE_RE.sub(" ", text)
     spans = [s.strip() for s in _SPAN_RE.findall(prose)]
 
     for m in re.finditer(r"`([^`\n]+)`|" + _ENV_PROSE_RE.pattern, prose):
         name = m.group(1).strip() if m.group(1) else m.group(0)
-        if _ENV_NAME_RE.match(name):
-            add(envs, name)
+        if not _ENV_NAME_RE.match(name):
+            continue
+        if m.group(1) and not _ENV_PROSE_RE.fullmatch(name) and not _ENV_CONTEXT_RE.search(_sentence(prose, m)):
+            continue
+        add(envs, name)
     for ln in code_lines:
         for name in _EXPORT_RE.findall(ln):
             add(envs, name)
