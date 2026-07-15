@@ -100,6 +100,7 @@ def escalate_local(
             call_meta={
                 "turn_id": turn_id,
                 "role": "escalation",
+                "chat_key": chat_key,
                 "route_reason": f"escalated from ollama: {note}",
                 "task_tier": decision.task_tier,
                 "quota_trust": next((r.quota_trust for r in decision.runtimes if r.name == c_agent), ""),

@@ -30,3 +30,12 @@ def test_round_trip_through_the_file(tmp_path) -> None:
     f = tmp_path / "r.jsonl"
     append_reset(f, task_id="a", agent="claude", chat_key="k", reason="fail_streak")
     assert read_resets(f)[0]["reason"] == "fail_streak"
+
+
+def test_next_run_stays_in_the_same_chat_when_rows_carry_a_chat_key() -> None:
+    def e(tid, usd, chat):
+        x = _e(tid, "claude", usd)
+        return RunLogEntry(**{**x.__dict__, "chat_key": chat})
+    runs = [e("a", 1.0, "p:one"), e("b", 0.9, "p:two"), e("c", 0.3, "p:one")]
+    v = summarize_resets(runs, [{"task_id": "a", "reason": "turn_cap"}])["turn_cap"]
+    assert v["next"] == 0.3

@@ -77,6 +77,7 @@ def build_exec_kwargs(
         "call_meta": {
             "turn_id": turn_id,
             "role": role,
+            "chat_key": warm_key or "",
             "route_reason": ladder_plan.reason if ladder_plan is not None else decision.reason,
             "task_tier": decision.task_tier,
             "quota_trust": trust,

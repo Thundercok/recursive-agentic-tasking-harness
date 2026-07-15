@@ -82,6 +82,7 @@ def log_agent_call(
             cost_usd=res.cost_usd,
             est_tokens=estimate_tokens(prompt) + estimate_tokens(resp_text),
             completed=res.exit_code == 0 and verdict.status != "rejected",
+            chat_key=str(meta.get("chat_key", "")),
             context_action=str(meta.get("context_action", "")),
             context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
         ),

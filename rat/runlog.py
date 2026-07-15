@@ -34,6 +34,7 @@ class RunLogEntry:
     completed: bool | None = None  # exit 0 and not rejected by verification
     context_action: str = ""  # context_controller action for resumed stateful turns
     cost_usd: float | None = None  # provider-billed dollars for this call (Claude only; None when not reported)
+    chat_key: str = ""  # project:chat the call belongs to; "" for rows written before this field
     context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by context reset
 
     def with_timestamp(self) -> RunLogEntry:
