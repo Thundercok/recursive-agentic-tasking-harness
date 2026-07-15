@@ -252,7 +252,15 @@ class ShellEventView:
 
         if ask is not None:
             write_fn(f"\n{format_ask_box(ask)}")
-        write_fn(f"\n{format_turn_footer(out)}")
+        write_fn(f"\n{self._footer(ev.session_key, out)}")
+
+    def _footer(self, skey: str, out) -> str:
+        """The turn footer, noting a lane, model or effort change since this chat's previous turn."""
+        now = (out.result.agent_name, out.model, out.effort)
+        routes = self.__dict__.setdefault("last_route", {})  # tests build the view without __init__
+        text = format_turn_footer(out, prev=routes.get(skey))
+        routes[skey] = now
+        return text
 
     def enter_session(
         self,
@@ -275,7 +283,7 @@ class ShellEventView:
             if fin is not None and fin.outcome is not None:
                 if fin.outcome.response_text:
                     write_fn(f"\n{render_reply_ansi(fin.outcome.response_text)}")
-                write_fn(f"\n{format_turn_footer(fin.outcome)}")
+                write_fn(f"\n{self._footer(skey, fin.outcome)}")
             else:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns:

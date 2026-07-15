@@ -35,3 +35,24 @@ def test_footer_unchanged_without_route_data():
 def test_long_reason_is_shortened():
     text = _plain(_out(model="m", route_reason="x" * 200))
     assert len(text) < 140
+
+
+def test_footer_shows_what_it_changed_from():
+    out = _out(model="sonnet-5-5", effort="high")
+    text = ANSI.sub("", format_turn_footer(out, width=100, prev=("agy-gemini", "neon-medium", "medium")))
+    assert "⇄ was agy-gemini · neon-medium · medium" in text and "\n" not in text
+
+
+def test_footer_silent_when_route_is_the_same():
+    out = _out(model="sonnet-5-5", effort="high")
+    text = ANSI.sub("", format_turn_footer(out, width=100, prev=("claude", "sonnet-5-5", "high")))
+    assert "was" not in text
+
+
+def test_header_badge_marks_pinned_vs_auto_and_always_shows_effort():
+    from rat.session import SessionConfig
+    from rat.ui.blocks import route_badge
+    pinned = ANSI.sub("", route_badge(SessionConfig("claude", "sonnet-5-5", "build", "medium")))
+    auto = ANSI.sub("", route_badge(SessionConfig(None, None, "build", "high")))
+    assert "claude" in pinned and "pinned" in pinned and "medium" in pinned
+    assert "auto" in auto and "pinned" not in auto and "high" in auto

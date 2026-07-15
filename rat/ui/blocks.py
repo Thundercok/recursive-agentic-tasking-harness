@@ -29,6 +29,18 @@ def chat_tag(chat_id: str) -> str:
     return chat_id if len(chat_id) <= 10 else chat_id[:8]
 
 
+def format_turn_marker(prompt: str, width: int | None = None, queued: bool = False) -> str:
+    """One bold line that starts every turn, so a turn is easy to find when scrolling back."""
+    cols = width or shutil.get_terminal_size((100, 24)).columns
+    first = next((ln.strip() for ln in prompt.splitlines() if ln.strip()), "")
+    first = " ".join(first.split())
+    lead = "━━ queued ▸ " if queued else "━━ ▸ "
+    room = max(20, cols - len(lead) - 2)
+    if len(first) > room:
+        first = first[: room - 1] + "…"
+    return f"{C_RULE}{lead}{RESET}{BOLD}{C_BRIGHT}{first}{RESET}"
+
+
 def route_badge(cfg: SessionConfig) -> str:
     """`▸ claude (pinned) · sonnet · high` or `▸ auto · high`: what the next turn will use, and who chose it."""
     lane = f"{cfg.agent} {C_MUTED}(pinned){RESET}{C_ACCENT}" if cfg.agent else "auto"
