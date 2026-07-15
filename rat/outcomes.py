@@ -55,6 +55,9 @@ class TurnOutcome:
     context_reason: str = ""  # human-readable explanation of context_action
     context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by reset
     ladder_offer: LadderOffer | None = None  # model ladder: a question to put to the user before the next prompt
+    model: str = ""  # the model the lane ran (empty: the lane's own default)
+    effort: str = ""
+    route_reason: str = ""  # why this lane was picked, from the router or the ladder
 
 
 @dataclass(frozen=True)

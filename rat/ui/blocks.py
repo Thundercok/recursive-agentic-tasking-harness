@@ -147,7 +147,9 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
         ca_pct = min(100, int((res.cache_read_tokens / max(1, res.tokens)) * 100))
         if ca_pct >= 10:
             ca_tag = f" · {C_OK}{ca_pct}% cached{RESET}"
-    head = f"{ic} {C_TEXT}{res.agent_name} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}"
+    who = " · ".join(x for x in (res.agent_name, out.model, out.effort) if x)
+    why = f" {C_MUTED}({_fit_plain(out.route_reason, 50)}){RESET}" if out.route_reason else ""
+    head = f"{ic} {C_TEXT}{who} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}{why}"
 
     rows: list[str] = []
     hints: list[str] = []

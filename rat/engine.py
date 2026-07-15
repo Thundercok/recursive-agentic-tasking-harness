@@ -221,6 +221,9 @@ class WakeupEngine:
                 triaged_local=triaged_local,
                 worktree_path=wt.path if preserved_wt else None,
                 worktree_branch=wt.branch if preserved_wt else None,
+                model=eff_model or "",
+                effort=effort or "",
+                route_reason=str((call_meta or {}).get("route_reason", "")),
             )
         finally:
             if wt is not None and not preserved_wt:

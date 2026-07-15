@@ -7,7 +7,7 @@ import subprocess
 
 from dataclasses import replace
 
-from rat import cost_report, github_ctx, model_ladder
+from rat import cost_report, github_ctx, model_ladder, route_control
 from rat.budget_guard import parse_token_amount
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
@@ -156,4 +156,42 @@ def _cmd_cost(line: str, ctx: CommandContext) -> CommandResult | None:
     days = int(arg) if arg.isdigit() and int(arg) > 0 else 7
     summary = cost_report.summarize(read_entries(ctx.engine.cfg.runlog_file), days)
     print(f"{C_ACCENT}{cost_report.format_report(summary, days)}{RESET}")
+    return CommandResult()
+
+
+@command("/route", args=("/route",))
+def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Show or set lane, model and effort together (/agent, /model and /effort one at a time still work)."""
+    from rat.models import get_model_effort, set_model_effort
+    from rat.session import SessionConfig
+    from rat.ui import EFFORT_LEVELS, _invalidate_toolbar_cache
+
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    args = line[len("/route"):].split()
+    if not args:
+        ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id))
+        print(route_control.format_route_status(cfg.agent, cfg.model, cfg.mode, cfg.effort, ladder))
+        return CommandResult()
+    change = route_control.parse_route_args(args, tuple(EFFORT_LEVELS))
+    if isinstance(change, str):
+        print(f"{C_WARN}  {change}{RESET}")
+        return CommandResult()
+    lane = cfg.agent
+    if change.set_lane:
+        lane = None
+        if change.lane is not None:
+            try:
+                lane = ctx.engine.choose_agent(preferred=change.lane).agent
+            except Exception as exc:
+                print(f"{C_ERROR}  {exc}{RESET}")
+                return CommandResult()
+    model = change.model if change.set_model else cfg.model
+    if change.effort:
+        set_model_effort(ctx.sessions.state, lane, model, change.effort)
+        effort = change.effort
+    else:
+        effort = get_model_effort(ctx.sessions.state, lane, model, cfg.effort)
+    ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(lane, model, cfg.mode, effort))
+    _invalidate_toolbar_cache()
+    print(f"{C_ACCENT}  route ▸ {lane or 'auto'} · {model or 'lane default'} · {effort}{RESET}")
     return CommandResult()
