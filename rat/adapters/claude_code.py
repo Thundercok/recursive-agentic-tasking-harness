@@ -295,6 +295,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             cmd.extend(["--", task])  # a task starting with '-' is the prompt, not an option
 
         t0 = time.perf_counter()
+        stopped_reason = stopped_detail = ""
         tokens: int | None = None
         cost_usd: float | None = None
         cache_read = 0
@@ -444,6 +445,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             except subprocess.TimeoutExpired:
                 terminate_process_group(proc)
                 proc.wait()
+                stopped_reason, stopped_detail = "turn_cap", f"wall time {budget.max_seconds}s"
             except KeyboardInterrupt:
                 terminate_process_group(proc)
                 proc.wait()
@@ -462,6 +464,9 @@ class ClaudeCodeAdapter(AgentAdapter):
             stderr_str = stderr_so_far()
             cancelled = bool(cancel_event and cancel_event.is_set())
             exit_code = 130 if cancelled else (proc.returncode or 0)
+            # the cancel watcher kills the group at the wall limit, so the wait above never times out
+            if not stopped_reason and not cancelled and exit_code != 0 and time.perf_counter() - t0 >= budget.max_seconds:
+                stopped_reason, stopped_detail = "turn_cap", f"wall time {budget.max_seconds}s"
             if not clean_response:
                 if streamed_parts:
                     clean_response = "".join(streamed_parts).strip()
@@ -482,6 +487,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                 context_tokens=context,
                 wall_seconds=wall,
                 agent_name=self.name,
+                stopped_reason=stopped_reason,
+                stopped_detail=stopped_detail,
                 agent_version=self.version(),
                 conversation_id=None if unsaved else conv_id,
                 response_text=clean_response,
@@ -502,6 +509,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         except subprocess.TimeoutExpired:
             terminate_process_group(proc_s)
             stdout_str, stderr_str = proc_s.communicate()
+            stopped_reason, stopped_detail = "turn_cap", f"wall time {budget.max_seconds}s"
         except KeyboardInterrupt:
             terminate_process_group(proc_s)
             proc_s.wait()
@@ -543,6 +551,8 @@ class ClaudeCodeAdapter(AgentAdapter):
             context_tokens=context,
             wall_seconds=wall,
             agent_name=self.name,
+            stopped_reason=stopped_reason,
+            stopped_detail=stopped_detail,
             agent_version=self.version(),
             conversation_id=None if unsaved else conv_id,
             response_text=clean_response,

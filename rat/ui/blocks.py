@@ -35,9 +35,7 @@ def format_turn_marker(prompt: str, width: int | None = None, queued: bool = Fal
     first = next((ln.strip() for ln in prompt.splitlines() if ln.strip()), "")
     first = " ".join(first.split())
     lead = "━━ queued ▸ " if queued else "━━ ▸ "
-    room = max(20, cols - len(lead) - 2)
-    if len(first) > room:
-        first = first[: room - 1] + "…"
+    first = _fit_plain(first, max(20, cols - len(lead) - 2))
     return f"{C_RULE}{lead}{RESET}{BOLD}{C_BRIGHT}{first}{RESET}"
 
 
@@ -123,7 +121,16 @@ _CARD_MAX_FILES = 6
 
 
 def _fit_plain(text: str, room: int) -> str:
-    return text if len(text) <= room else text[: max(1, room - 1)] + "…"
+    """Cut to `room` terminal columns (not characters), so wide glyphs cannot overflow the line."""
+    if _vis_len(text) <= room:
+        return text
+    out, w = "", 0
+    for ch in text:
+        cw = _vis_len(ch)
+        if w + cw > max(1, room - 1):
+            break
+        out, w = out + ch, w + cw
+    return out + "…"
 
 
 def _reply_asks(text: str, listed: set[str] = frozenset()) -> str:
@@ -153,8 +160,11 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
     cols = width or shutil.get_terminal_size((100, 24)).columns
     room = max(30, min(cols, 110) - 6)
     res = out.result
+    capped = res.stopped_reason == "turn_cap"
     ic = (
-        f"{C_OK}✓{RESET}"
+        f"{C_MUTED}⏸{RESET}"  # paused at the cap: cut off, not wrong
+        if capped
+        else f"{C_OK}✓{RESET}"
         if out.verdict.status == "verified"
         else (f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}")
     )
@@ -203,6 +213,8 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
             rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
             hints.append("/check last")
 
+    if capped:
+        rows.append(f"{C_MUTED}⏸ paused at cap · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
     claims = out.verdict.unsupported_claims
     if len(claims) == 1:
         rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(claims[0])}{RESET}")
