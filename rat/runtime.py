@@ -98,7 +98,10 @@ class ParagraphBuffer:
             self._in_fence = False
             return None
         if self._in_fence:
-            txt = f"{txt}\n```"
+            lines = txt.splitlines()
+            # the closing fence may have arrived without its trailing newline
+            if not (len(lines) > 1 and lines[-1].strip().startswith("```") and lines[-1].strip().strip("`") == ""):
+                txt = f"{txt}\n```"
             self._in_fence = False
         return txt
 
