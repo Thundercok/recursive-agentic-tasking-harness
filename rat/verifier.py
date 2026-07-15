@@ -64,6 +64,14 @@ _FILE_EDIT_CLAIM_RE = re.compile(
 # a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])")
 
+# dates, times and percents are read off a screen or a calendar, not off a tool log: not checked as numbers
+_SOFT_NUMBER_RE = re.compile(
+    r"\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?"  # 2026-03-11, 2026-03-11 14:05
+    r"|\b\d{1,2}:\d{2}(?::\d{2})?\b"  # 14:05
+    r"|\b(?:19|20)\d{2}\b"  # a year
+    r"|\d+(?:\.\d+)?\s?%"  # 100%, 61.5 %
+)
+
 _LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the item number is not a claim
 
 
@@ -183,7 +191,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
 
         # (c) Numbers in claim must appear in raw logs
-        for num in _NUMBER_RE.findall(_LIST_MARKER_RE.sub("", claim, count=1)):
+        for num in _NUMBER_RE.findall(_SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))):
             if not re.search(rf"(?<![0-9.]){re.escape(num)}(?!\d|\.\d)", number_log):
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")

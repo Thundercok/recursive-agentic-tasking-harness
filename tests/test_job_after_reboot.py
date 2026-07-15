@@ -24,6 +24,8 @@ def test_running_job_from_this_boot_is_not_lost(monkeypatch):
 
 
 def test_start_records_the_boot(tmp_path, monkeypatch):
+    # jobs.subprocess is the shared module, so stubbing Popen would also break the sysctl call inside _boot_time
+    monkeypatch.setattr(jobs, "_boot_time", lambda: 1_234_567.0)
     monkeypatch.setattr(jobs.subprocess, "Popen", lambda *a, **k: None)
     rec = jobs.start("true", tmp_path, tmp_path / "jobs")
-    assert "boot" in rec
+    assert rec["boot"] == 1_234_567.0
