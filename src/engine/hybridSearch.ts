@@ -283,6 +283,12 @@ export function hybridSearchPages(
   return hits.slice(0, options.limit ?? 6);
 }
 
+/** "50" is in "50 dollars" or "fee:50", but not in "150" or "50.5". */
+function containsWholeNumber(text: string, num: string): boolean {
+  const esc = num.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\d.,])${esc}(?![\\d]|[.,]\\d)`).test(text);
+}
+
 /**
  * Deterministic verification check (mirrors RAT's verification.py literal/evidence guard).
  * Checks how many key tokens & numbers in the answer appear in the cited source excerpts.
@@ -317,7 +323,7 @@ export function verifyAnswerAgainstEvidence(
 
   let numberMismatch = false;
   for (const num of answerNumbers) {
-    if (num.length >= 2 && !evidenceNumbers.has(num) && !combinedEvidence.includes(num)) {
+    if (num.length >= 2 && !evidenceNumbers.has(num) && !containsWholeNumber(combinedEvidence, num)) {
       numberMismatch = true;
     }
   }
