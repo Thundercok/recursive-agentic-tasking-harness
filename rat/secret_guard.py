@@ -32,6 +32,11 @@ _ASSIGN_RE = re.compile(
     r"\s*[=:]\s*[\"']?([A-Za-z0-9_\-./+=~!@#%^&*]{8,})(?![\w(])",
     re.IGNORECASE,
 )
+# `/env set NAME value`: the value was typed on the line, so the line must stay out of the prompt history.
+_ENV_SET_RE = re.compile(r"^\s*/env\s+set\s+([A-Za-z_][A-Za-z0-9_]*)\s+(\S(?:.*\S)?)\s*$", re.IGNORECASE)
+# Type annotations and literals after "token:" are code, not values (`access_token: Optional[str]`).
+_TYPE_WORDS = frozenset({"optional", "str", "string", "int", "number", "bool", "boolean", "any", "none", "null",
+                         "undefined", "unknown", "true", "false", "bytes", "secretstr"})
 _PLACEHOLDER_RE = re.compile(r"^(?:\$\{?\w+\}?|<[^>]*>|x+|\*+|\.{3}.*|your[_\-].*|changeme|example.*)$", re.IGNORECASE)
 _CODE_REF_RE = re.compile(r"[A-Za-z_]{1,40}(?:\.[A-Za-z_]{1,40})+")  # no digits: JWTs and keys nearly always have some
 _IDENT_RE = re.compile(r"[A-Za-z_]+")
@@ -59,6 +64,10 @@ def _generic(text: str) -> Found | None:
 def find_secrets(text: str) -> list[Found]:
     found: list[Found] = []
     seen: set[str] = set()
+    env_set = _ENV_SET_RE.match(text or "")
+    if env_set and "=" not in env_set.group(1):
+        found.append(Found(env_set.group(2), env_set.group(1), f"a value for {env_set.group(1)}"))
+        seen.add(env_set.group(2))
     for name, label, rx in _KNOWN_RE:
         for m in rx.finditer(text or ""):
             value = m.group(1) if rx.groups else m.group(0)
@@ -71,6 +80,11 @@ def find_secrets(text: str) -> list[Found]:
             continue
         if _CODE_REF_RE.fullmatch(value) or (_IDENT_RE.fullmatch(value) and _SECRET_WORD_RE.search(value)):
             continue  # `token = self.access_token`, `password: db_password`: code naming a secret, not one
+        after = (text or "")[m.end():]
+        if value.lower() in _TYPE_WORDS or after[:1] in ("[", "<", "|"):
+            continue  # `access_token: Optional[str]`, `password: undefined`: a type, not a value
+        if ":" in m.group(0)[len(var):] and _IDENT_RE.fullmatch(value) and re.match(r"\s+[A-Za-z]", after):
+            continue  # "the token: signature mismatch on login": prose, not a key
         seen.add(value)
         found.append(Found(value, var.upper(), f"a secret ({var})"))
     if not found:

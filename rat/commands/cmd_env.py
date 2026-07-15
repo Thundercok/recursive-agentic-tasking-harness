@@ -107,12 +107,19 @@ def _list_env(ctx: CommandContext) -> None:
         print(f"  {C_ACCENT}{k}{RESET} {C_MUTED}{'set' if v else 'empty'}{RESET}")
 
 
+_ENV_SET_SPACED_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(\S(?:.*\S)?)$", re.S)
+
+
 @command("/env", args=("/env",))
 def _cmd_env(line: str, ctx: CommandContext) -> CommandResult | None:
     words = line.split(maxsplit=2)[1:]
     sub = words[0].lower() if words else ""
     arg = words[1].strip() if len(words) > 1 else ""
     found = find_secrets(arg) if sub == "set" else []
+    spaced = _ENV_SET_SPACED_RE.match(arg) if sub == "set" and "=" not in arg else None
+    if spaced and find_secrets(line):  # the history skipped this line too, so the value is safe to save
+        _save_value(ctx, spaced.group(1), spaced.group(2))
+        return CommandResult()
     if not sub:
         _list_env(ctx)
     elif found:  # the history skipped this line, so the value typed here is safe to save
