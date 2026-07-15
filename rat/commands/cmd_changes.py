@@ -350,8 +350,10 @@ def _cmd_race(line: str, ctx: CommandContext) -> CommandResult | None:
     if len(agents) < 2 or not race_prompt:
         print(f"{C_WARN}  /race requires at least 2 agents, e.g. /race agy-claude,agy-orch <prompt>{RESET}")
         return CommandResult()
+    if not ctx.runtime.submit_race(ctx.cwd, ctx.chat_id, agents, race_prompt):
+        print(f"{C_WARN}  a turn is still running in this chat · wait for it or /cancel, then /race{RESET}")
+        return CommandResult()
     print(f"{C_MUTED}  · racing {', '.join(agents)} on isolated worktrees...{RESET}")
-    ctx.runtime.submit_race(ctx.cwd, ctx.chat_id, agents, race_prompt)
     return CommandResult()
 
 

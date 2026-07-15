@@ -630,6 +630,7 @@ class WakeupEngine:
         model: str | None = None,
         effort: str | None = None,
         mode: str = "build",
+        cancel_event=None,
     ) -> tuple[list[TurnOutcome], TurnOutcome]:
         completed = 0
         lock = threading.Lock()
@@ -654,7 +655,8 @@ class WakeupEngine:
                     on_event({"phase": "running", "lane": agent, "laneStatus": "running", "detail": f"{agent}: {clean}", "completedLanes": completed, "totalLanes": total})
             try:
                 outcome = self.execute_once(agent, prompt, workdir, budget, model, True, False, None, False,
-                                            effort=effort, mode=mode, on_progress=progress, on_tool=tool, on_step=step)
+                                            effort=effort, mode=mode, on_progress=progress, on_tool=tool, on_step=step,
+                                            cancel_event=cancel_event)
             except Exception as exc:  # one lane crashing must not discard the other lanes' finished work
                 warn("race: lane %s crashed: %s", agent, exc)
                 with lock:

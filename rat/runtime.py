@@ -689,7 +689,8 @@ class ExecutionManager:
             t.join(timeout=join_timeout)
         return True
 
-    def submit_race(self, project_dir: Path, chat_id: str, agents: list[str], prompt: str) -> None:
+    def submit_race(self, project_dir: Path, chat_id: str, agents: list[str], prompt: str) -> bool:
+        """Start a race on this chat; False (nothing started) while the chat already has a turn running."""
         proj = project_dir.resolve()
         skey = session_key(proj, chat_id)
         title = self.engine.store.get_chat_title(proj, chat_id) or chat_id[:8]
@@ -705,6 +706,8 @@ class ExecutionManager:
             focus=f"racing {', '.join(agents)}",
         )
         with self._lock:
+            if skey in self._runs:  # replacing the running turn's entry would hide it from /cancel
+                return False
             self._runs[skey] = run
         self.event_queue.put(TurnStartedEvent(skey, proj, chat_id, title, prompt, run.agent, "race", False))
 
@@ -713,7 +716,8 @@ class ExecutionManager:
             err_msg: str | None = None
             try:
                 response = self.application.execute(
-                    ExecutionRequest(operation="race", prompt=prompt, workdir=proj, race_agents=tuple(agents))
+                    ExecutionRequest(operation="race", prompt=prompt, workdir=proj, race_agents=tuple(agents),
+                                     cancel_event=cancel_ev)
                 )
                 _outcomes, winner = response.native_result
             except Exception as exc:
@@ -728,6 +732,7 @@ class ExecutionManager:
         t = threading.Thread(target=_race_worker, daemon=True)
         run.thread = t
         t.start()
+        return True
 
     def cancel_all(self, join_timeout: float = 1.5) -> None:
         with self._lock:
