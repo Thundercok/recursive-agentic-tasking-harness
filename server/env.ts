@@ -7,32 +7,65 @@ const __dirname = path.dirname(__filename);
 
 export const ROOT_DIR = path.resolve(__dirname, '..');
 
-// Load local .env / .env.local without overwriting host-injected environment secrets
-for (const envFile of ['.env', '.env.local']) {
-  const envPath = path.join(ROOT_DIR, envFile);
-  if (!fs.existsSync(envPath)) continue;
-  try {
-    const raw = fs.readFileSync(envPath, 'utf8');
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eqIdx = trimmed.indexOf('=');
-      if (eqIdx <= 0) continue;
-      const key = trimmed.slice(0, eqIdx).trim();
-      let value = trimmed.slice(eqIdx + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      if (key && process.env[key] === undefined) {
-        process.env[key] = value;
+const DOTENV_LINE_RE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+
+function unquoteDotEnv(raw: string): string {
+  const v = raw.trim();
+  if (v.startsWith('"')) {
+    let out = '';
+    for (let i = 1; i < v.length && v[i] !== '"'; i += 1) {
+      if (v[i] === '\\' && i + 1 < v.length) {
+        i += 1;
+        out += v[i] === 'n' ? '\n' : v[i] === 't' ? '\t' : v[i];
+      } else {
+        out += v[i];
       }
     }
-  } catch {
-    // Ignore unreadable local env file
+    return out;
   }
+  if (v.startsWith("'")) {
+    const end = v.indexOf("'", 1);
+    return end > 0 ? v.slice(1, end) : v.slice(1);
+  }
+  return v.split(/\s+#/, 1)[0].trim();
+}
+
+/**
+ * KEY=VALUE lines read the way rat/envfile.py reads them (and writes them with /env set):
+ * optional `export `, quotes with escapes, trailing # comments, and the last line of a
+ * repeated key wins.
+ */
+export function parseDotEnv(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trimStart().startsWith('#')) continue;
+    const m = DOTENV_LINE_RE.exec(line);
+    if (m) out.set(m[1], unquoteDotEnv(m[2]));
+  }
+  return out;
+}
+
+/** Later files override earlier ones (.env.local over .env); the host environment overrides both. */
+export function applyDotEnvFiles(texts: string[], env: NodeJS.ProcessEnv = process.env): void {
+  const hostKeys = new Set(Object.keys(env));
+  for (const text of texts) {
+    for (const [key, value] of parseDotEnv(text)) {
+      if (!hostKeys.has(key)) env[key] = value;
+    }
+  }
+}
+
+// Load local .env / .env.local without overwriting host-injected environment secrets
+{
+  const texts: string[] = [];
+  for (const envFile of ['.env', '.env.local']) {
+    try {
+      texts.push(fs.readFileSync(path.join(ROOT_DIR, envFile), 'utf8'));
+    } catch {
+      // Missing or unreadable local env file
+    }
+  }
+  applyDotEnvFiles(texts);
 }
 
 export const PORT = Number(process.env.PORT || 3000);
