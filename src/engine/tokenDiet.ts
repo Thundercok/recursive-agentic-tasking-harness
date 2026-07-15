@@ -154,10 +154,22 @@ const GO_FUNC_RE =
 const GO_TYPE_RE = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)\b/;
 const PY_DECL_RE = /^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b/;
 
-function stripLineCommentsAndStrings(line: string, inBlockComment: boolean): { clean: string; inBlockComment: boolean } {
+interface ScanState {
+  inBlockComment: boolean;
+  // Inside a `template` that started on an earlier line.
+  inTemplate: boolean;
+}
+
+const RUST_CHAR_LITERAL_RE = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^'\\])'/;
+
+function stripLineCommentsAndStrings(
+  line: string,
+  state: ScanState,
+  rust = false,
+): { clean: string; state: ScanState } {
   let out = '';
-  let inStr: string | null = null;
-  let block = inBlockComment;
+  let inStr: string | null = state.inTemplate ? '`' : null;
+  let block = state.inBlockComment;
   for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     const nxt = line[i + 1] ?? '';
@@ -169,7 +181,7 @@ function stripLineCommentsAndStrings(line: string, inBlockComment: boolean): { c
       continue;
     }
     if (inStr) {
-      if (ch === '\\' && inStr !== '`') {
+      if (ch === '\\') {
         i += 1;
         continue;
       }
@@ -182,25 +194,40 @@ function stripLineCommentsAndStrings(line: string, inBlockComment: boolean): { c
       i += 1;
       continue;
     }
+    if (ch === "'" && rust) {
+      // 'a and 'static are lifetimes; only 'x' / '\n' are char literals.
+      const lit = RUST_CHAR_LITERAL_RE.exec(line.slice(i));
+      if (lit) i += lit[0].length - 1;
+      continue;
+    }
     if (ch === '"' || ch === "'" || ch === '`') {
       inStr = ch;
       continue;
     }
     out += ch;
   }
-  return { clean: out, inBlockComment: block };
+  // Quoted strings end with their line; template literals may run on.
+  return { clean: out, state: { inBlockComment: block, inTemplate: inStr === '`' } };
 }
 
-function findBraceBlockEnd(lines: string[], startIdx: number, maxScan = 600): number {
+function findBraceBlockEnd(lines: string[], startIdx: number, maxScan = 600, rust = false): number {
   let depth = 0;
+  let parens = 0;
   let sawOpen = false;
-  let inBlock = false;
+  let state: ScanState = { inBlockComment: false, inTemplate: false };
   const limit = Math.min(lines.length, startIdx + maxScan);
   for (let idx = startIdx; idx < limit; idx += 1) {
-    const res = stripLineCommentsAndStrings(lines[idx], inBlock);
-    inBlock = res.inBlockComment;
+    const res = stripLineCommentsAndStrings(lines[idx], state, rust);
+    state = res.state;
     for (const ch of res.clean) {
-      if (ch === '{') {
+      if (ch === '(') {
+        parens += 1;
+      } else if (ch === ')') {
+        if (parens > 0) parens -= 1;
+      } else if (parens > 0 && !sawOpen) {
+        // Braces inside the parameter list ({ title }: Props) are not the body.
+        continue;
+      } else if (ch === '{') {
         depth += 1;
         sawOpen = true;
       } else if (ch === '}') {
@@ -260,13 +287,15 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
 
   const syms: CodeSymbolSpan[] = [];
   const containers: Array<{ name: string; depth: number }> = [];
-  let inBlock = false;
+  const rust = language === 'rust';
+  let scan: ScanState = { inBlockComment: false, inTemplate: false };
   let depth = 0;
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const raw = lines[idx];
     const stripped = raw.trim();
-    const res = stripLineCommentsAndStrings(raw, inBlock);
+    const inBlock = scan.inBlockComment || scan.inTemplate;
+    const res = stripLineCommentsAndStrings(raw, scan, rust);
     const depthBefore = depth;
 
     while (containers.length > 0 && depthBefore < containers[containers.length - 1].depth) {
@@ -280,7 +309,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
             const m = pat.exec(stripped);
             if (m) {
               const name = m[1];
-              const endLine = findBraceBlockEnd(lines, idx);
+              const endLine = findBraceBlockEnd(lines, idx, 600, rust);
               syms.push({
                 qualname: name,
                 shortName: name,
@@ -302,7 +331,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
               shortName: mMeth[1],
               kind: 'method',
               startLine: idx + 1,
-              endLine: findBraceBlockEnd(lines, idx),
+              endLine: findBraceBlockEnd(lines, idx, 600, rust),
               signature: stripped.slice(0, 80),
             });
           }
@@ -313,7 +342,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
             const m = pat.exec(stripped);
             if (m) {
               const name = m[1];
-              const endLine = findBraceBlockEnd(lines, idx);
+              const endLine = findBraceBlockEnd(lines, idx, 600, rust);
               syms.push({
                 qualname: kind === 'impl' ? `impl:${name}` : name,
                 shortName: name,
@@ -337,7 +366,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
               shortName: mFn[1],
               kind: 'fn',
               startLine: idx + 1,
-              endLine: findBraceBlockEnd(lines, idx),
+              endLine: findBraceBlockEnd(lines, idx, 600, rust),
               signature: stripped.slice(0, 80),
             });
           }
@@ -352,7 +381,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
             shortName: fnName,
             kind: 'func',
             startLine: idx + 1,
-            endLine: findBraceBlockEnd(lines, idx),
+            endLine: findBraceBlockEnd(lines, idx, 600, rust),
             signature: stripped.slice(0, 80),
           });
         } else {
@@ -363,7 +392,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
               shortName: mTy[1],
               kind: 'type',
               startLine: idx + 1,
-              endLine: findBraceBlockEnd(lines, idx),
+              endLine: findBraceBlockEnd(lines, idx, 600, rust),
               signature: stripped.slice(0, 80),
             });
           }
@@ -371,7 +400,7 @@ export function extractCodeSymbols(source: string, language: SupportedCodeLangua
       }
     }
 
-    inBlock = res.inBlockComment;
+    scan = res.state;
     for (const ch of res.clean) {
       if (ch === '{') depth += 1;
       else if (ch === '}' && depth > 0) depth -= 1;
@@ -562,7 +591,7 @@ export function compressLogOutput(
   // Collapse consecutive repeated lines (normalizing timings/sizes)
   const deduped: string[] = [];
   let collapsedRepeats = 0;
-  const normKey = (s: string) => s.trim().replace(/\b\d+(?:\.\d+)?(?:ms|s|MB|KB|%)\b/g, '<N>');
+  const normKey = (s: string) => s.trim().replace(/\b\d+(?:\.\d+)?(?:(?:ms|s|MB|KB)\b|%)/g, '<N>');
   for (let i = 0; i < strippedLines.length; ) {
     const cur = strippedLines[i];
     const key = normKey(cur);
