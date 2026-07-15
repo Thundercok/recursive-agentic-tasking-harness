@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -108,4 +109,18 @@ export function resolveContainedPath(relativePath: string): string {
     throw new Error(`Path "${relativePath}" escapes workspace root.`);
   }
   return resolved;
+}
+
+/**
+ * Where a Web Desk state file (.rat_prepaid_quota.json, .rat_stub_mode.json, ...) lives: the repo
+ * root, except under `node --test`, where a run-private temp folder keeps the test suite from
+ * billing the user's prepaid meter or flipping their stub-mode switch.
+ */
+export function webStateFile(name: string): string {
+  if (process.env.NODE_TEST_CONTEXT) {
+    const dir = path.join(os.tmpdir(), `rat-web-test-${process.pid}`);
+    fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, path.basename(name));
+  }
+  return resolveContainedPath(name);
 }

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import type { Express, Response } from 'express';
-import { resolveContainedPath } from './env.ts';
+import { webStateFile } from './env.ts';
 import type { AskPassagePayload } from './localPythonAi.ts';
 import type { TokenDietLedger } from '../src/engine/tokenDiet.ts';
 
-const STUB_MODE_FILE = resolveContainedPath('.rat_stub_mode.json');
+const STUB_MODE_FILE = webStateFile('.rat_stub_mode.json');
 export const STUB_MODEL_LABEL = 'stub/rat-local';
 
 interface StubModeDiskState {

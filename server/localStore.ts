@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { Express } from 'express';
-import { MODEL, resolveContainedPath } from './env.ts';
+import { MODEL, webStateFile } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 
 export type PrepaidUsageSource = 'chat' | 'agent' | 'qa' | 'translate';
@@ -45,8 +45,8 @@ export interface LocalStoreDeps {
   prepaidQuotaFile?: string;
 }
 
-const PREPAID_QUOTA_FILE = resolveContainedPath('.rat_prepaid_quota.json');
-const WORKSPACE_STORE_FILE = resolveContainedPath('.rat_workspace.json');
+const PREPAID_QUOTA_FILE = webStateFile('.rat_prepaid_quota.json');
+const WORKSPACE_STORE_FILE = webStateFile('.rat_workspace.json');
 const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling
 
 const DEFAULT_PREPAID_BALANCE = (() => {
