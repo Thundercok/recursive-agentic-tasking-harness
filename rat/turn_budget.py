@@ -4,7 +4,9 @@ No engine state is needed here, so the engine only asks. Env names are documente
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 
 FIX_DIFF_CAP = 6000  # chars of this turn's diff sent with a check-fix retry
 LOOP_TOKEN_BUDGET = 400_000  # RAT_LOOP_TOKEN_BUDGET: no escalation once the attempts so far spent this many tokens
@@ -56,8 +58,25 @@ def cap_reset_due(stopped_reason: str, *, stateful: bool, cancelled: bool) -> bo
 class FailStreaks:
     """Consecutive failed turns per lane key. After RAT_FAIL_STREAK (default 3; 0 disables) in a row, a fresh thread is due."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        """With a `path`, the counts are kept in that JSON file, so a restart does not forget a running streak."""
+        self._path = path
         self._counts: dict[str, int] = {}
+        if path is not None:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                self._counts = {str(k): int(v) for k, v in raw.items() if int(v) > 0}
+            except (OSError, ValueError, AttributeError):
+                pass  # missing or damaged file: start from zero
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        try:
+            from rat.jsonio import atomic_write_json  # noqa: PLC0415
+            atomic_write_json(self._path, {k: v for k, v in self._counts.items() if v > 0})
+        except OSError:
+            pass  # best effort: never fail a turn over it
 
     def count(self, key: str) -> int:
         return self._counts.get(key, 0)
@@ -66,9 +85,7 @@ class FailStreaks:
         """Record one turn; True when the streak hit the limit (the counter then restarts)."""
         n = self._counts.get(key, 0) + 1 if failed else 0
         limit = env_int("RAT_FAIL_STREAK", 3)
-        if limit > 0 and n >= limit:
-            n = 0
-            self._counts[key] = n
-            return True
-        self._counts[key] = n
-        return False
+        hit = limit > 0 and n >= limit
+        self._counts[key] = 0 if hit else n
+        self._save()
+        return hit

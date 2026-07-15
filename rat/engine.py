@@ -73,7 +73,7 @@ class WakeupEngine:
         self.store = store or WorkspaceStore(self.cfg)
         self.warm_pool = WarmProcessPool()
         self._router: LearnedRouter | None = None
-        self._fail_streaks = FailStreaks()
+        self._fail_streaks = FailStreaks(self.cfg.state_dir / "fail_streaks.json")
 
     @property
     def router(self) -> LearnedRouter:

@@ -91,3 +91,20 @@ def test_turn_failed_means_nonzero_exit_or_low_or_rejected_verdict() -> None:
     assert tb.turn_failed(0, "low")
     assert tb.turn_failed(0, "rejected")
     assert not tb.turn_failed(0, "ok")
+
+
+def test_streak_survives_a_restart(tmp_path) -> None:
+    f = tmp_path / "fail_streaks.json"
+    first = tb.FailStreaks(f)
+    first.note("k", True)
+    first.note("k", True)
+    second = tb.FailStreaks(f)  # new process
+    assert second.count("k") == 2
+    assert second.note("k", True)  # the third failure in a row still trips it
+    assert tb.FailStreaks(f).count("k") == 0
+
+
+def test_damaged_streak_file_starts_from_zero(tmp_path) -> None:
+    f = tmp_path / "fail_streaks.json"
+    f.write_text("not json")
+    assert tb.FailStreaks(f).count("k") == 0
