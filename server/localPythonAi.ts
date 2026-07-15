@@ -163,8 +163,10 @@ export function createLocalPythonAiHelpers(
           done({ ok: false, reason: 'Local Q&A timed out.' });
         }, askTimeoutMs);
 
-        child.stdout.on('data', (chunk: Buffer) => {
-          stdout += chunk.toString('utf-8');
+        // setEncoding keeps a character whose bytes arrive in two chunks whole.
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => {
+          stdout += chunk;
         });
         child.on('error', (err) => {
           clearTimeout(timer);
@@ -232,8 +234,10 @@ export function createLocalPythonAiHelpers(
           done({ ok: false, reason: 'Local translation timed out.' });
         }, translateTimeoutMs);
 
-        child.stdout.on('data', (chunk: Buffer) => {
-          stdout += chunk.toString('utf-8');
+        // setEncoding keeps a character whose bytes arrive in two chunks whole.
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => {
+          stdout += chunk;
         });
         child.on('error', (err) => {
           clearTimeout(timer);
