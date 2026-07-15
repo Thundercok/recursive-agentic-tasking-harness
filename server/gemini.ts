@@ -19,15 +19,36 @@ export function getAiClient(): GoogleGenAI {
   });
 }
 
+function errorStatus(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const e = err as { status?: unknown; code?: unknown };
+  for (const v of [e.status, e.code]) {
+    if (typeof v === 'number' && Number.isInteger(v)) return v;
+  }
+  return null;
+}
+
+// "429" / "403" only as a whole number: a 400 about "1429384 tokens" or a 404 for
+// "request id 4031" is not a rate limit or a rejected key.
+const RATE_LIMIT_RE = /(?<![\w.])429(?![\w.])|RESOURCE_EXHAUSTED/;
+const FORBIDDEN_RE = /(?<![\w.])403(?![\w.])|PERMISSION_DENIED|API_KEY_INVALID/;
+
+export function isRateLimitError(err: unknown): boolean {
+  const status = errorStatus(err);
+  if (status !== null) return status === 429;
+  return RATE_LIMIT_RE.test(err instanceof Error ? err.message : String(err));
+}
+
 export function formatApiError(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('GEMINI_API_KEY')) {
     return { status: 503, message: 'GEMINI_API_KEY is not configured on the server.' };
   }
-  if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
+  const status = errorStatus(err);
+  if (status === 403 || (status === null && FORBIDDEN_RE.test(msg))) {
     return { status: 403, message: 'Gemini API key was rejected. Check server secrets.' };
   }
-  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+  if (isRateLimitError(err)) {
     return { status: 429, message: 'Gemini API rate limit reached. Retry shortly.' };
   }
   return { status: 500, message: `Model request failed: ${msg}` };

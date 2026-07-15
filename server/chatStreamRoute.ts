@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
-import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
+import { formatApiError, getAiClient, getGeminiApiKey, isRateLimitError } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
 import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
 import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
@@ -256,9 +256,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       try {
         await streamFromModel(MODEL);
       } catch (primaryErr) {
-        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
-        if (isRateLimit && outputChars === 0 && !clientDisconnected) {
+        if (isRateLimitError(primaryErr) && outputChars === 0 && !clientDisconnected) {
           activeModel = FREE_FALLBACK_MODEL;
           await streamFromModel(FREE_FALLBACK_MODEL);
         } else {
