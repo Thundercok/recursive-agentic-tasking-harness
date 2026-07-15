@@ -37,6 +37,9 @@ export function spawnGroup(
   live.add(child);
   child.on('exit', () => live.delete(child));
   child.on('error', () => live.delete(child));
+  // A child that exits before reading its stdin (an import error) makes our write fail with
+  // EPIPE. Unhandled, that error ends the whole server; the exit code already reports the failure.
+  child.stdin.on('error', () => {});
   return child;
 }
 

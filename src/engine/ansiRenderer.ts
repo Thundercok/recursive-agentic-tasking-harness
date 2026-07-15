@@ -241,6 +241,24 @@ function sameSpanStyle(a: AnsiSpan, b: AnsiSpan): boolean {
 }
 
 /**
+ * ITU colon colours: 38:2:CS:R:G:B and 38:2::R:G:B carry a colour-space field that the
+ * semicolon form has not, so drop it before turning colons into semicolons.
+ */
+function colonSgrToSemicolons(params: string): string {
+  return params
+    .split(';')
+    .map((p) => {
+      if (!p.includes(':')) return p;
+      const sub = p.split(':');
+      if ((sub[0] === '38' || sub[0] === '48' || sub[0] === '58') && sub[1] === '2' && sub.length >= 6) {
+        return [sub[0], '2', ...sub.slice(sub.length - 3)].join(';');
+      }
+      return sub.join(';');
+    })
+    .join(';');
+}
+
+/**
  * Parse an ANSI-encoded single line into React-safe styled spans while stripping non-SGR escape codes.
  */
 export function parseAnsiLine(
@@ -256,7 +274,18 @@ export function parseAnsiLine(
   let effective = input;
   if (effective.includes('\r')) {
     const parts = effective.split('\r');
-    effective = parts[parts.length - 1] ?? '';
+    // A trailing \r (or \r\r) overwrites nothing: show the last segment with text.
+    let last = parts.length - 1;
+    while (last > 0 && parts[last] === '') last -= 1;
+    // Colours set in the overwritten segments still carry over to what is shown.
+    for (const hidden of parts.slice(0, last)) {
+      ANSI_TOKEN_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = ANSI_TOKEN_RE.exec(hidden)) !== null) {
+        if (m[1] !== undefined) state = applySgrParams(state, colonSgrToSemicolons(m[1]), theme);
+      }
+    }
+    effective = parts[last] ?? '';
   }
 
   // Strip non-printable C0 control chars except \t and ESC (\x1b)
@@ -282,7 +311,7 @@ export function parseAnsiLine(
 
     // Group 1 is present only for SGR sequences (\x1b[...m)
     if (match[1] !== undefined) {
-      state = applySgrParams(state, match[1].replace(/:/g, ';'), theme);
+      state = applySgrParams(state, colonSgrToSemicolons(match[1]), theme);
     }
     lastIndex = ANSI_TOKEN_RE.lastIndex;
   }
