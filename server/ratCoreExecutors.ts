@@ -203,15 +203,14 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         // setEncoding decodes through a StringDecoder, so a character split across chunks stays whole.
         child.stdout.setEncoding('utf8');
         child.stderr.setEncoding('utf8');
+        // The result is the LAST line, so past the cap keep the tail, not the head.
         child.stdout.on('data', (chunk: string) => {
-          if (stdout.length < MAX_BYTES) {
-            stdout += chunk;
-          }
+          stdout += chunk;
+          if (stdout.length > MAX_BYTES * 2) stdout = stdout.slice(-MAX_BYTES);
         });
         child.stderr.on('data', (chunk: string) => {
-          if (stderr.length < 32768) {
-            stderr += chunk;
-          }
+          stderr += chunk;
+          if (stderr.length > 65536) stderr = stderr.slice(-32768);
         });
         child.on('error', (err) => {
           clearTimeout(timer);
@@ -224,8 +223,10 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           const trimmed = stdout.trim();
           const lastLine = trimmed.split(/\r?\n/).pop() || '';
           try {
-            const parsed = JSON.parse(lastLine) as T;
-            done({ ok: true, data: parsed });
+            const parsed = JSON.parse(lastLine) as unknown;
+            // Every rat script prints one JSON object; a bare number or a cut line is not one.
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+            done({ ok: true, data: parsed as T });
           } catch {
             done({
               ok: false,
@@ -317,9 +318,8 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
           }
         });
         child.stderr.on('data', (chunk: string) => {
-          if (stderr.length < 32768) {
-            stderr += chunk;
-          }
+          stderr += chunk;
+          if (stderr.length > 65536) stderr = stderr.slice(-32768);
         });
         child.on('error', (err) => {
           clearTimeout(timer);
