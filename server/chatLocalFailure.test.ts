@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { registerChatStreamRoute } from './chatStreamRoute.ts';
+
+async function post(run: () => Promise<unknown>): Promise<{ status: number; body: { code?: string; error?: string } }> {
+  const app = express();
+  app.use(express.json());
+  registerChatStreamRoute(app, {
+    pythonRunner: null,
+    hasRatCore: true,
+    runRatCorePython: run as never,
+    getAiClient: undefined,
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  try {
+    const { port } = server.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/api/chat/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], bypassDiet: true }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: res.status, body: await res.json() };
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+test('without a Gemini key, a failed local rat run reports its own error', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+
+  const failed = await post(async () => ({
+    ok: true,
+    data: { schema: 'rat.execution/1', ok: false, error: 'claude: usage limit reached' },
+  }));
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.code, 'LOCAL_RUN_FAILED');
+  assert.match(failed.body.error ?? '', /usage limit reached/);
+
+  const timedOut = await post(async () => ({ ok: false, reason: 'rat timed out' }));
+  assert.equal(timedOut.status, 502);
+  assert.match(timedOut.body.error ?? '', /rat timed out/);
+});

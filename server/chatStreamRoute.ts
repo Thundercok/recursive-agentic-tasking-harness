@@ -126,6 +126,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
               version?: string;
               response?: string;
               tokens?: number;
+              error?: string;
             })
           : null;
 
@@ -150,6 +151,17 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
             `data: ${JSON.stringify({ type: 'done', done: true, model: modelLabel, tokens: billed })}\n\n`
           );
           res.end();
+          return;
+        }
+
+        // rat ran and failed (out of quota, timed out, CLI error): say that, not "nothing configured".
+        if (!controller.signal.aborted && !res.headersSent) {
+          const why = coreFallback.ok
+            ? typeof coreData?.error === 'string' && coreData.error.trim()
+              ? coreData.error.trim()
+              : 'the local agent returned no answer'
+            : coreFallback.reason;
+          res.status(502).json({ code: 'LOCAL_RUN_FAILED', error: `Local agent run failed: ${why}` });
           return;
         }
       }
