@@ -138,6 +138,15 @@ class ParagraphEvent:
 
 
 @dataclass(frozen=True)
+class SwitchEvent:
+    session_key: str
+    old: str
+    new: str
+    model: str | None = None
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class TurnFinishedEvent:
     session_key: str
     project_dir: Path
@@ -149,7 +158,7 @@ class TurnFinishedEvent:
     had_streamed_output: bool
 
 
-RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, TurnFinishedEvent]
+RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, SwitchEvent, TurnFinishedEvent]
 
 
 @dataclass(frozen=True)
@@ -580,6 +589,9 @@ class ExecutionManager:
                                  str(data.get("detail") or ""), int(data.get("tokens") or 0),
                                  bool(data.get("exact")), float(data.get("elapsed") or 0),
                                  ins=int(data.get("ins") or 0), dels=int(data.get("dels") or 0))
+                    elif event.type == "switch" and not cancel_ev.is_set():
+                        self.event_queue.put(SwitchEvent(skey, str(data.get("old") or ""), str(data.get("new") or ""),
+                                                         data.get("model"), str(data.get("reason") or "")))
                     elif event.type == "step":
                         _on_step(int(data.get("step_id") or 0), str(data.get("verb") or ""),
                                  str(data.get("summary") or ""), str(data.get("detail") or ""),

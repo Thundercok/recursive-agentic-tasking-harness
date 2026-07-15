@@ -112,6 +112,8 @@ class RatApplication:
                  tokens: int, exact: bool, elapsed: float) -> None:
             self._emit(on_event, "step", step_id=step_id, verb=verb, summary=summary,
                        detail=detail, status=status, tokens=tokens, exact=exact, elapsed=elapsed)
+        def switch(old: str, new: str, model: str | None = None, reason: str = "") -> None:
+            self._emit(on_event, "switch", old=old, new=new, model=model, reason=reason)
         turn_fn = self.engine.execute_chat_turn
         extra_kw: dict[str, Any] = {}
         if request.steer_queue is not None:
@@ -125,7 +127,7 @@ class RatApplication:
             request.prompt, workdir, request.chat_id, request.state,
             pinned_agent=request.pinned_agent, model=request.model, effort=request.effort,
             mode=request.mode, on_delta=delta, on_progress=progress, on_tool=tool,
-            on_step=step, use_worktree=request.use_worktree, bypass_diet=request.bypass_diet,
+            on_step=step, on_switch=switch, use_worktree=request.use_worktree, bypass_diet=request.bypass_diet,
             cancel_event=request.cancel_event, **extra_kw,
         )
         return ExecutionResponse("chat_turn", True, {"outcome": serialize_outcome(outcome),

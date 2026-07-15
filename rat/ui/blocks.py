@@ -29,6 +29,18 @@ def chat_tag(chat_id: str) -> str:
     return chat_id if len(chat_id) <= 10 else chat_id[:8]
 
 
+def route_badge(cfg: SessionConfig) -> str:
+    """`▸ claude (pinned) · sonnet · high` or `▸ auto · high`: what the next turn will use, and who chose it."""
+    lane = f"{cfg.agent} {C_MUTED}(pinned){RESET}{C_ACCENT}" if cfg.agent else "auto"
+    parts = [lane]
+    model = _short_model_name(cfg.model)
+    if model:
+        parts.append(model)
+    if cfg.effort:
+        parts.append(cfg.effort)
+    return f"{C_ACCENT}▸ {' · '.join(parts)}{RESET}"
+
+
 def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: SessionConfig) -> str:
     cwd = project_dir.resolve()
     cols = shutil.get_terminal_size((100, 24)).columns
@@ -39,18 +51,15 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     ctitle = (ctitle_raw[: max_t - 1] + "…") if len(ctitle_raw) > max_t else ctitle_raw
     branch = _read_git_branch(cwd)
 
-    route_lbl = cfg.agent or "auto"
-    cur_model = _short_model_name(cfg.model)
-    if cur_model:
-        route_lbl = f"{route_lbl} · {cur_model}"
+    route_lbl = route_badge(cfg)
     m_badge = _mode_badge(cfg.mode, show_build=True)
-    eff_part = f" {C_MUTED}({cfg.effort}){RESET}" if cfg.effort and cfg.effort != "medium" else ""
+    eff_part = ""
     turns_part = f" {C_MUTED}· {len(turns)}t{RESET}" if turns else ""
 
     branch_s = f" {C_MUTED}⎇ {branch}{RESET}" if branch else ""
     tag = chat_tag(chat_id)
     left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{C_TEXT} {ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
-    right = f"{C_ACCENT}▸ {route_lbl}{RESET} {m_badge}{eff_part}{turns_part}"
+    right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
     top = f"\n{left}{' ' * gap}{right}"
     rule = f"{C_RULE}{'─' * target_w}{RESET}"
@@ -123,7 +132,8 @@ def _reply_asks(text: str, listed: set[str] = frozenset()) -> str:
     return " · ".join(parts)
 
 
-def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
+def format_turn_footer(out: TurnOutcome, width: int | None = None,
+                       prev: tuple[str, str, str] | None = None) -> str:
     """End-of-turn card: verdict and cost, numbered changed files, evidence, and the hints that apply.
 
     A turn that changed nothing and raised nothing stays one quiet line.
@@ -149,7 +159,9 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None) -> str:
             ca_tag = f" · {C_OK}{ca_pct}% cached{RESET}"
     who = " · ".join(x for x in (res.agent_name, out.model, out.effort) if x)
     why = f" {C_MUTED}({_fit_plain(out.route_reason, 50)}){RESET}" if out.route_reason else ""
-    head = f"{ic} {C_TEXT}{who} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}{why}"
+    now = (res.agent_name, out.model, out.effort)
+    moved = f" {C_WARN}⇄ was {' · '.join(x for x in prev if x)}{RESET}" if prev and prev != now and any(prev) else ""
+    head = f"{ic} {C_TEXT}{who} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}{moved}{why}"
 
     rows: list[str] = []
     hints: list[str] = []

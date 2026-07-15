@@ -173,6 +173,10 @@ def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
         print(route_control.format_route_status(cfg.agent, cfg.model, cfg.mode, cfg.effort, ladder))
         return CommandResult()
     change = route_control.parse_route_args(args, tuple(EFFORT_LEVELS))
+    if change == "history":
+        rows = read_entries(ctx.engine.cfg.runlog_file, last=route_control.parse_history_count(args) * 4)
+        print(route_control.format_route_history(rows, route_control.parse_history_count(args)))
+        return CommandResult()
     if isinstance(change, str):
         print(f"{C_WARN}  {change}{RESET}")
         return CommandResult()

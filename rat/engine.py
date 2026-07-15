@@ -336,6 +336,9 @@ class WakeupEngine:
         )
         if diff:
             ask += f"\n\nTheir edits so far:\n```diff\n{diff[:_FIX_DIFF_CAP]}\n```"
+        notify = kwargs.get("on_switch")
+        if notify is not None:
+            notify(second.result.agent_name, lane, None, "check still failing")
         return self._execute_chat_turn(ask, workdir, *args, role="check_escalation", **{**kwargs, "pinned_agent": lane})
 
     def _execute_chat_turn(
@@ -355,6 +358,7 @@ class WakeupEngine:
         use_worktree: bool = False,
         on_tool=None,
         on_step=None,
+        on_switch=None,
         cancel_event=None,
         steer_queue=None,
         bypass_diet: bool = False,
@@ -413,6 +417,7 @@ class WakeupEngine:
             self, outcome, agent, decision, prompt, workdir, chat_id, state, chat_key, mode, tc,
             recent_turns=recent_turns, history_chars=profile.history_chars, turn_id=turn_id, cancelled=cancelled,
             auto_escalate=auto_escalate, effort=effort, on_delta=on_delta, on_tool=on_tool, cancel_event=cancel_event,
+            on_switch=on_switch,
         )
         outcome, agent, ep_label, ep_note, escalated_from = esc.outcome, esc.agent, esc.label, esc.note, esc.escalated_from
 

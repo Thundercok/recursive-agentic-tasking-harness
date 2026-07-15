@@ -45,6 +45,7 @@ def escalate_local(
     on_delta,
     on_tool,
     cancel_event,
+    on_switch=None,
 ) -> Escalation:
     """Judge a triaged-local answer; if it is low-confidence and `auto_escalate`, rerun it on a cloud lane.
 
@@ -63,6 +64,8 @@ def escalate_local(
         return Escalation(outcome, agent, label, f"{note}; escalation unavailable: no cloud agent", None)
 
     c_agent = cloud_dec.agent
+    if on_switch is not None:
+        on_switch(agent, c_agent, None, f"low confidence: {note}")
     c_conv = engine.store.get_conversation_id(workdir, c_agent, state, chat_id=chat_id) if c_agent.startswith("agy") else None
     c_resumed = bool(c_conv and not tc.eff_bypass)
     c_state, c_inst = tc.state_block, tc.proj_instructions

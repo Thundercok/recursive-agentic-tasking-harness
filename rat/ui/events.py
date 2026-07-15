@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Callable
 
 from rat.pastes import collapse
+from rat.route_control import format_switch_line
 from rat.engine import WakeupEngine, _plain_stdout_fallback
 
 from rat.runtime import (
     ExecutionManager,
     ParagraphEvent,
     StepRecord,
+    SwitchEvent,
     ToolEvent,
     TurnFinishedEvent,
     TurnStartedEvent,
@@ -89,6 +91,13 @@ class ShellEventView:
                 self.pending_steps.setdefault(ev.session_key, []).append(
                     StepRecord(ev.step, ev.verb, ev.detail, ev.detail, "done", ev.elapsed)
                 )
+
+            elif isinstance(ev, SwitchEvent):
+                self._flush_held(ev.session_key, is_active, write_fn)
+                line = "\n" + format_switch_line(ev.old, ev.new, ev.model, ev.reason)
+                self._record(ev.session_key, line)
+                if is_active:
+                    write_fn(line)
 
             elif isinstance(ev, ParagraphEvent):
                 shown, self.in_ask[ev.session_key] = hide_ask(ev.markdown_text, self.in_ask.get(ev.session_key, False))
