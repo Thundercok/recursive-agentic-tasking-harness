@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rat.jsonio import tail_lines
+from rat.jsonio import jsonl_lines, tail_lines
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ def read_entries(log_path: Path, last: int = 0) -> list[RunLogEntry]:
     if last > 0:
         lines, _ = tail_lines(log_path, last)
         return _parse(lines, log_path)[-last:]
-    return _parse(log_path.read_text(encoding="utf-8", errors="replace").splitlines(), log_path)
+    return _parse(jsonl_lines(log_path.read_text(encoding="utf-8", errors="replace")), log_path)
 
 
 def _parse(lines: list[str], log_path: Path) -> list[RunLogEntry]:

@@ -651,7 +651,10 @@ class WakeupEngine:
                     on_event({"phase": "running", "lane": agent, "laneStatus": "running", "detail": f"{agent}: {verb} {detail}".strip(), "completedLanes": completed, "totalLanes": total})
             def step(step_id, verb, summary, detail, status, tokens, exact, elapsed):
                 if on_event:
-                    clean = (summary or detail or verb).strip().splitlines()[0][:64]
+                    # Claude reports DONE with no text before each later tool call.
+                    clean = next(iter((summary or detail or verb).strip().splitlines()), "")[:64]
+                    if not clean:
+                        return
                     on_event({"phase": "running", "lane": agent, "laneStatus": "running", "detail": f"{agent}: {clean}", "completedLanes": completed, "totalLanes": total})
             try:
                 outcome = self.execute_once(agent, prompt, workdir, budget, model, True, False, None, False,

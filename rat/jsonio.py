@@ -58,6 +58,12 @@ def atomic_write_json(path: Path, payload: object) -> None:
         os.replace(tmp, path)
 
 
+def jsonl_lines(text: str) -> list[str]:
+    """The lines of a JSONL file. str.splitlines() also breaks on U+2028, U+2029, U+0085 and other
+    separators that json.dumps(ensure_ascii=False) leaves inside a row, which cut such a row in two."""
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
+
+
 def tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
     """About the last `n` non-empty lines of `fp`, and whether that is the whole file."""
     with fp.open("rb") as fh:
@@ -69,7 +75,7 @@ def tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
             pos -= step
             fh.seek(pos)
             buf = fh.read(step) + buf
-    lines = [ln for ln in buf.decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+    lines = [ln for ln in jsonl_lines(buf.decode("utf-8", errors="ignore")) if ln.strip()]
     if pos > 0:
         lines = lines[1:]  # the first piece may start mid-line
     return lines[-n:] if pos > 0 else lines, pos == 0

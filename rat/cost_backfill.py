@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from rat.jsonio import jsonl_lines
 from rat.log import warn
 
 try:
@@ -56,7 +57,7 @@ def raw_cost(path: str) -> float | None:
         warn("cost_backfill: unreadable raw log %s", path)
         return None
     cost = None
-    for ln in (out if isinstance(out, str) else "").splitlines():
+    for ln in jsonl_lines(out if isinstance(out, str) else ""):
         if '"type":"result"' not in ln.replace(" ", ""):
             continue
         try:
@@ -76,7 +77,7 @@ def backfill(runlog: Path) -> dict:
     re-reads the file, so a run logged meanwhile is kept."""
     updates: dict[str, str] = {}
     filled = skipped = 0
-    for ln in runlog.read_text(encoding="utf-8").splitlines():
+    for ln in jsonl_lines(runlog.read_text(encoding="utf-8")):
         if not ln.strip() or ln in updates:
             continue
         try:
@@ -95,7 +96,7 @@ def backfill(runlog: Path) -> dict:
         with runlog.open("a", encoding="utf-8") as held:
             if fcntl is not None:
                 fcntl.flock(held, fcntl.LOCK_EX)  # released on close, after the replace
-            lines = runlog.read_text(encoding="utf-8").splitlines()
+            lines = jsonl_lines(runlog.read_text(encoding="utf-8"))
             out = [updates.get(ln, ln) for ln in lines if ln.strip()]
             shutil.copy2(runlog, runlog.with_suffix(".jsonl.bak"))
             fd, tmp = tempfile.mkstemp(dir=runlog.parent, suffix=".tmp")

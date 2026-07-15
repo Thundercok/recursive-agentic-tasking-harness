@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat.log import warn
-from rat.jsonio import atomic_write_json
+from rat.jsonio import atomic_write_json, jsonl_lines
 from rat.lanes import quota_pool
 from rat.tokens import estimate_tokens
 
@@ -129,7 +129,7 @@ def chat_spent_tokens(store, project_dir: Path, chat_id: str = "default") -> int
     end = new.rfind(b"\n") + 1  # a line still being written is left for the next call
     if not end:
         return total
-    total += sum(_turn_tokens(t) for t in _parse_turns(new[:end].decode("utf-8", errors="ignore").splitlines()))
+    total += sum(_turn_tokens(t) for t in _parse_turns(jsonl_lines(new[:end].decode("utf-8", errors="ignore"))))
     last = done + new.rfind(b"\n", 0, end - 1) + 1
     done += end
     _SPENT[key] = (done, last, hashlib.sha1(new[last - (done - end) : end]).hexdigest(), total)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
-from rat.jsonio import atomic_write_json, file_lock, tail_lines
+from rat.jsonio import atomic_write_json, file_lock, jsonl_lines, tail_lines
 from rat.log import warn
 from rat.quota_store import QuotaCache
 
@@ -550,7 +550,7 @@ class WorkspaceStore(QuotaCache):
                 if len(turns) >= limit or whole:
                     return turns[-limit:]
                 want *= 2
-        return _parse_turns(fp.read_text(encoding="utf-8", errors="ignore").splitlines())
+        return _parse_turns(jsonl_lines(fp.read_text(encoding="utf-8", errors="ignore")))
 
     def turn_count(self, project_dir: Path, chat_id: str = "default") -> int:
         """Non-empty lines in the chat file, without parsing them."""

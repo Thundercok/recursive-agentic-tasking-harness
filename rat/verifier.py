@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat import lifeline
+from rat.jsonio import jsonl_lines
 from rat.adapters.base import AgentResult
 from rat.ledger import DIFF_FILE_RE
 
@@ -127,7 +128,7 @@ def evidence_log(stdout: str) -> str:
     A one-object JSON reply (agy or Claude without streaming) is all agent text and is dropped.
     """
     kept: list[str] = []
-    for ln in stdout.splitlines():
+    for ln in jsonl_lines(stdout):
         s = ln.strip()
         if s.startswith("{"):
             try:
