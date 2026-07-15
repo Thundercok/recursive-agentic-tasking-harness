@@ -384,11 +384,11 @@ def _running_tree(runtime, skey: str, now: float, cols: int) -> list[str]:
 def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
     """(changed files incl. untracked, inserted lines, deleted lines) vs HEAD, or None outside git."""
     try:
-        st = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, timeout=1)
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=1)
         if st.returncode != 0:
             return None
         files = sum(1 for ln in st.stdout.splitlines() if ln.strip())
-        ns = subprocess.run(["git", "diff", "--numstat", "HEAD"], cwd=cwd, capture_output=True, text=True, timeout=1)
+        ns = subprocess.run(["git", "diff", "--numstat", "HEAD"], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=1)
         ins = dels = 0
         for ln in ns.stdout.splitlines():
             a, d, *_ = ln.split("\t") + ["", ""]

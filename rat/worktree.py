@@ -18,7 +18,7 @@ def _run_git(cwd: Path, *args: str, env: dict[str, str] | None = None, check: bo
     try:
         proc = subprocess.run(
             cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            check=False, timeout=GIT_TIMEOUT_S,
+            errors="replace", check=False, timeout=GIT_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
         proc = subprocess.CompletedProcess(cmd, 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s")

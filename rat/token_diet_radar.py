@@ -172,7 +172,7 @@ def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
     ]
     for cmd in ([*base, "HEAD"], base):
         try:
-            proc = subprocess.run(cmd, cwd=str(workdir), capture_output=True, text=True, timeout=0.4, check=False)
+            proc = subprocess.run(cmd, cwd=str(workdir), capture_output=True, text=True, errors="replace", timeout=0.4, check=False)
             if proc.returncode == 0:
                 diff_txt = proc.stdout
                 break
