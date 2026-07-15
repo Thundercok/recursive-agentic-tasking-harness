@@ -35,6 +35,8 @@ _TEST_FAIL_RAW_RE = re.compile(
     re.MULTILINE,
 )
 
+_AUTOFIX_DONE_RE = re.compile(r"\(\d+ fixed, 0 remaining\)")
+
 
 def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
     """Outcome of the last test run in the log: the last line with a pass or fail marker decides.
@@ -44,6 +46,8 @@ def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
     """
     outcome: Literal["pass", "fail"] | None = None
     for line in evidence.splitlines():
+        if _AUTOFIX_DONE_RE.search(line):  # "Found 3 errors (3 fixed, 0 remaining)." is a clean lint fix
+            continue
         if _TEST_FAIL_RAW_RE.search(line):
             outcome = "fail"
         elif _TEST_PASS_RAW_RE.search(line):
@@ -59,6 +63,8 @@ _FILE_EDIT_CLAIM_RE = re.compile(
 )
 # a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])")
+
+_LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the item number is not a claim
 
 
 @dataclass(frozen=True)
@@ -177,7 +183,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
 
         # (c) Numbers in claim must appear in raw logs
-        for num in _NUMBER_RE.findall(claim):
+        for num in _NUMBER_RE.findall(_LIST_MARKER_RE.sub("", claim, count=1)):
             if not re.search(rf"(?<![0-9.]){re.escape(num)}(?!\d|\.\d)", number_log):
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")

@@ -254,7 +254,9 @@ def load_ledger_events(path: Path) -> list[StateEvent]:
             return []
         out: list[StateEvent] = []
         for row in data:
-            if isinstance(row, dict) and row.get("type") in VALID_EVENT_TYPES:
+            if not (isinstance(row, dict) and row.get("type") in VALID_EVENT_TYPES):
+                continue
+            try:  # one malformed row must not empty the whole ledger
                 out.append(
                     StateEvent(
                         turn=int(row.get("turn", 0)),
@@ -264,6 +266,8 @@ def load_ledger_events(path: Path) -> list[StateEvent]:
                         source=row.get("source", "user"),
                     )
                 )
+            except (TypeError, ValueError):
+                continue
         return out
     except Exception:
         return []
