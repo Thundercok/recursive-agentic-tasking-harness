@@ -290,20 +290,25 @@ def settle_conversation(
     ledger_state_block: str,
     proj_instructions: str,
     r_hits: list,
+    on_reset=None,
 ) -> str | None:
     """Store or clear the lane's conversation id after a turn; the conversation id the next turn resumes, or None.
 
     `agent` is the lane that answered (it may have escalated). A turn that stopped on its cap, or the third failure
     in a row on a lane, clears the id so the next turn starts a fresh thread.
+    `on_reset(reason)` is told why (turn_cap or fail_streak).
     """
     stateful = lane_is_stateful(agent)
     if outcome.result.conversation_id and stateful:
         store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
     reset = cap_reset_due(outcome.result.stopped_reason, stateful=stateful, cancelled=cancelled)
+    reason = "turn_cap" if reset else ""
     if not cancelled and stateful:
         failed = turn_failed(outcome.result.exit_code, outcome.verdict.status)
         if fail_streaks.note(f"{chat_key}:{agent}", failed):
-            reset = True  # retries on a long failing thread re-read it every time; start clean instead
+            reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
+    if reset and on_reset is not None:
+        on_reset(reason)
     if reset:  # a capped or repeatedly failing turn leaves a bloated thread; the next turn starts fresh
         store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
     eff_conv_id = None if reset else (outcome.result.conversation_id or conv_id)

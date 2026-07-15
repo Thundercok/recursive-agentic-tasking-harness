@@ -54,6 +54,10 @@ class WakeupConfig:
         return self.state_dir / "runlog.jsonl"
 
     @property
+    def resets_file(self) -> Path:
+        return self.state_dir / "resets.jsonl"
+
+    @property
     def routing_file(self) -> Path:
         return self.state_dir / "routing.jsonl"
 

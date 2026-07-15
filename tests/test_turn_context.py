@@ -65,12 +65,12 @@ def _outcome(conv: str | None = "conv-new", stopped: str | None = None, exit_cod
     return TurnOutcome("t", res, VerificationReport(status=verdict), Path("raw"), "ans")
 
 
-def _settle(store, proj, outcome, *, streaks=None, cancelled=False, conv_id="conv-old", lean=False, agent="claude"):
+def _settle(store, proj, outcome, *, streaks=None, cancelled=False, conv_id="conv-old", lean=False, agent="claude", on_reset=None):
     st = store.load_state()
     return tcx.settle_conversation(
         store, proj, st, "x", "key", agent, outcome,
         conv_id=conv_id, cancelled=cancelled, lean=lean, fail_streaks=streaks or FailStreaks(),
-        ledger_state_block="", proj_instructions="", r_hits=[],
+        ledger_state_block="", proj_instructions="", r_hits=[], on_reset=on_reset,
     ), st
 
 
@@ -158,3 +158,21 @@ def test_lean_sends_the_bare_prompt_and_skips_instructions(store, proj) -> None:
 def test_a_stateless_lane_never_has_a_conversation_id(store, proj) -> None:
     ctx, _ = _prepare(store, proj, agent="ollama", history=1)
     assert ctx.conv_id is None and not ctx.is_stateful
+
+
+def test_on_reset_names_why_the_thread_was_cleared(store, proj, tmp_path) -> None:
+    seen: list[str] = []
+    _settle(store, proj, _outcome(stopped="turn_cap"), on_reset=seen.append)
+    streaks = FailStreaks()
+    for _ in range(3):
+        _settle(store, proj, _outcome(exit_code=1), streaks=streaks, on_reset=seen.append)
+    _settle(store, proj, _outcome(), on_reset=seen.append)  # a good turn: no reset
+    assert seen == ["turn_cap", "fail_streak"]
+
+
+def test_append_reset_writes_one_row(tmp_path) -> None:
+    from rat.reset_log import append_reset
+    f = tmp_path / "s" / "resets.jsonl"
+    append_reset(f, task_id="t1", agent="claude", chat_key="k", reason="turn_cap")
+    row = __import__("json").loads(f.read_text())
+    assert (row["task_id"], row["reason"]) == ("t1", "turn_cap")

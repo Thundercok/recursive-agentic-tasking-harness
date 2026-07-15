@@ -49,6 +49,7 @@ from rat.warm_pool import WarmProcessPool
 from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, repo_toplevel, snapshot_tree
 
 from rat import turn_adapter, turn_log
+from rat.reset_log import append_reset
 from rat.turn_log import plain_stdout_fallback as _plain_stdout_fallback
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
@@ -472,6 +473,8 @@ class WakeupEngine:
         settle_conversation(
             self.store, workdir, state, chat_id, chat_key, agent, outcome,
             conv_id=conv_id, cancelled=cancelled, lean=lean, fail_streaks=self._fail_streaks,
+            on_reset=lambda why: append_reset(
+                self.cfg.resets_file, task_id=outcome.task_id, agent=agent, chat_key=chat_key, reason=why),
             ledger_state_block=tc.ledger_state_block, proj_instructions=proj_instructions, r_hits=tc.r_hits,
         )
         if not cancelled:
