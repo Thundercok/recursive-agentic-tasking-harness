@@ -29,13 +29,20 @@ def _diff_lines(diff: str) -> dict[str, tuple[set[str], set[str]]]:
     """Per file: (added lines, removed lines), stripped, ignoring blank and trivial lines."""
     out: dict[str, tuple[set[str], set[str]]] = {}
     cur: tuple[set[str], set[str]] | None = None
+    in_hunk = False
     for line in diff.splitlines():
-        m = DIFF_FILE_RE.match(line)
+        if line.startswith("diff --git "):
+            in_hunk = False
+        if line.startswith("@@"):
+            in_hunk = True
+            continue
+        m = None if in_hunk else DIFF_FILE_RE.match(line)
         if m:
             fp = m.group(1).strip()
             cur = None if not fp or fp == "/dev/null" else out.setdefault(fp, (set(), set()))
             continue
-        if cur is None or line.startswith(("+++", "---")):
+        # Outside a hunk, +++/--- are file headers; inside one they are "++ x" / "-- x" lines.
+        if cur is None or (not in_hunk and line.startswith(("+++", "---"))):
             continue
         body = line[1:].strip()
         if len(body) < 4:
