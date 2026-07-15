@@ -86,9 +86,9 @@ def test_fail_streak_limit_is_configurable_and_zero_disables(monkeypatch) -> Non
     assert not any(streaks.note("k", True) for _ in range(10))
 
 
-def test_turn_failed_means_nonzero_exit_or_low_or_rejected_verdict() -> None:
+def test_turn_failed_means_nonzero_exit_or_rejected_verdict() -> None:
     assert tb.turn_failed(1, "ok")
-    assert tb.turn_failed(0, "low")
+    assert not tb.turn_failed(0, "low")  # unsupported-claim flag on a clean exit is not a failure
     assert tb.turn_failed(0, "rejected")
     assert not tb.turn_failed(0, "ok")
 

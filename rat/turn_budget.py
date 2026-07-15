@@ -41,8 +41,10 @@ def loop_token_budget() -> int:
 
 
 def turn_failed(exit_code: int, verdict_status: str) -> bool:
-    """A failed turn: non-zero exit, or a verdict of low or rejected."""
-    return exit_code != 0 or verdict_status in ("low", "rejected")
+    """A failed turn: non-zero exit or a rejected verdict. "low" is not one: it only means the answer cites a number
+    or path the verifier could not find in the log (135 of tempotec's 497 runs, all exit 0), and counting it cleared
+    healthy threads."""
+    return exit_code != 0 or verdict_status == "rejected"
 
 
 def cap_reset_due(stopped_reason: str, *, stateful: bool, cancelled: bool) -> bool:
