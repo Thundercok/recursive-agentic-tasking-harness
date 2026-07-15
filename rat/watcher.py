@@ -111,7 +111,9 @@ def snapshot_mtimes(project_dir: Path, max_files: int = 20000) -> dict[str, int]
     return out
 
 
-def _run_watch_cmd(cmd: str, workdir: Path, timeout: float = 120.0, tail_lines: int = 24) -> tuple[int, float, str, str, bool]:
+def _run_watch_cmd(
+    cmd: str, workdir: Path, timeout: float = 120.0, tail_lines: int = 24, on_start: Callable | None = None,
+) -> tuple[int, float, str, str, bool]:
     t0 = time.perf_counter()
     proc = lifeline.popen(
         cmd,
@@ -125,6 +127,8 @@ def _run_watch_cmd(cmd: str, workdir: Path, timeout: float = 120.0, tail_lines: 
         errors="replace",
         start_new_session=True,
     )
+    if on_start is not None:
+        on_start(proc)  # lets /watch off kill a run that is still going
     timed_out = False
     try:
         out, _ = proc.communicate(timeout=timeout)
@@ -168,6 +172,8 @@ class _ProjectWatcher:
         self.on_change = on_change
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        self._halted = threading.Event()  # /watch off: a run still in flight must not report back
+        self._proc: subprocess.Popen | None = None
         self._run_now = threading.Event()
         self._thread: threading.Thread | None = None
         self._was_failing = False
@@ -195,8 +201,16 @@ class _ProjectWatcher:
         self._thread.start()
 
     def stop(self) -> None:
+        self._halted.set()
         self._stop.set()
         self._run_now.set()
+        with self._lock:
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                proc.kill()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         with self._lock:
@@ -226,6 +240,8 @@ class _ProjectWatcher:
 
     def execute_once(self) -> WatchStatus:
         with self._lock:
+            if self._halted.is_set():
+                return self._status
             self._status = WatchStatus(
                 str(self.project_dir),
                 self.cmd,
@@ -241,10 +257,15 @@ class _ProjectWatcher:
             self._persist_status()
         self._notify()
 
-        ec, secs, last_line, tail, timed_out = _run_watch_cmd(self.cmd, self.project_dir, timeout=self.timeout)
+        ec, secs, last_line, tail, timed_out = _run_watch_cmd(
+            self.cmd, self.project_dir, timeout=self.timeout, on_start=self._set_proc,
+        )
         passed = ec == 0 and not timed_out
         state: WatchState = "passed" if passed else "failed"
         with self._lock:
+            self._proc = None
+            if self._halted.is_set():  # stopped mid-run: keep the saved "off" and write no ledger event
+                return self._status
             runs = self._status.runs + 1
             cid = self.chat_id
             self._status = WatchStatus(
@@ -264,6 +285,15 @@ class _ProjectWatcher:
         self._record_ledger(cid, passed=passed, exit_code=ec, last_line=last_line, tail=tail, timed_out=timed_out)
         self._notify()
         return self.status()
+
+    def _set_proc(self, proc: subprocess.Popen) -> None:
+        with self._lock:
+            self._proc = proc
+        if self._halted.is_set():  # /watch off came between the check and the start
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                proc.kill()
 
     def _record_ledger(self, chat_id: str, *, passed: bool, exit_code: int, last_line: str, tail: str, timed_out: bool) -> None:
         try:
