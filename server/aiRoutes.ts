@@ -34,8 +34,19 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
     try {
       const body = (req.body ?? {}) as { query?: unknown; passages?: unknown };
       const query = typeof body.query === 'string' ? body.query : '';
-      const passages = Array.isArray(body.passages)
-        ? (body.passages.filter((p) => typeof p === 'object' && p !== null) as AskPassagePayload[])
+      // A passage with no text (a scanned page) has nothing to ground an answer; the stub and
+      // the model prompt both read p.text, so drop it here and fill the other fields.
+      const passages: AskPassagePayload[] = Array.isArray(body.passages)
+        ? body.passages
+            .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null)
+            .filter((p) => typeof p.text === 'string' && p.text.trim() !== '')
+            .map((p) => ({
+              docId: typeof p.docId === 'string' ? p.docId : '',
+              docName: typeof p.docName === 'string' && p.docName ? p.docName : 'document',
+              pageNumber: typeof p.pageNumber === 'number' && Number.isFinite(p.pageNumber) ? p.pageNumber : 1,
+              ...(typeof p.heading === 'string' ? { heading: p.heading } : {}),
+              text: p.text as string,
+            }))
         : [];
 
       if (!query.trim()) {

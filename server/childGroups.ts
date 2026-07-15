@@ -63,3 +63,64 @@ export function killGroup(child: ChildProcessWithoutNullStreams, graceMs = 2000)
 export function killAllGroups(): void {
   for (const child of [...live]) killGroup(child, 1000);
 }
+
+export interface GroupRunResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Set when the command could not start (ENOENT, EACCES). */
+  spawnError?: NodeJS.ErrnoException;
+}
+
+/**
+ * execFile, but the command runs in its own process group: a timeout ends the command and
+ * every process it started, not just the leader. Output is decoded as UTF-8 and capped.
+ */
+export function runGroup(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number; maxBuffer?: number }
+): Promise<GroupRunResult> {
+  const cap = opts.maxBuffer ?? 2 * 1024 * 1024;
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const finish = (r: GroupRunResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(r);
+    };
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawnGroup(cmd, args, { cwd: opts.cwd, env: opts.env });
+    } catch (err) {
+      finish({ code: null, stdout, stderr, timedOut, spawnError: err as NodeJS.ErrnoException });
+      return;
+    }
+    child.stdin.end();
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      if (stdout.length < cap) stdout += c;
+    });
+    child.stderr.on('data', (c: string) => {
+      stderr += c;
+      if (stderr.length > cap) stderr = stderr.slice(-cap);
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(child, 500);
+    }, opts.timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ code: null, stdout, stderr, timedOut, spawnError: err });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      finish({ code, stdout, stderr, timedOut });
+    });
+  });
+}
