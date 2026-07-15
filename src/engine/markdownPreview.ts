@@ -119,12 +119,15 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     }
 
     // Fenced code block
-    const fenceMatch = trimmed.match(/^```([a-zA-Z0-9_+-]*)\s*$/);
+    // ```c#, ``` js and ````md (a fence that can hold ``` lines) are fences too.
+    const fenceMatch = trimmed.match(/^(`{3,})\s*([^\s`]*)[^`]*$/);
     if (fenceMatch) {
-      const language = fenceMatch[1] || '';
+      const fence = fenceMatch[1];
+      const language = fenceMatch[2] || '';
+      const closeRe = new RegExp(`^\`{${fence.length},}\\s*$`);
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+      while (i < lines.length && !closeRe.test(lines[i].trim())) {
         codeLines.push(lines[i]);
         i += 1;
       }
@@ -217,6 +220,11 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
         break;
       }
       paraLines.push(cur);
+      i += 1;
+    }
+    if (paraLines.length === 0 && i < lines.length) {
+      // A line no branch above takes (```inline` text) must still move the loop on.
+      paraLines.push(lines[i].trim());
       i += 1;
     }
     if (paraLines.length > 0) {
