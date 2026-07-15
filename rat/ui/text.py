@@ -234,5 +234,6 @@ def short_paths(text: str, cwd: Path) -> str:
     """Absolute paths made short for display: inside `cwd` relative to it, else under home as `~/…`."""
     base = str(cwd.resolve()).rstrip("/") + "/"
     home = os.path.expanduser("~").rstrip("/")
-    text = text.replace(base, "")
+    if base != "/":  # cwd "/" would strip every slash
+        text = text.replace(base, "")
     return text.replace(home + "/", "~/") if home else text

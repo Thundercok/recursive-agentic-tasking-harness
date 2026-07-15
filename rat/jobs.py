@@ -171,13 +171,17 @@ def _boot_time() -> float | None:
     return boot
 
 
+def _from_older_boot(record: dict) -> bool:
+    boot, now_boot = record.get("boot"), _boot_time()
+    return isinstance(boot, (int, float)) and now_boot is not None and abs(now_boot - boot) > BOOT_DRIFT_S
+
+
 def _lost(record: dict) -> bool:
     """Still marked running, but nothing is running it (reboot, kill -9)."""
     if record.get("status") != "running":
         return False
-    boot, now_boot = record.get("boot"), _boot_time()
     # After a reboot the old pid can belong to an unrelated process, which kept the job "running" forever.
-    if isinstance(boot, (int, float)) and now_boot is not None and abs(now_boot - boot) > BOOT_DRIFT_S:
+    if _from_older_boot(record):
         return True
     pid = int(record.get("pid") or 0)
     if pid:
@@ -193,7 +197,8 @@ def claim_finished(jobs_dir: Path) -> list[dict]:
         if record is None or not record.get("chat_id"):
             continue
         owner = int(record.get("owner") or 0)
-        if owner and owner != os.getpid() and _alive(owner):
+        # a pid saved before the last reboot may now be an unrelated live process
+        if owner and owner != os.getpid() and _alive(owner) and not _from_older_boot(record):
             continue                    # another open RAT window started it
         if _lost(record):
             record = _read(path) or record      # it may have finished between the read and the check
