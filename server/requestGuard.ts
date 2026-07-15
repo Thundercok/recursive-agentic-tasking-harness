@@ -18,14 +18,26 @@ export interface GuardConfig {
   allowedHosts: Set<string>;
 }
 
+/**
+ * A configured name in the form hostName() gives a Host header: no port, IPv6 in brackets.
+ * HOST=fd00::5 and RAT_ALLOWED_HOSTS=desk.lan:3000 would otherwise never match.
+ */
+function configuredHost(raw: string): string {
+  const v = raw.trim().toLowerCase();
+  if (!v) return '';
+  if (!v.startsWith('[') && (v.match(/:/g) || []).length > 1) return `[${v}]`;
+  return hostName(v);
+}
+
 export function guardConfigFromEnv(env: NodeJS.ProcessEnv = process.env): GuardConfig {
   const allowed = new Set<string>();
   for (const h of (env.RAT_ALLOWED_HOSTS || '').split(',')) {
-    const v = h.trim().toLowerCase();
+    const v = h.trim() === '*' ? '*' : configuredHost(h);
     if (v) allowed.add(v);
   }
-  const bind = (env.HOST || '').trim().toLowerCase();
-  if (bind && bind !== '0.0.0.0' && bind !== '::') allowed.add(bind);
+  const rawBind = (env.HOST || '').trim().toLowerCase();
+  const bind = configuredHost(rawBind);
+  if (bind && rawBind !== '0.0.0.0' && rawBind !== '::') allowed.add(bind);
   // Cloud Run fronts the app with its own domain names; it is not reachable by DNS rebinding.
   if (env.K_SERVICE) allowed.add('*');
   return { allowedHosts: allowed };

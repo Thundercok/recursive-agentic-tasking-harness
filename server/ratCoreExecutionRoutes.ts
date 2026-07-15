@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { Express } from 'express';
 import { JSON_VIEW_COMMANDS, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
+import { runGroup } from './childGroups.ts';
 import {
   buildRatCoreRunScript,
   parseRatCoreRunBody,
@@ -17,7 +16,6 @@ import {
   streamStubCoreRun,
 } from './stubMode.ts';
 
-const execFileAsync = promisify(execFile);
 
 async function runServerGeminiSingleFallback(
   prompt: string,
@@ -98,8 +96,10 @@ async function runServerGeminiSingleFallback(
 export function registerRatCoreExecutionRoutes(
   app: Express,
   pythonRunner: PythonRunnerConfig | null,
-  executors: ReturnType<typeof createRatCoreExecutors>
+  executors: ReturnType<typeof createRatCoreExecutors>,
+  opts: { execTimeoutMs?: number } = {}
 ): void {
+  const execTimeoutMs = opts.execTimeoutMs ?? 12000;
   const { runRatCorePython, runRatCorePythonStream } = executors;
 
   // 1. Execute single routed/pinned run OR multi-agent --race on isolated worktrees (JSON)
@@ -448,12 +448,22 @@ export function registerRatCoreExecutionRoutes(
     }
 
     try {
-      const { stdout } = await execFileAsync(pythonRunner.bin, cliArgs, {
+      // Its own process group: a timeout also ends the agent CLIs `rat status` probes.
+      const run = await runGroup(pythonRunner.bin, cliArgs, {
         cwd: ROOT_DIR,
-        timeout: 12000,
+        timeoutMs: execTimeoutMs,
         maxBuffer: 2 * 1024 * 1024,
         env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       });
+      if (run.spawnError || run.timedOut || run.code !== 0) {
+        throw Object.assign(new Error(run.spawnError?.message ?? `Command failed: rat ${parsed.argv.join(' ')}`), {
+          code: run.spawnError?.code ?? run.code ?? 1,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          timedOut: run.timedOut,
+        });
+      }
+      const { stdout } = run;
 
       const latencyMs = Date.now() - startedAt;
       const trimmed = stdout.trim();
@@ -511,7 +521,33 @@ export function registerRatCoreExecutionRoutes(
         stdout?: string;
         stderr?: string;
         message?: string;
+        timedOut?: boolean;
       };
+      if (execErr.timedOut) {
+        const secs = Math.round(execTimeoutMs / 100) / 10;
+        const text = `rat ${parsed.argv.join(' ')} timed out after ${secs} s and was stopped.`;
+        res.json({
+          bridgeAvailable: true,
+          envelope: {
+            schema: 'rat.cli/1',
+            command: parsed.command,
+            argv: parsed.argv,
+            ok: false,
+            exit_code: 1,
+            data: { error: text },
+            view: {
+              schema_version: 1,
+              artifact_id: `cli:${parsed.command}`,
+              revision: 1,
+              title: 'Command timed out',
+              blocks: [{ type: 'summary', data: { title: 'Timed out', text, badge: 'timeout' } }],
+            },
+            latency_ms: latencyMs,
+            transport: 'python-cli',
+          },
+        });
+        return;
+      }
       const rawStdout = typeof execErr.stdout === 'string' ? execErr.stdout.trim() : '';
 
       if (rawStdout.startsWith('{')) {
