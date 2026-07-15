@@ -1,0 +1,95 @@
+"""What is written after one agent call: raw output file, run-log row, AGY usage meter."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from rat.adapters.base import AgentResult, Budget
+from rat.config import WakeupConfig
+from rat.lanes import quota_pool
+from rat.log_compressor import estimate_tokens
+from rat.runlog import RunLogEntry, append_entry
+from rat.store import WorkspaceStore
+from rat.verifier import VerificationReport
+
+
+def plain_stdout_fallback(stdout: str) -> str:
+    """Return plain stdout as fallback reply text, never raw JSON/NDJSON event streams."""
+    text = (stdout or "").strip()
+    if not text:
+        return ""
+    first_line = text.splitlines()[0].strip()
+    if first_line.startswith("{"):
+        try:
+            obj = json.loads(first_line)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(obj, dict) and (
+            "event" in obj
+            or "step_update" in obj
+            or obj.get("type") in ("system", "assistant", "user", "stream_event", "result", "content_block_delta", "message_start")
+            or ("conversation_id" in obj and ("usage" in obj or "response" in obj or "result" in obj))
+        ):
+            return ""
+    return text
+
+
+def log_agent_call(
+    cfg: WakeupConfig, store: WorkspaceStore, *, task_id: str, agent: str, prompt: str, workdir: Path,
+    res: AgentResult, verdict: VerificationReport, resp_text: str, budget: Budget,
+    eff_model: str | None, meta: dict,
+) -> Path:
+    """Write the raw file and the run-log row, meter AGY usage; return the raw file's path."""
+    raw_out = cfg.raw_dir / f"{task_id}.json"
+    raw_out.write_text(
+        json.dumps(
+            {
+                "task_id": task_id,
+                "agent": res.agent_name,
+                "version": res.agent_version,
+                "workdir": str(workdir),
+                "task": prompt,
+                "exit_code": res.exit_code,
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "diff": res.diff,
+                "verdict": verdict.status,
+                "unsupported_claims": verdict.unsupported_claims,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    append_entry(
+        cfg.runlog_file,
+        RunLogEntry(
+            task_id=task_id,
+            agent=res.agent_name,
+            version=res.agent_version,
+            budget={"max_steps": budget.max_steps, "max_seconds": budget.max_seconds, "max_tokens": budget.max_tokens},
+            tokens=res.tokens,
+            seconds=res.wall_seconds,
+            verdict=verdict.status,
+            raw_log_paths=[str(raw_out)],
+            turn_id=str(meta.get("turn_id", "")),
+            role=str(meta.get("role", "primary")),
+            model=eff_model or "",
+            route_reason=str(meta.get("route_reason", "")),
+            task_tier=str(meta.get("task_tier", "")),
+            quota_trust=str(meta.get("quota_trust", "")),
+            token_source="actual" if res.tokens else "none",
+            cost_usd=res.cost_usd,
+            est_tokens=estimate_tokens(prompt) + estimate_tokens(resp_text),
+            completed=res.exit_code == 0 and verdict.status != "rejected",
+            context_action=str(meta.get("context_action", "")),
+            context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
+        ),
+    )
+    billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
+    if billable == 0 and res.cache_read_tokens > 0:
+        billable = max(1, res.cache_read_tokens // 10)
+    pool = quota_pool(agent, eff_model)
+    if pool in ("agy-claude", "agy-gemini") and billable:
+        store.record_agy_usage(pool, billable)
+    return raw_out

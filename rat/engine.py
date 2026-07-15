@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat import envfile, handoff, probe, routing
-from rat.adapters import AgyAdapter, get_adapter
+from rat.adapters import get_adapter
 from rat.adapters.base import Budget
 from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
@@ -48,7 +48,7 @@ from rat.vitals import is_correction
 from rat.warm_pool import WarmProcessPool
 from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, repo_toplevel, snapshot_tree
 
-from rat import turn_log
+from rat import turn_adapter, turn_log
 from rat.turn_log import plain_stdout_fallback as _plain_stdout_fallback
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
@@ -186,61 +186,16 @@ class WakeupEngine:
         preserved_wt = False
 
         try:
-            eff_model = model or (
-                self.cfg.local_model if agent == "ollama" else (self._cheap_agy_model() if agent == "agy-cheap" else None)
+            eff_model, effort = turn_adapter.resolve_model_effort(self.cfg, agent, model, effort, self._cheap_agy_model)
+            adp, eff_conv_id = turn_adapter.build_adapter(agent, eff_model, effort, conversation_id, mode, lean_mode, get_adapter)
+            res, cache_read_tok = turn_adapter.call_adapter(
+                self.warm_pool, adp, agent, prompt, run_dir, b, warm_key=warm_key, effort=effort, mode=mode,
+                lean_mode=lean_mode, conv_id=eff_conv_id, on_delta=on_delta, base_ctx_tokens=base_ctx_tokens,
+                on_progress=on_progress, on_tool=on_tool, on_step=on_step, cancel_event=cancel_event,
+                steer_queue=steer_queue,
             )
-            if not eff_model and agent in ("claude", "claude_code"):
-                eff_model = claude_default_model()  # unpinned Claude turns defaulted to Opus: 60% of spend
-            if not effort and agent in ("claude", "claude_code"):
-                effort = claude_default_effort()
-            persist_claude = conversation_id == "__NEW__" or bool(conversation_id)
-            eff_conv_id = None if conversation_id == "__NEW__" else conversation_id
-            adp = get_adapter(
-                agent,
-                model=eff_model,
-                conversation_id=eff_conv_id,
-                effort=effort,
-                mode=mode,
-            )
-            if agent in ("claude", "claude_code") and hasattr(adp, "persist_session"):
-                adp.persist_session = persist_claude  # type: ignore[attr-defined]
-            if hasattr(adp, "lean_mode"):
-                adp.lean_mode = lean_mode  # type: ignore[attr-defined]
-
-            if warm_key and isinstance(adp, AgyAdapter) and adp.binary == "agy":
-                res, cache_read_tok = self.warm_pool.run_turn(
-                    skey=warm_key,
-                    binary="agy",
-                    agent_name=agent,
-                    workdir=run_dir,
-                    model=adp.model,  # the lane default the cold path would pass to --model
-                    effort=effort,
-                    mode=mode,
-                    lean_mode=lean_mode,
-                    conversation_id=eff_conv_id,
-                    prompt=prompt,
-                    budget=b,
-                    on_delta=on_delta,
-                    base_ctx_tokens=base_ctx_tokens,
-                    on_progress=on_progress,
-                    on_tool=on_tool,
-                    on_step=on_step,
-                    cancel_event=cancel_event,
-                )
-                if cache_read_tok > 0:
-                    self.store.record_diet_savings(diet_state or self.store.load_state(), "cache_read_tokens", cache_read_tok)
-            else:
-                run_kw: dict = {
-                    "on_delta": on_delta,
-                    "base_ctx_tokens": base_ctx_tokens,
-                    "on_progress": on_progress,
-                    "on_tool": on_tool,
-                    "on_step": on_step,
-                    "cancel_event": cancel_event,
-                }
-                if steer_queue is not None and getattr(adp, "supports_live_steer", False):
-                    run_kw["steer_queue"] = steer_queue
-                res = adp.run(prompt, run_dir, b, **run_kw)
+            if cache_read_tok > 0:
+                self.store.record_diet_savings(diet_state or self.store.load_state(), "cache_read_tokens", cache_read_tok)
             verdict = verify_result(res, prompt=prompt)
             resp_text = (
                 res.response_text

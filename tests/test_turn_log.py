@@ -1,0 +1,80 @@
+"""turn_log: the raw-output file, the run-log row and the AGY usage meter written after one agent call."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from rat import turn_log
+from rat.adapters.base import AgentResult, Budget
+from rat.config import WakeupConfig
+from rat.runlog import read_entries
+from rat.store import WorkspaceStore
+from rat.verifier import VerificationReport
+
+
+def _res(**kw) -> AgentResult:
+    base = dict(stdout="out", stderr="", exit_code=0, diff="", agent_name="claude", tokens=100)
+    base.update(kw)
+    return AgentResult(**base)
+
+
+def _setup(tmp_path: Path):
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    cfg.raw_dir.mkdir(parents=True, exist_ok=True)
+    return cfg, WorkspaceStore(cfg)
+
+
+def _log(cfg, store, tmp_path, res, verdict="verified", agent="claude", model=None, meta=None):
+    return turn_log.log_agent_call(
+        cfg, store, task_id="t1", agent=agent, prompt="do it", workdir=tmp_path, res=res,
+        verdict=VerificationReport(status=verdict), resp_text="done", budget=Budget(max_steps=3),
+        eff_model=model, meta=meta or {},
+    )
+
+
+def test_writes_raw_file_and_runlog_row(tmp_path):
+    cfg, store = _setup(tmp_path)
+    raw = _log(cfg, store, tmp_path, _res(), meta={"turn_id": "x1", "role": "editor"})
+    data = json.loads(raw.read_text(encoding="utf-8"))
+    assert data["task_id"] == "t1" and data["verdict"] == "verified" and data["task"] == "do it"
+    (row,) = read_entries(cfg.runlog_file)
+    assert row.turn_id == "x1" and row.role == "editor" and row.completed is True
+
+
+def test_rejected_or_failed_is_not_completed(tmp_path):
+    cfg, store = _setup(tmp_path)
+    _log(cfg, store, tmp_path, _res(), verdict="rejected")
+    _log(cfg, store, tmp_path, _res(exit_code=1))
+    assert [r.completed for r in read_entries(cfg.runlog_file)] == [False, False]
+
+
+def test_agy_pool_usage_recorded(tmp_path, monkeypatch):
+    cfg, store = _setup(tmp_path)
+    seen = []
+    monkeypatch.setattr(store, "record_agy_usage", lambda pool, n: seen.append((pool, n)))
+    monkeypatch.setattr(turn_log, "quota_pool", lambda agent, model: "agy-gemini")
+    _log(cfg, store, tmp_path, _res(tokens=500), agent="agy")
+    assert seen == [("agy-gemini", 500)]
+
+
+def test_cache_only_turn_bills_a_tenth(tmp_path, monkeypatch):
+    cfg, store = _setup(tmp_path)
+    seen = []
+    monkeypatch.setattr(store, "record_agy_usage", lambda pool, n: seen.append((pool, n)))
+    monkeypatch.setattr(turn_log, "quota_pool", lambda agent, model: "agy-claude")
+    _log(cfg, store, tmp_path, _res(tokens=0, cache_read_tokens=1000), agent="agy")
+    assert seen == [("agy-claude", 100)]
+
+
+def test_non_agy_pool_records_nothing(tmp_path, monkeypatch):
+    cfg, store = _setup(tmp_path)
+    seen = []
+    monkeypatch.setattr(store, "record_agy_usage", lambda pool, n: seen.append((pool, n)))
+    _log(cfg, store, tmp_path, _res())
+    assert seen == []
+
+
+def test_plain_stdout_fallback_hides_event_streams():
+    assert turn_log.plain_stdout_fallback('{"type": "result"}\nx') == ""
+    assert turn_log.plain_stdout_fallback("hello") == "hello"
+    assert turn_log.plain_stdout_fallback("") == ""
