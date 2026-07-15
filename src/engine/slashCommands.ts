@@ -343,7 +343,7 @@ export function executeSlashCommand(
   if (cmd === 'dedup') {
     const seen = new Map<string, WorkspaceDocument[]>();
     for (const doc of documents) {
-      const key = doc.name.toLowerCase().replace(/\s*\(\d+\)|\s*v\d+/g, '').trim();
+      const key = doc.name.toLowerCase().replace(/\s*\(\d+\)|(?:^|[\s_-])v\d+\b/g, '').trim();
       const bucket = seen.get(key) ?? [];
       bucket.push(doc);
       seen.set(key, bucket);

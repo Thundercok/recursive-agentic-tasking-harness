@@ -114,10 +114,12 @@ export function makeId(prefix: string): string {
 export function deriveConversationTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/\s+/g, ' ')
-    .replace(/^(agent:|@[\w-]+|\/(build|plan|architect|ask|race|p|docs|notes|note|translate)|translate:|search:|note:)\s*/i, '')
+    .replace(/^(agent:|@[\w-]+(?![\w/.-])|\/(build|plan|architect|ask|race|p|docs|notes|note|translate)(?![\w/.-])|translate:|search:|note:)\s*/i, '')
     .trim();
   if (!cleaned) return 'Untitled thread';
-  return cleaned.length > 52 ? `${cleaned.slice(0, 52).trim()}…` : cleaned;
+  // Count code points so an emoji is never cut in half.
+  const chars = Array.from(cleaned);
+  return chars.length > 52 ? `${chars.slice(0, 52).join('').trim()}…` : cleaned;
 }
 
 export function createDefaultSnapshot(nowIso = new Date().toISOString()): WorkspaceSnapshot {

@@ -166,7 +166,8 @@ export function matchExternalToolSlashCommand(
       if (lower === cmdClean) {
         return { toolId: tool.id, command: cmdClean, arg: '' };
       }
-      if (lower.startsWith(`${cmdClean} `)) {
+      // "/note" then Shift+Enter or a tab is the same command as "/note ".
+      if (lower.startsWith(cmdClean) && /\s/.test(lower.charAt(cmdClean.length))) {
         return {
           toolId: tool.id,
           command: cmdClean,
