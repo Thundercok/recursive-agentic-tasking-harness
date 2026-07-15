@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { Express } from 'express';
-import { resolveContainedPath } from './env.ts';
+import { webStateFile } from './env.ts';
 import type { LocalStoreDeps } from './localStore.ts';
 import {
   createEmptyDietLedger,
@@ -9,7 +9,7 @@ import {
   type TokenDietLedger,
 } from '../src/engine/tokenDiet.ts';
 
-const DIET_STATS_FILE = resolveContainedPath('.rat_diet_stats.json');
+const DIET_STATS_FILE = webStateFile('.rat_diet_stats.json');
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   const serialized = JSON.stringify(data, null, 2);

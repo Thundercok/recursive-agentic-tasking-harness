@@ -94,6 +94,8 @@ export function sanitizeArgv(
   return { ok: true, command, argv };
 }
 
+export const MAX_RUN_PROMPT_CHARS = 200_000;
+
 export function parseRatCoreRunBody(rawBody: unknown):
   | {
       ok: true;
@@ -115,9 +117,16 @@ export function parseRatCoreRunBody(rawBody: unknown):
     mode?: unknown;
     bypassDiet?: unknown;
   };
-  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   if (!prompt) {
     return { ok: false, error: 'Prompt is required.' };
+  }
+  // Cutting a prompt silently dropped the end of pasted logs and the actual question.
+  if (prompt.length > MAX_RUN_PROMPT_CHARS) {
+    return {
+      ok: false,
+      error: `Prompt is ${prompt.length} characters; the limit is ${MAX_RUN_PROMPT_CHARS}. Attach the file with @path instead.`,
+    };
   }
 
   const rawRace = Array.isArray(body.raceAgents) ? body.raceAgents : [];
@@ -132,8 +141,9 @@ export function parseRatCoreRunBody(rawBody: unknown):
   }
 
   let pinnedAgent: string | null = null;
-  if (typeof body.agent === 'string' && body.agent.trim() && body.agent.trim() !== 'auto') {
-    const clean = body.agent.trim().toLowerCase();
+  const agentClean = typeof body.agent === 'string' ? body.agent.trim().toLowerCase() : '';
+  if (agentClean && agentClean !== 'auto') {
+    const clean = agentClean;
     if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
       return { ok: false, error: `Invalid agent "${body.agent}".` };
     }
