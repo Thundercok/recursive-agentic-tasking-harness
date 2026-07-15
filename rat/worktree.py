@@ -168,23 +168,90 @@ def _drop_binary_stanzas(patch: str) -> str:
     return "".join(p for p in parts if not re.search(r"(?m)^Binary files .* differ$", p))
 
 
+_ZERO_SHA = re.compile(r"^0+$")
+
+
+def _binary_changes(patch: str) -> list[tuple[str, str, str, str]] | None:
+    """(old path, new path, blob before, blob after) for each `Binary files ... differ` section; None if one can't be read."""
+    out: list[tuple[str, str, str, str]] = []
+    for part in re.split(r"(?m)^(?=diff --git )", patch):
+        if not re.search(r"(?m)^Binary files .* differ$", part):
+            continue
+        head = part.splitlines()[0][len("diff --git "):]
+        idx = re.search(r"(?m)^index ([0-9a-f]+)\.\.([0-9a-f]+)", part)
+        ren_from = re.search(r"(?m)^rename from (.+)$", part)
+        ren_to = re.search(r"(?m)^rename to (.+)$", part)
+        if ren_from and ren_to:
+            old, new = ren_from.group(1), ren_to.group(1)
+        elif (len(head) - 5) % 2 == 0 and head.startswith("a/"):
+            n = (len(head) - 5) // 2
+            old = new = head[2:2 + n]
+            if head[2 + n:] != f" b/{old}":
+                return None
+        else:
+            return None
+        if idx is None or '"' in old or '"' in new:
+            return None
+        out.append((old, new, idx.group(1), idx.group(2)))
+    return out
+
+
+def _undo_binaries(workdir: Path, changes: list[tuple[str, str, str, str]], apply: bool) -> tuple[bool, str]:
+    """Put binary files back from the before-blobs the turn's snapshot stored, if they still hold the turn's version."""
+    top = repo_toplevel(workdir) or workdir
+    for old, new, before, after in changes:
+        fp = top / new
+        if _ZERO_SHA.match(after):
+            if fp.exists():
+                return False, f"{new}: changed since the turn"
+        else:
+            cur = _git(top, "hash-object", "--", new) if fp.is_file() else None
+            if cur is None or cur.returncode != 0 or not cur.stdout.strip().startswith(after):
+                return False, f"{new}: changed since the turn"
+        if not _ZERO_SHA.match(before) and _git(top, "cat-file", "-e", f"{before}^{{blob}}").returncode != 0:
+            return False, f"{old}: its earlier version is no longer stored"
+    if not apply:
+        return True, ""
+    for old, new, before, _after in changes:
+        if not _ZERO_SHA.match(before):
+            blob = _git(top, "cat-file", "blob", before)
+            if blob.returncode != 0:
+                return False, f"{old}: {blob.stderr.strip()}"
+            (top / old).parent.mkdir(parents=True, exist_ok=True)
+            (top / old).write_bytes(blob.stdout.encode("utf-8", "surrogateescape"))
+        if new != old or _ZERO_SHA.match(before):
+            (top / new).unlink(missing_ok=True)
+    return True, ""
+
+
 def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, str]:
     """Reverse-apply `patch`. With apply=False only checks. Returns (ok, git message).
 
-    Handles modified, created, deleted, and renamed files.
+    Handles modified, created, deleted, and renamed files. Binary files (diffed as `Binary files ... differ`, which
+    git can't reverse) are put back from the blobs the turn's snapshot stored.
     Fails (ok=False) when the files changed since the patch was made, so unrelated edits are never discarded.
     """
+    binaries = _binary_changes(patch)
+    if binaries is None:
+        return False, "a binary file in this diff can't be reverted"
     patch = _drop_binary_stanzas(patch)
-    if not patch.strip():
+    if not patch.strip() and not binaries:
         return False, "nothing to undo"
+    ok, msg = _undo_binaries(workdir, binaries, apply=False)
+    if not ok:
+        return False, msg
     args = ["apply", "-R"]
-    check = _git(workdir, *args, "--check", "-", stdin=patch)
-    if check.returncode != 0:
-        return False, check.stderr.strip() or "patch no longer applies cleanly"
+    if patch.strip():
+        check = _git(workdir, *args, "--check", "-", stdin=patch)
+        if check.returncode != 0:
+            return False, check.stderr.strip() or "patch no longer applies cleanly"
     if not apply:
         return True, ""
-    done = _git(workdir, *args, "-", stdin=patch)
-    return done.returncode == 0, done.stderr.strip()
+    if patch.strip():
+        done = _git(workdir, *args, "-", stdin=patch)
+        if done.returncode != 0:
+            return False, done.stderr.strip()
+    return _undo_binaries(workdir, binaries, apply=True)
 
 
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")

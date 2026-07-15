@@ -224,7 +224,8 @@ def workspace_block(projects: list[tuple[str, Path]], prompt: str) -> str:
     if not projects:
         return ""
     low = (prompt or "").lower()
-    named = [pid for pid, _ in projects if pid and pid.lower() in low]
+    # a whole word only: "rat" must not fire on "rapid" or "rather"
+    named = [pid for pid, _ in projects if pid and re.search(rf"(?<![\w-]){re.escape(pid.lower())}(?![\w-])", low)]
     if not named and not _PROJECTS_RE.search(prompt or ""):
         return ""
     ids = [pid for pid, _ in projects][:WORKSPACE_MAX_IDS]
