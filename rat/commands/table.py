@@ -55,7 +55,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/router", "learned routing: /router [stats · order · shadow · learned · fit · reset]"),
     ("/route", "show or set lane, model and effort in one line (/route auto · /route claude sonnet-5-5 high)"),
     ("/ladder", "model ladder: pinned model is a ceiling, asks before climbing (/ladder big · small · off · top · cap)"),
-    ("/cost", "dollars per day and model from the run log (/cost [days · backfill], default 7)"),
+    ("/cost", "dollars per day and model from the run log (/cost [days · backfill · resets], default 7)"),
     ("/new", "new chat in this project"),
     ("/p", "switch project or browse folders"),
     ("/p add", "add this folder (or a path) to the projects"),

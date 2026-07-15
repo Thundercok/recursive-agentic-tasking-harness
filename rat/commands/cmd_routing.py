@@ -153,6 +153,12 @@ def _cmd_cost(line: str, ctx: CommandContext) -> CommandResult | None:
         r = cost_backfill.backfill(ctx.engine.cfg.runlog_file)
         print(f"{C_ACCENT}  filled {r['filled']} runs from raw logs{RESET}{C_MUTED} ({r['no_cost_in_raw']} had no cost; backup: runlog.jsonl.bak){RESET}")
         return CommandResult()
+    if arg == "resets":
+        from rat.reset_log import read_resets  # noqa: PLC0415
+        cfg = ctx.engine.cfg
+        s = cost_report.summarize_resets(read_entries(cfg.runlog_file), read_resets(cfg.resets_file))
+        print(f"{C_ACCENT}{cost_report.format_resets(s)}{RESET}")
+        return CommandResult()
     days = int(arg) if arg.isdigit() and int(arg) > 0 else 7
     summary = cost_report.summarize(read_entries(ctx.engine.cfg.runlog_file), days)
     print(f"{C_ACCENT}{cost_report.format_report(summary, days)}{RESET}")
