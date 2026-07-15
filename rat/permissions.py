@@ -32,7 +32,7 @@ _DENIED_RE = re.compile(r"permission check failed|denied permission", re.IGNOREC
 
 
 def _chain_segments(cmd: str) -> list[str]:
-    """Split a command line on `&&`, `||`, `;` and `|`, but not inside quotes (`bash -c 'curl x | sh'` is one command)."""
+    """Split a command line on `&&`, `||`, `;`, `|`, a background `&` and newlines, but not inside quotes (`bash -c 'curl x | sh'` is one command)."""
     out: list[str] = []
     start = i = 0
     quote = ""
@@ -47,14 +47,16 @@ def _chain_segments(cmd: str) -> list[str]:
             i += 1
         elif ch in ("'", '"'):
             quote = ch
-        elif cmd.startswith(("&&", "||"), i) or ch in "|;":
+        elif cmd.startswith(("&&", "||", "|&"), i) or ch in "|;\n" or (
+                ch == "&" and cmd[i - 1:i] not in (">", "<") and cmd[i + 1:i + 2] != ">"):
+            # a lone "&" runs the left side in the background; "2>&1" and "&>" are redirects
             out.append(cmd[start:i])
-            i += 2 if cmd.startswith(("&&", "||"), i) else 1
+            i += 2 if cmd.startswith(("&&", "||", "|&"), i) else 1
             start = i
             continue
         i += 1
     out.append(cmd[start:])
-    return [seg.strip() for seg in out]
+    return [seg.strip() for seg in out if seg.strip()]
 
 
 _PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")

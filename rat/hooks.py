@@ -113,6 +113,8 @@ def load_hooks(workdir: Path) -> dict[HookEvent, list[HookSpec]]:
         return out
     for ev in VALID_HOOK_EVENTS:
         raw_list = data.get(ev)
+        if isinstance(raw_list, (str, dict)):  # one hook written by hand without the list
+            raw_list = [raw_list]
         if not isinstance(raw_list, list):
             continue
         for item in raw_list:
