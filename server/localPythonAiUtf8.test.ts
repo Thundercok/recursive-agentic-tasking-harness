@@ -30,7 +30,7 @@ test('local translation keeps a character split across two output chunks', { ski
   delete process.env.RAT_AGENTP_PYTHON_BIN;
   try {
     const { tryLocalPythonTranslate } = createLocalPythonAiHelpers(fakePython(dir));
-    const res = await tryLocalPythonTranslate('hello world', 'en', 'vi');
+    const res = await tryLocalPythonTranslate('hello world', 'en-vi');
     assert.equal(res.ok, true);
     assert.equal(res.ok && res.translatedText, 'Xin chào thế giới');
   } finally {
