@@ -104,9 +104,10 @@ def parse_diff_hunks(diff_text: str) -> list[DiffHunk]:
             while i < len(block) and not _HUNK_HDR_RE.match(block[i]):
                 ln = block[i]
                 b_lines.append(ln)
-                if ln.startswith("+") and not ln.startswith("+++"):
+                # Hunk body: "+++ x" / "--- x" are an added "++ x" / removed "-- x" line, not headers.
+                if ln.startswith("+"):
                     ins += 1
-                elif ln.startswith("-") and not ln.startswith("---"):
+                elif ln.startswith("-"):
                     dels += 1
                 i += 1
             hunks.append(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -43,7 +44,7 @@ def sane_cost(cost: float | None, ceiling: float | None = None) -> float | None:
             ceiling = float(os.environ.get("RAT_MAX_RUN_COST_USD", MAX_RUN_COST_USD))
         except ValueError:
             ceiling = MAX_RUN_COST_USD
-    if cost != cost or cost < 0 or (ceiling > 0 and cost > ceiling):
+    if not math.isfinite(cost) or cost < 0 or (ceiling > 0 and cost > ceiling):
         warn("cost_backfill: dropped implausible run cost %r (ceiling %s)", cost, ceiling)
         return None
     return cost
