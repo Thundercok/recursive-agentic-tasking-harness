@@ -370,26 +370,10 @@ class WakeupEngine:
         profile = subchat.profile_for(self.store, workdir, chat_id)
         recent_turns = all_turns[-profile.recent_window:]
         eff_bypass = is_diet_bypassed(state, bypass_turn=bypass_diet)
-        bv = check_budget(
-            self.store, workdir, chat_id, self, prompt, pinned_agent, model,
-            bypass_budget=bypass_budget, lean=lean, role=role,
-        )
-        pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
         chat_key = f"{project_slug(workdir.resolve())}:{chat_id}"
-        ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded)
-        pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)
-        if role == "primary" and not lean and prompt and is_correction(prompt) and self.router.mode() != "order":
-            try:
-                self.router.penalize_last(chat_key)  # the last answer here was wrong: learn it as a failure
-            except OSError:
-                pass
-        sticky = sticky_lane(self.store, workdir, state, chat_id, recent_turns, pinned_agent)
-        has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
-        decision = self.choose_agent(
-            prompt=prompt,
-            preferred=pinned_agent,
-            allow_local_triage=not has_cloud_thread,
-            sticky_lane=sticky,
+        decision, model, ladder_plan = self._plan_route(
+            prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
+            bypass_budget=bypass_budget, lean=lean, role=role,
         )
         agent = decision.agent
         tc = prepare_turn_context(
@@ -421,6 +405,41 @@ class WakeupEngine:
         )
         outcome, agent, ep_label, ep_note, escalated_from = esc.outcome, esc.agent, esc.label, esc.note, esc.escalated_from
 
+        self._log_route(turn_id, prompt, decision, outcome, agent, ep_label, escalated_from)
+
+        return self._finish_turn(
+            outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
+            snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
+            escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state,
+        )
+
+    def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
+                    *, bypass_budget: bool, lean: bool, role: str):
+        """Budget check, model-ladder rung, correction learning and the lane choice: (decision, model, ladder_plan)."""
+        bv = check_budget(
+            self.store, workdir, chat_id, self, prompt, pinned_agent, model,
+            bypass_budget=bypass_budget, lean=lean, role=role,
+        )
+        pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
+        ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded)
+        pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)
+        if role == "primary" and not lean and prompt and is_correction(prompt) and self.router.mode() != "order":
+            try:
+                self.router.penalize_last(chat_key)  # the last answer here was wrong: learn it as a failure
+            except OSError:
+                pass
+        sticky = sticky_lane(self.store, workdir, state, chat_id, recent_turns, pinned_agent)
+        has_cloud_thread = any(t.agent not in ("ollama", "handoff") for t in recent_turns)
+        decision = self.choose_agent(
+            prompt=prompt,
+            preferred=pinned_agent,
+            allow_local_triage=not has_cloud_thread,
+            sticky_lane=sticky,
+        )
+        return decision, model, ladder_plan
+
+    def _log_route(self, turn_id, prompt, decision, outcome, agent, ep_label, escalated_from) -> None:
+        """Append the turn's routing row. Best effort."""
         try:
             append_routing(
                 self.cfg.routing_file, turn_id=turn_id, prompt=prompt, intent=classify_intent(prompt),
@@ -432,6 +451,10 @@ class WakeupEngine:
         except OSError:
             pass  # routing log is best-effort; never fail a turn over it
 
+    def _finish_turn(self, outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
+                     snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
+                     escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool) -> TurnOutcome:
+        """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
             cancelled=cancelled, timeout=float(self.cfg.default_timeout),
