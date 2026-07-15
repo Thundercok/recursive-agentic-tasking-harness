@@ -33,15 +33,26 @@ export function computeDiffStats(diffText: string | null | undefined): DiffStats
   const files = new Set<string>();
   let additions = 0;
   let deletions = 0;
+  // Inside a hunk, "--- x" and "+++ x" are a removed "-- x" / added "++ x" line,
+  // not file headers.
+  let inHunk = false;
   for (const line of diffText.split(/\r?\n/)) {
     if (line.startsWith('diff --git ')) {
+      inHunk = false;
       const match = /^diff --git a\/.+ b\/(.+)$/.exec(line);
       files.add(match ? match[1] : line);
-    } else if (line.startsWith('+++ b/')) {
-      files.add(line.slice(6));
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+    } else if (line.startsWith('@@')) {
+      inHunk = true;
+    } else if (inHunk && line.startsWith('+')) {
       additions += 1;
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (inHunk && line.startsWith('-')) {
+      deletions += 1;
+    } else if (!inHunk && line.startsWith('+++ b/')) {
+      // git ends the name with a TAB when it holds a space.
+      files.add(line.slice(6).replace(/\t$/, ''));
+    } else if (!inHunk && line.startsWith('+') && !line.startsWith('+++')) {
+      additions += 1;
+    } else if (!inHunk && line.startsWith('-') && !line.startsWith('---')) {
       deletions += 1;
     }
   }
@@ -165,6 +176,11 @@ export function validateRaceLanes(
   return { ok: true, lanes: unique };
 }
 
+function pctOr100(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 100;
+}
+
 function asNumberOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
@@ -194,14 +210,14 @@ function normalizeRatCoreChatHealth(raw: unknown): RatCoreChatHealth | null {
   ) as RatCoreHealthSyndrome;
   return {
     level,
-    score: Math.max(0, Math.min(100, Math.round(Number(obj.score) || 100))),
+    score: pctOr100(obj.score),
     syndrome,
     reason: typeof obj.reason === 'string' ? obj.reason : '',
     prescription: typeof obj.prescription === 'string' ? obj.prescription : '',
     recommended_cmd: typeof obj.recommended_cmd === 'string' ? obj.recommended_cmd : '',
     burn_per_turn: Math.max(0, Math.round(Number(obj.burn_per_turn) || 0)),
     est_turns_left: asNumberOrNull(obj.est_turns_left),
-    signal_pct: Math.max(0, Math.min(100, Math.round(Number(obj.signal_pct) || 100))),
+    signal_pct: pctOr100(obj.signal_pct),
     cache_hit_pct: asNumberOrNull(obj.cache_hit_pct),
     turn_count: Math.max(0, Math.round(Number(obj.turn_count) || 0)),
     tokens_used: Math.max(0, Math.round(Number(obj.tokens_used) || 0)),
