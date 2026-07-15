@@ -321,8 +321,11 @@ def _cmd_bg(line: str, ctx: CommandContext) -> CommandResult | None:
             for skey, (st, det) in statuses.items():
                 print(f"  {C_ACCENT}●{RESET} {skey} [{st}] {det}")
         return CommandResult()
-    ctx.runtime.submit(ctx.cwd, ctx.chat_id, bg_prompt, config=cfg, use_worktree=True)
-    print(f"{C_ACCENT}  ▸ started in background worktree{RESET}")
+    status, _, _ = ctx.runtime.submit(ctx.cwd, ctx.chat_id, bg_prompt, config=cfg, use_worktree=True)
+    if status == "queued":
+        print(f"{C_ACCENT}  ▸ queued behind the running turn; it will run in a background worktree{RESET}")
+    else:
+        print(f"{C_ACCENT}  ▸ started in background worktree{RESET}")
     return CommandResult()
 
 

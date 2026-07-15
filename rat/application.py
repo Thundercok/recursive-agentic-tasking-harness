@@ -92,7 +92,7 @@ class RatApplication:
             outcomes, winner = self.engine.execute_race(
                 list(request.race_agents), prompt, workdir,
                 on_event=lambda event: self._emit(on_event, "progress", **event),
-                model=request.model, effort=request.effort, mode=request.mode,
+                model=request.model, effort=request.effort, mode=request.mode, cancel_event=request.cancel_event,
             )
             operation = "race"
         payload = self._serialize_legacy_result(operation, outcomes, winner)

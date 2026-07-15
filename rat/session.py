@@ -36,6 +36,7 @@ class QueuedMessage:
     mode: str
     effort: str
     created_at: str
+    use_worktree: bool = False  # /bg sent while the chat was busy: it still runs in its own worktree
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class SessionManager:
         chat_id: str,
         prompt: str,
         config: SessionConfig | None = None,
+        use_worktree: bool = False,
     ) -> QueuedMessage:
         with self._lock:
             cfg = config or self.get_config(project_dir, chat_id)
@@ -159,6 +161,7 @@ class SessionManager:
                 mode=cfg.mode,
                 effort=cfg.effort,
                 created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                use_worktree=use_worktree,
             )
             q = list(self.state.queued_messages or [])
             q.append({
@@ -171,6 +174,7 @@ class SessionManager:
                 "mode": qmsg.mode,
                 "effort": qmsg.effort,
                 "created_at": qmsg.created_at,
+                **({"use_worktree": True} if use_worktree else {}),
             })
             self.state.queued_messages = q
             self.store.save_state(self.state)
@@ -187,6 +191,7 @@ class SessionManager:
             mode=str(raw.get("mode") or "build"),
             effort=str(raw.get("effort") or "medium"),
             created_at=str(raw.get("created_at") or ""),
+            use_worktree=raw.get("use_worktree") is True,
         )
 
     def pop_next_queued(self, project_dir: Path, chat_id: str) -> QueuedMessage | None:

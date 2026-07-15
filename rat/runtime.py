@@ -294,8 +294,8 @@ class ExecutionManager:
         # repo still get worktree isolation.
         eff_mode = resolve_mode(prompt, cfg.mode) if cfg.mode == AUTO else cfg.mode
         with self._lock:
-            if skey in self._runs and not use_worktree:
-                qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg)
+            if skey in self._runs:  # a /bg on a busy chat queues too: two turns in one chat can't both be tracked
+                qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg, use_worktree=use_worktree)
                 return "queued", qmsg, []
             if not use_worktree and eff_mode == "build" and (proj / ".git").exists():
                 for other_k, other_r in self._runs.items():
@@ -423,7 +423,7 @@ class ExecutionManager:
             reserved = self._reserve(skey, proj, chat_id, cfg, cfg.mode)
         try:
             expanded, _ = expand_file_attachments(qmsg.prompt, proj)
-            self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=False, from_queue=True)
+            self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=qmsg.use_worktree, from_queue=True)
         except BaseException:
             self._release(skey, reserved)
             raise
