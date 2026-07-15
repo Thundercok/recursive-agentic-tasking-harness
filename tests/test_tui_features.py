@@ -88,7 +88,8 @@ def test_emit_tool_hook_backward_compatible_and_greyed_live_lines() -> None:
     assert C_MUTED in line or C_FAINT in line or C_RULE in line
 
 
-def test_shell_event_view_closes_live_rail_before_reply(env_ctx: CommandContext) -> None:
+def test_shell_event_view_closes_live_rail_before_reply(env_ctx: CommandContext, monkeypatch) -> None:
+    monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     out: list[str] = []
     view = env_ctx.view
     from rat.session import session_key

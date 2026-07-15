@@ -22,7 +22,7 @@ from rat.runtime import (
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
 from rat.model_ladder import LadderOffer
 from rat.session import SessionManager, session_key
-from rat.ui.blocks import format_header, format_live_tool_line, format_turn_footer
+from rat.ui.blocks import format_header, format_turn_marker, format_live_tool_line, format_turn_footer
 from rat.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
 from rat.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
 from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
@@ -74,12 +74,10 @@ class ShellEventView:
             if isinstance(ev, TurnStartedEvent):
                 self.pending_ask.pop(ev.session_key, None)
                 self.in_ask.pop(ev.session_key, None)
-                if ev.from_queue:
-                    prev = collapse(ev.prompt).strip().splitlines()[0][:60]
-                    msg = f"\n{C_MUTED}▸ running queued:{RESET} {prev}"
-                    self._record(ev.session_key, msg)
-                    if is_active:
-                        write_fn(msg)
+                msg = "\n" + format_turn_marker(ev.prompt, queued=ev.from_queue)
+                self._record(ev.session_key, msg)
+                if is_active:
+                    write_fn(msg)
 
             elif isinstance(ev, ToolEvent):
                 held = self.held_para.pop(ev.session_key, None)

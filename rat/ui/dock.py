@@ -38,9 +38,9 @@ _STEPS_EXPANDED: bool = True
 
 
 def live_steps_enabled() -> bool:
-    """Print each tool call in the scrollback as it happens (default). WAKEUP_LIVE_STEPS=0 folds them into one
-    summary line, and the dock shows them as a tree (/steps folds it) instead."""
-    return os.environ.get("WAKEUP_LIVE_STEPS", "1") != "0"
+    """Steps are folded into one "Ran N steps" line per turn by default (the dock shows them as a tree, /steps
+    expands them). WAKEUP_LIVE_STEPS=1 prints every tool call in the scrollback as it happens."""
+    return os.environ.get("WAKEUP_LIVE_STEPS", "0") == "1"
 
 
 _LAST_TERM_TITLE: str = ""
