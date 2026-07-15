@@ -5,6 +5,7 @@ import {
   type RatCoreStatus,
 } from './ratCoreBridge';
 import type { DeskPostureMode } from './deskPosture';
+import { foldVietnamese } from './hybridSearch';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
 export type PaletteScope = 'all' | 'projects' | 'threads' | 'lanes' | 'actions';
@@ -52,9 +53,10 @@ export interface PaletteItem {
  * - Returns -1 when there is no match
  */
 export function scoreFuzzyMatch(query: string, candidate: string): number {
-  const q = query.trim().toLowerCase();
+  // Accent-free and NFD (macOS) titles match what was typed: "du an" finds "Dự án".
+  const q = foldVietnamese(query.trim());
   if (!q) return 100;
-  const text = candidate.toLowerCase();
+  const text = foldVietnamese(candidate);
   if (!text) return -1;
 
   if (text === q) return 1000;
