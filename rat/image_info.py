@@ -62,9 +62,38 @@ def image_size(path: Path) -> tuple[str, int, int] | None:
     return None
 
 
-def render_preview(path: Path, max_cols: int = 48, max_rows: int = 12) -> str:
-    """The image as coloured half-blocks (two pixel rows per text row), for terminals with no image protocol.
+# Quadrant glyph for a 2x2 cell, indexed by which pixels are "foreground": TL=1, TR=2, BL=4, BR=8.
+_QUAD = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 
+
+def _sgr_rgb(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> str:
+    return f"\x1b[38;2;{fg[0]};{fg[1]};{fg[2]};48;2;{bg[0]};{bg[1]};{bg[2]}m"
+
+
+def _mean(px: list[tuple[int, int, int]]) -> tuple[int, int, int]:
+    n = len(px)
+    return (sum(p[0] for p in px) // n, sum(p[1] for p in px) // n, sum(p[2] for p in px) // n)
+
+
+def _best_quadrant(cell: list[tuple[int, int, int]]) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
+    """Split a 2x2 cell into the two flat colours that fit it best, and the glyph that draws that split."""
+    best = None
+    for mask in range(1, 8):  # 8..15 are the same splits with fg/bg swapped
+        fg_px = [cell[i] for i in range(4) if mask >> i & 1]
+        bg_px = [cell[i] for i in range(4) if not mask >> i & 1]
+        fg, bg = _mean(fg_px), _mean(bg_px)
+        err = sum(sum((a - b) ** 2 for a, b in zip(p, fg)) for p in fg_px) + \
+            sum(sum((a - b) ** 2 for a, b in zip(p, bg)) for p in bg_px)
+        if best is None or err < best[0]:
+            best = (err, mask, fg, bg)
+    _, mask, fg, bg = best
+    return _QUAD[mask], fg, bg
+
+
+def render_preview(path: Path, max_cols: int = 64, max_rows: int = 16, mode: str = "quad") -> str:
+    """The image as coloured block characters, for terminals with no image protocol.
+
+    mode "quad" fits four pixels per character (sharper); "half" uses two (works with any font).
     Empty when NO_COLOR is set, Pillow is missing or the file cannot be decoded."""
     if not ENABLED:
         return ""
@@ -72,25 +101,37 @@ def render_preview(path: Path, max_cols: int = 48, max_rows: int = 12) -> str:
         from PIL import Image
     except ImportError:
         return ""
+    px_per_col = 2
+    px_per_row = 2  # both modes: a text row is two pixels tall
     try:
         with Image.open(path) as im:
             im = im.convert("RGBA")
             w, h = im.size
             if w < 1 or h < 1:
                 return ""
-            scale = min(max_cols / w, (max_rows * 2) / h, 1.0)
-            tw, th = max(1, round(w * scale)), max(2, round(h * scale))
-            im = im.resize((tw, th + th % 2))
-            bg = Image.new("RGBA", im.size, (24, 24, 24, 255))  # transparent pixels sit on a dark card
-            px = Image.alpha_composite(bg, im).convert("RGB").load()
+            scale = min(max_cols * px_per_col / w, max_rows * px_per_row / h, 1.0)
+            tw = max(2, round(w * scale))
+            th = max(2, round(h * scale))
+            if mode == "half":
+                tw = max(1, round(tw / 2))  # one pixel per column
+            else:
+                tw += tw % 2
+            th += th % 2
+            im = im.resize((tw, th), Image.LANCZOS)
+            card = Image.new("RGBA", im.size, (24, 24, 24, 255))  # transparent pixels sit on a dark card
+            px = Image.alpha_composite(card, im).convert("RGB").load()
             lines = []
-            for y in range(0, im.size[1], 2):
-                cells = []
-                for x in range(im.size[0]):
-                    r1, g1, b1 = px[x, y]
-                    r2, g2, b2 = px[x, y + 1]
-                    cells.append(f"\x1b[38;2;{r1};{g1};{b1};48;2;{r2};{g2};{b2}m▀")
-                lines.append("".join(cells) + RESET)
+            if mode == "half":
+                for y in range(0, th, 2):
+                    cells = [_sgr_rgb(px[x, y], px[x, y + 1]) + "▀" for x in range(tw)]
+                    lines.append("".join(cells) + RESET)
+            else:
+                for y in range(0, th, 2):
+                    cells = []
+                    for x in range(0, tw, 2):
+                        ch, fg, bg = _best_quadrant([px[x, y], px[x + 1, y], px[x, y + 1], px[x + 1, y + 1]])
+                        cells.append(_sgr_rgb(fg, bg) + ch)
+                    lines.append("".join(cells) + RESET)
             return "\n".join(lines)
     except Exception:
         return ""

@@ -392,10 +392,15 @@ def _submit_prompt(
             info = image_size(fp)
             dims = f"{info[0]} {info[1]}×{info[2]} · " if info else ""
             print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({dims}{sz_kb} KB){RESET}")
-            if os.environ.get("RAT_IMG_PREVIEW", "1") != "0":
+            pmode = os.environ.get("RAT_IMG_PREVIEW", "1").strip().lower()
+            if pmode != "0":
                 from rat.image_info import render_preview
 
-                pv = render_preview(fp, max_cols=min(48, max(16, shutil.get_terminal_size((100, 24)).columns - 6)))
+                pv = render_preview(
+                    fp,
+                    max_cols=min(64, max(16, shutil.get_terminal_size((100, 24)).columns - 6)),
+                    mode="half" if pmode == "half" else "quad",
+                )
                 if pv:
                     print("\n".join("    " + ln for ln in pv.split("\n")))
         else:

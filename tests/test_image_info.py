@@ -1,6 +1,7 @@
 """Image format and size come from the file header."""
 from __future__ import annotations
 
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -40,15 +41,28 @@ def test_webp_lossless_and_junk(tmp_path: Path):
     assert image_size(tmp_path / "missing.png") is None
 
 
-def test_preview_is_half_blocks_and_fits(tmp_path: Path):
+def test_preview_fits_in_both_modes(tmp_path: Path):
     import pytest
 
     pytest.importorskip("PIL")
     from rat.image_info import render_preview
 
     (tmp_path / "a.png").write_bytes(_png(200, 100))
-    out = render_preview(tmp_path / "a.png", max_cols=20, max_rows=5)
-    rows = out.split("\n")
-    assert 1 <= len(rows) <= 5
-    assert all(r.count("▀") <= 20 for r in rows)
+    for mode in ("quad", "half"):
+        out = render_preview(tmp_path / "a.png", max_cols=20, max_rows=5, mode=mode)
+        rows = out.split("\n")
+        assert 1 <= len(rows) <= 5
+        assert all(len(re.sub(r"\x1b\[[0-9;]*m", "", r)) <= 20 for r in rows)
     assert render_preview(tmp_path / "missing.png") == ""
+
+
+def test_quadrant_split_picks_the_right_glyph():
+    from rat.image_info import _best_quadrant
+
+    red, blue = (255, 0, 0), (0, 0, 255)
+    ch, fg, bg = _best_quadrant([red, red, blue, blue])  # top red, bottom blue
+    assert ch in ("▀", "▄") and {fg, bg} == {red, blue}
+    ch, fg, bg = _best_quadrant([red, blue, red, blue])  # left red, right blue
+    assert ch in ("▌", "▐") and {fg, bg} == {red, blue}
+    ch, fg, bg = _best_quadrant([red, blue, blue, blue])  # one corner
+    assert ch in ("▘", "▟") and {fg, bg} == {red, blue}
