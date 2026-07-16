@@ -46,7 +46,7 @@ from rat.token_diet import is_diet_bypassed
 from rat.verifier import verify_result
 from rat.vitals import is_correction
 from rat.warm_pool import WarmProcessPool
-from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, repo_toplevel, snapshot_tree
+from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, diff_between, repo_toplevel, snapshot_tree
 
 from rat import turn_adapter, turn_log
 from rat.reset_log import append_reset
@@ -189,12 +189,18 @@ class WakeupEngine:
         try:
             eff_model, effort = turn_adapter.resolve_model_effort(self.cfg, agent, model, effort, self._cheap_agy_model)
             adp, eff_conv_id = turn_adapter.build_adapter(agent, eff_model, effort, conversation_id, mode, lean_mode, get_adapter)
+            # Outside a fresh worktree the tree may hold the user's own uncommitted edits: the adapter's diff is
+            # against HEAD and would carry them into the verifier, the run record and the undo web reads from it.
+            snap_before = snapshot_tree(run_dir) if wt is None else None
             res, cache_read_tok = turn_adapter.call_adapter(
                 self.warm_pool, adp, agent, prompt, run_dir, b, warm_key=warm_key, effort=effort, mode=mode,
                 lean_mode=lean_mode, conv_id=eff_conv_id, on_delta=on_delta, base_ctx_tokens=base_ctx_tokens,
                 on_progress=on_progress, on_tool=on_tool, on_step=on_step, cancel_event=cancel_event,
                 steer_queue=steer_queue,
             )
+            snap_after = snapshot_tree(run_dir) if snap_before else None
+            if snap_before and snap_after:
+                res = replace(res, diff=diff_between(run_dir, snap_before, snap_after))
             if cache_read_tok > 0:
                 self.store.record_diet_savings(diet_state or self.store.load_state(), "cache_read_tokens", cache_read_tok)
             verdict = verify_result(res, prompt=prompt)

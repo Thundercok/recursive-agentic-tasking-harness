@@ -113,6 +113,22 @@ class SessionTurn:
 
 
 
+def _int_map(raw: object) -> dict[str, int]:
+    """A {name: count} map from the state file, skipping a value that is not a number (one bad value used to make
+    the whole state unreadable, so it was set aside and every pin, chat and resumable thread was forgotten)."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in raw.items():
+        if isinstance(v, bool) or v is None:
+            continue
+        try:
+            out[str(k)] = int(v)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return out
+
+
 def project_slug(project_dir: Path) -> str:
     digest = hashlib.sha1(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:8]
     raw = f"{project_dir.name}_{digest}"
@@ -150,13 +166,13 @@ class WorkspaceStore(QuotaCache):
                 queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
                 session_configs=data.get("session_configs") if isinstance(data.get("session_configs"), dict) else {},
                 unread_sessions=[str(x) for x in data.get("unread_sessions")] if isinstance(data.get("unread_sessions"), list) else [],
-                conversation_turn_counts={str(k): int(v) for k, v in data.get("conversation_turn_counts", {}).items()} if isinstance(data.get("conversation_turn_counts"), dict) else {},
+                conversation_turn_counts=_int_map(data.get("conversation_turn_counts")),
                 lean_mode=bool(data.get("lean_mode", True)),
                 assist_mode=bool(data.get("assist_mode", True)),
                 turbo=bool(data.get("turbo", False)),
                 compact_dock=bool(data.get("compact_dock", True)),
                 diet_paused=bool(data.get("diet_paused", False)),
-                diet_stats={str(k): int(v) for k, v in data.get("diet_stats", {}).items()} if isinstance(data.get("diet_stats"), dict) else {},
+                diet_stats=_int_map(data.get("diet_stats")),
                 diet_events=[x for x in data.get("diet_events") if isinstance(x, dict)][-20:] if isinstance(data.get("diet_events"), list) else [],
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
