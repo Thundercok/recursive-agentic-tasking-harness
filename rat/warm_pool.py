@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from rat import lifeline
+from rat import envfile, lifeline
 from rat.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool_call_stats
 from rat.adapters.base import (
     AgentResult,
@@ -27,6 +28,11 @@ from rat.adapters.base import (
 )
 from rat.models import resolve_agy_model_and_effort
 from rat.worktree import capture_diff
+
+
+def _env_sig(workdir: Path) -> str:
+    """Fingerprint of the project's .env: the warm process got its keys at start, so a change needs a new process."""
+    return hashlib.sha1(repr(sorted(envfile.read(workdir).items())).encode("utf-8")).hexdigest()
 
 
 class WarmAgySession:
@@ -52,6 +58,7 @@ class WarmAgySession:
         self.lean_mode = lean_mode
         self.conversation_id = conversation_id
         self.config_sig = (str(self.workdir), eff_model or "", eff_effort or "", cli_mode, lean_mode)
+        self.env_sig = _env_sig(self.workdir)
         self.prev_cum_tokens: int = 0
         self.prev_cum_cache_read: int = 0
         self.alive: bool = False
@@ -326,6 +333,7 @@ class WarmProcessPool:
         eff_model, eff_effort = resolve_agy_model_and_effort(model, effort)
         cli_mode = agy_cli_mode(mode)
         want_sig = (str(workdir.resolve()), eff_model or "", eff_effort or "", cli_mode, lean_mode)
+        want_env = _env_sig(workdir.resolve())
 
         with self._lock:
             sess = self._sessions.get(skey)
@@ -336,7 +344,8 @@ class WarmProcessPool:
                 )
                 proc = getattr(sess, "proc", None)
                 proc_dead = proc is not None and proc.poll() is not None  # ended while idle
-                if not sess.alive or proc_dead or sess.config_sig != want_sig or want_fresh or cid_mismatch:
+                env_changed = getattr(sess, "env_sig", want_env) != want_env
+                if not sess.alive or proc_dead or sess.config_sig != want_sig or env_changed or want_fresh or cid_mismatch:
                     sess.close()
                     self._sessions.pop(skey, None)
                     sess = None

@@ -70,7 +70,8 @@ def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
 
 _FILE_REF_RE = re.compile(
     r"\b([A-Za-z0-9_./-]+\.(?:py|md|json|yaml|yml|toml|txt|sh|js|jsx|mjs|cjs|ts|tsx|go|rs|java|kt|swift|rb|php"
-    r"|c|h|cc|cpp|hpp|cs|css|scss|html|vue|svelte|sql|lua))\b"
+    r"|c|h|cc|cpp|hpp|cs|css|scss|html|vue|svelte|sql|lua|xml|ini|cfg|conf|gradle|kts|dart|scala|ex|exs|tf|proto"
+    r"|graphql)|(?<![\w.-])(?:[\w./-]*/)?(?:Dockerfile|Makefile|Gemfile|Procfile))\b"
 )
 # Product names that look like file names ("Next.js"): a claim about them is not about a file.
 _NOT_FILES = frozenset({"node.js", "next.js", "nuxt.js", "vue.js", "react.js", "express.js", "three.js", "d3.js",
