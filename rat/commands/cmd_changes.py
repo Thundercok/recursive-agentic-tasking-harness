@@ -413,19 +413,22 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
     print(f"  {C_ACCENT}worktree {wt_branch}:{RESET} {nf} file(s) {C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}")
     _print_color_diff(wt_diff[:4000])
     if input("  Apply this patch to working tree? [y/N] ").strip().lower() == "y":
-        proc = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            cwd=str(ctx.cwd),
-            input=wt_diff,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
+        from rat.hooks import run_hooks
+        from rat.patch import apply_patch_subset
+
+        # The project's before_apply hooks first (they were skipped), then git apply at the repo's top: run from a
+        # subfolder, git apply skipped every file outside it and still reported success.
+        for h in run_hooks("before_apply", ctx.cwd, changed=True, mode="build", stop_on_fail=True):
+            if not h.passed:
+                print(f"{C_ERROR}  not applied: before_apply hook `{h.name}` failed (exit {h.exit_code}){RESET}"
+                      f" {C_MUTED}{h.last_line}{RESET}")
+                return CommandResult()
+        ok, err, _ = apply_patch_subset(git_toplevel(ctx.cwd) or ctx.cwd, wt_diff, run_before_hooks=False)
+        if ok:
             ctx.sessions.clear_last_worktree(ctx.cwd, ctx.chat_id)
             print(f"{C_OK}  ✓ applied worktree changes{RESET}")
         else:
-            print(f"{C_ERROR}  apply failed: {proc.stderr.strip()}{RESET}")
+            print(f"{C_ERROR}  apply failed: {err}{RESET}")
     else:
         print(f"{C_MUTED}  apply cancelled{RESET}")
     return CommandResult()
