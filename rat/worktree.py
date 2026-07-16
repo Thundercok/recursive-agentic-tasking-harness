@@ -133,8 +133,16 @@ def snapshot_tree(workdir: Path) -> str | None:
     Path(tmp_index).unlink(missing_ok=True)
     env = dict(os.environ, GIT_INDEX_FILE=tmp_index)
     try:
-        if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0:
-            _run_git(workdir, "read-tree", "HEAD", env=env)
+        # Start from a copy of the repo's own index: its stat cache lets `add -A` skip unchanged files. An index
+        # rebuilt from HEAD has none, so every tracked file was read and hashed again, three times a turn.
+        real_index = _git(workdir, "rev-parse", "--git-path", "index").stdout.strip()  # relative to workdir
+        try:
+            if not real_index:
+                raise OSError("no index path")
+            shutil.copy2(workdir / real_index, tmp_index)  # keep its mtime: git re-checks racily clean entries by it
+        except OSError:
+            if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0:
+                _run_git(workdir, "read-tree", "HEAD", env=env)
         add_proc = _run_git(workdir, "add", "-A", env=env)
         if add_proc.returncode != 0:
             return None
