@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -23,12 +24,51 @@ from rat.session import QueuedMessage, SessionConfig, SessionManager, session_ke
 from rat.token_diet import expand_surgical_attachments
 
 
+_FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
+def _fence_open(line: str) -> str | None:
+    """The marker a line opens a code fence with (``` or ~~~, any longer run too), or None."""
+    m = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
+    if m is None:
+        return None
+    marker, info = m.group(1), m.group(2)
+    if marker[0] == "`" and "`" in info:  # ``` inline ``` code is not a fence
+        return None
+    return marker
+
+
+def _fence_closes(line: str, marker: str) -> bool:
+    """A line closes a fence opened with `marker`: the same character, at least as many, nothing after."""
+    s = line.strip()
+    return len(s) >= len(marker) and set(s) == {marker[0]}
+
+
+_INTERNAL_ERRORS = (KeyError, IndexError, AttributeError, TypeError, AssertionError, NameError)
+
+
+def describe_error(exc: BaseException) -> str:
+    """What the user is told when a turn crashes. Never empty: the UI shows nothing for "" (RuntimeError()), and a
+    KeyError's own text is just the quoted key."""
+    msg = str(exc).strip()
+    kind = type(exc).__name__
+    if not msg:
+        return f"{kind} (no message; the traceback is in rat.log in the state folder)"
+    if isinstance(exc, _INTERNAL_ERRORS):
+        return f"internal error: {kind}: {msg}"
+    return msg
+
+
 class ParagraphBuffer:
     """Split streaming Markdown deltas into completed paragraphs without breaking code fences."""
 
     def __init__(self) -> None:
         self._buf: str = ""
-        self._in_fence: bool = False
+        self._fence: str = ""  # marker of the open fence (``` or ~~~ or longer), "" outside one
+
+    @property
+    def _in_fence(self) -> bool:
+        return bool(self._fence)
 
     def feed(self, chunk: str) -> list[str]:
         if not chunk:
@@ -37,33 +77,34 @@ class ParagraphBuffer:
         emitted: list[str] = []
 
         while "\n" in self._buf:
-            if self._in_fence:
-                # Wait for closing ``` line
+            if self._fence:
+                # Wait for the line that closes this fence (same character, at least as long)
                 lines = self._buf.splitlines(keepends=True)
                 close_idx: int | None = None
                 for idx, ln in enumerate(lines):
-                    if idx > 0 and ln.lstrip().startswith("```") and ln.endswith("\n"):
+                    if idx > 0 and ln.endswith("\n") and _fence_closes(ln, self._fence):
                         close_idx = idx
                         break
                 if close_idx is None:
                     break
                 block = "".join(lines[: close_idx + 1]).strip()
                 self._buf = "".join(lines[close_idx + 1 :])
-                self._in_fence = False
+                self._fence = ""
                 if block:
                     emitted.append(block)
                 continue
 
             # Outside fence: check if a fence opens before the next blank-line boundary
             nl2 = self._buf.find("\n\n")
-            fence_pos = self._find_fence_start(self._buf)
-            if fence_pos is not None and (nl2 == -1 or fence_pos < nl2):
+            found = self._find_fence_start(self._buf)
+            if found is not None and (nl2 == -1 or found[0] < nl2):
+                fence_pos, marker = found
                 # Flush prose before the fence if any
                 pre = self._buf[:fence_pos].strip()
                 if pre:
                     emitted.append(pre)
                 self._buf = self._buf[fence_pos:]
-                self._in_fence = True
+                self._fence = marker
                 continue
 
             if nl2 == -1:
@@ -76,17 +117,19 @@ class ParagraphBuffer:
         return emitted
 
     @staticmethod
-    def _find_fence_start(text: str) -> int | None:
+    def _find_fence_start(text: str) -> tuple[int, str] | None:
         pos = 0
         for ln in text.splitlines(keepends=True):
-            if ln.lstrip().startswith("```") and ln.endswith("\n"):
-                return pos
+            if ln.endswith("\n"):
+                marker = _fence_open(ln)
+                if marker:
+                    return pos, marker
             pos += len(ln)
         return None
 
     def preview_line(self, max_chars: int = 64) -> str:
         for ln in reversed(self._buf.splitlines()):
-            s = ln.strip().lstrip("#*-`> ").strip()
+            s = ln.strip().lstrip("#*-`~> ").strip()
             if s:
                 return (s[: max_chars - 1] + "…") if len(s) > max_chars else s
         return ""
@@ -94,15 +137,14 @@ class ParagraphBuffer:
     def flush(self) -> str | None:
         txt = self._buf.strip()
         self._buf = ""
+        marker, self._fence = self._fence, ""
         if not txt:
-            self._in_fence = False
             return None
-        if self._in_fence:
+        if marker:
             lines = txt.splitlines()
             # the closing fence may have arrived without its trailing newline
-            if not (len(lines) > 1 and lines[-1].strip().startswith("```") and lines[-1].strip().strip("`") == ""):
-                txt = f"{txt}\n```"
-            self._in_fence = False
+            if not (len(lines) > 1 and _fence_closes(lines[-1], marker)):
+                txt = f"{txt}\n{marker}"
         return txt
 
 
@@ -613,7 +655,7 @@ class ExecutionManager:
                         project_dir, chat_id, outcome.worktree_path, outcome.worktree_branch or "", outcome.result.diff
                     )
             except Exception as exc:
-                err_msg = str(exc)
+                err_msg = describe_error(exc)
                 warn("runtime: turn %s failed", skey)
             finally:
                 tail = pbuf.flush()
@@ -736,7 +778,7 @@ class ExecutionManager:
                 )
                 _outcomes, winner = response.native_result
             except Exception as exc:
-                err_msg = str(exc)
+                err_msg = describe_error(exc)
                 warn("runtime: race %s failed", skey)
             finally:
                 self._release(skey, run)
