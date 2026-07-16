@@ -128,3 +128,16 @@ def test_project_rm_without_a_name_prints_usage(ctx, capsys, line) -> None:
 def test_project_rm_of_an_unknown_name_says_so(ctx, capsys) -> None:
     dispatch_command("/p rm nosuchproject", ctx)
     assert "nosuchproject" in capsys.readouterr().out
+
+
+def test_queue_rm_on_an_empty_queue_says_it_is_empty(ctx, capsys) -> None:
+    dispatch_command("/queue rm 1", ctx)
+    out = capsys.readouterr().out
+    assert "queue is empty" in out and "1..0" not in out
+
+
+def test_queue_rm_out_of_range_names_the_valid_range(ctx, capsys) -> None:
+    ctx.sessions.enqueue(ctx.cwd, ctx.chat_id, "later")
+    dispatch_command("/queue rm 0", ctx)
+    assert "(1..1)" in capsys.readouterr().out
+    assert len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id)) == 1

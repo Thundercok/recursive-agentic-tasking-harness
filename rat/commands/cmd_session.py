@@ -340,8 +340,10 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
         _invalidate_toolbar_cache()
         if removed:
             print(f"{C_ACCENT}  removed [{parts[2]}]:{RESET} {collapse(removed.prompt)[:48]}")
+        elif not q:
+            print(f"{C_MUTED}  queue is empty · nothing to remove{RESET}")
         else:
-            print(f"{C_WARN}  invalid index {parts[2]} (1..{len(q)}){RESET}")
+            print(f"{C_WARN}  no queued message {parts[2]} (1..{len(q)}){RESET}")
     else:
         print(f"{C_MUTED}  usage: /queue | add <text> | steer <text> | run | rm <N> | clear{RESET}")
     return CommandResult()
