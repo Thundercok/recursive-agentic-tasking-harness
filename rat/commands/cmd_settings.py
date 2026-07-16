@@ -91,6 +91,8 @@ def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
     elif len(parts) >= 3 and parts[1] == "credits":
         try:
             c_val = int(parts[2])
+            if c_val < 0:
+                raise ValueError(c_val)
             store.write_credits(c_val)
             print(f"{C_ACCENT}  saved AI credits: {c_val}{RESET}")
         except ValueError:

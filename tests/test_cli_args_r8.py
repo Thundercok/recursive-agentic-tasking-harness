@@ -159,3 +159,21 @@ def test_img_still_reads_a_quoted_name_and_the_mono_flag(ctx, capsys) -> None:
     Image.new("RGB", (8, 8), (200, 30, 30)).save(ctx.cwd / "my photo.png")
     dispatch_command('/img --mono "my photo.png"', ctx)
     assert "not found" not in capsys.readouterr().out
+
+
+def test_rename_reports_the_title_it_saved(ctx, capsys) -> None:
+    dispatch_command("/rename " + "x" * 80, ctx)
+    out = capsys.readouterr().out
+    saved = ctx.engine.store.get_chat_title(ctx.cwd, ctx.chat_id)
+    assert len(saved) < 80 and f"renamed ▸ {saved}" in out and "x" * 80 not in out
+
+
+@pytest.mark.parametrize("name", ["1BAD", "my-key"])
+def test_env_set_refuses_a_bad_name_before_asking_for_the_value(ctx, capsys, monkeypatch, name) -> None:
+    from rat.commands import cmd_env
+
+    asked: list[str] = []
+    monkeypatch.setattr(cmd_env, "getpass", lambda p: asked.append(p) or "secretvalue123")
+    dispatch_command(f"/env set {name}", ctx)
+    assert asked == []
+    assert "not a valid variable name" in capsys.readouterr().out

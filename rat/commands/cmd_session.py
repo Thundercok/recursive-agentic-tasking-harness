@@ -500,7 +500,7 @@ def _cmd_rename(line: str, ctx: CommandContext) -> CommandResult | None:
     if new_t:
         store.rename_chat(ctx.cwd, ctx.chat_id, new_t)
         _invalidate_toolbar_cache()
-        print(f"{C_ACCENT}  renamed ▸ {new_t}{RESET}")
+        print(f"{C_ACCENT}  renamed ▸ {store.get_chat_title(ctx.cwd, ctx.chat_id)}{RESET}")  # titles are cut to 60
     else:
         print(f"{C_WARN}  usage: /rename <new title>{RESET}")
     return CommandResult()
