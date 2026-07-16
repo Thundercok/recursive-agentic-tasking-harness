@@ -229,7 +229,15 @@ def result_message(record: dict) -> str:
         how = "stopped without an exit code"
     else:
         mins = (float(record.get("finished") or 0) - float(record.get("started") or 0)) / 60
-        how = f"exit {record.get('exit_code')} after {mins:.1f} min"
+        code = record.get("exit_code")
+        if isinstance(code, int) and code < 0:  # subprocess reports a signal as a negative code
+            try:
+                sig = signal.Signals(-code).name
+            except ValueError:
+                sig = f"signal {-code}"
+            how = f"killed by {sig} after {mins:.1f} min"
+        else:
+            how = f"exit {code} after {mins:.1f} min"
     # "@name" in a prompt attaches that file; log output must not do that
     body = f"$ {record.get('command')}\n{_tail(str(record.get('log'))) or '(no output)'}".replace("@", "@​")
     return f"[JOB {record['id']} finished: {how}]\nFull log: {record.get('log')}\n\n{body}\n\nContinue the task."
