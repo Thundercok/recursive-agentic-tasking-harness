@@ -189,6 +189,15 @@ def main() -> int:
         response = RatApplication(WakeupEngine(load_config())).execute(request, on_event=emit)
         if payload.get("format") == "chat":
             _outcomes, winner = response.native_result
+            res = winner.result
+            if res.exit_code != 0 and not (winner.response_text or "").strip():
+                # Without this the Web Desk could only say "the local agent returned no answer".
+                from rat.verifier import describe_exit
+
+                err_lines = [ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()]
+                why = err_lines[-1][:300] if err_lines else describe_exit(res.exit_code)
+                print(json.dumps({"ok": False, "agent": res.agent_name, "error": why}, ensure_ascii=False), flush=True)
+                return 1
             output = {"ok": True, "agent": winner.result.agent_name,
                       "version": winner.result.agent_version or "cli",
                       "response": (winner.response_text or "")[:12000],

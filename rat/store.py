@@ -559,10 +559,28 @@ class WorkspaceStore(QuotaCache):
         titles = self._load_titles(project_dir)
         if chat_id in titles:
             return titles[chat_id]
-        t_list = turns if turns is not None else self.load_turns(project_dir, chat_id=chat_id, limit=0)
-        if t_list:
-            return collapse(t_list[0].prompt).strip().splitlines()[0][:40]
+        # `turns` may be only the last few turns; the title comes from the chat's first prompts, read from the head.
+        if turns is None or turns:
+            for t in self._head_turns(project_dir, chat_id):
+                line = next((ln.strip() for ln in collapse(t.prompt).splitlines() if ln.strip()), "")
+                if line:
+                    return line[:40]
         return "new chat" if chat_id.startswith("c-") else chat_id
+
+    def _head_turns(self, project_dir: Path, chat_id: str, limit: int = 20) -> list[SessionTurn]:
+        """The first `limit` turns of a chat, read from the top of its file without parsing the rest."""
+        fp = self._chat_file(project_dir, chat_id)
+        lines: list[str] = []
+        try:
+            with fp.open("r", encoding="utf-8", errors="ignore", newline="") as fh:
+                for raw in fh:
+                    if raw.strip():
+                        lines.append(raw.rstrip("\r\n"))
+                    if len(lines) >= limit:
+                        break
+        except OSError:
+            return []
+        return _parse_turns(lines)
 
     # ── Turns & Conversation IDs ────────────────────────────────────────────
 
