@@ -57,7 +57,7 @@ def parse(text: str) -> dict[str, str]:
 def read(project: Path) -> dict[str, str]:
     fp = env_path(project)
     try:
-        return parse(fp.read_text(encoding="utf-8"))
+        return parse(fp.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError):
         return {}
 
@@ -98,7 +98,7 @@ def set_key(project: Path, key: str, value: str) -> Path:
     if "\n" in value or "\r" in value:
         raise ValueError("a value cannot span lines")
     fp = env_path(project)
-    lines = fp.read_text(encoding="utf-8").splitlines(keepends=True) if fp.is_file() else []
+    lines = fp.read_text(encoding="utf-8-sig").splitlines(keepends=True) if fp.is_file() else []
     new_line = f"{key}={_quote(value)}\n"
     for i in range(len(lines) - 1, -1, -1):  # the last line of a repeated key is the one readers use
         ln = lines[i]
@@ -116,7 +116,7 @@ def remove_key(project: Path, key: str) -> bool:
     fp = env_path(project)
     if not fp.is_file():
         return False
-    lines = fp.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = fp.read_text(encoding="utf-8-sig").splitlines(keepends=True)
     kept = [ln for ln in lines if not ((m := _LINE_RE.match(ln)) and m.group(1) == key and not ln.lstrip().startswith("#"))]
     if len(kept) == len(lines):
         return False
