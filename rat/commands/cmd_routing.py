@@ -212,3 +212,52 @@ def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
     _invalidate_toolbar_cache()
     print(f"{C_ACCENT}  route ▸ {lane or 'auto'} · {model or 'lane default'} · {effort}{RESET}")
     return CommandResult()
+
+
+_BUDGET_USAGE = "/budget [<N>k · off · mode ask|downgrade|block · lane <agent>]"
+
+
+@command("/budget", args=("/budget",))
+def _cmd_budget(line: str, ctx: CommandContext) -> CommandResult | None:
+    """This chat's token cap. The budget breaker and the dock tell users to type /budget, so it must exist."""
+    from rat.budget_guard import (
+        clear_chat_budget,
+        evaluate_chat_budget,
+        load_chat_budget,
+        save_chat_budget,
+    )
+    from rat.ui import _invalidate_toolbar_cache
+
+    store, cwd, chat = ctx.engine.store, ctx.cwd, ctx.chat_id
+    parts = line[len("/budget"):].strip().lower().split()
+    cur = load_chat_budget(store, cwd, chat)
+    if not parts:
+        if cur.cap_tokens is None:
+            print(f"{C_MUTED}  no budget for this chat · /budget 200k sets one{RESET}")
+        else:
+            ev = evaluate_chat_budget(store, cwd, chat)
+            print(f"{C_ACCENT}  budget: {ev.spent_tokens // 1000}k of {cur.cap_tokens // 1000}k tok "
+                  f"({ev.pct_used:.0f}%) · over it: {cur.on_exceed} · downgrade to {cur.downgrade_lane}{RESET}")
+        print(f"{C_MUTED}  {_BUDGET_USAGE}{RESET}")
+        return CommandResult()
+    head, rest = parts[0], parts[1:]
+    new = None
+    if head in ("off", "clear", "none") and not rest:
+        clear_chat_budget(store, cwd, chat)
+        _invalidate_toolbar_cache()
+        print(f"{C_MUTED}  budget off for this chat{RESET}")
+        return CommandResult()
+    if head == "mode" and len(rest) == 1 and rest[0] in ("ask", "downgrade", "block"):
+        new = replace(cur, on_exceed=rest[0])
+    elif head == "lane" and len(rest) == 1:
+        new = replace(cur, downgrade_lane=rest[0])
+    elif not rest and parse_token_amount(head):
+        new = replace(cur, cap_tokens=parse_token_amount(head))
+    if new is None:
+        print(f"{C_ERROR}  usage: {_BUDGET_USAGE}{RESET}")
+        return CommandResult()
+    save_chat_budget(store, cwd, chat, new)
+    _invalidate_toolbar_cache()
+    cap = f"{new.cap_tokens // 1000}k tok" if new.cap_tokens else "no cap"
+    print(f"{C_ACCENT}  budget ▸ {cap} · over it: {new.on_exceed} · downgrade to {new.downgrade_lane}{RESET}")
+    return CommandResult()

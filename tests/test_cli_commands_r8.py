@@ -56,3 +56,32 @@ def test_cancel_with_nothing_running_says_so(ctx, capsys) -> None:
 
 def test_help_lists_cancel() -> None:
     assert "/cancel" in {n for n, _ in SLASH_COMMANDS}
+
+
+def test_budget_sets_and_shows_the_chat_cap(ctx, capsys) -> None:
+    from rat.budget_guard import load_chat_budget
+
+    assert dispatch_command("/budget 50k", ctx).handled
+    assert load_chat_budget(ctx.engine.store, ctx.cwd, ctx.chat_id).cap_tokens == 50_000
+    dispatch_command("/budget", ctx)
+    assert "50k" in capsys.readouterr().out
+
+
+def test_budget_mode_downgrade_as_the_breaker_message_says(ctx) -> None:
+    from rat.budget_guard import load_chat_budget
+
+    dispatch_command("/budget mode downgrade", ctx)
+    assert load_chat_budget(ctx.engine.store, ctx.cwd, ctx.chat_id).on_exceed == "downgrade"
+
+
+def test_budget_off_clears_the_cap(ctx) -> None:
+    from rat.budget_guard import load_chat_budget
+
+    dispatch_command("/budget 50k", ctx)
+    dispatch_command("/budget off", ctx)
+    assert load_chat_budget(ctx.engine.store, ctx.cwd, ctx.chat_id).cap_tokens is None
+
+
+def test_budget_with_a_bad_amount_prints_usage(ctx, capsys) -> None:
+    dispatch_command("/budget lots", ctx)
+    assert "usage: /budget" in capsys.readouterr().out
