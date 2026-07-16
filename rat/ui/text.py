@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -13,7 +14,12 @@ from rich.markdown import Markdown
 from rat.ui.theme import C_ACCENT, MODE_ORDER, MODE_STYLES, paint, _INLINE_LEDGER_TAG_RE, _INTERNAL_TAG_LINE_RE, _MD_THEME
 from rat.style import BOLD, C_ERROR, C_MUTED, C_OK, RESET
 
-_FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
+_FILE_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(file://[^)]+\)")
+_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\n]+)\)")
+_CODE_OR_IMAGE_RE = re.compile(r"(`+)[^\n]*?\1|!\[([^\]]*)\]\(([^)\n]+)\)")
+_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_TITLE_TAIL_RE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')\s*$""")
+_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]+:")
 
 
 def _read_git_branch(cwd: Path) -> str:
@@ -158,21 +164,138 @@ def _print_color_diff(diff_text: str) -> None:
             print(f"{C_MUTED}{ln}{RESET}")
 
 
-def render_markdown_ansi(text: str, width: int | None = None) -> str:
-    """Render Markdown to ANSI string once for append-only scrollback."""
-    cols = width or shutil.get_terminal_size((100, 24)).columns
+def _resolve_local_image(target: str, cwd: Path | None = None) -> Path | None:
+    """Resolve a markdown image target to an existing local image file, or None."""
+    from rat.image_info import image_size
+
+    raw = _TITLE_TAIL_RE.sub("", target.strip()).strip()
+    if raw.startswith("<") and raw.endswith(">"):
+        raw = raw[1:-1].strip()
+    if not raw:
+        return None
+    if raw.lower().startswith("file://"):
+        raw = unquote(urlparse(raw).path)
+    elif _SCHEME_RE.match(raw):
+        return None
+    fp = Path(raw).expanduser()
+    if not fp.is_absolute():
+        fp = (cwd or Path.cwd()) / fp
+    try:
+        if not fp.is_file() or image_size(fp) is None:
+            return None
+    except OSError:
+        return None
+    return fp
+
+
+def _render_md_image(fp: Path, pmode: str, cols: int) -> str:
+    from rat.image_info import best_preview
+
+    mode = pmode if pmode in ("mono", "half", "block") else "auto"
+    return best_preview(fp, mode, max_cols=min(64, max(16, cols - 4)))
+
+
+def _split_markdown_images(text: str, cols: int, cwd: Path | None) -> list[tuple[str, str]]:
+    """Split cleaned markdown into ('md', chunk) and ('img', preview) segments, skipping code fences and inline code."""
+    pmode = os.environ.get("RAT_IMG_PREVIEW", "1").strip().lower()
+    if pmode == "0" or "![" not in text:
+        return [("md", text)]
+
+    parts: list[tuple[str, str]] = []
+    md_lines: list[str] = []
+    pending_imgs: list[str] = []
+    fence_char = ""
+    fence_len = 0
+
+    def flush() -> None:
+        if md_lines:
+            chunk = "\n".join(md_lines).strip("\n")
+            if chunk.strip():
+                parts.append(("md", chunk))
+            md_lines.clear()
+        for pv in pending_imgs:
+            parts.append(("img", pv))
+        pending_imgs.clear()
+
+    for line in text.splitlines():
+        fm = _FENCE_RE.match(line)
+        if fm:
+            marker = fm.group(1)
+            if not fence_char:
+                fence_char, fence_len = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and not line[fm.end() :].strip():
+                fence_char, fence_len = "", 0
+            md_lines.append(line)
+            continue
+        if fence_char:
+            md_lines.append(line)
+            continue
+
+        stripped = line.strip()
+        if not stripped:
+            if pending_imgs:
+                flush()
+            else:
+                md_lines.append(line)
+            continue
+
+        if "![" not in line:
+            md_lines.append(line)
+            continue
+
+        standalone = _MD_IMAGE_RE.fullmatch(stripped)
+        if standalone:
+            fp = _resolve_local_image(standalone.group(2), cwd)
+            pv = _render_md_image(fp, pmode, cols) if fp is not None else ""
+            if pv.strip():
+                flush()
+                parts.append(("img", pv))
+                continue
+
+        def _replace(m: re.Match[str]) -> str:
+            if m.group(1) is not None:
+                return m.group(0)
+            fp = _resolve_local_image(m.group(3), cwd)
+            pv = _render_md_image(fp, pmode, cols) if fp is not None else ""
+            if not pv.strip():
+                return m.group(0)
+            pending_imgs.append(pv)
+            label = m.group(2).strip() or fp.name
+            return f"`{label}`"
+
+        md_lines.append(_CODE_OR_IMAGE_RE.sub(_replace, line))
+
+    flush()
+    return parts
+
+
+def _render_md_chunk(chunk: str, cols: int) -> str:
     buf = io.StringIO()
     c = Console(file=buf, force_terminal=True, color_system="truecolor", width=max(40, cols - 2), theme=_MD_THEME)
-    c.print(Markdown(_clean_markdown(text), code_theme="monokai"))
+    c.print(Markdown(_FILE_LINK_RE.sub(r"`\1`", chunk), code_theme="monokai"))
     return buf.getvalue().rstrip()
 
 
-def render_reply_ansi(text: str, width: int | None = None) -> str:
+def render_markdown_ansi(text: str, width: int | None = None, cwd: Path | None = None) -> str:
+    """Render Markdown to ANSI string once for append-only scrollback."""
+    cols = width or shutil.get_terminal_size((100, 24)).columns
+    cleaned = strip_internal_tags(text)
+    if not cleaned:
+        return ""
+    blocks: list[str] = []
+    for kind, content in _split_markdown_images(cleaned, cols, cwd):
+        rendered = content if kind == "img" else _render_md_chunk(content, cols)
+        if rendered:
+            blocks.append(rendered)
+    return "\n\n".join(blocks)
+
+
+def render_reply_ansi(text: str, width: int | None = None, cwd: Path | None = None) -> str:
     """A stored agent reply: Markdown body, then the "you decide" box if it asked something."""
     from rat.ask import format_ask_box, parse_ask
 
     body, ask = parse_ask(text)
-    parts = [render_markdown_ansi(body, width)] if body else []
+    parts = [render_markdown_ansi(body, width, cwd=cwd)] if body else []
     if ask is not None:
         parts.append(format_ask_box(ask, width))
     return "\n\n".join(parts)
@@ -194,7 +317,7 @@ def _is_narration(markdown_text: str) -> bool:
     t = markdown_text.strip()
     if not t or "\n" in t or len(t) > 180:
         return False
-    return not t.startswith(("#", "-", "*", "|", "```", ">", "1.", "!"))
+    return not t.startswith(("#", "-", "*", "|", "```", ">", "1.", "!")) and "![" not in t
 
 
 _SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")

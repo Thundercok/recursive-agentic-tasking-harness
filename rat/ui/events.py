@@ -73,6 +73,7 @@ class ShellEventView:
             is_active = ev.session_key == active_skey
 
             if isinstance(ev, TurnStartedEvent):
+                self.__dict__.setdefault("session_cwd", {})[ev.session_key] = ev.project_dir
                 self.pending_ask.pop(ev.session_key, None)
                 self.in_ask.pop(ev.session_key, None)
                 msg = "\n" + format_turn_marker(ev.prompt, queued=ev.from_queue)
@@ -180,7 +181,7 @@ class ShellEventView:
     def _emit_block(self, skey: str, markdown_text: str, is_active: bool, write_fn: Callable[[str], None]) -> None:
         was_live = skey in self.live_run_open
         self.live_run_open.discard(skey)
-        rendered = render_markdown_ansi(markdown_text)
+        rendered = render_markdown_ansi(markdown_text, cwd=self.__dict__.get("session_cwd", {}).get(skey))
         if rendered:
             prefix = f"  {C_RULE}╰─{RESET}\n" if was_live else ""
             block = f"{prefix}\n{rendered}"
@@ -245,7 +246,7 @@ class ShellEventView:
         is_cap_stop = out.result.stopped_reason == "turn_cap"
         if not ev.had_streamed_output:
             if body:
-                write_fn(f"\n{render_markdown_ansi(body)}")
+                write_fn(f"\n{render_markdown_ansi(body, cwd=ev.project_dir)}")
             elif not ask and not is_cap_stop and out.result.stderr.strip():
                 write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
         elif out.result.exit_code != 0 and not is_cap_stop and out.result.stderr.strip():
@@ -283,14 +284,14 @@ class ShellEventView:
             fin = self.unread_finished.pop(skey, None)
             if fin is not None and fin.outcome is not None:
                 if fin.outcome.response_text:
-                    write_fn(f"\n{render_reply_ansi(fin.outcome.response_text)}")
+                    write_fn(f"\n{render_reply_ansi(fin.outcome.response_text, cwd=project_dir)}")
                 write_fn(f"\n{self._footer(skey, fin.outcome)}")
             else:
                 turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns:
                     clean_resp = _plain_stdout_fallback(turns[-1].response)
                     if clean_resp:
-                        write_fn(f"\n{render_reply_ansi(clean_resp)}")
+                        write_fn(f"\n{render_reply_ansi(clean_resp, cwd=project_dir)}")
                     write_fn(f"\n  {C_OK}✓{RESET} {C_TEXT}{turns[-1].agent}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)

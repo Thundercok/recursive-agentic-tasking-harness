@@ -605,7 +605,7 @@ def _cmd_log(line: str, ctx: CommandContext) -> CommandResult | None:
     for n, t in enumerate(all_turns[first - 1 :], start=first):
         print(f"\n{C_MUTED}── turn {n}/{len(all_turns)} · {t.agent} · {t.verdict} ──{RESET}")
         print(f"{BOLD}{C_ACCENT}>{RESET} {BOLD}{collapse(t.prompt).strip()}{RESET}")
-        print(render_reply_ansi(t.response.strip() or "_(no response)_"))
+        print(render_reply_ansi(t.response.strip() or "_(no response)_", cwd=ctx.cwd))
     return CommandResult()
 
 

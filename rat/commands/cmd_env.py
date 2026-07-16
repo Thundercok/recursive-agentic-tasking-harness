@@ -195,3 +195,33 @@ def _cmd_do(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     _act(ctx, acts[int(arg) - 1])
     return CommandResult()
+
+
+@command("/img", args=("/img",))
+def _cmd_img(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Print the terminal preview of an image file, to check the preview works in this terminal."""
+    from pathlib import Path
+
+    from rat.image_info import best_preview
+
+    parts = shlex.split(line)[1:]
+    mono = "--mono" in parts
+    parts = [p for p in parts if p != "--mono"]
+    if not parts:
+        print(f"{C_MUTED}  usage: /img [--mono] <image file>{RESET}")
+        return CommandResult()
+    fp = Path(parts[0]).expanduser()
+    if not fp.is_absolute():
+        fp = ctx.cwd / fp
+    if not fp.is_file():
+        print(f"{C_WARN}  ! {parts[0]} not found{RESET}")
+        return CommandResult()
+    pv = best_preview(fp, "mono" if mono else "auto")
+    if pv.startswith(("\x1b_G", "\x1b]1337")):
+        print("  " + pv)
+        return CommandResult()
+    if not pv:
+        print(f"{C_WARN}  ! no preview (NO_COLOR set, Pillow missing, or not an image){RESET}")
+    else:
+        print("\n".join("  " + ln for ln in pv.split("\n")))
+    return CommandResult()

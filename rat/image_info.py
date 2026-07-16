@@ -68,7 +68,19 @@ _QUAD = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 
 
 def _truecolor() -> bool:
-    return os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+    if os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+        return True
+    if os.environ.get("TERM_PROGRAM") == "Apple_Terminal":  # Terminal.app gained 24-bit colour in macOS 26 (Darwin 25)
+        try:
+            return int(os.uname().release.split(".")[0]) >= 25
+        except (ValueError, AttributeError):
+            return False
+    return False
+
+
+def default_mode() -> str:
+    """Sharpest mode the terminal can show: quadrants need 24-bit colour in Terminal.app to look right."""
+    return "half" if os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and not _truecolor() else "quad"
 
 
 def _c256(c: tuple[int, int, int]) -> int:
@@ -153,3 +165,107 @@ def render_preview(path: Path, max_cols: int = 64, max_rows: int = 16, mode: str
             return "\n".join(lines)
     except Exception:
         return ""
+
+
+_BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+_BRAILLE_BITS = ((0, 0, 1), (0, 1, 2), (0, 2, 4), (1, 0, 8), (1, 1, 16), (1, 2, 32), (0, 3, 64), (1, 3, 128))
+
+
+def render_braille(path: Path, max_cols: int = 64, max_rows: int = 16) -> str:
+    """The image as braille dots (2x4 per character, ordered dithering): plain text, no colour codes.
+
+    Empty when Pillow is missing or the file cannot be decoded."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return ""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            card = Image.new("RGBA", im.size, (0, 0, 0, 255))
+            im = Image.alpha_composite(card, im).convert("L")
+            w, h = im.size
+            if w < 1 or h < 1:
+                return ""
+            scale = min(max_cols * 2 / w, max_rows * 4 / h, 1.0)
+            tw = max(2, round(w * scale))
+            th = max(4, round(h * scale))
+            tw += tw % 2
+            th += -th % 4
+            im = im.resize((tw, th), Image.LANCZOS)
+            px = im.load()
+            lo = min(im.getdata())
+            hi = max(im.getdata())
+            span = max(1, hi - lo)
+            lines = []
+            for cy in range(0, th, 4):
+                row = ""
+                for cx in range(0, tw, 2):
+                    m = 0
+                    for dx, dy, bit in _BRAILLE_BITS:
+                        x, y = cx + dx, cy + dy
+                        lum = (px[x, y] - lo) / span  # stretch so the darkest pixel is blank
+                        if lum < 0.08:  # resampling ripple on a flat background
+                            continue
+                        if lum > (_BAYER[y % 4][x % 4] + 0.5) / 16:
+                            m |= bit
+                    row += chr(0x2800 + m)
+                lines.append(row.rstrip("\u2800"))
+            return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def inline_protocol() -> str:
+    """Which real inline-image protocol this terminal speaks: "iterm2", "kitty" or "" (Terminal.app has none)."""
+    if not ENABLED:
+        return ""
+    env = os.environ
+    if env.get("TERM_PROGRAM") in ("iTerm.app", "WezTerm") or env.get("LC_TERMINAL") == "iTerm2":
+        return "iterm2"
+    if env.get("KITTY_WINDOW_ID") or env.get("TERM") == "xterm-kitty" or env.get("TERM_PROGRAM") == "ghostty":
+        return "kitty"
+    return ""
+
+
+def render_inline(path: Path, protocol: str, max_px: int = 480) -> str:
+    """Escape sequence that draws the real image (downscaled to max_px) in an iTerm2/kitty-style terminal."""
+    import base64
+    import io
+
+    try:
+        from PIL import Image
+    except ImportError:
+        return ""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            im.thumbnail((max_px, max_px), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+    except Exception:
+        return ""
+    data = base64.b64encode(buf.getvalue()).decode("ascii")
+    if protocol == "iterm2":
+        return f"\x1b]1337;File=inline=1;width=auto;preserveAspectRatio=1:{data}\x07"
+    if protocol == "kitty":
+        chunks = [data[i:i + 4096] for i in range(0, len(data), 4096)]
+        out = []
+        for i, c in enumerate(chunks):
+            head = "a=T,f=100," if i == 0 else ""
+            out.append(f"\x1b_G{head}m={0 if i == len(chunks) - 1 else 1};{c}\x1b\\")
+        return "".join(out)
+    return ""
+
+
+def best_preview(path: Path, pmode: str = "auto", max_cols: int = 64, max_rows: int = 16) -> str:
+    """One preview string for a terminal. pmode: auto | mono | half | block (auto picks a real protocol first)."""
+    if pmode == "mono":
+        return render_braille(path, max_cols, max_rows)
+    if pmode == "auto":
+        proto = inline_protocol()
+        if proto:
+            seq = render_inline(path, proto)
+            if seq:
+                return seq
+    return render_preview(path, max_cols, max_rows, "half" if pmode == "half" else default_mode())

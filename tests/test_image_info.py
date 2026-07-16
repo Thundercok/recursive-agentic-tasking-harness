@@ -66,3 +66,97 @@ def test_quadrant_split_picks_the_right_glyph():
     assert ch in ("▌", "▐") and {fg, bg} == {red, blue}
     ch, fg, bg = _best_quadrant([red, blue, blue, blue])  # one corner
     assert ch in ("▘", "▟") and {fg, bg} == {red, blue}
+
+
+def test_braille_is_plain_text_and_fits(tmp_path: Path):
+    import pytest
+
+    pytest.importorskip("PIL")
+    from rat.image_info import render_braille
+
+    (tmp_path / "a.png").write_bytes(_png(200, 100))
+    out = render_braille(tmp_path / "a.png", max_cols=20, max_rows=5)
+    rows = out.split("\n")
+    assert 1 <= len(rows) <= 5 and all(len(r) <= 20 for r in rows)
+    assert "\x1b" not in out and all(0x2800 <= ord(c) <= 0x28FF for c in out.replace("\n", ""))
+    assert render_braille(tmp_path / "missing.png") == ""
+
+
+def test_inline_protocol_detection_and_sequences(tmp_path: Path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("PIL")
+    from rat import image_info as ii
+
+    for k in ("TERM_PROGRAM", "LC_TERMINAL", "KITTY_WINDOW_ID", "TERM"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
+    assert ii.inline_protocol() == ""  # Terminal.app has none
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    assert ii.inline_protocol() == "iterm2"
+    monkeypatch.setenv("TERM_PROGRAM", "ghostty")
+    assert ii.inline_protocol() == "kitty"
+    from PIL import Image
+
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(tmp_path / "a.png")
+    assert ii.render_inline(tmp_path / "a.png", "iterm2").startswith("\x1b]1337;File=inline=1")
+    assert ii.render_inline(tmp_path / "a.png", "kitty").startswith("\x1b_Ga=T,f=100,")
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    assert ii.best_preview(tmp_path / "a.png").startswith("\x1b]1337")
+    assert "\x1b" not in ii.best_preview(tmp_path / "a.png", "mono")
+
+
+def test_markdown_renders_local_images_via_best_preview(tmp_path: Path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("PIL")
+    from PIL import Image
+    from rat.ui.text import _is_narration, render_markdown_ansi
+
+    img = tmp_path / "pic.png"
+    im = Image.new("RGB", (40, 20), (20, 20, 40))
+    im.paste((240, 220, 80), (8, 4, 32, 16))
+    im.save(img)
+    (tmp_path / "note.txt").write_text("hello", encoding="utf-8")
+
+    for k in ("TERM_PROGRAM", "LC_TERMINAL", "KITTY_WINDOW_ID", "TERM", "RAT_IMG_PREVIEW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
+
+    # Standalone absolute path and file:// URL render colour block previews.
+    out = render_markdown_ansi(f"Before.\n\n![chart]({img})\n\nAfter.", width=60)
+    assert "Before." in out and "After." in out
+    assert "\x1b[38;" in out
+
+    out_uri = render_markdown_ansi(f"![chart](file://{img})", width=60)
+    assert "\x1b[38;" in out_uri
+
+    # Relative path inline in a sentence resolves via cwd and appends preview under the paragraph.
+    out_inline = render_markdown_ansi("See ![my pic](pic.png) here.", width=60, cwd=tmp_path)
+    assert "my pic" in out_inline and "\x1b[38;" in out_inline
+
+    # Inline protocol terminals emit their escape sequence directly.
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    out_iterm = render_markdown_ansi(f"![chart]({img})", width=60)
+    assert "\x1b]1337;File=inline=1" in out_iterm
+
+    # RAT_IMG_PREVIEW=mono switches to braille; RAT_IMG_PREVIEW=0 disables previews.
+    monkeypatch.setenv("RAT_IMG_PREVIEW", "mono")
+    out_mono = render_markdown_ansi(f"![chart]({img})", width=60)
+    assert any(0x2800 <= ord(c) <= 0x28FF for c in out_mono)
+
+    monkeypatch.setenv("RAT_IMG_PREVIEW", "0")
+    out_off = render_markdown_ansi(f"![chart]({img})", width=60)
+    assert "\x1b]1337" not in out_off
+
+    # Code fences, inline code, remote URLs, missing files, and non-images are never rendered as images.
+    monkeypatch.setenv("RAT_IMG_PREVIEW", "1")
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    md_skip = (
+        f"```md\n![fenced]({img})\n```\n\n"
+        f"Inline `![code]({img})` and ![web](https://example.com/a.png) "
+        f"and ![miss]({tmp_path / 'nope.png'}) and ![txt](note.txt)."
+    )
+    out_skip = render_markdown_ansi(md_skip, width=80, cwd=tmp_path)
+    assert "\x1b]1337" not in out_skip
+    assert not _is_narration("Here is ![pic](pic.png)")

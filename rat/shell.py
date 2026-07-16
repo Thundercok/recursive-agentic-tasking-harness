@@ -394,13 +394,16 @@ def _submit_prompt(
             print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({dims}{sz_kb} KB){RESET}")
             pmode = os.environ.get("RAT_IMG_PREVIEW", "1").strip().lower()
             if pmode != "0":
-                from rat.image_info import render_preview
+                from rat.image_info import best_preview
 
-                pv = render_preview(
+                pv = best_preview(
                     fp,
+                    pmode if pmode in ("mono", "half") else "auto",
                     max_cols=min(64, max(16, shutil.get_terminal_size((100, 24)).columns - 6)),
-                    mode="half" if pmode == "half" or os.environ.get("TERM_PROGRAM") == "Apple_Terminal" else "quad",
                 )
+                if pv.startswith(("\x1b_G", "\x1b]1337")):
+                    print("    " + pv)
+                    pv = ""
                 if pv:
                     print("\n".join("    " + ln for ln in pv.split("\n")))
         else:

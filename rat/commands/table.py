@@ -16,6 +16,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/queue", "queued messages: /queue · add · steer · run · rm N · clear"),
     ("/steer", "steer the active run (live for Claude stream-json, or stop & resume)"),
     ("/retry", "send the last prompt again (/r)"),
+    ("/img", "show an image as a colour preview in the terminal (/img [--mono] <file>; --mono is plain braille dots)"),
     ("/race", "run 2+ agents on the same prompt, each in its own worktree (/race a,b <prompt>)"),
     ("/split", "claude writes the plan, a cheap model carries it out (/split <task>)"),
     ("/steps", "show every step of the last turn"),
