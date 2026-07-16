@@ -352,6 +352,22 @@ def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command(args=("/help", "/?"))
+def _cmd_help_one(line: str, ctx: CommandContext) -> CommandResult | None:
+    """`/help rewind`: that command's line from the table (it used to go to the agent as a prompt)."""
+    q = line.split(maxsplit=1)[1].strip().lower()
+    if q == "all":
+        return _cmd_help_all(line, ctx)
+    name = q if q.startswith("/") else "/" + q
+    rows = [(c, d) for c, d in SLASH_COMMANDS if c == name] or [
+        (c, d) for c, d in SLASH_COMMANDS if c.startswith(name) or q in d.lower()]
+    if not rows:
+        print(f"{C_MUTED}  no command matches `{q}` · /help all lists every command{RESET}")
+    for cmd, desc in rows[:12]:
+        print(f"  {C_ACCENT}{cmd:<12}{RESET} {C_MUTED}{desc}{RESET}")
+    return CommandResult()
+
+
 @command("/help all")
 def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
     for cmd, desc in SLASH_COMMANDS:

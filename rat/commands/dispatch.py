@@ -16,7 +16,7 @@ from rat.commands import (  # noqa: F401
 from rat.commands.helpers import run_inline_shell
 from rat.commands.registry import command_failed, find_async_handler, run_registered
 from rat.commands.types import CommandContext, CommandResult
-from rat.style import C_ERROR, C_MUTED, RESET
+from rat.style import C_ERROR, C_MUTED, C_WARN, RESET
 
 
 def _run_subshell(cwd: Path) -> None:
@@ -51,7 +51,40 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         run_inline_shell(bang, ctx.cwd)
         return CommandResult()
 
-    return run_registered(line, ctx)
+    res = run_registered(line, ctx)
+    if not res.handled and _mistyped(line, ctx.cwd):
+        return CommandResult()
+    return res
+
+
+# Agent CLIs' own slash commands: a line starting with one goes to the agent as typed, even when it looks
+# like a typo of a RAT command (/agents vs /agent, /login vs /log, /bug vs /bg).
+_AGENT_COMMANDS = frozenset({
+    "/agents", "/add-dir", "/bug", "/config", "/context", "/export", "/hooks", "/ide", "/init", "/login",
+    "/logout", "/mcp", "/memory", "/permissions", "/pr_comments", "/resume", "/security-review", "/statusline",
+    "/terminal-setup", "/todos", "/upgrade", "/usage", "/vim", "/output-style",
+})
+
+
+def _mistyped(line: str, cwd: Path) -> bool:
+    """A `/word` that is no command but one or two letters off a RAT command: say so instead of sending a
+    typo like /stauts to the agent, which spent a turn of quota on it."""
+    import difflib
+
+    from rat.commands.registry import registered_names
+    from rat.commands.table import SLASH_COMMANDS
+
+    word = line.split(maxsplit=1)[0]
+    if not word.startswith("/") or word.count("/") != 1 or word.lower() in _AGENT_COMMANDS:
+        return False
+    if Path(word).exists() or (cwd / word.lstrip("/")).exists():  # "/tmp is full" is a prompt about /tmp
+        return False
+    names = sorted({n.split()[0] for n in registered_names() | {c for c, _ in SLASH_COMMANDS} if n.startswith("/")})
+    close = difflib.get_close_matches(word.lower(), names, n=1, cutoff=0.8)
+    if not close:
+        return False
+    print(f"{C_WARN}  unknown command {word} · did you mean {close[0]}?{RESET} {C_MUTED}(/help all lists them){RESET}")
+    return True
 
 
 async def dispatch_command_async(line: str, ctx: CommandContext) -> CommandResult:

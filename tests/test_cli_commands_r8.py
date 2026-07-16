@@ -91,3 +91,29 @@ def test_budget_with_a_bad_amount_prints_usage(ctx, capsys) -> None:
 def test_history_with_no_runs_says_so(ctx, capsys, line) -> None:
     dispatch_command(line, ctx)
     assert "no runs logged yet" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line,hint", [("/stauts", "/status"), ("/hepl", "/help"), ("/comit", "/commit"),
+                                        ("/swtich to the other chat", "/switch")])
+def test_a_mistyped_command_is_not_sent_to_the_agent(ctx, capsys, line, hint) -> None:
+    res = dispatch_command(line, ctx)
+    assert res.handled and res.inline_prompt is None
+    out = capsys.readouterr().out
+    assert "unknown command" in out and hint in out
+
+
+@pytest.mark.parametrize("line", ["/nosuchcommand", "/agents", "/init", "/login", "/bug crash on save", "/tmp is full"])
+def test_agent_commands_and_paths_still_go_to_the_agent(ctx, line) -> None:
+    assert dispatch_command(line, ctx).handled is False
+
+
+def test_help_with_a_command_name_explains_that_command(ctx, capsys) -> None:
+    res = dispatch_command("/help rewind", ctx)
+    assert res.handled
+    out = capsys.readouterr().out
+    assert "/rewind" in out and "remove the last N turns" in out
+
+
+def test_help_with_an_unknown_name_says_so(ctx, capsys) -> None:
+    assert dispatch_command("/help frobnicate", ctx).handled
+    assert "no command matches" in capsys.readouterr().out
