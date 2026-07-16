@@ -141,3 +141,21 @@ def test_queue_rm_out_of_range_names_the_valid_range(ctx, capsys) -> None:
     dispatch_command("/queue rm 0", ctx)
     assert "(1..1)" in capsys.readouterr().out
     assert len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id)) == 1
+
+
+@pytest.mark.parametrize("name", ["it's.png", "my photo.png"])
+def test_img_takes_a_file_name_with_a_quote_or_space_as_typed(ctx, capsys, name) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(ctx.cwd / name)
+    dispatch_command(f"/img {name}", ctx)
+    out = capsys.readouterr().out
+    assert "failed" not in out and "not found" not in out
+
+
+def test_img_still_reads_a_quoted_name_and_the_mono_flag(ctx, capsys) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(ctx.cwd / "my photo.png")
+    dispatch_command('/img --mono "my photo.png"', ctx)
+    assert "not found" not in capsys.readouterr().out

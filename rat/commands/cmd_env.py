@@ -35,6 +35,9 @@ def _env_changed(ctx: CommandContext) -> None:
 
 
 def _set_hidden(ctx: CommandContext, key: str) -> None:
+    if not envfile._KEY_RE.match(key):  # say so before the user types the secret, not after
+        print(f"{C_WARN}  not a valid variable name: {key!r} (letters, digits and _, not starting with a digit){RESET}")
+        return
     try:
         value = getpass(f"  {key} (hidden, Enter to cancel): ")
     except (EOFError, KeyboardInterrupt):
@@ -204,17 +207,26 @@ def _cmd_img(line: str, ctx: CommandContext) -> CommandResult | None:
 
     from rat.image_info import best_preview
 
-    parts = shlex.split(line)[1:]
-    mono = "--mono" in parts
-    parts = [p for p in parts if p != "--mono"]
-    if not parts:
+    rest = line.partition(" ")[2].strip()
+    mono = rest == "--mono" or rest.startswith("--mono ")
+    rest = rest[len("--mono"):].strip() if mono else rest
+    if not rest:
         print(f"{C_MUTED}  usage: /img [--mono] <image file>{RESET}")
         return CommandResult()
-    fp = Path(parts[0]).expanduser()
-    if not fp.is_absolute():
-        fp = ctx.cwd / fp
-    if not fp.is_file():
-        print(f"{C_WARN}  ! {parts[0]} not found{RESET}")
+    # The name as typed first: "it's.png" broke shlex, and "my photo.png" was cut at the space.
+    names = [rest]
+    try:
+        names += shlex.split(rest)[:1]
+    except ValueError:
+        pass
+
+    def _at(name: str) -> Path:
+        p = Path(name).expanduser()
+        return p if p.is_absolute() else ctx.cwd / p
+
+    fp = next((_at(n) for n in names if _at(n).is_file()), None)
+    if fp is None:
+        print(f"{C_WARN}  ! {rest} not found{RESET}")
         return CommandResult()
     import shutil
 
