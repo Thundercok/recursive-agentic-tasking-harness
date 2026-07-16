@@ -99,10 +99,14 @@ def _cmd_p_args(line: str, ctx: CommandContext) -> CommandResult | None:
         except FileNotFoundError as exc:
             print(f"{C_ERROR}  {exc}{RESET}")
         return CommandResult()
-    if arg.startswith("rm ") or arg.startswith("remove "):
-        q = arg.split(maxsplit=1)[1].strip()
+    if arg.split(maxsplit=1)[0] in ("rm", "remove"):
+        q = arg.split(maxsplit=1)[1].strip() if " " in arg else ""
+        if not q:  # bare "/p rm" looked up a project called "rm" and then suggested /p add
+            print(f"{C_WARN}  usage: /p rm <name or number>  (/p lists them){RESET}")
+            return CommandResult()
         removed = store.remove_project(q, ctx.sessions.state)
-        print(f"{C_WARN}  - removed project ▸ {removed.name}{RESET}" if removed else f"{C_ERROR}  project not found in list{RESET}")
+        print(f"{C_WARN}  - removed project ▸ {removed.name}{RESET}" if removed
+              else f"{C_ERROR}  no project `{q}` in the list{RESET}")
         return CommandResult()
     target = store.resolve_project(arg, ctx.sessions.state)
     if target:
@@ -505,6 +509,11 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     rest = line[6:].strip()
     turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
+    head, _, val_raw = rest.partition(" ")
+    if rest and (head not in ("+rule", "+constraint", "+dec", "+decision", "+task", "done") or not val_raw.strip()):
+        # "/state +rule" with no text, or a word /state does not know, used to just list the notes
+        print(f"{C_WARN}  usage: /state [+rule <text> · +dec <text> · +task <text> · done <task>]{RESET}")
+        return CommandResult()
     if rest.startswith("+rule ") or rest.startswith("+constraint "):
         val = rest.split(maxsplit=1)[1].strip()
         if val:
@@ -527,9 +536,15 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
             print(f"{C_OK}  + open task [{key}]:{RESET} {val}")
     elif rest.startswith("done "):
         key = rest[5:].strip()
-        if key:
+        key = f"t{key}" if key.isdigit() else key
+        open_tasks = store.get_session_state(ctx.cwd, chat_id=ctx.chat_id).open_tasks
+        if key not in open_tasks:
+            # A typo used to add a made-up task to the completed list
+            known = ", ".join(open_tasks) or "none"
+            print(f"{C_WARN}  no open task {key} (open: {known}){RESET}")
+        else:
             store.append_ledger_events(ctx.cwd, [StateEvent(turn_n, "task_done", key, "", "user")], chat_id=ctx.chat_id)
-            print(f"{C_OK}  ✓ marked done:{RESET} {key}")
+            print(f"{C_OK}  ✓ marked done:{RESET} {key}  {C_MUTED}{open_tasks[key]}{RESET}")
     else:
         st = store.get_session_state(ctx.cwd, chat_id=ctx.chat_id)
         if st.is_empty():

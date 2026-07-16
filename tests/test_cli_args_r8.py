@@ -94,3 +94,25 @@ def test_cost_with_a_bad_argument_prints_usage(ctx, capsys) -> None:
     dispatch_command("/cost lastweek", ctx)
     out = capsys.readouterr().out
     assert "usage: /cost" in out and "last 7 days" not in out
+
+
+def test_state_done_on_an_unknown_task_marks_nothing(ctx, capsys) -> None:
+    dispatch_command("/state +task write the docs", ctx)
+    dispatch_command("/state done t9", ctx)
+    st = ctx.engine.store.get_session_state(ctx.cwd, chat_id=ctx.chat_id)
+    assert "t9" not in st.completed_tasks and "t1" in st.open_tasks
+    assert "no open task t9" in capsys.readouterr().out
+
+
+def test_state_done_takes_the_task_number_alone(ctx) -> None:
+    dispatch_command("/state +task write the docs", ctx)
+    dispatch_command("/state done 1", ctx)
+    st = ctx.engine.store.get_session_state(ctx.cwd, chat_id=ctx.chat_id)
+    assert "t1" in st.completed_tasks and not st.open_tasks
+
+
+@pytest.mark.parametrize("line", ["/state +rule", "/state +task", "/state done", "/state bogus words"])
+def test_state_with_nothing_to_save_prints_usage(ctx, capsys, line) -> None:
+    dispatch_command(line, ctx)
+    assert "usage: /state" in capsys.readouterr().out
+    assert ctx.engine.store.get_session_state(ctx.cwd, chat_id=ctx.chat_id).is_empty()
