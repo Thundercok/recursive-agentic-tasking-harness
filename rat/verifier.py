@@ -125,6 +125,21 @@ def _extract_diff_files(diff_text: str) -> set[str]:
     return files
 
 
+def _diff_body(diff_text: str) -> str:
+    """The added and removed lines of a diff, without headers: what the agent's edit really wrote or replaced.
+    Hunk headers are left out, so their line numbers cannot back a number; inside a hunk "--- x" is a removed "-- x"."""
+    out: list[str] = []
+    in_hunk = False
+    for ln in diff_text.split("\n"):
+        if ln.startswith("diff --git "):
+            in_hunk = False
+        elif ln.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and ln[:1] in ("+", "-"):
+            out.append(ln[1:])
+    return "\n".join(out)
+
+
 def _is_agent_text(ev: dict) -> bool:
     """Stream-JSON events that carry the agent's own words rather than tool results."""
     if ev.get("event") == "result" or ev.get("type") in ("result", "assistant", "stream_event"):
@@ -159,10 +174,10 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     """Verify an AgentResult against evidence the agent did not write: tool output, stderr and the git diff.
 
     `prompt` is what the agent was sent. Numbers in it count as evidence (the user or RAT supplied them), but it never
-    proves a test claim.
+    proves a test claim. So do the lines the diff adds or removes: git wrote them, not the agent's reply.
     """
     evidence = f"{evidence_log(result.stdout)}\n{result.stderr}"
-    number_log = f"{evidence}\n{prompt}"
+    number_log = f"{evidence}\n{prompt}\n{_diff_body(result.diff)}"
     diff_files = _extract_diff_files(result.diff)
     unsupported: list[str] = []
 
