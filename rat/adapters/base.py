@@ -259,6 +259,15 @@ def billable_tokens_from_usage(usage: object, *, cache_weight: float = CACHE_REA
     return total or None
 
 
+def wall_time_stop(t0: float, budget: "Budget", exit_code: int, cancelled: bool) -> tuple[str, str]:
+    """`("turn_cap", detail)` when a run that failed was cut off at the budget's wall limit, else `("", "")`.
+
+    The cancel watcher kills a run at `max_seconds`; that is a pause at the cap, not a wrong answer."""
+    if not cancelled and exit_code != 0 and time.perf_counter() - t0 >= budget.max_seconds:
+        return "turn_cap", f"wall time {budget.max_seconds}s"
+    return "", ""
+
+
 def turn_cap_hit(budget: "Budget", burn_tokens: int, model_calls: int) -> str:
     """Why a live run should stop under `budget`'s turn caps, or "" to keep going."""
     cap = budget.turn_token_cap

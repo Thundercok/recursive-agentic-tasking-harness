@@ -15,6 +15,7 @@ from rat.adapters.base import (
     Budget,
     start_cancel_watcher,
     terminate_process_group,
+    wall_time_stop,
 )
 from rat.worktree import capture_diff
 
@@ -87,7 +88,9 @@ class GeminiAdapter(AgentAdapter):
             stop_watch.set()
             lifeline.release(proc)
         wall = round(time.perf_counter() - t0, 3)
-        exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc.returncode or 0)
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        exit_code = 130 if cancelled else (proc.returncode or 0)
+        stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
 
         reported_claims = [ln.strip() for ln in stdout_text.splitlines() if ln.strip()]
         return AgentResult(
@@ -100,4 +103,6 @@ class GeminiAdapter(AgentAdapter):
             wall_seconds=wall,
             agent_name=self.name,
             agent_version=self.version(),
+            stopped_reason=stopped_reason,
+            stopped_detail=stopped_detail,
         )

@@ -16,6 +16,7 @@ from rat.adapters.base import (
     drain_stderr,
     start_cancel_watcher,
     terminate_process_group,
+    wall_time_stop,
 )
 from rat.worktree import capture_diff
 
@@ -121,6 +122,8 @@ class OllamaAdapter(AgentAdapter):
                 lifeline.release(proc_r)
             exit_code = 130 if (cancel_event and cancel_event.is_set()) else (proc_r.returncode or 0)
 
+        cancelled = bool(cancel_event and cancel_event.is_set())
+        stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
         wall = round(time.perf_counter() - t0, 3)
         clean_response = stdout_text.strip()
         reported_claims = [ln.strip() for ln in stdout_text.splitlines() if ln.strip()]
@@ -135,4 +138,6 @@ class OllamaAdapter(AgentAdapter):
             agent_name=self.name,
             agent_version=self.version(),
             response_text=clean_response,
+            stopped_reason=stopped_reason,
+            stopped_detail=stopped_detail,
         )
