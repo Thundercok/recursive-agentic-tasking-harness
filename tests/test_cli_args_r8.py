@@ -177,3 +177,10 @@ def test_env_set_refuses_a_bad_name_before_asking_for_the_value(ctx, capsys, mon
     dispatch_command(f"/env set {name}", ctx)
     assert asked == []
     assert "not a valid variable name" in capsys.readouterr().out
+
+
+def test_quota_credits_refuses_a_negative_amount(ctx, capsys) -> None:
+    before = ctx.engine.store.read_credits()
+    dispatch_command("/quota credits -5", ctx)
+    assert ctx.engine.store.read_credits() == before
+    assert "invalid credit number" in capsys.readouterr().out
