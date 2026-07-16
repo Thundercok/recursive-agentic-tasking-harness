@@ -7,9 +7,11 @@ deterministically into a canonical `SessionState`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -289,7 +291,7 @@ def load_ledger_events(path: Path) -> list[StateEvent]:
 
 def save_ledger_events(path: Path, events: list[StateEvent]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}.{threading.get_ident()}")  # one per writer
     tmp.write_text(
         json.dumps([asdict(e) for e in events], indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
