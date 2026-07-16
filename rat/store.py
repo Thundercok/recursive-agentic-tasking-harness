@@ -372,11 +372,16 @@ class WorkspaceStore(QuotaCache):
             return []
 
     def archive_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> str:
-        """Archive a chat (non-destructive) and switch active chat to another or a fresh one."""
-        arch = self._load_archived(project_dir)
-        if chat_id not in arch:
-            arch.append(chat_id)
-            atomic_write_json(self._archived_file(project_dir), arch)
+        """Archive a chat (non-destructive). Archiving the active chat switches to another or a fresh one; archiving
+        any other chat keeps the active one, which is returned."""
+        active = (state.active_chats or {}).get(project_slug(project_dir))
+        with file_lock(self._archived_file(project_dir)):
+            arch = self._load_archived(project_dir)
+            if chat_id not in arch:
+                arch.append(chat_id)
+                atomic_write_json(self._archived_file(project_dir), arch)
+        if active and active != chat_id and active not in arch:
+            return active
         remaining = self.list_chats(project_dir)
         next_cid = remaining[0].chat_id if remaining else self.create_chat(project_dir, state)
         self.set_active_chat(project_dir, next_cid, state)
