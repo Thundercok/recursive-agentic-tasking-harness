@@ -23,6 +23,7 @@ from rat.adapters.base import (
     start_cancel_watcher,
     terminate_process_group,
     turn_cap_hit,
+    wall_time_stop,
 )
 from rat.models import resolve_agy_model_and_effort
 from rat.worktree import capture_diff
@@ -259,6 +260,8 @@ class WarmAgySession:
             # Cancelled mid-turn; the cancel watcher may have killed the process before the loop saw the event.
             self.close()
             exit_code = 130
+        if not stopped_reason:  # the watcher killed a stalled CLI at max_seconds: a pause at the cap
+            stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, exit_code == 130)
 
         if turn_total_tokens is None and calls_tokens > 0:
             # Stopped before agy's result (turn cap, cancel, timeout): count the model calls already made.

@@ -530,8 +530,10 @@ class ClaudeCodeAdapter(AgentAdapter):
                 _save_claude_limits(payload)
                 # json mode only reports the run total: an upper bound on the context after several calls.
                 tokens, cache_read = _context_size(payload.get("usage"))
-                if isinstance(payload.get("total_cost_usd"), (int, float)):
-                    json_cost = float(payload["total_cost_usd"])
+                per_run = result_cost(payload)
+                if per_run is None and isinstance(payload.get("total_cost_usd"), (int, float)):
+                    per_run = float(payload["total_cost_usd"])  # one process, one run: the total is this run's
+                json_cost = sane_cost(per_run)
                 result_text = payload.get("result")
                 if isinstance(result_text, str) and result_text.strip():
                     clean_response = result_text.strip()
