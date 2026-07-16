@@ -31,3 +31,24 @@ def test_go_failure_rejects_a_pass_claim():
 
 def test_tap_ok_line_is_not_a_go_pass():
     assert last_test_outcome("ok 1 - adds\nnot ok 2 - subtracts\n") is None
+
+
+MOCHA_FAIL = "  add\n    ✓ adds\n    1) subtracts\n\n  1 passing (6ms)\n  1 failing\n\n  1) add\n       subtracts:\n"
+MOCHA_OK = "  add\n    ✓ adds\n\n  2 passing (5ms)\n"
+RSPEC_FAIL = "..F\n\nFinished in 0.01 seconds (files took 0.1 seconds to load)\n3 examples, 1 failure\n"
+RSPEC_OK = "...\n\nFinished in 0.01 seconds (files took 0.1 seconds to load)\n3 examples, 0 failures\n"
+PHPUNIT_FAIL = "..F\n\nThere was 1 failure:\n\nFAILURES!\nTests: 3, Assertions: 3, Failures: 1.\n"
+
+
+@pytest.mark.parametrize(
+    "log, want",
+    [(MOCHA_FAIL, "fail"), (MOCHA_OK, "pass"), (RSPEC_FAIL, "fail"), (RSPEC_OK, "pass"), (PHPUNIT_FAIL, "fail")],
+)
+def test_mocha_rspec_phpunit_outcome(log: str, want: str):
+    assert last_test_outcome(log) == want
+
+
+@pytest.mark.parametrize("log", [MOCHA_FAIL, RSPEC_FAIL, PHPUNIT_FAIL])
+def test_mocha_rspec_phpunit_failure_rejects_a_pass_claim(log: str):
+    res = AgentResult(stdout=log, stderr="", exit_code=0, diff="", reported_claims=["All tests pass."])
+    assert verify_result(res).status == "rejected"

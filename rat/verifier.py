@@ -27,17 +27,24 @@ from rat.ledger import DIFF_FILE_RE
 
 VerdictStatus = Literal["verified", "low", "rejected"]
 
-_TEST_CLAIM_RE = re.compile(r"\b(all\s+tests?\s+pass\w*|tests?\s+pass\w*|pytest\s+pass\w*)\b", re.IGNORECASE)
+# "tests pass", "all tests are passing", "the test suite passes", "tests now pass", "all specs pass"; only a few plain
+# words may stand between, so "tests are not passing" is no claim.
+_TEST_CLAIM_RE = re.compile(
+    r"\b((?:tests?|test\s+suite|specs?|pytest)\s+(?:(?:are|is|now|all|still)\s+){0,3}pass\w*)\b", re.IGNORECASE
+)
 # Test-runner summary lines only (pytest "3 passed", unittest "OK"); bare words in prose do not count.
-# go test ("ok  pkg 0.01s", "PASS"), bun test (" 3 pass"), node --test ("# pass 3") summaries count too.
+# go test ("ok  pkg 0.01s", "PASS"), bun test (" 3 pass"), node --test ("# pass 3"), mocha ("3 passing"),
+# rspec ("3 examples, 0 failures") and phpunit ("FAILURES!") summaries count too.
 _TEST_PASS_RAW_RE = re.compile(
     r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$"
-    r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^# pass \d+\s*$",
+    r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^# pass \d+\s*$"
+    r"|^\s*\d+\s+passing\b|\b\d+\s+examples?,\s+0\s+failures\b",
     re.MULTILINE,
 )
 _TEST_FAIL_RAW_RE = re.compile(
     r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b"
-    r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^# fail [1-9]\d*\s*$",
+    r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^# fail [1-9]\d*\s*$"
+    r"|^\s*[1-9]\d*\s+failing\b|\b\d+\s+examples?,\s+[1-9]\d*\s+failures?\b|^(?:FAILURES|ERRORS)!\s*$",
     re.MULTILINE,
 )
 
