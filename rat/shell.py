@@ -385,11 +385,20 @@ def _submit_prompt(
     for fp, n_lines, trunc in attached:
         rel = str(fp.relative_to(ctx.cwd)) if fp.is_relative_to(ctx.cwd) else fp.name
         if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+            from rat.image_info import image_size
+
             sz_kb = max(1, fp.stat().st_size // 1024)
-            print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({sz_kb} KB){RESET}")
+            info = image_size(fp)
+            dims = f"{info[0]} {info[1]}×{info[2]} · " if info else ""
+            print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({dims}{sz_kb} KB){RESET}")
         else:
             t_note = " (truncated)" if trunc else ""
             print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note}){RESET}")
+    if "@" in prompt_text and not bypass_diet:
+        from rat.token_diet_surgical import unattached_refs
+
+        for ref, why in unattached_refs(prompt_text, ctx.cwd, attached):
+            print(f"  {C_WARN}! @{ref} {why}{RESET}")
     if status == "started" and not bypass_diet and ctx.sessions.state.assist_mode and "@" not in prompt_text:
         _, radar_hits, _ = build_repo_radar(
             prompt_text,

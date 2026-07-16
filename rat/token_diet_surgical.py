@@ -185,6 +185,31 @@ def _python_ast_outline(text: str, prompt_words: set[str], max_bodies: int = 2) 
     return "\n".join(outline)
 
 
+def unattached_refs(prompt: str, workdir: Path, attached: list[tuple[Path, int, bool]], max_files: int = 4) -> list[tuple[str, str]]:
+    """`@name` references in the prompt that did not load, each with the reason, so a miss is never silent."""
+    got = {p for p, _, _ in attached}
+    out: list[tuple[str, str]] = []
+    for m in _AT_FILE_RE.finditer(prompt):
+        name = m.group(1).strip("'\"`,;:").replace("\\ ", " ")
+        while name and name[-1] in ".!?)]}>" and not (workdir / name).expanduser().exists():
+            name = name[:-1].rstrip("'\"`,;:")
+        m_sym, m_sl = _SYM_RE.match(name), _SLICE_RE.match(name)
+        base = m_sym.group(1) if m_sym else (m_sl.group(1) if m_sl else name)
+        p = Path(base).expanduser()
+        p = (workdir / p).resolve() if not p.is_absolute() else p.resolve()
+        if p in got or not base:
+            continue
+        if p.is_dir():
+            out.append((base, "is a folder, not a file"))
+        elif not p.exists():
+            out.append((base, "not found"))
+        elif len(attached) >= max_files:
+            out.append((base, f"over the {max_files}-file limit"))
+        else:
+            out.append((base, "not loaded (binary or unreadable)"))
+    return out
+
+
 def expand_surgical_attachments(
     prompt: str,
     workdir: Path,

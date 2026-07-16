@@ -37,6 +37,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_FIX_CHECK` | `rat/engine.py` |
 | `RAT_GITHUB` | `rat/github_ctx.py` |
 | `RAT_HOOK_EVENT` | `rat/hooks.py` |
+| `RAT_IMG_PREVIEW` | `rat/shell.py` |
 | `RAT_JOBS_DIR` | `rat/jobs.py` |
 | `RAT_JOB_` | `rat/jobs.py` |
 | `RAT_JOB_CHAT` | `rat/jobs.py` |
