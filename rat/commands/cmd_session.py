@@ -304,6 +304,19 @@ def _cmd_steer(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/cancel", "/stop")
+def _cmd_cancel(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Stop this chat's running turn (^C on an empty prompt does the same). /race and the queue hints name it."""
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    if not ctx.runtime.is_running(skey):
+        print(f"{C_MUTED}  nothing is running in this chat{RESET}")
+        return CommandResult()
+    ctx.runtime.cancel_session(skey)
+    _invalidate_toolbar_cache()
+    print(f"{C_WARN}  ✕ stopped the running turn{RESET}")
+    return CommandResult()
+
+
 @command("/queue", "/qu", args=("/queue", "/qu"))
 def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line.split(maxsplit=2)

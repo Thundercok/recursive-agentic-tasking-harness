@@ -36,3 +36,23 @@ def test_replay_answers_instead_of_going_to_the_agent(ctx, capsys) -> None:
 def test_help_lists_replay_and_bench() -> None:
     names = {n for n, _ in SLASH_COMMANDS}
     assert {"/replay", "/bench"} <= names
+
+
+def test_cancel_stops_the_running_turn(ctx, capsys, monkeypatch) -> None:
+    from rat.session import session_key
+
+    stopped: list[str] = []
+    monkeypatch.setattr(ctx.runtime, "is_running", lambda k: True)
+    monkeypatch.setattr(ctx.runtime, "cancel_session", lambda k, join_timeout=1.5: stopped.append(k) or True)
+    res = dispatch_command("/cancel", ctx)
+    assert res.handled and stopped == [session_key(ctx.cwd, ctx.chat_id)]
+    assert "stopped" in capsys.readouterr().out
+
+
+def test_cancel_with_nothing_running_says_so(ctx, capsys) -> None:
+    assert dispatch_command("/cancel", ctx).handled
+    assert "nothing is running" in capsys.readouterr().out
+
+
+def test_help_lists_cancel() -> None:
+    assert "/cancel" in {n for n, _ in SLASH_COMMANDS}
