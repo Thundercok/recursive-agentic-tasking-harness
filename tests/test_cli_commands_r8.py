@@ -85,3 +85,9 @@ def test_budget_off_clears_the_cap(ctx) -> None:
 def test_budget_with_a_bad_amount_prints_usage(ctx, capsys) -> None:
     dispatch_command("/budget lots", ctx)
     assert "usage: /budget" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line", ["/history", "/h"])
+def test_history_with_no_runs_says_so(ctx, capsys, line) -> None:
+    dispatch_command(line, ctx)
+    assert "no runs logged yet" in capsys.readouterr().out
