@@ -83,3 +83,14 @@ def test_switch_commands_still_toggle_and_set(ctx, cmd, attr) -> None:
     assert getattr(ctx.sessions.state, attr) is True
     dispatch_command(cmd, ctx)
     assert getattr(ctx.sessions.state, attr) is False
+
+
+def test_cost_takes_days_written_with_a_d(ctx, capsys) -> None:
+    dispatch_command("/cost 30d", ctx)
+    assert "last 30 days" in capsys.readouterr().out
+
+
+def test_cost_with_a_bad_argument_prints_usage(ctx, capsys) -> None:
+    dispatch_command("/cost lastweek", ctx)
+    out = capsys.readouterr().out
+    assert "usage: /cost" in out and "last 7 days" not in out

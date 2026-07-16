@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -159,7 +160,13 @@ def _cmd_cost(line: str, ctx: CommandContext) -> CommandResult | None:
         s = cost_report.summarize_resets(read_entries(cfg.runlog_file), read_resets(cfg.resets_file))
         print(f"{C_ACCENT}{cost_report.format_resets(s)}{RESET}")
         return CommandResult()
-    days = int(arg) if arg.isdigit() and int(arg) > 0 else 7
+    m = re.fullmatch(r"(\d+)\s*(?:d|days?)?", arg.lower() or "7")
+    n = m.group(1) if m else ""
+    if not (n.isdigit() and int(n) > 0):
+        # "/cost 30d" or "/cost week" used to show the default 7 days as if that was what was asked for
+        print(f"{C_WARN}  usage: /cost [days · backfill · resets]  (e.g. /cost 30){RESET}")
+        return CommandResult()
+    days = int(n)
     summary = cost_report.summarize(read_entries(ctx.engine.cfg.runlog_file), days)
     print(f"{C_ACCENT}{cost_report.format_report(summary, days)}{RESET}")
     return CommandResult()
