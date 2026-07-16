@@ -20,6 +20,7 @@ from rat.ui.theme import (
     C_RULE,
     C_TEXT,
     C_WARN,
+    _fit,
     _vis_len,
 )
 from rat.style import BOLD, RESET
@@ -54,11 +55,11 @@ def route_badge(cfg: SessionConfig) -> str:
 def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: SessionConfig) -> str:
     cwd = project_dir.resolve()
     cols = shutil.get_terminal_size((100, 24)).columns
-    target_w = max(52, cols - 2)
+    target_w = max(10, cols - 2)  # max(52, ...) drew a header wider than a narrow window, which wrapped it
     turns = engine.store.load_turns(cwd, chat_id=chat_id)
     ctitle_raw = " ".join((engine.store.get_chat_title(cwd, chat_id, turns=turns) or chat_id[:8]).split())
     max_t = max(20, min(44, target_w - 46))
-    ctitle = (ctitle_raw[: max_t - 1] + "…") if len(ctitle_raw) > max_t else ctitle_raw
+    ctitle = _fit_plain(ctitle_raw, max_t)  # by columns, so a CJK title is not twice as wide as planned
     branch = _read_git_branch(cwd)
 
     route_lbl = route_badge(cfg)
@@ -71,7 +72,7 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{C_TEXT} {ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
     right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
-    top = f"\n{left}{' ' * gap}{right}"
+    top = f"\n{_fit(left + ' ' * gap + right, target_w)}"
     rule = f"{C_RULE}{'─' * target_w}{RESET}"
     return f"{top}\n{rule}"
 

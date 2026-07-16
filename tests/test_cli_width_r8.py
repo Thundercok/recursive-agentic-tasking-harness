@@ -26,3 +26,30 @@ def ctx(tmp_path: Path) -> CommandContext:
 @pytest.mark.parametrize("text", ["日本語のテキスト" * 10, "🚀 deploy " * 10, "\x1b[1m" + "漢字" * 30 + "\x1b[0m"])
 def test_fit_cuts_wide_glyphs_by_columns(text) -> None:
     assert _vis_len(_fit(text, 20)) <= 20
+
+
+@pytest.mark.parametrize("cols", [30, 45])
+def test_dock_and_header_fit_a_narrow_terminal(ctx, monkeypatch, cols) -> None:
+    import os
+
+    from rat.ui.blocks import format_header
+    from rat.ui.dock import _format_toolbar, _invalidate_toolbar_cache
+
+    monkeypatch.setattr("shutil.get_terminal_size", lambda fallback=(100, 24): os.terminal_size((cols, 24)))
+    _invalidate_toolbar_cache()
+    tb = _format_toolbar(ctx.engine, "claude", ctx.chat_id, project_dir=ctx.cwd, runtime=ctx.runtime, sessions=ctx.sessions)
+    assert max(_vis_len(ln) for ln in tb.splitlines()) < cols
+    ctx.engine.store.rename_chat(ctx.cwd, ctx.chat_id, "a long chat title about the login flow")
+    hdr = format_header(ctx.engine, ctx.cwd, ctx.chat_id, SessionConfig("claude", "sonnet-5-5", "build", "high"))
+    assert max(_vis_len(ln) for ln in hdr.splitlines()) < cols
+
+
+def test_header_cuts_a_wide_glyph_title_by_columns(ctx, monkeypatch) -> None:
+    import os
+
+    from rat.ui.blocks import format_header
+
+    monkeypatch.setattr("shutil.get_terminal_size", lambda fallback=(100, 24): os.terminal_size((100, 24)))
+    ctx.engine.store.rename_chat(ctx.cwd, ctx.chat_id, "ログイン画面のバグを直す" * 4)
+    hdr = format_header(ctx.engine, ctx.cwd, ctx.chat_id, SessionConfig("claude", None, "build", "high"))
+    assert max(_vis_len(ln) for ln in hdr.splitlines()) < 100

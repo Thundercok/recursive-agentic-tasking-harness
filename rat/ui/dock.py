@@ -332,7 +332,7 @@ def _format_toolbar(
         if bot_status.strip():
             rows.append(bot_status)
 
-    top_rule = f"{C_RULE}{'─' * max(40, cols - 1)}{RESET}"
+    top_rule = f"{C_RULE}{'─' * max(1, cols - 1)}{RESET}"  # at least 40 wide wrapped in a narrow window
     if runtime is not None and not live_steps_enabled():
         tree_lines = _running_tree(runtime, skey, now, cols)
         if tree_lines:
