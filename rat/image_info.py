@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+import os
 from pathlib import Path
 
 from rat.style import ENABLED, RESET
@@ -66,8 +67,25 @@ def image_size(path: Path) -> tuple[str, int, int] | None:
 _QUAD = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 
 
+def _truecolor() -> bool:
+    return os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+
+
+def _c256(c: tuple[int, int, int]) -> int:
+    """Nearest xterm-256 colour: 6x6x6 cube or the grey ramp, whichever is closer."""
+    lv = (0, 95, 135, 175, 215, 255)
+    ci = [min(range(6), key=lambda i: abs(lv[i] - v)) for v in c]
+    cube = (16 + 36 * ci[0] + 6 * ci[1] + ci[2], tuple(lv[i] for i in ci))
+    g = min(23, max(0, round((sum(c) / 3 - 8) / 10)))
+    grey = (232 + g, (8 + 10 * g,) * 3)
+    d = lambda rgb: sum((a - b) ** 2 for a, b in zip(rgb, c))  # noqa: E731
+    return cube[0] if d(cube[1]) <= d(grey[1]) else grey[0]
+
+
 def _sgr_rgb(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> str:
-    return f"\x1b[38;2;{fg[0]};{fg[1]};{fg[2]};48;2;{bg[0]};{bg[1]};{bg[2]}m"
+    if _truecolor():
+        return f"\x1b[38;2;{fg[0]};{fg[1]};{fg[2]};48;2;{bg[0]};{bg[1]};{bg[2]}m"
+    return f"\x1b[38;5;{_c256(fg)};48;5;{_c256(bg)}m"  # Terminal.app has no 24-bit colour
 
 
 def _mean(px: list[tuple[int, int, int]]) -> tuple[int, int, int]:

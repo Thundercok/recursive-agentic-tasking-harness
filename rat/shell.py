@@ -399,7 +399,7 @@ def _submit_prompt(
                 pv = render_preview(
                     fp,
                     max_cols=min(64, max(16, shutil.get_terminal_size((100, 24)).columns - 6)),
-                    mode="half" if pmode == "half" else "quad",
+                    mode="half" if pmode == "half" or os.environ.get("TERM_PROGRAM") == "Apple_Terminal" else "quad",
                 )
                 if pv:
                     print("\n".join("    " + ln for ln in pv.split("\n")))
