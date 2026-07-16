@@ -113,6 +113,18 @@ class SessionTurn:
 
 
 
+def _replace_text(fp: Path, text: str) -> None:
+    """Write `fp` through a temp file in its folder, so a failed write (disk full, Ctrl-C) leaves the old file whole."""
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fp.with_name(f"{fp.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, fp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _int_map(raw: object) -> dict[str, int]:
     """A {name: count} map from the state file, skipping a value that is not a number (one bad value used to make
     the whole state unreadable, so it was set aside and every pin, chat and resumable thread was forgotten)."""
@@ -616,9 +628,8 @@ class WorkspaceStore(QuotaCache):
 
     def set_rolling_summary(self, project_dir: Path, chat_id: str, covered: int, text: str) -> None:
         with self._lock:
-            fp = self._summary_file(project_dir, chat_id)
-            fp.parent.mkdir(parents=True, exist_ok=True)
-            fp.write_text(json.dumps({"covered": covered, "text": text}, ensure_ascii=False), encoding="utf-8")
+            _replace_text(self._summary_file(project_dir, chat_id),
+                          json.dumps({"covered": covered, "text": text}, ensure_ascii=False))
 
     def pop_turns(self, project_dir: Path, count: int = 1, chat_id: str = "default") -> list[SessionTurn]:
         if count <= 0:
@@ -631,11 +642,7 @@ class WorkspaceStore(QuotaCache):
             kept = turns[:-n_pop]
             popped = turns[-n_pop:]
             fp = self._chat_file(project_dir, chat_id)
-            fp.parent.mkdir(parents=True, exist_ok=True)
-            fp.write_text(
-                "".join(json.dumps(asdict(t), ensure_ascii=False) + "\n" for t in kept),
-                encoding="utf-8",
-            )
+            _replace_text(fp, "".join(json.dumps(asdict(t), ensure_ascii=False) + "\n" for t in kept))
             # Trim ledger events beyond remaining turn count
             from rat.ledger import save_ledger_events
 
