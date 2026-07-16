@@ -107,6 +107,19 @@ class CheckResult:
         return lines[-1] if lines else ""
 
 
+def describe_exit(code: int) -> str:
+    """Plain words for an agent CLI's exit code: "agent exited with code 2", "agent was killed (SIGKILL)"."""
+    if code < 0:
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = f"signal {-code}"
+        return f"agent was killed ({name})"
+    if code == 130:
+        return "agent was interrupted (exit 130)"
+    return f"agent exited with code {code}"
+
+
 @dataclass
 class VerificationReport:
     status: VerdictStatus
@@ -114,6 +127,7 @@ class VerificationReport:
     checks: dict[str, bool] = field(default_factory=dict)
     claims_checked: int = 0
     check: CheckResult | None = None
+    exit_code: int = 0  # the agent CLI's exit code, so the summary can say why a run was rejected
 
     @property
     def summary(self) -> str:
@@ -122,7 +136,9 @@ class VerificationReport:
             how = "timed out" if self.check.timed_out else f"exit {self.check.exit_code}"
             return f"project check failed ({how}): {self.check.cmd}"
         if self.status == "rejected":
-            return "rejected: non-zero exit code or contradicted test claim"
+            if self.exit_code != 0:
+                return f"rejected: {describe_exit(self.exit_code)}"
+            return "rejected: a test claim is contradicted by the test output (/why)"
         if self.status == "low":
             return f"{len(self.unsupported_claims)} claim(s) not supported by evidence"
         return f"exit 0, {self.claims_checked} claim(s) matched evidence; correctness not independently verified"
@@ -236,6 +252,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
         status=status,
         unsupported_claims=unsupported,
         claims_checked=len(result.reported_claims),
+        exit_code=result.exit_code,
         checks={
             "tests_passed_in_raw": tests_checked,
             "files_in_diff": files_checked,
