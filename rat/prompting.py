@@ -94,7 +94,7 @@ def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
         return user_prompt
     blocks: list[str] = []
     used = 0
-    for mt in missed[-4:]:
+    for mt in reversed(missed[-4:]):  # newest first: when the budget runs out, the oldest are the ones left out
         snip = mt.response.strip()
         if len(snip) > 360:
             snip = snip[:360] + "..."
@@ -103,6 +103,7 @@ def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
             break
         blocks.append(chunk)
         used += len(chunk)
+    blocks.reverse()
     return "[MISSED TURNS FROM OTHER AGENTS]\n" + "\n\n".join(blocks) + f"\n[/MISSED TURNS]\n\nCurrent user request:\n{user_prompt}"
 
 

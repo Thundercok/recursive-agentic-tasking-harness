@@ -643,6 +643,9 @@ class WorkspaceStore(QuotaCache):
             popped = turns[-n_pop:]
             fp = self._chat_file(project_dir, chat_id)
             _replace_text(fp, "".join(json.dumps(asdict(t), ensure_ascii=False) + "\n" for t in kept))
+            covered, _ = self.get_rolling_summary(project_dir, chat_id=chat_id)
+            if covered > len(kept):  # it summarizes turns that are gone; the next turns refold it from scratch
+                self._summary_file(project_dir, chat_id).unlink(missing_ok=True)
             # Trim ledger events beyond remaining turn count
             from rat.ledger import save_ledger_events
 
