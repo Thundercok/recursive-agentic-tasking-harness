@@ -116,3 +116,15 @@ def test_state_with_nothing_to_save_prints_usage(ctx, capsys, line) -> None:
     dispatch_command(line, ctx)
     assert "usage: /state" in capsys.readouterr().out
     assert ctx.engine.store.get_session_state(ctx.cwd, chat_id=ctx.chat_id).is_empty()
+
+
+@pytest.mark.parametrize("line", ["/p rm", "/p remove", "/project rm"])
+def test_project_rm_without_a_name_prints_usage(ctx, capsys, line) -> None:
+    dispatch_command(line, ctx)
+    out = capsys.readouterr().out
+    assert "usage: /p rm <name" in out and "/p add" not in out
+
+
+def test_project_rm_of_an_unknown_name_says_so(ctx, capsys) -> None:
+    dispatch_command("/p rm nosuchproject", ctx)
+    assert "nosuchproject" in capsys.readouterr().out
