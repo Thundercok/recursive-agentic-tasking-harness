@@ -73,5 +73,14 @@ def _fit(line: str, width: int) -> str:
     """Never let a dock row reach the window edge: a wrapped row breaks prompt_toolkit's redraw."""
     if _vis_len(line) <= width:
         return line
+    from wcwidth import wcwidth
+
     plain = re.sub(r"\033\[[0-9;]*m", "", line)
-    return plain[: max(1, width - 1)] + "…"
+    out, used, room = [], 0, max(1, width - 1)
+    for ch in plain:  # by columns: cutting by characters left a row of CJK or emoji twice as wide as the window
+        w = max(0, wcwidth(ch))
+        if used + w > room:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out) + "…"

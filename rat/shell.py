@@ -529,7 +529,24 @@ def _guard_line(ctx: CommandContext, line: str, ask=input) -> str | None:
     return guard_prompt(ctx, line, ask=ask)
 
 
+def _no_from_stdin(question: str = "") -> str:
+    """input() while prompts come from stdin: the next line is a prompt, not an answer, so answer no."""
+    print(f"{question}{C_MUTED}n  (prompts come from stdin, so questions are answered no){RESET}")
+    return ""
+
+
 def _run_noninteractive(ctx: CommandContext) -> int:
+    import builtins
+
+    real_input = builtins.input
+    builtins.input = _no_from_stdin  # /rewind, /undo, /allow ... asked here and took the next prompt as the answer
+    try:
+        return _run_noninteractive_lines(ctx)
+    finally:
+        builtins.input = real_input
+
+
+def _run_noninteractive_lines(ctx: CommandContext) -> int:
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
     for raw in sys.stdin:
         line = raw.strip()
