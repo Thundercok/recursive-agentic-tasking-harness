@@ -95,4 +95,7 @@ def choose_agent(
         if st and st.available:
             return RouteDecision(agent=name, reason=f"fallback ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
 
-    raise RuntimeError("No supported agent CLI found on PATH.")
+    raise RuntimeError(
+        "No agent CLI found on PATH. Install one of `claude` (Claude Code), `agy` (Antigravity) or `ollama` "
+        "(local models), or add its folder to PATH, then restart rat."
+    )
