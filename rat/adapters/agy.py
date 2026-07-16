@@ -26,6 +26,7 @@ from rat.adapters.base import (
     start_cancel_watcher,
     terminate_process_group,
     turn_cap_hit,
+    wall_time_stop,
 )
 from rat.worktree import capture_diff
 
@@ -432,6 +433,8 @@ class AgyAdapter(AgentAdapter):
             stdout_text = "".join(raw_lines)
             cancelled = bool(cancel_event and cancel_event.is_set())
             exit_code = 130 if cancelled else (proc.returncode or 0)
+            if not stopped_reason:
+                stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
             if not clean_response and streamed_parts:
                 clean_response = "".join(streamed_parts).strip()
             if not reported_claims and clean_response:
@@ -488,6 +491,7 @@ class AgyAdapter(AgentAdapter):
         wall = round(time.perf_counter() - t0, 3)
         cancelled = bool(cancel_event and cancel_event.is_set())
         exit_code = 130 if cancelled else (proc_sync.returncode or 0)
+        stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
 
         try:
             payload = json.loads(out_s)
@@ -539,4 +543,6 @@ class AgyAdapter(AgentAdapter):
             agent_version=self.version(),
             conversation_id=conv_id,
             response_text=clean_response,
+            stopped_reason=stopped_reason,
+            stopped_detail=stopped_detail,
         )

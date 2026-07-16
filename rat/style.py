@@ -23,6 +23,11 @@ def _sgr(code: str) -> str:
     return f"\033[{code}m" if ENABLED else ""
 
 
+def sgr(*parts: str) -> str:
+    """One escape for several SGR parts, such as "38;5;220" and "48;5;234"; empty under NO_COLOR."""
+    return _sgr(";".join(parts)) if parts else ""
+
+
 RESET = _sgr("0")
 BOLD = _sgr("1")
 REVERSE = _sgr("7")

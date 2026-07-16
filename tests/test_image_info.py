@@ -135,6 +135,13 @@ def test_inline_protocol_detection_and_sequences(tmp_path: Path, monkeypatch):
     assert "\x1b" not in ii.best_preview(tmp_path / "a.png", "mono")
 
 
+def _colours(text: str) -> int:
+    """Distinct colours a block preview paints: a flat area is drawn as background only, with no fg code."""
+    import re
+
+    return len(set(re.findall(r"[34]8;(5;\d+|2;\d+;\d+;\d+)", text)))
+
+
 def test_markdown_renders_local_images_via_best_preview(tmp_path: Path, monkeypatch):
     import pytest
 
@@ -155,14 +162,14 @@ def test_markdown_renders_local_images_via_best_preview(tmp_path: Path, monkeypa
     # Standalone absolute path and file:// URL render colour block previews.
     out = render_markdown_ansi(f"Before.\n\n![chart]({img})\n\nAfter.", width=60)
     assert "Before." in out and "After." in out
-    assert "\x1b[38;" in out
+    assert _colours(out) >= 2  # the dark card and the yellow box both show
 
     out_uri = render_markdown_ansi(f"![chart](file://{img})", width=60)
-    assert "\x1b[38;" in out_uri
+    assert _colours(out_uri) >= 2
 
     # Relative path inline in a sentence resolves via cwd and appends preview under the paragraph.
     out_inline = render_markdown_ansi("See ![my pic](pic.png) here.", width=60, cwd=tmp_path)
-    assert "my pic" in out_inline and "\x1b[38;" in out_inline
+    assert "my pic" in out_inline and _colours(out_inline) >= 2
 
     # Inline protocol terminals emit their escape sequence directly.
     monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
