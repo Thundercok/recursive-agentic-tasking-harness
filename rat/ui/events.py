@@ -204,6 +204,8 @@ class ShellEventView:
         if self._live():
             return  # every step is already on screen; /steps still has them
         head = f"▸ Ran {len(p_steps)} step(s) · {_format_duration(el_tot)}"
+        if not caption:
+            return  # a bare "Ran N steps" line says little; /steps still has them
         if caption:
             cols = shutil.get_terminal_size((100, 24)).columns
             room = max(20, cols - len(head) - 8)

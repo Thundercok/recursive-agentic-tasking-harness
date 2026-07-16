@@ -180,7 +180,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         if ca_pct >= 10:
             ca_tag = f" · {C_OK}{ca_pct}% cached{RESET}"
     who = " · ".join(x for x in (res.agent_name, out.model, out.effort) if x)
-    why = f" {C_MUTED}({_fit_plain(out.route_reason, 50)}){RESET}" if out.route_reason else ""
+    why = f" {C_MUTED}({_fit_plain(out.route_reason, 50)}){RESET}" if out.route_reason and not out.route_reason.startswith("pinned") else ""
     now = (res.agent_name, out.model, out.effort)
     moved = f" {C_WARN}⇄ was {' · '.join(x for x in prev if x)}{RESET}" if prev and prev != now and any(prev) else ""
     head = f"{ic} {C_TEXT}{who} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}{moved}{why}"
