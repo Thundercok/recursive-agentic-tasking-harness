@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -245,12 +246,25 @@ def extract_ollama_events(
     return []
 
 
+def _set_aside(path: Path) -> None:
+    """Keep an unreadable ledger under another name, so the next save cannot destroy what it held."""
+    try:
+        path.replace(path.with_name(f"{path.name}.corrupt-{int(time.time())}"))
+    except OSError:
+        pass
+
+
 def load_ledger_events(path: Path) -> list[StateEvent]:
     if not path.is_file():
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _set_aside(path)
+        return []
+    try:
         if not isinstance(data, list):
+            _set_aside(path)
             return []
         out: list[StateEvent] = []
         for row in data:
