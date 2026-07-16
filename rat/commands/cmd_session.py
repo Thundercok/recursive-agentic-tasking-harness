@@ -562,7 +562,11 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_rewind(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     arg = line[7:].strip()
-    n_pop = int(arg) if arg.isdigit() and int(arg) > 0 else 1
+    if arg and not (arg.isdigit() and int(arg) > 0):
+        # "/rewind abc" or "/rewind 0" used to drop the last turn anyway: removing turns cannot be undone.
+        print(f"{C_WARN}  usage: /rewind [N]  (N turns, 1 or more; nothing was removed){RESET}")
+        return CommandResult()
+    n_pop = int(arg) if arg else 1
     popped = store.pop_turns(ctx.cwd, count=n_pop, chat_id=ctx.chat_id)
     if not popped:
         print(f"{C_MUTED}  no turns to rewind{RESET}")
