@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from rat.style import ENABLED, RESET
+from rat.style import sgr as style_sgr
 
 
 def image_size(path: Path) -> tuple[str, int, int] | None:
@@ -83,6 +84,13 @@ def default_mode() -> str:
     return "half" if os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and not _truecolor() else "quad"
 
 
+def _color_dist(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    """Weighted redmean RGB distance (closer to human perception than flat Euclidean RGB)."""
+    rmean = (a[0] + b[0]) >> 1
+    dr, dg, db = a[0] - b[0], a[1] - b[1], a[2] - b[2]
+    return (((512 + rmean) * dr * dr) >> 8) + 4 * dg * dg + (((767 - rmean) * db * db) >> 8)
+
+
 def _c256(c: tuple[int, int, int]) -> int:
     """Nearest xterm-256 colour: 6x6x6 cube or the grey ramp, whichever is closer."""
     lv = (0, 95, 135, 175, 215, 255)
@@ -90,14 +98,13 @@ def _c256(c: tuple[int, int, int]) -> int:
     cube = (16 + 36 * ci[0] + 6 * ci[1] + ci[2], tuple(lv[i] for i in ci))
     g = min(23, max(0, round((sum(c) / 3 - 8) / 10)))
     grey = (232 + g, (8 + 10 * g,) * 3)
-    d = lambda rgb: sum((a - b) ** 2 for a, b in zip(rgb, c))  # noqa: E731
-    return cube[0] if d(cube[1]) <= d(grey[1]) else grey[0]
+    return cube[0] if _color_dist(cube[1], c) <= _color_dist(grey[1], c) else grey[0]
 
 
-def _sgr_rgb(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> str:
-    if _truecolor():
-        return f"\x1b[38;2;{fg[0]};{fg[1]};{fg[2]};48;2;{bg[0]};{bg[1]};{bg[2]}m"
-    return f"\x1b[38;5;{_c256(fg)};48;5;{_c256(bg)}m"  # Terminal.app has no 24-bit colour
+def _sgr_part(layer: int, k: tuple[int, int, int] | int) -> str:
+    if isinstance(k, tuple):
+        return f"{layer};2;{k[0]};{k[1]};{k[2]}"
+    return f"{layer};5;{k}"
 
 
 def _mean(px: list[tuple[int, int, int]]) -> tuple[int, int, int]:
@@ -107,20 +114,21 @@ def _mean(px: list[tuple[int, int, int]]) -> tuple[int, int, int]:
 
 def _best_quadrant(cell: list[tuple[int, int, int]]) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
     """Split a 2x2 cell into the two flat colours that fit it best, and the glyph that draws that split."""
+    if cell[0] == cell[1] == cell[2] == cell[3]:
+        return " ", cell[0], cell[0]
     best = None
     for mask in range(1, 8):  # 8..15 are the same splits with fg/bg swapped
         fg_px = [cell[i] for i in range(4) if mask >> i & 1]
         bg_px = [cell[i] for i in range(4) if not mask >> i & 1]
         fg, bg = _mean(fg_px), _mean(bg_px)
-        err = sum(sum((a - b) ** 2 for a, b in zip(p, fg)) for p in fg_px) + \
-            sum(sum((a - b) ** 2 for a, b in zip(p, bg)) for p in bg_px)
+        err = sum(_color_dist(p, fg) for p in fg_px) + sum(_color_dist(p, bg) for p in bg_px)
         if best is None or err < best[0]:
             best = (err, mask, fg, bg)
     _, mask, fg, bg = best
     return _QUAD[mask], fg, bg
 
 
-def render_preview(path: Path, max_cols: int = 64, max_rows: int = 16, mode: str = "quad") -> str:
+def render_preview(path: Path, max_cols: int = 80, max_rows: int = 24, mode: str = "quad") -> str:
     """The image as coloured block characters, for terminals with no image protocol.
 
     mode "quad" fits four pixels per character (sharper); "half" uses two (works with any font).
@@ -131,37 +139,57 @@ def render_preview(path: Path, max_cols: int = 64, max_rows: int = 16, mode: str
         from PIL import Image
     except ImportError:
         return ""
-    px_per_col = 2
-    px_per_row = 2  # both modes: a text row is two pixels tall
     try:
         with Image.open(path) as im:
             im = im.convert("RGBA")
             w, h = im.size
             if w < 1 or h < 1:
                 return ""
-            scale = min(max_cols * px_per_col / w, max_rows * px_per_row / h, 1.0)
-            tw = max(2, round(w * scale))
-            th = max(2, round(h * scale))
-            if mode == "half":
-                tw = max(1, round(tw / 2))  # one pixel per column
-            else:
-                tw += tw % 2
-            th += th % 2
+            # Monospace cells are ~1:2 (w:h), so cols / (2 * rows) matches w / h.
+            scale = min(max_cols / w, (max_rows * 2) / h, 1.0)
+            cols = max(1, min(max_cols, round(w * scale)))
+            rows = max(1, min(max_rows, round(h * scale / 2)))
+            tw = cols if mode == "half" else cols * 2
+            th = rows * 2
             im = im.resize((tw, th), Image.LANCZOS)
             card = Image.new("RGBA", im.size, (24, 24, 24, 255))  # transparent pixels sit on a dark card
             px = Image.alpha_composite(card, im).convert("RGB").load()
+            tc = _truecolor()
             lines = []
-            if mode == "half":
-                for y in range(0, th, 2):
-                    cells = [_sgr_rgb(px[x, y], px[x, y + 1]) + "▀" for x in range(tw)]
-                    lines.append("".join(cells) + RESET)
-            else:
-                for y in range(0, th, 2):
-                    cells = []
-                    for x in range(0, tw, 2):
-                        ch, fg, bg = _best_quadrant([px[x, y], px[x + 1, y], px[x, y + 1], px[x + 1, y + 1]])
-                        cells.append(_sgr_rgb(fg, bg) + ch)
-                    lines.append("".join(cells) + RESET)
+            for y in range(0, th, 2):
+                cur_fg: tuple[int, int, int] | int | None = None
+                cur_bg: tuple[int, int, int] | int | None = None
+                parts: list[str] = []
+                if mode == "half":
+                    cells = (("▀", px[x, y], px[x, y + 1]) for x in range(tw))
+                else:
+                    cells = (
+                        _best_quadrant([px[x, y], px[x + 1, y], px[x, y + 1], px[x + 1, y + 1]])
+                        for x in range(0, tw, 2)
+                    )
+                for ch, fg, bg in cells:
+                    fk = fg if tc else _c256(fg)
+                    bk = bg if tc else _c256(bg)
+                    if fk == bk:
+                        ch = " "
+                    elif mode != "half" and ch != " " and fk == cur_bg and bk == cur_fg:
+                        idx = _QUAD.find(ch)
+                        if idx > 0:
+                            ch = _QUAD[15 ^ idx]
+                            fk, bk = bk, fk
+                    sgr: list[str] = []
+                    if ch != " " and fk != cur_fg:
+                        sgr.append(_sgr_part(38, fk))
+                        cur_fg = fk
+                    if bk != cur_bg:
+                        sgr.append(_sgr_part(48, bk))
+                        cur_bg = bk
+                    if sgr:
+                        parts.append(style_sgr(*sgr))
+                    parts.append(ch)
+                if cur_fg is not None or cur_bg is not None:
+                    parts.append(RESET)
+                lines.append("".join(parts))
             return "\n".join(lines)
     except Exception:
         return ""
@@ -171,7 +199,7 @@ _BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 _BRAILLE_BITS = ((0, 0, 1), (0, 1, 2), (0, 2, 4), (1, 0, 8), (1, 1, 16), (1, 2, 32), (0, 3, 64), (1, 3, 128))
 
 
-def render_braille(path: Path, max_cols: int = 64, max_rows: int = 16) -> str:
+def render_braille(path: Path, max_cols: int = 80, max_rows: int = 24) -> str:
     """The image as braille dots (2x4 per character, ordered dithering): plain text, no colour codes.
 
     Empty when Pillow is missing or the file cannot be decoded."""
@@ -194,8 +222,9 @@ def render_braille(path: Path, max_cols: int = 64, max_rows: int = 16) -> str:
             th += -th % 4
             im = im.resize((tw, th), Image.LANCZOS)
             px = im.load()
-            lo = min(im.getdata())
-            hi = max(im.getdata())
+            flat = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+            lo = min(flat)
+            hi = max(flat)
             span = max(1, hi - lo)
             lines = []
             for cy in range(0, th, 4):
@@ -228,7 +257,7 @@ def inline_protocol() -> str:
     return ""
 
 
-def render_inline(path: Path, protocol: str, max_px: int = 480) -> str:
+def render_inline(path: Path, protocol: str, max_px: int = 720) -> str:
     """Escape sequence that draws the real image (downscaled to max_px) in an iTerm2/kitty-style terminal."""
     import base64
     import io
@@ -258,7 +287,7 @@ def render_inline(path: Path, protocol: str, max_px: int = 480) -> str:
     return ""
 
 
-def best_preview(path: Path, pmode: str = "auto", max_cols: int = 64, max_rows: int = 16) -> str:
+def best_preview(path: Path, pmode: str = "auto", max_cols: int = 80, max_rows: int = 24) -> str:
     """One preview string for a terminal. pmode: auto | mono | half | block (auto picks a real protocol first)."""
     if pmode == "mono":
         return render_braille(path, max_cols, max_rows)

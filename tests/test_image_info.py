@@ -57,7 +57,7 @@ def test_preview_fits_in_both_modes(tmp_path: Path):
 
 
 def test_quadrant_split_picks_the_right_glyph():
-    from rat.image_info import _best_quadrant
+    from rat.image_info import _best_quadrant, _color_dist
 
     red, blue = (255, 0, 0), (0, 0, 255)
     ch, fg, bg = _best_quadrant([red, red, blue, blue])  # top red, bottom blue
@@ -66,6 +66,35 @@ def test_quadrant_split_picks_the_right_glyph():
     assert ch in ("▌", "▐") and {fg, bg} == {red, blue}
     ch, fg, bg = _best_quadrant([red, blue, blue, blue])  # one corner
     assert ch in ("▘", "▟") and {fg, bg} == {red, blue}
+    # Uniform cell uses a plain space so Terminal.app has no subpixel hairline seams.
+    ch, fg, bg = _best_quadrant([blue, blue, blue, blue])
+    assert ch == " " and fg == blue and bg == blue
+    # Perceptual weighting: green delta matters more than an equal blue delta.
+    assert _color_dist((100, 100, 100), (100, 140, 100)) > _color_dist((100, 100, 100), (100, 100, 140))
+
+
+def test_preview_aspect_ratio_and_ansi_dedup(tmp_path: Path):
+    import pytest
+
+    pytest.importorskip("PIL")
+    from PIL import Image
+    from rat.image_info import render_preview
+
+    wide = tmp_path / "wide.png"
+    square = tmp_path / "square.png"
+    Image.new("RGB", (400, 200), (30, 60, 120)).save(wide)
+    Image.new("RGB", (200, 200), (30, 60, 120)).save(square)
+
+    strip = lambda s: re.sub(r"\x1b\[[0-9;]*m", "", s)  # noqa: E731
+    for mode in ("quad", "half"):
+        w_rows = render_preview(wide, max_cols=64, max_rows=16, mode=mode).splitlines()
+        assert len(w_rows) == 16 and len(strip(w_rows[0])) == 64
+        # Solid row should emit only one background SGR + RESET (deduplicated across all 64 cells).
+        assert len(re.findall(r"\x1b\[[0-9;]*m", w_rows[0])) == 2
+        assert strip(w_rows[0]) == " " * 64
+
+        sq_rows = render_preview(square, max_cols=64, max_rows=16, mode=mode).splitlines()
+        assert len(sq_rows) == 16 and len(strip(sq_rows[0])) == 32
 
 
 def test_braille_is_plain_text_and_fits(tmp_path: Path):

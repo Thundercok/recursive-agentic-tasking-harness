@@ -304,8 +304,9 @@ def settle_conversation(
     reset = cap_reset_due(outcome.result.stopped_reason, stateful=stateful, cancelled=cancelled)
     reason = "turn_cap" if reset else ""
     if not cancelled and stateful:
-        failed = turn_failed(outcome.result.exit_code, outcome.verdict.status)
-        if fail_streaks.note(f"{chat_key}:{agent}", failed):
+        failed = turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason)
+        # A cap stop is neither a failure nor a success: leave the streak as it was.
+        if outcome.result.stopped_reason != "turn_cap" and fail_streaks.note(f"{chat_key}:{agent}", failed):
             reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
     if reset and on_reset is not None:
         on_reset(reason)

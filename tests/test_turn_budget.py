@@ -108,3 +108,8 @@ def test_damaged_streak_file_starts_from_zero(tmp_path) -> None:
     f = tmp_path / "fail_streaks.json"
     f.write_text("not json")
     assert tb.FailStreaks(f).count("k") == 0
+
+
+def test_a_cap_stop_is_not_a_failed_turn() -> None:
+    assert not tb.turn_failed(1, "rejected", "turn_cap")  # cut off at the cap, not wrong
+    assert tb.turn_failed(1, "rejected", "")

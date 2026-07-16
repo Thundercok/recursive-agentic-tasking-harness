@@ -396,10 +396,12 @@ def _submit_prompt(
             if pmode != "0":
                 from rat.image_info import best_preview
 
+                ts = shutil.get_terminal_size((100, 24))
                 pv = best_preview(
                     fp,
                     pmode if pmode in ("mono", "half") else "auto",
-                    max_cols=min(64, max(16, shutil.get_terminal_size((100, 24)).columns - 6)),
+                    max_cols=min(80, max(16, ts.columns - 6)),
+                    max_rows=min(24, max(12, ts.lines - 8)),
                 )
                 if pv.startswith(("\x1b_G", "\x1b]1337")):
                     print("    " + pv)

@@ -216,7 +216,15 @@ def _cmd_img(line: str, ctx: CommandContext) -> CommandResult | None:
     if not fp.is_file():
         print(f"{C_WARN}  ! {parts[0]} not found{RESET}")
         return CommandResult()
-    pv = best_preview(fp, "mono" if mono else "auto")
+    import shutil
+
+    ts = shutil.get_terminal_size((100, 24))
+    pv = best_preview(
+        fp,
+        "mono" if mono else "auto",
+        max_cols=min(80, max(16, ts.columns - 4)),
+        max_rows=min(24, max(12, ts.lines - 6)),
+    )
     if pv.startswith(("\x1b_G", "\x1b]1337")):
         print("  " + pv)
         return CommandResult()

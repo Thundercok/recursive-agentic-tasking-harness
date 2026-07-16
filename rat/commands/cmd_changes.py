@@ -84,7 +84,12 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     claims = last[-1].unsupported_claims if last else []
     if not claims:
-        print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
+        verdict = last[-1].verdict if last else ""
+        if "rejected" in verdict:
+            print(f"{C_WARN}  rejected, but not for a claim:{RESET} {C_MUTED}non-zero exit (crash, timeout or cap stop), "
+                  f"or a failed project check. /check last or /replay shows the run.{RESET}")
+        else:
+            print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
         return CommandResult()
     for n, u in enumerate(claims, start=1):
         reason, sep, claim = u.partition(": ")

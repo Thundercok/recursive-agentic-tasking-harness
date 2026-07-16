@@ -192,7 +192,8 @@ def _render_md_image(fp: Path, pmode: str, cols: int) -> str:
     from rat.image_info import best_preview
 
     mode = pmode if pmode in ("mono", "half", "block") else "auto"
-    return best_preview(fp, mode, max_cols=min(64, max(16, cols - 4)))
+    lines = shutil.get_terminal_size((100, 24)).lines
+    return best_preview(fp, mode, max_cols=min(80, max(16, cols - 4)), max_rows=min(24, max(12, lines - 8)))
 
 
 def _split_markdown_images(text: str, cols: int, cwd: Path | None) -> list[tuple[str, str]]:
