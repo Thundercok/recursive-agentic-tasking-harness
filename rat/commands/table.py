@@ -20,6 +20,8 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/race", "run 2+ agents on the same prompt, each in its own worktree (/race a,b <prompt>)"),
     ("/split", "claude writes the plan, a cheap model carries it out (/split <task>)"),
     ("/steps", "show every step of the last turn"),
+    ("/replay", "inspect a turn: prompt sent, tool calls, diff (/replay [N] [prompt · tools · diff])"),
+    ("/bench", "race 2+ agents on one task and score them side by side (/bench [a,b] <task>)"),
     ("/apply", "review and merge a worktree's changes"),
     ("/assist", "check a prompt locally before sending it (on/off)"),
     ("/pin", "pick files and notes to send with the next prompt"),
