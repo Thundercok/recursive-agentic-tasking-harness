@@ -29,9 +29,15 @@ VerdictStatus = Literal["verified", "low", "rejected"]
 
 _TEST_CLAIM_RE = re.compile(r"\b(all\s+tests?\s+pass\w*|tests?\s+pass\w*|pytest\s+pass\w*)\b", re.IGNORECASE)
 # Test-runner summary lines only (pytest "3 passed", unittest "OK"); bare words in prose do not count.
-_TEST_PASS_RAW_RE = re.compile(r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$", re.MULTILINE)
+# go test ("ok  pkg 0.01s", "PASS"), bun test (" 3 pass"), node --test ("# pass 3") summaries count too.
+_TEST_PASS_RAW_RE = re.compile(
+    r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$"
+    r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^# pass \d+\s*$",
+    re.MULTILINE,
+)
 _TEST_FAIL_RAW_RE = re.compile(
-    r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b",
+    r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b"
+    r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^# fail [1-9]\d*\s*$",
     re.MULTILINE,
 )
 
@@ -55,7 +61,13 @@ def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
     return outcome
 
 
-_FILE_REF_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.(?:py|md|json|yaml|yml|toml|txt|sh))\b")
+_FILE_REF_RE = re.compile(
+    r"\b([A-Za-z0-9_./-]+\.(?:py|md|json|yaml|yml|toml|txt|sh|js|jsx|mjs|cjs|ts|tsx|go|rs|java|kt|swift|rb|php"
+    r"|c|h|cc|cpp|hpp|cs|css|scss|html|vue|svelte|sql|lua))\b"
+)
+# Product names that look like file names ("Next.js"): a claim about them is not about a file.
+_NOT_FILES = frozenset({"node.js", "next.js", "nuxt.js", "vue.js", "react.js", "express.js", "three.js", "d3.js",
+                        "chart.js", "ember.js", "backbone.js", "angular.js"})
 _FILE_EDIT_CLAIM_RE = re.compile(
     r"\b(edit(?:ed|ing)?|modif(?:ied|y)|updat(?:ed|e)|wrot?e|creat(?:ed|e)|chang(?:ed|e)|"
     r"fix(?:ed)?|patch(?:ed)?|delet(?:ed|e)|remov(?:ed|e)|sav(?:ed|e)|added\s+to|implemented\s+in)\b",
@@ -201,6 +213,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
         # (b) Claimed modified file paths must exist in git diff (ignore read-only explanations)
         if _FILE_EDIT_CLAIM_RE.search(claim):
             for fref in _FILE_REF_RE.findall(claim):
+                if fref.lower() in _NOT_FILES:
+                    continue
                 if not any(df == fref or df.endswith("/" + fref) or fref.endswith("/" + df) for df in diff_files):
                     files_checked = False
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
