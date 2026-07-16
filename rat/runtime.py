@@ -723,10 +723,20 @@ class ExecutionManager:
             return
         ok = not cancelled and err_msg is None and outcome is not None and outcome.result.exit_code == 0
         text = outcome.response_text if outcome is not None else ""
+        head: str | None = None
+        # The parent's agent trusts this card: a run the verifier rejected or the project check failed is not "done".
+        verdict = getattr(outcome, "verdict", None) if outcome is not None else None
+        chk = getattr(outcome, "check", None) if outcome is not None else None
+        why = ""
+        if verdict is not None and (verdict.status == "rejected" or (chk is not None and not chk.passed)):
+            ok, why = False, verdict.summary
+        if outcome is not None and getattr(outcome.result, "stopped_reason", "") == "turn_cap":
+            ok, head = False, "stopped at its cap"
         if cancelled:
             card = subchat.result_card(chat_id, title, "cancelled before it finished", False, head="cancelled")
         else:
-            card = subchat.result_card(chat_id, title, text or (err_msg or ""), ok)
+            body = text or (err_msg or "")
+            card = subchat.result_card(chat_id, title, f"{why}\n\n{body}" if why else body, ok, head=head)
         task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
         store.append_turn(
             project_dir,

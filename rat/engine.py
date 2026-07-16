@@ -562,6 +562,7 @@ class WakeupEngine:
         completed = 0
         lock = threading.Lock()
         total = len(agents)
+        crashes: dict[str, str] = {}
         if on_event:
             on_event({"phase": "worktree", "detail": f"preparing {total} isolated worktrees", "completedLanes": 0, "totalLanes": total})
 
@@ -589,12 +590,14 @@ class WakeupEngine:
                                             cancel_event=cancel_event)
             except Exception as exc:  # one lane crashing must not discard the other lanes' finished work
                 warn("race: lane %s crashed: %s", agent, exc)
+                why = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
                 with lock:
                     completed += 1
                     done = completed
+                    crashes[agent] = why
                 if on_event:
                     on_event({"phase": "verifying" if done >= total else "running", "lane": agent, "laneStatus": "error",
-                              "detail": f"{agent}: crashed ({type(exc).__name__})", "completedLanes": done, "totalLanes": total})
+                              "detail": f"{agent}: crashed ({why})", "completedLanes": done, "totalLanes": total})
                 return None
             with lock:
                 completed += 1
@@ -607,7 +610,7 @@ class WakeupEngine:
             results = [f.result() for f in [pool.submit(run_lane, agent) for agent in agents]]
         outcomes = [o for o in results if o is not None]
         if not outcomes:
-            raise RuntimeError("every race lane crashed: " + ", ".join(agents))
+            raise RuntimeError("every race lane crashed: " + "; ".join(f"{a}: {crashes.get(a, '?')}" for a in agents))
         winner = max(outcomes, key=score_candidate)
         if on_event:
             on_event({"phase": "verifying", "detail": "scoring verified candidates", "completedLanes": total, "totalLanes": total})
