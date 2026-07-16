@@ -126,19 +126,29 @@ def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+def _switch(arg: str, cur: bool, cmd: str) -> bool | None:
+    """The new value of an on/off setting: on/off set it, nothing toggles it, `status` keeps it.
+    Any other word keeps it too and prints usage: "/turbo status" used to switch turbo on."""
+    if arg in ("on", "1", "true"):
+        return True
+    if arg in ("off", "0", "false"):
+        return False
+    if not arg:
+        return not cur
+    if arg != "status":
+        print(f"{C_WARN}  usage: {cmd} [on | off | status]{RESET}")
+    return None
+
+
 @command("/turbo", args=("/turbo",))
 def _cmd_turbo(line: str, ctx: CommandContext) -> CommandResult | None:
     """Hands-off mode: answer the agent's questions with its recommendation and allow what it was blocked from."""
-    arg = line[6:].strip().lower()
-    if arg in ("on", "1", "true"):
-        ctx.sessions.state.turbo = True
-    elif arg in ("off", "0", "false"):
-        ctx.sessions.state.turbo = False
-    else:
-        ctx.sessions.state.turbo = not ctx.sessions.state.turbo
-    ctx.turbo_streak = 0
-    ctx.engine.store.save_state(ctx.sessions.state)
-    _invalidate_toolbar_cache()
+    new = _switch(line[6:].strip().lower(), bool(ctx.sessions.state.turbo), "/turbo")
+    if new is not None:
+        ctx.sessions.state.turbo = new
+        ctx.turbo_streak = 0
+        ctx.engine.store.save_state(ctx.sessions.state)
+        _invalidate_toolbar_cache()
     if ctx.sessions.state.turbo:
         print(f"{C_WARN}  ⚡ turbo ▸ on{RESET} {C_MUTED}· takes the recommended answer and allows blocked tools (max {TURBO_MAX_STEPS} in a row; /turbo off){RESET}")
     else:
@@ -169,14 +179,10 @@ def _cmd_dock(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/assist", args=("/assist",))
 def _cmd_assist(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    arg = line[7:].strip().lower()
-    if arg in ("on", "1", "true"):
-        ctx.sessions.state.assist_mode = True
-    elif arg in ("off", "0", "false"):
-        ctx.sessions.state.assist_mode = False
-    else:
-        ctx.sessions.state.assist_mode = not ctx.sessions.state.assist_mode
-    store.save_state(ctx.sessions.state)
+    new = _switch(line[7:].strip().lower(), bool(ctx.sessions.state.assist_mode), "/assist")
+    if new is not None:
+        ctx.sessions.state.assist_mode = new
+        store.save_state(ctx.sessions.state)
     print(f"{C_ACCENT}  assist ▸ {'on' if ctx.sessions.state.assist_mode else 'off'}{RESET}")
     return CommandResult()
 
@@ -184,14 +190,10 @@ def _cmd_assist(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/lean", args=("/lean",))
 def _cmd_lean(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    arg = line[5:].strip().lower()
-    if arg in ("on", "1", "true"):
-        ctx.sessions.state.lean_mode = True
-    elif arg in ("off", "0", "false"):
-        ctx.sessions.state.lean_mode = False
-    else:
-        ctx.sessions.state.lean_mode = not ctx.sessions.state.lean_mode
-    store.save_state(ctx.sessions.state)
+    new = _switch(line[5:].strip().lower(), bool(ctx.sessions.state.lean_mode), "/lean")
+    if new is not None:
+        ctx.sessions.state.lean_mode = new
+        store.save_state(ctx.sessions.state)
     print(f"{C_ACCENT}  lean ▸ {'on' if ctx.sessions.state.lean_mode else 'off'} (--disable-slash-commands){RESET}")
     return CommandResult()
 

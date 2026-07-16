@@ -46,3 +46,20 @@ def test_rewind_counts_still_work(ctx) -> None:
     assert _count(ctx) == 3
     dispatch_command("/rewind 2", ctx)
     assert _count(ctx) == 1
+
+
+def test_log_shows_ten_turns_by_default_as_help_says(ctx, capsys) -> None:
+    from rat.commands.table import SLASH_COMMANDS
+
+    assert "default 10" in dict(SLASH_COMMANDS)["/log"]
+    _turns(ctx, 12)
+    dispatch_command("/log", ctx)
+    out = capsys.readouterr().out
+    assert "turn 3/12" in out and "turn 2/12" not in out
+
+
+def test_log_with_a_bad_count_prints_usage(ctx, capsys) -> None:
+    _turns(ctx, 2)
+    dispatch_command("/log abc", ctx)
+    out = capsys.readouterr().out
+    assert "usage: /log" in out and "turn 1/2" not in out

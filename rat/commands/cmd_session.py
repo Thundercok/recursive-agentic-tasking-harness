@@ -604,7 +604,10 @@ def _cmd_log(line: str, ctx: CommandContext) -> CommandResult | None:
     if not all_turns:
         print(f"{C_MUTED}  this chat has no turns yet (/switch to open another){RESET}")
         return CommandResult()
-    count = len(all_turns) if arg == "all" else (int(arg) if arg.isdigit() and int(arg) > 0 else 5)
+    if arg and arg != "all" and not (arg.isdigit() and int(arg) > 0):
+        print(f"{C_WARN}  usage: /log [N | all]  (default 10){RESET}")
+        return CommandResult()
+    count = len(all_turns) if arg == "all" else (int(arg) if arg else 10)
     first = max(0, len(all_turns) - count) + 1
     for n, t in enumerate(all_turns[first - 1 :], start=first):
         print(f"\n{C_MUTED}── turn {n}/{len(all_turns)} · {t.agent} · {t.verdict} ──{RESET}")
