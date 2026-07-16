@@ -151,14 +151,17 @@ def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
 
 
 def _print_color_diff(diff_text: str) -> None:
-    for ln in diff_text.splitlines():
+    in_header = True  # "--- a/x" / "+++ b/x" are headers only before a file's first @@; later a removed
+    for ln in diff_text.splitlines():  # "-- comment" reads "--- comment" and must stay red
         if ln.startswith("diff --git "):
+            in_header = True
             print(f"{BOLD}{ln}{RESET}")
         elif ln.startswith("@@"):
+            in_header = False
             print(f"{C_ACCENT}{ln}{RESET}")
-        elif ln.startswith("+") and not ln.startswith("+++"):
+        elif ln.startswith("+") and not (in_header and ln.startswith("+++")):
             print(f"{C_OK}{ln}{RESET}")
-        elif ln.startswith("-") and not ln.startswith("---"):
+        elif ln.startswith("-") and not (in_header and ln.startswith("---")):
             print(f"{C_ERROR}{ln}{RESET}")
         else:
             print(f"{C_MUTED}{ln}{RESET}")
