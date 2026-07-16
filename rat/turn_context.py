@@ -8,6 +8,7 @@ Everything takes the store explicitly, so none of it needs the engine.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -274,6 +275,14 @@ def prepare_turn_context(
     )
 
 
+_LOST_SESSION_RE = re.compile(r"no conversation found with session id", re.I)
+
+
+def _session_lost(result) -> bool:
+    """The CLI could not resume the stored thread (deleted, expired, or from another machine)."""
+    return bool(_LOST_SESSION_RE.search(result.stderr or ""))
+
+
 def settle_conversation(
     store: WorkspaceStore,
     workdir: Path,
@@ -308,6 +317,8 @@ def settle_conversation(
         # A cap stop is neither a failure nor a success: leave the streak as it was.
         if outcome.result.stopped_reason != "turn_cap" and fail_streaks.note(f"{chat_key}:{agent}", failed):
             reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
+    if not reset and not cancelled and stateful and outcome.result.exit_code != 0 and _session_lost(outcome.result):
+        reset, reason = True, "lost_session"  # resuming it again fails the same way, so start a fresh thread now
     if reset and on_reset is not None:
         on_reset(reason)
     if reset:  # a capped or repeatedly failing turn leaves a bloated thread; the next turn starts fresh
