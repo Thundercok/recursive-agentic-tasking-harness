@@ -4,6 +4,8 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+from rat.style import ENABLED, RESET
+
 
 def image_size(path: Path) -> tuple[str, int, int] | None:
     """(format, width, height), or None when the header is not a readable png/jpeg/gif/webp/bmp."""
@@ -58,3 +60,37 @@ def image_size(path: Path) -> tuple[str, int, int] | None:
     except (OSError, struct.error):
         return None
     return None
+
+
+def render_preview(path: Path, max_cols: int = 48, max_rows: int = 12) -> str:
+    """The image as coloured half-blocks (two pixel rows per text row), for terminals with no image protocol.
+
+    Empty when NO_COLOR is set, Pillow is missing or the file cannot be decoded."""
+    if not ENABLED:
+        return ""
+    try:
+        from PIL import Image
+    except ImportError:
+        return ""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            w, h = im.size
+            if w < 1 or h < 1:
+                return ""
+            scale = min(max_cols / w, (max_rows * 2) / h, 1.0)
+            tw, th = max(1, round(w * scale)), max(2, round(h * scale))
+            im = im.resize((tw, th + th % 2))
+            bg = Image.new("RGBA", im.size, (24, 24, 24, 255))  # transparent pixels sit on a dark card
+            px = Image.alpha_composite(bg, im).convert("RGB").load()
+            lines = []
+            for y in range(0, im.size[1], 2):
+                cells = []
+                for x in range(im.size[0]):
+                    r1, g1, b1 = px[x, y]
+                    r2, g2, b2 = px[x, y + 1]
+                    cells.append(f"\x1b[38;2;{r1};{g1};{b1};48;2;{r2};{g2};{b2}m▀")
+                lines.append("".join(cells) + RESET)
+            return "\n".join(lines)
+    except Exception:
+        return ""

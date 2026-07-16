@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -391,6 +392,12 @@ def _submit_prompt(
             info = image_size(fp)
             dims = f"{info[0]} {info[1]}×{info[2]} · " if info else ""
             print(f"  {C_ACCENT}+ attached image {rel}{RESET} {C_MUTED}({dims}{sz_kb} KB){RESET}")
+            if os.environ.get("RAT_IMG_PREVIEW", "1") != "0":
+                from rat.image_info import render_preview
+
+                pv = render_preview(fp, max_cols=min(48, max(16, shutil.get_terminal_size((100, 24)).columns - 6)))
+                if pv:
+                    print("\n".join("    " + ln for ln in pv.split("\n")))
         else:
             t_note = " (truncated)" if trunc else ""
             print(f"  {C_MUTED}+ attached {rel} ({n_lines} lines{t_note}){RESET}")

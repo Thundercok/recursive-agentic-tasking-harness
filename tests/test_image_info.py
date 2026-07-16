@@ -38,3 +38,17 @@ def test_webp_lossless_and_junk(tmp_path: Path):
     assert image_size(tmp_path / "a.webp") == ("webp", 32, 16)
     assert image_size(tmp_path / "bad.png") is None
     assert image_size(tmp_path / "missing.png") is None
+
+
+def test_preview_is_half_blocks_and_fits(tmp_path: Path):
+    import pytest
+
+    pytest.importorskip("PIL")
+    from rat.image_info import render_preview
+
+    (tmp_path / "a.png").write_bytes(_png(200, 100))
+    out = render_preview(tmp_path / "a.png", max_cols=20, max_rows=5)
+    rows = out.split("\n")
+    assert 1 <= len(rows) <= 5
+    assert all(r.count("▀") <= 20 for r in rows)
+    assert render_preview(tmp_path / "missing.png") == ""

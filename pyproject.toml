@@ -9,6 +9,7 @@ dependencies = [
     "rich>=13.0.0",
     "prompt-toolkit>=3.0.0",
     "jsonschema>=4.18.0",
+    "pillow>=10.0.0",  # inline image preview under an attached image
 ]
 
 [tool.uv]
