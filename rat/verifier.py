@@ -77,7 +77,8 @@ _NOT_FILES = frozenset({"node.js", "next.js", "nuxt.js", "vue.js", "react.js", "
                         "chart.js", "ember.js", "backbone.js", "angular.js"})
 _FILE_EDIT_CLAIM_RE = re.compile(
     r"\b(edit(?:ed|ing)?|modif(?:ied|y)|updat(?:ed|e)|wrot?e|creat(?:ed|e)|chang(?:ed|e)|"
-    r"fix(?:ed)?|patch(?:ed)?|delet(?:ed|e)|remov(?:ed|e)|sav(?:ed|e)|added\s+to|implemented\s+in)\b",
+    r"fix(?:ed)?|patch(?:ed)?|delet(?:ed|e)|remov(?:ed|e)|sav(?:ed|e)|added|implemented\s+in|"
+    r"renamed|rewr(?:ote|itten)|refactored|moved|overwr(?:ote|itten)|inserted|appended)\b",
     re.IGNORECASE,
 )
 # a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
