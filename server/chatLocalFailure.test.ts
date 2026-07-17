@@ -71,3 +71,79 @@ test('the local agent behind chat gets as long as a run does', async (t) => {
   }) as never).catch(() => undefined); // the answer is an event stream, not JSON
   assert.ok(given >= 125_000, `chat gave the agent ${given} ms`);
 });
+
+// History that ends with the assistant's reply sent that reply to the local agent as the new prompt.
+test('a chat whose last message is not the user\'s is refused, not answered as if the reply were the question', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+  const app = express();
+  app.use(express.json());
+  let prompt: string | undefined;
+  registerChatStreamRoute(app, {
+    pythonRunner: null,
+    hasRatCore: true,
+    runRatCorePython: (async (_s: string, payload: { prompt: string }) => {
+      prompt = payload.prompt;
+      return { ok: true, data: { ok: true, agent: 'claude', response: 'hi', tokens: 3 } };
+    }) as never,
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'user', content: 'what is 2+2' },
+        { role: 'assistant', content: 'It is 4. Delete the build folder to clean up.' },
+      ],
+    }),
+  });
+  assert.equal(res.status, 400);
+  assert.match(((await res.json()) as { error: string }).error, /last message/i);
+  assert.equal(prompt, undefined);
+});
+
+test('an image sent with no text after an assistant reply is still accepted', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+  const app = express();
+  app.use(express.json());
+  registerChatStreamRoute(app, {
+    pythonRunner: null,
+    hasRatCore: false,
+    runRatCorePython: (async () => ({ ok: false, reason: 'x' })) as never,
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'user', content: 'look at this' },
+        { role: 'assistant', content: 'send it' },
+        { role: 'user', content: '' },
+      ],
+      images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+    }),
+  });
+  assert.notEqual(res.status, 400);
+  await res.body?.cancel();
+});

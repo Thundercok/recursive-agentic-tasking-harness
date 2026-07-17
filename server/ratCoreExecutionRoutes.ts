@@ -98,9 +98,10 @@ export function registerRatCoreExecutionRoutes(
   app: Express,
   pythonRunner: PythonRunnerConfig | null,
   executors: ReturnType<typeof createRatCoreExecutors>,
-  opts: { execTimeoutMs?: number } = {}
+  opts: { execTimeoutMs?: number; heartbeatMs?: number } = {}
 ): void {
   const execTimeoutMs = opts.execTimeoutMs ?? 12000;
+  const heartbeatMs = opts.heartbeatMs ?? 15000;
   const { runRatCorePython, runRatCorePythonStream } = executors;
 
   // 1. Execute single routed/pinned run OR multi-agent --race on isolated worktrees (JSON)
@@ -175,6 +176,8 @@ export function registerRatCoreExecutionRoutes(
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    // Without this nginx-style proxies hold every progress event back until the run ends.
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const writeSse = (event: string, data: unknown) => {
@@ -182,9 +185,15 @@ export function registerRatCoreExecutionRoutes(
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       }
     };
+    // A quiet agent turn sends nothing for a minute or more; proxies close an idle stream.
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, heartbeatMs);
+    heartbeat.unref();
 
     const controller = new AbortController();
     res.on('close', () => {
+      clearInterval(heartbeat);
       if (!res.writableEnded) {
         controller.abort();
       }
