@@ -6,10 +6,10 @@ export type InlineToken =
   | { type: 'link'; text: string; href: string };
 
 export type MarkdownBlock =
-  | { type: 'heading'; level: 1 | 2 | 3; tokens: InlineToken[] }
+  | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; tokens: InlineToken[] }
   | { type: 'paragraph'; tokens: InlineToken[] }
   | { type: 'ul'; items: InlineToken[][] }
-  | { type: 'ol'; items: InlineToken[][] }
+  | { type: 'ol'; start: number; items: InlineToken[][] }
   | { type: 'blockquote'; tokens: InlineToken[] }
   | { type: 'code'; language: string; content: string }
   | { type: 'table'; headers: InlineToken[][]; rows: InlineToken[][][] }
@@ -144,10 +144,10 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       continue;
     }
 
-    // Heading (#, ##, ###)
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    // Heading (# to ######)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
-      const level = headingMatch[1].length as 1 | 2 | 3;
+      const level = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
       blocks.push({ type: 'heading', level, tokens: parseInlineMarkdown(headingMatch[2].trim()) });
       i += 1;
       continue;
@@ -195,12 +195,14 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 
     // Ordered list
     if (/^\d+\.\s+/.test(trimmed)) {
+      // Keep the first number: "2. run" after a code block must not restart at 1.
+      const start = Number.parseInt(trimmed, 10) || 1;
       const items: InlineToken[][] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
         items.push(parseInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, '')));
         i += 1;
       }
-      blocks.push({ type: 'ol', items });
+      blocks.push({ type: 'ol', start, items });
       continue;
     }
 
@@ -212,7 +214,7 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
         !cur ||
         cur.startsWith('```') ||
         /^(?:-{3,}|\*{3,}|_{3,})$/.test(cur) ||
-        /^#{1,3}\s+/.test(cur) ||
+        /^#{1,6}\s+/.test(cur) ||
         cur.startsWith('>') ||
         /^[-*+]\s+/.test(cur) ||
         /^\d+\.\s+/.test(cur) ||

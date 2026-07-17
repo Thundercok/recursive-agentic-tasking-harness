@@ -184,10 +184,17 @@ export function MarkdownPreview({
                 </h2>
               );
             }
+            if (block.level === 3) {
+              return (
+                <h3 key={idx} className="text-[14px] font-semibold text-[var(--ink)]">
+                  {renderInlineTokens(block.tokens)}
+                </h3>
+              );
+            }
             return (
-              <h3 key={idx} className="text-[14px] font-semibold text-[var(--ink)]">
+              <h4 key={idx} className="text-[13.5px] font-semibold text-[var(--ink-secondary)]">
                 {renderInlineTokens(block.tokens)}
-              </h3>
+              </h4>
             );
 
           case 'paragraph':
@@ -210,7 +217,7 @@ export function MarkdownPreview({
 
           case 'ol':
             return (
-              <ol key={idx} className="list-decimal space-y-1 pl-5 marker:font-mono-tabular marker:text-[var(--muted)]">
+              <ol key={idx} start={block.start} className="list-decimal space-y-1 pl-5 marker:font-mono-tabular marker:text-[var(--muted)]">
                 {block.items.map((item, i) => (
                   <li key={i} className="break-words">
                     {renderInlineTokens(item)}
