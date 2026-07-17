@@ -17,6 +17,12 @@ export function foldVietnamese(input: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+/** Accent-free, case-free substring test: "du an" finds "Dự án", NFD or NFC. */
+export function foldedIncludes(text: string, query: string): boolean {
+  const q = foldVietnamese(query.trim());
+  return !q || foldVietnamese(text).includes(q);
+}
+
 export function tokenize(input: string, dropStopWords = true): string[] {
   const folded = foldVietnamese(input);
   const raw = folded.match(/[a-z0-9]+/g) ?? [];

@@ -27,6 +27,7 @@ import type { RunLogEntryItem } from '../engine/ratCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
 import type { ExternalToolId, ExternalToolManifest } from '../tools/registry';
 import { HardwareLed } from './HardwareOrnaments';
+import { foldedIncludes } from '../engine/hybridSearch';
 
 interface WorkspaceSidebarProps {
   open: boolean;
@@ -103,8 +104,7 @@ export function WorkspaceSidebar({
   const archivedCount = projectConversations.filter((c) => c.archived).length;
   const visibleConversations = projectConversations.filter((c) => {
     if (c.archived !== showArchived) return false;
-    if (!search.trim()) return true;
-    return c.title.toLowerCase().includes(search.trim().toLowerCase());
+    return foldedIncludes(c.title, search);
   });
 
   function handleCreateProjectSubmit(e: React.FormEvent) {
