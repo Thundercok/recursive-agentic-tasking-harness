@@ -76,21 +76,33 @@ export function checkRequest(
   method: string,
   headers: IncomingMessage['headers'],
   cfg: GuardConfig,
-  { upgrade = false }: { upgrade?: boolean } = {}
+  { upgrade = false, port }: { upgrade?: boolean; port?: number } = {}
 ): string | null {
   if (!isAllowedHost(headers.host, cfg)) {
-    return 'Host not allowed. Open the Web Desk at http://localhost:<port>, or add the name to RAT_ALLOWED_HOSTS.';
+    const name = hostName(headers.host);
+    const at = `http://localhost:${port ?? hostPort(headers.host) ?? 3000}`;
+    return name
+      ? `Host "${name}" is not allowed. Open the Web Desk at ${at}, or start the server with RAT_ALLOWED_HOSTS=${name.replace(/^\[|\]$/g, '')} to serve that name.`
+      : `Request has no Host header. Open the Web Desk at ${at}.`;
   }
   const origin = typeof headers.origin === 'string' ? headers.origin : undefined;
   if ((upgrade || !SAFE_METHODS.has(method.toUpperCase())) && !isSameOrigin(origin, headers.host)) {
-    return 'Cross-origin request refused.';
+    return (
+      `Cross-origin request refused: the page at ${origin} may not write to ${headers.host || 'this server'}. ` +
+      'Open the Web Desk from the address it is served at; behind a reverse proxy, pass the original Host header through.'
+    );
   }
   return null;
 }
 
+function hostPort(hostHeader: string | undefined): number | null {
+  const m = /:(\d+)$/.exec((hostHeader || '').trim());
+  return m ? Number(m[1]) : null;
+}
+
 export function requestGuard(cfg: GuardConfig = guardConfigFromEnv()) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const problem = checkRequest(req.method, req.headers, cfg);
+    const problem = checkRequest(req.method, req.headers, cfg, { port: req.socket.localPort });
     if (problem) {
       res.status(403).json({ ok: false, error: problem });
       return;

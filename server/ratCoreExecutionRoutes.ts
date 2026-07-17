@@ -580,9 +580,13 @@ export function registerRatCoreExecutionRoutes(
         stderrText.includes('No module named');
 
       if (missingDeps) {
+        const missing = /No module named ['"]?([\w.]+)/.exec(stderrText)?.[1];
         res.json({
           bridgeAvailable: false,
-          reason: 'Python environment or RAT runtime dependencies are not installed in this container.',
+          reason:
+            execErr.code === 'ENOENT'
+              ? `Python (${pythonRunner.bin}) was not found. Install Python 3, run "uv sync" in the checkout, or set RAT_PYTHON_BIN.`
+              : `The Python that runs rat (${pythonRunner.label}) is missing ${missing ? `the module "${missing}"` : 'a module'}. Run "uv sync" in the checkout, then reload.`,
           command: parsed.command,
           argv: parsed.argv,
           latency_ms: latencyMs,
@@ -592,6 +596,12 @@ export function registerRatCoreExecutionRoutes(
 
       const numericExit =
         typeof execErr.code === 'number' && [0, 1, 2, 3].includes(execErr.code) ? execErr.code : 1;
+      // A traceback's last line says what went wrong; the 20 lines above it buried that in the card.
+      const stderrTrim = stderrText.trim();
+      const headline = /^Traceback \(most recent call last\):/m.test(stderrTrim)
+        ? stderrTrim.split(/\r?\n/).filter((l) => l.trim()).pop() || stderrTrim
+        : stderrTrim;
+      const errorText = headline || execErr.message || 'RAT CLI execution failed.';
       res.json({
         bridgeAvailable: true,
         envelope: {
@@ -600,7 +610,7 @@ export function registerRatCoreExecutionRoutes(
           argv: parsed.argv,
           ok: false,
           exit_code: numericExit,
-          data: { error: stderrText.trim() || execErr.message || 'RAT CLI execution failed.' },
+          data: { error: errorText, ...(stderrTrim && stderrTrim !== errorText ? { stderr: stderrTrim } : {}) },
           view: {
             schema_version: 1,
             artifact_id: `cli:${parsed.command}`,
@@ -611,10 +621,13 @@ export function registerRatCoreExecutionRoutes(
                 type: 'summary',
                 data: {
                   title: numericExit === 3 ? 'Refused by guard' : 'Execution error',
-                  text: stderrText.trim() || execErr.message || 'RAT CLI execution failed.',
+                  text: errorText,
                   badge: `exit ${numericExit}`,
                 },
               },
+              ...(stderrTrim && stderrTrim !== errorText
+                ? [{ type: 'details', data: { title: 'Full error output', content: stderrTrim } }]
+                : []),
             ],
           },
           latency_ms: latencyMs,
