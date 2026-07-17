@@ -47,10 +47,19 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
       const query = typeof body.query === 'string' ? body.query : '';
       // A passage with no text (a scanned page) has nothing to ground an answer; the stub and
       // the model prompt both read p.text, so drop it here and fill the other fields.
-      const passages: AskPassagePayload[] = Array.isArray(body.passages)
-        ? body.passages
-            .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null)
-            .filter((p) => typeof p.text === 'string' && p.text.trim() !== '')
+      // Kept passages remember where they were in the caller's list: the model's primarySourceIndex
+      // counts kept passages, and the panel reads it against the list it sent.
+      const sentIndex: number[] = [];
+      const kept: Array<Record<string, unknown>> = [];
+      (Array.isArray(body.passages) ? body.passages : []).forEach((p: unknown, i) => {
+        if (typeof p !== 'object' || p === null) return;
+        const rec = p as Record<string, unknown>;
+        if (typeof rec.text !== 'string' || rec.text.trim() === '') return;
+        kept.push(rec);
+        sentIndex.push(i);
+      });
+      const passages: AskPassagePayload[] = kept.length
+        ? kept
             .map((p) => ({
               docId: typeof p.docId === 'string' ? p.docId : '',
               docName: typeof p.docName === 'string' && p.docName ? p.docName : 'document',
@@ -72,15 +81,22 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
       const cleanedQuery = query.trim().slice(0, 2000);
       const topPassages = passages.slice(0, 5);
 
+      const toSentIndex = <T extends { primarySourceIndex?: unknown }>(r: T): T => {
+        const i = r.primarySourceIndex;
+        return typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < topPassages.length
+          ? { ...r, primarySourceIndex: sentIndex[i] }
+          : r;
+      };
+
       if (isStubModeEnabled()) {
-        res.json(buildStubAskResult(cleanedQuery, topPassages));
+        res.json(toSentIndex(buildStubAskResult(cleanedQuery, topPassages)));
         return;
       }
 
       const localResult = await tryLocalPythonAsk(cleanedQuery, topPassages);
       if (localResult.ok) {
         res.json({
-          ...localResult.data,
+          ...toSentIndex(localResult.data),
           source: 'local',
           engine: localResult.engine,
           model: localResult.model,
@@ -146,7 +162,7 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
       recordPrepaidUsage('qa', billedTokens, MODEL);
 
       res.json({
-        ...parsed,
+        ...toSentIndex(parsed as { primarySourceIndex?: unknown }),
         source: 'gemini',
         engine: 'gemini',
         model: MODEL,
