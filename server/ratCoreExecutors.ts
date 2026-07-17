@@ -190,6 +190,18 @@ export function parseRatCoreRunBody(rawBody: unknown):
     pinnedAgent = clean;
   }
 
+  // rat races only with two or more lanes; one race lane used to be dropped and the run auto-routed.
+  if (raceAgents.length === 1) {
+    if (pinnedAgent && pinnedAgent !== raceAgents[0]) {
+      return {
+        ok: false,
+        error: `agent "${pinnedAgent}" and the single race lane "${raceAgents[0]}" disagree; give one of them, or two or more race lanes.`,
+      };
+    }
+    pinnedAgent = raceAgents[0];
+    raceAgents.length = 0;
+  }
+
   const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
   const model = rawModel && SAFE_MODEL_SLUG_RE.test(rawModel) ? rawModel : null;
 
