@@ -1,4 +1,5 @@
 import type { SmartNote } from '../types';
+import { foldVietnamese } from './hybridSearch';
 
 export type NoteSortOption = 'updatedAt' | 'createdAt';
 
@@ -62,4 +63,23 @@ export function sortNotes(notes: SmartNote[], sortBy: NoteSortOption): SmartNote
     }
     return a.title.localeCompare(b.title);
   });
+}
+
+/** Accent-free and NFD-safe: "ke hoach" finds "Kế hoạch", like the command palette. */
+export function noteMatchesQuery(note: SmartNote, query: string): boolean {
+  const q = foldVietnamese(query.trim());
+  if (!q) return true;
+  return [note.title, note.content, note.sourceDocName ?? ''].some((field) => foldVietnamese(field).includes(q));
+}
+
+/** A download name that keeps Vietnamese (and other) letters; only separators and symbols become dashes. */
+export function noteExportFileName(title: string): string {
+  const slug = title
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+    .replace(/-+$/, '');
+  return `${slug || 'note'}.md`;
 }

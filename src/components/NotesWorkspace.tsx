@@ -10,7 +10,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { SmartNote } from '../types';
-import { formatNoteDateLabel, sortNotes, type NoteSortOption } from '../engine/noteSorting';
+import {
+  formatNoteDateLabel,
+  noteExportFileName,
+  noteMatchesQuery,
+  sortNotes,
+  type NoteSortOption,
+} from '../engine/noteSorting';
 import { MarkdownPreview } from './MarkdownPreview';
 
 type NoteEditorMode = 'write' | 'split' | 'preview';
@@ -65,15 +71,7 @@ export function NotesWorkspace({
   const [draftTags, setDraftTags] = useState('');
 
   const filtered = useMemo(() => {
-    const matching = notes.filter((n) => {
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        n.title.toLowerCase().includes(q) ||
-        n.content.toLowerCase().includes(q) ||
-        (n.sourceDocName ?? '').toLowerCase().includes(q)
-      );
-    });
+    const matching = notes.filter((n) => noteMatchesQuery(n, search));
     return sortNotes(matching, sortBy);
   }, [notes, search, sortBy]);
 
@@ -93,7 +91,7 @@ export function NotesWorkspace({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${note.title.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]+/gi, '-')}.md`;
+    a.download = noteExportFileName(note.title);
     a.click();
     URL.revokeObjectURL(url);
   }
