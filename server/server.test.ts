@@ -54,7 +54,6 @@ test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and
     prompt: 'check',
     model: 'bad; rm -rf /',
     effort: 'invalid',
-    mode: 'invalid',
   });
   assert.equal(badModel.ok, true);
   if (badModel.ok) {
@@ -62,6 +61,11 @@ test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and
     assert.equal(badModel.effort, 'medium');
     assert.equal(badModel.mode, 'build');
   }
+
+  // A misspelt read-only mode ("pln") used to run as build, the one mode that edits files.
+  const badMode = parseRatCoreRunBody({ prompt: 'check', mode: 'pln' });
+  assert.equal(badMode.ok, false);
+  if (!badMode.ok) assert.match(badMode.error, /"pln".*build, plan, architect, ask/);
 });
 
 test('resolveContainedPath confines relative paths to workspace root', () => {

@@ -208,8 +208,12 @@ export function parseRatCoreRunBody(rawBody: unknown):
   const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : 'medium';
   const effort = ALLOWED_RAT_EFFORTS.has(rawEffort) ? rawEffort : 'medium';
 
-  const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'build';
-  const mode = ALLOWED_RAT_MODES.has(rawMode) ? rawMode : 'build';
+  const rawMode = typeof body.mode === 'string' && body.mode.trim() ? body.mode.trim().toLowerCase() : 'build';
+  // Falling back to build turned a misspelt read-only mode into the one mode that edits files.
+  if (!ALLOWED_RAT_MODES.has(rawMode)) {
+    return { ok: false, error: `Unknown mode "${body.mode}". Use one of: ${[...ALLOWED_RAT_MODES].join(', ')}.` };
+  }
+  const mode = rawMode;
 
   const bypassDiet = body.bypassDiet === true;
 
