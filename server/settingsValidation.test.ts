@@ -67,3 +67,16 @@ test('/api/diet/settings refuses a pause flag that is not a boolean', async (t) 
   const ok = await post('/api/diet/settings', { dietPaused: false });
   assert.equal(ok.status, 200);
 });
+
+// A prepaid meter file that could not be parsed (a write cut off by a crash) was treated as a fresh
+// meter and overwritten on the next save: the whole usage history went, with nothing kept.
+test('an unreadable prepaid meter file is kept aside before it is replaced', async (t) => {
+  const { post, quotaFile } = await serve(t);
+  fs.writeFileSync(quotaFile, '{"balanceTokens": 900000, "usedTokens": 412');
+  const res = await post('/api/quota/prepaid', { topUpTokens: 100_000 });
+  assert.equal(res.status, 200);
+  const dir = path.dirname(quotaFile);
+  const kept = fs.readdirSync(dir).filter((f) => f.startsWith(`${path.basename(quotaFile)}.unreadable-`));
+  assert.equal(kept.length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, kept[0]), 'utf8'), '{"balanceTokens": 900000, "usedTokens": 412');
+});

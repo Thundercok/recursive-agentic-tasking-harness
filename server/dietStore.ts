@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { Express } from 'express';
 import { webStateFile } from './env.ts';
-import type { LocalStoreDeps } from './localStore.ts';
+import { keepUnreadableCopy, type LocalStoreDeps } from './localStore.ts';
 import {
   createEmptyDietLedger,
   mergeDietLedgers,
@@ -19,13 +19,17 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
 }
 
 export function loadWebDietDisk(): TokenDietLedger {
-  if (!fs.existsSync(DIET_STATS_FILE)) {
+  let text: string;
+  try {
+    text = fs.readFileSync(DIET_STATS_FILE, 'utf8');
+  } catch {
     return createEmptyDietLedger();
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(DIET_STATS_FILE, 'utf8')) as Partial<TokenDietLedger>;
+    const raw = JSON.parse(text) as Partial<TokenDietLedger>;
     return mergeDietLedgers(raw, null);
   } catch {
+    keepUnreadableCopy(DIET_STATS_FILE, text, 'Token diet stats file');
     return createEmptyDietLedger();
   }
 }

@@ -18,7 +18,7 @@ test('every Web Desk state file in the checkout is git-ignored', { skip: !isChec
   }
   assert.ok(names.size >= 4, `found ${[...names]}`);
   for (const name of names) {
-    for (const p of [name, `${name}.tmp.123.456`]) {
+    for (const p of [name, `${name}.tmp.123.456`, `${name}.unreadable-2026-01-01T00-00-00-000Z`]) {
       const r = spawnSync('git', ['check-ignore', '-q', p], { cwd: ROOT_DIR });
       assert.equal(r.status, 0, `${p} is not ignored`);
     }

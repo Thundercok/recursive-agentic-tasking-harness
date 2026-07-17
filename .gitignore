@@ -42,7 +42,7 @@ dist-web/
 # Local runtime state & caches
 .rat_prepaid_quota.json
 .rat_workspace.json
-.rat_workspace.json.unreadable-*
+.rat_*.json.unreadable-*
 .rat_diet_stats.json
 # writeJsonAtomic's temp file, left behind if the server dies mid-write
 .rat_*.json.tmp.*

@@ -77,11 +77,14 @@ function createInitialPrepaidState(): PrepaidQuotaDiskState {
 }
 
 function loadPrepaidQuotaDisk(file: string = PREPAID_QUOTA_FILE): PrepaidQuotaDiskState {
-  if (!fs.existsSync(file)) {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
     return createInitialPrepaidState();
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<PrepaidQuotaDiskState>;
+    const raw = JSON.parse(text) as Partial<PrepaidQuotaDiskState>;
     const base = createInitialPrepaidState();
     const balanceTokens =
       typeof raw.balanceTokens === 'number' && Number.isFinite(raw.balanceTokens) && raw.balanceTokens >= 10_000
@@ -112,6 +115,8 @@ function loadPrepaidQuotaDisk(file: string = PREPAID_QUOTA_FILE): PrepaidQuotaDi
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
     };
   } catch {
+    // The next save replaces it with a fresh meter: keep the old one first.
+    keepUnreadableCopy(file, text, 'Prepaid quota file');
     return createInitialPrepaidState();
   }
 }
@@ -194,6 +199,21 @@ function alreadyKept(file: string, raw: string): boolean {
 }
 
 /**
+ * Before a state file that cannot be parsed is read as empty (and then saved over), keep a copy beside
+ * it, named `<file>.unreadable-<time>`, where it can still be recovered by hand. One copy per content.
+ */
+export function keepUnreadableCopy(file: string, raw: string, what: string): void {
+  if (!raw.trim() || alreadyKept(file, raw)) return;
+  const backup = `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  try {
+    fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+    console.error(`${what} could not be read; kept a copy at ${backup}`);
+  } catch (err) {
+    console.error(`${what} could not be read, and keeping a copy failed:`, err);
+  }
+}
+
+/**
  * Reads the workspace file. A file that exists but cannot be read as a workspace reads as missing, and the
  * browser then saves its own copy over it; so first keep the unreadable file beside it, named
  * `<file>.unreadable-<time>`, where it can still be recovered by hand.
@@ -211,15 +231,7 @@ export function readWorkspaceFile(file: string): WorkspaceDiskPayload | null {
   } catch {
     normalized = null;
   }
-  if (normalized === null && raw.trim() && !alreadyKept(file, raw)) {
-    const backup = `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    try {
-      fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
-      console.error(`Workspace file could not be read; kept a copy at ${backup}`);
-    } catch (err) {
-      console.error('Workspace file could not be read, and keeping a copy failed:', err);
-    }
-  }
+  if (normalized === null) keepUnreadableCopy(file, raw, 'Workspace file');
   return normalized;
 }
 
