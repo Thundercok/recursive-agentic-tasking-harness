@@ -21,13 +21,20 @@ import {
 import {
   buildChatStreamPayload,
   buildCoreRunExecutionTrace,
+  checkSlashCommand,
   computeRouteHint,
   consumeChatSseStream,
   readFileAsDataUrl,
   readIndexedDocuments,
+  rewriteComposerPrefix,
 } from './turnExecutionHelpers';
 
 export { computeRouteHint };
+
+const CORE_COMMANDS = [
+  '/build', '/plan', '/architect', '/ask', '/raw', '/race', '/trim', '/handoff', '/vitals', '/history', '/evolve',
+  '/rat', '/p',
+];
 
 const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
@@ -318,11 +325,39 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
   }, []);
 
   const handleSendMessage = useCallback(
-    async (overrideInput?: string) => {
-      const rawInput = (overrideInput ?? composerText).trim();
-      const pendingAttachments = overrideInput ? [] : attachments;
+    async (
+      overrideInput?: string,
+      overrides?: { mode?: RatCoreSessionMode; attachments?: MessageAttachment[] }
+    ): Promise<void> => {
+      const rawInput = rewriteComposerPrefix((overrideInput ?? composerText).trim());
+      const pendingAttachments = overrides?.attachments ?? (overrideInput ? [] : attachments);
+      // `/plan <prompt>` switches mode and runs the prompt in the same call, before the new mode reaches state.
+      const turnMode = overrides?.mode ?? ratCore.sessionMode;
       if (!rawInput && pendingAttachments.length === 0) return;
       if (!activeConversation || isBusy) return;
+
+      // A mistyped or disabled command keeps the draft instead of being sent to the agent as a prompt.
+      const toolCommands = DEFAULT_EXTERNAL_TOOLS.flatMap((t) => t.slashCommands.map((c) => c.cmd.trim()));
+      const enabledCommands = DEFAULT_EXTERNAL_TOOLS.filter((t) => enabledToolIds.includes(t.id)).flatMap((t) =>
+        t.slashCommands.map((c) => c.cmd.trim())
+      );
+      const slashCheck = checkSlashCommand(
+        rawInput,
+        [...CORE_COMMANDS, ...enabledCommands],
+        toolCommands.filter((c) => !enabledCommands.includes(c))
+      );
+      if (slashCheck?.kind === 'typo') {
+        notify(`Unknown command ${rawInput.split(/\s/)[0]}. Did you mean ${slashCheck.suggestion}?`);
+        return;
+      }
+      if (slashCheck?.kind === 'disabled') {
+        notify(`${slashCheck.command} belongs to a tool that is turned off. Enable it in Manage tools.`);
+        return;
+      }
+      if (/^\/race\s*$/i.test(rawInput)) {
+        notify('Add a prompt after /race.');
+        return;
+      }
 
       setExpanded(true);
 
@@ -331,6 +366,12 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         setComposerText('');
         setAttachments([]);
       }
+      // Commands that do not send a prompt hand the staged files back to the composer.
+      const keepStagedFiles = () => {
+        if (pendingAttachments.length > 0) {
+          setAttachments((prev) => [...pendingAttachments, ...prev.filter((a) => !pendingAttachments.includes(a))]);
+        }
+      };
 
       // 1. Inline mode switches (/build, /plan, /architect, /ask [optional prompt])
       const modeMatch = rawInput.match(/^\/(build|plan|architect|ask)(?:\s+([\s\S]+))?$/i);
@@ -340,15 +381,17 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         if (RAT_CORE_MODES.includes(nextMode)) {
           ratCore.setSessionMode(nextMode);
           if (!remainder) {
+            keepStagedFiles();
             notify(`Switched mode to ${nextMode}.`);
             return;
           }
-          void handleSendMessage(remainder);
+          void handleSendMessage(remainder, { mode: nextMode, attachments: pendingAttachments });
           return;
         }
       }
 
       // 2. Quick core drawer & recovery commands
+      if (/^\/(?:handoff|trim|vitals|history|evolve)\b/i.test(rawInput)) keepStagedFiles();
       if (/^\/handoff\b/i.test(rawInput)) {
         void handleRunHandoff();
         return;
@@ -380,6 +423,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         enabledToolIds
       );
       if (toolMatch) {
+        keepStagedFiles();
         if (toolMatch.toolId === 'notes' && toolMatch.command === '/note' && toolMatch.arg) {
           handleCreateNote(deriveConversationTitle(toolMatch.arg), toolMatch.arg, ['Quick note']);
           notify('Saved note to Notes tool.');
@@ -507,7 +551,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             prompt: effectivePrompt,
             agent: shouldRunRace ? undefined : ratCore.pinnedLane,
             raceAgents: shouldRunRace ? raceLanes : undefined,
-            mode: ratCore.sessionMode,
+            mode: turnMode,
             model: ratCore.selectedModel !== 'default' ? ratCore.selectedModel : undefined,
             effort: ratCore.effort,
             bypassDiet: effBypassDiet,
@@ -519,7 +563,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             shouldRunRace,
             raceLanes,
             pinnedLane: ratCore.pinnedLane,
-            sessionMode: ratCore.sessionMode,
+            sessionMode: turnMode,
           });
 
           appendMessageToConversation(convId, {
@@ -558,7 +602,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           stage: 'executing',
           routeKind: 'chat',
           agent: serverModel,
-          routeReason: `${ratCore.sessionMode} mode · streaming`,
+          routeReason: `${turnMode} mode · streaming`,
           escalated: false,
           processStatus: 'running',
           verification: { status: 'unverified', label: 'streaming' },
@@ -579,7 +623,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           body: JSON.stringify({
             messages: historyMessages,
             images: imagePayload,
-            mode: ratCore.sessionMode,
+            mode: turnMode,
             projectName: activeProject?.name,
             bypassDiet: effBypassDiet,
           }),
@@ -635,7 +679,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             stage: m.error ? 'failed' : 'completed',
             routeKind: 'chat',
             agent: streamResult.finalModel,
-            routeReason: effBypassDiet ? `${ratCore.sessionMode} mode · raw` : `${ratCore.sessionMode} mode`,
+            routeReason: effBypassDiet ? `${turnMode} mode · raw` : `${turnMode} mode`,
             escalated: false,
             processStatus: m.error ? 'error' : 'ok',
             seconds,

@@ -38,7 +38,6 @@ const RACE_PREFIX_RE = /^\s*\/race\b/i;
 const NOTE_PREFIX_RE = /^\s*(?:ghi\s*ch[uú]|note)\s*:/i;
 const TRANSLATE_PREFIX_RE = /^\s*(?:d[iị]ch|translate)\s*:/i;
 const SEARCH_PREFIX_RE = /^\s*(?:t[iì]m|search)\s*:/i;
-const AGENT_PREFIX_RE = /^\s*(?:agent\s*:|@agent\b|handoff\s*:)/i;
 
 export function resolveComposerShortcuts(
   input: ResolveComposerShortcutsInput
@@ -160,18 +159,6 @@ export function resolveComposerShortcuts(
       hints: [
         { keys: '↵', label: 'search docs' },
         { keys: 'Esc', label: 'clear' },
-      ],
-    };
-  }
-
-  if (AGENT_PREFIX_RE.test(trimmed)) {
-    return {
-      mode: 'agent',
-      primaryActionLabel: 'Delegate task',
-      primaryShortcut: '↵',
-      hints: [
-        { keys: '↵', label: 'delegate task' },
-        { keys: '⇧↵', label: 'newline' },
       ],
     };
   }

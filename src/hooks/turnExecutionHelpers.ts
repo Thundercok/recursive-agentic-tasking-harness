@@ -242,3 +242,65 @@ export async function consumeChatSseStream(
 
   return { accumulated, finalModel, finalTokens, streamError };
 }
+
+const PREFIX_ROUTES: Array<{ re: RegExp; command: string; bare: string }> = [
+  { re: /^\s*(?:ghi\s*ch[uú]|note)\s*:\s*/i, command: '/note', bare: '/notes' },
+  { re: /^\s*(?:d[iị]ch|translate)\s*:\s*/i, command: '/translate', bare: '/translate' },
+  { re: /^\s*(?:t[iì]m|search)\s*:\s*/i, command: '/docs', bare: '/docs' },
+];
+
+/**
+ * The composer labels "note: …", "ghi chú: …", "dịch: …" and "tìm: …" as Save note / Translate / Search docs,
+ * so send them to those tools instead of to the agent.
+ */
+export function rewriteComposerPrefix(input: string): string {
+  const nfc = input.normalize('NFC');
+  for (const route of PREFIX_ROUTES) {
+    const m = nfc.match(route.re);
+    if (m) {
+      const rest = nfc.slice(m[0].length).trim();
+      return rest ? `${route.command} ${rest}` : route.bare;
+    }
+  }
+  return input;
+}
+
+function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = tmp;
+    }
+  }
+  return prev[b.length];
+}
+
+export type SlashCheck = { kind: 'typo'; suggestion: string } | { kind: 'disabled'; command: string } | null;
+
+/**
+ * A "/word" that is not a command would go to the agent as a prompt (and a pinned lane runs it in build mode).
+ * Catch a command of a disabled tool, and a near-miss of a known command; anything else (/tmp, /usr/...) passes.
+ */
+export function checkSlashCommand(input: string, known: string[], disabled: string[]): SlashCheck {
+  const m = input.trim().match(/^(\/[a-z][a-z-]*)(?=\s|$)/i);
+  if (!m) return null;
+  const cmd = m[1].toLowerCase();
+  const knownSet = new Set(known.map((k) => k.trim().toLowerCase()));
+  if (knownSet.has(cmd)) return null;
+  if (disabled.some((d) => d.trim().toLowerCase() === cmd)) return { kind: 'disabled', command: cmd };
+  let best: string | null = null;
+  let bestDist = Infinity;
+  for (const k of knownSet) {
+    const d = editDistance(cmd, k);
+    if (d < bestDist) {
+      bestDist = d;
+      best = k;
+    }
+  }
+  const limit = cmd.length <= 5 ? 1 : 2;
+  return best && bestDist <= limit ? { kind: 'typo', suggestion: best } : null;
+}
