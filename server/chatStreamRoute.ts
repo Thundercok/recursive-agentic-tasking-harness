@@ -6,7 +6,7 @@ import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
 import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
-import { buildRatCoreRunScript } from './ratCoreExecutors.ts';
+import { AGENT_RUN_TIMEOUT_MS, buildRatCoreRunScript } from './ratCoreExecutors.ts';
 import { normalizeChatBody } from './chatBody.ts';
 import { secretRefusal } from './secretGuard.ts';
 
@@ -124,7 +124,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         const coreFallback = await deps.runRatCorePython(
           coreChatScript,
           { prompt: latestUserMsg, agent: activeLaneHint, workdir: ROOT_DIR, format: 'chat', useWorktree: false, expandAttachments: false },
-          45000,
+          AGENT_RUN_TIMEOUT_MS,
           controller.signal
         );
         if (controller.signal.aborted) return;

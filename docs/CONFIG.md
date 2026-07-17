@@ -6,8 +6,8 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | Variable | Read in |
 |:---|:---|
 | `RAT_AGENT` | `rat/turn_verify.py` |
-| `RAT_AGENTP_HOME` | `server/localPythonAi.ts` |
-| `RAT_AGENTP_PYTHON_BIN` | `server/localPythonAi.test.ts`, `server/localPythonAi.ts`, `server/localPythonAiUtf8.test.ts` |
+| `RAT_AGENTP_HOME` | `server/aiRoutes.ts`, `server/localPythonAi.ts` |
+| `RAT_AGENTP_PYTHON_BIN` | `server/aiRoutes.ts`, `server/aiUnavailable.test.ts`, `server/localPythonAi.test.ts` … |
 | `RAT_ALLOWED_HOSTS` | `server/requestGuard.test.ts`, `server/requestGuard.ts`, `server/requestGuardHosts.test.ts` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | `rat/quota_store.py` |
 | `RAT_BANDIT_COST` | `rat/learned_router.py` |
@@ -48,13 +48,13 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_MAX_MODEL_CALLS` | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | `rat/cost_backfill.py` |
 | `RAT_PREPAID_BALANCE_TOKENS` | `server/localStore.ts` |
-| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/pythonRunner.test.ts`, `server/ratCoreExecutors.ts` |
+| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/pythonRunner.test.ts`, `server/ratCoreExecutionRoutes.ts` … |
 | `RAT_RESOURCE_POLICY` | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | `rat/subchat.py`, `rat/ui/blocks.py` |
 | `RAT_ROUTER` | `rat/commands/cmd_routing.py`, `rat/learned_router.py` |
 | `RAT_STATE_DIR` | `rat/config.py`, `server/debugTerminalPtyRoutes.ts`, `server/prepaidReset.test.ts` … |
 | `RAT_STICKY_ROUTING` | `rat/routing.py` |
-| `RAT_STUB_MODE` | `server/askPassages.test.ts`, `server/badBody.test.ts`, `server/chatStreamCancel.test.ts` … |
+| `RAT_STUB_MODE` | `server/aiUnavailable.test.ts`, `server/askPassages.test.ts`, `server/badBody.test.ts` … |
 | `RAT_SUB_ROTATE_TOKENS` | `rat/subchat.py` |
 | `RAT_TURN_TOKEN_CAP` | `rat/context_controller.py` |
 | `RAT_VERDICT` | `rat/turn_verify.py` |

@@ -96,6 +96,12 @@ export function sanitizeArgv(
 }
 
 export const MAX_RUN_PROMPT_CHARS = 200_000;
+/** How long one agent turn may take, from /api/rat-core/run and from chat's local fallback alike. */
+export const AGENT_RUN_TIMEOUT_MS = 125_000;
+
+function timedOutReason(timeoutMs: number): string {
+  return `rat timed out after ${Math.round(timeoutMs / 100) / 10} s and was stopped.`;
+}
 
 export function parseRatCoreRunBody(rawBody: unknown):
   | {
@@ -210,7 +216,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
 
         const timer = setTimeout(() => {
           killGroup(child);
-          done({ ok: false, reason: 'rat timed out' });
+          done({ ok: false, reason: timedOutReason(timeoutMs) });
         }, timeoutMs);
 
         // setEncoding decodes through a StringDecoder, so a character split across chunks stays whole.
@@ -301,7 +307,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
 
         const timer = setTimeout(() => {
           killGroup(child);
-          done({ ok: false, reason: 'rat timed out' });
+          done({ ok: false, reason: timedOutReason(timeoutMs) });
         }, timeoutMs);
 
         const processLine = (line: string) => {

@@ -4,6 +4,7 @@ import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
 import { runGroup } from './childGroups.ts';
 import {
+  AGENT_RUN_TIMEOUT_MS,
   buildRatCoreRunScript,
   parseRatCoreRunBody,
   sanitizeArgv,
@@ -127,7 +128,7 @@ export function registerRatCoreExecutionRoutes(
     const result = await runRatCorePython(
       script,
       { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
-      125000,
+      AGENT_RUN_TIMEOUT_MS,
       controller.signal
     );
     if (controller.signal.aborted) return;
@@ -217,7 +218,7 @@ export function registerRatCoreExecutionRoutes(
           : evt;
         writeSse('progress', data);
       },
-      125000,
+      AGENT_RUN_TIMEOUT_MS,
       controller.signal
     );
 

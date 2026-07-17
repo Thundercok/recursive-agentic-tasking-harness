@@ -42,7 +42,8 @@ test('timeout ends the rat process and its children', { skip: process.platform =
   const pidFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ratgrp-')), 'pids');
   const { runRatCorePython } = createRatCoreExecutors(null, true);
   const res = await runRatCorePython(script(pidFile), {}, 1500);
-  assert.deepEqual(res, { ok: false, reason: 'rat timed out' });
+  // "rat timed out" alone gave no clue how long it had been given.
+  assert.deepEqual(res, { ok: false, reason: 'rat timed out after 1.5 s and was stopped.' });
   const pids = pidsFrom(pidFile);
   assert.ok(await waitFor(() => pids.every((p) => !alive(p)), 5000), `still alive: ${pids.filter(alive)}`);
 });

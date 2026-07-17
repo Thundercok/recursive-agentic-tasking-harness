@@ -52,3 +52,22 @@ test('without a Gemini key, a failed local rat run reports its own error', async
   assert.equal(timedOut.status, 502);
   assert.match(timedOut.body.error ?? '', /rat timed out/);
 });
+
+// The local agent behind chat got 45 s, while an agent turn from the run route gets 125 s; normal
+// Claude or Gemini CLI turns take longer than 45 s, so chat failed with "rat timed out" where /run worked.
+test('the local agent behind chat gets as long as a run does', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+  let given = 0;
+  await post((async (_s: string, _p: unknown, timeoutMs: number) => {
+    given = timeoutMs;
+    return { ok: true, data: { ok: true, agent: 'claude', response: 'hi', tokens: 3 } };
+  }) as never).catch(() => undefined); // the answer is an event stream, not JSON
+  assert.ok(given >= 125_000, `chat gave the agent ${given} ms`);
+});
