@@ -48,7 +48,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_MAX_MODEL_CALLS` | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | `rat/cost_backfill.py` |
 | `RAT_PREPAID_BALANCE_TOKENS` | `server/localStore.ts` |
-| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/pythonRunner.test.ts`, `server/ratCoreExecutionRoutes.ts` … |
+| `RAT_PYTHON_BIN` | `server/aiRoutes.ts`, `server/healthProbe.test.ts`, `server/pythonRunner.test.ts` … |
 | `RAT_RESOURCE_POLICY` | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | `rat/subchat.py`, `rat/ui/blocks.py` |
 | `RAT_ROUTER` | `rat/commands/cmd_routing.py`, `rat/learned_router.py` |

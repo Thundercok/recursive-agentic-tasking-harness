@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { killGroup, spawnGroup } from './childGroups.ts';
+import { killGroup, runGroup, spawnGroup } from './childGroups.ts';
 import { secretRefusal } from './secretGuard.ts';
 import {
   ALLOWED_RAT_COMMANDS,
@@ -63,6 +63,37 @@ export function detectPythonRunner(
     return { bin: 'python3', baseArgs: ['-m', 'rat'], label: 'python3 -m rat' };
   }
   return null;
+}
+
+export interface PythonBridgeProbe {
+  /** null until the probe has finished. */
+  ok: boolean | null;
+  error?: string;
+}
+
+/**
+ * Whether the runner's Python can import rat at all. Naming a runner is not enough: a RAT_PYTHON_BIN
+ * that does not exist, or a system python3 without rat's dependencies, fails every rat route.
+ */
+export async function probePythonBridge(runner: PythonRunnerConfig | null): Promise<PythonBridgeProbe> {
+  if (!runner) return { ok: false, error: 'No Python runner for rat was found (no rat/ package in the checkout).' };
+  const run = await runGroup(runner.bin, ['-c', 'import rat.cli'], {
+    cwd: ROOT_DIR,
+    timeoutMs: 20_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  if (run.spawnError) {
+    return {
+      ok: false,
+      error: `${runner.bin} could not be started (${run.spawnError.code ?? run.spawnError.message}). Run "uv sync" in the checkout, or set RAT_PYTHON_BIN to a Python 3 that has rat's dependencies.`,
+    };
+  }
+  if (run.timedOut) return { ok: false, error: `${runner.label} took over 20 s to import rat.` };
+  if (run.code !== 0) {
+    const last = run.stderr.trim().split(/\r?\n/).pop() || `exit ${run.code}`;
+    return { ok: false, error: `${runner.label} cannot import rat: ${last}. Run "uv sync" in the checkout.` };
+  }
+  return { ok: true };
 }
 
 export function sanitizeArgv(

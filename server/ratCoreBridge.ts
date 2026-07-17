@@ -5,7 +5,9 @@ import {
   detectPythonRunner,
   hasRatCorePackage,
   parseRatCoreRunBody,
+  probePythonBridge,
   sanitizeArgv,
+  type PythonBridgeProbe,
   type PythonRunnerConfig,
 } from './ratCoreExecutors.ts';
 import { registerRatCoreDiagnosticsRoutes } from './ratCoreDiagnosticsRoutes.ts';
@@ -17,7 +19,9 @@ export {
   detectPythonRunner,
   hasRatCorePackage,
   parseRatCoreRunBody,
+  probePythonBridge,
   sanitizeArgv,
+  type PythonBridgeProbe,
   type PythonRunnerConfig,
 };
 

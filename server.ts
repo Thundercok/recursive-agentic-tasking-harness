@@ -12,7 +12,9 @@ import {
   createRatCoreExecutors,
   detectPythonRunner,
   hasRatCorePackage,
+  probePythonBridge,
   registerRatCoreRoutes,
+  type PythonBridgeProbe,
 } from './server/ratCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
@@ -72,13 +74,20 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   const pythonRunner = detectPythonRunner();
   const hasRatCore = hasRatCorePackage();
   const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
+  // Checked once in the background: health used to call the bridge fine for a Python that does not exist.
+  let pythonBridge: PythonBridgeProbe = { ok: null };
+  void probePythonBridge(pythonRunner).then((probe) => {
+    pythonBridge = probe;
+    if (probe.ok === false && pythonRunner) console.warn(`rat bridge: ${probe.error}`);
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       version: '1.0.0',
       hasGeminiKey: Boolean(getGeminiApiKey()),
-      hasPythonBridge: Boolean(pythonRunner),
+      hasPythonBridge: Boolean(pythonRunner) && pythonBridge.ok !== false,
+      pythonBridge,
       hasRatCore,
       pythonRunner: pythonRunner?.label ?? null,
       workspaceStorage: 'local-file',
