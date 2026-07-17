@@ -52,3 +52,23 @@ test('body errors Express raises itself (charset, encoding) come back as JSON, n
   assert.equal(enc.status, 415);
   assert.match(((await enc.json()) as { error: string }).error, /compress/);
 });
+
+// A body sent as text/plain or a form was never parsed, so the route answered as if the field were
+// missing ("Query is required.", "Prompt is required.") although the caller sent it.
+test('a body that is not JSON is refused with 415 saying to send JSON, not "field is required"', async (t) => {
+  const base = await serve(t, true);
+  const plain = await fetch(`${base}/api/ask`, {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: '{"query":"what is x","passages":[{"text":"x"}]}',
+  });
+  assert.equal(plain.status, 415);
+  assert.match(((await plain.json()) as { error: string }).error, /Content-Type: application\/json/);
+
+  const form = await fetch(`${base}/api/rat-core/run`, { method: 'POST', body: new URLSearchParams({ prompt: 'hi' }) });
+  assert.equal(form.status, 415);
+
+  // No body at all (trim, handoff) is still fine.
+  const empty = await fetch(`${base}/api/stub-mode`, { method: 'POST' });
+  assert.notEqual(empty.status, 415);
+});

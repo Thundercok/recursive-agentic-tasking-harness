@@ -20,6 +20,8 @@ import { isStubModeEnabled, registerStubModeRoutes } from './server/stubMode.ts'
 import { requestGuard } from './server/requestGuard.ts';
 import { killAllGroups } from './server/childGroups.ts';
 
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 export interface CreateAppOptions {
   /** Skip mounting Vite/static frontend serving (useful for API-only tests). */
   apiOnly?: boolean;
@@ -52,6 +54,19 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   });
 
   app.use(requestGuard());
+  // express.json() skips a body of any other type, and the route then said "Prompt is required."
+  // about a prompt the caller did send (as text/plain or a form).
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+    if (hasBody && BODY_METHODS.has(req.method) && !req.is(['application/json', '+json'])) {
+      res.status(415).json({
+        ok: false,
+        error: `Request body must be JSON (got ${req.headers['content-type'] || 'no Content-Type'}). Send it with Content-Type: application/json.`,
+      });
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '12mb' }));
 
   const pythonRunner = detectPythonRunner();
