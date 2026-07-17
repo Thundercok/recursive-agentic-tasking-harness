@@ -66,6 +66,12 @@ export function resolveDebugCwd(
   return { ok: true, absPath: nextAbs, relPath: path.relative(normalizedRoot, nextAbs) || '.' };
 }
 
+export function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return false;
+  const a = addr.startsWith('::ffff:') ? addr.slice(7) : addr;
+  return a === '::1' || /^127\./.test(a);
+}
+
 export function buildSanitizedDebugEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
@@ -345,6 +351,16 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     }
   }, 60_000);
   reaper.unref();
+
+  // The terminal is a shell with no login. A dev desk opened to the network (HOST=0.0.0.0 plus
+  // RAT_ALLOWED_HOSTS) let any machine there start one; only this machine may.
+  app.use('/api/debug/terminal', (req: Request, res: Response, next) => {
+    if (isLoopbackAddress(req.socket.remoteAddress)) {
+      next();
+      return;
+    }
+    res.status(403).json({ ok: false, error: 'The debug terminal only answers on this machine (open the desk via localhost).' });
+  });
 
   app.get('/api/debug/terminal/pty/capabilities', (_req: Request, res: Response) => {
     const cap = detectPtyCapability();
@@ -688,7 +704,10 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
         return;
       }
 
-      if (checkRequest(req.method || 'GET', req.headers, guardConfigFromEnv(), { upgrade: true })) {
+      if (
+        !isLoopbackAddress(req.socket.remoteAddress) ||
+        checkRequest(req.method || 'GET', req.headers, guardConfigFromEnv(), { upgrade: true })
+      ) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
