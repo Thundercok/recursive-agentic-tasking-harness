@@ -241,6 +241,8 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
             return
         old_t = ctx.engine.store.get_chat_title(sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
         next_cid = ctx.engine.store.archive_chat(sel.project_dir, sel.chat_id, ctx.sessions.state)  # type: ignore[attr-defined]
+        # ^O no longer lists an archived chat, so its unread note would sit in the dock for good
+        ctx.sessions.mark_unread(sel.project_dir, sel.chat_id, False)  # type: ignore[attr-defined]
         print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
         if sel.session_key == cur_skey:  # type: ignore[attr-defined]
             ctx.chat_id = next_cid
@@ -448,6 +450,8 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
             return
         old_t = ctx.engine.store.get_chat_title(sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
         next_cid = ctx.engine.store.archive_chat(sel.project_dir, sel.chat_id, ctx.sessions.state)  # type: ignore[attr-defined]
+        # ^O no longer lists an archived chat, so its unread note would sit in the dock for good
+        ctx.sessions.mark_unread(sel.project_dir, sel.chat_id, False)  # type: ignore[attr-defined]
         print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
         if sel.session_key == cur_skey:  # type: ignore[attr-defined]
             ctx.chat_id = next_cid

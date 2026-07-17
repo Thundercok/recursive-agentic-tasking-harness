@@ -103,7 +103,8 @@ def _split_line_range(raw_path: str) -> tuple[str, int | None, int | None]:
     if "-" in span:
         a, b = span.split("-", 1)
         if a.isdigit() and b.isdigit():
-            return base, max(1, int(a)), max(1, int(b))
+            lo, hi = sorted((max(1, int(a)), max(1, int(b))))  # :6-4 means lines 4 to 6, not nothing
+            return base, lo, hi
     elif span.isdigit():
         ln = max(1, int(span))
         return base, max(1, ln - 25), ln + 35
@@ -161,6 +162,9 @@ def _print_file_preview(root: Path, target: Path, start: int | None, end: int | 
         return
     lines = raw.splitlines()
     total = len(lines)
+    if start is not None and start > total:  # printed an empty "L51–10 of 10" block before
+        print(f"{C_WARN}  {root.name}/{rel} has {total} lines; nothing at line {start}{RESET}")
+        return
     s_idx = (start - 1) if start is not None else 0
     e_idx = min(total, end) if end is not None else min(total, s_idx + _DEFAULT_MAX_LINES)
     s_idx = max(0, min(s_idx, total))
