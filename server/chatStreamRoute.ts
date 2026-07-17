@@ -37,9 +37,17 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       return;
     }
 
-    // The newest message is what the user just typed: a key in it goes nowhere.
+    // The newest message is what the user just typed. History ending with the model's reply sent that
+    // reply to the local agent as the prompt.
     const newest = cleanedMessages[cleanedMessages.length - 1];
-    const secret = newest.role === 'user' ? secretRefusal(newest.content) : null;
+    // An image sent with no text leaves the history ending with the model; the image is the new turn.
+    const sendsFiles = [body.images, body.attachments, body.textExcerpts].some((a) => Array.isArray(a) && a.length > 0);
+    if (newest.role !== 'user' && !sendsFiles) {
+      res.status(400).json({ error: "The last message must be the user's; this history ends with the assistant's reply." });
+      return;
+    }
+    // A key in it goes nowhere.
+    const secret = secretRefusal(newest.content);
     if (secret) {
       res.status(400).json({ code: 'SECRET_IN_PROMPT', error: secret });
       return;
