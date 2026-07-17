@@ -117,3 +117,20 @@ def test_help_with_a_command_name_explains_that_command(ctx, capsys) -> None:
 def test_help_with_an_unknown_name_says_so(ctx, capsys) -> None:
     assert dispatch_command("/help frobnicate", ctx).handled
     assert "no command matches" in capsys.readouterr().out
+
+
+def test_search_finds_an_earlier_turn_in_any_chat(ctx, capsys) -> None:
+    from rat.store import SessionTurn
+
+    ctx.engine.store.append_turn(ctx.cwd, SessionTurn.make("claude", "why does đăng nhập fail", "the cookie expired",
+                                                          "verified"), chat_id="c-old")
+    assert dispatch_command("/search cookie", ctx).handled
+    out = capsys.readouterr().out
+    assert "cookie expired" in out and "turn 1" in out
+
+
+def test_search_with_no_hit_or_no_words_says_so(ctx, capsys) -> None:
+    dispatch_command("/search nothinglikethis", ctx)
+    assert "no match" in capsys.readouterr().out
+    dispatch_command("/search", ctx)
+    assert "usage: /search" in capsys.readouterr().out

@@ -203,12 +203,42 @@ def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
     return out
 
 
+_ON_OFF = ("on", "off", "status")
+
+
+def _arg_choices(cmd: str) -> tuple[str, ...]:
+    """Words a command takes as its first argument, for completion."""
+    from rat.lanes import LANES
+
+    lanes = ("auto", *(ln.name for ln in LANES if ln.pickable))
+    return {
+        "/mode": tuple(m for m, _ in AGENT_MODES), "/effort": EFFORT_LEVELS, "/agent": lanes, "/a": lanes,
+        "/route": lanes, "/race": (), "/dock": ("compact", "full"), "/turbo": _ON_OFF, "/assist": _ON_OFF,
+        "/lean": _ON_OFF, "/diet": ("on", "off", "reset"), "/check": ("run", "last", "off"),
+        "/budget": ("off", "mode", "lane"), "/queue": ("add", "steer", "run", "rm", "clear"),
+        "/chats": ("archived", "recall", "unarchive", "list", "new"), "/c": ("archived", "recall", "unarchive", "list", "new"),
+        "/fix-chat": ("health", "trim", "rewind", "handoff", "plan"), "/env": ("set", "rm", "edit"),
+        "/state": ("+rule", "+dec", "+task", "done"), "/p": ("add", "rm"), "/log": ("all",),
+        "/cost": ("backfill", "resets"), "/brainstorm": ("back", "promote"),
+        "/help": tuple(c[1:] for c, _ in SLASH_COMMANDS if " " not in c),
+    }.get(cmd, ())
+
+
 def _build_completer():
     from prompt_toolkit.completion import Completer, Completion
 
     class _WakeupCompleter(Completer):
         def get_completions(self, document, complete_event):
             text = document.text_before_cursor
+            if text.startswith("/") and " " in text:
+                # An argument: offering command names here replaced "/agent cl" with "/agent" on Tab
+                head, _, arg = text.partition(" ")
+                if " " in arg.strip():
+                    return
+                for val in _arg_choices(head.lower()):
+                    if val.startswith(arg.lower()) and val != arg:
+                        yield Completion(val, start_position=-len(arg))
+                return
             if text.startswith("/"):
                 from rat.picker import fuzzy_match_score
 

@@ -76,6 +76,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/archive", "archive this chat (it can be restored)"),
     ("/archived", "browse, restore or reuse archived chats"),
     ("/unarchive", "restore the last archived chat"),
+    ("/search", "find words in this project's chats, archived chats and notes (/search [--all] <words>)"),
     ("/recall", "bring an archived chat's context into this one (/recall [words])"),
     ("/rename", "rename this chat"),
     ("/quota", "quota screen: left, reset and recovery time (sync or set by hand)"),
