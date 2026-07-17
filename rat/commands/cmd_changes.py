@@ -73,7 +73,9 @@ def _cmd_open(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat.commands.open_file import run_open
 
     last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
-    target_arg = line.partition(" ")[2].strip()
+    from rat.commands.helpers import typed_path
+
+    target_arg = typed_path(line.partition(" ")[2])
     run_open(target_arg, last[-1].diff if last else "", ctx.cwd)
     return CommandResult()
 

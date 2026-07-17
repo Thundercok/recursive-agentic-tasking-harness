@@ -13,7 +13,7 @@ from rat import envfile
 from rat.commands import (  # noqa: F401
     cmd_changes, cmd_env, cmd_projects, cmd_replay, cmd_routing, cmd_session, cmd_settings, find_file, pickers,
 )
-from rat.commands.helpers import run_inline_shell
+from rat.commands.helpers import run_inline_shell, typed_path
 from rat.commands.registry import command_failed, find_async_handler, run_registered
 from rat.commands.types import CommandContext, CommandResult
 from rat.style import C_ERROR, C_MUTED, C_WARN, RESET
@@ -39,7 +39,7 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
     if line.startswith("!"):
         bang = line[1:].strip()
         if bang == "cd" or bang.startswith("cd "):
-            target = Path(bang[2:].strip() or "~").expanduser()
+            target = Path(typed_path(bang[2:]) or "~").expanduser()  # !cd "my dir" as in a shell
             target = target if target.is_absolute() else ctx.cwd / target
             if target.is_dir():
                 os.chdir(target.resolve())

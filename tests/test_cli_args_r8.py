@@ -198,3 +198,36 @@ def test_projects_range_written_backwards_shows_those_lines(ctx, capsys) -> None
     dispatch_command(f"/projects {ctx.cwd.name} ten.txt:6-4", ctx)
     out = capsys.readouterr().out
     assert "l4" in out and "l6" in out and "l7" not in out
+
+
+@pytest.mark.parametrize("typed", ["'{d}'", '"{d}"', "{esc}"])
+def test_cd_takes_a_quoted_or_escaped_folder_as_dragged_into_the_terminal(ctx, typed, monkeypatch) -> None:
+    folder = ctx.cwd / "my project"
+    folder.mkdir()
+    monkeypatch.chdir(ctx.cwd)
+    arg = typed.format(d=str(folder), esc=str(folder).replace(" ", "\\ "))
+    dispatch_command(f"/cd {arg}", ctx)
+    assert ctx.cwd == folder.resolve()
+
+
+def test_bang_cd_and_p_add_take_a_quoted_folder(ctx, monkeypatch) -> None:
+    folder = ctx.cwd / "my project"
+    folder.mkdir()
+    monkeypatch.chdir(ctx.cwd)
+    start = ctx.cwd
+    dispatch_command('!cd "my project"', ctx)
+    assert ctx.cwd == folder.resolve()
+    ctx.cwd = start
+    dispatch_command(f"/p add '{folder}'", ctx)
+    assert ctx.cwd == folder.resolve()
+
+
+def test_open_takes_a_quoted_file_name(ctx, monkeypatch) -> None:
+    from rat.commands import open_file
+
+    (ctx.cwd / "my file.py").write_text("x = 1\n")
+    ran: list[list[str]] = []
+    monkeypatch.setenv("EDITOR", "vi")
+    monkeypatch.setattr(open_file.subprocess, "run", lambda cmd, **k: ran.append(cmd))
+    dispatch_command("/open 'my file.py'", ctx)
+    assert ran and ran[0][-1] == "my file.py"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,6 +11,17 @@ from rat.commands.table import SLASH_COMMANDS
 from rat.session import SessionManager
 from rat.ui import AGENT_MODES, EFFORT_LEVELS, RUNTIME_MODELS
 from rat.style import C_ACCENT, C_MUTED, C_WARN, RESET
+
+
+def typed_path(raw: str) -> str:
+    """A path as typed or dragged into the terminal: 'quoted', "quoted" or with backslash-escaped spaces
+    (my\\ project). A name that exists as typed is kept as it is."""
+    s = raw.strip()
+    if not s or Path(s).expanduser().exists():
+        return s
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+        return s[1:-1]
+    return re.sub(r"\\(.)", r"\1", s) if "\\" in s else s
 
 
 def _short_cwd_for(p: Path) -> str:

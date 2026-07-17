@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 from rat.pastes import collapse
-from rat.commands.helpers import _short_cwd_for
+from rat.commands.helpers import _short_cwd_for, typed_path
 from rat.commands.pickers import pick_and_switch_session, pick_project
 from rat.commands.types import CommandContext, CommandResult
 from rat.ledger import StateEvent
@@ -40,7 +40,7 @@ def _cmd_clear(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/cd", args=("/cd",))
 def _cmd_cd(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    arg = line[4:].strip()
+    arg = typed_path(line[4:])
     if not arg:
         print(f"{C_WARN}  usage: /cd <folder>{RESET}")
         return CommandResult()
@@ -87,7 +87,7 @@ def _cmd_p_args(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     arg = line.split(maxsplit=1)[1].strip()
     if arg == "add" or arg.startswith("add "):
-        raw_p = arg[3:].strip()
+        raw_p = typed_path(arg[3:])
         target_p = Path(raw_p).expanduser() if raw_p else ctx.cwd
         try:
             added = store.add_project(target_p, ctx.sessions.state)
