@@ -76,6 +76,21 @@ export function parseSlashCommandArgv(rawCommand: string): string[] {
   return tokens.length > 0 ? tokens : ['help'];
 }
 
+const MAX_OUTPUT_LINES = 120;
+
+/** CLI output as table rows: keeps indentation, drops blank lines, and says how many lines were cut. */
+function outputLinesToRows(text: string): string[][] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  const rows = lines.slice(0, MAX_OUTPUT_LINES).map((line, i) => [String(i + 1), line]);
+  if (lines.length > MAX_OUTPUT_LINES) {
+    rows.push(['…', `${lines.length - MAX_OUTPUT_LINES} more lines not shown (run the command in a terminal for the full output)`]);
+  }
+  return rows;
+}
+
 function normalizeExitCode(code: unknown, ok: boolean): 0 | 1 | 2 | 3 {
   const n = Number(code);
   if (n === 0 || n === 1 || n === 2 || n === 3) return n;
@@ -138,13 +153,10 @@ export function parseRatCliEnvelope(
       const bTitle = typeof bData.title === 'string' ? bData.title.trim() : 'Details';
       const content = typeof bData.content === 'string' ? bData.content.trim() : '';
       if (content) {
-        const lines = content
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (lines.length > 1) {
+        const lineRows = outputLinesToRows(content);
+        if (lineRows.length > 1) {
           columns = ['Line', 'CLI Output'];
-          rows = lines.slice(0, 24).map((line, i) => [String(i + 1), line]);
+          rows = lineRows;
         } else {
           rows.push([bTitle, content]);
         }
@@ -180,13 +192,8 @@ export function parseRatCliEnvelope(
     const entries = Object.entries(data);
     if (entries.length > 0) {
       if (typeof data.stdout === 'string' && data.stdout.trim()) {
-        const lines = data.stdout
-          .trim()
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
         columns = ['Line', 'CLI Output'];
-        rows = lines.slice(0, 24).map((line, idx) => [String(idx + 1), line]);
+        rows = outputLinesToRows(data.stdout);
       } else {
         columns = ['Field', 'Value'];
         rows = entries.slice(0, 20).map(([k, v]) => [k, stringifyCell(v)]);
@@ -319,6 +326,19 @@ export function executeSlashCommand(
       };
     }
 
+    if (documents.length === 0) {
+      return {
+        command: `/rat search ${query}`,
+        title: `Hybrid Search: "${query}"`,
+        summary: 'No documents are indexed yet. Open /docs to add PDFs or Markdown files, then search again.',
+        columns: ['Next step', 'Command'],
+        rows: [['Index documents', '/docs']],
+        actions: [{ label: 'Workspace status', command: '/rat status' }],
+        source: 'browser-fallback',
+        exitCode: 0,
+      };
+    }
+
     const hits = hybridSearchPages(documents, query, { limit: 6 });
     return {
       command: `/rat search ${query}`,
@@ -390,10 +410,13 @@ export function executeSlashCommand(
     };
   }
 
+  const unknown = cleaned !== '' && cmd !== 'help';
   return {
-    command: '/rat help',
-    title: 'RAT Command Guide',
-    summary: 'Ask a direct engineering question, switch modes, race lanes, or invoke local commands.',
+    command: unknown ? `/rat ${cmd}` : '/rat help',
+    title: unknown ? `Could not run /rat ${cmd}` : 'RAT Command Guide',
+    summary: unknown
+      ? `"/rat ${cmd}" did not run: the local RAT CLI bridge is not reachable, and the browser only knows status, search, dedup, tools and help.`
+      : 'Ask a direct engineering question, switch modes, race lanes, or invoke local commands.',
     columns: ['Command', 'Description'],
     rows: [
       ['/build · /plan · /architect · /ask', 'Switch session mode (Shift+Tab cycles modes in the composer)'],
@@ -409,7 +432,7 @@ export function executeSlashCommand(
       { label: 'List commands', command: '/rat tools' },
     ],
     source: 'browser-fallback',
-    exitCode: 0,
+    exitCode: unknown ? 2 : 0,
   };
 }
 
