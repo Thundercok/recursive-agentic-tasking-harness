@@ -213,8 +213,21 @@ export function registerRatCoreDiagnosticsRoutes(
   // 1b. Live model catalog from rat.models
   app.get('/api/rat-core/models', async (req, res) => {
     const rawAgent =
-      typeof req.query.agent === 'string' ? req.query.agent.trim().toLowerCase() : 'agy-claude';
-    const agent = ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : 'agy-claude';
+      typeof req.query.agent === 'string' && req.query.agent.trim()
+        ? req.query.agent.trim().toLowerCase()
+        : 'agy-claude';
+    // An unknown agent used to get agy-claude's list back, labelled agy-claude.
+    if (!ALLOWED_RAT_CORE_AGENTS.has(rawAgent)) {
+      res.status(400).json({
+        ok: false,
+        available: true,
+        agent: rawAgent,
+        models: [],
+        error: `Unknown agent "${rawAgent}". Known agents: ${[...ALLOWED_RAT_CORE_AGENTS].join(', ')}.`,
+      });
+      return;
+    }
+    const agent = rawAgent;
 
     const script = [
       'import json, sys',
@@ -337,6 +350,11 @@ export function registerRatCoreDiagnosticsRoutes(
     const result = await runRatCorePython(script, { taskId }, 6000);
     if (!result.ok) {
       res.json({ ok: false, error: result.reason });
+      return;
+    }
+    const data = result.data as { ok?: boolean; error?: unknown };
+    if (data.ok === false && data.error === 'Raw log not found') {
+      res.status(404).json({ ...data, error: `Raw log not found for task "${taskId}" (it may have been pruned).` });
       return;
     }
     res.json(result.data);
