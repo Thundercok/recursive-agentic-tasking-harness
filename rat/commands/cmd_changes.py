@@ -58,8 +58,8 @@ def _cmd_diff(line: str, ctx: CommandContext) -> CommandResult | None:
     diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
     root = git_toplevel(ctx.cwd) if not diff_txt else None
     if root is not None:
-        proc = subprocess.run(["git", "diff"], cwd=str(root), capture_output=True, text=True, check=False)
-        diff_txt = proc.stdout.strip()
+        # Staged changes and new files too: plain `git diff` said "no diff" for a tree with only those
+        diff_txt = review_diff(root)
     if diff_txt:
         _print_color_diff(diff_txt)
     else:

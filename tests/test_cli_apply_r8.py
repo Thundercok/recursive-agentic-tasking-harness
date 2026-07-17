@@ -65,3 +65,14 @@ def test_apply_runs_before_apply_hooks_and_stops_when_one_fails(tmp_path, repo, 
     assert (root / "top.txt").read_text() == "a\n"
     assert "lint" in capsys.readouterr().out
     assert ctx.sessions.get_last_worktree(ctx.cwd, ctx.chat_id) is not None
+
+
+def test_diff_shows_staged_and_new_files_when_the_last_turn_changed_nothing(tmp_path, repo, capsys) -> None:
+    root, _ = repo
+    (root / "top.txt").write_text("staged\n")
+    _git(root, "add", "top.txt")
+    (root / "new.txt").write_text("brand new\n")
+    ctx = _ctx(tmp_path, root)
+    dispatch_command("/diff", ctx)
+    out = capsys.readouterr().out
+    assert "+staged" in out and "+brand new" in out
