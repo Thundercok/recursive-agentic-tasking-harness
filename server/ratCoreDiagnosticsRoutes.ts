@@ -112,8 +112,10 @@ export function registerRatCoreDiagnosticsRoutes(
 
     if (!result.ok) {
       if (hasGeminiApi) {
+        // Gemini stands in, but say why the local lanes are gone.
         res.json({
           available: true,
+          reason: `Local rat unavailable: ${result.reason}`,
           auto_triage: false,
           local_model: MODEL,
           credits: null,
@@ -123,7 +125,7 @@ export function registerRatCoreDiagnosticsRoutes(
           diet_savings: webDiet,
           route: {
             agent: 'gemini',
-            reason: `Server Gemini API (${MODEL})`,
+            reason: `Server Gemini API (${MODEL}); local rat unavailable: ${result.reason}`,
             triaged_local: false,
           },
           runtimes: [
