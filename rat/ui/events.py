@@ -292,7 +292,9 @@ class ShellEventView:
                     clean_resp = _plain_stdout_fallback(turns[-1].response)
                     if clean_resp:
                         write_fn(f"\n{render_reply_ansi(clean_resp, cwd=project_dir)}")
-                    write_fn(f"\n  {C_OK}✓{RESET} {C_TEXT}{turns[-1].agent}{RESET}")
+                    v = turns[-1].verdict  # a failed turn was shown with a green tick too
+                    icon = f"{C_OK}✓" if v == "verified" else (f"{C_WARN}◐" if v == "low" else f"{C_ERROR}✕")
+                    write_fn(f"\n  {icon}{RESET} {C_TEXT}{turns[-1].agent}{RESET}  {C_MUTED}{v}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
             if last_turns and last_turns[-1].response.strip():

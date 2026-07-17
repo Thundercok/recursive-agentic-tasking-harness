@@ -29,3 +29,20 @@ def test_archiving_an_unread_chat_from_the_switcher_clears_unread(tmp_path: Path
     pickers.pick_and_switch_session(ctx)
     assert [c.chat_id for c in eng.store.list_archived_chats(proj)] == [other]
     assert sm.unread_count() == 0
+
+
+def test_an_unread_failed_turn_is_not_shown_with_a_green_tick(tmp_path: Path) -> None:
+    import re
+
+    proj = tmp_path / "p"
+    proj.mkdir()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store, eng.store.load_state())
+    rt = ExecutionManager(eng, sm)
+    view = ShellEventView(eng, sm, rt)
+    eng.store.append_turn(proj, SessionTurn.make("claude", "fix it", "it crashed", "rejected"), chat_id="c1")
+    sm.mark_unread(proj, "c1", True)  # e.g. after a restart: the finished event is gone, the flag is not
+    out: list[str] = []
+    view.enter_session(proj, "c1", out.append)
+    text = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(out))
+    assert "✓ claude" not in text and "✕ claude" in text

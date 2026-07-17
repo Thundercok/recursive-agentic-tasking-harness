@@ -269,6 +269,32 @@ def _cmd_recall(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/search", args=("/search",))
+def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Full-text search over this project's chats, archived ones and their notes (`--all`: every project).
+    rat.search was written for this, but no command called it."""
+    from rat.search import search_history
+
+    q = line[len("/search"):].strip()
+    all_projects = q.startswith("--all")
+    q = q[len("--all"):].strip() if all_projects else q
+    if not q:
+        print(f"{C_MUTED}  usage: /search [--all] <words>   (chats, archived chats and notes){RESET}")
+        return CommandResult()
+    hits = search_history(ctx.engine.store, ctx.cwd, q, all_projects=all_projects, limit=10)
+    if not hits:
+        print(f"{C_MUTED}  no match for `{q}`{' in any project' if all_projects else ' in this project (--all: every project)'}{RESET}")
+        return CommandResult()
+    for h in hits:
+        where = f"turn {h.turn_index}" if h.turn_index else h.source_kind.removeprefix("ledger:")
+        proj = f"{h.project_dir.name}/" if all_projects else ""
+        arch = " (archived)" if h.archived else ""
+        print(f"  {C_ACCENT}{proj}{h.chat_title[:40]}{RESET} {C_MUTED}· {where}{arch} · {h.chat_id}{RESET}")
+        print(f"    {h.snippet}")
+    print(f"{C_MUTED}  /c <chat id> opens one · /recall <words> pulls an archived one into this chat{RESET}")
+    return CommandResult()
+
+
 @command("/unarchive")
 def _cmd_unarchive(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
