@@ -24,3 +24,10 @@ def test_known_arguments_are_completed_in_place() -> None:
 
 def test_command_names_still_complete() -> None:
     assert ("/model", -4) in _comps("/mod")
+
+
+def test_at_file_completes_inside_a_command_prompt(tmp_path, monkeypatch) -> None:
+    (tmp_path / "login_page.py").write_text("x = 1\n")
+    monkeypatch.chdir(tmp_path)
+    for text in ("/plan fix @login", "/ask why does @login", "/raw @login"):
+        assert any(t == "@login_page.py" for t, _ in _comps(text)), text

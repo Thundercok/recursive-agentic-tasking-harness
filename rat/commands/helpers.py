@@ -230,7 +230,8 @@ def _build_completer():
     class _WakeupCompleter(Completer):
         def get_completions(self, document, complete_event):
             text = document.text_before_cursor
-            if text.startswith("/") and " " in text:
+            at_ref = document.get_word_before_cursor(WORD=True).startswith("@")
+            if text.startswith("/") and " " in text and not at_ref:
                 # An argument: offering command names here replaced "/agent cl" with "/agent" on Tab
                 head, _, arg = text.partition(" ")
                 if " " in arg.strip():
@@ -239,7 +240,7 @@ def _build_completer():
                     if val.startswith(arg.lower()) and val != arg:
                         yield Completion(val, start_position=-len(arg))
                 return
-            if text.startswith("/"):
+            if text.startswith("/") and not at_ref:  # "/plan fix @lo" still completes the file
                 from rat.picker import fuzzy_match_score
 
                 low = text.lower()
