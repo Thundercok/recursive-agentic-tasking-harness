@@ -20,6 +20,7 @@ import {
   serializeWorkspaceForExport,
   type WorkspaceSyncState,
 } from '../engine/workspaceSync';
+import { createDebouncedTask } from '../engine/debouncedTask';
 
 const STORAGE_NOTES_KEY = 'rat_desk_notes_v1';
 
@@ -153,10 +154,27 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
     };
   }, [notify, pushToServer]);
 
-  // Always mirror locally to browser storage for instant cold-boot & offline fallback
+  // Mirror locally to browser storage for instant cold-boot & offline fallback. A streaming reply changes the
+  // workspace on every token, and each write stringifies every thread, so wait for a pause (and flush on pagehide).
+  const localMirrorRef = useRef<ReturnType<typeof createDebouncedTask<WorkspaceSnapshot>> | null>(null);
+  if (localMirrorRef.current === null) {
+    localMirrorRef.current = createDebouncedTask<WorkspaceSnapshot>((snap) => {
+      saveWorkspaceSnapshot(snap);
+    }, 400);
+  }
   useEffect(() => {
-    saveWorkspaceSnapshot(workspace);
+    localMirrorRef.current?.schedule(workspace);
   }, [workspace]);
+  useEffect(() => {
+    const flush = () => localMirrorRef.current?.flush();
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      flush();
+    };
+  }, []);
 
   useEffect(() => {
     saveStoredNotes(notes);
