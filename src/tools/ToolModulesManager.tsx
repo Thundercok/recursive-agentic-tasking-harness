@@ -67,6 +67,7 @@ export function ToolModulesManager({
                   type="button"
                   role="switch"
                   aria-checked={enabled}
+                  aria-label={`${tool.name} tool`}
                   data-testid={`tool-toggle-${tool.id}`}
                   onClick={() => onToggleTool(tool.id)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
