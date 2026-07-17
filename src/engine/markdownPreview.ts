@@ -248,8 +248,32 @@ const KEYWORDS = new Set([
   'select', 'where', 'limit', 'order', 'group', 'echo', 'fi', 'then', 'done', 'do',
 ]);
 
-const CODE_TOKEN_RE =
-  /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Z][A-Za-z0-9_]*\b|\b[a-zA-Z_][a-zA-Z0-9_]*(?=\s*\()|\b[a-zA-Z_][a-zA-Z0-9_]*\b)/gm;
+const CODE_TOKEN_BODY =
+  '"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|`(?:\\\\.|[^`\\\\])*`|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Z][A-Za-z0-9_]*\\b|\\b[a-zA-Z_][a-zA-Z0-9_]*(?=\\s*\\()|\\b[a-zA-Z_][a-zA-Z0-9_]*\\b';
+
+// `//` is floor division in Python and `#` is a private field in JS/TS, so only take the comment markers a language has.
+const HASH_ONLY_LANGS = new Set([
+  'python', 'py', 'sh', 'bash', 'shell', 'zsh', 'fish', 'console', 'ruby', 'rb', 'yaml', 'yml', 'toml',
+  'perl', 'r', 'makefile', 'make', 'dockerfile', 'ini', 'conf', 'nginx', 'powershell', 'ps1', 'elixir', 'nim',
+]);
+const SLASH_ONLY_LANGS = new Set([
+  'js', 'jsx', 'ts', 'tsx', 'javascript', 'typescript', 'mjs', 'cjs', 'json', 'jsonc', 'rust', 'rs', 'go',
+  'java', 'kotlin', 'kt', 'swift', 'scala', 'dart', 'c', 'h', 'cpp', 'c++', 'cc', 'hpp', 'cs', 'c#', 'php',
+  'css', 'scss', 'less', 'html', 'zig', 'sol', 'groovy',
+]);
+
+const codeTokenReCache = new Map<string, RegExp>();
+
+function codeTokenRe(lang: string): RegExp {
+  const cached = codeTokenReCache.get(lang);
+  if (cached) return cached;
+  const markers: string[] = [];
+  if (!HASH_ONLY_LANGS.has(lang)) markers.push('\\/\\/.*$');
+  if (!SLASH_ONLY_LANGS.has(lang)) markers.push('#.*$');
+  const re = new RegExp(`(${[...markers, CODE_TOKEN_BODY].join('|')})`, 'gm');
+  codeTokenReCache.set(lang, re);
+  return re;
+}
 
 export function tokenizeCodeLine(line: string, language: string): SyntaxToken[] {
   const lang = language.toLowerCase();
@@ -258,14 +282,14 @@ export function tokenizeCodeLine(line: string, language: string): SyntaxToken[] 
   const tokens: SyntaxToken[] = [];
   let last = 0;
 
-  for (const match of line.matchAll(CODE_TOKEN_RE)) {
+  for (const match of line.matchAll(codeTokenRe(lang))) {
     const idx = match.index ?? 0;
     if (idx > last) {
       tokens.push({ kind: 'plain', text: line.slice(last, idx) });
     }
     const raw = match[0];
 
-    if (raw.startsWith('//') || (raw.startsWith('#') && !['css', 'html'].includes(lang))) {
+    if (raw.startsWith('//') || raw.startsWith('#')) {
       tokens.push({ kind: 'comment', text: raw });
     } else if (raw.startsWith('"') || raw.startsWith("'") || raw.startsWith('`')) {
       tokens.push({ kind: 'string', text: raw });
