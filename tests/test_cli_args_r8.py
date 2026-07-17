@@ -184,3 +184,17 @@ def test_quota_credits_refuses_a_negative_amount(ctx, capsys) -> None:
     dispatch_command("/quota credits -5", ctx)
     assert ctx.engine.store.read_credits() == before
     assert "invalid credit number" in capsys.readouterr().out
+
+
+def test_projects_range_past_the_end_says_how_long_the_file_is(ctx, capsys) -> None:
+    (ctx.cwd / "ten.txt").write_text("\n".join(f"l{i}" for i in range(1, 11)) + "\n")
+    dispatch_command(f"/projects {ctx.cwd.name} ten.txt:50-60", ctx)
+    out = capsys.readouterr().out
+    assert "L11–10" not in out and "has 10 lines" in out
+
+
+def test_projects_range_written_backwards_shows_those_lines(ctx, capsys) -> None:
+    (ctx.cwd / "ten.txt").write_text("\n".join(f"l{i}" for i in range(1, 11)) + "\n")
+    dispatch_command(f"/projects {ctx.cwd.name} ten.txt:6-4", ctx)
+    out = capsys.readouterr().out
+    assert "l4" in out and "l6" in out and "l7" not in out
