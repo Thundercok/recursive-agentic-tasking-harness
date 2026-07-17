@@ -208,10 +208,11 @@ export function applySgrParams(
   return next;
 }
 
-// Matches SGR (\x1b[...m), non-SGR CSI (\x1b[...X), OSC (\x1b]...BEL/ST), and 2-byte ESC sequences
+// Matches SGR (\x1b[...m), non-SGR CSI (\x1b[...X), OSC (\x1b]...BEL/ST), charset designations
+// (\x1b(B from tput sgr0), 2-byte ESC sequences (\x1b7/\x1b8 cursor save/restore, \x1b= keypad), and a lone ESC.
 const ANSI_TOKEN_RE =
   // eslint-disable-next-line no-control-regex
-  /\x1b\[([0-9;:]*)m|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+  /\x1b\[([0-9;:]*)m|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-?@-Z\\-_`-~]|\x1b/g;
 
 function buildSpan(text: string, state: AnsiStyleState, theme: AnsiTheme): AnsiSpan {
   const fg = state.inverse ? state.bg ?? DEFAULT_BG[theme] : state.fg;
