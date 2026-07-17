@@ -23,6 +23,8 @@ export interface AiRoutesDeps {
   ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
   /** Tests inject a fake Gemini client; production uses getAiClient(). */
   getAiClient?: () => Pick<ReturnType<typeof getAiClient>, 'models'>;
+  /** Give up on a Gemini chat stream that sends nothing for this long (default 90 s). */
+  streamIdleMs?: number;
 }
 
 const MAX_TRANSLATE_CHARS = 12000;

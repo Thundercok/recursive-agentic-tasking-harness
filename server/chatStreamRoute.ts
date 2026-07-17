@@ -249,14 +249,45 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       let reportedTokens = 0;
       let cachedTokens = 0;
 
-      const streamFromModel = async (targetModel: string) => {
-        const stream = await ai.models.generateContentStream({
-          model: targetModel,
-          contents: dietRes.contents,
-          config: { systemInstruction: dietRes.systemInstruction },
+      // A stalled upstream used to leave the chat spinning forever: give up after streamIdleMs of silence.
+      const idleMs = deps.streamIdleMs ?? 90_000;
+      const upstream = new AbortController();
+      res.on('close', () => upstream.abort());
+      const withinIdle = <T,>(p: Promise<T>): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            upstream.abort();
+            reject(new Error(`Gemini stopped sending for ${Math.round(idleMs / 100) / 10} s; the answer was cut off. Try again.`));
+          }, idleMs);
+          p.then(
+            (v) => {
+              clearTimeout(timer);
+              resolve(v);
+            },
+            (e) => {
+              clearTimeout(timer);
+              reject(e);
+            }
+          );
         });
-        for await (const chunk of stream) {
-          if (clientDisconnected || res.writableEnded) break;
+
+      const streamFromModel = async (targetModel: string) => {
+        const stream = await withinIdle(
+          ai.models.generateContentStream({
+            model: targetModel,
+            contents: dietRes.contents,
+            config: { systemInstruction: dietRes.systemInstruction, abortSignal: upstream.signal },
+          })
+        );
+        const it = stream[Symbol.asyncIterator]();
+        for (;;) {
+          const step = await withinIdle(it.next());
+          if (step.done) break;
+          const chunk = step.value;
+          if (clientDisconnected || res.writableEnded) {
+            void it.return?.(undefined);
+            break;
+          }
           const chunkUsage = (
             chunk as {
               usageMetadata?: {
