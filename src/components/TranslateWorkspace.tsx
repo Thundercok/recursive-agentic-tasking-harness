@@ -9,6 +9,8 @@ import {
   Loader2,
 } from 'lucide-react';
 import type { TranslationRecord } from '../types';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { copyFeedbackLabel } from '../engine/clipboard';
 
 interface TranslateWorkspaceProps {
   sourceText: string;
@@ -50,7 +52,8 @@ export function TranslateWorkspace({
   onSelectHistory,
   onSaveToNotes,
 }: TranslateWorkspaceProps) {
-  const [copied, setCopied] = useState(false);
+  const { state: copyState, copy } = useCopyFeedback(1400);
+  const copied = copyState === 'copied';
   const [savedId, setSavedId] = useState<string | null>(null);
   const [showOriginalDrawer, setShowOriginalDrawer] = useState(false);
 
@@ -72,9 +75,7 @@ export function TranslateWorkspace({
 
   function handleCopy() {
     if (!activeRecord?.translatedText) return;
-    navigator.clipboard?.writeText(activeRecord.translatedText).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
+    void copy(activeRecord.translatedText);
   }
 
   return (
@@ -187,7 +188,7 @@ export function TranslateWorkspace({
                 className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-ink)] bg-[var(--sticker)] px-2.5 py-1 text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
+                <span>{copyFeedbackLabel(copyState)}</span>
               </button>
               <button
                 type="button"

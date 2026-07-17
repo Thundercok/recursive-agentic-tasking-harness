@@ -21,6 +21,8 @@ import {
 } from '../engine/ratCoreBridge';
 import { MarkdownPreview } from './MarkdownPreview';
 import { AnsiOutputView } from './AnsiOutputView';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { copyFeedbackLabel } from '../engine/clipboard';
 
 interface ExecutionInspectorProps {
   open: boolean;
@@ -47,7 +49,8 @@ export function ExecutionInspector({
   loadingRaw,
   onFetchRawLog,
 }: ExecutionInspectorProps) {
-  const [copiedDiff, setCopiedDiff] = useState(false);
+  const { state: copyDiffState, copy: copyDiff } = useCopyFeedback(1500);
+  const copiedDiff = copyDiffState === 'copied';
 
   if (!open) return null;
 
@@ -67,9 +70,7 @@ export function ExecutionInspector({
 
   function handleCopyDiff() {
     if (!diffContent) return;
-    navigator.clipboard?.writeText(diffContent).catch(() => {});
-    setCopiedDiff(true);
-    window.setTimeout(() => setCopiedDiff(false), 1500);
+    void copyDiff(diffContent);
   }
 
   return (
@@ -285,7 +286,7 @@ export function ExecutionInspector({
                         ) : (
                           <>
                             <Copy className="h-3 w-3" />
-                            <span>Copy diff</span>
+                            <span>{copyFeedbackLabel(copyDiffState, 'Copy diff')}</span>
                           </>
                         )}
                       </button>

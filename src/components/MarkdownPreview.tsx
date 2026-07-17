@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo } from 'react';
 import { Check, Copy } from 'lucide-react';
 import {
   parseMarkdownBlocks,
@@ -8,6 +8,8 @@ import {
   type SyntaxTokenKind,
 } from '../engine/markdownPreview';
 import { HardwareLed } from './HardwareOrnaments';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { copyFeedbackLabel } from '../engine/clipboard';
 
 interface MarkdownPreviewProps {
   content: string;
@@ -68,14 +70,13 @@ function renderInlineTokens(tokens: InlineToken[]) {
 }
 
 function CodeBlock({ language, content }: { language: string; content: string }) {
-  const [copied, setCopied] = useState(false);
+  const { state: copyState, copy } = useCopyFeedback(1600);
+  const copied = copyState === 'copied';
   const lines = useMemo(() => content.split('\n'), [content]);
   const isDiff = language.toLowerCase() === 'diff' || language.toLowerCase() === 'patch';
 
   function handleCopy() {
-    navigator.clipboard?.writeText(content).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    void copy(content);
   }
 
   return (
@@ -101,7 +102,7 @@ function CodeBlock({ language, content }: { language: string; content: string })
             ) : (
               <>
                 <Copy className="h-3 w-3 text-[#5eead4]" />
-                <span>Copy</span>
+                <span>{copyFeedbackLabel(copyState)}</span>
               </>
             )}
           </button>

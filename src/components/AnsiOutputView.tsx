@@ -7,6 +7,8 @@ import {
   type AnsiTheme,
 } from '../engine/ansiRenderer';
 import { HardwareLed } from './HardwareOrnaments';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { copyFeedbackLabel } from '../engine/clipboard';
 
 interface AnsiOutputViewProps {
   /** Raw terminal/process output containing optional ANSI SGR escape sequences. */
@@ -78,7 +80,8 @@ export function AnsiOutputView({
 
   const [pinned, setPinned] = useState(true);
   const [unreadLines, setUnreadLines] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const { state: copyState, copy } = useCopyFeedback(1500);
+  const copied = copyState === 'copied';
 
   const lines = useMemo(() => parseAnsiText(content, theme), [content, theme]);
   const plainText = useMemo(() => lines.map((l) => l.plain).join('\n'), [lines]);
@@ -138,10 +141,8 @@ export function AnsiOutputView({
 
   const handleCopy = useCallback(() => {
     if (!plainText) return;
-    navigator.clipboard?.writeText(plainText).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  }, [plainText]);
+    void copy(plainText);
+  }, [copy, plainText]);
 
   const screenSurfaceClass =
     variant === 'danger'
@@ -201,7 +202,7 @@ export function AnsiOutputView({
             className="inline-flex items-center gap-1 rounded-[5px] border border-[#2d4452] bg-gradient-to-b from-[#253844] to-[#16242d] px-2 py-0.5 text-[10px] font-medium text-[#d2e6ec] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] transition-all hover:brightness-110 active:translate-y-[1px] disabled:opacity-35 cursor-pointer"
           >
             {copied ? <Check className="h-2.5 w-2.5 text-[#52e89d]" /> : <Copy className="h-2.5 w-2.5" />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span>{copyFeedbackLabel(copyState)}</span>
           </button>
 
           {onClear && (

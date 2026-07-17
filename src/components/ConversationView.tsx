@@ -20,6 +20,7 @@ import { HardwareLed } from './HardwareOrnaments';
 import { MarkdownPreview } from './MarkdownPreview';
 import { RubberStamp } from './RubberStamp';
 import { YouDecideBox } from './YouDecideBox';
+import { copyTextToClipboard } from '../engine/clipboard';
 
 interface ConversationViewProps {
   projectName: string;
@@ -64,6 +65,7 @@ export function ConversationView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const userScrolledUpRef = useRef(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyFailedId, setCopyFailedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
 
   const lastMessage = messages[messages.length - 1];
@@ -84,9 +86,17 @@ export function ConversationView({
 
   function handleCopy(msg: ConversationMessage) {
     const cleanText = msg.role === 'assistant' ? formatPlainReply(msg.content) : msg.content;
-    navigator.clipboard?.writeText(cleanText).catch(() => {});
-    setCopiedId(msg.id);
-    window.setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 1500);
+    void copyTextToClipboard(cleanText).then((ok) => {
+      if (ok) {
+        setCopyFailedId(null);
+        setCopiedId(msg.id);
+        window.setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 1500);
+      } else {
+        setCopiedId(null);
+        setCopyFailedId(msg.id);
+        window.setTimeout(() => setCopyFailedId((prev) => (prev === msg.id ? null : prev)), 3000);
+      }
+    });
   }
 
   function handleSave(msg: ConversationMessage) {
@@ -331,7 +341,7 @@ export function ConversationView({
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>Copy</span>
+                          <span>{copyFailedId === msg.id ? 'Copy failed' : 'Copy'}</span>
                         </>
                       )}
                     </button>
