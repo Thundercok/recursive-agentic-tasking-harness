@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rat.pastes import collapse
 from rat.commands.helpers import _short_cwd_for, typed_path
+from rat.ui.theme import _pad
 from rat.commands.pickers import pick_and_switch_session, pick_project
 from rat.commands.types import CommandContext, CommandResult
 from rat.ledger import StateEvent
@@ -193,7 +194,7 @@ def _cmd_c(line: str, ctx: CommandContext) -> CommandResult | None:
         else:
             for c in chats:
                 mark = f"{C_ACCENT}▸{RESET}" if c.chat_id == ctx.chat_id else " "
-                print(f"  {mark} {c.title[:38]:<38}  {C_MUTED}{c.turns}t · {c.chat_id}{RESET}")
+                print(f"  {mark} {_pad(c.title, 38)}  {C_MUTED}{c.turns}t · {c.chat_id}{RESET}")
         return CommandResult()
 
     # Fuzzy-match active chats in the current project by title or chat_id
@@ -239,7 +240,7 @@ def _cmd_archived(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_MUTED}  no archived chats in this project{RESET}")
     else:
         for c in arch:
-            print(f"  {C_MUTED}○{RESET} {c.title[:40]:<40}  {C_MUTED}{c.turns}t · {c.chat_id}{RESET}")
+            print(f"  {C_MUTED}○{RESET} {_pad(c.title, 40)}  {C_MUTED}{c.turns}t · {c.chat_id}{RESET}")
     return CommandResult()
 
 

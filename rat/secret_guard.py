@@ -18,6 +18,8 @@ _KNOWN: list[tuple[str, str, str]] = [  # (env name, label, pattern)
     ("HF_TOKEN", "a Hugging Face token", r"hf_[A-Za-z0-9]{30,}"),
     ("GROQ_API_KEY", "a Groq API key", r"gsk_[A-Za-z0-9]{30,}"),
     ("AWS_ACCESS_KEY_ID", "an AWS access key", r"AKIA[0-9A-Z]{16}"),
+    ("GITLAB_TOKEN", "a GitLab token", r"glpat-[A-Za-z0-9_\-]{20,}"),
+    ("NPM_TOKEN", "an npm token", r"npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
     ("SLACK_TOKEN", "a Slack token", r"xox[abprs]-[A-Za-z0-9\-]{20,}"),
     ("STRIPE_SECRET_KEY", "a Stripe secret key", r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
     ("PRIVATE_KEY", "a private key",
