@@ -147,3 +147,43 @@ test('an image sent with no text after an assistant reply is still accepted', as
   assert.notEqual(res.status, 400);
   await res.body?.cancel();
 });
+
+// Every chat message was cut to 16000 characters without a word; a pasted log with the question
+// at the end reached the agent without the question.
+test('the newest chat message reaches the agent whole, and one past the run limit is refused', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+  const app = express();
+  app.use(express.json({ limit: '12mb' }));
+  let prompt = '';
+  registerChatStreamRoute(app, {
+    pythonRunner: null,
+    hasRatCore: true,
+    runRatCorePython: (async (_s: string, payload: { prompt: string }) => {
+      prompt = payload.prompt;
+      return { ok: true, data: { ok: true, agent: 'claude', response: 'hi', tokens: 3 } };
+    }) as never,
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/stream`;
+  const send = (content: string) =>
+    fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: content }) });
+
+  const log = 'ERROR something failed at line 12\n'.repeat(700); // ~23800 characters
+  const ok = await send(`${log}\nWhy does this fail?`);
+  await ok.text();
+  assert.match(prompt, /Why does this fail\?$/);
+
+  const huge = await send('x'.repeat(250_000));
+  assert.equal(huge.status, 413);
+  assert.match(((await huge.json()) as { error: string }).error, /250000/);
+});

@@ -6,7 +6,7 @@ import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
 import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
-import { AGENT_RUN_TIMEOUT_MS, buildRatCoreRunScript } from './ratCoreExecutors.ts';
+import { AGENT_RUN_TIMEOUT_MS, MAX_RUN_PROMPT_CHARS, buildRatCoreRunScript } from './ratCoreExecutors.ts';
 import { normalizeChatBody } from './chatBody.ts';
 import { secretRefusal } from './secretGuard.ts';
 
@@ -24,13 +24,25 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
             : []),
         ];
 
-    const cleanedMessages: Array<{ role: 'user' | 'model'; content: string }> = combinedRawMessages
+    const kept = combinedRawMessages
       .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
-      .slice(-16)
-      .map((m) => ({
+      .slice(-16);
+    // Older turns are context and stay capped; the newest one is what the user asks now, and cutting it
+    // dropped the question at the end of a pasted log without a word.
+    const cleanedMessages: Array<{ role: 'user' | 'model'; content: string }> = kept.map((m, i) => {
+      const content = (m.content ?? '').trim();
+      return {
         role: m.role === 'assistant' || m.role === 'model' ? ('model' as const) : ('user' as const),
-        content: (m.content ?? '').trim().slice(0, 16000),
-      }));
+        content: i === kept.length - 1 ? content : content.slice(0, 16000),
+      };
+    });
+    const newestLength = cleanedMessages.at(-1)?.content.length ?? 0;
+    if (newestLength > MAX_RUN_PROMPT_CHARS) {
+      res.status(413).json({
+        error: `Message is ${newestLength} characters; the limit is ${MAX_RUN_PROMPT_CHARS}. Attach the file instead of pasting it.`,
+      });
+      return;
+    }
 
     if (cleanedMessages.length === 0) {
       res.status(400).json({ error: 'At least one message is required.' });
