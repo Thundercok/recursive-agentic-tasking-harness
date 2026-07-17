@@ -294,6 +294,7 @@ export function DocumentsToolPanel({
               value={qaQuery}
               onChange={(e) => setQaQuery(e.target.value)}
               placeholder="Ask a grounded question across indexed docs…"
+              aria-label="Question about indexed documents"
               className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
             />
             <button

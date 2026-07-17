@@ -786,6 +786,7 @@ export const DebugTerminalPty = forwardRef<DebugTerminalPtyHandle, DebugTerminal
               type="text"
               value={searchQuery}
               placeholder="Find…"
+              aria-label="Find in terminal output"
               onChange={(e) => {
                 const next = e.target.value;
                 setSearchQuery(next);

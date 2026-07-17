@@ -121,6 +121,7 @@ export function ActivityDrawer({
                 value={historyQuery}
                 onChange={(e) => setHistoryQuery(e.target.value)}
                 placeholder="Filter by task id or agent…"
+                aria-label="Filter run history"
                 className="w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-3 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>

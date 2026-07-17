@@ -204,6 +204,7 @@ export function WorkspaceSidebar({
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               placeholder="Project name…"
+              aria-label="New project name"
               data-testid="new-project-input"
               autoFocus
               className="owca-recessed-slot min-w-0 flex-1 px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
