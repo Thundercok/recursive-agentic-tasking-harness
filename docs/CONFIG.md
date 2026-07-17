@@ -8,7 +8,7 @@ Environment variables the code reads. Legacy `AGENT_P_*` and `WAKEUP_*` names ar
 | `RAT_AGENT` | `rat/turn_verify.py` |
 | `RAT_AGENTP_HOME` | `server/aiRoutes.ts`, `server/localPythonAi.ts` |
 | `RAT_AGENTP_PYTHON_BIN` | `server/aiRoutes.ts`, `server/aiUnavailable.test.ts`, `server/localPythonAi.test.ts` … |
-| `RAT_ALLOWED_HOSTS` | `server/requestGuard.test.ts`, `server/requestGuard.ts`, `server/requestGuardHosts.test.ts` |
+| `RAT_ALLOWED_HOSTS` | `server/debugTerminalLoopback.test.ts`, `server/debugTerminalPtyRoutes.ts`, `server/requestGuard.test.ts` … |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | `rat/quota_store.py` |
 | `RAT_BANDIT_COST` | `rat/learned_router.py` |
 | `RAT_BANDIT_DECAY` | `rat/learned_router.py` |
