@@ -7,6 +7,7 @@ import type {
   RuntimeStatusItem,
 } from '../engine/ratCoreBridge';
 import { resolveComposerShortcuts } from '../engine/composerShortcuts';
+import { escapeClearAction, isImeComposing, shouldGlobalEscapeStopStream } from '../engine/composerKeys';
 import { formatAskComposerPlaceholder, type YouDecideAsk } from '../engine/youDecide';
 import type { MessageAttachment } from '../engine/workspaceStore';
 import type { RatCoreEffortLevel, RatCoreSessionMode } from '../hooks/useRatCore';
@@ -114,6 +115,7 @@ export function MessageComposer({
   const [openMenu, setOpenMenu] = useState<ComposerPopoverId>(null);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [selectedSlashIdx, setSelectedSlashIdx] = useState(0);
+  const [escArmedAt, setEscArmedAt] = useState<number | null>(null);
 
   const allSlashHints = useMemo(() => {
     const seen = new Set<string>();
@@ -149,7 +151,7 @@ export function MessageComposer({
   useEffect(() => {
     if (!isStreaming) return;
     function onStreamEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      if (shouldGlobalEscapeStopStream(e, Boolean(document.querySelector('[role="dialog"]')))) {
         e.preventDefault();
         onStopStreaming();
       }
@@ -194,6 +196,7 @@ export function MessageComposer({
   useEffect(() => {
     setSlashDismissed(false);
     setSelectedSlashIdx(0);
+    setEscArmedAt(null);
   }, [value]);
 
   const showSlashHints =
@@ -218,6 +221,7 @@ export function MessageComposer({
     attachmentCount: attachments.length,
     slashMenuOpen: slashMenuVisible,
     selectedSlashTakesArg: Boolean(activeSlashItem?.cmd.endsWith(' ')),
+    escArmed: escArmedAt !== null,
   });
 
   useEffect(() => {
@@ -234,6 +238,9 @@ export function MessageComposer({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // Enter or a digit that confirms an IME (Vietnamese Telex/VNI) composition belongs to the IME.
+    if (isImeComposing({ key: e.key, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) return;
+
     if (e.key === 'Tab' && e.shiftKey && !slashMenuVisible) {
       e.preventDefault();
       onCycleMode();
@@ -264,7 +271,13 @@ export function MessageComposer({
       }
       if (value.length > 0) {
         e.preventDefault();
-        onChange('');
+        const now = Date.now();
+        if (escapeClearAction(escArmedAt, now) === 'clear') {
+          setEscArmedAt(null);
+          onChange('');
+        } else {
+          setEscArmedAt(now);
+        }
         return;
       }
       if (raceMode) {

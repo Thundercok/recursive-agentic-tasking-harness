@@ -191,9 +191,9 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcutItem[] = [
   {
     id: 'comp-clear',
     category: 'composer',
-    keys: ['Esc'],
+    keys: ['Esc', 'Esc'],
     title: 'Clear Composer Draft',
-    description: 'When no popover is open, clears the current draft text or disarms race mode.',
+    description: 'When no popover is open, press Esc twice to clear the draft text; on an empty draft Esc disarms race mode.',
     context: 'Composer',
     keywords: 'reset empty clear draft',
   },

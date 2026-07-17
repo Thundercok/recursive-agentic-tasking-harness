@@ -31,6 +31,8 @@ export interface ResolveComposerShortcutsInput {
   attachmentCount: number;
   slashMenuOpen: boolean;
   selectedSlashTakesArg?: boolean;
+  /** One Esc was pressed on a non-empty draft; the next one clears it. */
+  escArmed?: boolean;
 }
 
 const SLASH_RE = /^\s*\/[a-z]/i;
@@ -42,6 +44,17 @@ const SEARCH_PREFIX_RE = /^\s*(?:t[iì]m|search)\s*:/i;
 export function resolveComposerShortcuts(
   input: ResolveComposerShortcutsInput
 ): ComposerShortcutContext {
+  const ctx = resolveBaseShortcuts(input);
+  if (input.escArmed && !input.isStreaming && input.value.length > 0) {
+    return {
+      ...ctx,
+      hints: [{ keys: 'Esc', label: 'again to clear draft' }, ...ctx.hints.filter((h) => h.keys !== 'Esc')],
+    };
+  }
+  return ctx;
+}
+
+function resolveBaseShortcuts(input: ResolveComposerShortcutsInput): ComposerShortcutContext {
   const {
     value,
     isStreaming,
@@ -85,7 +98,7 @@ export function resolveComposerShortcuts(
       hints: [
         { keys: '↵', label: `run ${raceLaneCount}-lane race` },
         { keys: '⇧↵', label: 'newline' },
-        { keys: 'Esc', label: 'clear' },
+        { keys: 'Esc Esc', label: 'clear' },
       ],
     };
   }
@@ -97,7 +110,7 @@ export function resolveComposerShortcuts(
       primaryShortcut: '↵',
       hints: [
         { keys: '↵', label: 'run command' },
-        { keys: 'Esc', label: 'clear' },
+        { keys: 'Esc Esc', label: 'clear' },
       ],
     };
   }
@@ -158,7 +171,7 @@ export function resolveComposerShortcuts(
       primaryShortcut: '↵',
       hints: [
         { keys: '↵', label: 'search docs' },
-        { keys: 'Esc', label: 'clear' },
+        { keys: 'Esc Esc', label: 'clear' },
       ],
     };
   }
