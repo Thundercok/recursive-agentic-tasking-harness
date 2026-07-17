@@ -2,6 +2,7 @@ import type { SmartNote } from '../types';
 import type { ExternalToolId } from '../tools/registry';
 import {
   createDefaultSnapshot,
+  repairInterruptedReplies,
   type WorkspaceConversation,
   type WorkspaceProject,
   type WorkspaceSnapshot,
@@ -74,7 +75,7 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     (p): p is WorkspaceProject =>
       Boolean(p && typeof p === 'object' && typeof (p as WorkspaceProject).id === 'string')
   );
-  const conversations = obj.conversations.filter(
+  const conversations = repairInterruptedReplies(obj.conversations.filter(
     (c): c is WorkspaceConversation =>
       Boolean(
         c &&
@@ -82,7 +83,7 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
           typeof (c as WorkspaceConversation).id === 'string' &&
           Array.isArray((c as WorkspaceConversation).messages)
       )
-  );
+  ));
   if (projects.length === 0 || conversations.length === 0) return null;
 
   const activeProjectId =

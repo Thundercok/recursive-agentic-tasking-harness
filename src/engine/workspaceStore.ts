@@ -357,6 +357,44 @@ export function toggleMessageSigned(
   return changed ? { ...snapshot, conversations } : snapshot;
 }
 
+const INTERRUPTED_NOTE = 'Reply interrupted: the page was reloaded or closed before it finished.';
+
+/**
+ * A reply that was still running when the workspace was saved (reload, closed tab) would otherwise load as an
+ * empty, finished-looking card. Run this only on load: a live session has real running replies.
+ */
+export function repairInterruptedReplies(conversations: WorkspaceConversation[]): WorkspaceConversation[] {
+  return conversations.map((c) => {
+    if (!Array.isArray(c.messages)) return c;
+    let changed = false;
+    const messages = c.messages.map((m) => {
+      const exec = m.execution;
+      const running =
+        m.role === 'assistant' &&
+        (m.streaming === true ||
+          (exec != null && (exec.processStatus === 'running' || ['routing', 'executing', 'verifying'].includes(exec.stage))));
+      if (!running) return m;
+      changed = true;
+      return {
+        ...m,
+        streaming: false,
+        content: m.content || INTERRUPTED_NOTE,
+        error: m.error ?? INTERRUPTED_NOTE,
+        execution: exec
+          ? {
+              ...exec,
+              stage: 'failed' as const,
+              processStatus: 'error' as const,
+              verification: { status: 'unverified' as const, label: 'interrupted' },
+              steps: exec.steps.map((st) => (st.status === 'running' ? { ...st, status: 'missed' as const } : st)),
+            }
+          : exec,
+      };
+    });
+    return changed ? { ...c, messages } : c;
+  });
+}
+
 export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -380,7 +418,7 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
 
     return {
       projects: parsed.projects,
-      conversations: parsed.conversations,
+      conversations: repairInterruptedReplies(parsed.conversations),
       activeProjectId,
       activeConversationId,
     };
