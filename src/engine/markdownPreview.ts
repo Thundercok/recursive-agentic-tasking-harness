@@ -44,7 +44,8 @@ export function sanitizeMarkdownHref(rawUrl: string): string | null {
 }
 
 const INLINE_PATTERN =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|(?<!\w)__[^_\n]+?__(?!\w)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))+\)|\*[^*\n]+?\*|(?<!\w)_[^_\n]+?_(?!\w))/g;
+  // Emphasis needs a non-space after the opener and before the closer, so "a * b * c" and "*.ts or *.md" stay text.
+  /(`[^`\n]+`|\*\*(?!\s)[^*\n]+?(?<!\s)\*\*|(?<!\w)__(?!\s)[^_\n]+?(?<!\s)__(?!\w)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))+\)|\*(?!\s)[^*\n]+?(?<!\s)\*|(?<!\w)_(?!\s)[^_\n]+?(?<!\s)_(?!\w))/g;
 
 export function parseInlineMarkdown(text: string): InlineToken[] {
   if (!text) return [];
