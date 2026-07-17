@@ -136,8 +136,10 @@ export function buildChatStreamPayload(opts: {
     .map((a) => `File: ${a.name}\n${a.textExcerpt}`)
     .join('\n\n---\n\n');
 
+  // A failed or empty reply is not something the assistant said: replaying it makes the model repeat the error.
+  const usable = previousMessages.filter((m) => !m.error && m.content.trim().length > 0);
   const messages = [
-    ...previousMessages.slice(-10).map((m) => ({
+    ...usable.slice(-10).map((m) => ({
       role: m.role,
       content: m.content,
     })),
@@ -303,4 +305,41 @@ export function checkSlashCommand(input: string, known: string[], disabled: stri
   }
   const limit = cmd.length <= 5 ? 1 : 2;
   return best && bestDist <= limit ? { kind: 'typo', suggestion: best } : null;
+}
+
+const NETWORK_ERROR_RE = /failed to fetch|networkerror|load failed|network request failed|err_connection/i;
+
+/** What to show when a chat stream throws: Stop is not an error, and a dropped connection gets a plain sentence. */
+export function describeStreamFailure(err: unknown): { aborted: boolean; message: string } {
+  const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
+  if (name === 'AbortError') return { aborted: true, message: 'Generation stopped.' };
+  const raw = err instanceof Error ? err.message : '';
+  if (!raw) return { aborted: false, message: 'Stream connection failed.' };
+  if (NETWORK_ERROR_RE.test(raw)) {
+    return {
+      aborted: false,
+      message: 'Could not reach the Web Desk server. Check that it is still running, then send again.',
+    };
+  }
+  return { aborted: false, message: raw };
+}
+
+/** A reply the user stopped keeps its partial text but says it was stopped. */
+export function markReplyStopped(m: ConversationMessage): ConversationMessage {
+  return {
+    ...m,
+    content: m.content || 'Generation stopped.',
+    streaming: false,
+    execution: m.execution
+      ? {
+          ...m.execution,
+          stage: 'completed',
+          processStatus: 'n/a',
+          verification: { status: 'unverified', label: 'stopped' },
+          steps: m.execution.steps.map((step) =>
+            step.status === 'running' ? { ...step, label: 'Stopped by you', status: 'missed' } : step
+          ),
+        }
+      : undefined,
+  };
 }

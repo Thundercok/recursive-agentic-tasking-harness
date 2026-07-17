@@ -283,6 +283,12 @@ export function ConversationView({
                         </span>
                       </>
                     )}
+                    {exec?.verification.label === 'stopped' && !msg.streaming && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[12px] font-medium text-[var(--warn)]">stopped</span>
+                      </>
+                    )}
                     {exec?.seconds != null && !msg.streaming && (
                       <>
                         <span aria-hidden="true">·</span>

@@ -24,6 +24,8 @@ import {
   checkSlashCommand,
   computeRouteHint,
   consumeChatSseStream,
+  describeStreamFailure,
+  markReplyStopped,
   readFileAsDataUrl,
   readIndexedDocuments,
   rewriteComposerPrefix,
@@ -700,21 +702,18 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         void ratCore.refreshPrepaidQuota();
         void ratCore.refreshDietStatus();
       } catch (err) {
-        const aborted = err instanceof DOMException && err.name === 'AbortError';
-        const errMsg = aborted
-          ? 'Generation stopped.'
-          : err instanceof Error
-            ? err.message
-            : 'Stream connection failed.';
-        updateMessageInConversation(convId, assistantId, (m) => ({
-          ...m,
-          content: m.content || errMsg,
-          error: aborted ? undefined : errMsg,
-          streaming: false,
-          execution: m.execution
-            ? { ...m.execution, stage: aborted ? 'completed' : 'failed' }
-            : undefined,
-        }));
+        const { aborted, message: errMsg } = describeStreamFailure(err);
+        updateMessageInConversation(convId, assistantId, (m) =>
+          aborted
+            ? markReplyStopped(m)
+            : {
+                ...m,
+                content: m.content || errMsg,
+                error: errMsg,
+                streaming: false,
+                execution: m.execution ? { ...m.execution, stage: 'failed', processStatus: 'error' } : undefined,
+              }
+        );
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
