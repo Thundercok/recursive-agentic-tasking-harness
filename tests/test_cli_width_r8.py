@@ -53,3 +53,29 @@ def test_header_cuts_a_wide_glyph_title_by_columns(ctx, monkeypatch) -> None:
     ctx.engine.store.rename_chat(ctx.cwd, ctx.chat_id, "ログイン画面のバグを直す" * 4)
     hdr = format_header(ctx.engine, ctx.cwd, ctx.chat_id, SessionConfig("claude", None, "build", "high"))
     assert max(_vis_len(ln) for ln in hdr.splitlines()) < 100
+
+
+def test_chat_list_columns_line_up_with_a_cjk_title(ctx, capsys) -> None:
+    import re
+
+    from rat.commands import dispatch_command
+
+    st = ctx.engine.store.load_state()
+    a = ctx.engine.store.create_chat(ctx.cwd, st, title="fix login")
+    b = ctx.engine.store.create_chat(ctx.cwd, st, title="ログイン画面を直す")
+    dispatch_command("/c list", ctx)
+    rows = [re.sub(r"\x1b\[[0-9;]*m", "", ln) for ln in capsys.readouterr().out.splitlines()]
+    cols = {}
+    for cid in (a, b):
+        row = next(r for r in rows if cid in r)
+        head = row[: row.index(" · " + cid)]
+        cols[cid] = _vis_len(head.rsplit("  ", 1)[0])
+    assert cols[a] == cols[b]
+
+
+def test_turn_card_file_names_line_up_with_wide_names() -> None:
+    from rat.ui.theme import _pad
+
+    assert _vis_len(_pad("文件.py", 12)) == 12
+    assert _vis_len(_pad("a.py", 12)) == 12
+    assert _vis_len(_pad("很长的文件名字很长的文件名字.py", 12)) == 12

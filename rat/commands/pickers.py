@@ -13,6 +13,7 @@ from rat.picker import inline_agent_palette_async, inline_multiselect_async, inl
 from rat.session import SessionConfig, session_key
 from rat.token_diet import scout_candidate_targets
 from rat.ui import _invalidate_toolbar_cache, _short_model_name, render_markdown_ansi
+from rat.ui.theme import _pad
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
@@ -195,7 +196,7 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         items.append(
             (
                 s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
+                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
             )
         )
 
@@ -269,7 +270,7 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
         print(f"{C_MUTED}  no archived chats in this project{RESET}")
         return
     items = [
-        (c.chat_id, f"  {c.title[:36]:<36}  {C_MUTED}{c.turns}t · {c.last_agent or '—'} · {c.chat_id}{RESET}")
+        (c.chat_id, f"  {_pad(c.title, 36)}  {C_MUTED}{c.turns}t · {c.last_agent or '—'} · {c.chat_id}{RESET}")
         for c in arch
     ]
     cid, _ = await inline_select_async(f"archived chats ({len(arch)})", items)
@@ -425,7 +426,7 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
         items.append(
             (
                 s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{s.title[:26]:<26}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
+                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
             )
         )
 

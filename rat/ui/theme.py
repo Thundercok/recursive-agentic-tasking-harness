@@ -62,6 +62,23 @@ def _vis_len(s: str) -> int:
     return w if w >= 0 else len(plain)
 
 
+def _pad(text: str, width: int) -> str:
+    """Cut to `width` terminal columns and pad to exactly that many: `{title:<38}` padded by characters, so a
+    CJK or emoji title pushed the columns after it out of line."""
+    if _vis_len(text) > width:
+        from wcwidth import wcwidth
+
+        out, used = [], 0
+        for ch in text:
+            w = max(0, wcwidth(ch))
+            if used + w > max(0, width - 1):
+                break
+            out.append(ch)
+            used += w
+        text = "".join(out) + "…"
+    return text + " " * max(0, width - _vis_len(text))
+
+
 def _format_duration(secs: float) -> str:
     s = max(0, int(secs))
     if s >= 60:

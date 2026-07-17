@@ -21,6 +21,7 @@ from rat.ui.theme import (
     C_TEXT,
     C_WARN,
     _fit,
+    _pad,
     _vis_len,
 )
 from rat.style import BOLD, RESET
@@ -194,10 +195,10 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         _, ins, dels = diff_stats(res.diff)
         rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{len(files)} file{'s' if len(files) != 1 else ''}{RESET}  "
                     f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}")
-        name_w = min(max(len(p) for p, _, _ in files[:_CARD_MAX_FILES]), room - 16)
+        name_w = min(max(_vis_len(p) for p, _, _ in files[:_CARD_MAX_FILES]), room - 16)
         for n, (path, a, d) in enumerate(files[:_CARD_MAX_FILES], start=1):
             counts = (f"{C_OK}+{a}{RESET}" if a else "") + (" " if a and d else "") + (f"{C_DANGER}-{d}{RESET}" if d else "")
-            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{_fit_plain(path, name_w):<{name_w}}{RESET}  {counts}")
+            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{_pad(path, name_w)}{RESET}  {counts}")
         if len(files) > _CARD_MAX_FILES:
             rows.append(f"  {C_MUTED}+{len(files) - _CARD_MAX_FILES} more (/diff){RESET}")
         hints += ["/open N (/o)" if len(files) > 1 else "/open (/o)", "/diff (/d)", "/undo (/u)"]
