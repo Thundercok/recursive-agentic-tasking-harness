@@ -114,3 +114,11 @@ def test_many_unverified_claims_fold_into_one_line() -> None:
 def test_single_unverified_claim_keeps_its_preview() -> None:
     card = _card(_outcome(status="low", unsupported_claims=["number_not_in_raw_log(62351): proxy port 62351"]))
     assert "unverified: number_not_in_raw_log(62351)" in card
+
+
+def test_a_capped_turn_says_continue_once_with_the_reason() -> None:
+    res = AgentResult(stdout="", stderr="", exit_code=0, diff="", tokens=18_000, wall_seconds=42.1,
+                      agent_name="claude", stopped_reason="turn_cap", stopped_detail="40 tool calls")
+    card = _card(TurnOutcome("t1", res, VerificationReport(status="low"), Path("/tmp/x.json"), "partial"))
+    assert card.count("continue") == 1
+    assert "40 tool calls" in card

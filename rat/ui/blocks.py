@@ -214,8 +214,9 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
             rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
             hints.append("/check last")
 
-    if capped:
-        rows.append(f"{C_MUTED}⏸ paused at cap · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
+    if capped:  # one row: a second "stopped at turn safety cap — send continue" row said the same thing again
+        why_cap = f" ({res.stopped_detail})" if res.stopped_detail else ""
+        rows.append(f"{C_MUTED}⏸ paused at safety cap{why_cap} · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
     claims = out.verdict.unsupported_claims
     if len(claims) == 1:
         rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(claims[0])}{RESET}")
@@ -241,9 +242,6 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         hints.append("/sub")
     if "escalation" in out.epistemic_note and not out.escalated_from:
         rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
-    if res.stopped_reason == "turn_cap" and out.ladder_offer is None:
-        why = f" ({res.stopped_detail})" if res.stopped_detail else ""
-        rows.append(f"{C_WARN}! stopped at turn safety cap{why} — send \"continue\" to resume{RESET}")
 
     asks = _reply_asks(out.response_text or "", {p for p, _, _ in files})
     if asks:
