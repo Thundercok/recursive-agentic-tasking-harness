@@ -44,3 +44,33 @@ test('/api/rat-core/models: an unknown agent is a 400 that lists the known ones'
   const dflt = await fetch(`${base}/api/rat-core/models`);
   assert.equal(dflt.status, 200);
 });
+
+// With a Gemini key set, a broken rat (missing module, bad venv) left the status looking healthy:
+// one gemini lane, and nothing anywhere saying why every local lane had disappeared.
+test('/api/rat-core/status says why rat failed even when server Gemini stands in', async (t) => {
+  const saved = { key: process.env.GEMINI_API_KEY, stub: process.env.RAT_STUB_MODE };
+  process.env.GEMINI_API_KEY = 'test-key-not-used';
+  process.env.RAT_STUB_MODE = '0';
+  t.after(() => {
+    for (const [k, v] of [['GEMINI_API_KEY', saved.key], ['RAT_STUB_MODE', saved.stub]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  const app = express();
+  app.use(express.json());
+  registerRatCoreDiagnosticsRoutes(app, {
+    runRatCorePython: (async () => ({ ok: false, reason: "ModuleNotFoundError: No module named 'yaml'" })) as never,
+    runRatCorePythonStream: (async () => ({ ok: false, reason: 'unused' })) as never,
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const body = (await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/rat-core/status`)).json()) as {
+    reason?: string;
+    route: { reason: string };
+  };
+  assert.match(body.reason ?? '', /No module named 'yaml'/);
+  assert.match(body.route.reason, /No module named 'yaml'/);
+});

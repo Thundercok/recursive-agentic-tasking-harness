@@ -27,6 +27,15 @@ export interface AiRoutesDeps {
 
 const MAX_TRANSLATE_CHARS = 12000;
 
+/** Neither engine is there: say how to get one, and why the local one failed. */
+function noEngineMessage(feature: string, localReason: string): string {
+  return (
+    `${feature} needs a model and none is available. Add GEMINI_API_KEY to the server's .env and restart, ` +
+    `or point RAT_AGENTP_PYTHON_BIN (and RAT_AGENTP_HOME) at an Agent-P install for local models. ` +
+    `Local engine: ${localReason}.`
+  );
+}
+
 export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   const pyBin = deps.pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
   const { tryLocalPythonAsk, tryLocalPythonTranslate } = createLocalPythonAiHelpers(pyBin);
@@ -81,8 +90,7 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
 
       if (!getGeminiApiKey()) {
         res.status(503).json({
-          error:
-            'Local Q&A (RAT Local SLM) is unavailable and GEMINI_API_KEY is not configured on the server.',
+          error: noEngineMessage('Document Q&A', localResult.reason),
           localReason: localResult.reason,
         });
         return;
@@ -195,8 +203,7 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
 
       if (!getGeminiApiKey()) {
         res.status(503).json({
-          error:
-            'Local translation (OPUS-MT / Argos) is unavailable and GEMINI_API_KEY is not configured on the server.',
+          error: noEngineMessage('Translation', localResult.reason),
           localReason: localResult.reason,
         });
         return;
