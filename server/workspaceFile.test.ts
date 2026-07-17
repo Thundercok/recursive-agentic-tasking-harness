@@ -28,3 +28,25 @@ test('a missing workspace file reads as missing and keeps nothing', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Every GET /api/workspace (each page load) made another copy of the same unreadable file until
+// the browser saved over it, so reloads filled the checkout with identical .unreadable-* files.
+test('reading the same unreadable workspace file again keeps no second copy', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-ws-'));
+  try {
+    const file = path.join(dir, '.rat_workspace.json');
+    fs.writeFileSync(file, '{"projects": [ {"id": "p1"');
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(readWorkspaceFile(file), null);
+      await new Promise((r) => setTimeout(r, 5)); // backup names carry the time
+    }
+    const kept = () => fs.readdirSync(dir).filter((f) => f.startsWith('.rat_workspace.json.unreadable-'));
+    assert.equal(kept().length, 1);
+    // A different broken file is still kept.
+    fs.writeFileSync(file, 'garbage two');
+    readWorkspaceFile(file);
+    assert.equal(kept().length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

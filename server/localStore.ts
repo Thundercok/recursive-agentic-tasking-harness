@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { Express } from 'express';
 import { MODEL, webStateFile } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
@@ -172,6 +173,26 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
   };
 }
 
+/** True when an earlier `<file>.unreadable-*` copy already holds exactly this text. */
+function alreadyKept(file: string, raw: string): boolean {
+  const dir = path.dirname(file);
+  const prefix = `${path.basename(file)}.unreadable-`;
+  const size = Buffer.byteLength(raw, 'utf8');
+  try {
+    return fs.readdirSync(dir).some((name) => {
+      if (!name.startsWith(prefix)) return false;
+      const p = path.join(dir, name);
+      try {
+        return fs.statSync(p).size === size && fs.readFileSync(p, 'utf8') === raw;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Reads the workspace file. A file that exists but cannot be read as a workspace reads as missing, and the
  * browser then saves its own copy over it; so first keep the unreadable file beside it, named
@@ -190,7 +211,7 @@ export function readWorkspaceFile(file: string): WorkspaceDiskPayload | null {
   } catch {
     normalized = null;
   }
-  if (normalized === null && raw.trim()) {
+  if (normalized === null && raw.trim() && !alreadyKept(file, raw)) {
     const backup = `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
     try {
       fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
