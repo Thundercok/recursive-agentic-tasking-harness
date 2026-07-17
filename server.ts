@@ -1,9 +1,10 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
-import type { Server as HttpServer } from 'node:http';
+import http from 'node:http';
+import type { Server as HttpServer, RequestListener } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOST, MODEL, PORT, ROOT_DIR } from './server/env.ts';
+import { HOST, MODEL, ROOT_DIR, parsePort } from './server/env.ts';
 import { getGeminiApiKey } from './server/gemini.ts';
 import { registerLocalStoreRoutes } from './server/localStore.ts';
 import { registerDietRoutes } from './server/dietStore.ts';
@@ -178,8 +179,8 @@ export class ErrorOverlay extends HTMLElement {}
       app.use(vite.middlewares);
     } else {
       if (!fs.existsSync(distIndex)) {
-        throw new Error(
-          `Production bundle missing at ${distIndex}. Run "npm run build" before starting the server.`
+        throw new StartupError(
+          `Production bundle missing at ${distIndex}. Run "bun run build" (or npm run build) before starting the server.`
         );
       }
       app.use(express.static(distDir));
@@ -192,14 +193,61 @@ export class ErrorOverlay extends HTMLElement {}
   return { app, isProduction, attachDebugWebSocket };
 }
 
+/** A start-up failure whose message already says what to do. */
+export class StartupError extends Error {}
+
+/**
+ * Listen, and resolve only once the port is really ours. Express 5 hands a listen error to the
+ * callback, which used to ignore it: "listening on ..." was printed and the process then exited 0
+ * with nothing running.
+ */
+export function listenOrExplain(
+  app: RequestListener,
+  port: number,
+  host: string
+): Promise<HttpServer> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(app);
+    const onError = (err: NodeJS.ErrnoException) => {
+      server.close();
+      if (err.code === 'EADDRINUSE') {
+        reject(
+          new StartupError(
+            `Port ${port} on ${host} is already in use (another Web Desk or dev server?). ` +
+              `Stop that process, or start this one on another port, e.g. PORT=${port === 3000 ? 3001 : port + 1}.`
+          )
+        );
+      } else if (err.code === 'EACCES') {
+        reject(new StartupError(`Not allowed to listen on ${host}:${port}. Ports below 1024 need extra rights; try PORT=3000.`));
+      } else if (err.code === 'EADDRNOTAVAIL' || err.code === 'ENOTFOUND') {
+        reject(new StartupError(`HOST=${host} is not an address of this machine. Unset HOST to listen on 127.0.0.1.`));
+      } else {
+        reject(err);
+      }
+    };
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      resolve(server);
+    });
+  });
+}
+
 async function startServer() {
+  let port: number;
+  try {
+    port = parsePort(process.env.PORT);
+  } catch (err) {
+    throw new StartupError((err as Error).message);
+  }
   const { app, isProduction, attachDebugWebSocket } = await createApp();
 
-  const server = app.listen(PORT, HOST, () => {
-    console.log(
-      `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST}:${PORT}`
-    );
-  });
+  const server = await listenOrExplain(app, port, HOST);
+  const bound = server.address();
+  const shownPort = bound && typeof bound === 'object' ? bound.port : port;
+  console.log(
+    `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${shownPort}`
+  );
 
   const detachDebugWs = attachDebugWebSocket ? attachDebugWebSocket(server) : null;
 
@@ -218,7 +266,9 @@ const isDirectEntry =
 
 if (isDirectEntry) {
   startServer().catch((err) => {
-    console.error('Failed to start RAT server:', err);
+    // Our own start-up errors (port, PORT, missing bundle) say what to do; a stack trace only buries that.
+    if (err instanceof StartupError) console.error(`Failed to start RAT server: ${err.message}`);
+    else console.error('Failed to start RAT server:', err);
     process.exit(1);
   });
 }

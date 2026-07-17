@@ -69,7 +69,27 @@ export function applyDotEnvFiles(texts: string[], env: NodeJS.ProcessEnv = proce
   applyDotEnvFiles(texts);
 }
 
-export const PORT = Number(process.env.PORT || 3000);
+/**
+ * PORT as a listen port. `Number("abc")` is NaN and Node then refused to start with a RangeError and a
+ * stack trace that never named the variable; this says which value is wrong.
+ */
+export function parsePort(raw: string | undefined): number {
+  const v = (raw ?? '').trim();
+  if (!v) return 3000;
+  const n = /^\d+$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > 65535) {
+    throw new Error(`PORT="${raw}" is not a port number. Set PORT to a whole number between 0 and 65535, e.g. PORT=3000.`);
+  }
+  return n;
+}
+
+export const PORT = (() => {
+  try {
+    return parsePort(process.env.PORT);
+  } catch {
+    return NaN; // startServer() reports it with parsePort's message
+  }
+})();
 // Loopback by default, also for `NODE_ENV=production bun run start` on a laptop: the API can run agents and edit
 // the repo and has no login. Cloud Run (K_SERVICE set) binds all interfaces so probes succeed; containers set HOST.
 export function defaultHost(env: NodeJS.ProcessEnv = process.env): string {
