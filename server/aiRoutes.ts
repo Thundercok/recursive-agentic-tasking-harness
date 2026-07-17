@@ -25,6 +25,8 @@ export interface AiRoutesDeps {
   getAiClient?: () => Pick<ReturnType<typeof getAiClient>, 'models'>;
 }
 
+const MAX_TRANSLATE_CHARS = 12000;
+
 export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   const pyBin = deps.pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
   const { tryLocalPythonAsk, tryLocalPythonTranslate } = createLocalPythonAiHelpers(pyBin);
@@ -159,8 +161,19 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
         return;
       }
 
+      if (direction !== undefined && direction !== 'en-vi' && direction !== 'vi-en') {
+        res.status(400).json({ error: `Unsupported direction "${String(direction)}". Use "en-vi" or "vi-en".` });
+        return;
+      }
       const dir = direction === 'vi-en' ? 'vi-en' : 'en-vi';
-      const cleanedText = text.trim().slice(0, 12000);
+      const cleanedText = text.trim();
+      // Cutting it silently showed the whole source beside a translation of only its start.
+      if (cleanedText.length > MAX_TRANSLATE_CHARS) {
+        res.status(413).json({
+          error: `Text is ${cleanedText.length} characters; translation takes up to ${MAX_TRANSLATE_CHARS} at a time. Split it and translate the parts.`,
+        });
+        return;
+      }
 
       if (isStubModeEnabled()) {
         res.json(buildStubTranslateResult(cleanedText, dir));
