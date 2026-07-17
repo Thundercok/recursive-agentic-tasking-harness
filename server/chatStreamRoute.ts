@@ -285,12 +285,18 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         }
       }
 
-      if (!clientDisconnected && !res.writableEnded) {
-        const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
-        const billedTokens =
-          reportedTokens > 0
-            ? reportedTokens
-            : Math.max(1, Math.round((inputChars + outputChars) / 4));
+      const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
+      const billedTokens =
+        reportedTokens > 0
+          ? reportedTokens
+          : Math.max(1, Math.round((inputChars + outputChars) / 4));
+      // A stopped answer still spent the prompt and what streamed before the stop.
+      if (clientDisconnected) {
+        if (reportedTokens > 0 || outputChars > 0) recordPrepaidUsage('chat', billedTokens, activeModel);
+        return;
+      }
+
+      if (!res.writableEnded) {
         recordPrepaidUsage('chat', billedTokens, activeModel);
 
         const hasSavingsToRecord =
