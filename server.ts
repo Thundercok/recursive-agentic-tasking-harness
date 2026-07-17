@@ -96,24 +96,51 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     attachDebugWebSocket = debugHandles.attachWebSocket;
   }
 
-  // Catch malformed JSON payloads & oversized bodies as structured JSON errors
-  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-    if (err && typeof err === 'object') {
-      const status =
-        'status' in err && typeof (err as { status?: unknown }).status === 'number'
-          ? (err as { status: number }).status
-          : 400;
-      const type = 'type' in err ? String((err as { type?: unknown }).type ?? '') : '';
-      if (type === 'entity.too.large' || status === 413) {
-        res.status(413).json({ ok: false, error: 'Request payload exceeds the 12 MB limit.' });
-        return;
-      }
-      if (err instanceof SyntaxError || type === 'entity.parse.failed') {
-        res.status(400).json({ ok: false, error: 'Invalid JSON request body.' });
-        return;
-      }
+  // Every API error is JSON. Errors Express raises itself (bad charset, unknown Content-Encoding, a thrown
+  // handler) used to come back as its HTML error page, which the browser then failed to parse.
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
     }
-    next(err);
+    const e = (err && typeof err === 'object' ? err : {}) as {
+      status?: unknown;
+      statusCode?: unknown;
+      type?: unknown;
+      charset?: unknown;
+      encoding?: unknown;
+      message?: unknown;
+    };
+    const rawStatus = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : 500;
+    const status = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+    const type = typeof e.type === 'string' ? e.type : '';
+    let error: string;
+    if (type === 'entity.too.large' || status === 413) {
+      error = 'Request payload exceeds the 12 MB limit.';
+    } else if (err instanceof SyntaxError || type === 'entity.parse.failed') {
+      error = 'Invalid JSON request body.';
+    } else if (type === 'charset.unsupported') {
+      error = `Unsupported charset "${String(e.charset ?? '')}". Send the JSON body as UTF-8.`;
+    } else if (type === 'encoding.unsupported') {
+      error = `Unsupported Content-Encoding "${String(e.encoding ?? '')}". Send the body as gzip, deflate, br or uncompressed.`;
+    } else if (type === 'request.aborted') {
+      error = 'The request body was cut off before it was fully received.';
+    } else if (status < 500) {
+      error = typeof e.message === 'string' && e.message ? e.message : 'Bad request.';
+    } else {
+      console.error(`${req.method} ${req.originalUrl} failed:`, err);
+      error = `Internal server error: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    res.status(status).json({ ok: false, error });
+  });
+
+  // An API path nothing answered: say so in JSON, before the front end's catch-all turns it into a
+  // 200 index.html (production) or Vite's SPA fallback (development).
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      ok: false,
+      error: `No API route ${req.method} ${req.baseUrl}${req.path === '/' ? '' : req.path}. Check the path and method.`,
+    });
   });
 
   if (!options.apiOnly) {
