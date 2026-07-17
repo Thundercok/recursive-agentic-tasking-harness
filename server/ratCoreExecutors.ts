@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { killGroup, spawnGroup } from './childGroups.ts';
+import { secretRefusal } from './secretGuard.ts';
 import {
   ALLOWED_RAT_COMMANDS,
   ALLOWED_RAT_CORE_AGENTS,
@@ -121,6 +122,8 @@ export function parseRatCoreRunBody(rawBody: unknown):
   if (!prompt) {
     return { ok: false, error: 'Prompt is required.' };
   }
+  const secret = secretRefusal(prompt);
+  if (secret) return { ok: false, error: secret };
   // Cutting a prompt silently dropped the end of pasted logs and the actual question.
   if (prompt.length > MAX_RUN_PROMPT_CHARS) {
     return {

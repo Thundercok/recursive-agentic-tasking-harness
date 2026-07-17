@@ -39,17 +39,34 @@ export function isRateLimitError(err: unknown): boolean {
   return RATE_LIMIT_RE.test(err instanceof Error ? err.message : String(err));
 }
 
+/** The API's own message from an ApiError whose message is the JSON error body. */
+function apiMessage(msg: string): string {
+  const start = msg.indexOf('{');
+  if (start === -1) return msg;
+  try {
+    const body = JSON.parse(msg.slice(start)) as { error?: { message?: unknown; status?: unknown } };
+    const m = body?.error?.message;
+    if (typeof m === 'string' && m.trim()) {
+      return typeof body.error?.status === 'string' ? `${m.trim()} (${body.error.status})` : m.trim();
+    }
+  } catch {
+    // not a JSON body
+  }
+  return msg;
+}
+
 export function formatApiError(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('GEMINI_API_KEY')) {
+  if (msg.includes('GEMINI_API_KEY is not configured')) {
     return { status: 503, message: 'GEMINI_API_KEY is not configured on the server.' };
   }
   const status = errorStatus(err);
-  if (status === 403 || (status === null && FORBIDDEN_RE.test(msg))) {
-    return { status: 403, message: 'Gemini API key was rejected. Check server secrets.' };
+  // A wrong key comes back as 400 INVALID_ARGUMENT with reason API_KEY_INVALID, not as 403.
+  if (status === 403 || /API_KEY_INVALID|API key not valid/.test(msg) || (status === null && FORBIDDEN_RE.test(msg))) {
+    return { status: 403, message: 'Gemini API key was rejected. Check GEMINI_API_KEY in the server environment or .env.' };
   }
   if (isRateLimitError(err)) {
     return { status: 429, message: 'Gemini API rate limit reached. Retry shortly.' };
   }
-  return { status: 500, message: `Model request failed: ${msg}` };
+  return { status: 500, message: `Model request failed: ${apiMessage(msg)}` };
 }

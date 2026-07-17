@@ -8,6 +8,7 @@ import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
 import { buildRatCoreRunScript } from './ratCoreExecutors.ts';
 import { normalizeChatBody } from './chatBody.ts';
+import { secretRefusal } from './secretGuard.ts';
 
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
   // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat fallback)
@@ -33,6 +34,14 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
 
     if (cleanedMessages.length === 0) {
       res.status(400).json({ error: 'At least one message is required.' });
+      return;
+    }
+
+    // The newest message is what the user just typed: a key in it goes nowhere.
+    const newest = cleanedMessages[cleanedMessages.length - 1];
+    const secret = newest.role === 'user' ? secretRefusal(newest.content) : null;
+    if (secret) {
+      res.status(400).json({ code: 'SECRET_IN_PROMPT', error: secret });
       return;
     }
 
