@@ -119,6 +119,12 @@ export function registerDietRoutes(app: Express, deps: LocalStoreDeps): void {
         dietPaused?: unknown;
         resetStats?: unknown;
       };
+      for (const key of ['dietPaused', 'resetStats'] as const) {
+        if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+          res.status(400).json({ ok: false, error: `${key} must be true or false.` });
+          return;
+        }
+      }
       const cur = loadWebDietDisk();
       let next = cur;
 

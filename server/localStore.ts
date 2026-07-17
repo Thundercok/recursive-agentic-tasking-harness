@@ -206,6 +206,28 @@ function readWorkspaceDisk(): WorkspaceDiskPayload | null {
   return readWorkspaceFile(WORKSPACE_STORE_FILE);
 }
 
+const MIN_BALANCE = 10_000;
+const MAX_BALANCE = 50_000_000;
+
+function prepaidUpdateProblem(body: { balanceTokens?: unknown; topUpTokens?: unknown; resetUsage?: unknown }): string | null {
+  const { balanceTokens, topUpTokens, resetUsage } = body;
+  if (balanceTokens !== undefined) {
+    if (typeof balanceTokens !== 'number' || !Number.isFinite(balanceTokens)) {
+      return 'balanceTokens must be a number.';
+    }
+    if (balanceTokens < MIN_BALANCE || balanceTokens > MAX_BALANCE) {
+      return `balanceTokens must be between ${MIN_BALANCE} and ${MAX_BALANCE}; got ${balanceTokens}.`;
+    }
+  }
+  if (topUpTokens !== undefined && (typeof topUpTokens !== 'number' || !Number.isFinite(topUpTokens) || topUpTokens <= 0)) {
+    return 'topUpTokens must be a number above 0.';
+  }
+  if (resetUsage !== undefined && typeof resetUsage !== 'boolean') {
+    return 'resetUsage must be true or false.';
+  }
+  return null;
+}
+
 export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): void {
   const quotaFile = deps.prepaidQuotaFile ?? PREPAID_QUOTA_FILE;
   // Workspace persistence routes
@@ -358,6 +380,12 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
         topUpTokens?: unknown;
         resetUsage?: unknown;
       };
+      // A wrong type or an out-of-range number used to be dropped or clamped silently, with a 200.
+      const problem = prepaidUpdateProblem(body);
+      if (problem) {
+        res.status(400).json({ ok: false, error: problem });
+        return;
+      }
       const state = loadPrepaidQuotaDisk(quotaFile);
       const nowIso = new Date().toISOString();
 
@@ -370,11 +398,11 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       }
 
       if (typeof body.balanceTokens === 'number' && Number.isFinite(body.balanceTokens)) {
-        state.balanceTokens = Math.max(10_000, Math.min(50_000_000, Math.round(body.balanceTokens)));
+        state.balanceTokens = Math.round(body.balanceTokens);
       }
 
       if (typeof body.topUpTokens === 'number' && Number.isFinite(body.topUpTokens) && body.topUpTokens > 0) {
-        state.balanceTokens = Math.min(50_000_000, state.balanceTokens + Math.round(body.topUpTokens));
+        state.balanceTokens = Math.min(MAX_BALANCE, state.balanceTokens + Math.round(body.topUpTokens));
       }
 
       state.updatedAt = nowIso;
