@@ -721,6 +721,7 @@ function RatDeskApp() {
   const sharedConversationMain = (
     <main className="rat-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
       <ConversationView
+        key={activeConversation?.id ?? 'none'}
         projectName={activeProject?.name ?? 'Local Workspace'}
         messages={activeConversation?.messages ?? []}
         activeTask={ratCore.activeTask}
