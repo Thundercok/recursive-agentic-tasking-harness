@@ -413,6 +413,14 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     };
     sessions.set(sessionId, session);
 
+    // A bridge that died before its exit was noticed (OOM kill, crash) makes our next input write fail
+    // with EPIPE; unhandled, that error ended the whole server. 'close' below reports the exit.
+    proc.stdin?.on('error', () => {});
+    proc.on('error', (err) => {
+      for (const client of session.clients) writeSse(client, 'error', { message: `Shell bridge failed: ${err.message}` });
+      for (const ws of session.wsClients) sendWsJson(ws, { t: 'error', message: `Shell bridge failed: ${err.message}` });
+    });
+
     if (proc.stdout) {
       const rl = readline.createInterface({ input: proc.stdout });
       rl.on('line', (line) => {
