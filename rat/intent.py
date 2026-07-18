@@ -37,7 +37,9 @@ _PROJECT_NOUN_RE = re.compile(
     r"\b(?:readme|changelog|diff|staged|commits?|branch|changes)\b"
     r"|\b(?:the|our|these|those|failing|last)\s+(?:[\w-]+\s+){0,2}?"
     r"(?:bugs?|errors?|build|tests?|functions?|methods?|class(?:es)?|modules?|code|parser|server|app|endpoint|"
-    r"middleware|config|schema|api|database|query|script|component|handler|logic)\b",
+    r"middleware|config|schema|api|database|query|script|component|handler|logic)\b"
+    # Vietnamese: this, function, class, error, changes, code snippet, source code, project
+    r"|\b(?:này|hàm|lớp|lỗi|thay\s+đổi|đoạn\s+code|mã\s+nguồn|dự\s+án)\b",
     re.IGNORECASE,
 )
 
