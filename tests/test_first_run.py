@@ -235,3 +235,18 @@ def test_help_works_even_when_the_state_dir_is_unwritable(no_agents, capsys, mon
     with pytest.raises(SystemExit) as e:
         cli.main(["--help"])
     assert e.value.code == 0
+
+
+def test_shell_warns_before_opening_when_no_agent_is_installed(no_agents, capsys, monkeypatch):
+    opened = []
+    monkeypatch.setattr("rat.shell.run_shell", lambda engine, initial_project=None: opened.append(1) or 0)
+    assert cli.main([]) == 0
+    assert opened
+    err = capsys.readouterr().err
+    assert "install" in err.lower() and "agy" in err
+
+
+def test_shell_opens_quietly_when_an_agent_is_installed(no_agents, agent_bins, capsys, monkeypatch):
+    monkeypatch.setattr("rat.shell.run_shell", lambda engine, initial_project=None: 0)
+    assert cli.main([]) == 0
+    assert capsys.readouterr().err == ""

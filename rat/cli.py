@@ -346,6 +346,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
         from rat.shell import run_shell
 
+        runtimes = engine.probe_runtimes()
+        if not any(r.available and r.name in engine.cfg.default_order for r in runtimes):
+            # The shell still opens (/env, /projects work), but every prompt would fail until a CLI is installed.
+            print(f"rat: {_install_hint(engine, runtimes)} Prompts will fail until then.", file=sys.stderr)
         return run_shell(engine, initial_project=proj)
 
     if args.cmd == "status":
