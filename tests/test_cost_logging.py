@@ -53,7 +53,7 @@ def test_cost_report_sums_by_day_and_model() -> None:
             e("2026-12-15T03:00:00+00:00", "opus", 4.0), e("2026-12-14T03:00:00+00:00", "sonnet", 2.0),
             e("2026-12-01T03:00:00+00:00", "opus", 99.0),      # outside the window
             e("2026-12-15T04:00:00+00:00", "sonnet", None)]    # no dollar figure
-    s = summarize(rows, 7, now=datetime(2026, 12, 15, tzinfo=timezone.utc))
+    s = summarize(rows, 7, now=datetime(2026, 12, 15, tzinfo=timezone.utc), tz=timezone.utc)
     assert s["by_day"]["2026-12-15"] == {"sonnet": 1.5, "opus": 4.0}
     assert s["total"] == 7.5 and s["runs"] == 4 and s["unpriced"] == 1
     assert "$7.50" in format_report(s, 7)

@@ -2,19 +2,33 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 
 from rat.runlog import RunLogEntry
 
 
-def summarize(entries: list[RunLogEntry], days: int = 7, now: datetime | None = None) -> dict:
-    """{"by_day": {day: {model: usd}}, "total": usd, "runs": n, "unpriced": n} for the last `days` UTC days."""
-    now = now or datetime.now(timezone.utc)
+def _local_day(stamp: str, tz: tzinfo | None) -> str:
+    """The calendar day of a run-log timestamp (stored in UTC) in the user's time zone: by its UTC date, a run at
+    6 am in UTC+7 counted under the day before."""
+    try:
+        ts = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp[:10]
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(tz).date().isoformat()
+
+
+def summarize(entries: list[RunLogEntry], days: int = 7, now: datetime | None = None,
+              tz: tzinfo | None = None) -> dict:
+    """{"by_day": {day: {model: usd}}, "total": usd, "runs": n, "unpriced": n} for the last `days` days, by the
+    calendar of `tz` (the machine's local time zone when None)."""
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
     cutoff = (now - timedelta(days=days - 1)).date().isoformat()
     by_day: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     runs = unpriced = 0
     for e in entries:
-        day = (e.timestamp or "")[:10]
+        day = _local_day(e.timestamp, tz) if e.timestamp else ""
         if not day or day < cutoff:
             continue
         if e.cost_usd is None:
