@@ -78,3 +78,61 @@ def test_race_outside_git_does_not_promise_worktrees(no_agents, agent_bins, caps
     out = capsys.readouterr().out
     assert "isolated worktrees" not in out
     assert "not a git repo" in out
+
+
+@pytest.mark.parametrize("args", [["claude", "150"], ["claude", "-5"], ["agy-claude", "50", "120"], ["credits", "-3"]])
+def test_quota_rejects_a_value_it_would_not_store(no_agents, capsys, args):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["quota", *args])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "saved" not in err
+    assert "0" in err and ("100" in err or "negative" in err or ">= 0" in err)
+
+
+def test_quota_help_says_the_numbers_are_percent_left(no_agents, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["quota", "--help"])
+    out = capsys.readouterr().out
+    assert "left" in out and "%" in out
+
+
+@pytest.mark.parametrize("args", [["history", "--limit", "0"], ["history", "--limit", "-1"], ["efficiency", "--recent", "-2"]])
+def test_list_lengths_must_be_positive(no_agents, capsys, args):
+    with pytest.raises(SystemExit) as e:
+        cli.main(args)
+    assert e.value.code == 2
+    assert "at least 1" in capsys.readouterr().err
+
+
+def test_history_help_does_not_promise_only_verified_runs(no_agents, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = capsys.readouterr().out
+    assert "recent verified runs" not in out
+    assert "job" in out  # the job subcommand is handled before argparse but is still a command
+    assert "rat run" in out or "free text" in out.lower()
+
+
+def test_version_flag(no_agents, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--version"])
+    assert e.value.code == 0
+    assert "0.1.0" in capsys.readouterr().out
+
+
+def test_run_options_have_help(no_agents, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--help"])
+    out = capsys.readouterr().out
+    for flag in ("--agent", "--race", "--local", "--model", "--timeout", "--workdir", "--no-worktree", "--keep-worktree"):
+        line = next(ln for ln in out.splitlines() if ln.strip().startswith(flag))
+        assert len(line.split()) > 2 or flag in ("--local", "--no-worktree", "--keep-worktree"), line
+    assert "lane" in out and "seconds" in out
+
+
+def test_timeout_must_be_positive(no_agents, agent_bins, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", open(os.devnull))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["run", "--timeout", "-1", "hello"])
+    assert e.value.code == 2

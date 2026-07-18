@@ -1,4 +1,4 @@
-"""Single CLI entrypoint for `wakeup` (2-pane TUI + status, run, history, vitals, quota)."""
+"""The `rat` command: the interactive shell (default) plus status, run, history, vitals, quota and friends."""
 from __future__ import annotations
 
 import argparse
@@ -209,6 +209,57 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 
+def _positive_int(raw: str) -> int:
+    try:
+        n = int(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole number") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{n} must be at least 1")
+    return n
+
+
+def _positive_seconds(raw: str) -> float:
+    try:
+        n = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a number of seconds") from None
+    if not n > 0:
+        raise argparse.ArgumentTypeError(f"{raw} must be more than 0 seconds")
+    return n
+
+
+def _percent(raw: str) -> int:
+    try:
+        n = int(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole percent") from None
+    if not 0 <= n <= 100:
+        raise argparse.ArgumentTypeError(f"{n} is not a percent between 0 and 100")
+    return n
+
+
+def _version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("rat")
+    except Exception:
+        import tomllib
+
+        try:
+            data = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+            return str(data["project"]["version"])
+        except Exception:
+            return "unknown"
+
+
+_EPILOG = """\
+free text runs a task: `rat "fix the failing test"` is `rat run fix the failing test` (with the installed launcher).
+background jobs: rat job run -- <command> | rat job list | rat job cancel <id>
+settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/state/rat (RAT_STATE_DIR)."""
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv[:1] == ["job"]:
@@ -217,42 +268,61 @@ def main(argv: list[str] | None = None) -> int:
         return jobs.main(raw_argv[1:])
 
     engine = WakeupEngine(load_config())
-    p = argparse.ArgumentParser(prog="rat", description="Multi-agent terminal workspace")
-    sub = p.add_subparsers(dest="cmd")
+    p = argparse.ArgumentParser(
+        prog="rat",
+        description="RAT: route a prompt to an agent CLI (Claude Code, Antigravity, Ollama), verify the result, track quota.",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--version", action="version", version=f"rat {_version()}")
+    sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
 
-    p_shell = sub.add_parser("shell", help="Open native Terminal session (default)")
+    p_shell = sub.add_parser("shell", help="Open the interactive shell (the default with no command)")
     p_shell.add_argument("-p", "--project", default=None, help="Jump straight into a git project")
 
     sub.add_parser("status", help="Show runtimes, weekly quota bars, and default route")
     sub.add_parser("vitals", help="Show Claude Code + Antigravity session context vitals")
 
     p_eff = sub.add_parser("efficiency", help="Calls, tokens (actual vs estimated), retries and why each lane was picked")
-    p_eff.add_argument("--recent", type=int, default=10, help="How many recent calls to list")
+    p_eff.add_argument("--recent", type=_positive_int, default=10, help="How many recent calls to list")
     p_router = sub.add_parser("router", help="Learned routing: per-tier lane stats, mode, warm start from the run log")
     p_router.add_argument("action", nargs="?", default="stats", choices=("stats", "order", "shadow", "learned", "fit", "reset"))
-    p_hist = sub.add_parser("history", help="Show recent verified runs")
-    p_hist.add_argument("--limit", type=int, default=10)
+    p_hist = sub.add_parser("history", help="Show recent runs and their verdicts")
+    p_hist.add_argument("--limit", type=_positive_int, default=10, help="How many runs to list (default 10)")
 
-    p_quota = sub.add_parser("quota", help="Calibrate Antigravity/Claude lane quota or AI credits")
+    p_quota = sub.add_parser(
+        "quota", help="Calibrate Antigravity/Claude lane quota or AI credits",
+        description="Record how much quota a lane has LEFT, as shown by the agent's own usage screen. "
+                    "Example: `rat quota claude 80 45` = 80%% of the weekly and 45%% of the 5-hour limit left; "
+                    "`rat quota credits 1200` = 1200 AI credits left.")
     p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "claude", "credits"))
-    p_quota.add_argument("seven_day", type=int)
-    p_quota.add_argument("five_hour", type=int, nargs="?", default=None)
+    p_quota.add_argument("seven_day", type=int, help="weekly (7-day) %% left, 0-100; for credits: credits left")
+    p_quota.add_argument("five_hour", type=_percent, nargs="?", default=None, help="5-hour %% left, 0-100 (optional)")
 
     p_evo = sub.add_parser("evolve", help="Analyze runlog + corrections and propose 1 regression-gated improvement")
     p_evo.add_argument("--propose", action="store_true", help="Draft 1 concrete patch proposal via local Ollama (0 quota)")
 
-    p_run = sub.add_parser("run", help="Run a one-shot routed or raced task")
-    p_run.add_argument("--agent", default=None)
-    p_run.add_argument("--race", default=None)
-    p_run.add_argument("--local", action="store_true")
-    p_run.add_argument("--model", default=None)
-    p_run.add_argument("--timeout", type=float, default=300.0)
-    p_run.add_argument("--workdir", default=".")
-    p_run.add_argument("--no-worktree", action="store_true")
-    p_run.add_argument("--keep-worktree", action="store_true")
-    p_run.add_argument("task", nargs=argparse.REMAINDER)
+    lanes = ", ".join(_LANE_NAMES)
+    p_run = sub.add_parser("run", help="Run a one-shot routed or raced task",
+                           description="Run one task and print the answer. Piped stdin is added to the task.")
+    p_run.add_argument("--agent", default=None, help=f"pin a lane instead of routing: {lanes}")
+    p_run.add_argument("--race", default=None, help="run 2+ lanes side by side and keep the verified winner, e.g. claude,ollama")
+    p_run.add_argument("--local", action="store_true", help="route to the local model (ollama) only")
+    p_run.add_argument("--model", default=None, help="model for the lane, e.g. sonnet or qwen3:4b-instruct")
+    p_run.add_argument("--timeout", type=_positive_seconds, default=300.0, help="stop the agent after this many seconds (default 300)")
+    p_run.add_argument("--workdir", default=".", help="folder to run in (default: the current one)")
+    p_run.add_argument("--no-worktree", action="store_true", help="edit the folder directly instead of a git worktree")
+    p_run.add_argument("--keep-worktree", action="store_true", help="keep the task's worktree afterwards to inspect it")
+    p_run.add_argument("task", nargs=argparse.REMAINDER, help="the task prompt")
 
     args = p.parse_args(argv)
+    if args.cmd == "quota":
+        if args.lane == "credits" and args.seven_day < 0:
+            p_quota.error(f"credits left can't be negative (got {args.seven_day}); use 0 or more")
+        if args.lane == "credits" and args.five_hour is not None:
+            p_quota.error("credits takes one number: the credits left")
+        if args.lane != "credits" and not 0 <= args.seven_day <= 100:
+            p_quota.error(f"{args.seven_day} is not a percent between 0 and 100")
 
     if args.cmd in (None, "shell"):
         proj: Path | None = None
