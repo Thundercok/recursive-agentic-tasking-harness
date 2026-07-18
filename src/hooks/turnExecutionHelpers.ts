@@ -390,3 +390,41 @@ export function cliVerification(spec: { exitCode?: number; source?: string }): {
   if (exitCode !== 0) return { status: 'unverified', label: `exit ${exitCode}` };
   return spec.source === 'python-cli' ? { status: 'verified', label: 'exit 0' } : { status: 'low', label: 'browser lookup' };
 }
+
+const DRAFTS_KEY = 'rat_desk_composer_drafts_v1';
+const MAX_DRAFTS = 50;
+
+interface DraftStorage {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}
+
+function readDrafts(storage: DraftStorage): Record<string, string> {
+  try {
+    const parsed = JSON.parse(storage.getItem(DRAFTS_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The unsent composer text of a thread, so a reload or a thread switch does not lose it. */
+export function loadComposerDraft(storage: DraftStorage | null | undefined, convId: string | undefined): string {
+  if (!storage || !convId) return '';
+  const value = readDrafts(storage)[convId];
+  return typeof value === 'string' ? value : '';
+}
+
+export function saveComposerDraft(storage: DraftStorage | null | undefined, convId: string | undefined, text: string): void {
+  if (!storage || !convId) return;
+  try {
+    const drafts = readDrafts(storage);
+    delete drafts[convId];
+    if (text.trim()) drafts[convId] = text;
+    const keys = Object.keys(drafts);
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_DRAFTS))) delete drafts[old];
+    storage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+  } catch {
+    // storage full or blocked: the draft just is not kept
+  }
+}

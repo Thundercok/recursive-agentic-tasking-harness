@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { SmartNote } from '../types';
 import { executeSlashCommandWithBridge } from '../engine/slashCommands';
 import {
@@ -26,6 +26,8 @@ import {
   computeRouteHint,
   consumeChatSseStream,
   describeStreamFailure,
+  loadComposerDraft,
+  saveComposerDraft,
   markReplyStopped,
   prepareTextAttachment,
   ATTACH_TEXT_LIMIT,
@@ -94,7 +96,21 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     notify,
   } = opts;
 
-  const [composerText, setComposerText] = useState('');
+  const draftConvId = activeConversation?.id;
+  const draftStorage = () => (typeof window !== 'undefined' ? window.localStorage : null);
+  const [composerText, setComposerText] = useState(() => loadComposerDraft(draftStorage(), draftConvId));
+  // The draft belongs to one thread: keep it across reloads and give each thread its own.
+  const draftOwnerRef = useRef(draftConvId);
+  useEffect(() => {
+    // Runs before the load below, so on a switch the old thread's text is not saved under the new id.
+    if (draftOwnerRef.current !== draftConvId) return;
+    saveComposerDraft(draftStorage(), draftConvId, composerText);
+  }, [composerText, draftConvId]);
+  useEffect(() => {
+    if (draftOwnerRef.current === draftConvId) return;
+    draftOwnerRef.current = draftConvId;
+    setComposerText(loadComposerDraft(draftStorage(), draftConvId));
+  }, [draftConvId]);
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
