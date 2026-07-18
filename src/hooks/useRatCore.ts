@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readJsonBody } from '../engine/httpJson';
 import {
   fetchDietStatus,
   fetchPrepaidQuota,
@@ -515,7 +516,22 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     setRunningHandoff(true);
     try {
       const resp = await fetch('/api/rat-core/handoff', { method: 'POST' });
-      const data = (await resp.json()) as RatCoreHandoffResponse;
+      const body = await readJsonBody<Partial<RatCoreHandoffResponse>>(resp);
+      const data: RatCoreHandoffResponse = {
+        ok: Boolean(body?.ok),
+        available: Boolean(body?.available ?? body),
+        summary: typeof body?.summary === 'string' ? body.summary : '',
+        tokens_before: Math.max(0, Number(body?.tokens_before) || 0),
+        tokens_after: Math.max(0, Number(body?.tokens_after) || 0),
+        new_chat_id: typeof body?.new_chat_id === 'string' ? body.new_chat_id : undefined,
+        used_ollama: Boolean(body?.used_ollama),
+        reason:
+          typeof body?.reason === 'string'
+            ? body.reason
+            : body
+              ? undefined
+              : `the server answered HTTP ${resp.status} without a result`,
+      };
       setLastHandoff(data);
       void refreshStatusAndVitals();
       return data;
@@ -552,7 +568,11 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     setDraftingProposal(true);
     try {
       const resp = await fetch('/api/rat-core/evolve/propose', { method: 'POST' });
-      const data = (await resp.json()) as RatCoreProposalResponse;
+      const data = (await readJsonBody<RatCoreProposalResponse>(resp)) ?? {
+        ok: false,
+        available: false,
+        reason: `The server answered HTTP ${resp.status} without a proposal.`,
+      };
       setLastProposal(data);
       return data;
     } catch (err) {

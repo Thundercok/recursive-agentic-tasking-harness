@@ -1,3 +1,4 @@
+import { readJsonBody } from './httpJson';
 import type {
   TranslationGlossaryItem,
   TranslationRecord,
@@ -41,9 +42,12 @@ export async function requestTranslation(
     }),
   });
 
-  const data = (await resp.json()) as TranslateApiResponse;
+  const data = (await readJsonBody<TranslateApiResponse>(resp)) ?? {};
   if (!resp.ok) {
     throw new Error(data.error || `Lỗi dịch thuật (${resp.status})`);
+  }
+  if (typeof data.translatedText !== 'string' || !data.translatedText.trim()) {
+    throw new Error('The translation came back empty. Try again, or switch the translation engine.');
   }
 
   const source = normalizeTranslationSource(data.source ?? data.engine);

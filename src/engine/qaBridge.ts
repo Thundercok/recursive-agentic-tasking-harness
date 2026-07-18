@@ -1,3 +1,4 @@
+import { readJsonBody } from './httpJson';
 import type { AnswerBullet, QaSource } from '../types';
 
 export interface AskPassageInput {
@@ -65,7 +66,7 @@ export async function requestDocumentAnswer(
     }),
   });
 
-  const data = (await resp.json()) as AskApiResponse;
+  const data = (await readJsonBody<AskApiResponse>(resp)) ?? {};
   if (!resp.ok) {
     throw new Error(data.error || `Lỗi máy chủ (${resp.status})`);
   }
