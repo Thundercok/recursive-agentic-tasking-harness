@@ -232,6 +232,36 @@ def _undo_binaries(workdir: Path, changes: list[tuple[str, str, str, str]], appl
     return True, ""
 
 
+def apply_binaries(workdir: Path, changes: list[tuple[str, str, str, str]], apply: bool) -> tuple[bool, str]:
+    """Carry binary files forward from the after-blobs a snapshot stored (a worktree shares the repo's objects).
+
+    Each file must still be what the diff started from, so a change made here since is never overwritten."""
+    top = repo_toplevel(workdir) or workdir
+    for old, new, before, after in changes:
+        fp = top / old
+        if _ZERO_SHA.match(before):
+            if (top / new).exists():
+                return False, f"{new}: already exists here"
+        else:
+            cur = _git(top, "hash-object", "--", old) if fp.is_file() else None
+            if cur is None or cur.returncode != 0 or not cur.stdout.strip().startswith(before):
+                return False, f"{old}: changed here since the diff was made"
+        if not _ZERO_SHA.match(after) and _git(top, "cat-file", "-e", f"{after}^{{blob}}").returncode != 0:
+            return False, f"{new}: its new version is not stored"
+    if not apply:
+        return True, ""
+    for old, new, _before, after in changes:
+        if not _ZERO_SHA.match(after):
+            blob = _git(top, "cat-file", "blob", after)
+            if blob.returncode != 0:
+                return False, f"{new}: {blob.stderr.strip()}"
+            (top / new).parent.mkdir(parents=True, exist_ok=True)
+            (top / new).write_bytes(blob.stdout.encode("utf-8", "surrogateescape"))
+        if new != old or _ZERO_SHA.match(after):
+            (top / old).unlink(missing_ok=True)
+    return True, ""
+
+
 def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, str]:
     """Reverse-apply `patch`. With apply=False only checks. Returns (ok, git message).
 

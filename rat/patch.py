@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rat.hooks import HookResult, run_hooks
+from rat.worktree import _binary_changes, _drop_binary_stanzas, apply_binaries
 
 APPLY_TIMEOUT_S = 60  # a hung `git apply` (index lock, slow fs) must not freeze the caller
 
@@ -186,19 +187,32 @@ def apply_patch_subset(
             f = failed[0]
             return False, f"before_apply hook `{f.name}` failed (exit {f.exit_code}): {f.last_line}", hook_results
 
+    # RAT's diffs name a binary file in one "Binary files ... differ" line, which git apply refuses. Its blobs are in
+    # the repo's object store (a worktree shares it), so those files are written from there instead.
+    binaries = None if stage else _binary_changes(patch_text)
+    if binaries:
+        ok, why = apply_binaries(workdir, binaries, apply=False)
+        if not ok:
+            return False, why, hook_results
+        patch_text = _drop_binary_stanzas(patch_text)
     base_args = ["git", "apply", "--whitespace=nowarn"]
     if stage:
         base_args.append("--cached")
-    try:
-        chk = _git_apply([*base_args, "--check", "-"], workdir, patch_text)
-    except subprocess.TimeoutExpired:
-        return False, f"git apply --check timed out after {APPLY_TIMEOUT_S}s", hook_results
-    if chk.returncode != 0:
-        return False, chk.stderr.strip() or "patch does not apply cleanly", hook_results
-    try:
-        proc = _git_apply([*base_args, "-"], workdir, patch_text)
-    except subprocess.TimeoutExpired:
-        return False, f"git apply timed out after {APPLY_TIMEOUT_S}s", hook_results
-    if proc.returncode != 0:
-        return False, proc.stderr.strip() or f"git apply failed (exit {proc.returncode})", hook_results
+    if patch_text.strip():
+        try:
+            chk = _git_apply([*base_args, "--check", "-"], workdir, patch_text)
+        except subprocess.TimeoutExpired:
+            return False, f"git apply --check timed out after {APPLY_TIMEOUT_S}s", hook_results
+        if chk.returncode != 0:
+            return False, chk.stderr.strip() or "patch does not apply cleanly", hook_results
+        try:
+            proc = _git_apply([*base_args, "-"], workdir, patch_text)
+        except subprocess.TimeoutExpired:
+            return False, f"git apply timed out after {APPLY_TIMEOUT_S}s", hook_results
+        if proc.returncode != 0:
+            return False, proc.stderr.strip() or f"git apply failed (exit {proc.returncode})", hook_results
+    if binaries:
+        ok, why = apply_binaries(workdir, binaries, apply=True)
+        if not ok:
+            return False, why, hook_results
     return True, "", hook_results
