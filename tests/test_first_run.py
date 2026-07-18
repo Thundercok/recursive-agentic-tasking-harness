@@ -278,3 +278,20 @@ def test_run_without_a_task_shows_how_to_give_one(no_agents, capsys, monkeypatch
     assert cli.main(["run"]) == 2
     err = capsys.readouterr().err
     assert 'rat run "' in err
+
+
+def test_run_says_where_the_changes_are_when_a_worktree_is_kept(no_agents, agent_bins, capsys, monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setattr("sys.stdin", open(os.devnull))
+    wt = tmp_path / ".rat_worktrees" / "rat-claude-1"
+    out = NS(
+        task_id="rat-claude-1", verdict=NS(status="verified", unsupported_claims=[]),
+        result=NS(agent_name="claude_code", exit_code=0, wall_seconds=1.0, tokens=10, stderr="", diff="+x\n"),
+        response_text="done", raw_path=tmp_path / "raw.json", worktree_path=wt, worktree_branch="rat-task/rat-claude-1",
+    )
+    monkeypatch.setattr(cli.WakeupEngine, "execute_once", lambda self, **k: out)
+    assert cli.main(["run", "--agent", "claude", "edit it"]) == 0
+    text = capsys.readouterr().out
+    assert "rat-task/rat-claude-1" in text and "your files are unchanged" in text
+    assert f"git -C {wt} diff --cached HEAD | git apply" in text

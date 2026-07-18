@@ -206,6 +206,11 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         print(_c(out.result.stderr.strip(), C_ERROR))
     if out.result.diff.strip():
         print(_c(f"\n── diff ({len(out.result.diff.splitlines())} lines · raw: {out.raw_path})", C_MUTED))
+    wt_path, wt_branch = getattr(out, "worktree_path", None), getattr(out, "worktree_branch", None)
+    if wt_path and wt_branch:
+        # The run's edits sit uncommitted in a worktree on its own branch; the user's checkout is untouched.
+        print(_c(f"changes kept in {wt_path} (branch {wt_branch}); your files are unchanged. Apply them with:\n"
+                 f"  git -C {wt_path} add -A && git -C {wt_path} diff --cached HEAD | git apply", C_ACCENT))
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 
