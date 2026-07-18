@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server.ts';
 
 async function serve(t: test.TestContext, apiOnly: boolean) {
-  const { app } = await createApp({ apiOnly });
+  const { app, closeFrontend } = await createApp({ apiOnly });
+  t.after(closeFrontend); // a dev-mode Vite server left open kept the test process alive in CI (no dist-web)
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });

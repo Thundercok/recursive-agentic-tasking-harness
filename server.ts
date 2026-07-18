@@ -35,7 +35,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   app: Express;
   isProduction: boolean;
   attachDebugWebSocket?: (server: HttpServer) => () => void;
+  /** Stops the Vite dev server when one was mounted; its file watchers otherwise keep the process alive. */
+  closeFrontend: () => Promise<void>;
 }> {
+  let closeFrontend = async (): Promise<void> => {};
   const app = express();
   app.disable('x-powered-by');
 
@@ -178,6 +181,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
         },
         appType: 'spa',
       });
+      closeFrontend = () => vite.close();
 
       // HMR is disabled in this environment; serve a zero-WebSocket /@vite/client shim
       // so Vite-transformed CSS/TSX modules keep style injection without opening ws://:24678.
@@ -241,7 +245,7 @@ export class ErrorOverlay extends HTMLElement {}
     }
   }
 
-  return { app, isProduction, attachDebugWebSocket };
+  return { app, isProduction, attachDebugWebSocket, closeFrontend };
 }
 
 /** A start-up failure whose message already says what to do. */
