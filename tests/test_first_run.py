@@ -303,3 +303,9 @@ def test_run_pinned_to_a_missing_cli_names_that_cli(no_agents, capsys, monkeypat
     assert cli.main(["run", *flags, "hello"]) == 2
     err = capsys.readouterr().err
     assert f"{name}" in err and "not found on PATH" in err and "Install one of" not in err
+
+
+def test_usage_line_names_the_project_flag_plainly(no_agents, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert "TOP_PROJECT" not in capsys.readouterr().out

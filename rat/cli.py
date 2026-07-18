@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version", version=f"rat {_version()}")
-    p.add_argument("-p", "--project", dest="top_project", default=None,
+    p.add_argument("-p", "--project", dest="top_project", default=None, metavar="PROJECT",
                    help="open the shell in this project (a folder, or a project name rat knows)")
     sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
 
