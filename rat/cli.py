@@ -7,12 +7,16 @@ import sys
 from pathlib import Path
 
 from rat.adapters.base import Budget
-from rat.config import load_config
+from rat.config import RUNTIME_BINARIES, load_config
+from rat.lanes import LANES
 from rat.engine import WakeupEngine
 from rat.ui.text import smooth_bar
 from rat.runlog import read_entries
 from rat.vitals import find_latest_sessions, inspect_antigravity_session, inspect_claude_session
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, paint
+
+
+_LANE_NAMES: tuple[str, ...] = tuple(ln.name for ln in LANES)
 
 
 def _use_color() -> bool:
@@ -33,12 +37,40 @@ def _short_cwd() -> str:
         return str(cwd)
 
 
+def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
+    """What to install when no lane rat routes to is on PATH, and which found CLIs it does not route to by itself."""
+    routed = [n for n in engine.cfg.default_order if n in RUNTIME_BINARIES]
+    bins: list[str] = []
+    for n in routed:
+        if RUNTIME_BINARIES[n] not in bins:
+            bins.append(RUNTIME_BINARIES[n])
+    msg = (f"no agent CLI that rat routes to is on PATH. Install one of: {', '.join(bins) or 'agy, claude, ollama'}"
+           " (Antigravity, Claude Code, Ollama), then run `rat status`.")
+    found = [r.name for r in (runtimes or ()) if r.available and r.name not in routed]
+    if found:
+        msg += f" Found but not routed automatically: {', '.join(found)} (pin one with `rat run --agent <name>`)."
+    return msg
+
+
+def _git_repo(path: Path) -> bool:
+    from rat.worktree import repo_toplevel
+
+    try:
+        return repo_toplevel(path) is not None
+    except OSError:
+        return False
+
+
 def cmd_status(engine: WakeupEngine) -> int:
     runtimes = engine.probe_runtimes()
-    dec = engine.choose_agent(runtimes=runtimes)
+    try:
+        dec = engine.choose_agent(runtimes=runtimes)
+    except RuntimeError:
+        dec = None
     width = 78
     left = f"RAT · {_short_cwd()}"
-    right = f"route ▸ {dec.agent}" + (" (triage: on)" if engine.cfg.auto_triage else "")
+    route = dec.agent if dec else "none"
+    right = f"route ▸ {route}" + (" (triage: on)" if engine.cfg.auto_triage else "")
     gap = max(2, width - len(left) - len(right))
     print(_c(left, BOLD) + (" " * gap) + _c(right, C_ACCENT))
     print(_c("─" * width, C_MUTED))
@@ -69,10 +101,14 @@ def cmd_status(engine: WakeupEngine) -> int:
         elif r.available:
             detail = _c(r.note, C_MUTED)
 
-        mark = _c("▸", C_ACCENT) if r.name == dec.agent else " "
-        name_col = _c(f"{r.name:<11}", BOLD) if r.name == dec.agent else f"{r.name:<11}"
+        picked = dec is not None and r.name == dec.agent
+        mark = _c("▸", C_ACCENT) if picked else " "
+        name_col = _c(f"{r.name:<11}", BOLD) if picked else f"{r.name:<11}"
         st_col = _c(f"{state:<10}", C_WARN if state in ("quota low", "no key") else C_MUTED)
         print(f"{mark} {glyph} {name_col} {st_col} {detail}".rstrip())
+    if dec is None:
+        print()
+        print(_c(_install_hint(engine, runtimes), C_WARN))
     return 0
 
 
@@ -113,15 +149,25 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     if not task:
         print("Missing task prompt.", file=sys.stderr)
         return 2
-    workdir = Path(args.workdir).resolve()
+    workdir = Path(args.workdir).expanduser().resolve()
+    if not workdir.is_dir():
+        print(f"rat: --workdir {workdir} is not a folder.", file=sys.stderr)
+        return 2
     budget = Budget(max_steps=10, max_seconds=args.timeout)
 
     if args.race:
-        agents = [a.strip() for a in args.race.split(",") if a.strip()]
+        from rat.lanes import canonical
+
+        agents = [canonical(a) for a in args.race.split(",") if a.strip()]
         if len(agents) < 2:
             print("--race requires at least 2 agents, e.g. --race agy-claude,ollama", file=sys.stderr)
             return 2
-        print(_c(f"racing {agents} on isolated worktrees...", C_MUTED))
+        unknown = [a for a in agents if a not in _LANE_NAMES]
+        if unknown:
+            print(f"rat: unknown agent {', '.join(unknown)} in --race (known: {', '.join(_LANE_NAMES)}).", file=sys.stderr)
+            return 2
+        where = "isolated worktrees" if _git_repo(workdir) else "the folder itself (not a git repo, no worktrees)"
+        print(_c(f"racing {agents} on {where}...", C_MUTED))
         outcomes, winner = engine.execute_race(agents, task, workdir, budget=budget)
         print(_c("─" * 56, C_MUTED))
         for o in outcomes:
@@ -130,7 +176,14 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         print(_c(f"\n▸ winner: {winner.result.agent_name} ({winner.task_id})", C_ACCENT))
         out = winner
     else:
-        dec = engine.choose_agent(prompt=task, preferred=args.agent, local_only=args.local)
+        try:
+            dec = engine.choose_agent(prompt=task, preferred=args.agent, local_only=args.local)
+        except ValueError as e:  # an unknown --agent
+            print(f"rat: {e}", file=sys.stderr)
+            return 2
+        except RuntimeError:  # nothing to route to
+            print(f"rat: {_install_hint(engine, engine.probe_runtimes())}", file=sys.stderr)
+            return 2
         print(_c(f"▸ {dec.agent} ({dec.reason})", C_ACCENT))
         out = engine.execute_once(
             agent=dec.agent,
