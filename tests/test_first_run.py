@@ -136,3 +136,102 @@ def test_timeout_must_be_positive(no_agents, agent_bins, capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
         cli.main(["run", "--timeout", "-1", "hello"])
     assert e.value.code == 2
+
+
+# --- settings -------------------------------------------------------------------------------------------------------
+
+from rat.config import DEFAULT_CHAT_TOKEN_CAP, DEFAULT_ORDER, load_config  # noqa: E402
+
+_SETTINGS = ("ORDER", "CHAT_CAP", "AUTO_TRIAGE", "LOCAL_MODEL", "PROJECTS_DIR")
+
+
+@pytest.fixture
+def clean_settings(monkeypatch, tmp_path):
+    for name in _SETTINGS:
+        monkeypatch.delenv(f"RAT_{name}", raising=False)
+        monkeypatch.delenv(f"WAKEUP_{name}", raising=False)
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+    return monkeypatch
+
+
+def test_order_drops_unknown_lanes_and_says_so(clean_settings):
+    clean_settings.setenv("RAT_ORDER", "claud,Claude,olama,local")
+    cfg = load_config()
+    assert cfg.default_order == ("claude", "ollama")
+    assert any("claud" in w and "olama" in w for w in cfg.warnings)
+
+
+def test_order_with_no_known_lane_keeps_the_default(clean_settings):
+    clean_settings.setenv("WAKEUP_ORDER", " , ,")
+    cfg = load_config()
+    assert cfg.default_order == DEFAULT_ORDER
+    clean_settings.setenv("WAKEUP_ORDER", "nope")
+    cfg = load_config()
+    assert cfg.default_order == DEFAULT_ORDER and cfg.warnings
+
+
+@pytest.mark.parametrize("raw", ["abc", "0", "-5", "1.5"])
+def test_bad_chat_cap_is_reported_not_silently_ignored(clean_settings, raw):
+    clean_settings.setenv("RAT_CHAT_CAP", raw)
+    cfg = load_config()
+    assert cfg.chat_token_cap == DEFAULT_CHAT_TOKEN_CAP
+    assert any("RAT_CHAT_CAP" in w and raw in w for w in cfg.warnings)
+
+
+@pytest.mark.parametrize("raw,want", [("120000", 120_000), ("120_000", 120_000), ("120k", 120_000)])
+def test_chat_cap_accepts_common_spellings(clean_settings, raw, want):
+    clean_settings.setenv("RAT_CHAT_CAP", raw)
+    cfg = load_config()
+    assert cfg.chat_token_cap == want and not cfg.warnings
+
+
+def test_rat_names_win_over_legacy_wakeup_names(clean_settings, tmp_path):
+    clean_settings.setenv("WAKEUP_LOCAL_MODEL", "old:1b")
+    clean_settings.setenv("RAT_LOCAL_MODEL", "gemma4:e4b")
+    clean_settings.setenv("RAT_AUTO_TRIAGE", "off")
+    clean_settings.setenv("RAT_PROJECTS_DIR", f"{tmp_path / 'a'}{os.pathsep}{tmp_path / 'b'}")
+    cfg = load_config()
+    assert cfg.local_model == "gemma4:e4b"
+    assert cfg.auto_triage is False
+    assert cfg.project_roots == (tmp_path / "a", tmp_path / "b")
+
+
+def test_unknown_switch_value_is_reported(clean_settings):
+    clean_settings.setenv("RAT_AUTO_TRIAGE", "nope")
+    cfg = load_config()
+    assert cfg.auto_triage is True
+    assert any("RAT_AUTO_TRIAGE" in w for w in cfg.warnings)
+
+
+def test_relative_state_dir_is_made_absolute_with_a_warning(clean_settings, tmp_path):
+    clean_settings.chdir(tmp_path)
+    clean_settings.setenv("RAT_STATE_DIR", "relstate")
+    cfg = load_config()
+    assert cfg.state_dir == tmp_path / "relstate"
+    assert any("relstate" in w for w in cfg.warnings)
+
+
+def test_cli_prints_setting_warnings_once_on_stderr(no_agents, clean_settings, capsys):
+    clean_settings.setenv("RAT_ORDER", "claude,bogus")
+    assert cli.main(["history"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("bogus") == 1 and err.startswith("rat: ")
+
+
+def test_unwritable_state_dir_is_one_clear_line(no_agents, capsys, monkeypatch, tmp_path):
+    blocker = tmp_path / "a_file"
+    blocker.write_text("x")
+    monkeypatch.setenv("RAT_STATE_DIR", str(blocker / "state"))
+    assert cli.main(["quota", "claude", "40"]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "RAT_STATE_DIR" in err and str(blocker / "state") in err
+
+
+def test_help_works_even_when_the_state_dir_is_unwritable(no_agents, capsys, monkeypatch, tmp_path):
+    blocker = tmp_path / "a_file"
+    blocker.write_text("x")
+    monkeypatch.setenv("RAT_STATE_DIR", str(blocker / "state"))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0

@@ -1,11 +1,15 @@
-"""Centralized configuration and paths for `wakeup` / `rat`."""
+"""rat's settings (environment variables, see docs/CONFIG.md) and the paths of its state files.
+
+Every setting has a RAT_* name; the older WAKEUP_* name is still read when the RAT_* one is unset. A value rat
+cannot use is replaced by the default and described in `WakeupConfig.warnings`, which the `rat` command prints once.
+"""
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rat.lanes import LANES
+from rat.lanes import LANES, canonical
 
 # Lanes probed on PATH. agy-cheap is left out: it runs on the agy binary and routing checks agy for it.
 RUNTIME_BINARIES: dict[str, str] = {ln.name: ln.binary for ln in LANES if ln.name != "agy-cheap"}
@@ -40,6 +44,7 @@ class WakeupConfig:
     local_model: str = "qwen3:4b-instruct"
     default_timeout: float = 300.0
     auto_triage: bool = True
+    warnings: tuple[str, ...] = field(default=(), compare=False)  # settings rat could not use, in plain words
 
     @property
     def state_file(self) -> Path:
@@ -86,32 +91,106 @@ class WakeupConfig:
         return self.chat_token_cap
 
 
+_ON = ("1", "true", "yes", "on")
+_OFF = ("0", "false", "no", "off")
+
+
+def _setting(*names: str) -> tuple[str, str]:
+    """(value, the variable it came from) for the first of `names` that is set; ("", names[0]) when none is."""
+    for var in names:
+        raw = os.environ.get(var, "").strip()
+        if raw:
+            return raw, var
+    return "", names[0]
+
+
+def _token_count(raw: str) -> int | None:
+    """180000, 180_000 or 180k as a positive whole number; None for anything else."""
+    text = raw.strip().lower().replace("_", "").replace(",", "")
+    mult = 1
+    if text.endswith("k"):
+        text, mult = text[:-1], 1000
+    if not text.isdigit():
+        return None
+    n = int(text) * mult
+    return n if n > 0 else None
+
+
+def check_state_dir(state_dir: Path) -> str | None:
+    """None when rat can create and write `state_dir`, else a one-line reason with the fix."""
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        probe = state_dir / f".rat_write_check.{os.getpid()}"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        return None
+    except OSError as e:
+        why = e.strerror or e.__class__.__name__
+        return (f"can't write the state folder {state_dir} ({why}). "
+                "Fix its permissions, or point RAT_STATE_DIR at a folder you can write.")
+
+
 def load_config() -> WakeupConfig:
-    """Build WakeupConfig from environment variables with clean defaults."""
+    """Build WakeupConfig from environment variables; values rat can't use fall back to the default, with a warning."""
+    warnings: list[str] = []
+    known = {ln.name for ln in LANES}
+
     state_env = (os.environ.get("RAT_STATE_DIR") or os.environ.get("WAKEUP_STATE_DIR") or "").strip()
     state_dir = Path(state_env).expanduser() if state_env else Path.home() / ".local" / "state" / "rat"
+    if not state_dir.is_absolute():
+        state_dir = Path.cwd() / state_dir
+        warnings.append(f"RAT_STATE_DIR={state_env!r} is a relative path, so it is read from the current folder "
+                        f"({state_dir}) and each folder gets its own state. Use an absolute path.")
 
-    proj_env = os.environ.get("WAKEUP_PROJECTS_DIR", "").strip()
+    proj_env, _ = _setting("RAT_PROJECTS_DIR", "WAKEUP_PROJECTS_DIR")
     project_roots = (
-        (Path(proj_env).expanduser(),)
+        tuple(Path(x.strip()).expanduser() for x in proj_env.split(os.pathsep) if x.strip())
         if proj_env
         else (Path.home() / "Documents" / "Github", Path.home() / "Projects")
     )
 
-    order_env = os.environ.get("WAKEUP_ORDER", "").strip()
-    order = (
-        tuple(x.strip().lower() for x in order_env.split(",") if x.strip())
-        if order_env
-        else DEFAULT_ORDER
-    )
+    order_env, order_var = _setting("RAT_ORDER", "WAKEUP_ORDER")
+    order: tuple[str, ...] = DEFAULT_ORDER
+    if order_env:
+        picked: list[str] = []
+        unknown: list[str] = []
+        for raw in order_env.split(","):
+            name = canonical(raw)
+            if not name:
+                continue
+            if name not in known:
+                unknown.append(raw.strip())
+            elif name not in picked:
+                picked.append(name)
+        lanes = ", ".join(sorted(known))
+        if not picked:
+            warnings.append(f"{order_var}={order_env!r} names no lane rat knows (lanes: {lanes}); "
+                            f"using the default order {','.join(DEFAULT_ORDER)}.")
+        else:
+            order = tuple(picked)
+            if unknown:
+                warnings.append(f"{order_var}: unknown lane {', '.join(unknown)} ignored (lanes: {lanes}).")
 
-    cap_env = os.environ.get("WAKEUP_CHAT_CAP", "").strip()
-    cap = int(cap_env) if cap_env.isdigit() and int(cap_env) > 0 else DEFAULT_CHAT_TOKEN_CAP
+    cap_env, cap_var = _setting("RAT_CHAT_CAP", "WAKEUP_CHAT_CAP")
+    cap = DEFAULT_CHAT_TOKEN_CAP
+    if cap_env:
+        parsed = _token_count(cap_env)
+        if parsed is None:
+            warnings.append(f"{cap_var}={cap_env!r} is not a positive token count (like 180000 or 180k); "
+                            f"using {DEFAULT_CHAT_TOKEN_CAP}.")
+        else:
+            cap = parsed
 
-    triage_env = os.environ.get("WAKEUP_AUTO_TRIAGE", "1").strip().lower()
-    auto_triage = triage_env not in ("0", "false", "no", "off")
+    triage_env, triage_var = _setting("RAT_AUTO_TRIAGE", "WAKEUP_AUTO_TRIAGE")
+    auto_triage = True
+    if triage_env:
+        low = triage_env.lower()
+        if low in _OFF:
+            auto_triage = False
+        elif low not in _ON:
+            warnings.append(f"{triage_var}={triage_env!r} is not on or off (1/0, true/false, yes/no); leaving it on.")
 
-    local_model = os.environ.get("WAKEUP_LOCAL_MODEL", "qwen3:4b-instruct").strip() or "qwen3:4b-instruct"
+    local_model = _setting("RAT_LOCAL_MODEL", "WAKEUP_LOCAL_MODEL")[0] or "qwen3:4b-instruct"
 
     return WakeupConfig(
         state_dir=state_dir,
@@ -120,4 +199,5 @@ def load_config() -> WakeupConfig:
         default_order=order,
         local_model=local_model,
         auto_triage=auto_triage,
+        warnings=tuple(warnings),
     )

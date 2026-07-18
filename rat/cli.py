@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from rat.adapters.base import Budget
-from rat.config import RUNTIME_BINARIES, load_config
+from rat.config import RUNTIME_BINARIES, check_state_dir, load_config
 from rat.lanes import LANES
 from rat.engine import WakeupEngine
 from rat.ui.text import smooth_bar
@@ -267,7 +267,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return jobs.main(raw_argv[1:])
 
-    engine = WakeupEngine(load_config())
     p = argparse.ArgumentParser(
         prog="rat",
         description="RAT: route a prompt to an agent CLI (Claude Code, Antigravity, Ollama), verify the result, track quota.",
@@ -316,6 +315,13 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("task", nargs=argparse.REMAINDER, help="the task prompt")
 
     args = p.parse_args(argv)
+    cfg = load_config()
+    for w in cfg.warnings:
+        print(f"rat: {w}", file=sys.stderr)
+    problem = check_state_dir(cfg.state_dir)
+    if problem:
+        print(f"rat: {problem}", file=sys.stderr)
+        return 2
     if args.cmd == "quota":
         if args.lane == "credits" and args.seven_day < 0:
             p_quota.error(f"credits left can't be negative (got {args.seven_day}); use 0 or more")
@@ -323,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
             p_quota.error("credits takes one number: the credits left")
         if args.lane != "credits" and not 0 <= args.seven_day <= 100:
             p_quota.error(f"{args.seven_day} is not a percent between 0 and 100")
+
+    engine = WakeupEngine(cfg)
 
     if args.cmd in (None, "shell"):
         proj: Path | None = None
