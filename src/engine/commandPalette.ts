@@ -5,6 +5,7 @@ import {
   type RatCoreStatus,
 } from './ratCoreBridge';
 import type { DeskPostureMode } from './deskPosture';
+import { isImeComposing, type KeyLike } from './composerKeys';
 import { foldVietnamese } from './hybridSearch';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
@@ -404,4 +405,16 @@ export function filterPaletteItems(
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .map((entry) => entry.item);
+}
+
+export type PaletteKeyIntent = 'close' | 'next' | 'prev' | 'run';
+
+/** Keys the palette acts on; a key that confirms an IME (Telex/VNI) word belongs to the IME. */
+export function paletteKeyIntent(e: KeyLike): PaletteKeyIntent | null {
+  if (isImeComposing(e)) return null;
+  if (e.key === 'Escape') return 'close';
+  if (e.key === 'ArrowDown') return 'next';
+  if (e.key === 'ArrowUp') return 'prev';
+  if (e.key === 'Enter') return 'run';
+  return null;
 }

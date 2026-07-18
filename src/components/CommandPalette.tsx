@@ -15,6 +15,7 @@ import {
 import {
   buildPaletteItems,
   filterPaletteItems,
+  paletteKeyIntent,
   type BuildPaletteInput,
   type PaletteGroup,
   type PaletteItem,
@@ -37,6 +38,11 @@ const SCOPE_TABS: Array<{ id: PaletteScope; label: string; hint?: string }> = [
 ];
 
 const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads', 'Projects', 'Drawers'];
+
+/** DOM id for a result row, so the search box can point at the highlighted one. */
+function paletteOptionId(itemId: string): string {
+  return `palette-option-${itemId.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
 
 function GroupIcon({ group, id }: { group: PaletteGroup; id: string }) {
   if (id === 'act-toggle-race') return <Swords className="h-3.5 w-3.5 text-[var(--accent)]" />;
@@ -132,26 +138,31 @@ export function CommandPalette({
   const clampedIdx = orderedItems.length > 0 ? Math.min(selectedIdx, orderedItems.length - 1) : -1;
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape') {
+    const intent = paletteKeyIntent({
+      key: e.key,
+      isComposing: e.nativeEvent.isComposing,
+      keyCode: e.keyCode,
+    });
+    if (intent === 'close') {
       e.preventDefault();
       onClose();
       return;
     }
-    if (e.key === 'ArrowDown') {
+    if (intent === 'next') {
       e.preventDefault();
       if (orderedItems.length > 0) {
         setSelectedIdx((i) => (i + 1) % orderedItems.length);
       }
       return;
     }
-    if (e.key === 'ArrowUp') {
+    if (intent === 'prev') {
       e.preventDefault();
       if (orderedItems.length > 0) {
         setSelectedIdx((i) => (i - 1 + orderedItems.length) % orderedItems.length);
       }
       return;
     }
-    if (e.key === 'Enter' && clampedIdx >= 0 && orderedItems[clampedIdx]) {
+    if (intent === 'run' && clampedIdx >= 0 && orderedItems[clampedIdx]) {
       e.preventDefault();
       onExecute(orderedItems[clampedIdx]);
       onClose();
@@ -183,6 +194,15 @@ export function CommandPalette({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to project, thread, agent lane, or action…"
               aria-label="Search commands, projects, threads, and lanes"
+              role="combobox"
+              aria-expanded="true"
+              aria-autocomplete="list"
+              aria-controls="command-palette-results"
+              aria-activedescendant={
+                clampedIdx >= 0 && orderedItems[clampedIdx]
+                  ? paletteOptionId(orderedItems[clampedIdx].id)
+                  : undefined
+              }
               data-testid="command-palette-input"
               className="w-full bg-transparent text-[14px] text-[#e6fffc] placeholder:text-[#96d8d4] outline-none"
             />
@@ -249,6 +269,7 @@ export function CommandPalette({
         {/* Fuzzy results */}
         <div
           ref={listRef}
+          id="command-palette-results"
           role="listbox"
           aria-label="Command palette results"
           className="max-h-[52vh] overflow-y-auto px-2.5 py-2 sm:px-3"
@@ -277,6 +298,7 @@ export function CommandPalette({
                   )}
                   <button
                     type="button"
+                    id={paletteOptionId(item.id)}
                     role="option"
                     aria-selected={selected}
                     data-selected={selected ? 'true' : 'false'}
