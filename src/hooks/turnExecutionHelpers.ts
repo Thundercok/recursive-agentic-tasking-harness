@@ -380,3 +380,13 @@ export function prepareTextAttachment(
     truncated: true,
   };
 }
+
+/** Only the RAT CLI's own exit 0 counts as verified; a browser-side lookup is just information. */
+export function cliVerification(spec: { exitCode?: number; source?: string }): {
+  status: 'verified' | 'low' | 'unverified';
+  label: string;
+} {
+  const exitCode = spec.exitCode ?? 0;
+  if (exitCode !== 0) return { status: 'unverified', label: `exit ${exitCode}` };
+  return spec.source === 'python-cli' ? { status: 'verified', label: 'exit 0' } : { status: 'low', label: 'browser lookup' };
+}

@@ -22,6 +22,7 @@ import {
   buildChatStreamPayload,
   buildCoreRunExecutionTrace,
   checkSlashCommand,
+  cliVerification,
   computeRouteHint,
   consumeChatSseStream,
   describeStreamFailure,
@@ -520,10 +521,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
                   transport: cliResult.source,
                 },
               ],
-              verification: {
-                status: exitCode === 0 ? 'verified' : 'unverified',
-                label: exitCode === 0 ? 'exit 0' : `exit ${exitCode}`,
-              },
+              verification: cliVerification(cliResult),
               steps: [
                 {
                   id: 'cli',

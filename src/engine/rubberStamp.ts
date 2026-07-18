@@ -70,7 +70,8 @@ export function resolveMessageStamp(msg: ConversationMessage): {
   if (
     verStatus === 'verified' ||
     msg.coreRun?.winner?.verdict === 'verified' ||
-    (msg.commandSpec != null && msg.commandSpec.exitCode === 0)
+    // Only the RAT CLI's own exit 0 is a check; a browser-side lookup (help, a search with no hits) verified nothing.
+    (msg.commandSpec != null && msg.commandSpec.exitCode === 0 && msg.commandSpec.source === 'python-cli')
   ) {
     return { variant: 'verified', label: 'verified' };
   }
