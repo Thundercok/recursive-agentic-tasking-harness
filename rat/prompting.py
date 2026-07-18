@@ -28,6 +28,19 @@ _MODE_PREFIX = {
 }
 
 
+HISTORY_PROMPT_CHARS = 1200
+
+
+def _clip_prompt(text: str) -> str:
+    """An earlier prompt as history: its start and end. A turn's prompt holds its expanded @file attachments and pasted
+    logs, and the newest one went into every later prompt whole, whatever the history budget."""
+    t = text.strip()
+    if len(t) <= HISTORY_PROMPT_CHARS:
+        return t
+    half = HISTORY_PROMPT_CHARS // 2
+    return f"{t[:half]}\n[... {len(t) - 2 * half} chars of that prompt left out ...]\n{t[-half:]}"
+
+
 def build_contextual_prompt(
     user_prompt: str,
     recent_turns: list[SessionTurn],
@@ -53,7 +66,7 @@ def build_contextual_prompt(
             resp_snip = t_resp.strip()
             if len(resp_snip) > 500:
                 resp_snip = resp_snip[:500] + "..."
-            chunk = f"User: {t_prompt.strip()}\nAssistant ({agent}): {resp_snip}"
+            chunk = f"User: {_clip_prompt(t_prompt)}\nAssistant ({agent}): {resp_snip}"
             if used + len(chunk) > max_chars and blocks:
                 break
             blocks.append(chunk)
@@ -98,7 +111,7 @@ def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
         snip = mt.response.strip()
         if len(snip) > 360:
             snip = snip[:360] + "..."
-        chunk = f"User: {mt.prompt.strip()}\nAssistant ({mt.agent}): {snip}"
+        chunk = f"User: {_clip_prompt(mt.prompt)}\nAssistant ({mt.agent}): {snip}"
         if used + len(chunk) > 1600 and blocks:
             break
         blocks.append(chunk)
