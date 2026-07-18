@@ -34,17 +34,24 @@ _TEST_CLAIM_RE = re.compile(
 )
 # Test-runner summary lines only (pytest "3 passed", unittest "OK"); bare words in prose do not count.
 # go test ("ok  pkg 0.01s", "PASS"), bun test (" 3 pass"), node --test ("# pass 3"), mocha ("3 passing"),
-# rspec ("3 examples, 0 failures") and phpunit ("FAILURES!") summaries count too.
+# rspec ("3 examples, 0 failures"), phpunit ("FAILURES!"), Maven ("Tests run: 5, Failures: 0, Errors: 0"), minitest,
+# dotnet test ("Passed!  - Failed: 0") and XCTest ("Executed 5 tests, with 0 failures") summaries count too.
 _TEST_PASS_RAW_RE = re.compile(
     r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$"
     r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^# pass \d+\s*$"
-    r"|^\s*\d+\s+passing\b|\b\d+\s+examples?,\s+0\s+failures\b",
+    r"|^\s*\d+\s+passing\b|\b\d+\s+examples?,\s+0\s+failures\b"
+    # Maven/Surefire, minitest, dotnet test, XCTest
+    r"|\bTests run:\s*[1-9]\d*,\s*Failures:\s*0,\s*Errors:\s*0\b|\b\d+\s+runs?,\s+\d+\s+assertions?,\s+0\s+failures,\s+0\s+errors\b"
+    r"|^\s*Passed!\s+-\s+Failed:\s*0\b|\bExecuted\s+[1-9]\d*\s+tests?,\s+with\s+0\s+failures\b",
     re.MULTILINE,
 )
 _TEST_FAIL_RAW_RE = re.compile(
     r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b"
     r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^# fail [1-9]\d*\s*$"
-    r"|^\s*[1-9]\d*\s+failing\b|\b\d+\s+examples?,\s+[1-9]\d*\s+failures?\b|^(?:FAILURES|ERRORS)!\s*$",
+    r"|^\s*[1-9]\d*\s+failing\b|\b\d+\s+examples?,\s+[1-9]\d*\s+failures?\b|^(?:FAILURES|ERRORS)!\s*$"
+    r"|\bTests run:\s*\d+,\s*Failures:\s*(?:[1-9]\d*,\s*Errors:\s*\d+|0,\s*Errors:\s*[1-9])"
+    r"|\b\d+\s+runs?,\s+\d+\s+assertions?,\s+(?:[1-9]\d*\s+failures,\s+\d+|0\s+failures,\s+[1-9]\d*)\s+errors\b"
+    r"|^\s*Failed!\s+-\s+Failed:\s*[1-9]|\bExecuted\s+\d+\s+tests?,\s+with\s+[1-9]\d*\s+failures?\b",
     re.MULTILINE,
 )
 
