@@ -19,3 +19,10 @@ test('exported note file names keep Vietnamese letters instead of turning them i
   assert.equal(noteExportFileName('  Release: v2 / notes! '), 'release-v2-notes.md');
   assert.equal(noteExportFileName('🚀🚀'), 'note.md');
 });
+
+test('saving a new note without a title or body says what is missing', async () => {
+  const { newNoteProblem } = await import('./noteSorting.ts');
+  assert.match(newNoteProblem('', 'body') ?? '', /title/i);
+  assert.match(newNoteProblem('Title', '   ') ?? '', /content|body/i);
+  assert.equal(newNoteProblem('Title', 'body'), null);
+});

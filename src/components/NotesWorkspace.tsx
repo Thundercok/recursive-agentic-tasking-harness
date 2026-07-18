@@ -14,6 +14,7 @@ import {
   formatNoteDateLabel,
   noteExportFileName,
   noteMatchesQuery,
+  newNoteProblem,
   sortNotes,
   type NoteSortOption,
 } from '../engine/noteSorting';
@@ -69,6 +70,7 @@ export function NotesWorkspace({
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
   const [draftTags, setDraftTags] = useState('');
+  const [formProblem, setFormProblem] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const matching = notes.filter((n) => noteMatchesQuery(n, search));
@@ -98,7 +100,9 @@ export function NotesWorkspace({
 
   function handleSaveNew(e: React.FormEvent) {
     e.preventDefault();
-    if (!draftTitle.trim() || !draftContent.trim()) return;
+    const problem = newNoteProblem(draftTitle, draftContent);
+    setFormProblem(problem);
+    if (problem) return;
     const tags = draftTags
       .split(',')
       .map((t) => t.trim())
@@ -108,6 +112,9 @@ export function NotesWorkspace({
     setDraftContent('');
     setDraftTags('');
     setCreating(false);
+    // Show the note just saved: it is the newest, so drop the old selection and a filter that may hide it.
+    setActiveId(null);
+    setSearch('');
   }
 
   const modeSwitcher = (
@@ -290,7 +297,7 @@ export function NotesWorkspace({
                 className="mt-1 w-full rounded-xl border border-[var(--border-ink)] bg-[var(--sticker)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setCreating(false)}
@@ -304,6 +311,11 @@ export function NotesWorkspace({
               >
                 Save Note
               </button>
+              {formProblem && (
+                <p role="alert" className="basis-full text-right text-[12px] text-[var(--danger)]">
+                  {formProblem}
+                </p>
+              )}
             </div>
           </form>
         ) : activeNote ? (

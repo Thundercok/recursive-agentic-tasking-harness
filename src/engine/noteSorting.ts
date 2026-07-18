@@ -83,3 +83,11 @@ export function noteExportFileName(title: string): string {
     .replace(/-+$/, '');
   return `${slug || 'note'}.md`;
 }
+
+/** Why a new note cannot be saved yet, or null when it can (the Save button used to do nothing silently). */
+export function newNoteProblem(title: string, content: string): string | null {
+  if (!title.trim() && !content.trim()) return 'Add a title and some content to save this note.';
+  if (!title.trim()) return 'Add a title to save this note.';
+  if (!content.trim()) return 'Add some content to save this note.';
+  return null;
+}
