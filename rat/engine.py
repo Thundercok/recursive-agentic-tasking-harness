@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from rat import envfile, handoff, probe, routing
+from rat import envfile, handoff, jobs, probe, routing
 from rat.adapters import get_adapter
 from rat.adapters.base import Budget
 from rat.config import WakeupConfig, load_config
@@ -256,7 +256,9 @@ class WakeupEngine:
     def execute_chat_turn(self, prompt: str, workdir: Path, *args, **kwargs) -> TurnOutcome:
         """A chat turn, its escalation and the project check; every process started gets the project's .env.
         When the check fails, the agent gets its output and one more turn to fix it (RAT_FIX_CHECK=0: never)."""
-        with envfile.use_project(workdir):
+        chat_id = str(args[0] if args else kwargs.get("chat_id") or "default")
+        # `rat job run` inside this turn reports back to this chat (RAT_JOB_* in every spawn's environment).
+        with envfile.use_project(workdir), jobs.for_chat(self.cfg.state_dir, workdir, chat_id):
             out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
             cancel = kwargs.get("cancel_event")
             bypass_diet = bool(kwargs.get("bypass_diet", False))

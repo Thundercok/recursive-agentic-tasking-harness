@@ -282,6 +282,46 @@ class ExecutionManager:
         self._lock = threading.RLock()
         self._runs: dict[str, _ActiveRun] = {}
         self._last_errors: dict[str, str] = {}
+        self._jobs_poller: threading.Thread | None = None
+
+    JOB_POLL_SECONDS = 5.0
+
+    def deliver_finished_jobs(self) -> int:
+        """Send each finished `rat job` back into the chat that started it, as a new turn (queued while that chat is
+        busy). Returns how many were delivered. The agent was told the result arrives as a new message."""
+        from rat import jobs
+
+        jobs_dir = self.engine.cfg.state_dir / "jobs"
+        if not jobs_dir.is_dir():
+            return 0
+        sent = 0
+        for record in jobs.claim_finished(jobs_dir):
+            project = Path(str(record.get("project") or ""))
+            chat_id = str(record.get("chat_id") or "")
+            if not chat_id or not project.is_dir():
+                continue
+            try:
+                self.submit(project, chat_id, jobs.result_message(record))
+                sent += 1
+            except Exception:
+                warn("runtime: finished job %s not delivered", record.get("id"))
+        return sent
+
+    def start_job_delivery(self) -> None:
+        """Poll for finished jobs in the background while this process runs (the shell calls this once)."""
+        if self._jobs_poller is not None:
+            return
+
+        def _loop() -> None:
+            while True:
+                time.sleep(self.JOB_POLL_SECONDS)
+                try:
+                    self.deliver_finished_jobs()
+                except Exception:
+                    warn("runtime: job delivery failed")
+
+        self._jobs_poller = threading.Thread(target=_loop, name="rat-jobs", daemon=True)
+        self._jobs_poller.start()
 
     def is_running(self, skey: str) -> bool:
         with self._lock:
@@ -343,6 +383,7 @@ class ExecutionManager:
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
         self.engine.store.ensure_chat(proj, chat_id, prompt)
+        self.start_job_delivery()  # a turn may start `rat job run`: its result comes back while this process runs
 
         # Auto mode is resolved for real in _start_turn; resolve it here too so two auto chats that both build in one
         # repo still get worktree isolation.

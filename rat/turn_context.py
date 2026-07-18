@@ -189,6 +189,12 @@ def prepare_turn_context(
             if ws_digest:
                 state_block = f"{state_block.strip()}\n\n{ws_digest}" if state_block.strip() else ws_digest
     proj_instructions = "" if lean else load_project_instructions(workdir)
+    if not lean and mode == "build":
+        from rat import jobs
+
+        hint = jobs.prompt_hint()  # how to hand off a long command; empty outside a chat turn
+        if hint:
+            proj_instructions = f"{proj_instructions.strip()}\n\n{hint}" if proj_instructions.strip() else hint
     dedup_history_saved = 0
     resumed_thread = bool(conv_id and not eff_bypass and not lean)
     resumed_saved = 0
