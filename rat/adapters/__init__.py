@@ -91,11 +91,12 @@ def get_adapter(
         return AgyAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
     if cls is ClaudeCodeAdapter:
         return ClaudeCodeAdapter(model=model if model and model != "default" else DEFAULT_CLAUDE_MODEL, effort=effort, mode=mode, conversation_id=conversation_id)
-    if model is not None:
-        if cls is OllamaAdapter:
-            return OllamaAdapter(model=model)
-        if cls is GeminiAdapter:
-            return cls(model=model)  # type: ignore[call-arg]
+    if cls is GeminiAdapter:
+        # Read-only modes must not auto-approve edits; headless Gemini then leaves out the tools that need a yes.
+        approval = "default" if (mode or "").strip().lower() in ("plan", "ask", "architect") else "auto_edit"
+        return GeminiAdapter(model=model, approval_mode=approval)
+    if model is not None and cls is OllamaAdapter:
+        return OllamaAdapter(model=model)
     return cls()
 
 
