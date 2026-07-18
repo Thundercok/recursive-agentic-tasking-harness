@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rat.health import _since_reset
 from rat.log import warn
 from rat.pastes import collapse
 from rat.ask import plain_reply
@@ -18,12 +19,23 @@ if TYPE_CHECKING:
     from rat.engine import WakeupEngine
 
 
+def _context_size(engine: WakeupEngine, turns: list[SessionTurn]) -> int:
+    """Tokens the chat's context holds now: the last reported size, else the reset summary plus the text since."""
+    live = _since_reset(turns)
+    reset_t = int(turns[-len(live) - 1].tokens or 0) if len(live) < len(turns) else 0
+    text_t = sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in live)
+    return max(engine.assess_chat_health(turns).last_tokens, reset_t + text_t)
+
+
 def trim_chat(engine: WakeupEngine, project_dir: Path, chat_id: str, state: WakeupState) -> tuple[int, int]:
     """Drop hidden upstream tool sludge in-place while keeping the exact same chat_id."""
     proj = project_dir.resolve()
     turns = engine.store.load_turns(proj, chat_id=chat_id)
-    health = engine.assess_chat_health(turns)
-    tokens_before = max(health.last_tokens, sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns))
+    live = _since_reset(turns)
+    if not live:  # an empty chat, or nothing new since the last /trim or /handoff: nothing to drop
+        size = int(turns[-1].tokens or 0) if turns else 0
+        return size, size
+    tokens_before = _context_size(engine, turns)
     skey = f"{project_slug(proj)}:{chat_id}"
     engine.warm_pool.close_session(skey)
     engine.store.clear_conversation_ids_for_chat(proj, state, chat_id=chat_id)
@@ -58,8 +70,9 @@ def run_handoff(
 ) -> HandoffOutcome:
     """Distill the chat (local model when available, else a plain summary) and the ledger into a fresh chat."""
     turns = engine.store.load_turns(project_dir, chat_id=old_chat_id)
-    health = engine.assess_chat_health(turns)
-    tokens_before = max(health.last_tokens, sum(estimate_tokens(t.prompt) + estimate_tokens(t.response) for t in turns))
+    if not turns:
+        raise ValueError("This chat has no turns yet: there is nothing to hand off.")
+    tokens_before = _context_size(engine, turns)
 
     files: list[str] = []
     seen_f: set[str] = set()
