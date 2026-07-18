@@ -240,3 +240,27 @@ describe('Ledger merging and UI breakdown summary', () => {
     assert.equal(summary.groups.find((g) => g.id === 'compaction')?.tokens, 500);
   });
 });
+
+it('a pasted article in long paragraphs is not mistaken for a log and cut in the middle', () => {
+  const sentences = Array.from(
+    { length: 90 },
+    (_, i) => `Câu số ${i + 1} trong bài viết nói về một ý khác nhau để kiểm tra việc giữ nguyên nội dung.`
+  );
+  const paras = [0, 1, 2, 3, 4, 5].map((k) => sentences.slice(k * 15, k * 15 + 15).join(' '));
+  const prose = 'Tóm tắt bài viết sau:\n\n' + paras.join('\n\n');
+  assert.equal(looksLikeLogText(prose), false);
+  const r = optimizeChatTurnForCacheAndDiet({
+    messages: [{ role: 'user', content: prose }],
+    projectName: 'x',
+    mode: 'build',
+    docSummary: '',
+  });
+  const sent = JSON.stringify(r.contents);
+  for (const n of [1, 45, 60, 90]) assert.ok(sent.includes(`Câu số ${n} `), `sentence ${n} reaches the model`);
+  assert.equal(r.logSavedTokens, 0);
+});
+
+it('a single very long log line without sentences is still treated as a log', () => {
+  const line = Array.from({ length: 40 }, (_, i) => `[worker-${i}] GET /api/item/${i} 200 ${i}ms`).join(' | ');
+  assert.equal(looksLikeLogText(`${line}\n${line}`), true);
+});

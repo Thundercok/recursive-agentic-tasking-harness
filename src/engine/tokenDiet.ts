@@ -495,11 +495,17 @@ const SUMMARY_LOG_RE =
   /(?:\b\d+\s+(?:passed|failed|skipped|errors?)\b|test result:\s*(?:ok|FAILED)|Tests?\s+\d+\s+(?:passed|failed)|^(?:FAIL|ok)\s+\S+\s+[0-9.]+s|Command failed|exit code \d+)/i;
 const SPINNER_ONLY_RE = /^[\s⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-─=█▓▒░#.]+$/;
 
+/** Several sentence breaks ("... end. Next") mark a paragraph of writing rather than a log line. */
+function looksLikeProseLine(line: string): boolean {
+  return (line.match(/[.!?…]["'”)]?\s+\S/g)?.length ?? 0) >= 3;
+}
+
 export function looksLikeLogText(text: string): boolean {
   if (text.length < 900) return false;
   const lines = text.split(/\r?\n/);
   if (lines.length < 18) {
-    return lines.some((ln) => ln.length > 600);
+    // A few very long lines is a log blob, unless they are paragraphs of prose (an article pasted to summarize).
+    return lines.some((ln) => ln.length > 600 && !looksLikeProseLine(ln));
   }
   let signals = 0;
   for (const ln of lines.slice(0, 120)) {
