@@ -1,10 +1,10 @@
 # RAT: Recursive Agentic Tasking
 
-RAT takes a prompt, picks an agent CLI for it, runs the task in a git worktree, verifies the result, and retries if the check fails.
+RAT takes a prompt, picks an agent CLI for it, runs the task, verifies the result, and retries once if the project check fails.
 A task can spawn sub-tasks.
 
 - **Route.** A learned router (a bandit) picks a lane per prompt. No fixed pipeline.
-- **Run.** Adapters for Claude Code, Antigravity, Gemini, Codex and Ollama. Agents can race in parallel worktrees.
+- **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. In a git repo, agents can race in parallel worktrees.
 - **Verify.** A verifier decides which result wins.
 - **Track.** Quota, vitals, run logs and chats are kept per project.
 
@@ -12,19 +12,99 @@ Two front ends share the same Python package `rat`:
 
 | Front end | Start |
 |---|---|
-| Terminal shell | `tools/install_rat.sh`, then `rat` (runs `python -m rat`) |
-| Web Desk (React + Express) | `bun install && bun run dev` |
+| Terminal shell | `uv sync`, `tools/install_rat.sh`, then `rat` (see [Install](#install)) |
+| Web Desk (React + Express) | `bun install && bun run dev`, then open http://127.0.0.1:3000 (see [Web Desk](#web-desk)) |
+
+## Install
+
+You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/) and git.
+RAT does not bundle any agent: install at least one agent CLI and sign in to it the way its own docs say.
+
+| Lane(s) | CLI on PATH | Notes |
+|---|---|---|
+| `agy-claude`, `agy-gemini`, `agy-orch`, `agy-cheap` | `agy` (Antigravity) | routed automatically |
+| `claude` | `claude` (Claude Code) | routed automatically |
+| `ollama` | `ollama` | local, no quota; pull the model first: `ollama pull qwen3:4b-instruct` |
+| `gemini` | `gemini` (Gemini CLI) | not routed automatically; needs `GEMINI_API_KEY`; use `rat run --agent gemini ...` |
+| `codex` | `codex` | placeholder, not implemented |
+
+Then, from this checkout:
+
+```sh
+uv sync                    # creates .venv with rat's packages; the installer needs it
+tools/install_rat.sh       # writes ~/.local/bin/rat (RAT_BIN_DIR changes where)
+rat status                 # which agent CLIs rat found, and where it will route
+```
+
+If `install_rat.sh` prints `add to PATH`, run the `export` line it shows (and add it to your shell's rc file).
+Without the launcher, run `uv run python -m rat ...` from the checkout instead of `rat ...`.
+
+## Quick start
+
+```sh
+rat                          # the interactive shell in the current folder (/? lists commands)
+rat -p myproject             # the shell in a project folder, or a project under ~/Documents/Github or ~/Projects
+rat "explain this repo"      # one task, answer printed (the launcher turns free text into `rat run ...`)
+rat run --agent claude "fix the failing test"
+git diff | rat run "review this diff"   # piped stdin is added to the task
+rat history                  # recent runs and their verdicts
+rat --help                   # every command; rat run --help for its options
+```
+
+Where a task runs:
+
+- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints where it kept the changes and the command that applies them. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
+- In the shell, turns edit the project folder directly; a build turn moves to a worktree only while another turn is running in the same repo.
+
+## Settings and files
+
+Settings are environment variables; [docs/CONFIG.md](docs/CONFIG.md) lists all of them, with what the common ones do.
+A value rat cannot use (a typo in `RAT_ORDER`, `RAT_CHAT_CAP=abc`) is reported on stderr and the default is used.
+
+| What | Where |
+|---|---|
+| State: chats, run log, quota readings, router | `~/.local/state/rat` (`RAT_STATE_DIR`; use an absolute path) |
+| rat's own warnings | `<state dir>/rat.log` (`RAT_DEBUG=1` also prints them) |
+| Keys for one project's agents (`/env set` in the shell) | `<project>/.env`, mode 600, added to `.gitignore` |
+| Web Desk settings | `.env` and `.env.local` in this checkout (start from `.env.example`) |
+
+## Web Desk
+
+```sh
+uv sync                     # the Web Desk runs `python -m rat` from .venv
+bun install
+bun run dev                 # http://127.0.0.1:3000
+```
+
+- `PORT` and `HOST` change the address. It binds to loopback only, because the API can run agents and edit files and has no login.
+- No agent CLI or API key yet? `RAT_STUB_MODE=1 bun run dev` answers with simulated replies, so you can try the interface.
+- With `GEMINI_API_KEY` set (in the environment or `.env`), chat streams from Gemini; without it, chat runs your local agent through rat.
+- For a built bundle: `bun run build`, then `NODE_ENV=production bun run start`.
+
+## Troubleshooting
+
+| You see | Do this |
+|---|---|
+| `rat: command not found` after installing | Add the launcher's folder to PATH: the `export PATH=...` line `install_rat.sh` printed. |
+| `ModuleNotFoundError: No module named 'rich'` | `uv sync` in the checkout, then run `tools/install_rat.sh` again so the launcher uses `.venv`. |
+| `no agent CLI that rat routes to is on PATH` | Install `agy`, `claude` or `ollama` (table above) and check with `rat status`. |
+| `No supported agent CLI found on PATH` in the shell or Web Desk | Same as above. If you set `RAT_ORDER`, check it names lanes from the table. |
+| `no key` next to `gemini` in `rat status` | Export `GEMINI_API_KEY`, or ignore it: the gemini lane is only used when pinned. |
+| `can't write the state folder` | Fix that folder's permissions, or set `RAT_STATE_DIR` to a folder you can write. |
+| An agent's edits are not in your files after `rat run` | They are in the worktree rat printed; run the `git ... | git apply` line it showed. |
+| Web Desk page is `Cannot GET /` or never loads | Something else may hold the port: try `PORT=3100 bun run dev`. |
 
 ## Develop
 
 ```sh
-uv sync                      # rich, prompt-toolkit, jsonschema, pytest
+uv sync                      # rich, prompt-toolkit, jsonschema, pillow, pytest
 uv run python -m pytest -q        # whole suite, one process (same as CI)
 uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
 bun run lint && bun run test && bun run build
 ```
 
 If you add or rename a `RAT_*` variable, run `uv run python tools/gen_config_doc.py` to refresh `docs/CONFIG.md`; CI fails when it is stale.
+To describe a setting there, add it to `WHAT` in that script.
 
 ## Agent-P
 
@@ -41,6 +121,6 @@ Without them these routes use Gemini if `GEMINI_API_KEY` is set, and otherwise a
 Extracted from the Agent-P repo with history on 2026-12-15 (`rat_core` renamed to `rat`).
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current repository layout and execution flow.
 Failed experiments and dropped routes: [EXPERIMENTS](docs/EXPERIMENTS.md).
-Other docs: [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md).
+Other docs: [CONFIG](docs/CONFIG.md), [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md).
 
 MIT license.
