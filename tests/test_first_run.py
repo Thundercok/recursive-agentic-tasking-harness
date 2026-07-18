@@ -250,3 +250,9 @@ def test_shell_opens_quietly_when_an_agent_is_installed(no_agents, agent_bins, c
     monkeypatch.setattr("rat.shell.run_shell", lambda engine, initial_project=None: 0)
     assert cli.main([]) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_evolve_propose_without_ollama_says_what_is_missing(no_agents, capsys):
+    assert cli.main(["evolve", "--propose"]) == 0
+    out = capsys.readouterr().out
+    assert "ollama is not on PATH" in out and "ollama pull" in out

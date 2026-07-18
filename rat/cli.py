@@ -398,13 +398,20 @@ def main(argv: list[str] | None = None) -> int:
         for r in rep.recommendations:
             print(f"  · {r}")
         if args.propose:
+            import shutil
+
+            if not shutil.which("ollama"):
+                print(_c(f"\n  --propose needs the local model: ollama is not on PATH. Install Ollama, then run "
+                         f"`ollama pull {engine.cfg.local_model}`.", C_WARN))
+                return 0
             print(_c("\nDrafting 1 minimal proposal via local Ollama (0 quota)...", C_MUTED))
             out = draft_proposal_with_ollama(rep, engine.cfg)
             if out:
                 print(_c(f"  ✓ saved proposal: {out}", C_OK))
                 print(out.read_text(encoding="utf-8"))
             else:
-                print(_c("  could not draft proposal (check ollama)", C_WARN))
+                print(_c(f"  could not draft a proposal: `ollama run {engine.cfg.local_model}` failed or said nothing "
+                         f"(is the model pulled? `ollama pull {engine.cfg.local_model}`)", C_WARN))
         return 0
     if args.cmd == "run":
         return cmd_run(engine, args)
