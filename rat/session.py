@@ -1,6 +1,7 @@
 """Per-session identity, independent composer drafts, persistent queues, and unread state."""
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+from rat.jsonio import atomic_write_json, file_lock
 from rat.log import warn
 from rat.store import WakeupState, WorkspaceStore, project_slug
 
@@ -63,24 +65,65 @@ class SessionManager:
         self._drafts: dict[str, str] = {}
         self._last_worktrees: dict[str, tuple[Path, str, str]] = {}
 
+    def _pending_file(self) -> Path:
+        return self.store.cfg.state_dir / "pending_worktrees.json"
+
+    def _read_pending(self) -> dict[str, dict]:
+        try:
+            data = json.loads(self._pending_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+    def _write_pending(self, key: str, rec: dict | None) -> None:
+        """Keep the /apply record on disk too, so a restart does not lose a /bg result (or leak its worktree)."""
+        fp = self._pending_file()
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            with file_lock(fp):
+                data = self._read_pending()
+                if rec is None:
+                    if data.pop(key, None) is None:
+                        return
+                else:
+                    data[key] = rec
+                atomic_write_json(fp, data)
+        except OSError:
+            warn("session: could not save the pending worktree for %s", key)
+
     def set_last_worktree(self, project_dir: Path, chat_id: str, wt_path: Path, branch: str, diff: str) -> None:
         """Remember the latest worktree diff for /apply. The diff text is kept here and in the turn record, so the
         worktree it replaces is removed: nothing else points at it and it would otherwise stay on disk forever."""
+        key = session_key(project_dir, chat_id)
         with self._lock:
-            key = session_key(project_dir, chat_id)
-            prev = self._last_worktrees.get(key)
+            prev = self._last_worktrees.get(key) or self._pending_from_disk(key)
             self._last_worktrees[key] = (wt_path, branch, diff)
-        if prev is not None and prev[0] != wt_path:
+            self._write_pending(key, {"path": str(wt_path), "branch": branch, "diff": diff})
+        if prev is not None and Path(prev[0]) != Path(wt_path):
             _remove_worktree(project_dir, prev[0], prev[1])
 
+    def _pending_from_disk(self, key: str) -> tuple[Path, str, str] | None:
+        rec = self._read_pending().get(key)
+        if not rec or not isinstance(rec.get("diff"), str) or not rec["diff"].strip():
+            return None
+        return Path(str(rec.get("path") or "")), str(rec.get("branch") or ""), rec["diff"]
+
     def get_last_worktree(self, project_dir: Path, chat_id: str) -> tuple[Path, str, str] | None:
+        key = session_key(project_dir, chat_id)
         with self._lock:
-            return self._last_worktrees.get(session_key(project_dir, chat_id))
+            got = self._last_worktrees.get(key)
+            if got is None:
+                got = self._pending_from_disk(key)
+                if got is not None:
+                    self._last_worktrees[key] = got
+            return got
 
     def clear_last_worktree(self, project_dir: Path, chat_id: str, *, remove: bool = True) -> None:
         """Forget the pending worktree (after /apply) and, by default, delete its directory and rat-task branch."""
+        key = session_key(project_dir, chat_id)
         with self._lock:
-            prev = self._last_worktrees.pop(session_key(project_dir, chat_id), None)
+            prev = self._last_worktrees.pop(key, None) or self._pending_from_disk(key)
+            self._write_pending(key, None)
         if prev is not None and remove:
             _remove_worktree(project_dir, prev[0], prev[1])
 
