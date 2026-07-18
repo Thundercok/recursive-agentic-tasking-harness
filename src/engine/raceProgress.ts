@@ -112,7 +112,13 @@ export function getCorePhaseIndex(phase: CoreTaskPhase): number {
 export function formatElapsedSeconds(startedAt: number, now: number = Date.now()): string {
   const diffMs = Math.max(0, now - startedAt);
   const seconds = diffMs / 1000;
-  return `${seconds.toFixed(1)}s`;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  // Races run for minutes: "5m 12s" reads at a glance, "312.4s" does not.
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = whole % 60;
+  return h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`;
 }
 
 export function computeRaceProgressRatio(opts: {
