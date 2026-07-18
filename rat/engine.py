@@ -301,6 +301,11 @@ class WakeupEngine:
         except OSError:
             settings = model_ladder.LadderSettings()
         plan = model_ladder.plan_turn(settings, classify_task(prompt).tier if prompt else "routine", pinned_agent, model)
+        if plan is not None and not any(r.name == plan.lane and r.available for r in self.probe_runtimes()):
+            # Every rung is an agy model: without agy the ladder pinned a lane that is not there and every turn
+            # failed with "not found on PATH". The turn routes as if the ladder were off.
+            warn("ladder: %s is not installed, routing this turn without the ladder", plan.lane)
+            plan = None
         if plan is None:
             turns.pop(chat_key, None)
         else:

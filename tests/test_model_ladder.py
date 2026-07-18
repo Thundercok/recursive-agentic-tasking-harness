@@ -262,6 +262,9 @@ def _engine(tmp_path: Path, monkeypatch, replies: list[dict], calls: list[dict])
     monkeypatch.setattr(eng, "choose_agent", fake_choose)
     monkeypatch.setattr(eng, "execute_once", fake_once)
     monkeypatch.setattr("shutil.which", lambda _: None)
+    from rat.outcomes import RuntimeStatus
+
+    monkeypatch.setattr(eng, "probe_runtimes", lambda: (RuntimeStatus("agy-gemini", True, "/x/agy", True, "ready"),))
     return eng
 
 
