@@ -274,14 +274,21 @@ class QuotaCache:
             h5_prev, _ = self.read_claude_limits()
             if h5_prev is not None:
                 h5_used = round(100.0 - h5_prev, 2)
-        atomic_write_json(
-            self.cfg.claude_limits_file,
-            {
-                "five_hour_used": h5_used,
-                "seven_day_used": d7_used,
-                "updated_at": int(time.time()),
-            },
-        )
+        now = int(time.time())
+        out: dict[str, float | int | None] = {"five_hour_used": h5_used, "seven_day_used": d7_used}
+        # Keep reset times Claude reported that are still ahead: without them a calibrated
+        # "week used up" reading would stay at 0% for seven days after the real reset.
+        try:
+            prev = json.loads(self.cfg.claude_limits_file.read_text(encoding="utf-8"))
+        except Exception:
+            prev = {}
+        if isinstance(prev, dict):
+            for key in ("five_hour_resets_at", "seven_day_resets_at"):
+                at = prev.get(key)
+                if isinstance(at, (int, float)) and at > now:
+                    out[key] = int(at)
+        out["updated_at"] = now
+        atomic_write_json(self.cfg.claude_limits_file, out)
 
     def read_credits(self) -> int | None:
         data = self.read_agy_limits()
