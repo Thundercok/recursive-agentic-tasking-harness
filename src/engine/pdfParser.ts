@@ -1,13 +1,27 @@
-import type { DocumentPage, WorkspaceDocument } from '../types';
+import type { DocumentPage, SearchHit, WorkspaceDocument } from '../types';
 
-function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
+export const MAX_PDF_PAGES = 60;
+
+export function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
     return [{ pageNumber: 1, heading: 'Page 1', text: '(Empty file)' }];
   }
 
   // Prefer splitting on Markdown H1/H2 headers if present
-  const mdSections = normalized.split(/\n(?=#{1,2}\s+)/);
+  // A "# comment" line inside a ``` fence is code, not a section heading.
+  const mdSections: string[] = [];
+  let current: string[] = [];
+  let inFence = false;
+  for (const line of normalized.split('\n')) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) inFence = !inFence;
+    if (!inFence && /^#{1,2}\s+/.test(line) && current.length > 0) {
+      mdSections.push(current.join('\n'));
+      current = [];
+    }
+    current.push(line);
+  }
+  if (current.length > 0) mdSections.push(current.join('\n'));
   if (mdSections.length > 1) {
     return mdSections
       .map((section, idx) => {
@@ -53,7 +67,46 @@ function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
   return pages;
 }
 
-async function parsePdfFile(file: File): Promise<DocumentPage[]> {
+/** Said when a PDF is longer than what gets indexed, so a search miss on page 100 is not a mystery. */
+export function pdfIndexNotice(name: string, totalPages: number, indexedPages: number): string | null {
+  if (totalPages <= indexedPages) return null;
+  return `${name}: indexed the first ${indexedPages} of ${totalPages} pages; later pages are not searchable.`;
+}
+
+/** Q&A passages carry the page text (capped), not the short search snippet the hit list shows. */
+export function buildQaPassages(
+  hits: SearchHit[],
+  documents: WorkspaceDocument[],
+  maxChars = 3000
+): Array<{ docId: string; docName: string; pageNumber: number; heading?: string; text: string }> {
+  return hits.map((h) => {
+    const page = documents.find((d) => d.id === h.docId)?.pages.find((p) => p.pageNumber === h.pageNumber);
+    const full = page?.text ?? h.snippet;
+    return {
+      docId: h.docId,
+      docName: h.docName,
+      pageNumber: h.pageNumber,
+      heading: h.heading,
+      text: full.length > maxChars ? `${full.slice(0, maxChars)}…` : full,
+    };
+  });
+}
+
+/** Persist the library; false when the browser refuses (quota), so the UI can say it will not survive a reload. */
+export function saveDocsToStorage(
+  storage: { setItem: (key: string, value: string) => void },
+  documents: WorkspaceDocument[],
+  key = 'rat_desk_custom_docs_v1'
+): boolean {
+  try {
+    storage.setItem(key, JSON.stringify(documents));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function parsePdfFile(file: File): Promise<{ pages: DocumentPage[]; totalPages: number }> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -65,7 +118,7 @@ async function parsePdfFile(file: File): Promise<DocumentPage[]> {
   const pdf = await loadingTask.promise;
 
   const pages: DocumentPage[] = [];
-  const maxPages = Math.min(pdf.numPages, 60);
+  const maxPages = Math.min(pdf.numPages, MAX_PDF_PAGES);
 
   for (let p = 1; p <= maxPages; p += 1) {
     const page = await pdf.getPage(p);
@@ -82,19 +135,24 @@ async function parsePdfFile(file: File): Promise<DocumentPage[]> {
     });
   }
 
-  return pages.length > 0
-    ? pages
-    : [{ pageNumber: 1, heading: 'Page 1', text: '(Unable to extract text from PDF)' }];
+  return {
+    pages:
+      pages.length > 0 ? pages : [{ pageNumber: 1, heading: 'Page 1', text: '(Unable to extract text from PDF)' }],
+    totalPages: pdf.numPages,
+  };
 }
 
-export async function parseUploadedFile(file: File): Promise<WorkspaceDocument> {
+export async function parseUploadedFile(file: File): Promise<{ doc: WorkspaceDocument; notice: string | null }> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? 'txt';
   let kind: WorkspaceDocument['kind'] = 'txt';
   let pages: DocumentPage[];
+  let notice: string | null = null;
 
   if (ext === 'pdf' || file.type === 'application/pdf') {
     kind = 'pdf';
-    pages = await parsePdfFile(file);
+    const parsed = await parsePdfFile(file);
+    pages = parsed.pages;
+    notice = pdfIndexNotice(file.name, parsed.totalPages, parsed.pages.length);
   } else {
     if (ext === 'md' || ext === 'markdown') kind = 'md';
     else if (ext === 'json') kind = 'json';
@@ -105,7 +163,7 @@ export async function parseUploadedFile(file: File): Promise<WorkspaceDocument> 
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  return {
+  const doc: WorkspaceDocument = {
     id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name: file.name,
     kind,
@@ -114,4 +172,5 @@ export async function parseUploadedFile(file: File): Promise<WorkspaceDocument> 
     category: kind === 'pdf' ? 'PDF Document' : kind === 'md' ? 'Markdown' : 'Text File',
     pages,
   };
+  return { doc, notice };
 }

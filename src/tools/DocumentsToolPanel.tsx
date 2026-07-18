@@ -12,7 +12,7 @@ import {
 import type { CitationSource, PageReaderState, WorkspaceDocument } from '../types';
 import { hybridSearchPages, verifyAnswerAgainstEvidence } from '../engine/hybridSearch';
 import { formatQaSourceLabel, requestDocumentAnswer } from '../engine/qaBridge';
-import { parseUploadedFile } from '../engine/pdfParser';
+import { buildQaPassages, parseUploadedFile, saveDocsToStorage } from '../engine/pdfParser';
 import { PageReaderPane } from '../components/PageReaderPane';
 import type { ToolHostBridge } from './registry';
 
@@ -55,10 +55,10 @@ export function DocumentsToolPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(documents));
-    } catch {
-      // ignore storage quota errors
+    if (!saveDocsToStorage(window.localStorage, documents, STORAGE_DOCS_KEY) && documents.length > 0) {
+      setUploadError(
+        'Browser storage is full: this library will not survive a reload. Remove large documents to keep the rest.'
+      );
     }
     onDocCountChange?.(documents.length);
   }, [documents, onDocCountChange]);
@@ -74,8 +74,9 @@ export function DocumentsToolPanel({
     const errors: string[] = [];
     for (const file of Array.from(files)) {
       try {
-        const parsed = await parseUploadedFile(file);
-        added.push(parsed);
+        const { doc, notice } = await parseUploadedFile(file);
+        added.push(doc);
+        if (notice) errors.push(notice);
       } catch (err) {
         errors.push(`${file.name}: ${err instanceof Error ? err.message : 'parse failed'}`);
       }
@@ -119,15 +120,10 @@ export function DocumentsToolPanel({
         return;
       }
 
+      const qaPassages = buildQaPassages(passages, documents);
       const result = await requestDocumentAnswer({
         query: q,
-        passages: passages.map((p) => ({
-          docId: p.docId,
-          docName: p.docName,
-          pageNumber: p.pageNumber,
-          heading: p.heading,
-          text: p.snippet,
-        })),
+        passages: qaPassages,
       });
 
       const bulletText = result.bullets
@@ -139,7 +135,7 @@ export function DocumentsToolPanel({
 
       const verified = verifyAnswerAgainstEvidence(
         answerText,
-        passages.map((p) => p.snippet)
+        qaPassages.map((p) => p.text)
       );
       const baseSource = formatQaSourceLabel(result.source);
       const sourceLabel = result.model ? `${baseSource} · ${result.model}` : baseSource;
