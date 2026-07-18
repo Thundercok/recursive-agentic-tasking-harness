@@ -31,6 +31,17 @@ _REPO_REF_RE = re.compile(
 )
 
 
+# Questions about the user's own work, though they name no file: "summarize README", "draft a commit message", "why
+# does the build fail", "explain the login function". The local model sees no files, no diff and no git log.
+_PROJECT_NOUN_RE = re.compile(
+    r"\b(?:readme|changelog|diff|staged|commits?|branch|changes)\b"
+    r"|\b(?:the|our|these|those|failing|last)\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:bugs?|errors?|build|tests?|functions?|methods?|class(?:es)?|modules?|code|parser|server|app|endpoint|"
+    r"middleware|config|schema|api|database|query|script|component|handler|logic)\b",
+    re.IGNORECASE,
+)
+
+
 def classify_intent(prompt: str) -> IntentKind:
     """Return "local" for standalone general/concept questions, otherwise "repo".
 
@@ -42,7 +53,7 @@ def classify_intent(prompt: str) -> IntentKind:
         return "local"
     if _GREETING_RE.match(text):
         return "local"
-    if "\n" in text or len(text) >= 240 or _REPO_REF_RE.search(text):
+    if "\n" in text or len(text) >= 240 or _REPO_REF_RE.search(text) or _PROJECT_NOUN_RE.search(text):
         return "repo"
     if _CONCEPT_QA_RE.search(text) or _LIGHT_LOCAL_RE.search(text):
         return "local"
