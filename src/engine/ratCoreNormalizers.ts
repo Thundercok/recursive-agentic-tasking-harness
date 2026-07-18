@@ -81,10 +81,14 @@ export function computeOverallHealth(sessions: SessionVitalsItem[]): ChatHealthS
 
 export function formatTokensCompact(tokens: number | null | undefined): string {
   if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '—';
-  if (tokens >= 1000) {
-    return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`;
+  const whole = Math.round(tokens);
+  if (whole >= 999_500) {
+    return `${(whole / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
   }
-  return String(Math.round(tokens));
+  if (whole >= 1000) {
+    return `${(whole / 1000).toFixed(whole >= 10000 ? 0 : 1)}k`;
+  }
+  return String(whole);
 }
 
 export function formatQuotaEtaCompact(etaSeconds: number | null | undefined): string | null {
