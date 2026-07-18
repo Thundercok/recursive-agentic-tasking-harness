@@ -29,6 +29,11 @@ def check_budget(
         store, workdir, chat_id, engine=engine, lane=pinned_agent, model=model,
         task_tier=classify_task(prompt).tier if prompt else "routine",
     )
+    if b_eval.blocked and getattr(b_eval, "no_cheaper_lane", False):
+        raise BudgetExceededError(
+            f"chat token budget reached ({b_eval.spent_tokens:,} / {b_eval.cap_tokens:,} tok) and no cheaper lane "
+            "to downgrade to is installed (agy or ollama) — raise it with `/budget <N>k` or turn it off with `/budget off`"
+        )
     if b_eval.blocked:
         raise BudgetExceededError(
             f"chat token budget reached ({b_eval.spent_tokens:,} / {b_eval.cap_tokens:,} tok) — "

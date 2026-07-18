@@ -40,6 +40,7 @@ class BudgetEvaluation:
     blocked: bool = False
     prompt_needed: bool = False
     quota_note: str = ""
+    no_cheaper_lane: bool = False  # downgrade was due, but neither the cheap lane nor ollama can run
 
 
 def _budget_file(store, project_dir: Path, chat_id: str) -> Path:
@@ -136,20 +137,19 @@ def chat_spent_tokens(store, project_dir: Path, chat_id: str = "default") -> int
     return total
 
 
+def cheaper_lane(engine, preferred_lane: str) -> str | None:
+    """The configured cheap lane if it can run, else `ollama` if that can, else None."""
+    for lane in dict.fromkeys((preferred_lane, "ollama")):
+        try:
+            return engine.choose_agent(preferred=lane).agent
+        except Exception:
+            warn("budget_guard: cheap lane %s cannot run", lane)
+    return None
+
+
 def resolve_downgrade_lane(engine, preferred_lane: str) -> str:
     """Pick the configured cheap lane if available, falling back to `ollama`."""
-    try:
-        dec = engine.choose_agent(preferred=preferred_lane)
-        return dec.agent
-    except Exception:
-        warn("budget_guard: choose_agent(%s) failed, trying ollama", preferred_lane)
-    if preferred_lane != "ollama":
-        try:
-            dec = engine.choose_agent(preferred="ollama")
-            return dec.agent
-        except Exception:
-            warn("budget_guard: choose_agent(ollama) failed, defaulting to ollama")
-    return "ollama"
+    return cheaper_lane(engine, preferred_lane) or "ollama"
 
 
 def _quota_warning_for_lane(store, lane: str | None, model: str | None = None) -> str:
@@ -212,8 +212,11 @@ def evaluate_chat_budget(
     exceeded_downgrade = level == "exceeded" and cfg.on_exceed == "downgrade" and not already_cheap
     should_downgrade = routine_warn_downgrade or exceeded_downgrade
     target_lane = None
+    no_cheaper = False
     if should_downgrade:
-        target_lane = resolve_downgrade_lane(engine, cfg.downgrade_lane) if engine is not None else cfg.downgrade_lane
+        target_lane = cheaper_lane(engine, cfg.downgrade_lane) if engine is not None else cfg.downgrade_lane
+        if target_lane is None:  # pinning a lane that is not installed only failed the turn with "not found"
+            should_downgrade, no_cheaper = False, exceeded_downgrade
 
     return BudgetEvaluation(
         cap_tokens=cfg.cap_tokens,
@@ -223,7 +226,8 @@ def evaluate_chat_budget(
         on_exceed=cfg.on_exceed,
         should_auto_downgrade=should_downgrade,
         target_downgrade_lane=target_lane,
-        blocked=(level == "exceeded" and cfg.on_exceed == "block"),
+        blocked=(level == "exceeded" and cfg.on_exceed == "block") or no_cheaper,
         prompt_needed=(level == "exceeded" and cfg.on_exceed == "ask"),
         quota_note=quota_note,
+        no_cheaper_lane=no_cheaper,
     )
