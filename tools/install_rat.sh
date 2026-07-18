@@ -4,7 +4,12 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$ROOT/.venv/bin/python"
-[ -x "$PY" ] || PY="$(command -v python3)"
+[ -x "$PY" ] || PY="$(command -v python3 || true)"
+if [ -z "$PY" ] || ! "$PY" -c 'import sys; assert sys.version_info >= (3, 11); import rich, prompt_toolkit, jsonschema' 2>/dev/null; then
+  echo "refusing: ${PY:-python3} can't run rat (needs Python 3.11+ with rat's packages)." >&2
+  echo "run \`uv sync\` in $ROOT first (it creates .venv), then run this installer again." >&2
+  exit 1
+fi
 BIN_DIR="${RAT_BIN_DIR:-$HOME/.local/bin}"
 TARGET="$BIN_DIR/rat"
 
@@ -28,6 +33,8 @@ cat > "$TARGET" <<LAUNCHER
 # Free text that is not a subcommand goes to \`rat run\`.
 export PYTHONPATH="$ROOT\${PYTHONPATH:+:\$PYTHONPATH}"
 case "\${1:-}" in
+  help) shift; set -- --help "\$@" ;;
+  version) shift; set -- --version "\$@" ;;
   ""|-*|shell|status|vitals|efficiency|router|history|quota|evolve|run|job) ;;
   *) set -- run "\$@" ;;
 esac
@@ -35,6 +42,7 @@ exec "$PY" -m rat "\$@"
 LAUNCHER
 chmod 755 "$TARGET"
 echo "installed: $TARGET"
+echo "next: rat status   (shows which agent CLIs rat found)"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "add to PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;
