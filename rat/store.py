@@ -519,6 +519,9 @@ class WorkspaceStore(QuotaCache):
                 titles = self._load_titles(project_dir)
                 titles[cid] = title.strip()[:60]
                 atomic_write_json(self._titles_file(project_dir), titles)
+            # An empty turn file dates the chat: a titled chat without one sorted below every other chat until its
+            # first reply, so the chat just made with /new "title" was at the bottom of the switcher.
+            self._chat_file(project_dir, cid).touch()
         self.set_active_chat(project_dir, cid, state)
         return cid
 
