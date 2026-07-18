@@ -62,16 +62,29 @@ export function cosineSimilarity(a: Map<string, number>, b: Map<string, number>)
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-function extractSnippet(text: string, queryTokens: string[], maxLen = 220): string {
+function extractSnippet(text: string, queryTokens: string[], maxLen = 220, phrase = ''): string {
   // NFC first: folding strips combining marks, so on NFD text the folded index would land before the hit.
   const clean = text.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   const folded = foldVietnamese(clean);
-  let bestPos = -1;
-  for (const tok of queryTokens) {
-    const idx = folded.indexOf(tok);
-    if (idx !== -1 && (bestPos === -1 || idx < bestPos)) {
-      bestPos = idx;
+  // Prefer the whole query phrase, then a token as a whole word: "an" must not land inside "thanh".
+  let bestPos = phrase.length >= 3 ? folded.indexOf(phrase) : -1;
+  if (bestPos === -1) {
+    for (const tok of queryTokens) {
+      const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = new RegExp(`(?<![a-z0-9])${esc}(?![a-z0-9])`).exec(folded);
+      const idx = m ? m.index : -1;
+      if (idx !== -1 && (bestPos === -1 || idx < bestPos)) {
+        bestPos = idx;
+      }
+    }
+  }
+  if (bestPos === -1) {
+    for (const tok of queryTokens) {
+      const idx = folded.indexOf(tok);
+      if (idx !== -1 && (bestPos === -1 || idx < bestPos)) {
+        bestPos = idx;
+      }
     }
   }
   if (bestPos === -1) {
@@ -168,9 +181,12 @@ export function hybridSearchPages(
   const k1 = 1.5;
   const b = 0.75;
 
+  // Phrases come from words that are adjacent in the query: pairing across a dropped stop word made
+  // "hợp đồng với khách hàng" match "đông khách".
+  const adjacentTokens = tokenize(trimmed, false);
   const queryBigrams: string[] = [];
-  for (let i = 0; i < queryTokens.length - 1; i += 1) {
-    queryBigrams.push(`${queryTokens[i]} ${queryTokens[i + 1]}`);
+  for (let i = 0; i < adjacentTokens.length - 1; i += 1) {
+    queryBigrams.push(`${adjacentTokens[i]} ${adjacentTokens[i + 1]}`);
   }
 
   const scored = pages.map((page) => {
@@ -277,7 +293,12 @@ export function hybridSearchPages(
       docName: item.page.docName,
       pageNumber: item.page.pageNumber,
       heading: item.page.heading,
-      snippet: extractSnippet(item.page.text, item.matchedTerms.length ? item.matchedTerms : uniqueQueryTokens),
+      snippet: extractSnippet(
+        item.page.text,
+        item.matchedTerms.length ? item.matchedTerms : uniqueQueryTokens,
+        220,
+        foldedQuery.replace(/[^a-z0-9]+/g, ' ').trim()
+      ),
       score: Number(combined.toFixed(3)),
       bm25Score: Number(item.bm25.toFixed(3)),
       semanticScore: Number(item.semantic.toFixed(3)),
