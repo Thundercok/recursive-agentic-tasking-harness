@@ -14,6 +14,7 @@ from pathlib import Path
 from rat import lifeline
 from rat.cost_backfill import result_cost, sane_cost
 from rat.adapters.base import (
+    check_prompt_fits,
     cli_version,
     AgentAdapter,
     AgentResult,
@@ -292,6 +293,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             cmd.extend(["--effort", self.effort])
         cmd.extend(_helper_args(self.model))
         if not live_stream_input:
+            check_prompt_fits(task, "claude")
             cmd.extend(["--", task])  # a task starting with '-' is the prompt, not an option
 
         t0 = time.perf_counter()

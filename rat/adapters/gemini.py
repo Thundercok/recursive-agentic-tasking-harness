@@ -9,6 +9,7 @@ from pathlib import Path
 
 from rat import lifeline
 from rat.adapters.base import (
+    check_prompt_fits,
     cli_version,
     AgentAdapter,
     AgentResult,
@@ -62,6 +63,7 @@ class GeminiAdapter(AgentAdapter):
         cmd = [exe, "--approval-mode", self.approval_mode]
         if self.model:
             cmd.extend(["--model", self.model])
+        check_prompt_fits(task, "gemini")
         cmd.extend(["-p", task])
 
         t0 = time.perf_counter()

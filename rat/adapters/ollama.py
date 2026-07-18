@@ -21,6 +21,19 @@ from rat.adapters.base import (
 from rat.worktree import capture_diff
 
 
+def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
+    """Write the prompt and close stdin from a thread, so a big prompt cannot block the stdout reader."""
+    def _write() -> None:
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write(text)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError, ValueError):
+            pass  # the CLI exited before reading it; its exit code and stderr say why
+
+    threading.Thread(target=_write, daemon=True).start()
+
+
 class OllamaAdapter(AgentAdapter):
     name = "ollama"
 
@@ -55,7 +68,9 @@ class OllamaAdapter(AgentAdapter):
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
         exe = self._resolve_bin()
-        cmd = [exe, "run", self.model, task]
+        # The prompt goes in on stdin (`ollama run` reads it when stdin is not a terminal): as an argument, one over
+        # 128 KiB failed to start with "Argument list too long".
+        cmd = [exe, "run", self.model]
 
         t0 = time.perf_counter()
         if on_delta is not None:
@@ -63,7 +78,7 @@ class OllamaAdapter(AgentAdapter):
             proc = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -71,6 +86,7 @@ class OllamaAdapter(AgentAdapter):
                 start_new_session=True,
             )
             stderr_so_far = drain_stderr(proc)
+            _feed_stdin(proc, task)
             stop_watch = start_cancel_watcher(proc, cancel_event, budget.max_seconds)
             try:
                 assert proc.stdout is not None
@@ -101,7 +117,7 @@ class OllamaAdapter(AgentAdapter):
             proc_r = lifeline.popen(
                 cmd,
                 cwd=str(workdir),
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -109,7 +125,7 @@ class OllamaAdapter(AgentAdapter):
             )
             stop_watch = start_cancel_watcher(proc_r, cancel_event)
             try:
-                stdout_text, stderr_text = proc_r.communicate(timeout=budget.max_seconds)
+                stdout_text, stderr_text = proc_r.communicate(input=task, timeout=budget.max_seconds)
             except subprocess.TimeoutExpired:
                 terminate_process_group(proc_r)
                 stdout_text, stderr_text = proc_r.communicate()

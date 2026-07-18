@@ -259,6 +259,21 @@ def billable_tokens_from_usage(usage: object, *, cache_weight: float = CACHE_REA
     return total or None
 
 
+# Linux refuses one command-line argument over 128 KiB (MAX_ARG_STRLEN) with "Argument list too long"; macOS caps all
+# arguments and the environment together near 1 MiB. Lanes that take the prompt as an argument check it first.
+ARG_PROMPT_LIMIT = 120_000
+
+
+def check_prompt_fits(task: str, lane: str) -> None:
+    """Refuse a prompt too big for the CLI's command line with what to do, instead of the OS's E2BIG error."""
+    n = len(task.encode("utf-8", "surrogateescape"))
+    if n > ARG_PROMPT_LIMIT:
+        raise RuntimeError(
+            f"the prompt is {n // 1024} KB, more than the {ARG_PROMPT_LIMIT // 1024} KB the {lane} CLI can take on "
+            "its command line: attach fewer or smaller files (@file), or /trim or /handoff a long chat"
+        )
+
+
 def wall_time_stop(t0: float, budget: "Budget", exit_code: int, cancelled: bool) -> tuple[str, str]:
     """`("turn_cap", detail)` when a run that failed was cut off at the budget's wall limit, else `("", "")`.
 

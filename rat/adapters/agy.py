@@ -11,6 +11,7 @@ from pathlib import Path
 
 from rat import lifeline
 from rat.adapters.base import (
+    check_prompt_fits,
     cli_version,
     AgentAdapter,
     AgentResult,
@@ -275,6 +276,7 @@ class AgyAdapter(AgentAdapter):
             cmd.extend(["--model", eff_model])
         if eff_effort:
             cmd.extend(["--effort", eff_effort])
+        check_prompt_fits(task, "agy")
         cmd.extend(["-p", task])
 
         t0 = time.perf_counter()
