@@ -102,6 +102,37 @@ _SOFT_NUMBER_RE = re.compile(
 
 _LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the item number is not a claim
 
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+_EDIT_VERB = r"(?:edit|modif|updat|chang|touch|creat|delet|remov|writ|wrot|sav|patch|fix)"
+# "I did not modify x.py", "No changes were made to x.py": a statement of what was left alone.
+_NEGATED_EDIT_RE = re.compile(rf"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b)[^.;]{{0,40}}?\b{_EDIT_VERB}|\bno\s+(?:changes?|edits?)\b",
+                              re.IGNORECASE)
+# Advice to the user ("To fix it, update x.py", "You could edit x.py", "- Change app.py to ..."): nothing was claimed.
+_ADVICE_RE = re.compile(
+    r"^(?:[-*+]\s+|\d+[.)]\s+)?(?:(?:to|if)\b[^,]{0,80},\s*)?(?:then\s+|just\s+)?"
+    r"(?:edit|modify|update|create|change|fix|patch|delete|remove|save|write|add|rename|move)\b"
+    r"|\byou\s+(?:can|could|should|would|might|may|need\s+to|will\s+need\s+to|want\s+to)\b"
+    r"|\b(?:I\s+)?(?:recommend|suggest)\b",
+    re.IGNORECASE,
+)
+
+
+def _claim_lines(claims: list[str]) -> list[str]:
+    """The reply's lines that can be claims: code shown in a fenced block is an example, not a statement."""
+    out: list[str] = []
+    fence = ""
+    for c in claims:
+        m = _FENCE_RE.match(c)
+        if m:
+            if not fence:
+                fence = m.group(1)
+            elif c.strip()[:1] == fence[0] and len(c.strip()) >= len(fence) and set(c.strip()) == {fence[0]}:
+                fence = ""
+            continue
+        if not fence:
+            out.append(c)
+    return out
+
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -233,7 +264,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     has_raw_test_pass = last_run == "pass"
     has_raw_test_fail = last_run == "fail" or (result.exit_code != 0)
 
-    for claim in result.reported_claims:
+    for claim in _claim_lines(result.reported_claims):
         # (a) Test-pass claim check
         if _TEST_CLAIM_RE.search(claim):
             if has_raw_test_fail:
@@ -243,7 +274,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 unsupported.append(f"test_claim_no_evidence: {claim}")
 
         # (b) Claimed modified file paths must exist in git diff (ignore read-only explanations)
-        if _FILE_EDIT_CLAIM_RE.search(claim):
+        if _FILE_EDIT_CLAIM_RE.search(claim) and not _NEGATED_EDIT_RE.search(claim) and not _ADVICE_RE.search(claim):
             for fref in _FILE_REF_RE.findall(claim):
                 if fref.lower() in _NOT_FILES:
                     continue
@@ -267,7 +298,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     return VerificationReport(
         status=status,
         unsupported_claims=unsupported,
-        claims_checked=len(result.reported_claims),
+        claims_checked=len(_claim_lines(result.reported_claims)),
         exit_code=result.exit_code,
         checks={
             "tests_passed_in_raw": tests_checked,
