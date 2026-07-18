@@ -502,12 +502,26 @@ class ExecutionManager:
             cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
         recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
         has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
-        dec = self.engine.choose_agent(
-            prompt=expanded_prompt,
-            preferred=cfg.agent,
-            allow_local_triage=not has_cloud_t,
-        )
         title = self.engine.store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
+        try:
+            dec = self.engine.choose_agent(
+                prompt=expanded_prompt,
+                preferred=cfg.agent,
+                allow_local_triage=not has_cloud_t,
+            )
+        except (RuntimeError, ValueError) as exc:
+            # No agent CLI, or a pinned lane that is gone: a turn error the UI shows, not a crash of the shell.
+            err = describe_error(exc)
+            with self._lock:
+                held = self._runs.get(skey)
+                if held is not None and held.reserved:
+                    del self._runs[skey]
+                self._last_errors[skey] = err[:80]
+            self.event_queue.put(TurnFinishedEvent(
+                session_key=skey, project_dir=project_dir, chat_id=chat_id, title=title, outcome=None,
+                cancelled=False, error=err, had_streamed_output=False,
+            ))
+            return
         with self._lock:
             prev = self._runs.get(skey)
         # A cancel that arrived while the slot was only reserved must reach the real run.

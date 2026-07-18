@@ -36,6 +36,10 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
             out.append(RuntimeStatus(name, False, None, False, "not installed"))
             continue
 
+        if name == "codex":  # rat/adapters/codex.py is a placeholder: the CLI being installed does not make it usable
+            out.append(RuntimeStatus(name, False, path, False, "found on PATH, not supported by rat yet"))
+            continue
+
         healthy = True
         note = "ready"
         d7_rem: float | None = None

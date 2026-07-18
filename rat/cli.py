@@ -83,6 +83,8 @@ def cmd_status(engine: WakeupEngine) -> int:
                 glyph, state = _c("✕", C_ERROR), "credits"
             else:
                 glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "quota low")
+        elif r.binary:  # on PATH, but rat cannot run it (the codex placeholder)
+            glyph, state = _c("○", C_MUTED), "unsupported"
         else:
             glyph, state = _c("○", C_MUTED), "off"
 
@@ -98,7 +100,7 @@ def cmd_status(engine: WakeupEngine) -> int:
                 h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
                 detail += _c(f"  5h {h5_col}", C_MUTED)
             detail += _c(f"  ({r.quota_source})", C_MUTED)
-        elif r.available:
+        elif r.available or r.binary:
             detail = _c(r.note, C_MUTED)
 
         picked = dec is not None and r.name == dec.agent

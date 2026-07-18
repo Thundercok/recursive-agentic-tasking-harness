@@ -62,6 +62,10 @@ def test_every_lane_can_be_pinned(name: str, tmp_path: Path, monkeypatch: pytest
     # codex was offered by /model but `/agent codex` failed: it was never probed, so routing called it unknown.
     monkeypatch.setattr("shutil.which", lambda b: f"/usr/bin/{b}")
     eng = engine_mod.WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    if name == "codex":  # a placeholder adapter: known to routing, refused with why instead of run
+        with pytest.raises(RuntimeError, match="not supported"):
+            eng.choose_agent(preferred=name)
+        return
     assert eng.choose_agent(preferred=name).agent == name
 
 

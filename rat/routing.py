@@ -39,6 +39,8 @@ def choose_agent(
         if st is None:
             raise ValueError(f"Unknown agent `{preferred}` (known: {', '.join(by_name)}, agy-cheap)")
         if not st.available:
+            if st.note and st.note != "not installed":
+                raise RuntimeError(f"Agent `{key}`: {st.note}.")
             raise RuntimeError(f"Agent `{key}` not found on PATH.")
         return RouteDecision(agent=key, reason=f"pinned ({st.note})", runtimes=probed)
 
@@ -95,7 +97,11 @@ def choose_agent(
         if st and st.available:
             return RouteDecision(agent=name, reason=f"fallback ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
 
-    raise RuntimeError(
-        "No agent CLI found on PATH. Install one of `claude` (Claude Code), `agy` (Antigravity) or `ollama` "
-        "(local models), or add its folder to PATH, then restart rat."
-    )
+    install = ("Install one of `claude` (Claude Code), `agy` (Antigravity) or `ollama` (local models), or add its "
+               "folder to PATH, then restart rat.")
+    found = [r for r in probed if r.available and r.name not in cfg.default_order]
+    if found:
+        names = ", ".join(f"{r.name} ({r.note})" if r.note and r.note != "ready" else r.name for r in found)
+        raise RuntimeError(f"No agent CLI that rat routes to by itself is on PATH; found {names}, which runs only "
+                           f"when pinned (/agent <name>). {install}")
+    raise RuntimeError(f"No agent CLI found on PATH. {install}")
