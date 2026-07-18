@@ -18,10 +18,15 @@ The Python package is named `rat`. The earlier `rat_core` name and the native Ag
 1. A task enters through the terminal shell or Web Desk.
 2. The router selects an agent lane using task and resource information.
 3. The selected adapter invokes an installed agent CLI.
-4. Execution takes place in an isolated Git worktree; parallel candidates can run independently.
+4. Where it runs: `rat run` and races use an isolated Git worktree when the folder is in a Git repo (changes stay there until applied); outside a repo, or with `--no-worktree`, the agent edits the folder directly. Shell turns edit the project folder directly, and move to a worktree only while another build turn runs in the same repo.
 5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded.
 
 Adapters depend on the corresponding agent CLI being installed and configured. RAT does not bundle those external agents.
+Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the order of `RAT_ORDER`. The `gemini` lane runs only when pinned, and `codex` is a placeholder adapter.
+
+## State
+
+Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `raw/` (each task's raw output) and `rat.log` (swallowed warnings). Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Web Desk
 
