@@ -1,6 +1,6 @@
 # rat → agent harness: self-evaluation and plan
 
-Draft, 2026-12-08. **Parked** (see `docs/BACKLOG.md`): the harness is built in a separate repo; rat focuses on the agent TUI for now.
+Draft, 2026-12-08. **Parked**: the harness is built in a separate repo; rat focuses on the agent TUI for now. (The backlog this note pointed to stayed in the Agent-P repo.)
 
 ## 1. Where rat stands today
 

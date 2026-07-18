@@ -57,7 +57,7 @@ If a guard asks "continue?", the answer will be "go on". A guard has to act with
 
 ## Unpinned Claude turns default to Sonnet
 
-RAT passed no `--model`, so unpinned turns ran on Opus (75 runs, $62, ~47% of spend). Now `claude_default_model()` in `rat/engine.py` picks `sonnet`; `/model` pins still win. `RAT_CLAUDE_DEFAULT_MODEL=cli` restores the old behaviour. Check `/cost` after a few days.
+RAT passed no `--model`, so unpinned turns ran on Opus (75 runs, $62, ~47% of spend). Now `claude_default_model()` in `rat/turn_budget.py` picks `sonnet`; `/model` pins still win. `RAT_CLAUDE_DEFAULT_MODEL=cli` restores the old behaviour. Check `/cost` after a few days.
 
 ## The 95h resume that "skipped" the reset
 

@@ -4,7 +4,7 @@ Scope: `rat`. Routing, quota, and run-log code only. No dashboard changes.
 
 ## Chat turn path (before this change)
 
-1. `WakeupEngine.choose_agent` (engine.py)
+1. `WakeupEngine.choose_agent` (engine.py; the routing itself now lives in `routing.py`)
    - Pinned lane: used as given.
    - Short general question: local model (ollama), no quota.
    - Otherwise: first healthy lane in `default_order` (agy-claude, agy-gemini, agy-orch, claude, ollama).
@@ -32,9 +32,9 @@ Scope: `rat`. Routing, quota, and run-log code only. No dashboard changes.
 |---|---|---|
 | Task tier | `light` / `routine` / `complex`, from the intent classifier plus complexity cues | `resource_policy.py` |
 | Quota trust | `fresh` / `estimated` / `stale` / `unknown` / `unlimited`; claude snapshot stale after 12h, agy after 7d | `resource_policy.py`, `probe.py` |
-| Routing | Stale readings are passed over on light and routine tasks; they remain a fallback. Complex tasks are unchanged. Pinned lanes are unchanged. | `engine.py` |
+| Routing | Stale readings are passed over on light and routine tasks; they remain a fallback. Complex tasks are unchanged. Pinned lanes are unchanged. | `routing.py` |
 | Run log | Per-call rows: turn id, role, route reason, tier, quota trust, actual vs estimated tokens, completion. Old rows still load. | `runlog.py`, `engine.py` |
-| Report | `python -m rat.cli efficiency`: calls, turns, escalations, retries, actual vs estimated tokens, completion, recent route reasons | `efficiency.py`, `cli.py` |
+| Report | `rat efficiency` (or `python -m rat efficiency`): calls, turns, escalations, retries, actual vs estimated tokens, completion, recent route reasons | `efficiency.py`, `cli.py` |
 | Compaction | Decision and constraint lines are pinned in their own budget in the fallback summary | `rolling_summary.py` |
 | Quota scan | Transcript scan memoized for 30s; calibration always uses a fresh scan | `quota_store.py` |
 
@@ -60,9 +60,9 @@ Turn off the stale-quota skip with `RAT_RESOURCE_POLICY=0`.
 
 | Item | Change | File |
 |---|---|---|
-| Sticky lane | Unpinned turns stay on the stateful lane that holds the chat's conversation while it is healthy and allowed by the policy above. Off with `RAT_STICKY_ROUTING=0`. | `engine.py` |
-| Cheap light | A light question with no local model goes to `agy-cheap` when an agy lane is healthy. Off with `RAT_CHEAP_LIGHT=0`. | `engine.py` |
-| Learned router | Bandit over the lanes the policy allows, per tier. `shadow` by default (logs only); `learned` routes. See `learned_router.py` docstring. | `learned_router.py`, `engine.py` |
+| Sticky lane | Unpinned turns stay on the stateful lane that holds the chat's conversation while it is healthy and allowed by the policy above. Off with `RAT_STICKY_ROUTING=0`. | `routing.py` |
+| Cheap light | A light question with no local model goes to `agy-cheap` when an agy lane is healthy. Off with `RAT_CHEAP_LIGHT=0`. | `routing.py` |
+| Learned router | Bandit over the lanes the policy allows, per tier. `shadow` by default (logs only); `learned` routes. See `learned_router.py` docstring. | `learned_router.py`, `routing.py` |
 | Routing log | `notes` column: lanes passed over and the learned router's pick. | `routing_log.py` |
 
 Not measured: tokens saved by any of these on real turns.
