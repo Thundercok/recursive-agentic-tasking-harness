@@ -256,3 +256,25 @@ def test_evolve_propose_without_ollama_says_what_is_missing(no_agents, capsys):
     assert cli.main(["evolve", "--propose"]) == 0
     out = capsys.readouterr().out
     assert "ollama is not on PATH" in out and "ollama pull" in out
+
+
+def test_project_flag_works_without_the_shell_word(no_agents, agent_bins, monkeypatch, tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    seen = []
+    monkeypatch.setattr("rat.shell.run_shell", lambda engine, initial_project=None: seen.append(initial_project) or 0)
+    assert cli.main(["-p", str(proj)]) == 0
+    assert seen == [proj.resolve()]
+
+
+def test_unknown_project_says_where_rat_looked(no_agents, capsys):
+    assert cli.main(["shell", "-p", "nope"]) == 2
+    err = capsys.readouterr().err
+    assert "nope" in err and "RAT_PROJECTS_DIR" in err
+
+
+def test_run_without_a_task_shows_how_to_give_one(no_agents, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", open(os.devnull))
+    assert cli.main(["run"]) == 2
+    err = capsys.readouterr().err
+    assert 'rat run "' in err

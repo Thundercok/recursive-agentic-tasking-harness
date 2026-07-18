@@ -147,7 +147,7 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     if piped:
         task = f"{task}\n\nStdin:\n{piped}" if task else piped
     if not task:
-        print("Missing task prompt.", file=sys.stderr)
+        print('rat run: give the task, e.g. rat run "fix the failing test", or pipe it on stdin.', file=sys.stderr)
         return 2
     workdir = Path(args.workdir).expanduser().resolve()
     if not workdir.is_dir():
@@ -274,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version", version=f"rat {_version()}")
+    p.add_argument("-p", "--project", dest="top_project", default=None,
+                   help="open the shell in this project (a folder, or a project name rat knows)")
     sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
 
     p_shell = sub.add_parser("shell", help="Open the interactive shell (the default with no command)")
@@ -334,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd in (None, "shell"):
         proj: Path | None = None
-        proj_q = getattr(args, "project", None)
+        proj_q = getattr(args, "project", None) or args.top_project
         if proj_q:
             proj = engine.store.resolve_project(proj_q, engine.store.load_state())
             if proj is None:
@@ -342,7 +344,9 @@ def main(argv: list[str] | None = None) -> int:
                 if cand.is_dir():
                     proj = cand.resolve()
             if proj is None:
-                print(f"project not found: {proj_q}", file=sys.stderr)
+                roots = ", ".join(str(r) for r in engine.cfg.project_roots)
+                print(f"rat: project not found: {proj_q}. Give a folder path, or the name of a project under {roots} "
+                      "(RAT_PROJECTS_DIR sets these folders).", file=sys.stderr)
                 return 2
         from rat.shell import run_shell
 
