@@ -48,7 +48,7 @@ def test_undo_check_reports_timeout(hung_git):
 
 def test_create_worktree_raises_instead_of_hanging(hung_git):
     t0 = time.monotonic()
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(RuntimeError, match="timed out"):
         worktree.create_worktree(hung_git, "t1", parent_dir=hung_git / "wts")
     assert time.monotonic() - t0 < 4
 

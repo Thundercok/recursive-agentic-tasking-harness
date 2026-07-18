@@ -22,6 +22,7 @@ from rat.execution_contracts import ExecutionRequest
 from rat.intent import expand_file_attachments
 from rat.session import QueuedMessage, SessionConfig, SessionManager, session_key
 from rat.token_diet import expand_surgical_attachments
+from rat.worktree import has_commit
 
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -388,11 +389,13 @@ class ExecutionManager:
         # Auto mode is resolved for real in _start_turn; resolve it here too so two auto chats that both build in one
         # repo still get worktree isolation.
         eff_mode = resolve_mode(prompt, cfg.mode) if cfg.mode == AUTO else cfg.mode
+        # Isolating a second build needs a commit to branch from; a fresh `git init` has none, and the turn failed.
+        can_isolate = not use_worktree and eff_mode == "build" and (proj / ".git").exists() and has_commit(proj) is not False
         with self._lock:
             if skey in self._runs:  # a /bg on a busy chat queues too: two turns in one chat can't both be tracked
                 qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg, use_worktree=use_worktree)
                 return "queued", qmsg, []
-            if not use_worktree and eff_mode == "build" and (proj / ".git").exists():
+            if can_isolate:
                 for other_k, other_r in self._runs.items():
                     if other_k != skey and other_r.project_dir == proj and other_r.mode == "build":
                         use_worktree = True

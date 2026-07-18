@@ -85,6 +85,8 @@ def test_auto_mode_builds_in_one_repo_get_a_worktree(tmp_path):
     proj = tmp_path / "p"
     proj.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"],
+                   cwd=proj, check=True)
     m = _manager(tmp_path)
     seen: list[tuple[str, str, bool]] = []
 

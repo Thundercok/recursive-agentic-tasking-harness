@@ -44,8 +44,21 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
         _exclude_from_git(repo_root, ".rat_worktrees/")  # any depth: RAT may run in a subfolder of the repo
     wt_path = base_dir / safe_id
 
-    _run_git(repo_root, "worktree", "add", "-b", branch, str(wt_path), base_ref, check=True)
+    if base_ref == "HEAD" and has_commit(repo_root) is False:
+        raise RuntimeError("This git repository has no commit yet, and a worktree needs one to branch from: "
+                           "commit once, then try again.")
+    proc = _run_git(repo_root, "worktree", "add", "-b", branch, str(wt_path), base_ref)
+    if proc.returncode != 0:
+        why = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
+        raise RuntimeError(f"Could not create a worktree for this task: {why}")
     return TaskWorktree(repo_root=repo_root, path=wt_path, branch=branch)
+
+
+def has_commit(workdir: Path) -> bool | None:
+    """True when the repo holding `workdir` has a HEAD commit, False when it has none (a fresh `git init`),
+    None when git could not tell (not a repo, or it timed out)."""
+    code = _run_git(workdir, "rev-parse", "--verify", "-q", "HEAD^{commit}").returncode
+    return True if code == 0 else (False if code == 1 else None)
 
 
 def repo_toplevel(workdir: Path) -> Path | None:
