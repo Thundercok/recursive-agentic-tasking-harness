@@ -26,6 +26,8 @@ import {
   consumeChatSseStream,
   describeStreamFailure,
   markReplyStopped,
+  prepareTextAttachment,
+  ATTACH_TEXT_LIMIT,
   readFileAsDataUrl,
   readIndexedDocuments,
   rewriteComposerPrefix,
@@ -182,7 +184,14 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         }
 
         try {
-          const text = await file.text();
+          const prepared = prepareTextAttachment(await file.text(), file.name);
+          if (!prepared.ok) {
+            notify(prepared.reason);
+            continue;
+          }
+          if (prepared.truncated) {
+            notify(`${file.name} is long: only the first ${ATTACH_TEXT_LIMIT.toLocaleString('en-US')} characters are attached.`);
+          }
           setAttachments((prev) => [
             ...prev,
             {
@@ -191,7 +200,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               name: file.name,
               mimeType: file.type || 'text/plain',
               sizeBytes: file.size,
-              textExcerpt: text.slice(0, 48000),
+              textExcerpt: prepared.excerpt,
             },
           ]);
         } catch {

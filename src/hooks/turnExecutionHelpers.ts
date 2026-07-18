@@ -343,3 +343,40 @@ export function markReplyStopped(m: ConversationMessage): ConversationMessage {
       : undefined,
   };
 }
+
+export const ATTACH_TEXT_LIMIT = 48_000;
+
+/** Files the composer's picker offers: text, code, config and the images the chat stream accepts. */
+export const ATTACH_ACCEPT = [
+  '.pdf', '.md', '.markdown', '.txt', '.json', '.jsonc', '.csv', '.tsv', '.log',
+  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rs', '.go', '.java', '.kt', '.swift', '.c', '.h',
+  '.cpp', '.hpp', '.cc', '.cs', '.rb', '.php', '.scala', '.dart', '.lua', '.sql', '.sh', '.bash', '.zsh',
+  '.html', '.htm', '.css', '.scss', '.vue', '.svelte', '.xml', '.yaml', '.yml', '.toml', '.ini', '.env.example',
+  '.diff', '.patch', '.tex', '.r',
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+].join(',');
+
+/**
+ * Text for a dropped/picked non-image file. Binary files (.docx, .zip, .xlsx read as text) are refused, and a cut
+ * at the size limit is written into the excerpt so neither the user nor the model thinks it saw the whole file.
+ */
+export function prepareTextAttachment(
+  text: string,
+  name: string
+): { ok: true; excerpt: string; truncated: boolean } | { ok: false; reason: string } {
+  const sample = text.slice(0, 8000);
+  const nul = (sample.match(/\u0000/g) ?? []).length;
+  const bad = (sample.match(/�/g) ?? []).length;
+  if (nul > 0 || (sample.length > 0 && bad / sample.length > 0.02)) {
+    return {
+      ok: false,
+      reason: `${name} is not a text file. Attach text, code or images; save Office files as PDF and open them in Documents.`,
+    };
+  }
+  if (text.length <= ATTACH_TEXT_LIMIT) return { ok: true, excerpt: text, truncated: false };
+  return {
+    ok: true,
+    excerpt: `${text.slice(0, ATTACH_TEXT_LIMIT)}\n\n[… ${name} truncated: ${(text.length - ATTACH_TEXT_LIMIT).toLocaleString('en-US')} more characters not attached]`,
+    truncated: true,
+  };
+}

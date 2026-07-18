@@ -7,6 +7,7 @@ import type {
   RuntimeStatusItem,
 } from '../engine/ratCoreBridge';
 import { resolveComposerShortcuts } from '../engine/composerShortcuts';
+import { ATTACH_ACCEPT } from '../hooks/turnExecutionHelpers';
 import { escapeClearAction, isImeComposing, shouldGlobalEscapeStopStream } from '../engine/composerKeys';
 import { formatAskComposerPlaceholder, type YouDecideAsk } from '../engine/youDecide';
 import type { MessageAttachment } from '../engine/workspaceStore';
@@ -508,7 +509,7 @@ export function MessageComposer({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.md,.txt,.json,.csv,.ts,.tsx,.js,.jsx,.py,.rs,.go,.log,image/png,image/jpeg,image/webp,image/gif"
+                accept={ATTACH_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
