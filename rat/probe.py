@@ -5,12 +5,20 @@ import json
 import os
 import shutil
 import time
+from pathlib import Path
 from typing import Literal
 
 from rat.config import RUNTIME_BINARIES, WakeupConfig
 from rat.outcomes import RuntimeStatus
 from rat.resource_policy import quota_trust
 from rat.store import WorkspaceStore
+
+
+def _gemini_signed_in() -> bool:
+    """Gemini CLI can run: an API key, Vertex AI, or a Google-account login (most people sign in that way)."""
+    if any(os.environ.get(k) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")):
+        return True
+    return (Path.home() / ".gemini" / "oauth_creds.json").is_file()
 
 
 def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeStatus, ...]:
@@ -94,9 +102,9 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
             if os.environ.get("RAT_DEV_GEMINI_URL"):
                 healthy = True
                 note = "stub / dev proxy"
-            elif not os.environ.get("GEMINI_API_KEY"):
+            elif not _gemini_signed_in():
                 healthy = False
-                note = "needs GEMINI_API_KEY"
+                note = "needs GEMINI_API_KEY or a `gemini` sign-in"
         elif name == "ollama":
             q_src = "unlimited"
             trust = quota_trust("", q_src, None, False)
