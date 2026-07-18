@@ -842,6 +842,11 @@ class ExecutionManager:
                                      cancel_event=cancel_ev)
                 )
                 _outcomes, winner = response.native_result
+                # The winner's edits wait in its worktree; the card offers /apply, which reads this record.
+                if winner is not None and winner.worktree_path is not None and winner.result.diff.strip():
+                    self.sessions.set_last_worktree(
+                        proj, chat_id, winner.worktree_path, winner.worktree_branch or "", winner.result.diff
+                    )
             except Exception as exc:
                 err_msg = describe_error(exc)
                 warn("runtime: race %s failed", skey)
