@@ -110,6 +110,8 @@ def start(command: str, cwd: Path, jobs_dir: Path) -> dict:
         "pid": 0,
         "boot": _boot_time(),
         "exit_code": None,
+        # The supervisor needs rat's folder on PYTHONPATH; the command gets the caller's own value back.
+        "pythonpath": os.environ.get("PYTHONPATH"),
     }
     path = jobs_dir / f"{job_id}.json"
     atomic_write_json(path, record)
@@ -133,11 +135,17 @@ def supervise(path: Path) -> int:
         return 2
     record["pid"] = os.getpid()
     atomic_write_json(path, record)
+    env = dict(os.environ)
+    if "pythonpath" in record:  # records written before this field keep the old behaviour
+        if record["pythonpath"] is None:
+            env.pop("PYTHONPATH", None)
+        else:
+            env["PYTHONPATH"] = str(record["pythonpath"])
     try:
         with open(record["log"], "wb") as log:
             code = subprocess.run(
                 record["command"], shell=True, cwd=record["cwd"], stdin=subprocess.DEVNULL, stdout=log,
-                stderr=subprocess.STDOUT,
+                stderr=subprocess.STDOUT, env=env,
             ).returncode
     except OSError as exc:
         Path(record["log"]).write_text(f"could not start: {exc}\n", encoding="utf-8")
