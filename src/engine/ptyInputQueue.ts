@@ -72,7 +72,11 @@ export function createPtyInputQueue({
       try {
         while (myGen === generation && buffer.length > 0) {
           // Cap by characters, then by UTF-8 bytes: 4096 multi-byte characters can exceed the server's 8 KB limit.
-          const byChars = buffer.slice(0, safeMax);
+          let charCut = Math.min(safeMax, buffer.length);
+          // Do not end a chunk on the first half of a surrogate pair (an emoji at the 4096 edge).
+          const last = buffer.charCodeAt(charCut - 1);
+          if (charCut < buffer.length && last >= 0xd800 && last <= 0xdbff) charCut -= 1;
+          const byChars = buffer.slice(0, charCut);
           const chunk = byChars.slice(0, utf8PrefixLength(byChars, safeMaxBytes));
           buffer = buffer.slice(chunk.length);
           try {
