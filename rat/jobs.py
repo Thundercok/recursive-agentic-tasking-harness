@@ -306,10 +306,14 @@ def main(args: list[str]) -> int:
             print(f"job {record['id']} started · log: {record['log']}\n{after}")
             return 0
     if verb == "list":
-        records = [r for r in map(_read, sorted(_jobs_dir().glob("*.json"))) if r]
+        records = [r for r in map(_read, _jobs_dir().glob("*.json")) if r]
+        records.sort(key=lambda r: float(r.get("started") or 0))  # file names are random ids: oldest first
         for r in records:
-            state = "lost" if _lost(r) else r["status"]
-            print(f"{r['id']}  {state:<8} {r['command'][:70]}")
+            state = "lost" if _lost(r) else str(r.get("status"))
+            code = r.get("exit_code")
+            if state == "done":  # "done" alone hid whether the command failed
+                state = f"exit {code}" if isinstance(code, int) and code >= 0 else "killed"
+            print(f"{r['id']}  {state:<8} {str(r.get('command'))[:70]}")
         if not records:
             print("no jobs")
         return 0
