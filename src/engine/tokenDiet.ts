@@ -836,6 +836,8 @@ export function optimizeChatTurnForCacheAndDiet(opts: {
 
       // 1b. Compress or deduplicate inline `[Attached context]` file blocks
       if (msgText.includes('[Attached context]') && msgText.includes('File:')) {
+        // Pick symbol bodies by what the user asked, not by the file text (which names every symbol).
+        const questionText = msgText.slice(0, msgText.indexOf('[Attached context]'));
         msgText = msgText.replace(FILE_BLOCK_RE, (fullMatch, rawName: string, rawBody: string) => {
           const fname = rawName.trim();
           const body = rawBody.trim();
@@ -859,7 +861,7 @@ export function optimizeChatTurnForCacheAndDiet(opts: {
           // Multi-lang code slicing for large attached code files
           const lang = detectCodeLanguage(fname);
           if (lang === 'typescript' || lang === 'javascript' || lang === 'rust' || lang === 'go' || lang === 'python') {
-            const sliced = sliceCodeToOutline(body, fname, msg.content);
+            const sliced = sliceCodeToOutline(body, fname, questionText);
             if (sliced.sliced && sliced.savedTokens > 0) {
               sliceSavedTokens += sliced.savedTokens;
               makeEvent('code_slice', fname, sliced.originalTokens, sliced.compressedTokens, sliced.savedTokens, lang, sliced.note);
@@ -917,7 +919,8 @@ export function optimizeChatTurnForCacheAndDiet(opts: {
             } else {
               const lang = detectCodeLanguage(fname);
               if (lang === 'typescript' || lang === 'javascript' || lang === 'rust' || lang === 'go' || lang === 'python') {
-                const sliced = sliceCodeToOutline(excerpt, fname, msgText);
+                const ctxAt = msgText.indexOf('[Attached context]');
+                const sliced = sliceCodeToOutline(excerpt, fname, ctxAt >= 0 ? msgText.slice(0, ctxAt) : msgText);
                 if (sliced.sliced && sliced.savedTokens > 0) {
                   sliceSavedTokens += sliced.savedTokens;
                   makeEvent('code_slice', fname, sliced.originalTokens, sliced.compressedTokens, sliced.savedTokens, lang, sliced.note);

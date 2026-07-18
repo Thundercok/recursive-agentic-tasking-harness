@@ -264,3 +264,21 @@ it('a single very long log line without sentences is still treated as a log', ()
   const line = Array.from({ length: 40 }, (_, i) => `[worker-${i}] GET /api/item/${i} 200 ${i}ms`).join(' | ');
   assert.equal(looksLikeLogText(`${line}\n${line}`), true);
 });
+
+it('a long attached code file keeps the body of the function the question names', () => {
+  const fns = Array.from(
+    { length: 12 },
+    (_, i) =>
+      `export function step${i}(x: number): number {\n${Array.from({ length: 9 }, (_, j) => `  x = x + ${i * 10 + j}; // line ${j}`).join('\n')}\n  return x;\n}\n`
+  ).join('\n');
+  const content = `Why does step7 return the wrong value?\n\n[Attached context]\nFile: calc.ts\n${fns}`;
+  const r = optimizeChatTurnForCacheAndDiet({
+    messages: [{ role: 'user', content }],
+    projectName: 'x',
+    mode: 'build',
+    docSummary: '',
+  });
+  const sent = JSON.stringify(r.contents);
+  assert.ok(sent.includes('x = x + 70;'), 'step7 body is sent');
+  assert.ok(!sent.includes('x = x + 10;'), 'unrelated step1 body is not');
+});
