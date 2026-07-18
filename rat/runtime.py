@@ -743,11 +743,11 @@ class ExecutionManager:
                     )
                 )
 
-                # Auto-drain next queued message ONLY on clean completion
+                # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
+                # in their own worktree, and a message queued behind it otherwise never started.
                 if (
                     not cancelled
                     and err_msg is None
-                    and not use_worktree
                     and outcome is not None
                     and outcome.result.exit_code == 0
                 ):
