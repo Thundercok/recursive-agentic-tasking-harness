@@ -278,7 +278,9 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
             for fref in _FILE_REF_RE.findall(claim):
                 if fref.lower() in _NOT_FILES:
                     continue
-                if not any(df == fref or df.endswith("/" + fref) or fref.endswith("/" + df) for df in diff_files):
+                # A name with a space ("my notes.md") reaches here as its last word ("notes.md").
+                if not any(df == fref or df.endswith(("/" + fref, " " + fref)) or fref.endswith("/" + df)
+                           for df in diff_files):
                     files_checked = False
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
 

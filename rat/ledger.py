@@ -24,8 +24,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
     {"decision", "constraint", "file_touched", "task_open", "task_done", "fact"}
 )
 
-# A changed file's path in a unified diff (`+++ b/path` or the `diff --git` header).
-DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/\S+\s+b/)(.+)$", re.MULTILINE)
+# A changed file's path in a unified diff (`+++ b/path` or the `diff --git` header). The header's old path may hold
+# spaces: a deleted "old notes.md" is named nowhere else (its +++ line is /dev/null).
+DIFF_FILE_RE = re.compile(r"^(?:\+\+\+\s+b/|diff --git a/.+?\s+b/)(.+)$", re.MULTILINE)
 
 
 @dataclass
