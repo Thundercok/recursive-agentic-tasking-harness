@@ -1,15 +1,24 @@
-"""Label and report on routing decisions. Usage: routing_report.py [--label]  (label: walk unlabeled rows)."""
+"""Label and report on routing decisions. Usage: routing_report.py [--label]  (label: walk unlabeled rows).
+
+Reads <state dir>/routing.jsonl (RAT_STATE_DIR, default ~/.local/state/rat)."""
 import json
 import sys
 from pathlib import Path
 
-from rat.routing_log import error_report, read_routing
-
-PATH = Path.home() / ".local" / "state" / "rat" / "routing.jsonl"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from rat.config import load_config  # noqa: E402
+from rat.routing_log import error_report, read_routing  # noqa: E402
 
 
 def main() -> None:
-    rows = read_routing(PATH)
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        return
+    path = load_config().routing_file
+    rows = read_routing(path)
+    if not rows:
+        print(f"no routing decisions logged yet ({path})")
+        return
     if "--label" in sys.argv:
         for r in rows:
             if r.get("label"):
@@ -20,7 +29,7 @@ def main() -> None:
                 break
             if ans in ("l", "c"):
                 r["label"] = "local" if ans == "l" else "cloud"
-        PATH.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     for k, v in error_report(rows).items():
         print(f"{k:32} {v}")
 
