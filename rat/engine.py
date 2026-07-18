@@ -245,6 +245,11 @@ class WakeupEngine:
         kwargs.pop("pinned_agent", None)
         kwargs.pop("mode", None)
         kwargs.pop("model", None)
+        try:
+            self.choose_agent(prompt, preferred=editor)
+        except (RuntimeError, ValueError) as exc:
+            # Planning first and finding the editor missing afterwards spent the planner's quota for nothing.
+            raise RuntimeError(f"/split can't hand the plan to `{editor}`: {exc} Nothing was planned.") from exc
         plan = self.execute_chat_turn(prompt, workdir, chat_id, state, pinned_agent=planner, mode="plan", **kwargs)
         if plan.result.exit_code != 0 or not plan.response_text.strip():
             return plan

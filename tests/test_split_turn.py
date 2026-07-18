@@ -22,6 +22,7 @@ def _engine(tmp_path, replies):
         return replies.pop(0)
 
     eng.execute_chat_turn = fake  # type: ignore[method-assign]
+    eng.choose_agent = lambda *a, **kw: None  # type: ignore[method-assign]  # both lanes installed
     return eng, calls
 
 
