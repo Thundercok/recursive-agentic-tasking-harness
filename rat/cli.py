@@ -181,8 +181,11 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         except ValueError as e:  # an unknown --agent
             print(f"rat: {e}", file=sys.stderr)
             return 2
-        except RuntimeError:  # nothing to route to
-            print(f"rat: {_install_hint(engine, engine.probe_runtimes())}", file=sys.stderr)
+        except RuntimeError as e:  # the pinned CLI is missing, or nothing to route to
+            if args.agent or args.local:
+                print(f"rat: {e} (`rat status` lists what rat found)", file=sys.stderr)
+            else:
+                print(f"rat: {_install_hint(engine, engine.probe_runtimes())}", file=sys.stderr)
             return 2
         print(_c(f"▸ {dec.agent} ({dec.reason})", C_ACCENT))
         out = engine.execute_once(

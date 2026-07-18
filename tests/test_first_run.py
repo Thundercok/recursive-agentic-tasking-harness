@@ -295,3 +295,11 @@ def test_run_says_where_the_changes_are_when_a_worktree_is_kept(no_agents, agent
     text = capsys.readouterr().out
     assert "rat-task/rat-claude-1" in text and "your files are unchanged" in text
     assert f"git -C {wt} diff --cached HEAD | git apply" in text
+
+
+@pytest.mark.parametrize("flags,name", [(["--agent", "claude"], "claude"), (["--local"], "ollama")])
+def test_run_pinned_to_a_missing_cli_names_that_cli(no_agents, capsys, monkeypatch, flags, name):
+    monkeypatch.setattr("sys.stdin", open(os.devnull))
+    assert cli.main(["run", *flags, "hello"]) == 2
+    err = capsys.readouterr().err
+    assert f"{name}" in err and "not found on PATH" in err and "Install one of" not in err
