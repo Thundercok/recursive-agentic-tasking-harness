@@ -251,7 +251,16 @@ class QuotaCache:
             if new_5h is not None:
                 entry["five_hour_rem"] = new_5h
             elif isinstance(prev_5h, (int, float)):
-                entry["five_hour_rem"] = int(prev_5h)
+                # Only the week was given: carry the 5h window as it stands now (spend since the last
+                # reading included) and keep the time it reopens, rather than its stale starting value.
+                now = int(time.time())
+                _, eff_5h = self.effective_agy_quota(lane)
+                entry["five_hour_rem"] = round(eff_5h, 2) if eff_5h is not None else int(prev_5h)
+                h5_end = prev.get("five_hour_resets_at")
+                if not isinstance(h5_end, (int, float)) and prev.get("updated_at"):
+                    h5_end = int(prev["updated_at"]) + 5 * 3600
+                if isinstance(h5_end, (int, float)) and h5_end > now and five_hour_resets_at is None:
+                    five_hour_resets_at = int(h5_end)
             if isinstance(seven_day_resets_at, (int, float)):
                 entry["seven_day_resets_at"] = int(seven_day_resets_at)
             if isinstance(five_hour_resets_at, (int, float)):
