@@ -53,13 +53,20 @@ def changed_files(last_diff: str, cwd: Path) -> list[str]:
     return [f for f in files if (cwd / f).is_file()]
 
 
+def _system_opener() -> str:
+    """The desktop's own "open this file" program: `open` on macOS; on Linux `open` is often openvt, a console tool."""
+    import sys
+
+    return "open" if sys.platform == "darwin" else "xdg-open"
+
+
 def editor_command(target: str, cwd: Path) -> list[str]:
-    """`$VISUAL`/`$EDITOR` (with +LINE for vi-family editors), else macOS `open`."""
+    """`$VISUAL`/`$EDITOR` (with +LINE for vi-family editors), else the system opener."""
     m = _LINE_SUFFIX.match(target)
     path, line = (m.group("path"), m.group("line")) if m and not (cwd / target).exists() else (target, None)
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ""
     if not editor:
-        return ["open", path]
+        return [_system_opener(), path]
     cmd = shlex.split(editor)
     if line and Path(cmd[0]).name in {"vi", "vim", "nvim", "nano", "emacs", "hx", "micro", "kak"}:
         cmd.append(f"+{line}")
@@ -70,7 +77,7 @@ def editor_command_many(targets: list[str], cwd: Path, first_line: int | None = 
     """Open multiple files in `$VISUAL`/`$EDITOR` (jumps to `first_line` on the first file)."""
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ""
     if not editor:
-        return ["open", *targets]
+        return [_system_opener(), *targets]
     cmd = shlex.split(editor)
     if first_line and Path(cmd[0]).name in {"vi", "vim", "nvim", "nano", "emacs", "hx", "micro", "kak"}:
         cmd.append(f"+{first_line}")

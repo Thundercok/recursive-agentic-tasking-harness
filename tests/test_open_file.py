@@ -32,6 +32,7 @@ def test_editor_gets_line_number_for_vi_family(tmp_path: Path, monkeypatch) -> N
 def test_no_editor_uses_macos_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.delenv("EDITOR", raising=False)
+    monkeypatch.setattr("sys.platform", "darwin")
     assert editor_command("notes.md:3", tmp_path) == ["open", "notes.md"]
 
 

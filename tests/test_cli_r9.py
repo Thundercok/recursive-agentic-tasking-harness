@@ -481,3 +481,13 @@ def test_tab_completes_the_words_router_ladder_and_replay_take(line, want) -> No
 
     got = [c.text for c in _build_completer().get_completions(Document(line), None)]
     assert want in got
+
+
+def test_open_with_no_editor_on_linux_uses_xdg_open_not_the_console_open(tmp_path, monkeypatch) -> None:
+    from rat.commands.open_file import editor_command, editor_command_many
+
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.delenv("EDITOR", raising=False)
+    monkeypatch.setattr("sys.platform", "linux")
+    assert editor_command("notes.md:3", tmp_path) == ["xdg-open", "notes.md"]
+    assert editor_command_many(["a.py", "b.py"], tmp_path)[0] == "xdg-open"
