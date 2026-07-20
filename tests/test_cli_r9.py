@@ -364,3 +364,16 @@ def test_race_outside_git_does_not_promise_worktrees(ctx, capsys, monkeypatch) -
     dispatch_command("/race claude,ollama fix it", ctx)
     out = capsys.readouterr().out
     assert "isolated worktrees" not in out and "not a git repo" in out
+
+
+def test_apply_says_when_the_diff_it_shows_is_cut(ctx, capsys, monkeypatch) -> None:
+    import builtins
+
+    files = "".join(
+        f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n@@ -1 +1 @@\n-old line {i}\n+new line {i}\n"
+        for i in range(80))
+    ctx.sessions.set_last_worktree(ctx.cwd, ctx.chat_id, ctx.cwd / "wt", "rat-task/x", files)
+    monkeypatch.setattr(builtins, "input", lambda _p="": "n")
+    dispatch_command("/apply", ctx)
+    out = capsys.readouterr().out
+    assert "diff cut at 4000" in out and "f63.py" in out  # the files left out are named before the question

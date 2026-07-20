@@ -427,7 +427,7 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
     wt_path, wt_branch, wt_diff = wt_info
     nf, ins, dels = diff_stats(wt_diff)
     print(f"  {C_ACCENT}worktree {wt_branch}:{RESET} {nf} file(s) {C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}")
-    _print_color_diff(wt_diff[:4000])
+    _print_color_diff(clip_diff(wt_diff, 4000))  # a bare [:4000] cut it with no word before "Apply?"
     if input("  Apply this patch to working tree? [y/N] ").strip().lower() == "y":
         from rat.hooks import run_hooks
         from rat.patch import apply_patch_subset
