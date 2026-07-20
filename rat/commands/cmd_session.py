@@ -292,7 +292,12 @@ def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
         arch = " (archived)" if h.archived else ""
         print(f"  {C_ACCENT}{proj}{h.chat_title[:40]}{RESET} {C_MUTED}· {where}{arch} · {h.chat_id}{RESET}")
         print(f"    {h.snippet}")
-    print(f"{C_MUTED}  /c <chat id> opens one · /recall <words> pulls an archived one into this chat{RESET}")
+    tips = ["/c <chat id> opens one"] if any(not h.archived and h.project_dir == ctx.cwd.resolve() for h in hits) else []
+    if any(h.archived for h in hits):  # /c lists only open chats, so it said "no chat matching" for these
+        tips.append("/archived restores an archived one · /recall <words> pulls it into this chat")
+    if any(h.project_dir != ctx.cwd.resolve() for h in hits):
+        tips.append("/p <project> first for a chat in another project")
+    print(f"{C_MUTED}  {' · '.join(tips)}{RESET}")
     return CommandResult()
 
 
