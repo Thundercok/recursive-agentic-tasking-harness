@@ -261,3 +261,31 @@ def test_shell_piped_into_head_ends_quietly_and_saves_state(ctx, monkeypatch, ca
     monkeypatch.setattr(ctx.engine.store, "save_state", lambda st: saved.append(True) or real(st))
     rc = shell._run_noninteractive(ctx)
     assert rc == 1 and saved  # no BrokenPipeError traceback, and the state is still saved
+
+
+def _log_run(ctx, chat_key: str, verdict: str) -> None:
+    from rat.runlog import RunLogEntry, append_entry
+
+    append_entry(ctx.engine.cfg.runlog_file, RunLogEntry("t1", "claude", "1", {}, 100, 3.0, verdict, [],
+                                                          chat_key=chat_key))
+
+
+def test_dock_does_not_flag_another_chats_failed_run(ctx) -> None:
+    from rat.session import session_key
+    from rat.ui import dock
+
+    _log_run(ctx, session_key(ctx.cwd, "other-chat"), "rejected")
+    dock._invalidate_toolbar_cache()
+    bar = dock._format_toolbar(ctx.engine, "claude", ctx.chat_id, project_dir=ctx.cwd, sessions=ctx.sessions)
+    assert "run failed" not in bar
+
+
+def test_dock_flags_this_chats_failed_run(ctx) -> None:
+    from rat.session import session_key
+    from rat.ui import dock
+
+    _log_run(ctx, session_key(ctx.cwd, ctx.chat_id), "rejected")
+    _log_run(ctx, session_key(ctx.cwd, "other-chat"), "verified")
+    dock._invalidate_toolbar_cache()
+    bar = dock._format_toolbar(ctx.engine, "claude", ctx.chat_id, project_dir=ctx.cwd, sessions=ctx.sessions)
+    assert "run failed" in bar

@@ -123,19 +123,30 @@ def _dock_route_row(agent: str | None, model: str | None, mode: str, effort: str
     return row
 
 
-def _read_last_run(cfg) -> dict | None:
-    """The newest run-log entry. Reads only the file's tail."""
+def _read_last_run(cfg, chat_key: str | None = None) -> dict | None:
+    """The newest run-log entry, or with `chat_key` the newest of that chat (rows from before chat_key was
+    logged count for every chat). Reads only the file's tail. The log holds every project's runs, so another
+    chat's failed run showed "run failed (/why)" here, and /why had nothing to say about it."""
     import json
 
     try:
         with open(cfg.runlog_file, "rb") as fh:
             fh.seek(0, 2)
             size = fh.tell()
-            fh.seek(max(0, size - 4096))
+            fh.seek(max(0, size - 16384))
             lines = [ln for ln in fh.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
-        return json.loads(lines[-1]) if lines else None
-    except (OSError, ValueError):
+    except OSError:
         return None
+    for ln in reversed(lines):
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if chat_key is None or row.get("chat_key") in (chat_key, "", None):
+            return row
+    return None
 
 
 _UNREAD = object()
@@ -263,7 +274,7 @@ def _format_toolbar(
         health_score = health.score
         repo_row = _dock_repo_row(cwd, compact=compact_dock)
         ctx_row = _dock_context_row(health, compact=(cols < COMPACT_COLS) or compact_dock)
-        last = _read_last_run(engine.cfg)  # one tail read serves both the run slot and the alert
+        last = _read_last_run(engine.cfg, session_key(cwd, chat_id))  # one tail read: the run slot and the alert
         last_run = _dock_last_run(engine.cfg, last)
         last_alert = _last_run_alert(engine.cfg, last)
         budget_alert = _budget_alert(engine, cwd, chat_id)
