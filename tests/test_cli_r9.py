@@ -1,0 +1,53 @@
+"""Round 9 shell fixes: what a user sees in the terminal and in a pipe."""
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from rat import shell
+from rat.commands import CommandContext, dispatch_command
+from rat.config import WakeupConfig
+from rat.engine import WakeupEngine
+from rat.runtime import ExecutionManager
+from rat.session import SessionManager
+from rat.ui import ShellEventView
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> CommandContext:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store, eng.store.load_state())
+    rt = ExecutionManager(eng, sm)
+    return CommandContext(eng, sm, rt, ShellEventView(eng, sm, rt), Console(), proj, "c1")
+
+
+class _Pipe(io.StringIO):
+    def isatty(self) -> bool:
+        return False
+
+
+def test_piped_shell_output_has_no_colour_codes(ctx, monkeypatch) -> None:
+    out = _Pipe()
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stdin", io.StringIO("/rename hello\n/help\n"))
+    shell._run_noninteractive(ctx)
+    text = out.getvalue()
+    assert "renamed" in text and "bye" in text
+    assert "\x1b" not in text and "\r" not in text
+
+
+def test_force_color_keeps_colours_in_a_pipe(ctx, monkeypatch) -> None:
+    out = _Pipe()
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stdin", io.StringIO("/rename hello\n"))
+    monkeypatch.setattr(shell, "C_MUTED", "\x1b[2m")
+    shell._run_noninteractive(ctx)
+    assert "\x1b[" in out.getvalue()

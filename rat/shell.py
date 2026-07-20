@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -60,8 +61,9 @@ __all__ = [
 
 
 def _graceful_exit(ctx: CommandContext) -> int:
-    sys.stdout.write(f"\r\033[K{RESET}\033[?25h")
-    sys.stdout.flush()
+    if sys.stdout.isatty():  # clear the prompt row and show the cursor; in a pipe this was a stray \r
+        sys.stdout.write(f"\r\033[K{RESET}\033[?25h")
+        sys.stdout.flush()
     try:
         ctx.engine.store.save_state(ctx.sessions.state)
     except Exception:
@@ -535,15 +537,46 @@ def _no_from_stdin(question: str = "") -> str:
     return ""
 
 
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|_[^\x1b]*\x1b\\|[@-Z\\-_])")
+
+
+class _PlainStream:
+    """stdout for a pipe or a file: the same text without colour and cursor codes (`rat | cat` showed ^[[97m)."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        self._stream.write(_ANSI_RE.sub("", text))
+        return len(text)
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
+def _wants_plain_output() -> bool:
+    if os.environ.get("FORCE_COLOR"):
+        return False
+    try:
+        return not sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return True
+
+
 def _run_noninteractive(ctx: CommandContext) -> int:
     import builtins
 
     real_input = builtins.input
+    real_stdout = sys.stdout
     builtins.input = _no_from_stdin  # /rewind, /undo, /allow ... asked here and took the next prompt as the answer
+    if _wants_plain_output():
+        sys.stdout = _PlainStream(real_stdout)
     try:
         return _run_noninteractive_lines(ctx)
     finally:
         builtins.input = real_input
+        if sys.stdout is not real_stdout and isinstance(sys.stdout, _PlainStream):
+            sys.stdout = real_stdout
 
 
 def _run_noninteractive_lines(ctx: CommandContext) -> int:
