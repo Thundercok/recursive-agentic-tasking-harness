@@ -287,7 +287,8 @@ export function registerRatCoreExecutionRoutes(
     if (!result.ok || !executionOk) {
       writeSse('result', {
         ok: false,
-        available: false,
+        // As /api/rat-core/run: unavailable only when rat itself could not run, not when it reported a failure.
+        available: result.ok,
         mode: 'unavailable',
         reason: result.ok ? (executionEnvelope?.error ?? parsedData?.reason ?? 'Execution failed.') : result.reason,
       });
