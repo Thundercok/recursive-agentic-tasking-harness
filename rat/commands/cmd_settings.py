@@ -207,7 +207,7 @@ def _cmd_diet(line: str, ctx: CommandContext) -> CommandResult | None:
     if arg in ("off", "pause", "0", "false"):
         ctx.sessions.state.diet_paused = True
         store.save_state(ctx.sessions.state)
-        print(f"{C_WARN}  diet ▸ paused for this session (use `/diet on` to resume){RESET}")
+        print(f"{C_WARN}  diet ▸ paused, also after a restart (use `/diet on` to resume){RESET}")
         return CommandResult()
     if arg in ("on", "resume", "1", "true"):
         ctx.sessions.state.diet_paused = False
@@ -217,6 +217,9 @@ def _cmd_diet(line: str, ctx: CommandContext) -> CommandResult | None:
     if arg == "reset":
         store.reset_diet_stats(ctx.sessions.state)
         print(f"{C_MUTED}  diet ledger reset to 0{RESET}")
+        return CommandResult()
+    if arg and arg != "status":  # a typo such as "/diet of" used to print the ledger as if it had worked
+        print(f"{C_WARN}  usage: /diet [on · off · reset]{RESET}")
         return CommandResult()
     print(format_diet_report(ctx.sessions.state.diet_stats, paused=bool(ctx.sessions.state.diet_paused)))
     return CommandResult()

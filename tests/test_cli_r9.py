@@ -86,3 +86,16 @@ def test_watch_alert_points_to_a_command_that_exists(ctx, monkeypatch) -> None:
     alert = dock._watch_alert(ctx.engine, ctx.cwd)
     cmds = re.findall(r"\((/[a-z-]+(?: [a-z]+)?)\)", alert)
     assert cmds and all(find_handler(c) is not None for c in cmds), alert
+
+
+def test_diet_with_an_unknown_word_prints_usage(ctx, capsys) -> None:
+    dispatch_command("/diet bogus", ctx)
+    out = capsys.readouterr().out
+    assert "usage: /diet" in out and "Token Diet Ledger" not in out
+
+
+def test_diet_off_says_it_stays_off_across_restarts(ctx, capsys) -> None:
+    dispatch_command("/diet off", ctx)
+    out = capsys.readouterr().out
+    assert "for this session" not in out
+    assert ctx.engine.store.load_state().diet_paused  # it is saved, so a restart keeps it paused
