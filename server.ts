@@ -5,7 +5,7 @@ import type { Server as HttpServer, RequestListener } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, MODEL, ROOT_DIR, parsePort } from './server/env.ts';
-import { getGeminiApiKey } from './server/gemini.ts';
+import { geminiKeySource, getGeminiApiKey } from './server/gemini.ts';
 import { registerLocalStoreRoutes } from './server/localStore.ts';
 import { registerDietRoutes } from './server/dietStore.ts';
 import {
@@ -89,6 +89,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       ok: true,
       version: '1.0.0',
       hasGeminiKey: Boolean(getGeminiApiKey()),
+      geminiKeySource: geminiKeySource(),
       hasPythonBridge: Boolean(pythonRunner) && pythonBridge.ok !== false,
       pythonBridge,
       hasRatCore,

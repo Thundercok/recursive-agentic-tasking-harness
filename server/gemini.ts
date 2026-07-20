@@ -4,6 +4,13 @@ export function getGeminiApiKey(): string {
   return (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
 }
 
+/** Which variable the Gemini key comes from; API_KEY is a name many other tools use too. */
+export function geminiKeySource(): 'GEMINI_API_KEY' | 'API_KEY' | null {
+  if ((process.env.GEMINI_API_KEY || '').trim()) return 'GEMINI_API_KEY';
+  if (!process.env.GEMINI_API_KEY && (process.env.API_KEY || '').trim()) return 'API_KEY';
+  return null;
+}
+
 export function getAiClient(): GoogleGenAI {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -63,7 +70,11 @@ export function formatApiError(err: unknown): { status: number; message: string 
   const status = errorStatus(err);
   // A wrong key comes back as 400 INVALID_ARGUMENT with reason API_KEY_INVALID, not as 403.
   if (status === 403 || /API_KEY_INVALID|API key not valid/.test(msg) || (status === null && FORBIDDEN_RE.test(msg))) {
-    return { status: 403, message: 'Gemini API key was rejected. Check GEMINI_API_KEY in the server environment or .env.' };
+    const message =
+      geminiKeySource() === 'API_KEY'
+        ? 'Gemini API key was rejected. It came from API_KEY (no GEMINI_API_KEY is set), which may belong to another tool: set GEMINI_API_KEY in the server environment or .env.'
+        : 'Gemini API key was rejected. Check GEMINI_API_KEY in the server environment or .env.';
+    return { status: 403, message };
   }
   if (isRateLimitError(err)) {
     return { status: 429, message: 'Gemini API rate limit reached. Retry shortly.' };
