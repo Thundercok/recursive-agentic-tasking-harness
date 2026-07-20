@@ -160,3 +160,28 @@ def test_search_hint_for_an_archived_hit_names_a_way_to_open_it(ctx, capsys) -> 
     dispatch_command("/search zebra", ctx)
     out = capsys.readouterr().out
     assert "/archived" in out  # /c <id> cannot open an archived chat
+
+
+@pytest.mark.parametrize("text", [
+    "use postgres://app:${DB_PASSWORD}@db:5432/app in the config",
+    "the url looks like postgres://user:password@localhost/db",
+    "set DATABASE_URL=mysql://root:<pass>@127.0.0.1/x",
+])
+def test_a_placeholder_password_in_a_url_is_not_taken_for_a_secret(text) -> None:
+    from rat.secret_guard import find_secrets
+
+    assert find_secrets(text) == []
+
+
+def test_a_real_password_in_a_url_is_still_caught() -> None:
+    from rat.secret_guard import find_secrets
+
+    assert [f.value for f in find_secrets("postgres://app:Tr0ub4dor3x@db/app")] == ["Tr0ub4dor3x"]
+
+
+def test_a_jwt_typed_in_a_prompt_is_caught() -> None:
+    from rat.secret_guard import find_secrets
+
+    jwt = ("eyJhbGci" "OiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+           "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
+    assert [f.value for f in find_secrets(f"why does the api reject this jwt {jwt} now")] == [jwt]

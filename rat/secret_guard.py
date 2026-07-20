@@ -22,6 +22,7 @@ _KNOWN: list[tuple[str, str, str]] = [  # (env name, label, pattern)
     ("NPM_TOKEN", "an npm token", r"npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
     ("SLACK_TOKEN", "a Slack token", r"xox[abprs]-[A-Za-z0-9\-]{20,}"),
     ("STRIPE_SECRET_KEY", "a Stripe secret key", r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    ("JWT", "a JSON web token", r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
     ("PRIVATE_KEY", "a private key",
      r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|[\s\S]*)"),
     # Only the password part of scheme://user:password@host is the secret.
@@ -63,6 +64,14 @@ def _generic(text: str) -> Found | None:
     return Found(t, "API_KEY", "an API key or token")
 
 
+_URL_PLACEHOLDER_WORDS = frozenset({"password", "passwd", "pass", "pwd", "secret", "changeme", "yourpassword"})
+
+
+def _url_placeholder(value: str) -> bool:
+    v = value.strip("\"'")
+    return bool(_PLACEHOLDER_RE.match(v)) or v.lower() in _URL_PLACEHOLDER_WORDS
+
+
 def find_secrets(text: str) -> list[Found]:
     found: list[Found] = []
     seen: set[str] = set()
@@ -73,6 +82,8 @@ def find_secrets(text: str) -> list[Found]:
     for name, label, rx in _KNOWN_RE:
         for m in rx.finditer(text or ""):
             value = m.group(1) if rx.groups else m.group(0)
+            if rx.groups and _url_placeholder(value):
+                continue  # postgres://app:${DB_PASSWORD}@db or user:password@host in docs is no secret
             if value not in seen:
                 seen.add(value)
                 found.append(Found(value, name, label))
