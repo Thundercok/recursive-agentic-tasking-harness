@@ -124,3 +124,39 @@ def test_a_picker_in_a_pipe_reads_no_line_and_says_it_needs_a_terminal(ctx, monk
     assert stdin.read() == "/rename next\n"  # the next piped line is still there
     assert "needs a terminal" in out.out and "/mode plan" in out.out
     assert "Warning" not in out.out + out.err
+
+
+def _turn(prompt: str, response: str = "ok", verdict: str = "verified", **kw):
+    from rat.store import SessionTurn
+
+    return SessionTurn.make("claude", prompt, response, verdict, **kw)
+
+
+def test_search_does_not_list_every_turn_of_a_chat_whose_title_matches(ctx) -> None:
+    from rat.search import search_history
+
+    store = ctx.engine.store
+    store.append_turn(ctx.cwd, _turn("fix the login bug", "changed auth.py"), chat_id="c1")
+    store.append_turn(ctx.cwd, _turn("add docs", "Added a README section"), chat_id="c1")
+    hits = search_history(store, ctx.cwd, "login")
+    assert hits and all("login" in h.snippet.lower() for h in hits), [h.snippet for h in hits]
+
+
+def test_search_still_finds_a_chat_by_its_renamed_title(ctx) -> None:
+    from rat.search import search_history
+
+    store = ctx.engine.store
+    store.append_turn(ctx.cwd, _turn("add docs", "Added a README section"), chat_id="c1")
+    store.rename_chat(ctx.cwd, "c1", "zebra work")
+    hits = search_history(store, ctx.cwd, "zebra")
+    assert [h.chat_id for h in hits] == ["c1"]
+
+
+def test_search_hint_for_an_archived_hit_names_a_way_to_open_it(ctx, capsys) -> None:
+    store = ctx.engine.store
+    c2 = store.create_chat(ctx.cwd, ctx.sessions.state)
+    store.append_turn(ctx.cwd, _turn("explain the zebra module", "stripes"), chat_id=c2)
+    store.archive_chat(ctx.cwd, c2, ctx.sessions.state)
+    dispatch_command("/search zebra", ctx)
+    out = capsys.readouterr().out
+    assert "/archived" in out  # /c <id> cannot open an archived chat

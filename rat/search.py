@@ -21,7 +21,7 @@ class SearchHit:
     chat_id: str
     chat_title: str
     archived: bool
-    source_kind: str  # "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm"
+    source_kind: str  # "title" | "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm"
     turn_index: int | None
     score: float
     snippet: str
@@ -77,8 +77,23 @@ def _collect_project_docs(store, project_dir: Path) -> list[_Doc]:
     for c in chats:
         is_arch = c.chat_id in archived_ids
         turns = store.load_turns(proj, chat_id=c.chat_id, limit=0)
+        # The title is one doc of its own: inside every turn's text, a word of the title listed every turn of
+        # that chat, each with a snippet that did not hold the word.
+        docs.append(
+            _Doc(
+                project_dir=proj,
+                chat_id=c.chat_id,
+                chat_title=c.title,
+                archived=is_arch,
+                source_kind="title",
+                turn_index=None,
+                search_text=c.title,
+                snippet=c.title,
+                quote_text=f"[chat · {c.title}]",
+            )
+        )
         for idx, t in enumerate(turns, 1):
-            combined = f"{c.title}\n{t.prompt}\n{t.response}"
+            combined = f"{t.prompt}\n{t.response}"
             if not combined.strip():
                 continue
             qtxt = f"[from {c.title} · turn {idx} ({t.agent})]\nUser: {collapse(t.prompt).strip()[:240]}\nAnswer: {t.response.strip()[:500]}"
@@ -114,7 +129,7 @@ def _collect_project_docs(store, project_dir: Path) -> list[_Doc]:
                         archived=is_arch,
                         source_kind=sk,
                         turn_index=None,
-                        search_text=f"{c.title} {k} {v}",
+                        search_text=f"{k} {v}",
                         snippet=body,
                         quote_text=f"[{sk} · {c.title}] {body}",
                     )
@@ -201,5 +216,7 @@ def search_history(
             )
         )
 
+    with_text = {(h.project_dir, h.chat_id) for h in hits if h.source_kind != "title"}
+    hits = [h for h in hits if h.source_kind != "title" or (h.project_dir, h.chat_id) not in with_text]
     hits.sort(key=lambda h: h.score, reverse=True)
     return hits[: max(1, limit)]
