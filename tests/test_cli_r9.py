@@ -289,3 +289,25 @@ def test_dock_flags_this_chats_failed_run(ctx) -> None:
     dock._invalidate_toolbar_cache()
     bar = dock._format_toolbar(ctx.engine, "claude", ctx.chat_id, project_dir=ctx.cwd, sessions=ctx.sessions)
     assert "run failed" in bar
+
+
+def test_env_set_with_prompts_piped_in_does_not_save_the_next_line_as_the_secret(ctx, monkeypatch, capsys) -> None:
+    import sys
+
+    sent: list[str] = []
+    monkeypatch.setattr(shell, "_submit_prompt", lambda c, p, **k: sent.append(p))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("/env set FOO\nexplain the build script\n"))
+    shell._run_noninteractive(ctx)
+    assert not (ctx.cwd / ".env").exists()
+    assert sent == ["explain the build script"]
+    assert "stdin" in capsys.readouterr().out
+
+
+def test_env_edit_with_a_missing_editor_says_so(ctx, monkeypatch, capsys) -> None:
+    from rat.commands import cmd_env
+
+    monkeypatch.setattr(cmd_env.sys, "stdin", type("T", (), {"isatty": staticmethod(lambda: True)})())
+    monkeypatch.setenv("VISUAL", "no-such-editor-r9")
+    dispatch_command("/env edit", ctx)
+    out = capsys.readouterr().out
+    assert "editor not found: no-such-editor-r9" in out and "failed" not in out

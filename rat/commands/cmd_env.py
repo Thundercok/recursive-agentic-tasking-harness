@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import sys
 import subprocess
 import webbrowser
 from getpass import getpass
@@ -145,10 +146,17 @@ def _cmd_env(line: str, ctx: CommandContext) -> CommandResult | None:
         else:
             print(f"{C_MUTED}  {arg} not in .env{RESET}")
     elif sub == "edit":
+        if not sys.stdin.isatty():
+            print(f"{C_WARN}  /env edit needs a terminal for the editor{RESET}")
+            return CommandResult()
         fp = envfile.env_path(ctx.cwd)
         fp.touch(mode=0o600, exist_ok=True)
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
-        subprocess.run([*shlex.split(editor), str(fp)], check=False)
+        try:
+            subprocess.run([*shlex.split(editor), str(fp)], check=False)
+        except FileNotFoundError:  # was "/env failed: FileNotFoundError: [Errno 2] ..."
+            print(f"{C_WARN}  editor not found: {shlex.split(editor)[0]} (set $VISUAL or $EDITOR){RESET}")
+            return CommandResult()
         os.chmod(fp, 0o600)
         _env_changed(ctx)
     else:
