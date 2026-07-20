@@ -440,7 +440,16 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       }
 
       if (typeof body.topUpTokens === 'number' && Number.isFinite(body.topUpTokens) && body.topUpTokens > 0) {
-        state.balanceTokens = Math.min(MAX_BALANCE, state.balanceTokens + Math.round(body.topUpTokens));
+        const after = state.balanceTokens + Math.round(body.topUpTokens);
+        // Cutting it to the ceiling answered 200 as if the whole top-up had been added.
+        if (after > MAX_BALANCE) {
+          res.status(400).json({
+            ok: false,
+            error: `A top-up of ${Math.round(body.topUpTokens)} would take the balance to ${after}; the most is ${MAX_BALANCE}, so up to ${Math.max(0, MAX_BALANCE - state.balanceTokens)} can be added.`,
+          });
+          return;
+        }
+        state.balanceTokens = after;
       }
 
       state.updatedAt = nowIso;

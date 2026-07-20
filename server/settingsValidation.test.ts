@@ -80,3 +80,15 @@ test('an unreadable prepaid meter file is kept aside before it is replaced', asy
   assert.equal(kept.length, 1);
   assert.equal(fs.readFileSync(path.join(dir, kept[0]), 'utf8'), '{"balanceTokens": 900000, "usedTokens": 412');
 });
+
+// A top-up past the 50,000,000 ceiling was cut to the ceiling and answered 200, as if all of it was added.
+test('/api/quota/prepaid refuses a top-up that would pass the balance ceiling instead of cutting it', async (t) => {
+  const { post } = await serve(t);
+  const set = await post('/api/quota/prepaid', { balanceTokens: 49_990_000 });
+  assert.equal(set.status, 200);
+  const res = await post('/api/quota/prepaid', { topUpTokens: 100_000 });
+  assert.equal(res.status, 400);
+  assert.match(((await res.json()) as { error: string }).error, /50000000/);
+  const fits = await post('/api/quota/prepaid', { topUpTokens: 10_000 });
+  assert.equal(((await fits.json()) as { balanceTokens: number }).balanceTokens, 50_000_000);
+});
