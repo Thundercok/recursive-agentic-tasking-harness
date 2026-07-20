@@ -108,7 +108,7 @@ def _browse_items(cur: Path) -> list[tuple[str, str]]:
             (p for p in cur.iterdir() if p.is_dir() and not p.name.startswith(".")),
             key=lambda p: (0 if (p / ".git").exists() else 1, p.name.lower()),
         )
-    except PermissionError:
+    except OSError:  # no access, or the folder was removed while browsing
         subdirs = []
     for d in subdirs:
         tag = "● " if (d / ".git").exists() else "  "
@@ -342,12 +342,15 @@ def _catalog_projects() -> list[tuple[str, Path]]:
         data = json.loads(_CATALOG.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    if not isinstance(data, dict):
+        return []
     root = Path(str(data.get("root_directory") or ""))
     out: list[tuple[str, Path]] = []
-    for p in data.get("projects") or []:
-        if p.get("status") != "live":
+    entries = data.get("projects")
+    for p in entries if isinstance(entries, list) else []:
+        if not isinstance(p, dict) or p.get("status") != "live":
             continue
-        base = Path(p.get("real_path") or p.get("path") or "")
+        base = Path(str(p.get("real_path") or p.get("path") or ""))
         target = base if base.is_absolute() else root / base
         if target.is_dir():
             out.append((str(p.get("id") or target.name), target))

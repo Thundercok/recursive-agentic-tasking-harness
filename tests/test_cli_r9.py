@@ -453,3 +453,21 @@ def test_at_completion_survives_a_folder_macos_does_not_let_it_list(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     got = [c.text for c in helpers._build_completer().get_completions(Document("look at @doc"), None)]
     assert f"@{locked}/" in got
+
+
+@pytest.mark.parametrize("body", ['["a", "b"]', '{"projects": ["x", {"status": "live", "path": 3}]}', '{"projects": {"a": 1}}'])
+def test_a_hand_edited_project_catalog_does_not_crash_the_project_list(tmp_path, monkeypatch, body) -> None:
+    from rat.commands import helpers
+
+    cat = tmp_path / "projects.json"
+    cat.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(helpers, "_CATALOG", cat)
+    assert helpers._catalog_projects() == []
+
+
+def test_folder_browser_survives_a_folder_that_vanished(tmp_path) -> None:
+    from rat.commands.helpers import _browse_items
+
+    gone = tmp_path / "gone"
+    rows = _browse_items(gone)
+    assert rows[0][0] == "__SELECT__" and all(k in ("__SELECT__", "__UP__") for k, _ in rows)
