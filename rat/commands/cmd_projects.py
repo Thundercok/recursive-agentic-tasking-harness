@@ -9,6 +9,7 @@ from rat.commands.helpers import _catalog_projects, _short_cwd_for
 from rat.commands.registry import command, interactive
 from rat.commands.types import CommandContext, CommandResult
 from rat.picker import fuzzy_match_score, inline_select_async
+from rat.ui.text import visible_controls
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_WARN, RESET
 
 _SAFE_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template", ".env.schema"}
@@ -170,7 +171,7 @@ def _print_file_preview(root: Path, target: Path, start: int | None, end: int | 
     s_idx = max(0, min(s_idx, total))
     print(f"\n  {BOLD}{C_ACCENT}{root.name}/{rel}{RESET}  {C_MUTED}(L{s_idx + 1}–{e_idx} of {total} · read-only){RESET}")
     for i in range(s_idx, e_idx):
-        print(f"  {C_MUTED}{i + 1:>4} │{RESET} {lines[i]}")
+        print(f"  {C_MUTED}{i + 1:>4} │{RESET} {visible_controls(lines[i])}")  # another repo's file: no escapes
     if e_idx < total and end is None:
         print(f"  {C_MUTED}… {total - e_idx} more lines (`/projects {root.name} {rel}:{e_idx + 1}-{min(total, e_idx + _DEFAULT_MAX_LINES)}`){RESET}")
 
@@ -218,6 +219,8 @@ def _cmd_projects(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"  {BOLD}{pid}/{rel_dir}{RESET}")
         for item in entries[:80]:
             print(f"    {item}")
+        if len(entries) > 80:  # the top level said so; a subfolder cut at 80 without a word
+            print(f"  {C_MUTED}… +{len(entries) - 80} more entries{RESET}")
         return CommandResult()
 
     _print_file_preview(root, target, start, end)

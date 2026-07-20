@@ -364,3 +364,12 @@ def short_paths(text: str, cwd: Path) -> str:
     if base != "/":  # cwd "/" would strip every slash
         text = text.replace(base, "")
     return text.replace(home + "/", "~/") if home else text
+
+
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def visible_controls(text: str) -> str:
+    """Control characters as caret text (ESC → ^[), so a file's or a command's bytes cannot move the cursor,
+    clear the screen or set the clipboard (OSC 52) when printed. Tabs stay."""
+    return _CONTROL_RE.sub(lambda m: "^" + chr((ord(m.group(0)) + 64) % 128) if ord(m.group(0)) < 0x80 else "?", text)

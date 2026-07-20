@@ -385,3 +385,19 @@ def test_replay_with_a_word_it_does_not_know_prints_usage(ctx, capsys, line) -> 
     dispatch_command(line, ctx)
     out = capsys.readouterr().out
     assert "usage: /replay" in out and "Replay · Turn" not in out
+
+
+def test_projects_preview_does_not_pass_terminal_escapes_from_the_file(ctx, capsys) -> None:
+    (ctx.cwd / "evil.log").write_text("ok\n\x1b]52;c;ZXZpbA==\x07copied\x1b[2J\n")
+    dispatch_command(f"/projects {ctx.cwd.name} evil.log", ctx)
+    out = capsys.readouterr().out
+    assert "\x1b]52" not in out and "\x1b[2J" not in out and "copied" in out
+
+
+def test_projects_subfolder_listing_says_how_many_entries_it_left_out(ctx, capsys) -> None:
+    sub = ctx.cwd / "many"
+    sub.mkdir()
+    for i in range(100):
+        (sub / f"f{i:03}.txt").write_text("x")
+    dispatch_command(f"/projects {ctx.cwd.name} many", ctx)
+    assert "+20 more" in capsys.readouterr().out
