@@ -432,3 +432,24 @@ def test_quota_refuses_a_percent_outside_0_to_100(ctx, capsys, line) -> None:
     dispatch_command(line, ctx)
     out = capsys.readouterr().out
     assert "saved claude" not in out and "saved agy" not in out and "0 and 100" in out
+
+
+def test_at_completion_survives_a_folder_macos_does_not_let_it_list(tmp_path, monkeypatch) -> None:
+    from prompt_toolkit.document import Document
+
+    from rat.commands import helpers
+
+    locked = tmp_path / "Documents"
+    (locked / "notes").mkdir(parents=True)
+    real_iterdir = Path.iterdir
+
+    def iterdir(self):
+        if self == locked:
+            raise PermissionError(1, "Operation not permitted", str(self))
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(helpers, "_COMMON_FOLDERS", [locked])
+    monkeypatch.chdir(tmp_path)
+    got = [c.text for c in helpers._build_completer().get_completions(Document("look at @doc"), None)]
+    assert f"@{locked}/" in got

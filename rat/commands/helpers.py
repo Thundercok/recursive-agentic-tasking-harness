@@ -308,7 +308,11 @@ def _build_completer():
                     for base in _COMMON_FOLDERS:
                         if not base.is_dir():
                             continue
-                        candidates = [base] + [p for p in sorted(base.iterdir()) if p.is_dir() and not p.name.startswith((".", "$"))]
+                        try:
+                            subs = [p for p in sorted(base.iterdir()) if p.is_dir() and not p.name.startswith((".", "$"))]
+                        except OSError:  # macOS keeps ~/Documents and ~/Desktop from a terminal without access
+                            subs = []
+                        candidates = [base] + subs
                         for folder in candidates:
                             if query in folder.name.lower():
                                 yield Completion(f"@{folder}/", start_position=-len(word), display_meta="folder")
