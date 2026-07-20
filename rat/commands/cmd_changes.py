@@ -214,9 +214,7 @@ def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_WARN}  /prdraft requires a git repository{RESET}")
         return CommandResult()
     base = line[len("/prdraft"):].strip() or default_base(ctx.cwd)
-    proc = subprocess.run(
-        ["git", "diff", f"{base}...HEAD", "--stat", "--patch"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False
-    )
+    proc = _git_out(ctx.cwd, "diff", f"{base}...HEAD", "--stat", "--patch")
     diff = proc.stdout.strip()
     if proc.returncode != 0:
         print(f"{C_WARN}  can't diff against {base}: {(proc.stderr.strip().splitlines() or ['git failed'])[0]}{RESET}")
@@ -256,7 +254,7 @@ def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
     if root is None:
         print(f"{C_WARN}  /commit requires a git repository{RESET}")
         return CommandResult()
-    proc = subprocess.run(["git", "diff", "--staged"], cwd=str(ctx.cwd), capture_output=True, text=True, check=False)
+    proc = _git_out(ctx.cwd, "diff", "--staged")
     staged = proc.stdout.strip()
     if not staged:
         print(f"{C_MUTED}  nothing staged (use `!git add ...` first){RESET}")

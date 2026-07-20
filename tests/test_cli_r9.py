@@ -330,3 +330,18 @@ def test_diff_and_review_show_a_file_that_is_not_utf8(ctx, capsys) -> None:
     assert "failed" not in out and "a.py" in out
     res = dispatch_command("/review", ctx)
     assert res.inline_prompt and "a.py" in res.inline_prompt
+
+
+def test_commit_and_prdraft_read_a_diff_that_is_not_utf8(ctx, capsys, monkeypatch) -> None:
+    import subprocess
+
+    from rat.commands import cmd_changes
+
+    _git_repo(ctx.cwd)
+    (ctx.cwd / "a.py").write_bytes(b"x = 'caf\xe9'\n")
+    subprocess.run(["git", "add", "a.py"], cwd=ctx.cwd, check=True)
+    monkeypatch.setattr(cmd_changes.shutil, "which", lambda name: None)  # stop before Ollama
+    dispatch_command("/commit", ctx)
+    dispatch_command("/prdraft HEAD~0", ctx)
+    out = capsys.readouterr().out
+    assert "UnicodeDecodeError" not in out and "ollama not found" in out
