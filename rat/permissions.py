@@ -114,17 +114,24 @@ def settings_path() -> Path:
     return Path(env).expanduser() if env else Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 
 
+_ENV_ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
 def _command_prefix(segment: str) -> str:
     try:
         toks = shlex.split(segment)
     except ValueError:
         toks = segment.split()
+    # `CI=1 npm test`: the rule was Bash(CI=1:*), which allows `CI=1 <any command>`, a shell included.
+    env = [t for t in toks[: next((i for i, t in enumerate(toks) if not _ENV_ASSIGN_RE.match(t)), len(toks))]]
+    toks = toks[len(env):]
     if not toks:
         return ""
+    lead = " ".join([shlex.quote(t) for t in env] + [""]) if env else ""
     # Keep a subcommand (`git push`, `npm run`) but never a flag, path or quoted argument.
     if len(toks) > 1 and toks[0] in _SUBCOMMAND_TOOLS and re.fullmatch(r"[a-z][a-z0-9_-]*", toks[1]):
-        return f"{toks[0]} {toks[1]}"
-    return toks[0]
+        return f"{lead}{toks[0]} {toks[1]}"
+    return f"{lead}{toks[0]}"
 
 
 def suggest_rules(action: str, target: str) -> list[str]:
@@ -205,7 +212,11 @@ _CATCH_ALL_PATHS = {"*", "**", "/**", "~/**", "//**", "./**", "/", "~", ".", "~/
 
 def _runs_any_command(prefix: str) -> bool:
     """A rule's command is a shell or wrapper by name or by path (`/bin/bash`, `/usr/bin/env`)."""
-    words = prefix.split()
+    try:
+        words = shlex.split(prefix)
+    except ValueError:
+        words = prefix.split()
+    words = [w for w in words if not _ENV_ASSIGN_RE.match(w)]  # `X=1 bash` runs bash
     return bool(words) and os.path.basename(words[0].strip("'\"")) in _RUNS_ANY_COMMAND
 
 
