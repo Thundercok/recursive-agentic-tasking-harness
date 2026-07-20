@@ -29,3 +29,14 @@ test('/rat search runs the in-browser hybrid search without calling the Python b
   assert.equal(view.exitCode, 0);
   assert.equal(view.rows[0][0], 'notes.md');
 });
+
+// "Invalid or empty argument." did not say which argument or what was wrong with it.
+test('sanitizeArgv says which argument it refuses and why', () => {
+  const long = sanitizeArgv(['history', 'x'.repeat(600)]);
+  assert.equal(long.ok, false);
+  assert.match(!long.ok ? long.error : '', /argument 2.*600 characters.*512/i);
+  const empty = sanitizeArgv(['history', '  ']);
+  assert.match(!empty.ok ? empty.error : '', /argument 2 is empty/i);
+  const nul = sanitizeArgv(['status', 'a\0b']);
+  assert.match(!nul.ok ? nul.error : '', /argument 2/i);
+});

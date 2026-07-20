@@ -107,14 +107,18 @@ export function sanitizeArgv(
   }
 
   const argv: string[] = [];
-  for (const item of rawArgv) {
+  for (const [i, item] of rawArgv.entries()) {
+    const n = i + 1;
     if (typeof item !== 'string') {
-      return { ok: false, error: 'Every argument must be a string.' };
+      return { ok: false, error: `Argument ${n} is not a string; every argument must be one.` };
     }
     const trimmed = item.trim();
-    if (!trimmed || trimmed.length > 512 || trimmed.includes('\0')) {
-      return { ok: false, error: 'Invalid or empty argument.' };
+    // "Invalid or empty argument." did not say which one, or what was wrong with it.
+    if (!trimmed) return { ok: false, error: `Argument ${n} is empty.` };
+    if (trimmed.length > 512) {
+      return { ok: false, error: `Argument ${n} is ${trimmed.length} characters; the limit is 512.` };
     }
+    if (trimmed.includes('\0')) return { ok: false, error: `Argument ${n} contains a NUL character.` };
     argv.push(trimmed);
   }
 
