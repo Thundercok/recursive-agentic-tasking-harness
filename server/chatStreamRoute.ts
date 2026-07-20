@@ -44,17 +44,24 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       return;
     }
 
-    if (cleanedMessages.length === 0) {
+    const sendsFiles = [body.images, body.attachments, body.textExcerpts].some((a) => Array.isArray(a) && a.length > 0);
+    const sendsImages = [body.images, body.attachments].some(
+      (a) => Array.isArray(a) && a.some((f) => typeof f.data === 'string' && f.data.length > 0)
+    );
+    if (cleanedMessages.length === 0 && !sendsFiles) {
       res.status(400).json({ error: 'At least one message is required.' });
       return;
     }
 
     // The newest message is what the user just typed. History ending with the model's reply sent that
     // reply to the local agent as the prompt.
+    // An image sent with no text is the new turn. Files ride on the closing user turn, so give them one:
+    // without it Gemini got the history and never the image.
+    if (sendsFiles && cleanedMessages.at(-1)?.role !== 'user') {
+      cleanedMessages.push({ role: 'user', content: 'See the attached file.' });
+    }
     const newest = cleanedMessages[cleanedMessages.length - 1];
-    // An image sent with no text leaves the history ending with the model; the image is the new turn.
-    const sendsFiles = [body.images, body.attachments, body.textExcerpts].some((a) => Array.isArray(a) && a.length > 0);
-    if (newest.role !== 'user' && !sendsFiles) {
+    if (newest.role !== 'user') {
       res.status(400).json({ error: "The last message must be the user's; this history ends with the assistant's reply." });
       return;
     }
@@ -132,6 +139,15 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     const hasGeminiKey = Boolean(deps.getAiClient || getGeminiApiKey());
 
     if (!hasGeminiKey) {
+      // The local agents read text only: answering without the image (or about the last reply) misleads.
+      if (sendsImages) {
+        res.status(422).json({
+          code: 'IMAGE_NEEDS_GEMINI',
+          error:
+            'Images need Gemini: the local agent cannot see them. Add GEMINI_API_KEY to the server\'s .env and restart, or send the question without the image.',
+        });
+        return;
+      }
       const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
       if (deps.hasRatCore && latestUserMsg) {
         const coreChatScript = buildRatCoreRunScript(false);
