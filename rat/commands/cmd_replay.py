@@ -115,6 +115,9 @@ def _cmd_replay(line: str, ctx: CommandContext) -> CommandResult | None:
             idx = int(low)
         elif low in ("prompt", "tools", "diff", "all"):
             section = low
+        else:  # "/replay promt" or "/replay -1" showed the whole last turn as if the word were understood
+            print(f"{C_WARN}  usage: /replay [N] [prompt · tools · diff]  (N: turn 1..{len(turns)}){RESET}")
+            return CommandResult()
 
     if idx < 1 or idx > len(turns):
         print(f"{C_WARN}  turn {idx} out of range (1..{len(turns)}){RESET}")

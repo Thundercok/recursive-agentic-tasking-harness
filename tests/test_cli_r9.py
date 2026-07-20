@@ -377,3 +377,11 @@ def test_apply_says_when_the_diff_it_shows_is_cut(ctx, capsys, monkeypatch) -> N
     dispatch_command("/apply", ctx)
     out = capsys.readouterr().out
     assert "diff cut at 4000" in out and "f63.py" in out  # the files left out are named before the question
+
+
+@pytest.mark.parametrize("line", ["/replay 1 bogus", "/replay -1", "/replay promt"])
+def test_replay_with_a_word_it_does_not_know_prints_usage(ctx, capsys, line) -> None:
+    ctx.engine.store.append_turn(ctx.cwd, _turn("fix it"), chat_id=ctx.chat_id)
+    dispatch_command(line, ctx)
+    out = capsys.readouterr().out
+    assert "usage: /replay" in out and "Replay · Turn" not in out
