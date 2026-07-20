@@ -364,7 +364,7 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
         ("__EFFORT__", f"  ⚙ effort     [{cfg.effort}]  — low / medium / high / xhigh / max"),
     ])
 
-    picked, _ = _fzf_pick("switch agent or setting", items)
+    picked, _ = _fzf_pick("switch agent or setting", items, hint="/route claude sonnet high")
     if not picked:
         return
     from rat.models import get_model_effort, set_model_effort
@@ -434,6 +434,7 @@ def pick_and_switch_session(ctx: CommandContext) -> None:
         "switch session [Enter open · ^X archive]",
         items,
         expect_keys=("ctrl-x",),
+        hint="/chats list, then /chats <words>",
     )
     if not picked:
         return
@@ -475,7 +476,7 @@ def pick_project(ctx: CommandContext) -> None:
     projects = ctx.engine.store.discover_projects(ctx.sessions.state)
     items: list[tuple[str, str]] = [("__BROWSE__", "+ Browse folders...")]
     items.extend((str(p), ("▸ " if p == ctx.cwd else "  ") + p.name) for p in projects)
-    picked, _ = _fzf_pick("project", items)
+    picked, _ = _fzf_pick("project", items, hint="/cd <folder>")
     if picked == "__BROWSE__":
         chosen = _browse_folders(ctx.cwd)
         picked = str(chosen) if chosen is not None else None

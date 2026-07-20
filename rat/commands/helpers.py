@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import re
 import shutil
+import sys
 import subprocess
 from pathlib import Path
 
@@ -39,9 +40,16 @@ def _fzf_pick(
     items: list[tuple[str, str]],
     expect_keys: tuple[str, ...] = (),
     preview_cmd: str | None = None,
+    hint: str = "",
 ) -> tuple[str | None, str]:
-    """Use native `fzf --height 40% --reverse`; returns (selected_key, pressed_key)."""
+    """Use native `fzf --height 40% --reverse`; returns (selected_key, pressed_key).
+    With no terminal (prompts piped in) nothing is drawn or read: the picker read the next piped line or drew
+    a prompt into the pipe, so it says how to type the choice instead (`hint`, e.g. "/mode plan")."""
     if not items:
+        return None, ""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        how = f" · type it instead, e.g. {hint}" if hint else " · give the choice as an argument (/help)"
+        print(f"{C_MUTED}  {prompt_label.split(' (')[0]}: this picker needs a terminal{how}{RESET}")
         return None, ""
     if shutil.which("fzf"):
         lines = [f"{k}\t{lbl}" for k, lbl in items]
@@ -385,13 +393,13 @@ def _pick_mode(cur_mode: str) -> str | None:
         (m, f"{'▸ ' if cur_mode == m else '  '}{m:<10} {desc}")
         for m, desc in AGENT_MODES
     ]
-    picked, _ = _fzf_pick("mode (Shift+Tab cycles inline)", mode_items)
+    picked, _ = _fzf_pick("mode (Shift+Tab cycles inline)", mode_items, hint="/mode plan")
     return picked
 
 
 def _pick_effort(cur_effort: str) -> str | None:
     eff_items = [(e, f"{'▸ ' if cur_effort == e else '  '}{e}") for e in EFFORT_LEVELS]
-    picked, _ = _fzf_pick("reasoning effort", eff_items)
+    picked, _ = _fzf_pick("reasoning effort", eff_items, hint="/effort high")
     return picked
 
 
@@ -401,7 +409,7 @@ def _pick_model(agent: str | None, cur_model: str | None, sessions: SessionManag
     cur = cur_model or "default"
     m_items = [(m, f"{'▸ ' if cur == m else '  '}{m}") for m in m_list]
     m_items.append(("__CUSTOM__", "  custom... (type model id)"))
-    picked, _ = _fzf_pick(f"model ({eff_agent})", m_items)
+    picked, _ = _fzf_pick(f"model ({eff_agent})", m_items, hint="/model <id>")
     if picked == "__CUSTOM__":
         custom = input("  model id: ").strip()
         val = custom or None

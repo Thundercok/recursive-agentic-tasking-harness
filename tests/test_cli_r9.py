@@ -109,3 +109,18 @@ def test_a_command_given_an_argument_it_does_not_take_says_so(ctx, capsys, line)
     name = line.split()[0]
     assert f"did you mean {name}?" not in out
     assert f"{name} takes no argument" in out
+
+
+def test_a_picker_in_a_pipe_reads_no_line_and_says_it_needs_a_terminal(ctx, monkeypatch, capsys) -> None:
+    import sys
+
+    from rat.commands import helpers
+
+    monkeypatch.setattr(helpers.shutil, "which", lambda name: None)  # the prompt_toolkit fallback
+    stdin = io.StringIO("/rename next\n")
+    monkeypatch.setattr(sys, "stdin", stdin)
+    dispatch_command("/mode", ctx)
+    out = capsys.readouterr()
+    assert stdin.read() == "/rename next\n"  # the next piped line is still there
+    assert "needs a terminal" in out.out and "/mode plan" in out.out
+    assert "Warning" not in out.out + out.err
