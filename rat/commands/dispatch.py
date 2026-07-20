@@ -80,6 +80,9 @@ def _mistyped(line: str, cwd: Path) -> bool:
     if Path(word).exists() or (cwd / word.lstrip("/")).exists():  # "/tmp is full" is a prompt about /tmp
         return False
     names = sorted({n.split()[0] for n in registered_names() | {c for c, _ in SLASH_COMMANDS} if n.startswith("/")})
+    if word.lower() in names:  # "/history 5" said "unknown command /history · did you mean /history?"
+        print(f"{C_WARN}  {word} takes no argument{RESET} {C_MUTED}(type {word} alone · /help {word.lstrip('/')}){RESET}")
+        return True
     close = difflib.get_close_matches(word.lower(), names, n=1, cutoff=0.8)
     if not close:
         return False

@@ -99,3 +99,13 @@ def test_diet_off_says_it_stays_off_across_restarts(ctx, capsys) -> None:
     out = capsys.readouterr().out
     assert "for this session" not in out
     assert ctx.engine.store.load_state().diet_paused  # it is saved, so a restart keeps it paused
+
+
+@pytest.mark.parametrize("line", ["/history 5", "/diff HEAD", "/status x"])
+def test_a_command_given_an_argument_it_does_not_take_says_so(ctx, capsys, line) -> None:
+    res = dispatch_command(line, ctx)
+    out = capsys.readouterr().out
+    assert res.handled  # still not sent to the agent
+    name = line.split()[0]
+    assert f"did you mean {name}?" not in out
+    assert f"{name} takes no argument" in out
