@@ -425,3 +425,10 @@ def test_queue_add_on_an_idle_chat_says_how_to_start_it(ctx, capsys) -> None:
     dispatch_command("/queue add write the tests", ctx)
     out = capsys.readouterr().out
     assert "queued #1" in out and "/queue run" in out
+
+
+@pytest.mark.parametrize("line", ["/quota claude 150", "/quota agy-claude -5", "/quota claude 50 300"])
+def test_quota_refuses_a_percent_outside_0_to_100(ctx, capsys, line) -> None:
+    dispatch_command(line, ctx)
+    out = capsys.readouterr().out
+    assert "saved claude" not in out and "saved agy" not in out and "0 and 100" in out

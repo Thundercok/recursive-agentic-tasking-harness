@@ -102,6 +102,10 @@ def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
         try:
             d7 = int(parts[2].rstrip("%"))
             h5 = int(parts[3].rstrip("%")) if len(parts) >= 4 else None
+            if not all(0 <= v <= 100 for v in (d7, h5) if v is not None):
+                # "/quota claude 150" printed "saved 7d 150%" while the store kept 100, and -5 blocked the lane
+                print(f"{C_ERROR}  a quota is the percent left, between 0 and 100 · nothing saved{RESET}")
+                return CommandResult()
             if lane == "claude":
                 store.write_claude_limit(d7, h5)
             else:
