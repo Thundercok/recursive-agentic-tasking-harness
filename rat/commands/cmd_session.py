@@ -370,7 +370,10 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
         qmsg = ctx.sessions.enqueue(ctx.cwd, ctx.chat_id, parts[2].strip(), config=cfg)
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         _invalidate_toolbar_cache()
-        print(f"  {C_WARN}⋯ queued #{qn}:{RESET} {collapse(qmsg.prompt).splitlines()[0][:56]}")
+        # The queue drains when a turn ends; on an idle chat the message waited with no word on how to start it.
+        idle = "" if ctx.runtime.is_running(session_key(ctx.cwd, ctx.chat_id)) else \
+            f"  {C_MUTED}(nothing is running: /queue run starts it){RESET}"
+        print(f"  {C_WARN}⋯ queued #{qn}:{RESET} {collapse(qmsg.prompt).splitlines()[0][:56]}{idle}")
     elif sub == "steer" and len(parts) > 2 and parts[2].strip():
         return _cmd_steer(f"/steer {parts[2].strip()}", ctx)
     elif sub == "run":

@@ -419,3 +419,9 @@ def test_find_file_matches_every_word_not_the_whole_phrase(tmp_path, monkeypatch
     monkeypatch.setattr(find_file.shutil, "which", lambda name: None)
     files = ["src/auth/login.py", "src/auth/logout.py", "docs/login.md"]
     assert find_file.pick_file(files, "auth login", tmp_path) == "src/auth/login.py"
+
+
+def test_queue_add_on_an_idle_chat_says_how_to_start_it(ctx, capsys) -> None:
+    dispatch_command("/queue add write the tests", ctx)
+    out = capsys.readouterr().out
+    assert "queued #1" in out and "/queue run" in out
