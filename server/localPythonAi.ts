@@ -49,7 +49,8 @@ const LOCAL_ASK_PY = [
   '    blocks = []',
   '    for i, p in enumerate(passages[:5]):',
   '        head = f" | {p.get(\'heading\')}" if p.get("heading") else ""',
-  '        blocks.append(f"[Source {i + 1}] File: {p.get(\'docName\', \'Document\')} | Page {p.get(\'pageNumber\', 1)}{head}\\n{(p.get(\'text\') or \'\')[:1800]}")',
+  // Each passage as the Documents panel sends it (up to 3000 characters, buildQaPassages); 1800 hid the end of a page.
+  '        blocks.append(f"[Source {i + 1}] File: {p.get(\'docName\', \'Document\')} | Page {p.get(\'pageNumber\', 1)}{head}\\n{(p.get(\'text\') or \'\')[:3000]}")',
   '    context_block = "\\n\\n---\\n\\n".join(blocks)',
   '    sys_prompt = (',
   '        "You are RAT local document verifier. Answer strictly from the provided passages; never fabricate facts outside the excerpts. "',
