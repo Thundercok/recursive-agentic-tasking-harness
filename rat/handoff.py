@@ -27,6 +27,21 @@ def _context_size(engine: WakeupEngine, turns: list[SessionTurn]) -> int:
     return max(engine.assess_chat_health(turns).last_tokens, reset_t + text_t)
 
 
+def _goal(turns: list[SessionTurn]) -> str:
+    """The chat's goal: the first real request. A chat that began with /handoff or /trim keeps the goal its
+    summary carried, instead of "[State Handoff from previous chat]"."""
+    for t in turns:
+        if t.agent in ("handoff", "trim"):
+            carried = next((ln[5:].strip() for ln in t.response.splitlines() if ln.startswith("Goal:")), "")
+            if carried and carried != "(none)":
+                return carried[:140]
+            continue
+        lines = collapse(t.prompt).strip().splitlines()
+        if lines:
+            return lines[0][:140]
+    return "(none)"
+
+
 def trim_chat(engine: WakeupEngine, project_dir: Path, chat_id: str, state: WakeupState) -> tuple[int, int]:
     """Drop hidden upstream tool sludge in-place while keeping the exact same chat_id."""
     proj = project_dir.resolve()
@@ -116,7 +131,7 @@ def run_handoff(
             warn("handoff: ollama summary failed, using fallback summary")
 
     if not summary:
-        goal = collapse(turns[0].prompt).strip().splitlines()[0][:140] if turns else "(none)"
+        goal = _goal(turns)
         verified = [t for t in turns if t.verdict == "verified" and t.response.strip()]
         last_good = plain_reply(verified[-1].response).splitlines()[0][:180] if verified else "(none)"
         summary = (
