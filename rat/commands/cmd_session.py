@@ -226,9 +226,14 @@ def _cmd_archive(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_WARN}  cannot archive while this session is working — stop it first with ^C{RESET}")
         return CommandResult()
     old_t = store.get_chat_title(ctx.cwd, ctx.chat_id)
+    waiting = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
     ctx.sessions.mark_unread(ctx.cwd, ctx.chat_id, False)
     ctx.chat_id = store.archive_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
-    print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
+    if waiting:  # they stay queued in the archived chat and do not run from here
+        noun = "prompt" if waiting == 1 else "prompts"
+        print(f"{C_WARN}  archived ▸ {old_t}  · its {waiting} queued {noun} wait there (/unarchive to restore and run them){RESET}")
+    else:
+        print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
     return CommandResult()
 

@@ -491,3 +491,12 @@ def test_open_with_no_editor_on_linux_uses_xdg_open_not_the_console_open(tmp_pat
     monkeypatch.setattr("sys.platform", "linux")
     assert editor_command("notes.md:3", tmp_path) == ["xdg-open", "notes.md"]
     assert editor_command_many(["a.py", "b.py"], tmp_path)[0] == "xdg-open"
+
+
+def test_archiving_a_chat_with_queued_prompts_says_they_wait_there(ctx, capsys) -> None:
+    dispatch_command("/queue add write the tests", ctx)
+    dispatch_command("/queue add then the docs", ctx)
+    capsys.readouterr()
+    dispatch_command("/archive", ctx)
+    out = capsys.readouterr().out
+    assert "archived" in out and "2 queued prompts" in out and "/unarchive" in out
