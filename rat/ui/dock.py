@@ -179,7 +179,7 @@ def _quota_alert(engine, pool: str | None) -> str:
 
 
 def _watch_alert(engine: WakeupEngine, cwd: Path) -> str:
-    """Alert when `/watch` sentinel failed on latest run."""
+    """Alert when the watch sentinel failed on its latest run; the failure is kept in the chat notes (/state)."""
     from rat.watcher import load_watch_status
 
     st = load_watch_status(engine.store, cwd)
@@ -187,7 +187,7 @@ def _watch_alert(engine: WakeupEngine, cwd: Path) -> str:
         return ""
     if st.state == "failed":
         det = f": {st.last_line[:36]}" if st.last_line else ""
-        return f"{C_DANGER}✕ watch failed{det}{RESET} {C_MUTED}(/watch last){RESET}"
+        return f"{C_DANGER}✕ watch failed{det}{RESET} {C_MUTED}(/state){RESET}"
     if st.state == "running":
         return f"{C_ACCENT}◌ watch: {st.cmd[:24]}{RESET}"
     return ""
