@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { ALLOWED_RAT_CORE_AGENTS, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
+import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_MODES, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey, isRateLimitError } from './gemini.ts';
 import { recordPrepaidUsage } from './localStore.ts';
 import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
@@ -9,6 +9,27 @@ import type { AiRoutesDeps } from './aiRoutes.ts';
 import { AGENT_RUN_TIMEOUT_MS, MAX_RUN_PROMPT_CHARS, buildRatCoreRunScript } from './ratCoreExecutors.ts';
 import { normalizeChatBody } from './chatBody.ts';
 import { secretRefusal } from './secretGuard.ts';
+
+/** Earlier turns the local agent sees, newest kept first when they do not all fit. */
+const LOCAL_HISTORY_CHARS = 24_000;
+
+/**
+ * The local agent runs one prompt with no memory of this chat; Gemini gets the whole history. Put the
+ * earlier turns in front of the new message so a follow-up still makes sense.
+ */
+export function buildLocalChatPrompt(messages: Array<{ role: 'user' | 'model'; content: string }>): string {
+  const latest = messages.at(-1)?.content ?? '';
+  const earlier: string[] = [];
+  let used = 0;
+  for (let i = messages.length - 2; i >= 0; i -= 1) {
+    const line = `${messages[i].role === 'model' ? 'Assistant' : 'User'}: ${messages[i].content}`;
+    if (used + line.length > LOCAL_HISTORY_CHARS) break;
+    earlier.unshift(line);
+    used += line.length;
+  }
+  if (earlier.length === 0) return latest;
+  return `Earlier in this conversation:\n\n${earlier.join('\n\n')}\n\nThe new message, to answer now:\n\n${latest}`;
+}
 
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
   // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat fallback)
@@ -69,6 +90,13 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     const secret = secretRefusal(newest.content);
     if (secret) {
       res.status(400).json({ code: 'SECRET_IN_PROMPT', error: secret });
+      return;
+    }
+
+    // The local agent used to run every chat turn in build mode, the one that edits files.
+    const chatMode = typeof body.mode === 'string' && body.mode.trim() ? body.mode.trim().toLowerCase() : 'build';
+    if (!ALLOWED_RAT_MODES.has(chatMode)) {
+      res.status(400).json({ error: `Unknown mode "${body.mode}". Use one of: ${[...ALLOWED_RAT_MODES].join(', ')}.` });
       return;
     }
 
@@ -159,7 +187,15 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
 
         const coreFallback = await deps.runRatCorePython(
           coreChatScript,
-          { prompt: latestUserMsg, agent: activeLaneHint, workdir: ROOT_DIR, format: 'chat', useWorktree: false, expandAttachments: false },
+          {
+            prompt: buildLocalChatPrompt(cleanedMessages),
+            agent: activeLaneHint,
+            mode: chatMode,
+            workdir: ROOT_DIR,
+            format: 'chat',
+            useWorktree: false,
+            expandAttachments: false,
+          },
           AGENT_RUN_TIMEOUT_MS,
           controller.signal
         );
