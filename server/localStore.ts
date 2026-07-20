@@ -58,8 +58,13 @@ const DEFAULT_PREPAID_BALANCE = (() => {
 function writeJsonAtomic(filePath: string, data: unknown): void {
   const serialized = JSON.stringify(data, null, 2);
   const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmp, serialized, 'utf8');
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.writeFileSync(tmp, serialized, 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 // ── Prepaid Quota Ledger ──
@@ -439,7 +444,16 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       }
 
       state.updatedAt = nowIso;
-      savePrepaidQuotaDisk(state, quotaFile);
+      // The background meter tolerates a failed write; a change the user asked for must not look accepted.
+      try {
+        writeJsonAtomic(quotaFile, state);
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: `Prepaid quota change was not saved to ${quotaFile}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        return;
+      }
       res.json(await buildPrepaidQuotaResponse());
     } catch (err) {
       console.error('Failed to update prepaid quota:', err);

@@ -14,8 +14,13 @@ const DIET_STATS_FILE = webStateFile('.rat_diet_stats.json');
 function writeJsonAtomic(filePath: string, data: unknown): void {
   const serialized = JSON.stringify(data, null, 2);
   const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmp, serialized, 'utf8');
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.writeFileSync(tmp, serialized, 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 export function loadWebDietDisk(): TokenDietLedger {
@@ -139,7 +144,16 @@ export function registerDietRoutes(app: Express, deps: LocalStoreDeps): void {
       if (typeof body.dietPaused === 'boolean') {
         next = { ...next, diet_paused: body.dietPaused };
       }
-      saveWebDietDisk(next);
+      // A change the user asked for must not look accepted when it could not be written.
+      try {
+        writeJsonAtomic(DIET_STATS_FILE, next);
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: `Token diet setting was not saved to ${DIET_STATS_FILE}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        return;
+      }
 
       if (deps.hasRatCore) {
         const pyScript = [
