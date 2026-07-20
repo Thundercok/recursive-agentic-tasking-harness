@@ -15,6 +15,7 @@ from rat.ledger import StateEvent
 from rat.runlog import read_entries
 from rat.session import session_key
 from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi
+from rat.ui.text import visible_controls
 from rat.worktree import git_toplevel, undo_patch
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
@@ -291,7 +292,7 @@ def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
         proj = f"{h.project_dir.name}/" if all_projects else ""
         arch = " (archived)" if h.archived else ""
         print(f"  {C_ACCENT}{proj}{h.chat_title[:40]}{RESET} {C_MUTED}· {where}{arch} · {h.chat_id}{RESET}")
-        print(f"    {h.snippet}")
+        print(f"    {visible_controls(h.snippet)}")
     tips = ["/c <chat id> opens one"] if any(not h.archived and h.project_dir == ctx.cwd.resolve() for h in hits) else []
     if any(h.archived for h in hits):  # /c lists only open chats, so it said "no chat matching" for these
         tips.append("/archived restores an archived one · /recall <words> pulls it into this chat")

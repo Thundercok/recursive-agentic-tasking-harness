@@ -401,3 +401,13 @@ def test_projects_subfolder_listing_says_how_many_entries_it_left_out(ctx, capsy
         (sub / f"f{i:03}.txt").write_text("x")
     dispatch_command(f"/projects {ctx.cwd.name} many", ctx)
     assert "+20 more" in capsys.readouterr().out
+
+
+def test_log_and_search_do_not_pass_escape_codes_from_a_reply(ctx, capsys) -> None:
+    reply = "here it is: \x1b]52;c;ZXZpbA==\x07 done \x1b[2J\r\nnext line"
+    ctx.engine.store.append_turn(ctx.cwd, _turn("show the log", reply), chat_id=ctx.chat_id)
+    dispatch_command("/log", ctx)
+    dispatch_command("/search here", ctx)
+    out = capsys.readouterr().out
+    assert "\x1b]52" not in out and "\x1b[2J" not in out and "\x07" not in out
+    assert "next line" in out and "^M" not in out

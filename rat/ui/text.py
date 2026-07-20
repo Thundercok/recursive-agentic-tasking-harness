@@ -283,7 +283,8 @@ def _render_md_chunk(chunk: str, cols: int) -> str:
 def render_markdown_ansi(text: str, width: int | None = None, cwd: Path | None = None) -> str:
     """Render Markdown to ANSI string once for append-only scrollback."""
     cols = width or shutil.get_terminal_size((100, 24)).columns
-    cleaned = strip_internal_tags(text)
+    # A reply can echo a file's escape codes (clear screen, OSC 52 clipboard): show them, never send them
+    cleaned = visible_controls(strip_internal_tags(text))
     if not cleaned:
         return ""
     blocks: list[str] = []
@@ -372,4 +373,5 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 def visible_controls(text: str) -> str:
     """Control characters as caret text (ESC → ^[), so a file's or a command's bytes cannot move the cursor,
     clear the screen or set the clipboard (OSC 52) when printed. Tabs stay."""
+    text = text.replace("\r\n", "\n")
     return _CONTROL_RE.sub(lambda m: "^" + chr((ord(m.group(0)) + 64) % 128) if ord(m.group(0)) < 0x80 else "?", text)
