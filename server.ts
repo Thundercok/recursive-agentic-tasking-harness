@@ -146,7 +146,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     if (type === 'entity.too.large' || status === 413) {
       error = 'Request payload exceeds the 12 MB limit.';
     } else if (err instanceof SyntaxError || type === 'entity.parse.failed') {
-      error = 'Invalid JSON request body.';
+      // Strict parsing refuses "hello", null or 42 too; those are valid JSON, just not an object.
+      const raw = typeof (e as { body?: unknown }).body === 'string' ? ((e as { body?: string }).body as string) : '';
+      let parsesAsJson = false;
+      try {
+        JSON.parse(raw);
+        parsesAsJson = raw.trim() !== '';
+      } catch {
+        parsesAsJson = false;
+      }
+      error = parsesAsJson
+        ? `The request body must be a JSON object ({...}); got ${raw.trim().slice(0, 40)}.`
+        : 'Invalid JSON request body.';
     } else if (type === 'charset.unsupported') {
       error = `Unsupported charset "${String(e.charset ?? '')}". Send the JSON body as UTF-8.`;
     } else if (type === 'encoding.unsupported') {
