@@ -240,3 +240,24 @@ def test_history_help_does_not_say_verified_only() -> None:
 
     desc = dict(SLASH_COMMANDS)["/history"]
     assert "verified" not in desc
+
+
+class _ClosedPipe(_Pipe):
+    """A reader like `head -3` that went away after a few lines."""
+
+    def write(self, text: str) -> int:
+        if self.tell() > 200:
+            raise BrokenPipeError(32, "Broken pipe")
+        return super().write(text)
+
+
+def test_shell_piped_into_head_ends_quietly_and_saves_state(ctx, monkeypatch, capsys) -> None:
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", _ClosedPipe())
+    monkeypatch.setattr(sys, "stdin", io.StringIO("/help all\n/rename after\n/help all\n"))
+    saved: list[bool] = []
+    real = ctx.engine.store.save_state
+    monkeypatch.setattr(ctx.engine.store, "save_state", lambda st: saved.append(True) or real(st))
+    rc = shell._run_noninteractive(ctx)
+    assert rc == 1 and saved  # no BrokenPipeError traceback, and the state is still saved

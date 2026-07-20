@@ -573,9 +573,17 @@ def _run_noninteractive(ctx: CommandContext) -> int:
         sys.stdout = _PlainStream(real_stdout)
     try:
         return _run_noninteractive_lines(ctx)
+    except BrokenPipeError:
+        # `rat < prompts.txt | head`: the reader left. This printed a traceback, and the state went unsaved.
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        ctx.runtime.cancel_all()
+        _graceful_exit(ctx)
+        return 1
     finally:
         builtins.input = real_input
-        if sys.stdout is not real_stdout and isinstance(sys.stdout, _PlainStream):
+        if sys.stdout is not real_stdout:
+            if not isinstance(sys.stdout, _PlainStream):
+                sys.stdout.close()
             sys.stdout = real_stdout
 
 
