@@ -345,3 +345,22 @@ def test_commit_and_prdraft_read_a_diff_that_is_not_utf8(ctx, capsys, monkeypatc
     dispatch_command("/prdraft HEAD~0", ctx)
     out = capsys.readouterr().out
     assert "UnicodeDecodeError" not in out and "ollama not found" in out
+
+
+@pytest.mark.parametrize("line", ["/race claude,bogus fix it", "/bench claude,bogus fix it"])
+def test_race_and_bench_reject_an_unknown_agent_before_starting(ctx, capsys, monkeypatch, line) -> None:
+    from rat.commands import cmd_replay
+
+    started: list[object] = []
+    monkeypatch.setattr(ctx.runtime, "submit_race", lambda *a, **k: started.append(a) or True)
+    monkeypatch.setattr(cmd_replay, "run_bench", lambda *a, **k: started.append(a))
+    dispatch_command(line, ctx)
+    assert not started
+    assert "unknown agent bogus" in capsys.readouterr().out
+
+
+def test_race_outside_git_does_not_promise_worktrees(ctx, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(ctx.runtime, "submit_race", lambda *a, **k: True)
+    dispatch_command("/race claude,ollama fix it", ctx)
+    out = capsys.readouterr().out
+    assert "isolated worktrees" not in out and "not a git repo" in out

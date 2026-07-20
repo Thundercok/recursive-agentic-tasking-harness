@@ -187,6 +187,10 @@ def _cmd_bench(line: str, ctx: CommandContext) -> CommandResult | None:
     if len(agents) < 2:
         print(f"{C_WARN}  /bench needs at least 2 available agents (pass `/bench a,b <task>`){RESET}")
         return CommandResult()
+    from rat.commands.cmd_changes import unknown_agents_note
+
+    if unknown_agents_note(agents):
+        return CommandResult()
 
     print(f"{C_MUTED}  · benchmarking {', '.join(agents)} in isolated worktrees…{RESET}")
     try:

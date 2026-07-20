@@ -356,11 +356,26 @@ def _cmd_race(line: str, ctx: CommandContext) -> CommandResult | None:
     if len(agents) < 2 or not race_prompt:
         print(f"{C_WARN}  /race requires at least 2 agents, e.g. /race agy-claude,agy-orch <prompt>{RESET}")
         return CommandResult()
+    if unknown_agents_note(agents):
+        return CommandResult()
     if not ctx.runtime.submit_race(ctx.cwd, ctx.chat_id, agents, race_prompt):
         print(f"{C_WARN}  a turn is still running in this chat · wait for it or /cancel, then /race{RESET}")
         return CommandResult()
-    print(f"{C_MUTED}  · racing {', '.join(agents)} on isolated worktrees...{RESET}")
+    where = "isolated worktrees" if git_toplevel(ctx.cwd) else "this folder itself (not a git repo, no worktrees)"
+    print(f"{C_MUTED}  · racing {', '.join(agents)} on {where}...{RESET}")
     return CommandResult()
+
+
+def unknown_agents_note(agents: list[str]) -> bool:
+    """Say which names are no agent rat knows; True when there were any. A typo was dropped or failed in the
+    background after the race had started."""
+    from rat.lanes import LANES, canonical
+
+    known = [ln.name for ln in LANES]
+    bad = [a for a in agents if canonical(a) not in known]
+    if bad:
+        print(f"{C_WARN}  unknown agent {', '.join(bad)} (known: {', '.join(known)}) · nothing was started{RESET}")
+    return bool(bad)
 
 
 SPLIT_LANES = ("claude", "agy-cheap")
