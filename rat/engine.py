@@ -46,7 +46,9 @@ from rat.token_diet import is_diet_bypassed
 from rat.verifier import verify_result
 from rat.vitals import is_correction
 from rat.warm_pool import WarmProcessPool
-from rat.worktree import TaskWorktree, cleanup_worktree, create_worktree, diff_between, repo_toplevel, snapshot_tree
+from rat.worktree import (
+    TaskWorktree, cleanup_worktree, create_worktree, diff_between, has_commit, repo_toplevel, snapshot_tree,
+)
 
 from rat import turn_adapter, turn_log
 from rat.reset_log import append_reset
@@ -163,6 +165,7 @@ class WakeupEngine:
         warm_key: str | None = None,
         diet_state: WakeupState | None = None,
         call_meta: dict | None = None,
+        require_worktree: bool = False,
     ) -> TurnOutcome:
         if budget is not None:
             b = budget
@@ -178,6 +181,11 @@ class WakeupEngine:
         task_id = f"rat-{agent}-{uuid.uuid4().hex[:6]}"
         # a subfolder of a repo has no .git of its own: isolate from the repo root and run in the same subfolder
         top = repo_toplevel(workdir) if use_worktree else None
+        if top is not None and not require_worktree and has_commit(top) is False:
+            # A fresh `git init` has nothing to branch a worktree from: a one-shot run works in the folder, as it
+            # does outside git. A chat turn that asked for isolation (/bg) gets create_worktree's explanation.
+            warn("worktree: %s has no commit yet, running in the folder itself", top)
+            top = None
         wt = create_worktree(top, task_id) if top is not None else None
         run_dir = workdir
         if wt is not None:
@@ -599,7 +607,7 @@ class WakeupEngine:
             try:
                 outcome = self.execute_once(agent, prompt, workdir, budget, model, True, False, None, False,
                                             effort=effort, mode=mode, on_progress=progress, on_tool=tool, on_step=step,
-                                            cancel_event=cancel_event)
+                                            cancel_event=cancel_event, require_worktree=True)
             except Exception as exc:  # one lane crashing must not discard the other lanes' finished work
                 warn("race: lane %s crashed: %s", agent, exc)
                 why = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]

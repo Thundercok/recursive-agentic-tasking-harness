@@ -66,6 +66,7 @@ def build_exec_kwargs(
         "workdir": workdir,
         "model": model,
         "use_worktree": use_worktree,
+        "require_worktree": use_worktree,  # /bg asked for isolation: never quietly edit the folder instead
         "conversation_id": eff_conv_arg,
         "triaged_local": decision.triaged_local,
         "on_delta": on_delta,
