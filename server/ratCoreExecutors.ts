@@ -169,10 +169,16 @@ export function parseRatCoreRunBody(rawBody: unknown):
     };
   }
 
+  // A race sent as "claude,gemini" (or with a non-string lane) used to be dropped and the run auto-routed.
+  if (body.raceAgents !== undefined && body.raceAgents !== null && !Array.isArray(body.raceAgents)) {
+    return { ok: false, error: 'raceAgents must be a list of lane names, e.g. ["claude", "ollama"].' };
+  }
   const rawRace = Array.isArray(body.raceAgents) ? body.raceAgents : [];
   const raceAgents: string[] = [];
   for (const item of rawRace) {
-    if (typeof item !== 'string') continue;
+    if (typeof item !== 'string') {
+      return { ok: false, error: `raceAgents must be a list of lane names; got ${JSON.stringify(item)} in it.` };
+    }
     const clean = item.trim().toLowerCase();
     if (!ALLOWED_RAT_CORE_AGENTS.has(clean)) {
       return { ok: false, error: `Invalid race agent "${item}".` };
@@ -202,11 +208,21 @@ export function parseRatCoreRunBody(rawBody: unknown):
     raceAgents.length = 0;
   }
 
+  // A model or effort that could not be used ran anyway, on the lane's default model at medium effort.
   const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
-  const model = rawModel && SAFE_MODEL_SLUG_RE.test(rawModel) ? rawModel : null;
+  if (rawModel && !SAFE_MODEL_SLUG_RE.test(rawModel)) {
+    return {
+      ok: false,
+      error: `Model "${rawModel.slice(0, 100)}" is not a model name (letters, digits and . _ : / - only, up to 80); see /api/rat-core/models.`,
+    };
+  }
+  const model = rawModel || null;
 
-  const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : 'medium';
-  const effort = ALLOWED_RAT_EFFORTS.has(rawEffort) ? rawEffort : 'medium';
+  const rawEffort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim().toLowerCase() : 'medium';
+  if (!ALLOWED_RAT_EFFORTS.has(rawEffort)) {
+    return { ok: false, error: `Unknown effort "${body.effort}". Use one of: ${[...ALLOWED_RAT_EFFORTS].join(', ')}.` };
+  }
+  const effort = rawEffort;
 
   const rawMode = typeof body.mode === 'string' && body.mode.trim() ? body.mode.trim().toLowerCase() : 'build';
   // Falling back to build turned a misspelt read-only mode into the one mode that edits files.

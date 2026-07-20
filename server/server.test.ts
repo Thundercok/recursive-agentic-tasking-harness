@@ -49,17 +49,15 @@ test('parseRatCoreRunBody validates agents, race lanes, model slugs, effort, and
     assert.equal(parsed.mode, 'architect');
   }
 
-  // Unsafe model slug is dropped cleanly rather than passed to subprocesses
-  const badModel = parseRatCoreRunBody({
-    prompt: 'check',
-    model: 'bad; rm -rf /',
-    effort: 'invalid',
-  });
-  assert.equal(badModel.ok, true);
-  if (badModel.ok) {
-    assert.equal(badModel.model, null);
-    assert.equal(badModel.effort, 'medium');
-    assert.equal(badModel.mode, 'build');
+  // An unsafe model slug or unknown effort is refused rather than passed to subprocesses or replaced silently
+  assert.equal(parseRatCoreRunBody({ prompt: 'check', model: 'bad; rm -rf /' }).ok, false);
+  assert.equal(parseRatCoreRunBody({ prompt: 'check', effort: 'invalid' }).ok, false);
+  const defaults = parseRatCoreRunBody({ prompt: 'check' });
+  assert.equal(defaults.ok, true);
+  if (defaults.ok) {
+    assert.equal(defaults.model, null);
+    assert.equal(defaults.effort, 'medium');
+    assert.equal(defaults.mode, 'build');
   }
 
   // A misspelt read-only mode ("pln") used to run as build, the one mode that edits files.
