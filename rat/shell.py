@@ -117,7 +117,7 @@ def _choose_startup_workspace(engine: WakeupEngine, sessions: SessionManager, in
                 n_chats = len(store.list_chats(p))
                 c_tag = f" ({n_chats} chats)" if n_chats else ""
                 items.append((str(p), f"  {p.name}{c_tag}"))
-        picked, _ = inline_select("wakeup · choose workspace", items)
+        picked, _ = inline_select("rat · choose a project folder", items)
         if picked is None:
             return False
         if picked == "__BROWSE__":

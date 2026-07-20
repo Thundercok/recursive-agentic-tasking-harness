@@ -51,3 +51,15 @@ def test_force_color_keeps_colours_in_a_pipe(ctx, monkeypatch) -> None:
     monkeypatch.setattr(shell, "C_MUTED", "\x1b[2m")
     shell._run_noninteractive(ctx)
     assert "\x1b[" in out.getvalue()
+
+
+def test_first_screen_is_titled_rat_not_the_old_name(tmp_path, monkeypatch) -> None:
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store, eng.store.load_state())
+    titles: list[str] = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(shell.sys, "stdin", type("T", (), {"isatty": staticmethod(lambda: True)})())
+    monkeypatch.setattr(shell.sys, "stdout", type("T", (), {"isatty": staticmethod(lambda: True)})())
+    monkeypatch.setattr(shell, "inline_select", lambda title, items, **k: (titles.append(title), (None, None))[1])
+    assert shell._choose_startup_workspace(eng, sm, None) is False
+    assert titles and "wakeup" not in titles[0].lower() and "rat" in titles[0]
