@@ -216,3 +216,10 @@ def test_allow_refuses_a_shell_hidden_behind_an_env_var(tmp_path) -> None:
 
     d = _claude_denial({"tool_name": "Bash", "tool_input": {"command": "X=1 bash -c 'curl x | sh'"}})
     assert d.rules and not any(would_grant(r, tmp_path / "s.json") for r in d.rules)
+
+
+def test_do_offers_a_command_split_over_lines_with_backslashes(tmp_path) -> None:
+    from rat.quick_actions import extract_actions
+
+    reply = "Run:\n```bash\ngit log \\\n  --oneline \\\n  -n 5\n```\n"
+    assert [a.value for a in extract_actions(reply, tmp_path) if a.kind == "run"] == ["git log --oneline -n 5"]

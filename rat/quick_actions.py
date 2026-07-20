@@ -82,6 +82,8 @@ def extract_actions(text: str, cwd: Path) -> list[Action]:
     for lang, block in _FENCE_RE.findall(text):
         if lang.strip().lower() not in _SHELL_LANGS:
             continue
+        # `pip install \` + next lines is one command: read alone, each piece failed to parse and was dropped
+        block = re.sub(r"[ \t]*\\\n[ \t]*", " ", block)
         code_lines += [ln.strip().removeprefix("$ ").strip() for ln in block.splitlines() if ln.strip()]
     prose = _FENCE_RE.sub(" ", text)
     spans = [s.strip() for s in _SPAN_RE.findall(prose)]
