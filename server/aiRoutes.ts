@@ -28,6 +28,7 @@ export interface AiRoutesDeps {
 }
 
 const MAX_TRANSLATE_CHARS = 12000;
+const MAX_ASK_QUERY_CHARS = 2000;
 
 /** Neither engine is there: say how to get one, and why the local one failed. */
 function noEngineMessage(feature: string, localReason: string): string {
@@ -80,7 +81,14 @@ export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
         return;
       }
 
-      const cleanedQuery = query.trim().slice(0, 2000);
+      const cleanedQuery = query.trim();
+      // Cutting it silently dropped what was asked at the end of a long question.
+      if (cleanedQuery.length > MAX_ASK_QUERY_CHARS) {
+        res.status(413).json({
+          error: `Question is ${cleanedQuery.length} characters; document Q&A takes up to ${MAX_ASK_QUERY_CHARS}. Shorten it to the question itself.`,
+        });
+        return;
+      }
       const topPassages = passages.slice(0, 5);
 
       const toSentIndex = <T extends { primarySourceIndex?: unknown }>(r: T): T => {
