@@ -51,8 +51,8 @@ def pick_file(files: list[str], query: str, cwd: Path) -> str | None:
         proc = subprocess.run(cmd, input="\n".join(files), stdout=subprocess.PIPE, text=True, cwd=cwd, check=False)
         pick = proc.stdout.strip().splitlines()
         return pick[-1] if proc.returncode == 0 and pick else None
-    q = query.lower()
-    hits = [f for f in files if q in f.lower()] if q else files
+    words = query.lower().split()  # "/f auth login": every word, as fzf matches; the whole phrase found nothing
+    hits = [f for f in files if all(w in f.lower() for w in words)] if words else files
     if len(hits) == 1:
         return hits[0]
     if not hits:
