@@ -185,3 +185,19 @@ def test_a_jwt_typed_in_a_prompt_is_caught() -> None:
     jwt = ("eyJhbGci" "OiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
            "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
     assert [f.value for f in find_secrets(f"why does the api reject this jwt {jwt} now")] == [jwt]
+
+
+@pytest.mark.parametrize("data", [
+    {"before-apply": ["pytest -q"]},          # a typo of before_apply
+    {"before_apply": [{"run": "pytest -q"}]},  # no cmd: the entry did nothing
+])
+def test_a_hook_that_can_never_run_is_reported_instead_of_skipped(tmp_path, data) -> None:
+    import json
+
+    from rat.hooks import run_hooks
+
+    (tmp_path / ".rat").mkdir()
+    (tmp_path / ".rat" / "hooks.json").write_text(json.dumps(data))
+    res = run_hooks("before_apply", tmp_path, changed=True)
+    assert len(res) == 1 and not res[0].passed
+    assert "before" in res[0].tail

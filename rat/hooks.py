@@ -97,7 +97,20 @@ def hooks_file_error(workdir: Path) -> str | None:
         data = json.loads(fp.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return f"{fp} could not be read: {exc}"
-    return None if isinstance(data, dict) else f"{fp} is not a JSON object"
+    if not isinstance(data, dict):
+        return f"{fp} is not a JSON object"
+    # A misspelt event ("before-apply") or an entry with no "cmd" was skipped without a word, so a check the
+    # user set up before /apply never ran. Keys starting with _ or $ are comments.
+    unknown = [k for k in data if k not in VALID_HOOK_EVENTS and not str(k).startswith(("_", "$"))]
+    if unknown:
+        return (f"{fp}: unknown hook event {', '.join(map(repr, unknown))} "
+                f"(known: {', '.join(VALID_HOOK_EVENTS)})")
+    for ev in VALID_HOOK_EVENTS:
+        raw = data.get(ev)
+        for item in (raw if isinstance(raw, list) else [] if raw is None else [raw]):
+            if _parse_entry(ev, item) is None:
+                return f"{fp}: a {ev} hook has no command (write \"cmd\": \"...\" or a plain string)"
+    return None
 
 
 def load_hooks(workdir: Path) -> dict[HookEvent, list[HookSpec]]:
