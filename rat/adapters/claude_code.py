@@ -303,6 +303,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         cache_read = 0
         context: int | None = None  # only from a per-call usage; the run total is not a context size
         reported_claims: list[str] = []
+        cli_error = False  # the result event says the CLI itself failed (usage limit, auth, API error)
         clean_response = ""
 
         if streaming:
@@ -435,6 +436,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                         res_txt = ev.get("result")
                         if isinstance(res_txt, str) and res_txt.strip():
                             clean_response = res_txt.strip()
+                        cli_error = cli_error or ev.get("is_error") is True
                         if live_stream_input:
                             stop_steer.set()
                             if proc.stdin is not None:
@@ -474,7 +476,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                     clean_response = "".join(streamed_parts).strip()
                 elif assistant_fallback_parts:
                     clean_response = "\n".join(assistant_fallback_parts).strip()
-            if clean_response:
+            if clean_response and not cli_error:  # the CLI's own error text is not the agent's report
                 reported_claims = [ln.strip() for ln in clean_response.splitlines() if ln.strip()]
             wall = round(time.perf_counter() - t0, 3)
             return AgentResult(
@@ -539,7 +541,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                 result_text = payload.get("result")
                 if isinstance(result_text, str) and result_text.strip():
                     clean_response = result_text.strip()
-                    reported_claims = [ln.strip() for ln in result_text.splitlines() if ln.strip()]
+                    if payload.get("is_error") is not True:  # the CLI's own error text is not the agent's report
+                        reported_claims = [ln.strip() for ln in result_text.splitlines() if ln.strip()]
         except json.JSONDecodeError:
             pass
 
