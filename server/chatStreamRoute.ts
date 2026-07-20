@@ -274,6 +274,19 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       }
     };
 
+    let activeModel = MODEL;
+    let outputChars = 0;
+    let reportedTokens = 0;
+    let usageRecorded = false;
+    const recordUsage = () => {
+      if (usageRecorded) return;
+      usageRecorded = true;
+      const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
+      const billed = reportedTokens > 0 ? reportedTokens : Math.max(1, Math.round((inputChars + outputChars) / 4));
+      recordPrepaidUsage('chat', billed, activeModel);
+      return billed;
+    };
+
     try {
       const ai = (deps.getAiClient ?? getAiClient)();
       const normalizedAttachments: Array<{
@@ -308,9 +321,6 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         bypassDiet: effBypass,
       });
 
-      let activeModel = MODEL;
-      let outputChars = 0;
-      let reportedTokens = 0;
       let cachedTokens = 0;
 
       // A stalled upstream used to leave the chat spinning forever: give up after streamIdleMs of silence.
@@ -388,19 +398,14 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         }
       }
 
-      const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
-      const billedTokens =
-        reportedTokens > 0
-          ? reportedTokens
-          : Math.max(1, Math.round((inputChars + outputChars) / 4));
       // A stopped answer still spent the prompt and what streamed before the stop.
       if (clientDisconnected) {
-        if (reportedTokens > 0 || outputChars > 0) recordPrepaidUsage('chat', billedTokens, activeModel);
+        if (reportedTokens > 0 || outputChars > 0) recordUsage();
         return;
       }
 
       if (!res.writableEnded) {
-        recordPrepaidUsage('chat', billedTokens, activeModel);
+        const billedTokens = recordUsage() ?? 0;
 
         const hasSavingsToRecord =
           !effBypass &&
@@ -432,6 +437,8 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         res.end();
       }
     } catch (err) {
+      // An answer that broke off half way still spent the prompt and what streamed before the break.
+      if (reportedTokens > 0 || outputChars > 0) recordUsage();
       const formatted = formatApiError(err);
       writeEvent({ type: 'error', message: formatted.message, status: formatted.status });
       if (!res.writableEnded) {
