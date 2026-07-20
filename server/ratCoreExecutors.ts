@@ -15,6 +15,8 @@ export interface PythonRunnerConfig {
   bin: string;
   baseArgs: string[];
   label: string;
+  /** A setting that could not be used (an RAT_CLI_ENTRY that is not there), said at start-up and in /api/health. */
+  problem?: string;
 }
 
 export function hasRatCorePackage(): boolean {
@@ -41,14 +43,22 @@ export function detectPythonRunner(
   // The CLI is the `rat` package (rat/__main__.py -> rat.cli); there is no rat.main module.
   const hasRatPackage = fs.existsSync(path.join(root, 'rat', '__main__.py'));
 
-  if (customBin) {
-    if (customEntry) {
-      const resolvedEntry = path.resolve(root, customEntry);
-      if (resolvedEntry.startsWith(root + path.sep) && fs.existsSync(resolvedEntry)) {
-        return { bin: customBin, baseArgs: [resolvedEntry], label: `${customBin} ${customEntry}` };
-      }
+  // RAT_CLI_ENTRY used to count only beside RAT_PYTHON_BIN, and one that was not there was dropped silently.
+  let problem: string | undefined;
+  if (customEntry) {
+    const resolvedEntry = path.resolve(root, customEntry);
+    if (!resolvedEntry.startsWith(root + path.sep)) {
+      problem = `RAT_CLI_ENTRY=${customEntry} is outside the checkout (${root}), so it is not used; rat runs as -m rat.`;
+    } else if (!fs.existsSync(resolvedEntry)) {
+      problem = `RAT_CLI_ENTRY=${customEntry} does not exist in ${root}, so it is not used; rat runs as -m rat.`;
+    } else {
+      const bin = customBin || venvPython(root) || 'python3';
+      return { bin, baseArgs: [resolvedEntry], label: `${customBin || path.basename(bin)} ${customEntry}` };
     }
-    return { bin: customBin, baseArgs: ['-m', 'rat'], label: `${customBin} -m rat` };
+  }
+
+  if (customBin) {
+    return { bin: customBin, baseArgs: ['-m', 'rat'], label: `${customBin} -m rat`, ...(problem ? { problem } : {}) };
   }
 
   if (fs.existsSync(rootMain)) {
@@ -59,8 +69,9 @@ export function detectPythonRunner(
   }
   if (hasRatPackage) {
     const venv = venvPython(root);
-    if (venv) return { bin: venv, baseArgs: ['-m', 'rat'], label: '.venv python -m rat' };
-    return { bin: 'python3', baseArgs: ['-m', 'rat'], label: 'python3 -m rat' };
+    const extra = problem ? { problem } : {};
+    if (venv) return { bin: venv, baseArgs: ['-m', 'rat'], label: '.venv python -m rat', ...extra };
+    return { bin: 'python3', baseArgs: ['-m', 'rat'], label: 'python3 -m rat', ...extra };
   }
   return null;
 }

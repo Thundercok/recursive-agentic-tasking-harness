@@ -75,6 +75,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   app.use(express.json({ limit: '12mb' }));
 
   const pythonRunner = detectPythonRunner();
+  if (pythonRunner?.problem) console.warn(`rat bridge: ${pythonRunner.problem}`);
   const hasRatCore = hasRatCorePackage();
   const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
   // Checked once in the background: health used to call the bridge fine for a Python that does not exist.
@@ -94,6 +95,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       pythonBridge,
       hasRatCore,
       pythonRunner: pythonRunner?.label ?? null,
+      ...(pythonRunner?.problem ? { pythonRunnerProblem: pythonRunner.problem } : {}),
       workspaceStorage: 'local-file',
       model: MODEL,
       debugTerminalEnabled,
