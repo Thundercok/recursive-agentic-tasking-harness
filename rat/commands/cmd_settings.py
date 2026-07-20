@@ -347,10 +347,13 @@ def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat.commands.table import EVERYDAY_HELP
 
+    from rat.ui.theme import _pad, _vis_len
+
+    width = max(_vis_len(k) for _, items in EVERYDAY_HELP for k, _ in items)  # /brainstorm broke a fixed 10
     for group, items in EVERYDAY_HELP:
         print(f"\n  {BOLD}{group}{RESET}")
         for key, desc in items:
-            print(f"    {C_ACCENT}{key:<10}{RESET} {C_MUTED}{desc}{RESET}")
+            print(f"    {C_ACCENT}{_pad(key, width)}{RESET} {C_MUTED}{desc}{RESET}")
     print(f"\n  {C_MUTED}/help all for every command · /status for quotas{RESET}")
     return CommandResult()
 

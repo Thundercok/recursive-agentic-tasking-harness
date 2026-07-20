@@ -223,3 +223,20 @@ def test_do_offers_a_command_split_over_lines_with_backslashes(tmp_path) -> None
 
     reply = "Run:\n```bash\ngit log \\\n  --oneline \\\n  -n 5\n```\n"
     assert [a.value for a in extract_actions(reply, tmp_path) if a.kind == "run"] == ["git log --oneline -n 5"]
+
+
+def test_help_keeps_descriptions_in_one_column(ctx, capsys) -> None:
+    import re
+
+    dispatch_command("/help", ctx)
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
+    rows = [ln for ln in plain.splitlines() if ln.startswith("    ")]
+    cols = {len(re.match(r"    \S+ +", ln).group(0)) for ln in rows}
+    assert len(cols) == 1, rows
+
+
+def test_history_help_does_not_say_verified_only() -> None:
+    from rat.commands.table import SLASH_COMMANDS
+
+    desc = dict(SLASH_COMMANDS)["/history"]
+    assert "verified" not in desc
