@@ -566,9 +566,12 @@ def _wants_plain_output() -> bool:
 def _run_noninteractive(ctx: CommandContext) -> int:
     import builtins
 
-    real_input = builtins.input
+    from rat.commands import cmd_env
+
+    real_input, real_getpass = builtins.input, cmd_env.getpass
     real_stdout = sys.stdout
     builtins.input = _no_from_stdin  # /rewind, /undo, /allow ... asked here and took the next prompt as the answer
+    cmd_env.getpass = _no_from_stdin  # /env set KEY saved the next piped prompt as the secret
     if _wants_plain_output():
         sys.stdout = _PlainStream(real_stdout)
     try:
@@ -580,7 +583,7 @@ def _run_noninteractive(ctx: CommandContext) -> int:
         _graceful_exit(ctx)
         return 1
     finally:
-        builtins.input = real_input
+        builtins.input, cmd_env.getpass = real_input, real_getpass
         if sys.stdout is not real_stdout:
             if not isinstance(sys.stdout, _PlainStream):
                 sys.stdout.close()
