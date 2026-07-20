@@ -81,7 +81,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/rename", "rename this chat"),
     ("/quota", "quota screen: left, reset and recovery time (sync or set by hand)"),
     ("/log", "read earlier turns in full (/log N, default 10)"),
-    ("/history", "recent verified runs"),
+    ("/history", "the last 10 runs in every project: verdict, agent, time"),
     ("/clear", "clear the screen"),
     ("/reload", "restart RAT"),
     ("/help", "keys, quota details and commands"),
