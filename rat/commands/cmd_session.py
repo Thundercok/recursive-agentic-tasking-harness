@@ -611,6 +611,10 @@ def _cmd_state(line: str, ctx: CommandContext) -> CommandResult | None:
                 print(f"  {C_OK}Completed:{RESET}")
                 for k, v in list(st.completed_tasks.items())[-5:]:
                     print(f"    [x] {C_MUTED}{k}  {v}{RESET}")
+            if st.facts:  # a failed /check or watch run is kept as a fact; the list showed only a header
+                print(f"  {C_ACCENT}Facts:{RESET}")
+                for _, v in list(st.facts.items())[-6:]:
+                    print(f"    • {v}")
             if st.files:
                 print(f"  {C_MUTED}Files ({len(st.files)}): {', '.join(st.files[-10:])}{RESET}")
     return CommandResult()

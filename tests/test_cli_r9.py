@@ -63,3 +63,26 @@ def test_first_screen_is_titled_rat_not_the_old_name(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(shell, "inline_select", lambda title, items, **k: (titles.append(title), (None, None))[1])
     assert shell._choose_startup_workspace(eng, sm, None) is False
     assert titles and "wakeup" not in titles[0].lower() and "rat" in titles[0]
+
+
+def test_state_lists_facts_such_as_a_failed_watch(ctx, capsys) -> None:
+    from rat.ledger import StateEvent
+
+    ev = StateEvent(0, "fact", "watch_failure", "`pytest` exit 1: 2 failed", "watch")
+    ctx.engine.store.append_ledger_events(ctx.cwd, [ev], chat_id=ctx.chat_id)
+    dispatch_command("/state", ctx)
+    assert "`pytest` exit 1: 2 failed" in capsys.readouterr().out
+
+
+def test_watch_alert_points_to_a_command_that_exists(ctx, monkeypatch) -> None:
+    import re
+
+    from rat.commands.registry import find_handler
+    from rat.ui import dock
+    from rat.watcher import WatchStatus
+
+    st = WatchStatus(str(ctx.cwd), "pytest", True, "failed", 1, 1.0, "2 failed")
+    monkeypatch.setattr("rat.watcher.load_watch_status", lambda store, cwd: st)
+    alert = dock._watch_alert(ctx.engine, ctx.cwd)
+    cmds = re.findall(r"\((/[a-z-]+(?: [a-z]+)?)\)", alert)
+    assert cmds and all(find_handler(c) is not None for c in cmds), alert
