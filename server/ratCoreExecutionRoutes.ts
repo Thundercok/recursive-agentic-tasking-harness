@@ -18,9 +18,14 @@ import {
 } from './stubMode.ts';
 
 
+type GeminiClient = Pick<ReturnType<typeof getAiClient>, 'models'>;
+
 async function runServerGeminiSingleFallback(
   prompt: string,
-  mode: string = 'build'
+  mode: string = 'build',
+  makeClient: () => GeminiClient = getAiClient,
+  localReason = '',
+  signal?: AbortSignal
 ): Promise<Record<string, unknown>> {
   const startedMs = Date.now();
   const modeDirectives: Record<string, string> = {
@@ -33,12 +38,14 @@ async function runServerGeminiSingleFallback(
   const modeDirective = modeDirectives[mode] ?? modeDirectives.build;
 
   try {
-    const ai = getAiClient();
+    const ai = makeClient();
     const response = await ai.models.generateContent({
       model: MODEL,
       contents: prompt,
       config: {
         systemInstruction: `You are the Gemini agent inside RAT Desk. ${modeDirective} Reply in crisp English unless the user explicitly writes in another language. Use fenced code blocks when sharing code. Never fabricate git diffs or command outputs. No emojis.`,
+        // A closed tab stops the call instead of letting it run (and bill) to the end.
+        ...(signal ? { abortSignal: signal } : {}),
       },
     });
     const text = (response.text ?? '').trim() || '(no output)';
@@ -56,7 +63,8 @@ async function runServerGeminiSingleFallback(
       exit_code: 0,
       seconds,
       tokens: totalTokens,
-      response: text.slice(0, 12000),
+      // Whole: cutting it at 12000 characters dropped the end of a long answer without a word.
+      response: text,
       diff: '',
       unsupported_claims: [],
       is_winner: true,
@@ -85,11 +93,12 @@ async function runServerGeminiSingleFallback(
     };
   } catch (err) {
     const formatted = formatApiError(err);
+    // Gemini stood in for local rat; when it fails too, say why rat failed as well.
     return {
       ok: false,
       available: true,
       mode: 'unavailable',
-      reason: formatted.message,
+      reason: localReason ? `${formatted.message} (Gemini stood in because local rat failed: ${localReason})` : formatted.message,
     };
   }
 }
@@ -98,8 +107,9 @@ export function registerRatCoreExecutionRoutes(
   app: Express,
   pythonRunner: PythonRunnerConfig | null,
   executors: ReturnType<typeof createRatCoreExecutors>,
-  opts: { execTimeoutMs?: number; heartbeatMs?: number } = {}
+  opts: { execTimeoutMs?: number; heartbeatMs?: number; getAiClient?: () => GeminiClient } = {}
 ): void {
+  const makeClient = opts.getAiClient ?? getAiClient;
   const execTimeoutMs = opts.execTimeoutMs ?? 12000;
   const heartbeatMs = opts.heartbeatMs ?? 15000;
   const { runRatCorePython, runRatCorePythonStream } = executors;
@@ -150,7 +160,10 @@ export function registerRatCoreExecutionRoutes(
       (pinnedAgent === null || pinnedAgent === 'gemini');
 
     if (shouldUseServerGemini) {
-      res.json(await runServerGeminiSingleFallback(prompt, mode));
+      const localReason = !result.ok ? result.reason : (executionEnvelope?.error ?? parsedData?.reason ?? '');
+      const fallback = await runServerGeminiSingleFallback(prompt, mode, makeClient, String(localReason), controller.signal);
+      if (controller.signal.aborted) return;
+      res.json(fallback);
       return;
     }
 
@@ -256,7 +269,8 @@ export function registerRatCoreExecutionRoutes(
         completedLanes: 0,
         totalLanes: 1,
       });
-      const fallback = await runServerGeminiSingleFallback(prompt, mode);
+      const localReason = !result.ok ? result.reason : (executionEnvelope?.error ?? parsedData?.reason ?? '');
+      const fallback = await runServerGeminiSingleFallback(prompt, mode, makeClient, String(localReason), controller.signal);
       writeSse('progress', {
         phase: 'verifying',
         lane: 'gemini',
