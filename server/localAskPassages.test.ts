@@ -23,19 +23,22 @@ function fakeAgentP(dir: string): void {
       '    def is_model_installed(self): return True',
       '    def generate(self, prompt, system_prompt, json_format, timeout):',
       '        found = "ANSWER-AT-PAGE-END" in prompt',
-      '        return json.dumps({"found": found, "title": "t", "bullets": [{"term": "a", "detail": "b"}], "primarySourceIndex": 0})',
+      '        idx = "Source 2" if "SOURCE-AS-TEXT" in prompt else 0',
+      '        return json.dumps({"found": found or idx != 0, "title": "t", "bullets": [{"term": "a", "detail": "b"}], "primarySourceIndex": idx})',
       'slm_engine = _Eng()',
       'def assistant_engine(): return slm_engine',
     ].join('\n')
   );
 }
 
-test('local Q&A reads each passage as far as the panel sends it', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-agentp-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fakeAgentP(dir);
-  process.env.RAT_AGENTP_HOME = dir;
-  delete process.env.RAT_AGENTP_PYTHON_BIN;
+// RAT_AGENTP_HOME is read once, when localPythonAi.ts loads: one fake Agent-P for the whole file.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-agentp-'));
+fakeAgentP(dir);
+process.env.RAT_AGENTP_HOME = dir;
+delete process.env.RAT_AGENTP_PYTHON_BIN;
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('local Q&A reads each passage as far as the panel sends it', async () => {
   const { createLocalPythonAiHelpers } = await import('./localPythonAi.ts');
   const { tryLocalPythonAsk } = createLocalPythonAiHelpers('python3');
   const text = `${'filler words on the page. '.repeat(100)}ANSWER-AT-PAGE-END`; // ~2620 characters
@@ -43,4 +46,18 @@ test('local Q&A reads each passage as far as the panel sends it', async (t) => {
   const res = await tryLocalPythonAsk('where is the answer?', [{ docId: 'd', docName: 'a.pdf', pageNumber: 2, text }]);
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(res.ok && res.data.found, true);
+});
+
+// A small model that wrote "primarySourceIndex": "Source 2" made the whole answer fail with
+// "invalid literal for int()", and the panel showed that as the local engine's error.
+test('local Q&A keeps an answer whose source index the model wrote as text', async () => {
+  const { createLocalPythonAiHelpers } = await import('./localPythonAi.ts');
+  const { tryLocalPythonAsk } = createLocalPythonAiHelpers('python3');
+  const passages = [
+    { docId: 'd', docName: 'a.pdf', pageNumber: 1, text: 'first page' },
+    { docId: 'd', docName: 'a.pdf', pageNumber: 2, text: 'SOURCE-AS-TEXT second page' },
+  ];
+  const res = await tryLocalPythonAsk('which page?', passages);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal(res.ok && res.data.primarySourceIndex, 1);
 });
