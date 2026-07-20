@@ -173,8 +173,9 @@ def _cmd_review(line: str, ctx: CommandContext) -> CommandResult | None:
 
 
 def _git_out(cwd, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False,
-                          stdin=subprocess.DEVNULL, timeout=60)
+    # errors="replace": a Latin-1 file in the diff made /diff, /review and /commit fail with UnicodeDecodeError
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=False, stdin=subprocess.DEVNULL, timeout=60)
 
 
 def review_diff(cwd, max_new_files: int = 20) -> str:

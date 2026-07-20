@@ -311,3 +311,22 @@ def test_env_edit_with_a_missing_editor_says_so(ctx, monkeypatch, capsys) -> Non
     dispatch_command("/env edit", ctx)
     out = capsys.readouterr().out
     assert "editor not found: no-such-editor-r9" in out and "failed" not in out
+
+
+def _git_repo(path: Path) -> None:
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    (path / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "i"], cwd=path, check=True)
+
+
+def test_diff_and_review_show_a_file_that_is_not_utf8(ctx, capsys) -> None:
+    _git_repo(ctx.cwd)
+    (ctx.cwd / "a.py").write_bytes(b"x = 'caf\xe9'\n")
+    dispatch_command("/diff", ctx)
+    out = capsys.readouterr().out
+    assert "failed" not in out and "a.py" in out
+    res = dispatch_command("/review", ctx)
+    assert res.inline_prompt and "a.py" in res.inline_prompt
