@@ -500,3 +500,15 @@ def test_archiving_a_chat_with_queued_prompts_says_they_wait_there(ctx, capsys) 
     dispatch_command("/archive", ctx)
     out = capsys.readouterr().out
     assert "archived" in out and "2 queued prompts" in out and "/unarchive" in out
+
+
+@pytest.mark.parametrize("env,colored", [({"TERM": "dumb"}, False), ({"TERM": "dumb", "FORCE_COLOR": "1"}, True), ({"TERM": "xterm-256color"}, True)])
+def test_a_dumb_terminal_gets_no_colour_codes(env, colored) -> None:
+    import os
+    import subprocess
+    import sys
+
+    base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "TERM")}
+    out = subprocess.run([sys.executable, "-c", "from rat.style import C_OK; print(repr(C_OK))"],
+                         env={**base, **env}, capture_output=True, text=True, check=True).stdout
+    assert ("\\x1b" in out) is colored

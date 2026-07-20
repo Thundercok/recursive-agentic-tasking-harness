@@ -9,14 +9,17 @@ Styles are named by role, not by color, so a restyle is a change to this file al
     C_RULE    separators           C_ACCENT  the active thing, prompts, info
     C_ARCH / C_ASK                 mode colors, reused for secondary labels
 
-Set NO_COLOR (https://no-color.org) to turn every style into an empty string.
+Set NO_COLOR (https://no-color.org) to turn every style into an empty string; TERM=dumb does
+the same unless FORCE_COLOR is set.
 This module imports nothing from rat, so anything (health.py, token_diet.py) can use it.
 """
 from __future__ import annotations
 
 import os
 
-ENABLED: bool = not os.environ.get("NO_COLOR")
+ENABLED: bool = not os.environ.get("NO_COLOR") and (
+    os.environ.get("TERM") != "dumb" or bool(os.environ.get("FORCE_COLOR"))
+)
 
 
 def _sgr(code: str) -> str:
