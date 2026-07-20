@@ -240,6 +240,8 @@ def _arg_choices(cmd: str) -> tuple[str, ...]:
         "/fix-chat": ("health", "trim", "rewind", "handoff", "plan"), "/env": ("set", "rm", "edit"),
         "/state": ("+rule", "+dec", "+task", "done"), "/p": ("add", "rm"), "/log": ("all",),
         "/cost": ("backfill", "resets"), "/brainstorm": ("back", "promote"),
+        "/router": ("stats", "order", "shadow", "learned", "fit", "reset"),
+        "/ladder": ("big", "small", "off", "top", "ask", "cap", "calls", "forget", "reset"), "/replay": ("prompt", "tools", "diff"),
         "/help": tuple(c[1:] for c, _ in SLASH_COMMANDS if " " not in c),
     }.get(cmd, ())
 

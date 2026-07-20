@@ -471,3 +471,13 @@ def test_folder_browser_survives_a_folder_that_vanished(tmp_path) -> None:
     gone = tmp_path / "gone"
     rows = _browse_items(gone)
     assert rows[0][0] == "__SELECT__" and all(k in ("__SELECT__", "__UP__") for k, _ in rows)
+
+
+@pytest.mark.parametrize("line,want", [("/router sh", "shadow"), ("/router ", "fit"), ("/ladder sm", "small"), ("/ladder ", "cap"), ("/replay di", "diff")])
+def test_tab_completes_the_words_router_ladder_and_replay_take(line, want) -> None:
+    from prompt_toolkit.document import Document
+
+    from rat.commands.helpers import _build_completer
+
+    got = [c.text for c in _build_completer().get_completions(Document(line), None)]
+    assert want in got
