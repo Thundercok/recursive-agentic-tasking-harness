@@ -1,10 +1,32 @@
+import fs from 'node:fs';
 import { killGroup, spawnGroup } from './childGroups.ts';
 import { ROOT_DIR } from './env.ts';
 
 // Local Q&A and translation are Agent-P features, not RAT's. They run in Agent-P's Python
 // (RAT_AGENTP_PYTHON_BIN, run from RAT_AGENTP_HOME). If Agent-P is absent the import fails, the helper
 // reports ok:false, and the routes fall back to Gemini or answer 503.
-const RAT_AGENTP_HOME = process.env.RAT_AGENTP_HOME?.trim() || ROOT_DIR;
+function agentpHome(): string {
+  return process.env.RAT_AGENTP_HOME?.trim() || ROOT_DIR;
+}
+
+/**
+ * Why the local helper cannot start, in words. A missing RAT_AGENTP_HOME made spawn fail with
+ * "spawn python3 ENOENT", which reads as python3 missing.
+ */
+function homeProblem(home: string): string | null {
+  try {
+    if (fs.statSync(home).isDirectory()) return null;
+  } catch {
+    // missing
+  }
+  return `RAT_AGENTP_HOME=${home} is not a folder; point it at the Agent-P checkout`;
+}
+
+function spawnProblem(err: NodeJS.ErrnoException, pyBin: string): string {
+  return err.code === 'ENOENT'
+    ? `${pyBin} was not found; set RAT_AGENTP_PYTHON_BIN to the Python of an Agent-P install`
+    : err.message;
+}
 
 export interface AskPassagePayload {
   docId: string;
@@ -165,9 +187,15 @@ export function createLocalPythonAiHelpers(
         }
       };
 
+      const home = agentpHome();
+      const badHome = homeProblem(home);
+      if (badHome) {
+        done({ ok: false, reason: badHome });
+        return;
+      }
       try {
         const child = spawnGroup(pyBin, ['-c', LOCAL_ASK_PY], {
-          cwd: RAT_AGENTP_HOME,
+          cwd: home,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
         });
 
@@ -183,7 +211,7 @@ export function createLocalPythonAiHelpers(
         });
         child.on('error', (err) => {
           clearTimeout(timer);
-          done({ ok: false, reason: err.message });
+          done({ ok: false, reason: spawnProblem(err, pyBin) });
         });
         child.on('close', () => {
           clearTimeout(timer);
@@ -236,9 +264,15 @@ export function createLocalPythonAiHelpers(
         }
       };
 
+      const home = agentpHome();
+      const badHome = homeProblem(home);
+      if (badHome) {
+        done({ ok: false, reason: badHome });
+        return;
+      }
       try {
         const child = spawnGroup(pyBin, ['-c', LOCAL_TRANSLATE_PY], {
-          cwd: RAT_AGENTP_HOME,
+          cwd: home,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
         });
 
@@ -254,7 +288,7 @@ export function createLocalPythonAiHelpers(
         });
         child.on('error', (err) => {
           clearTimeout(timer);
-          done({ ok: false, reason: err.message });
+          done({ ok: false, reason: spawnProblem(err, pyBin) });
         });
         child.on('close', () => {
           clearTimeout(timer);
