@@ -94,7 +94,15 @@ def parse_token_amount(raw: str) -> int | None:
     return res if res > 0 else None
 
 
+# Turns RAT writes itself, with no model call behind them: the /trim and /handoff summaries and a subchat's
+# result card (the subchat's own calls are counted in its own chat). /trim added 400+ tokens to a budget it was
+# meant to relieve.
+_NO_SPEND_AGENTS = frozenset({"trim", "handoff", "subchat"})
+
+
 def _turn_tokens(t) -> int:
+    if t.agent in _NO_SPEND_AGENTS:
+        return 0
     if isinstance(t.tokens, int) and t.tokens > 0:
         return t.tokens
     if isinstance(t.breakdown, dict) and isinstance(t.breakdown.get("total"), int):
