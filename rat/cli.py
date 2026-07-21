@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -143,9 +144,26 @@ def cmd_vitals(engine: WakeupEngine) -> int:
     return 0
 
 
+def _stdin_text(task_given: bool) -> str:
+    """What was piped or redirected into `rat run`. With a task on the command line, stdin is read only when it is a
+    pipe or a file: an IDE, CI runner or parent process often leaves rat a socket nobody writes to or closes."""
+    stream = sys.stdin
+    if stream is None:
+        return ""
+    try:
+        if stream.isatty():
+            return ""
+        mode = os.fstat(stream.fileno()).st_mode
+    except (OSError, ValueError):
+        return ""
+    if task_given and not (stat.S_ISFIFO(mode) or stat.S_ISREG(mode)):
+        return ""
+    return stream.read().strip()
+
+
 def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
-    piped = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
+    piped = _stdin_text(bool(task))
     if piped:
         task = f"{task}\n\nStdin:\n{piped}" if task else piped
     if not task:
