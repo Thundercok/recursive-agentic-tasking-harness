@@ -53,6 +53,31 @@ WHAT = {
     "RAT_ALLOWED_HOSTS": "Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`.",
     "RAT_AGENTP_PYTHON_BIN": "Web Desk: Python with Agent-P installed, for `/api/ask` and `/api/translate`.",
     "RAT_AGENTP_HOME": "Web Desk: Agent-P checkout used as the working directory for those routes.",
+    "RAT_FIX_CHECK": "`0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn "
+                     "to fix it.",
+    "RAT_ESCALATE_CHECK": "`0`: when the fix turn fails the check too, do not try once more on another lane.",
+    "RAT_LOOP_TOKEN_BUDGET": "No escalation to another lane once a turn's attempts spent this many tokens. "
+                             "Default `400000`.",
+    "RAT_CLAUDE_HELPERS": "`0` stops giving Claude its cheap helper subagents (`--agents`).",
+    "RAT_CLAUDE_MCP": "`1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`.",
+    "RAT_CLAUDE_USER": "`1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept).",
+    "RAT_CLAUDE_STREAM_INPUT": "`0` stops sending a message you type during a Claude turn into that running turn.",
+    "RAT_TURN_TOKEN_CAP": "Safety stop: tokens one turn may use (default 200k/500k/1M by task size; `0` disables). "
+                          "Enforced on agy turns.",
+    "RAT_MAX_MODEL_CALLS": "Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). "
+                           "Enforced on agy turns.",
+    "RAT_CONTEXT_POLICY": "`0` stops rat from starting a fresh agent conversation when resuming the old one would "
+                          "cost more (idle cache, bloated thread).",
+    "RAT_CACHE_TTL_SECONDS": "How long an idle agent conversation counts as cached. Default `3600` for Claude, "
+                             "`300` for other lanes.",
+    "RAT_ROTATE_TOKENS": "Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never.",
+    "RAT_SUB_ROTATE_TOKENS": "The same for a sub-chat. Default `30000`.",
+    "RAT_BRAINSTORM_ROTATE_TOKENS": "The same for a brainstorm chat. Default `40000`.",
+    "RAT_BANDIT_COST": "Learned router: how much a lane's token cost counts against its success rate. Default `0.3`.",
+    "RAT_BANDIT_DECAY": "Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`.",
+    "RAT_ANTIGRAVITY_BRAIN_DIRS": "Folders with Antigravity transcripts for the quota estimate (`:`-separated), "
+                                  "when they are not in the usual places.",
+    "RAT_PREPAID_BALANCE_TOKENS": "Web Desk: token balance its prepaid meter starts from. Default `250000`.",
     "WAKEUP_REPLY_STYLE": "Text put before every agent prompt (answer-first, short replies by default); "
                           "set it empty to send none.",
     "WAKEUP_NO_DIET": "`1` turns the token diet (slicing, radar, log compression) off.",
@@ -60,6 +85,19 @@ WHAT = {
     "WAKEUP_LIVE_STEPS": "`1` prints every tool call in the scrollback as it happens.",
     "WAKEUP_NO_TITLE": "`1` stops rat from setting the terminal title.",
     "WAKEUP_NO_QUOTA_SYNC": "`1` stops the background Antigravity quota sync.",
+}
+# Not settings: rat sets these for the commands it starts (hooks, jobs, the Web Desk's Python and debug terminal).
+SET_BY_RAT = {
+    "RAT_AGENT": "Hooks: the lane that ran the turn.",
+    "RAT_VERDICT": "Hooks: the turn's verdict (`verified`, `low` or `rejected`).",
+    "RAT_HOOK_EVENT": "Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`).",
+    "RAT_JOBS_DIR": "Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`).",
+    "RAT_JOB_PROJECT": "Jobs: the project of the chat that started the job.",
+    "RAT_JOB_CHAT": "Jobs: the chat the result is sent back to.",
+    "RAT_JOB_OWNER": "Jobs: the rat process that started the job.",
+    "RAT_EMIT_EVENTS": "Web Desk: makes `python -m rat` stream its progress as events.",
+    "RAT_DEV_GEMINI_URL": "Web Desk debug terminal: the local Gemini proxy it gives the shell.",
+    "RAT_DEV_GEMINI_TOKEN": "Web Desk debug terminal: the token for that proxy.",
 }
 HEAD = "| Variable | What it does | Read in |\n|:---|:---|:---|\n"
 
@@ -75,21 +113,26 @@ def _scan() -> dict[str, set[str]]:
 
 def _row(v: str, files: set[str]) -> str:
     shown = ", ".join(f"`{f}`" for f in sorted(files)[:3]) + (" …" if len(files) > 3 else "")
-    return f"| `{v}` | {WHAT.get(v, '')} | {shown} |"
+    return f"| `{v}` | {WHAT.get(v) or SET_BY_RAT.get(v, '')} | {shown} |"
 
 
 def render() -> str:
     where = _scan()
-    current = [_row(v, fs) for v, fs in sorted(where.items()) if v.startswith("RAT_")]
+    current = [_row(v, fs) for v, fs in sorted(where.items()) if v.startswith("RAT_") and v not in SET_BY_RAT]
+    set_by_rat = [_row(v, fs) for v, fs in sorted(where.items()) if v in SET_BY_RAT]
     # A WAKEUP_X with a RAT_X twin is an alias: the RAT_ row covers it.
     older = [_row(v, fs) for v, fs in sorted(where.items())
              if v.startswith("WAKEUP_") and "RAT_" + v[len("WAKEUP_"):] not in where]
     text = ("# Configuration\n\nGenerated by `tools/gen_config_doc.py`; do not edit by hand.\n"
-            "Environment variables the code reads. Switches are on unless set to `0`, `false`, `no` or `off`.\n"
+            "Environment variables the code reads. For an on/off setting, `0` turns it off (some also take `false`, "
+            "`no` or `off`, but only `0` works for every one).\n"
             "Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), the old name is read "
             "only when the new one is unset.\n\n" + HEAD + "\n".join(current) + "\n")
     if older:
         text += "\n## Older names\n\nSettings that still have only their `WAKEUP_*` name.\n\n" + HEAD + "\n".join(older) + "\n"
+    if set_by_rat:
+        text += ("\n## Set by rat\n\nNot settings: rat puts these in the environment of the hooks, jobs and processes "
+                 "it starts, so they can read them.\n\n" + HEAD + "\n".join(set_by_rat) + "\n")
     return text
 
 

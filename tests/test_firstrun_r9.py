@@ -446,3 +446,44 @@ def test_installer_uninstall_removes_only_its_launcher(tmp_path: Path):
     (bin_dir / "rat").write_text("#!/bin/sh\necho someone else's rat\n")
     out = _install(tmp_path, "--uninstall", RAT_BIN_DIR=str(bin_dir))
     assert out.returncode != 0 and (bin_dir / "rat").exists()
+
+
+def _config_doc():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen_config_doc", ROOT / "tools" / "gen_config_doc.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.render()
+
+
+def _doc_sections(text: str) -> dict[str, dict[str, str]]:
+    """{section heading ('' for the first table): {variable: its description}}."""
+    out: dict[str, dict[str, str]] = {}
+    section = ""
+    for ln in text.splitlines():
+        if ln.startswith("## "):
+            section = ln[3:].strip()
+        elif ln.startswith("| `"):
+            out.setdefault(section, {})[ln.split("`")[1]] = ln.split("|")[2].strip()
+    return out
+
+
+def test_config_doc_keeps_values_rat_sets_for_hooks_and_jobs_out_of_the_settings():
+    secs = _doc_sections(_config_doc())
+    settings = secs[""]
+    for name in ("RAT_AGENT", "RAT_VERDICT", "RAT_HOOK_EVENT", "RAT_JOB_CHAT", "RAT_JOB_OWNER", "RAT_EMIT_EVENTS"):
+        assert name not in settings, name
+        assert any(name in rows and rows[name] for rows in secs.values()), name
+
+
+def test_config_doc_describes_the_check_retry_and_claude_switches():
+    settings = _doc_sections(_config_doc())[""]
+    for name in ("RAT_FIX_CHECK", "RAT_ESCALATE_CHECK", "RAT_CLAUDE_HELPERS", "RAT_CLAUDE_MCP", "RAT_CLAUDE_USER",
+                 "RAT_TURN_TOKEN_CAP", "RAT_MAX_MODEL_CALLS", "RAT_CONTEXT_POLICY", "RAT_CACHE_TTL_SECONDS"):
+        assert len(settings[name]) > 10, name
+
+
+def test_config_doc_does_not_promise_false_or_off_for_every_switch():
+    head = _config_doc().split("| Variable")[0]
+    assert "Switches are on unless set to `0`, `false`, `no` or `off`" not in head
