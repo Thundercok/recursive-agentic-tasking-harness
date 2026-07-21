@@ -395,3 +395,54 @@ def test_relative_state_dir_warning_names_the_variable_that_was_set(tmp_path: Pa
     monkeypatch.setenv("WAKEUP_STATE_DIR", "relstate")
     w = " ".join(load_config().warnings)
     assert "WAKEUP_STATE_DIR='relstate'" in w and "RAT_STATE_DIR='relstate'" not in w
+
+
+INSTALLER = ROOT / "tools" / "install_rat.sh"
+
+
+def _install(tmp_path: Path, *args: str, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "HOME": str(tmp_path / "home"), **extra}
+    (tmp_path / "home").mkdir(exist_ok=True)
+    return subprocess.run(["sh", str(INSTALLER), *args], env=env, capture_output=True, text=True,
+                          cwd=str(cwd or tmp_path), check=False)
+
+
+@POSIX
+@pytest.mark.parametrize("given, where", [("relbin", "work/relbin"), ("~/mybin", "home/mybin")])
+def test_installer_bin_dir_is_made_absolute(tmp_path: Path, given: str, where: str):
+    work = tmp_path / "work"
+    work.mkdir()
+    out = _install(tmp_path, cwd=work, RAT_BIN_DIR=given)
+    assert out.returncode == 0, out.stderr
+    target = tmp_path / where / "rat"
+    assert target.is_file(), out.stdout
+    assert not (work / "~").exists()
+    assert f"installed: {target}" in out.stdout
+    if "add to PATH" in out.stdout:
+        assert f'export PATH="{target.parent}:' in out.stdout
+
+
+@POSIX
+def test_launcher_of_a_moved_checkout_says_what_to_do(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    assert _install(tmp_path, RAT_BIN_DIR=str(bin_dir)).returncode == 0
+    launcher = bin_dir / "rat"
+    launcher.write_text(launcher.read_text().replace(str(ROOT), str(tmp_path / "gone")))
+    out = subprocess.run([str(launcher), "status"], capture_output=True, text=True, check=False,
+                         env={**os.environ, "HOME": str(tmp_path / "home")})
+    assert out.returncode != 0
+    assert "not found" not in out.stderr or "install_rat.sh" in out.stderr
+    assert "install_rat.sh" in out.stderr and str(tmp_path / "gone") in out.stderr
+
+
+@POSIX
+def test_installer_uninstall_removes_only_its_launcher(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    assert _install(tmp_path, RAT_BIN_DIR=str(bin_dir)).returncode == 0
+    out = _install(tmp_path, "--uninstall", RAT_BIN_DIR=str(bin_dir))
+    assert out.returncode == 0, out.stderr
+    assert not (bin_dir / "rat").exists()
+    assert "state" in out.stdout  # says what it left behind
+    (bin_dir / "rat").write_text("#!/bin/sh\necho someone else's rat\n")
+    out = _install(tmp_path, "--uninstall", RAT_BIN_DIR=str(bin_dir))
+    assert out.returncode != 0 and (bin_dir / "rat").exists()
