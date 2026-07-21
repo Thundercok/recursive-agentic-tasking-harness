@@ -75,15 +75,32 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     (p): p is WorkspaceProject =>
       Boolean(p && typeof p === 'object' && typeof (p as WorkspaceProject).id === 'string')
   );
-  const conversations = repairInterruptedReplies(obj.conversations.filter(
-    (c): c is WorkspaceConversation =>
-      Boolean(
-        c &&
-          typeof c === 'object' &&
-          typeof (c as WorkspaceConversation).id === 'string' &&
-          Array.isArray((c as WorkspaceConversation).messages)
+  const projectIdSet = new Set(projects.map((p) => p.id));
+  const conversations = repairInterruptedReplies(
+    obj.conversations
+      .filter(
+        (c): c is WorkspaceConversation =>
+          Boolean(
+            c &&
+              typeof c === 'object' &&
+              typeof (c as WorkspaceConversation).id === 'string' &&
+              Array.isArray((c as WorkspaceConversation).messages)
+          )
       )
-  ));
+      .map((c) => ({
+        ...c,
+        // A thread of a project that is not in the file was invisible in every project's list.
+        projectId: projectIdSet.has(c.projectId) ? c.projectId : projects[0]?.id ?? c.projectId,
+        // A null or text-less message crashed the thread view and the next send.
+        messages: c.messages.filter(
+          (m) =>
+            Boolean(m && typeof m === 'object') &&
+            typeof m.id === 'string' &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.content === 'string'
+        ),
+      }))
+  );
   if (projects.length === 0 || conversations.length === 0) return null;
 
   const activeProjectId =
