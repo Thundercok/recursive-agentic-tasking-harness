@@ -23,16 +23,22 @@ export function foldedIncludes(text: string, query: string): boolean {
   return !q || foldVietnamese(text).includes(q);
 }
 
+// Chinese and Japanese are written without spaces: each character is a word for search purposes.
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const WORD_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+/gu;
+
+/** Words of any script (Cyrillic, Greek, CJK…), accent-folded; it used to keep only a-z and 0-9. */
 export function tokenize(input: string, dropStopWords = true): string[] {
   const folded = foldVietnamese(input);
-  const raw = folded.match(/[a-z0-9]+/g) ?? [];
+  const raw = folded.match(WORD_RE) ?? [];
   if (!dropStopWords) return raw;
-  const filtered = raw.filter((tok) => tok.length >= 2 && !STOP_WORDS.has(tok));
-  return filtered.length > 0 ? filtered : raw.filter((tok) => tok.length >= 2);
+  const longEnough = (tok: string) => tok.length >= 2 || CJK_RE.test(tok);
+  const filtered = raw.filter((tok) => longEnough(tok) && !STOP_WORDS.has(tok));
+  return filtered.length > 0 ? filtered : raw.filter(longEnough);
 }
 
 function charNgrams(input: string, n = 3): Map<string, number> {
-  const clean = foldVietnamese(input).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = foldVietnamese(input).replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const counts = new Map<string, number>();
   if (clean.length < n) {
     if (clean.length > 0) counts.set(clean, 1);
