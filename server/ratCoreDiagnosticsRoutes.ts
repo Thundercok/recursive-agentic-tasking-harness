@@ -337,7 +337,15 @@ export function registerRatCoreDiagnosticsRoutes(
       'if not target.is_file():',
       '    print(json.dumps({"ok": False, "error": "Raw log not found"}))',
       '    sys.exit(0)',
-      'raw = json.loads(target.read_text(encoding="utf-8", errors="ignore"))',
+      // A log cut short came back as "json.decoder.JSONDecodeError: Expecting value ..." with 200.
+      'try:',
+      '    raw = json.loads(target.read_text(encoding="utf-8", errors="ignore"))',
+      'except ValueError as exc:',
+      '    raw = exc',
+      'if not isinstance(raw, dict):',
+      '    why = f"it is not valid JSON ({raw})" if isinstance(raw, ValueError) else "it is not a JSON object"',
+      '    print(json.dumps({"ok": False, "unreadable": True, "error": f"Raw log for task {task_id} cannot be read: {why}. File: {target}"}, ensure_ascii=False))',
+      '    sys.exit(0)',
       'print(json.dumps({',
       '    "ok": True,',
       '    "task_id": raw.get("task_id", task_id),',
@@ -358,7 +366,11 @@ export function registerRatCoreDiagnosticsRoutes(
       res.json({ ok: false, error: result.reason });
       return;
     }
-    const data = result.data as { ok?: boolean; error?: unknown };
+    const data = result.data as { ok?: boolean; error?: unknown; unreadable?: unknown };
+    if (data.ok === false && data.unreadable === true) {
+      res.status(500).json({ ok: false, error: data.error });
+      return;
+    }
     if (data.ok === false && data.error === 'Raw log not found') {
       res.status(404).json({ ...data, error: `Raw log not found for task "${taskId}" (it may have been pruned).` });
       return;
