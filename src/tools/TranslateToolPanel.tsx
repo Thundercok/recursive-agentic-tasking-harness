@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { TranslationRecord } from '../types';
-import { formatTranslationSourceLabel, requestTranslation } from '../engine/translateBridge';
+import { formatTranslationSourceLabel, requestTranslation, translationNoteTitle } from '../engine/translateBridge';
 import { TranslateWorkspace } from '../components/TranslateWorkspace';
 import type { ToolHostBridge } from './registry';
 
@@ -78,7 +78,7 @@ export function TranslateToolPanel({ initialText = '', host }: TranslateToolPane
           }}
           onSaveToNotes={(rec) => {
             host.saveQuickNote(
-              `Translation (${rec.direction === 'en-vi' ? 'EN → VI' : 'VI → EN'})`,
+              translationNoteTitle(rec),
               `${rec.translatedText}\n\n---\nSource:\n${rec.sourceText}`,
               ['Translation']
             );
