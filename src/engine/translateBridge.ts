@@ -64,3 +64,23 @@ export async function requestTranslation(
     createdAt: new Date().toISOString().slice(0, 10),
   };
 }
+
+/**
+ * Source text after the direction swap: the translation becomes the source, and a second swap brings the original
+ * back. It always put the translation in, so swapping twice left Vietnamese text under English → Vietnamese.
+ */
+export function swapTranslationSource(currentSource: string, record: TranslationRecord | null): string {
+  if (!record?.translatedText) return currentSource;
+  const cur = currentSource.trim();
+  if (cur === record.sourceText.trim()) return record.translatedText;
+  if (cur === record.translatedText.trim()) return record.sourceText;
+  return currentSource;
+}
+
+/** Note title for a saved translation: the direction and the start of the text, so saved ones can be told apart. */
+export function translationNoteTitle(record: Pick<TranslationRecord, 'direction' | 'sourceText'>): string {
+  const dir = record.direction === 'en-vi' ? 'EN → VI' : 'VI → EN';
+  const words = Array.from(record.sourceText.replace(/\s+/g, ' ').trim());
+  const snippet = words.length > 48 ? `${words.slice(0, 48).join('').trimEnd()}…` : words.join('');
+  return snippet ? `${dir}: ${snippet}` : `Translation (${dir})`;
+}

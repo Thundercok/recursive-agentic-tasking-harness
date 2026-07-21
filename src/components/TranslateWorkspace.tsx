@@ -11,6 +11,7 @@ import {
 import type { TranslationRecord } from '../types';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { copyFeedbackLabel } from '../engine/clipboard';
+import { swapTranslationSource } from '../engine/translateBridge';
 
 interface TranslateWorkspaceProps {
   sourceText: string;
@@ -62,9 +63,7 @@ export function TranslateWorkspace({
   function handleSwap() {
     const nextDir = direction === 'en-vi' ? 'vi-en' : 'en-vi';
     onChangeDirection(nextDir);
-    if (activeRecord?.translatedText) {
-      onChangeSource(activeRecord.translatedText);
-    }
+    onChangeSource(swapTranslationSource(sourceText, activeRecord));
   }
 
   async function handleSubmit(e: React.FormEvent) {
