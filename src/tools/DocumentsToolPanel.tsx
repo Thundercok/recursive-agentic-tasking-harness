@@ -52,6 +52,7 @@ export function DocumentsToolPanel({
   } | null>(null);
   const [qaError, setQaError] = useState<string | null>(null);
   const [pageReader, setPageReader] = useState<PageReaderState | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -364,14 +365,37 @@ export function DocumentsToolPanel({
                   · {doc.pages.length}p
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleDeleteDoc(doc.id)}
-                aria-label={`Delete ${doc.name}`}
-                className="rounded p-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              {/* One click used to drop an indexed document for good; ask first, as threads and notes do. */}
+              {confirmDeleteId === doc.id ? (
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDeleteDoc(doc.id);
+                      setConfirmDeleteId(null);
+                    }}
+                    className="font-medium text-[var(--danger)] hover:underline cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(doc.id)}
+                  aria-label={`Delete ${doc.name}`}
+                  className="rounded p-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           ))
         )}
