@@ -2,6 +2,22 @@ import type { DocumentPage, SearchHit, WorkspaceDocument } from '../types';
 
 export const MAX_PDF_PAGES = 60;
 
+/** Cut text into pieces of at most `max` characters, at a line break or a space when there is one. */
+function chunkText(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    const window = rest.slice(0, max);
+    let cut = window.lastIndexOf('\n');
+    if (cut < max / 2) cut = window.lastIndexOf(' ');
+    if (cut < max / 2) cut = max;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 export function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentPage[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
@@ -23,21 +39,25 @@ export function splitTextIntoPages(text: string, charsPerPage = 1600): DocumentP
   }
   if (current.length > 0) mdSections.push(current.join('\n'));
   if (mdSections.length > 1) {
-    return mdSections
-      .map((section, idx) => {
-        const lines = section.trim().split('\n');
-        const headingLine = lines[0]?.startsWith('#') ? lines[0].replace(/^#+\s*/, '').trim() : undefined;
-        const body = headingLine ? lines.slice(1).join('\n').trim() : section.trim();
-        return {
-          pageNumber: idx + 1,
-          heading: headingLine ?? `Section ${idx + 1}`,
-          text: body || section.trim(),
-        };
-      })
-      .filter((p) => p.text.length > 0);
+    // A long section is split so search and Q&A (which reads at most ~3000 characters of a page) see all of it.
+    const pages: DocumentPage[] = [];
+    mdSections.forEach((section, idx) => {
+      const lines = section.trim().split('\n');
+      const headingLine = lines[0]?.startsWith('#') ? lines[0].replace(/^#+\s*/, '').trim() : undefined;
+      const body = headingLine ? lines.slice(1).join('\n').trim() : section.trim();
+      const heading = headingLine ?? `Section ${idx + 1}`;
+      const text = body || section.trim();
+      if (!text) return;
+      const parts = text.length > charsPerPage * 1.75 ? chunkText(text, charsPerPage) : [text];
+      parts.forEach((part, k) => {
+        pages.push({ pageNumber: pages.length + 1, heading: k === 0 ? heading : `${heading} (cont. ${k + 1})`, text: part });
+      });
+    });
+    return pages;
   }
 
-  const paragraphs = normalized.split(/\n{2,}/);
+  // A paragraph longer than a page (a log or CSV with no blank lines) is cut into page-sized pieces.
+  const paragraphs = normalized.split(/\n{2,}/).flatMap((para) => chunkText(para, charsPerPage));
   const pages: DocumentPage[] = [];
   let buffer = '';
   let pageNumber = 1;
