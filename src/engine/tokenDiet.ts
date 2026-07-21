@@ -507,6 +507,12 @@ export function looksLikeLogText(text: string): boolean {
     // A few very long lines is a log blob, unless they are paragraphs of prose (an article pasted to summarize).
     return lines.some((ln) => ln.length > 600 && !looksLikeProseLine(ln));
   }
+  // Mostly sentences (a design doc that mentions "failed" now and then) is writing, not a log to cut.
+  const sample = lines.slice(0, 120).map((ln) => ln.trim()).filter(Boolean);
+  const sentences = sample.filter(
+    (ln) => ln.split(/\s+/).length >= 8 && /[.!?…]["'”)]?$/.test(ln) && !ln.includes('\x1b[')
+  ).length;
+  if (sample.length > 0 && sentences / sample.length >= 0.5) return false;
   let signals = 0;
   for (const ln of lines.slice(0, 120)) {
     if (
