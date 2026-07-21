@@ -296,7 +296,11 @@ export interface DebugTerminalPtyHandles {
   attachWebSocket: (server: HttpServer) => () => void;
 }
 
-export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHandles {
+export function registerDebugTerminalPtyRoutes(
+  app: Express,
+  opts: { idleTimeoutMs?: number; reapEveryMs?: number } = {}
+): DebugTerminalPtyHandles {
+  const idleTimeoutMs = opts.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   const sessions = new Map<string, PtySession>();
   const devProxyToken = crypto.randomBytes(24).toString('hex');
 
@@ -356,11 +360,13 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
   const reaper = setInterval(() => {
     const now = Date.now();
     for (const [id, sess] of sessions.entries()) {
-      if (now - sess.lastActivityAt > IDLE_TIMEOUT_MS) {
-        teardownSession(id, `This shell was closed after ${IDLE_TIMEOUT_MS / 60_000} minutes with no input or output.`);
+      // A shell someone has open (a long build, a quiet `sleep`) is not idle; only one nobody watches is.
+      const watched = !sess.exited && sess.clients.size + sess.wsClients.size > 0;
+      if (!watched && now - sess.lastActivityAt > idleTimeoutMs) {
+        teardownSession(id, `This shell was closed after ${Math.round(idleTimeoutMs / 60_000)} minutes with no input or output.`);
       }
     }
-  }, 60_000);
+  }, opts.reapEveryMs ?? 60_000);
   reaper.unref();
 
   // The terminal is a shell with no login. A dev desk opened to the network (HOST=0.0.0.0 plus
@@ -587,6 +593,7 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     res.on('close', () => {
       clearInterval(keepalive);
       session.clients.delete(res);
+      session.lastActivityAt = Date.now();
     });
   });
 
@@ -813,6 +820,7 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
 
         ws.on('close', () => {
           session.wsClients.delete(ws);
+          session.lastActivityAt = Date.now();
         });
       });
     };
