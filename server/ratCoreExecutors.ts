@@ -430,8 +430,10 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
             processLine(stdoutBuf);
           }
           try {
-            const parsed = JSON.parse(lastNonEventLine) as T;
-            done({ ok: true, data: parsed });
+            const parsed = JSON.parse(lastNonEventLine) as unknown;
+            // Same rule as runRatCorePython: the result is one JSON object, not a bare number or list.
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+            done({ ok: true, data: parsed as T });
           } catch {
             done({
               ok: false,
