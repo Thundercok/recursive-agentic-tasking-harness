@@ -28,6 +28,7 @@ import {
   computeRouteHint,
   consumeChatSseStream,
   describeStreamFailure,
+  emptyReplyError,
   loadComposerDraft,
   saveComposerDraft,
   markReplyStopped,
@@ -739,9 +740,12 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         });
 
         const seconds = Number(((Date.now() - startedAt) / 1000).toFixed(2));
-        updateMessageInConversation(convId, assistantId, (m) => ({
+        updateMessageInConversation(convId, assistantId, (msg) => {
+          const emptyError = emptyReplyError(streamResult.accumulated || msg.content, msg.error);
+          const m = emptyError ? { ...msg, error: emptyError } : msg;
+          return {
           ...m,
-          content: streamResult.accumulated || m.content || '(no output)',
+          content: streamResult.accumulated || m.content || emptyError || '',
           streaming: false,
           execution: {
             stage: m.error ? 'failed' : 'completed',
@@ -764,7 +768,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               },
             ],
           },
-        }));
+          };
+        });
         void ratCore.refreshPrepaidQuota();
         void ratCore.refreshDietStatus();
       } catch (err) {

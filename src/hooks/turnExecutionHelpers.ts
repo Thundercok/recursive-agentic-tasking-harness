@@ -122,6 +122,15 @@ export function buildCoreRunExecutionTrace(opts: {
   return { answer, trace };
 }
 
+/** Placeholder older versions stored for a reply with no text; it is not something the model said. */
+export const NO_OUTPUT_TEXT = '(no output)';
+
+/** A stream that ended with no text and no error is a failed reply, not a finished one reading "(no output)". */
+export function emptyReplyError(accumulated: string, existingError: string | undefined): string | null {
+  if (accumulated.trim() || existingError) return null;
+  return 'The model sent back an empty reply. Send again, or pick another model.';
+}
+
 export function buildChatStreamPayload(opts: {
   previousMessages: ConversationMessage[];
   rawInput: string;
@@ -137,7 +146,9 @@ export function buildChatStreamPayload(opts: {
     .join('\n\n---\n\n');
 
   // A failed or empty reply is not something the assistant said: replaying it makes the model repeat the error.
-  const usable = previousMessages.filter((m) => !m.error && m.content.trim().length > 0);
+  const usable = previousMessages.filter(
+    (m) => !m.error && m.content.trim().length > 0 && !(m.role === 'assistant' && m.content === NO_OUTPUT_TEXT)
+  );
   const messages = [
     ...usable.slice(-10).map((m) => ({
       role: m.role,
