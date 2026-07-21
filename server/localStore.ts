@@ -50,10 +50,21 @@ const PREPAID_QUOTA_FILE = webStateFile('.rat_prepaid_quota.json');
 const WORKSPACE_STORE_FILE = webStateFile('.rat_workspace.json');
 const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling
 
-const DEFAULT_PREPAID_BALANCE = (() => {
-  const fromEnv = Number(process.env.RAT_PREPAID_BALANCE_TOKENS);
-  return Number.isFinite(fromEnv) && fromEnv >= 10_000 ? Math.round(fromEnv) : 250_000;
-})();
+function prepaidBalanceFromEnv(env: NodeJS.ProcessEnv): number | null {
+  const raw = env.RAT_PREPAID_BALANCE_TOKENS?.trim();
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 10_000 && n <= 50_000_000 ? Math.round(n) : null;
+}
+
+/** A value the meter cannot use was replaced by 250000 without a word. */
+export function prepaidBalanceEnvProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.RAT_PREPAID_BALANCE_TOKENS?.trim();
+  if (!raw || prepaidBalanceFromEnv(env) !== null) return null;
+  return `RAT_PREPAID_BALANCE_TOKENS="${raw}" is not a whole number of tokens between 10000 and 50000000, so the prepaid meter starts at 250000.`;
+}
+
+const DEFAULT_PREPAID_BALANCE = prepaidBalanceFromEnv(process.env) ?? 250_000;
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   const serialized = JSON.stringify(data, null, 2);

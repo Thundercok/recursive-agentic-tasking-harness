@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, MODEL, ROOT_DIR, parsePort } from './server/env.ts';
 import { geminiKeySource, getGeminiApiKey } from './server/gemini.ts';
-import { registerLocalStoreRoutes } from './server/localStore.ts';
+import { prepaidBalanceEnvProblem, registerLocalStoreRoutes } from './server/localStore.ts';
 import { registerDietRoutes } from './server/dietStore.ts';
 import {
   createRatCoreExecutors,
@@ -78,6 +78,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   if (pythonRunner?.problem) console.warn(`rat bridge: ${pythonRunner.problem}`);
   const stubProblem = stubModeEnvProblem();
   if (stubProblem) console.warn(stubProblem);
+  const balanceProblem = prepaidBalanceEnvProblem();
+  if (balanceProblem) console.warn(balanceProblem);
   const hasRatCore = hasRatCorePackage();
   const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
   // Checked once in the background: health used to call the bridge fine for a Python that does not exist.
