@@ -28,6 +28,8 @@ import type { WorkspaceSyncState } from '../engine/workspaceSync';
 import type { ExternalToolId, ExternalToolManifest } from '../tools/registry';
 import { HardwareLed } from './HardwareOrnaments';
 import { foldedIncludes } from '../engine/hybridSearch';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface WorkspaceSidebarProps {
   open: boolean;
@@ -160,7 +162,7 @@ export function WorkspaceSidebar({
             data-testid="sidebar-collapse-btn"
             onClick={onCollapse}
             aria-label="Collapse sidebar"
-            title="Collapse sidebar (⌘B)"
+            title={keyLabel('Collapse sidebar (⌘B)')}
             className="rat-sticker-btn h-7 w-7 p-0"
           >
             <PanelLeftClose className="h-3.5 w-3.5" />

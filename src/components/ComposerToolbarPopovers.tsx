@@ -14,6 +14,8 @@ import {
   type RatCoreSessionMode,
 } from '../hooks/useRatCore';
 import { HardwareLed } from './HardwareOrnaments';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 export type ComposerPopoverId = 'mode' | 'agent' | 'race' | null;
 
@@ -287,7 +289,7 @@ export function ComposerRaceControl({
           title={
             raceMode
               ? `Parallel race active (${raceLanes.join(' vs ')})`
-              : 'Toggle parallel multi-agent race (⌘⇧R)'
+              : keyLabel('Toggle parallel multi-agent race (⌘⇧R)')
           }
           className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-1.5 text-[12px] font-semibold leading-none whitespace-nowrap cursor-pointer"
         >

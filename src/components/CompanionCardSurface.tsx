@@ -3,6 +3,8 @@ import { BookOpen, FlaskConical, Maximize2, Terminal } from 'lucide-react';
 import { computeCompanionBleedGeometry } from '../engine/companionBleed';
 import { HardwareLed } from './HardwareOrnaments';
 import { SunMoonToggle } from './SunMoonToggle';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 export interface CompanionPrepaidSummary {
   usedTokens: number;
@@ -198,7 +200,7 @@ export function CompanionCardSurface({
               </h1>
               <p className="text-[12.5px] text-[var(--muted)]">
                 Ask anything, run a command with <code className="font-mono-tabular text-[var(--accent)]">/</code>, or press{' '}
-                <kbd className="rat-shortcut-keycap mx-0.5 inline-flex align-middle">⌘K</kbd>.
+                <kbd className="rat-shortcut-keycap mx-0.5 inline-flex align-middle">{keyLabel('⌘K')}</kbd>.
               </p>
             </div>
 

@@ -369,3 +369,14 @@ export function isApplePlatform(platformStr?: string): boolean {
 export function isPrimaryModifier(e: { metaKey?: boolean; ctrlKey?: boolean }, apple: boolean): boolean {
   return apple ? Boolean(e.metaKey) : Boolean(e.ctrlKey);
 }
+
+/** The ⌘/⇧ labels written for a Mac, spelled Ctrl+/Shift+ elsewhere (Windows and Linux showed ⌘K they do not have). */
+export function formatShortcutLabel(label: string, apple: boolean): string {
+  if (apple) return label;
+  return label.replace(/⌘(⇧)?/g, (_m, shift?: string) => (shift ? 'Ctrl+Shift+' : 'Ctrl+')).replace(/⇧/g, 'Shift+');
+}
+
+/** True in a browser on macOS/iOS; used to label shortcuts. */
+export function onApplePlatform(): boolean {
+  return typeof navigator === 'undefined' ? true : isApplePlatform(navigator.platform);
+}

@@ -21,6 +21,8 @@ import {
   type PaletteItem,
   type PaletteScope,
 } from '../engine/commandPalette';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface CommandPaletteProps extends BuildPaletteInput {
   open: boolean;
@@ -257,7 +259,7 @@ export function CommandPalette({
                         active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                       }`}
                     >
-                      {tab.hint}
+                      {keyLabel(tab.hint)}
                     </span>
                   )}
                 </button>
@@ -344,7 +346,7 @@ export function CommandPalette({
                       )}
                       {item.shortcut && (
                         <kbd className="rat-shortcut-keycap font-mono-tabular">
-                          {item.shortcut}
+                          {keyLabel(item.shortcut)}
                         </kbd>
                       )}
                     </div>
@@ -358,7 +360,7 @@ export function CommandPalette({
         {/* Machined keyboard footer */}
         <div className="owca-seam-t flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-elevated)]/60 px-4 py-2 font-mono-tabular text-[10.5px] text-[var(--muted)] sm:px-5">
           <span>↑↓ navigate · ↵ run · esc close</span>
-          <span>⌘K palette · ⌘P projects · ⌘O threads · ⌘/ shortcuts</span>
+          <span>{keyLabel('⌘K palette · ⌘P projects · ⌘O threads · ⌘/ shortcuts')}</span>
         </div>
       </div>
     </div>

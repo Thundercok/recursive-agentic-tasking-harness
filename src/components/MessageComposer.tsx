@@ -18,6 +18,8 @@ import {
   ComposerRaceControl,
   type ComposerPopoverId,
 } from './ComposerToolbarPopovers';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface MessageComposerProps {
   value: string;
@@ -558,8 +560,8 @@ export function MessageComposer({
                   data-testid="composer-send-btn"
                   disabled={!canSend}
                   onClick={onSubmit}
-                  aria-label={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
-                  title={`${shortcutCtx.primaryActionLabel} (${shortcutCtx.primaryShortcut})`}
+                  aria-label={`${shortcutCtx.primaryActionLabel} (${keyLabel(shortcutCtx.primaryShortcut)})`}
+                  title={`${shortcutCtx.primaryActionLabel} (${keyLabel(shortcutCtx.primaryShortcut)})`}
                   className={`rat-hand-btn rat-hand-btn-primary h-8 disabled:opacity-45 disabled:cursor-not-allowed ${
                     showAdaptiveActionText ? 'px-3 text-[12.5px]' : 'w-8 p-0'
                   }`}
@@ -568,7 +570,7 @@ export function MessageComposer({
                     <>
                       <span>{shortcutCtx.primaryActionLabel}</span>
                       <kbd className="font-mono-tabular text-[11px] opacity-85">
-                        {shortcutCtx.primaryShortcut}
+                        {keyLabel(shortcutCtx.primaryShortcut)}
                       </kbd>
                     </>
                   ) : (
@@ -609,7 +611,7 @@ export function MessageComposer({
                     </span>
                   )}
                   <kbd className="font-mono-tabular text-[10.5px] font-medium text-[var(--ink-secondary)]">
-                    {hint.keys}
+                    {keyLabel(hint.keys)}
                   </kbd>
                   <span>{hint.label}</span>
                 </span>

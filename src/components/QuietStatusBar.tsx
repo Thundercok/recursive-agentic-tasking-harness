@@ -28,6 +28,8 @@ import {
   getCorePhaseShort,
   type ActiveCoreTask,
 } from '../engine/raceProgress';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface QuietStatusBarProps {
   projectName: string;
@@ -149,7 +151,7 @@ export function QuietStatusBar({
             data-testid="sidebar-expand-btn"
             onClick={onToggleSidebar}
             aria-label="Open sidebar"
-            title="Open sidebar (⌘B)"
+            title={keyLabel('Open sidebar (⌘B)')}
             className="rat-sticker-btn h-7 w-7 shrink-0 p-0"
           >
             <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -257,11 +259,11 @@ export function QuietStatusBar({
           type="button"
           data-testid="header-palette-trigger"
           onClick={onOpenPalette}
-          title="Command palette & shortcuts (⌘K)"
+          title={keyLabel('Command palette & shortcuts (⌘K)')}
           className="rat-sticker-btn hidden h-7 gap-1.5 px-2.5 sm:inline-flex whitespace-nowrap"
         >
           <Search className="h-3 w-3 text-[var(--accent)]" />
-          <span className="font-mono-tabular text-[11px]">⌘K</span>
+          <span className="font-mono-tabular text-[11px]">{keyLabel('⌘K')}</span>
         </button>
 
         {onToggleStubMode && (

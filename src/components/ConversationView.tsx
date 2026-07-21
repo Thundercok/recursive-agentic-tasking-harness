@@ -22,6 +22,8 @@ import { RubberStamp } from './RubberStamp';
 import { YouDecideBox } from './YouDecideBox';
 import { copyTextToClipboard } from '../engine/clipboard';
 import { deriveNoteTitle } from '../engine/noteSorting';
+import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface ConversationViewProps {
   projectName: string;
@@ -138,7 +140,7 @@ export function ConversationView({
               onClick={onOpenPalette}
               className="rat-hand-btn rat-hand-btn-primary h-9 px-4 text-[13px]"
             >
-              <kbd className="font-mono-tabular text-[11px] opacity-90">⌘K</kbd>
+              <kbd className="font-mono-tabular text-[11px] opacity-90">{keyLabel('⌘K')}</kbd>
               <span>Command Palette</span>
             </button>
             <button
