@@ -99,6 +99,7 @@ export function WorkspaceSidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // Import replaces every thread and note; it ran the moment a file was picked.
   const [pendingImport, setPendingImport] = useState<File | null>(null);
+  const cancelRenameRef = useRef(false);
 
   if (!open) return null;
 
@@ -119,6 +120,11 @@ export function WorkspaceSidebar({
   }
 
   function handleCommitRename(convId: string) {
+    // Esc cancels: the input's blur on unmount must not save the half-typed title.
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      return;
+    }
     if (editingTitle.trim()) {
       onRenameConversation(convId, editingTitle);
     }
@@ -282,6 +288,15 @@ export function WorkspaceSidebar({
                       value={editingTitle}
                       onChange={(e) => setEditingTitle(e.target.value)}
                       onBlur={() => handleCommitRename(conv.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelRenameRef.current = true;
+                          setEditingId(null);
+                          setEditingTitle('');
+                        }
+                      }}
                       autoFocus
                       aria-label="Rename conversation"
                       className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ink)] outline-none"
@@ -342,6 +357,7 @@ export function WorkspaceSidebar({
                     <button
                       type="button"
                       onClick={() => {
+                        cancelRenameRef.current = false;
                         setEditingId(conv.id);
                         setEditingTitle(conv.title);
                       }}
