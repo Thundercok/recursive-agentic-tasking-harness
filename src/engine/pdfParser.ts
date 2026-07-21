@@ -194,3 +194,28 @@ export async function parseUploadedFile(file: File): Promise<{ doc: WorkspaceDoc
   };
   return { doc, notice };
 }
+
+function sameDocument(a: WorkspaceDocument, b: WorkspaceDocument): boolean {
+  return (
+    a.name === b.name &&
+    a.pages.length === b.pages.length &&
+    a.pages.every((p, i) => p.text === b.pages[i]?.text)
+  );
+}
+
+/**
+ * New uploads go first; a file already in the library with the same name and text is skipped, since a second
+ * copy doubled every search hit and Q&A passage it has.
+ */
+export function addUploadedDocs(
+  existing: WorkspaceDocument[],
+  added: WorkspaceDocument[]
+): { documents: WorkspaceDocument[]; skipped: string[] } {
+  const skipped: string[] = [];
+  const fresh: WorkspaceDocument[] = [];
+  for (const doc of added) {
+    if ([...existing, ...fresh].some((d) => sameDocument(d, doc))) skipped.push(doc.name);
+    else fresh.push(doc);
+  }
+  return { documents: [...fresh, ...existing], skipped };
+}

@@ -13,7 +13,7 @@ import type { CitationSource, PageReaderState, WorkspaceDocument } from '../type
 import { hybridSearchPages, verifyAnswerAgainstEvidence } from '../engine/hybridSearch';
 import { formatQaSourceLabel, requestDocumentAnswer } from '../engine/qaBridge';
 import { pageTextForTranslation } from '../engine/translateBridge';
-import { buildQaPassages, parseUploadedFile, saveDocsToStorage } from '../engine/pdfParser';
+import { addUploadedDocs, buildQaPassages, parseUploadedFile, saveDocsToStorage } from '../engine/pdfParser';
 import { PageReaderPane } from '../components/PageReaderPane';
 import type { ToolHostBridge } from './registry';
 
@@ -84,8 +84,11 @@ export function DocumentsToolPanel({
       }
     }
     if (added.length > 0) {
-      setDocuments((prev) => [...added, ...prev]);
-      host.notify(`Indexed ${added.length} document${added.length === 1 ? '' : 's'}.`);
+      const { skipped } = addUploadedDocs(documents, added);
+      setDocuments((prev) => addUploadedDocs(prev, added).documents);
+      const count = added.length - skipped.length;
+      if (count > 0) host.notify(`Indexed ${count} document${count === 1 ? '' : 's'}.`);
+      if (skipped.length > 0) errors.push(`Already indexed, not added again: ${skipped.join(', ')}`);
     }
     if (errors.length > 0) {
       setUploadError(errors.join(' · '));
