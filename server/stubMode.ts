@@ -20,6 +20,13 @@ function parseBoolEnv(raw: string | undefined): boolean | null {
   return null;
 }
 
+/** RAT_STUB_MODE set to a word the desk does not know: it was ignored silently and real agents ran. */
+export function stubModeEnvProblem(): string | null {
+  const raw = process.env.RAT_STUB_MODE;
+  if (!raw || !raw.trim() || parseBoolEnv(raw) !== null) return null;
+  return `RAT_STUB_MODE="${raw}" is not understood, so it is ignored and real agents run. Use 1 or 0 (also true/false, yes/no, on/off).`;
+}
+
 function readStubModeDisk(): boolean | null {
   try {
     if (!fs.existsSync(STUB_MODE_FILE)) return null;
@@ -68,11 +75,13 @@ export function setStubModeEnabled(enabled: boolean): boolean {
 export function registerStubModeRoutes(app: Express): void {
   app.get('/api/stub-mode', (_req, res) => {
     const envOverride = parseBoolEnv(process.env.RAT_STUB_MODE);
+    const envProblem = stubModeEnvProblem();
     res.json({
       ok: true,
       enabled: isStubModeEnabled(),
       lockedByEnv: envOverride !== null,
       model: STUB_MODEL_LABEL,
+      ...(envProblem ? { envProblem } : {}),
     });
   });
 

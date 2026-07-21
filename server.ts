@@ -18,7 +18,7 @@ import {
 } from './server/ratCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
-import { isStubModeEnabled, registerStubModeRoutes } from './server/stubMode.ts';
+import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
 import { killAllGroups } from './server/childGroups.ts';
 
@@ -76,6 +76,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
 
   const pythonRunner = detectPythonRunner();
   if (pythonRunner?.problem) console.warn(`rat bridge: ${pythonRunner.problem}`);
+  const stubProblem = stubModeEnvProblem();
+  if (stubProblem) console.warn(stubProblem);
   const hasRatCore = hasRatCorePackage();
   const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
   // Checked once in the background: health used to call the bridge fine for a Python that does not exist.
