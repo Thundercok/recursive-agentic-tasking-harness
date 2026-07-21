@@ -360,3 +360,12 @@ export function isApplePlatform(platformStr?: string): boolean {
   if (!platformStr) return true;
   return /mac|iphone|ipad|ipod/i.test(platformStr);
 }
+
+/**
+ * ⌘ on a Mac, Ctrl elsewhere. Taking either on a Mac stole Ctrl+B / Ctrl+P / Ctrl+K / Ctrl+O, which macOS text
+ * fields use to move the cursor and delete to the end of the line, so typing them in the composer toggled the
+ * sidebar or opened the palette.
+ */
+export function isPrimaryModifier(e: { metaKey?: boolean; ctrlKey?: boolean }, apple: boolean): boolean {
+  return apple ? Boolean(e.metaKey) : Boolean(e.ctrlKey);
+}

@@ -22,6 +22,7 @@ import {
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { computeWorkspaceContextHealth } from './engine/contextHealth';
 import type { ShortcutActionId } from './engine/keyboardShortcuts';
+import { isApplePlatform, isPrimaryModifier } from './engine/keyboardShortcuts';
 import { parseYouDecide } from './engine/youDecide';
 import { useRatCore } from './hooks/useRatCore';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
@@ -242,7 +243,7 @@ function RatDeskApp() {
       if (drawer.kind === 'debug-terminal') {
         return;
       }
-      const mod = e.metaKey || e.ctrlKey;
+      const mod = isPrimaryModifier(e, isApplePlatform(navigator.platform));
       if (mod && e.key === '/') {
         e.preventDefault();
         setPaletteOpen(false);
