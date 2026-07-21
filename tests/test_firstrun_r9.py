@@ -152,3 +152,26 @@ def test_a_task_that_starts_with_a_command_word_gets_a_hint(ran, capsys):
         cli.main(["history", "of", "the", "build"])
     assert ex.value.code == 2
     assert 'rat run "history of the build"' in capsys.readouterr().err
+
+
+def test_project_name_is_found_under_the_projects_folders(ran, tmp_path: Path, capsys):
+    """README: `rat -p myproject` opens a project under ~/Documents/Github or ~/Projects (RAT_PROJECTS_DIR)."""
+    from rat import cli
+
+    demo = tmp_path / "projects" / "Demo-App"
+    demo.mkdir(parents=True)
+    (tmp_path / "projects" / "other").mkdir()
+    assert cli.main(["-p", "demo-app", "fix it"]) == 0
+    assert Path(ran[-1].workdir) == demo.resolve()
+    assert cli.main(["-p", "demo", "fix it"]) == 0  # one partial match
+    assert Path(ran[-1].workdir) == demo.resolve()
+
+
+def test_project_not_found_says_which_project_folders_do_not_exist(ran, tmp_path: Path, monkeypatch, capsys):
+    from rat import cli
+
+    monkeypatch.setenv("RAT_PROJECTS_DIR", f"{tmp_path / 'missing'}{os.pathsep}{tmp_path}")
+    assert cli.main(["-p", "nope", "x"]) == 2
+    err = capsys.readouterr().err
+    assert "project not found: nope" in err
+    assert f"{tmp_path / 'missing'} (missing)" in err

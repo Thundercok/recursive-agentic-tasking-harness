@@ -324,6 +324,25 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     return [*head, "run", *argv[i:]]
 
 
+def _in_project_roots(roots, query: str) -> tuple[Path | None, list[Path]]:
+    """(the folder named `query` in one of `roots`, other candidates): an exact name first (any case), else the one
+    folder whose name contains it. Several partial matches give no pick, only the candidates."""
+    low = query.strip().lower()
+    folders: list[Path] = []
+    for root in roots:
+        try:
+            folders += sorted(c for c in Path(root).expanduser().iterdir() if c.is_dir() and not c.name.startswith("."))
+        except OSError:
+            continue
+    exact = [f for f in folders if f.name.lower() == low]
+    if exact:
+        return exact[0].resolve(), []
+    partial = [f for f in folders if low in f.name.lower()]
+    if len(partial) == 1:
+        return partial[0].resolve(), []
+    return None, partial
+
+
 def _project_or_none(engine: WakeupEngine, query: str) -> Path | None:
     """The folder `-p query` means, or None after saying where rat looked."""
     proj = engine.store.resolve_project(query, engine.store.load_state())
@@ -331,10 +350,17 @@ def _project_or_none(engine: WakeupEngine, query: str) -> Path | None:
         cand = Path(query).expanduser()
         if cand.is_dir():
             proj = cand.resolve()
+    several: list[Path] = []
     if proj is None:
-        roots = ", ".join(str(r) for r in engine.cfg.project_roots)
-        print(f"rat: project not found: {query}. Give a folder path, or the name of a project under {roots} "
-              "(RAT_PROJECTS_DIR sets these folders).", file=sys.stderr)
+        proj, several = _in_project_roots(engine.cfg.project_roots, query)
+    if proj is None:
+        roots = ", ".join(str(r) + ("" if Path(r).expanduser().is_dir() else " (missing)") for r in engine.cfg.project_roots)
+        if several:
+            print(f"rat: {query} matches more than one project: {', '.join(f.name for f in several[:8])}. "
+                  "Give the full name or a folder path.", file=sys.stderr)
+        else:
+            print(f"rat: project not found: {query}. Give a folder path, or the name of a project under {roots} "
+                  "(RAT_PROJECTS_DIR sets these folders).", file=sys.stderr)
     return proj
 
 
