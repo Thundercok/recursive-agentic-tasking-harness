@@ -49,3 +49,32 @@ def test_run_still_reads_a_piped_task(tmp_path: Path):
     assert out.returncode == 2
     assert "give the task" not in out.stderr  # the piped text is the task
     assert "no agent CLI" in out.stderr
+
+
+@POSIX
+@pytest.mark.parametrize("unbuffered", ["1", ""])
+def test_output_into_a_closed_pipe_is_not_a_traceback(tmp_path: Path, unbuffered: str):
+    """`rat status | head -3` closes the pipe early; rat must stop quietly."""
+    env = _env(tmp_path, PYTHONUNBUFFERED=unbuffered)
+    if not unbuffered:
+        env.pop("PYTHONUNBUFFERED")
+    proc = subprocess.Popen([sys.executable, "-m", "rat", "status"], env=env, cwd=str(tmp_path),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc.stdout.close()
+    err = proc.stderr.read()
+    proc.wait(timeout=30)
+    proc.stderr.close()
+    assert "Traceback" not in err and "BrokenPipe" not in err, err
+
+
+def test_ctrl_c_is_one_line_and_exit_130(tmp_path: Path, monkeypatch, capsys):
+    from rat import cli
+
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+
+    def interrupted(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "cmd_history", interrupted)
+    assert cli.main(["history"]) == 130
+    assert "interrupted" in capsys.readouterr().err

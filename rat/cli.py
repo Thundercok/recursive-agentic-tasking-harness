@@ -289,6 +289,26 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 def main(argv: list[str] | None = None) -> int:
+    """`rat ...`: Ctrl-C is one line and exit 130, and output into a closed pipe (`rat status | head -3`) stops quietly."""
+    try:
+        code = _main(argv)
+        sys.stdout.flush()
+        return code
+    except KeyboardInterrupt:
+        print("\nrat: interrupted", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        # Point stdout at /dev/null so the interpreter's own flush at exit does not raise again.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        except (OSError, ValueError):
+            pass
+        return 141
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv[:1] == ["job"]:
         from rat import jobs
