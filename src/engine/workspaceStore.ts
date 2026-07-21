@@ -111,6 +111,12 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+/** First `max` characters, counted by code point so an emoji is never cut in half. */
+export function clipChars(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length > max ? chars.slice(0, max).join('') : text;
+}
+
 export function deriveConversationTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/\s+/g, ' ')
@@ -157,8 +163,8 @@ export function createProject(
   const now = new Date().toISOString();
   const project: WorkspaceProject = {
     id: makeId('proj'),
-    name: trimmed.slice(0, 64),
-    description: description.trim().slice(0, 160),
+    name: clipChars(trimmed, 64),
+    description: clipChars(description.trim(), 160),
     createdAt: now,
     updatedAt: now,
   };
@@ -234,7 +240,7 @@ export function renameConversation(
   conversationId: string,
   nextTitle: string
 ): WorkspaceSnapshot {
-  const cleaned = nextTitle.trim().slice(0, 80);
+  const cleaned = clipChars(nextTitle.trim(), 80).trim();
   if (!cleaned) return snapshot;
   const now = new Date().toISOString();
   return {
