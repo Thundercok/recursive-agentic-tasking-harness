@@ -21,6 +21,7 @@ import {
   type WorkspaceSyncState,
 } from '../engine/workspaceSync';
 import { createDebouncedTask } from '../engine/debouncedTask';
+import { localDateStamp } from '../engine/noteSorting';
 
 const STORAGE_NOTES_KEY = 'rat_desk_notes_v1';
 
@@ -240,7 +241,7 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = localDateStamp();
     anchor.href = url;
     anchor.download = `rat-desk-workspace-${stamp}.json`;
     document.body.appendChild(anchor);

@@ -36,9 +36,19 @@ export function getNoteUpdatedTimestamp(note: SmartNote): number {
   );
 }
 
+/** YYYY-MM-DD in the user's own time zone (toISOString gives the UTC day, which is "yesterday" after midnight in Asia). */
+export function localDateStamp(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function formatNoteDateLabel(value: string | undefined): string {
   if (!value) return '';
   const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const t = Date.parse(trimmed);
+    if (Number.isFinite(t)) return localDateStamp(new Date(t));
+  }
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
     return trimmed.slice(0, 10);
   }
