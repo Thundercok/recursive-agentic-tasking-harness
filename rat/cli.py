@@ -288,6 +288,56 @@ background jobs: rat job run -- <command> | rat job list | rat job cancel <id>
 settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/state/rat (RAT_STATE_DIR)."""
 
 
+_COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
+                              "job")
+
+
+def _command_index(argv: list[str]) -> int:
+    """Index of the first word after the leading -p/--project option (len(argv) when there is none)."""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-p", "--project"):
+            i += 2
+        elif a.startswith("--project=") or (a.startswith("-p") and not a.startswith("--") and len(a) > 2):
+            i += 1
+        else:
+            break
+    return min(i, len(argv))
+
+
+def _normalize_argv(argv: list[str]) -> list[str]:
+    """What the installed launcher does, for `python -m rat` / `uv run rat` too: free text is `run <text>`,
+    `help [command]` and `version` are the options."""
+    i = _command_index(argv)
+    if i >= len(argv):
+        return argv
+    head, word, rest = argv[:i], argv[i], argv[i + 1:]
+    if word == "help" and not rest:
+        return [*head, "--help"]
+    if word == "help" and rest[0] in _COMMANDS and rest[0] != "job" and len(rest) == 1:
+        return [*head, rest[0], "--help"]
+    if word == "version" and not rest:
+        return [*head, "--version"]
+    if word.startswith("-") or word in _COMMANDS:
+        return argv
+    return [*head, "run", *argv[i:]]
+
+
+def _project_or_none(engine: WakeupEngine, query: str) -> Path | None:
+    """The folder `-p query` means, or None after saying where rat looked."""
+    proj = engine.store.resolve_project(query, engine.store.load_state())
+    if proj is None:
+        cand = Path(query).expanduser()
+        if cand.is_dir():
+            proj = cand.resolve()
+    if proj is None:
+        roots = ", ".join(str(r) for r in engine.cfg.project_roots)
+        print(f"rat: project not found: {query}. Give a folder path, or the name of a project under {roots} "
+              "(RAT_PROJECTS_DIR sets these folders).", file=sys.stderr)
+    return proj
+
+
 def main(argv: list[str] | None = None) -> int:
     """`rat ...`: Ctrl-C is one line and exit 130, and output into a closed pipe (`rat status | head -3`) stops quietly."""
     try:
@@ -309,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str] | None = None) -> int:
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    raw_argv = _normalize_argv(list(sys.argv[1:] if argv is None else argv))
+    argv = raw_argv
     if raw_argv[:1] == ["job"]:
         from rat import jobs
 
@@ -364,7 +415,17 @@ def _main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--keep-worktree", action="store_true", help="keep the task's worktree afterwards to inspect it")
     p_run.add_argument("task", nargs=argparse.REMAINDER, help="the task prompt")
 
-    args = p.parse_args(argv)
+    args, extra = p.parse_known_args(argv)
+    if extra:
+        msg = f"unrecognized arguments: {' '.join(extra)}"
+        if args.cmd not in (None, "run") and not extra[0].startswith("-"):
+            words = " ".join(argv[_command_index(argv):])
+            msg += f'\n  to run a task that starts with "{args.cmd}", quote it: rat run "{words}"'
+        p.error(msg)
+    if args.top_project and args.cmd not in (None, "shell", "run"):
+        print(f"rat: -p/--project picks the folder for the shell and for `rat run`; `rat {args.cmd}` does not take it.",
+              file=sys.stderr)
+        return 2
     cfg = load_config()
     for w in cfg.warnings:
         print(f"rat: {w}", file=sys.stderr)
@@ -386,15 +447,8 @@ def _main(argv: list[str] | None = None) -> int:
         proj: Path | None = None
         proj_q = getattr(args, "project", None) or args.top_project
         if proj_q:
-            proj = engine.store.resolve_project(proj_q, engine.store.load_state())
+            proj = _project_or_none(engine, proj_q)
             if proj is None:
-                cand = Path(proj_q).expanduser()
-                if cand.is_dir():
-                    proj = cand.resolve()
-            if proj is None:
-                roots = ", ".join(str(r) for r in engine.cfg.project_roots)
-                print(f"rat: project not found: {proj_q}. Give a folder path, or the name of a project under {roots} "
-                      "(RAT_PROJECTS_DIR sets these folders).", file=sys.stderr)
                 return 2
         from rat.shell import run_shell
 
@@ -466,6 +520,14 @@ def _main(argv: list[str] | None = None) -> int:
                          f"(is the model pulled? `ollama pull {engine.cfg.local_model}`)", C_WARN))
         return 0
     if args.cmd == "run":
+        if args.top_project:
+            if args.workdir != ".":
+                print("rat: give -p/--project or --workdir, not both.", file=sys.stderr)
+                return 2
+            proj = _project_or_none(engine, args.top_project)
+            if proj is None:
+                return 2
+            args.workdir = str(proj)
         return cmd_run(engine, args)
     return 2
 

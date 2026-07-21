@@ -88,3 +88,67 @@ def test_rat_folder_run_as_a_script_works(tmp_path: Path):
                          timeout=30, cwd=str(tmp_path), stdin=subprocess.DEVNULL)
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith("rat ")
+
+
+@pytest.fixture
+def ran(tmp_path: Path, monkeypatch):
+    """cli.main with cmd_run replaced by a recorder; returns the list of argparse namespaces it was called with."""
+    from rat import cli
+
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("RAT_PROJECTS_DIR", str(tmp_path / "projects"))
+    calls: list = []
+    monkeypatch.setattr(cli, "cmd_run", lambda engine, args: calls.append(args) or 0)
+    return calls
+
+
+def test_free_text_runs_a_task_without_the_launcher(ran):
+    """README: without the launcher, `uv run python -m rat ...` replaces `rat ...`; free text must work there too."""
+    from rat import cli
+
+    assert cli.main(["explain this repo"]) == 0
+    assert ran[0].task == ["explain this repo"]
+
+
+def test_help_and_version_words_without_the_launcher(ran, capsys):
+    from rat import cli
+
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["help"])
+    assert ex.value.code == 0 and "usage: rat" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["help", "run"])
+    assert ex.value.code == 0 and "usage: rat run" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["version"])
+    assert ex.value.code == 0 and capsys.readouterr().out.startswith("rat ")
+
+
+def test_project_flag_with_free_text_runs_the_task_in_that_project(ran, tmp_path: Path):
+    proj = tmp_path / "projects" / "demo"
+    proj.mkdir(parents=True)
+    from rat import cli
+
+    assert cli.main(["-p", str(proj), "fix it"]) == 0
+    assert ran[0].task == ["fix it"] and Path(ran[0].workdir) == proj.resolve()
+    assert cli.main(["-p", str(proj), "run", "--agent", "claude", "add tests"]) == 0
+    assert Path(ran[1].workdir) == proj.resolve() and ran[1].agent == "claude"
+
+
+def test_project_flag_is_not_silently_ignored(ran, tmp_path: Path, capsys):
+    from rat import cli
+
+    assert cli.main(["-p", "nope", "run", "x"]) == 2
+    assert "project not found: nope" in capsys.readouterr().err
+    assert cli.main(["-p", str(tmp_path), "history"]) == 2
+    assert "-p" in capsys.readouterr().err
+    assert not ran
+
+
+def test_a_task_that_starts_with_a_command_word_gets_a_hint(ran, capsys):
+    from rat import cli
+
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["history", "of", "the", "build"])
+    assert ex.value.code == 2
+    assert 'rat run "history of the build"' in capsys.readouterr().err
