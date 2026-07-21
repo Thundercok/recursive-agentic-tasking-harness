@@ -287,7 +287,14 @@ export type SlashCheck = { kind: 'typo'; suggestion: string } | { kind: 'disable
  * A "/word" that is not a command would go to the agent as a prompt (and a pinned lane runs it in build mode).
  * Catch a command of a disabled tool, and a near-miss of a known command; anything else (/tmp, /usr/...) passes.
  */
-export function checkSlashCommand(input: string, known: string[], disabled: string[]): SlashCheck {
+export function checkSlashCommand(
+  input: string,
+  known: string[],
+  disabled: string[],
+  /** The draft held last time: sending the same text again means it was meant (a question about /node). */
+  alreadyWarned?: string | null
+): SlashCheck {
+  if (alreadyWarned != null && input.trim() === alreadyWarned.trim()) return null;
   const m = input.trim().match(/^(\/[a-z][a-z-]*)(?=\s|$)/i);
   if (!m) return null;
   const cmd = m[1].toLowerCase();

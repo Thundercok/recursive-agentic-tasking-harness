@@ -118,6 +118,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
   const [isBusy, setIsBusy] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const typoWarnedRef = useRef<string | null>(null);
 
   const appendMessageToConversation = useCallback(
     (conversationId: string, message: ConversationMessage, maybeDeriveTitleFrom?: string) => {
@@ -381,12 +382,17 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       const slashCheck = checkSlashCommand(
         rawInput,
         [...CORE_COMMANDS, ...enabledCommands],
-        toolCommands.filter((c) => !enabledCommands.includes(c))
+        toolCommands.filter((c) => !enabledCommands.includes(c)),
+        typoWarnedRef.current
       );
       if (slashCheck?.kind === 'typo') {
-        notify(`Unknown command ${rawInput.split(/\s/)[0]}. Did you mean ${slashCheck.suggestion}?`);
+        typoWarnedRef.current = rawInput;
+        notify(
+          `Unknown command ${rawInput.split(/\s/)[0]}. Did you mean ${slashCheck.suggestion}? Press Enter again to send it as a message.`
+        );
         return;
       }
+      typoWarnedRef.current = null;
       if (slashCheck?.kind === 'disabled') {
         notify(`${slashCheck.command} belongs to a tool that is turned off. Enable it in Manage tools.`);
         return;
