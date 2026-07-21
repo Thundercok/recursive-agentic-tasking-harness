@@ -21,6 +21,8 @@ import {
 import {
   buildChatStreamPayload,
   buildCoreRunExecutionTrace,
+  buildCoreRunPrompt,
+  coreRunPromptProblem,
   checkSlashCommand,
   cliVerification,
   computeRouteHint,
@@ -387,6 +389,18 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         return;
       }
 
+      // Files with no prompt for a pinned lane or a race: say so while the draft and the files are still there.
+      const coreProblem = coreRunPromptProblem({
+        rawInput,
+        attachments: pendingAttachments,
+        raceMode,
+        pinnedLane: ratCore.pinnedLane,
+      });
+      if (coreProblem) {
+        notify(coreProblem);
+        return;
+      }
+
       setExpanded(true);
 
       const convId = activeConversation.id;
@@ -566,6 +580,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           notify('Add a prompt after /race.');
           return;
         }
+        if (shouldRunRace && hasImages) notify('Race lanes get text only: the attached images were not sent.');
         setIsBusy(true);
         setIsStreaming(true);
         const controller = new AbortController();
@@ -573,7 +588,8 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
 
         try {
           const runRes = await ratCore.runCoreTask({
-            prompt: effectivePrompt,
+            // The attached files go with the prompt, as they do on a chat turn.
+            prompt: buildCoreRunPrompt(effectivePrompt, pendingAttachments),
             agent: shouldRunRace ? undefined : ratCore.pinnedLane,
             raceAgents: shouldRunRace ? raceLanes : undefined,
             mode: turnMode,
@@ -591,6 +607,20 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             sessionMode: turnMode,
           });
 
+          if (controller.signal.aborted && !runRes.ok) {
+            // Stop is not a failure: mark the run stopped instead of a red "exit 1" error card.
+            appendMessageToConversation(
+              convId,
+              markReplyStopped({
+                id: makeId('msg'),
+                role: 'assistant',
+                content: 'Run stopped.',
+                createdAt: new Date().toISOString(),
+                execution: { ...trace, exitCode: undefined, steps: trace.steps.map((st) => ({ ...st, status: 'running' as const })) },
+              })
+            );
+            return;
+          }
           appendMessageToConversation(convId, {
             id: makeId('msg'),
             role: 'assistant',

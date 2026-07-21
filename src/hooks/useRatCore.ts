@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readJsonBody } from '../engine/httpJson';
+import { describeRunFailure } from './turnExecutionHelpers';
 import {
   fetchDietStatus,
   fetchPrepaidQuota,
@@ -490,16 +491,13 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
         }
         return normalized;
       } catch (err) {
-        const isAbort = err instanceof DOMException && err.name === 'AbortError';
+        // A dropped connection reads "Failed to fetch" in the browser; say what it means instead.
+        const { aborted, reason } = describeRunFailure(err);
         const failed: RatCoreRunResponse = {
           ok: false,
-          available: !isAbort,
+          available: !aborted,
           mode: 'unavailable',
-          reason: isAbort
-            ? 'Run cancelled by user.'
-            : err instanceof Error
-              ? err.message
-              : 'Could not connect to rat.',
+          reason,
         };
         setLastRun(failed);
         return failed;

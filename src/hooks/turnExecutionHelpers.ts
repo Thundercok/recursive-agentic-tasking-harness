@@ -428,3 +428,45 @@ export function saveComposerDraft(storage: DraftStorage | null | undefined, conv
     // storage full or blocked: the draft just is not kept
   }
 }
+
+/** The `[Attached context]` block a chat turn carries; a pinned-lane or race run needs the same file text. */
+function attachmentContext(attachments: MessageAttachment[]): string {
+  return attachments
+    .filter((a) => a.kind === 'document' && a.textExcerpt)
+    .map((a) => `File: ${a.name}\n${a.textExcerpt}`)
+    .join('\n\n---\n\n');
+}
+
+/** Prompt for /api/rat-core/run: the typed prompt plus attached file text (it used to drop the files). */
+export function buildCoreRunPrompt(prompt: string, attachments: MessageAttachment[]): string {
+  const ctx = attachmentContext(attachments);
+  if (!ctx) return prompt;
+  return prompt ? `${prompt}\n\n[Attached context]\n${ctx}` : `[Attached context]\n${ctx}`;
+}
+
+/**
+ * A turn that goes to a pinned lane or a race needs some text for the agent. Checked before the draft and the
+ * staged files are cleared; null when the turn can go.
+ */
+export function coreRunPromptProblem(opts: {
+  rawInput: string;
+  attachments: MessageAttachment[];
+  raceMode: boolean;
+  pinnedLane: string;
+}): string | null {
+  const trimmed = opts.rawInput.trim();
+  const isSlashRace = /^\/race\b/i.test(trimmed);
+  const prompt = trimmed.replace(/^\/raw\b/i, '').replace(/^\s*\/race\b/i, '').trim();
+  const hasImages = opts.attachments.some((a) => a.kind === 'image');
+  const race = isSlashRace || opts.raceMode;
+  const core = race || (!hasImages && opts.pinnedLane !== 'auto');
+  if (!core || prompt || attachmentContext(opts.attachments)) return null;
+  if (race) return 'Type a prompt for the race: race lanes get text, not images.';
+  return `Type a prompt for ${opts.pinnedLane}.`;
+}
+
+/** What a failed pinned-lane or race run shows: Stop is not an error, and a dropped connection gets a sentence. */
+export function describeRunFailure(err: unknown): { aborted: boolean; reason: string } {
+  const { aborted, message } = describeStreamFailure(err);
+  return { aborted, reason: aborted ? 'Run stopped.' : message === 'Stream connection failed.' ? 'Could not connect to rat.' : message };
+}
