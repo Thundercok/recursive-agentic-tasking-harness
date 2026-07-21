@@ -78,3 +78,13 @@ def test_ctrl_c_is_one_line_and_exit_130(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "cmd_history", interrupted)
     assert cli.main(["history"]) == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+def test_rat_folder_run_as_a_script_works(tmp_path: Path):
+    """`uv run rat status` (uv runs the folder as a script) and `python rat` used to die on 'No module named rat'."""
+    env = _env(tmp_path)
+    env.pop("PYTHONPATH")
+    out = subprocess.run([sys.executable, str(ROOT / "rat"), "--version"], env=env, capture_output=True, text=True,
+                         timeout=30, cwd=str(tmp_path), stdin=subprocess.DEVNULL)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith("rat ")
