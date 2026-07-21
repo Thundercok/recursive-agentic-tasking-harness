@@ -340,6 +340,8 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
     const state = loadPrepaidQuotaDisk(quotaFile);
     let coreRunlogTokens = 0;
     let creditsRemaining: number | null = null;
+    // Run-log tokens that could not be read counted as 0 without a word, and the meter dropped.
+    let runlogError: string | null = null;
 
     if (deps.hasRatCore) {
       const script = [
@@ -376,6 +378,8 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
         if (typeof d.credits === 'number' && Number.isFinite(d.credits)) {
           creditsRemaining = Math.round(d.credits);
         }
+      } else if (!coreRes.ok) {
+        runlogError = `rat run-log usage is not included: ${coreRes.reason}`;
       }
     }
 
@@ -407,6 +411,7 @@ export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): vo
       recentEvents: state.recentEvents.slice(-6).reverse(),
       cycleStartedAt: state.cycleStartedAt,
       updatedAt: state.updatedAt,
+      ...(runlogError ? { runlogError } : {}),
     };
   }
 
