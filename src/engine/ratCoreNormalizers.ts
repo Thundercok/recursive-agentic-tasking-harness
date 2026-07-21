@@ -467,9 +467,20 @@ export function normalizeRatCoreEvolve(raw: unknown): RatCoreEvolveReport {
   };
 }
 
-export function normalizeRatCoreRunResponse(raw: unknown): RatCoreRunResponse {
+export function normalizeRatCoreRunResponse(
+  raw: unknown,
+  context: { httpStatus?: number; streamed?: boolean } = {}
+): RatCoreRunResponse {
   if (!raw || typeof raw !== 'object') {
-    return { ok: false, available: false, mode: 'unavailable', reason: 'no response received' };
+    // Say what came back: an error page's status, or a stream cut before its result.
+    const { httpStatus, streamed } = context;
+    const reason =
+      httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300)
+        ? `the server answered HTTP ${httpStatus} without a run result`
+        : streamed
+          ? 'the run stream ended before rat sent a result (the server may have stopped or restarted)'
+          : 'no response received';
+    return { ok: false, available: false, mode: 'unavailable', reason };
   }
   const obj = raw as Record<string, unknown>;
   const normalizeCand = (c: Record<string, unknown>): RatCoreRaceCandidate => ({

@@ -483,7 +483,10 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
           finalRaw = await resp.json().catch(() => null);
         }
 
-        const normalized = normalizeRatCoreRunResponse(finalRaw);
+        const normalized = normalizeRatCoreRunResponse(finalRaw, {
+          httpStatus: resp.status,
+          streamed: contentType.includes('text/event-stream'),
+        });
         setLastRun(normalized);
         if (normalized.ok) {
           void refreshHistory();
