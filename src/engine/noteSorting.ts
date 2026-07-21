@@ -101,3 +101,38 @@ export function newNoteProblem(title: string, content: string): string | null {
   if (!content.trim()) return 'Add some content to save this note.';
   return null;
 }
+
+/**
+ * Title for a reply saved to Notes: its first line of text, without Markdown marks. A reply that opened with a
+ * code block was saved as a note titled "```python".
+ */
+export function deriveNoteTitle(text: string, fallback = 'Workspace note'): string {
+  // Prefer the first line of prose outside code blocks; a reply that is only code takes its first code line.
+  let inFence = false;
+  let prose: string | undefined;
+  let code: string | undefined;
+  for (const raw of text.split('\n')) {
+    const l = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(l)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!l) continue;
+    if (inFence) code ??= l;
+    else {
+      prose = l;
+      break;
+    }
+  }
+  const line = prose ?? code;
+  if (!line) return fallback;
+  const cleaned = line
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/^>\s*/, '')
+    .replace(/\*\*|__|`/g, '')
+    .trim();
+  if (!cleaned) return fallback;
+  const chars = Array.from(cleaned);
+  return chars.length > 60 ? chars.slice(0, 60).join('') : cleaned;
+}

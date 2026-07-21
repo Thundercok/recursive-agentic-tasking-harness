@@ -21,6 +21,7 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { RubberStamp } from './RubberStamp';
 import { YouDecideBox } from './YouDecideBox';
 import { copyTextToClipboard } from '../engine/clipboard';
+import { deriveNoteTitle } from '../engine/noteSorting';
 
 interface ConversationViewProps {
   projectName: string;
@@ -101,8 +102,7 @@ export function ConversationView({
 
   function handleSave(msg: ConversationMessage) {
     const cleanText = msg.role === 'assistant' ? formatPlainReply(msg.content) : msg.content;
-    const firstLine = cleanText.split('\n').find((l) => l.trim()) || 'Workspace note';
-    const title = firstLine.replace(/^#+\s*/, '').slice(0, 60);
+    const title = deriveNoteTitle(cleanText);
     onSaveToNote(title, cleanText, ['Workspace']);
     setSavedId(msg.id);
     window.setTimeout(() => setSavedId((prev) => (prev === msg.id ? null : prev)), 1800);
