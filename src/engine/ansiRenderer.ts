@@ -212,7 +212,7 @@ export function applySgrParams(
 // (\x1b(B from tput sgr0), 2-byte ESC sequences (\x1b7/\x1b8 cursor save/restore, \x1b= keypad), and a lone ESC.
 const ANSI_TOKEN_RE =
   // eslint-disable-next-line no-control-regex
-  /\x1b\[([0-9;:]*)m|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-?@-Z\\-_`-~]|\x1b/g;
+  /\x1b\[([0-9;:]*)m|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_X][^\x1b]*(?:\x1b\\)?|\x1b[ -/]+[0-~]|\x1b[0-?@-Z\\-_`-~]|\x1b/g;
 
 function buildSpan(text: string, state: AnsiStyleState, theme: AnsiTheme): AnsiSpan {
   const fg = state.inverse ? state.bg ?? DEFAULT_BG[theme] : state.fg;
@@ -289,17 +289,18 @@ export function parseAnsiLine(
     effective = parts[last] ?? '';
   }
 
-  // Strip non-printable C0 control chars except \t and ESC (\x1b)
+  // Strip non-printable C0 control chars except \t, ESC (\x1b) and BEL (\x07): BEL ends OSC sequences (hyperlinks,
+  // window titles), and removing it first left their text ("8;;https://…") on screen. A BEL outside one goes below.
   // eslint-disable-next-line no-control-regex
-  effective = effective.replace(/[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]/g, '');
+  effective = effective.replace(/[\x00-\x06\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]/g, '');
 
   ANSI_TOKEN_RE.lastIndex = 0;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = ANSI_TOKEN_RE.exec(effective)) !== null) {
-    if (match.index > lastIndex) {
-      const chunk = effective.slice(lastIndex, match.index);
+    const chunk = match.index > lastIndex ? effective.slice(lastIndex, match.index).replace(/\x07/g, '') : '';
+    if (chunk) {
       plain += chunk;
       const span = buildSpan(chunk, state, theme);
       const prev = spans[spans.length - 1];
@@ -317,8 +318,8 @@ export function parseAnsiLine(
     lastIndex = ANSI_TOKEN_RE.lastIndex;
   }
 
-  if (lastIndex < effective.length) {
-    const tail = effective.slice(lastIndex);
+  const tail = lastIndex < effective.length ? effective.slice(lastIndex).replace(/\x07/g, '') : '';
+  if (tail) {
     plain += tail;
     const span = buildSpan(tail, state, theme);
     const prev = spans[spans.length - 1];
