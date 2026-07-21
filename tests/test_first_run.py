@@ -294,7 +294,7 @@ def test_run_says_where_the_changes_are_when_a_worktree_is_kept(no_agents, agent
     assert cli.main(["run", "--agent", "claude", "edit it"]) == 0
     text = capsys.readouterr().out
     assert "rat-task/rat-claude-1" in text and "your files are unchanged" in text
-    assert f"git -C {wt} diff --cached HEAD | git apply" in text
+    assert f"git -C {wt} diff --cached HEAD | git -C " in text and " apply" in text
 
 
 @pytest.mark.parametrize("flags,name", [(["--agent", "claude"], "claude"), (["--local"], "ollama")])

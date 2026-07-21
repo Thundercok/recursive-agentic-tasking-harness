@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -51,6 +53,15 @@ def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
     if found:
         msg += f" Found but not routed automatically: {', '.join(found)} (pin one with `rat run --agent <name>`)."
     return msg
+
+
+def _diff_files(diff: str) -> list[str]:
+    """Paths a unified git diff touches, in order."""
+    files: list[str] = []
+    for m in re.finditer(r"^diff --git a/(.+?) b/(.+)$", diff, re.MULTILINE):
+        if m.group(2) not in files:
+            files.append(m.group(2))
+    return files
 
 
 def _git_repo(path: Path) -> bool:
@@ -227,13 +238,29 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         print(out.response_text)
     elif out.result.stderr.strip():
         print(_c(out.result.stderr.strip(), C_ERROR))
-    if out.result.diff.strip():
-        print(_c(f"\n── diff ({len(out.result.diff.splitlines())} lines · raw: {out.raw_path})", C_MUTED))
+    diff = out.result.diff.strip()
+    if diff:
+        files = _diff_files(diff)
+        shown = ", ".join(files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
+        print(_c(f"\n── diff ({len(diff.splitlines())} lines · {shown or 'no file names'} · raw: {out.raw_path})", C_MUTED))
     wt_path, wt_branch = getattr(out, "worktree_path", None), getattr(out, "worktree_branch", None)
     if wt_path and wt_branch:
         # The run's edits sit uncommitted in a worktree on its own branch; the user's checkout is untouched.
-        print(_c(f"changes kept in {wt_path} (branch {wt_branch}); your files are unchanged. Apply them with:\n"
-                 f"  git -C {wt_path} add -A && git -C {wt_path} diff --cached HEAD | git apply", C_ACCENT))
+        from rat.worktree import repo_toplevel
+
+        q = shlex.quote
+        try:
+            root = repo_toplevel(workdir) or Path(wt_path).parent.parent
+        except OSError:
+            root = Path(wt_path).parent.parent
+        wt, top = q(str(wt_path)), q(str(root))
+        if diff:
+            print(_c(f"changes kept in {wt_path} (branch {wt_branch}); your files are unchanged. Apply them with:\n"
+                     f"  git -C {wt} add -A && git -C {wt} diff --cached HEAD | git -C {top} apply", C_ACCENT))
+        else:
+            print(_c(f"worktree kept at {wt_path} (branch {wt_branch}); the agent made no changes.", C_ACCENT))
+        print(_c(f"remove it when you are done:\n  git -C {top} worktree remove --force {wt} && "
+                 f"git -C {top} branch -D {q(str(wt_branch))}", C_MUTED))
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 

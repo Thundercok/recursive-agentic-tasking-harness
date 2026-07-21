@@ -175,3 +175,69 @@ def test_project_not_found_says_which_project_folders_do_not_exist(ran, tmp_path
     err = capsys.readouterr().err
     assert "project not found: nope" in err
     assert f"{tmp_path / 'missing'} (missing)" in err
+
+
+FAKE_CLAUDE = """#!{py}
+import json, os, sys
+if "--version" in sys.argv:
+    print("2.0.0 (Claude Code)"); sys.exit(0)
+if os.environ.get("FAKE_EDIT"):
+    with open("fake_edit.txt", "a") as f:
+        f.write("edited\\n")
+print(json.dumps({{"type": "result", "subtype": "success", "result": "done", "session_id": "s1"}}))
+"""
+
+
+def _fake_claude_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    import shutil
+
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir(exist_ok=True)
+    exe = bin_dir / "claude"
+    exe.write_text(FAKE_CLAUDE.format(py=sys.executable))
+    exe.chmod(0o755)
+    git_dir = str(Path(shutil.which("git")).parent)
+    return _env(tmp_path, PATH=f"{bin_dir}{os.pathsep}{git_dir}", RAT_CLAUDE_HELPERS="0", **extra)
+
+
+def _git_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    for cmd in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", *cmd], cwd=path, check=True)
+    (path / "a.txt").write_text("a\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=path, check=True)
+    return path
+
+
+@POSIX
+def test_run_in_a_repo_names_the_changed_files_and_its_commands_work_from_any_folder(tmp_path: Path):
+    repo = _git_repo(tmp_path / "repo")
+    env = _fake_claude_env(tmp_path, FAKE_EDIT="1")
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "add a file"], env=env, cwd=str(repo),
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "fake_edit.txt" in out.stdout  # which files the agent changed, not only a line count
+    lines = [ln.strip() for ln in out.stdout.splitlines()]
+    apply = next(ln for ln in lines if "apply" in ln and ln.startswith("git "))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    subprocess.run(["/bin/sh", "-c", apply], cwd=elsewhere, check=True, env=env)
+    assert (repo / "fake_edit.txt").read_text() == "edited\n"
+    assert not (elsewhere / "fake_edit.txt").exists()
+    cleanup = next(ln for ln in lines if ln.startswith("git ") and "worktree remove" in ln)
+    subprocess.run(["/bin/sh", "-c", cleanup], cwd=elsewhere, check=True, env=env, capture_output=True)
+    listing = subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True, text=True, check=True).stdout
+    branches = subprocess.run(["git", "branch"], cwd=repo, capture_output=True, text=True, check=True).stdout
+    assert ".rat_worktrees" not in listing and "rat-task/" not in branches
+
+
+@POSIX
+def test_keep_worktree_with_no_changes_does_not_offer_to_apply_them(tmp_path: Path):
+    repo = _git_repo(tmp_path / "repo")
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "--keep-worktree", "just answer"],
+                         env=_fake_claude_env(tmp_path), cwd=str(repo), stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Apply them" not in out.stdout and "changes kept" not in out.stdout
+    assert "no changes" in out.stdout and ".rat_worktrees" in out.stdout
