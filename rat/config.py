@@ -135,11 +135,11 @@ def load_config() -> WakeupConfig:
     warnings: list[str] = []
     known = {ln.name for ln in LANES}
 
-    state_env = (os.environ.get("RAT_STATE_DIR") or os.environ.get("WAKEUP_STATE_DIR") or "").strip()
+    state_env, state_var = _setting("RAT_STATE_DIR", "WAKEUP_STATE_DIR")
     state_dir = Path(state_env).expanduser() if state_env else Path.home() / ".local" / "state" / "rat"
     if not state_dir.is_absolute():
         state_dir = Path.cwd() / state_dir
-        warnings.append(f"RAT_STATE_DIR={state_env!r} is a relative path, so it is read from the current folder "
+        warnings.append(f"{state_var}={state_env!r} is a relative path, so it is read from the current folder "
                         f"({state_dir}) and each folder gets its own state. Use an absolute path.")
 
     proj_env, _ = _setting("RAT_PROJECTS_DIR", "WAKEUP_PROJECTS_DIR")

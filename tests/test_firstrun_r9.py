@@ -385,3 +385,13 @@ def test_job_with_an_unwritable_state_folder_is_one_line(tmp_path: Path):
         out = _rat(tmp_path, "job", *verb, RAT_STATE_DIR=str(blocker / "state"))
         assert out.returncode == 2, out.stdout
         assert "Traceback" not in out.stderr and "can't write the state folder" in out.stderr
+
+
+def test_relative_state_dir_warning_names_the_variable_that_was_set(tmp_path: Path, monkeypatch):
+    from rat.config import load_config
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RAT_STATE_DIR", raising=False)
+    monkeypatch.setenv("WAKEUP_STATE_DIR", "relstate")
+    w = " ".join(load_config().warnings)
+    assert "WAKEUP_STATE_DIR='relstate'" in w and "RAT_STATE_DIR='relstate'" not in w
