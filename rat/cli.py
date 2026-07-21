@@ -311,9 +311,17 @@ def _positive_seconds(raw: str) -> float:
     return n
 
 
+def _whole_number(raw: str) -> int:
+    """A whole number; a trailing % (as the agent's usage screen shows it) is allowed."""
+    try:
+        return int(raw.strip().removesuffix("%"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole number") from None
+
+
 def _percent(raw: str) -> int:
     try:
-        n = int(raw)
+        n = int(raw.strip().removesuffix("%"))
     except ValueError:
         raise argparse.ArgumentTypeError(f"{raw!r} is not a whole percent") from None
     if not 0 <= n <= 100:
@@ -454,7 +462,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--version", action="version", version=f"rat {_version()}")
     p.add_argument("-p", "--project", dest="top_project", default=None, metavar="PROJECT",
-                   help="open the shell in this project (a folder, or a project name rat knows)")
+                   help="open the shell in this project, or run a task there (a folder, or a project name rat knows)")
     sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
 
     p_shell = sub.add_parser("shell", help="Open the interactive shell (the default with no command)")
@@ -465,22 +473,36 @@ def _main(argv: list[str] | None = None) -> int:
 
     p_eff = sub.add_parser("efficiency", help="Calls, tokens (actual vs estimated), retries and why each lane was picked")
     p_eff.add_argument("--recent", type=_positive_int, default=10, help="How many recent calls to list")
-    p_router = sub.add_parser("router", help="Learned routing: per-tier lane stats, mode, warm start from the run log")
-    p_router.add_argument("action", nargs="?", default="stats", choices=("stats", "order", "shadow", "learned", "fit", "reset"))
+    p_router = sub.add_parser(
+        "router", help="Learned routing: per-tier lane stats, mode, warm start from the run log",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Show what the learned router knows, or change it. The mode is saved in the state folder and "
+                    "stays until you change it (RAT_ROUTER in the environment wins).\n\n"
+                    "  stats    show the mode and per-tier lane stats (the default)\n"
+                    "  order    route by RAT_ORDER only; learn nothing\n"
+                    "  shadow   route by RAT_ORDER, learn from every run and log the lane it would pick\n"
+                    "  learned  let the learned router pick among the lanes rat may use\n"
+                    "  fit      relearn from the run log (replaces what was learned)\n"
+                    "  reset    forget everything learned")
+    p_router.add_argument("action", nargs="?", default="stats", choices=("stats", "order", "shadow", "learned", "fit", "reset"),
+                          help="what to do (default: stats)")
     p_hist = sub.add_parser("history", help="Show recent runs and their verdicts")
     p_hist.add_argument("--limit", type=_positive_int, default=10, help="How many runs to list (default 10)")
 
     p_quota = sub.add_parser(
         "quota", help="Calibrate Antigravity/Claude lane quota or AI credits",
         description="Record how much quota a lane has LEFT, as shown by the agent's own usage screen. "
-                    "Example: `rat quota claude 80 45` = 80%% of the weekly and 45%% of the 5-hour limit left; "
+                    "Example: `rat quota claude 80 45` = 80% of the weekly and 45% of the 5-hour limit left; "
                     "`rat quota credits 1200` = 1200 AI credits left.")
     p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "claude", "credits"))
-    p_quota.add_argument("seven_day", type=int, help="weekly (7-day) %% left, 0-100; for credits: credits left")
+    p_quota.add_argument("seven_day", type=_whole_number, help="weekly (7-day) %% left, 0-100; for credits: credits left")
     p_quota.add_argument("five_hour", type=_percent, nargs="?", default=None, help="5-hour %% left, 0-100 (optional)")
 
     p_evo = sub.add_parser("evolve", help="Analyze runlog + corrections and propose 1 regression-gated improvement")
     p_evo.add_argument("--propose", action="store_true", help="Draft 1 concrete patch proposal via local Ollama (0 quota)")
+
+    sub.add_parser("job", help="Background commands that outlive a turn: job run -- <cmd> | job list | job cancel <id>",
+                   add_help=False)
 
     lanes = ", ".join(_LANE_NAMES)
     p_run = sub.add_parser("run", help="Run a one-shot routed or raced task",

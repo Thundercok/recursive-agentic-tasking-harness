@@ -285,3 +285,27 @@ def test_race_report_uses_lane_names(tmp_path: Path, monkeypatch, capsys):
     text = capsys.readouterr().out
     assert "claude_code" not in text and "['claude'" not in text
     assert "winner: claude" in text and "racing claude, ollama" in text
+
+
+def _help(capsys, *argv: str) -> str:
+    from rat import cli
+
+    with pytest.raises(SystemExit):
+        cli.main([*argv, "--help"])
+    return capsys.readouterr().out
+
+
+def test_help_pages_read_right(capsys):
+    assert "%%" not in _help(capsys, "quota")
+    router = _help(capsys, "router")
+    assert "learned" in router and "saved" in router and "reset" in router.split("options:")[0]
+    top = _help(capsys)
+    assert any(ln.strip().startswith("job ") for ln in top.splitlines())
+
+
+def test_quota_takes_a_percent_sign(tmp_path: Path, monkeypatch, capsys):
+    from rat import cli
+
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+    assert cli.main(["quota", "claude", "80%", "45%"]) == 0
+    assert "7d 80% · 5h 45%" in capsys.readouterr().out
