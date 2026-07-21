@@ -55,6 +55,20 @@ def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
     return msg
 
 
+def _missing_lanes(lanes: list[str]) -> list[str]:
+    """`lane (binary)` for each lane whose agent CLI is not on PATH."""
+    import shutil
+
+    binary = {ln.name: ln.binary for ln in LANES}
+    return [f"{ln} (`{binary[ln]}`)" for ln in lanes if ln in binary and not shutil.which(binary[ln])]
+
+
+def _lane_of(outcome) -> str:
+    """The lane name a run used (task ids are rat-<lane>-<hex>), not the adapter's internal name."""
+    m = re.fullmatch(r"rat-(.+)-[0-9a-f]{6}", str(getattr(outcome, "task_id", "")))
+    return m.group(1) if m else outcome.result.agent_name
+
+
 def _diff_files(diff: str) -> list[str]:
     """Paths a unified git diff touches, in order."""
     files: list[str] = []
@@ -197,14 +211,27 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         if unknown:
             print(f"rat: unknown agent {', '.join(unknown)} in --race (known: {', '.join(_LANE_NAMES)}).", file=sys.stderr)
             return 2
+        agents = list(dict.fromkeys(agents))
+        if len(agents) < 2:
+            print(f"rat: --race needs 2 different lanes (got {agents[0]} twice), e.g. --race claude,ollama", file=sys.stderr)
+            return 2
+        missing = _missing_lanes(agents)
+        if missing:
+            print(f"rat: --race: {', '.join(missing)} not on PATH, so it can't race. "
+                  "`rat status` lists the lanes this machine has.", file=sys.stderr)
+            return 2
         where = "isolated worktrees" if _git_repo(workdir) else "the folder itself (not a git repo, no worktrees)"
-        print(_c(f"racing {agents} on {where}...", C_MUTED))
-        outcomes, winner = engine.execute_race(agents, task, workdir, budget=budget)
+        print(_c(f"racing {', '.join(agents)} on {where}...", C_MUTED))
+        try:
+            outcomes, winner = engine.execute_race(agents, task, workdir, budget=budget)
+        except RuntimeError as e:  # every lane crashed
+            print(f"rat: {e}", file=sys.stderr)
+            return 1
         print(_c("─" * 56, C_MUTED))
         for o in outcomes:
             ic = _c("✓", C_OK) if o.verdict.status == "verified" else (_c("◐", C_WARN) if o.verdict.status == "low" else _c("✕", C_ERROR))
-            print(f"  {ic} {o.result.agent_name:<11} {o.verdict.status:<9} exit={o.result.exit_code}  {o.result.wall_seconds}s")
-        print(_c(f"\n▸ winner: {winner.result.agent_name} ({winner.task_id})", C_ACCENT))
+            print(f"  {ic} {_lane_of(o):<11} {o.verdict.status:<9} exit={o.result.exit_code}  {o.result.wall_seconds}s")
+        print(_c(f"\n▸ winner: {_lane_of(winner)} ({winner.task_id})", C_ACCENT))
         out = winner
     else:
         try:

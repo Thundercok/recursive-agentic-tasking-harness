@@ -241,3 +241,47 @@ def test_keep_worktree_with_no_changes_does_not_offer_to_apply_them(tmp_path: Pa
     assert out.returncode == 0, out.stdout + out.stderr
     assert "Apply them" not in out.stdout and "changes kept" not in out.stdout
     assert "no changes" in out.stdout and ".rat_worktrees" in out.stdout
+
+
+def test_race_with_a_lane_that_is_not_installed_stops_before_racing(tmp_path: Path):
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "--race", "claude,ollama", "x"],
+                         env=_fake_claude_env(tmp_path), cwd=str(tmp_path), stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 2, out.stdout
+    assert "ollama" in out.stderr and "racing" not in out.stdout
+
+
+def test_race_with_no_lane_installed_is_not_a_traceback(tmp_path: Path):
+    out = _rat(tmp_path, "run", "--race", "ollama,gemini", "x")
+    assert out.returncode == 2
+    assert "Traceback" not in out.stderr and "not on PATH" in out.stderr
+
+
+def test_race_of_one_lane_twice_is_refused(tmp_path: Path):
+    out = _rat(tmp_path, "run", "--race", "claude,claude", "x", PATH=str(_fake_claude_env(tmp_path)["PATH"]))
+    assert out.returncode == 2
+    assert "different" in out.stderr
+
+
+def test_race_report_uses_lane_names(tmp_path: Path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from rat import cli
+
+    def outcome(lane: str, status: str):
+        res = SimpleNamespace(agent_name="claude_code" if lane == "claude" else "ollama", exit_code=0, wall_seconds=1.0,
+                              tokens=1, diff="", stderr="")
+        return SimpleNamespace(task_id=f"rat-{lane}-abc123", result=res, verdict=SimpleNamespace(status=status,
+                               unsupported_claims=[]), response_text="hi", raw_path=tmp_path / "raw.json",
+                               worktree_path=None, worktree_branch=None)
+
+    won = outcome("claude", "verified")
+    engine = SimpleNamespace(execute_race=lambda *a, **k: ([won, outcome("ollama", "low")], won))
+    monkeypatch.setattr(cli, "_missing_lanes", lambda lanes: [])
+    args = SimpleNamespace(task=["x"], workdir=str(tmp_path), timeout=30.0, race="claude,ollama", agent=None,
+                           local=False, model=None, no_worktree=False, keep_worktree=False)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(""))
+    assert cli.cmd_run(engine, args) == 0
+    text = capsys.readouterr().out
+    assert "claude_code" not in text and "['claude'" not in text
+    assert "winner: claude" in text and "racing claude, ollama" in text
