@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from rat.adapters.base import Budget
-from rat.config import RUNTIME_BINARIES, check_state_dir, load_config
+from rat.config import check_state_dir, load_config
 from rat.lanes import LANES
 from rat.engine import WakeupEngine
 from rat.ui.text import smooth_bar
@@ -40,15 +40,19 @@ def _short_cwd() -> str:
         return str(cwd)
 
 
+_PRODUCT = {"agy": "Antigravity", "claude": "Claude Code", "ollama": "Ollama", "gemini": "Gemini CLI"}
+
+
 def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
     """What to install when no lane rat routes to is on PATH, and which found CLIs it does not route to by itself."""
-    routed = [n for n in engine.cfg.default_order if n in RUNTIME_BINARIES]
+    binary = {ln.name: ln.binary for ln in LANES}
+    routed = [n for n in engine.cfg.default_order if n in binary]
     bins: list[str] = []
     for n in routed:
-        if RUNTIME_BINARIES[n] not in bins:
-            bins.append(RUNTIME_BINARIES[n])
-    msg = (f"no agent CLI that rat routes to is on PATH. Install one of: {', '.join(bins) or 'agy, claude, ollama'}"
-           " (Antigravity, Claude Code, Ollama), then run `rat status`.")
+        if binary[n] != "codex" and binary[n] not in bins:  # codex is a placeholder: installing it does not help
+            bins.append(binary[n])
+    shown = ", ".join(f"{b} ({_PRODUCT.get(b, b)})" for b in (bins or ["agy", "claude", "ollama"]))
+    msg = f"no agent CLI that rat routes to is on PATH. Install one of: {shown}, then run `rat status`."
     found = [r.name for r in (runtimes or ()) if r.available and r.name not in routed]
     if found:
         msg += f" Found but not routed automatically: {', '.join(found)} (pin one with `rat run --agent <name>`)."
@@ -126,7 +130,7 @@ def cmd_status(engine: WakeupEngine) -> int:
                 h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
                 detail += _c(f"  5h {h5_col}", C_MUTED)
             detail += _c(f"  ({r.quota_source})", C_MUTED)
-        elif r.available or r.binary:
+        elif (r.available or r.binary) and r.note != state:
             detail = _c(r.note, C_MUTED)
 
         picked = dec is not None and r.name == dec.agent

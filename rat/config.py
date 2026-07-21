@@ -160,6 +160,8 @@ def load_config() -> WakeupConfig:
                 continue
             if name not in known:
                 unknown.append(raw.strip())
+            elif name == "codex":
+                warnings.append(f"{order_var}: codex is a placeholder lane that can't run tasks yet; left out of the order.")
             elif name not in picked:
                 picked.append(name)
         lanes = ", ".join(sorted(known))

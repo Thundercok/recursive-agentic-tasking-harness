@@ -309,3 +309,30 @@ def test_quota_takes_a_percent_sign(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
     assert cli.main(["quota", "claude", "80%", "45%"]) == 0
     assert "7d 80% · 5h 45%" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("order, expect, wrong", [
+    ("ollama", "ollama (Ollama)", "(Antigravity, Claude Code, Ollama)"),
+    ("agy-cheap", "agy (Antigravity)", "Claude Code"),
+])
+def test_install_hint_names_what_rat_order_routes_to(tmp_path: Path, order: str, expect: str, wrong: str):
+    hint = _rat(tmp_path, "status", RAT_ORDER=order).stdout.strip().splitlines()[-1]
+    assert expect in hint, hint
+    assert wrong not in hint
+
+
+def test_codex_in_rat_order_is_reported_as_a_placeholder(tmp_path: Path, monkeypatch):
+    from rat.config import load_config
+
+    monkeypatch.setenv("RAT_ORDER", "codex,claude")
+    cfg = load_config()
+    assert cfg.default_order == ("claude",)
+    assert any("codex" in w and "placeholder" in w for w in cfg.warnings)
+
+
+@POSIX
+def test_status_does_not_say_ready_twice(tmp_path: Path):
+    out = subprocess.run([sys.executable, "-m", "rat", "status"], env=_fake_claude_env(tmp_path), cwd=str(tmp_path),
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    line = next(ln for ln in out.stdout.splitlines()[2:] if " claude " in ln)
+    assert line.count("ready") == 1, line
