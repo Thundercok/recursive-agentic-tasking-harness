@@ -289,6 +289,11 @@ export function parseAnsiLine(
     effective = parts[last] ?? '';
   }
 
+  // Backspace removes the character before it (man pages overstrike "N\bN" for bold); dropping only the \b
+  // showed "NNAAMMEE" for NAME.
+  // eslint-disable-next-line no-control-regex
+  while (/[^\x08\x1b]\x08/.test(effective)) effective = effective.replace(/[^\x08\x1b]\x08/g, '');
+
   // Strip non-printable C0 control chars except \t, ESC (\x1b) and BEL (\x07): BEL ends OSC sequences (hyperlinks,
   // window titles), and removing it first left their text ("8;;https://…") on screen. A BEL outside one goes below.
   // eslint-disable-next-line no-control-regex
