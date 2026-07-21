@@ -9,6 +9,7 @@ import type { Express, Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
+import { recordPrepaidUsage } from './localStore.ts';
 import { buildStubTerminalGeminiReply, isStubModeEnabled } from './stubMode.ts';
 import { checkRequest, guardConfigFromEnv } from './requestGuard.ts';
 
@@ -298,8 +299,13 @@ export interface DebugTerminalPtyHandles {
 
 export function registerDebugTerminalPtyRoutes(
   app: Express,
-  opts: { idleTimeoutMs?: number; reapEveryMs?: number } = {}
+  opts: {
+    idleTimeoutMs?: number;
+    reapEveryMs?: number;
+    getAiClient?: () => Pick<ReturnType<typeof getAiClient>, 'models'>;
+  } = {}
 ): DebugTerminalPtyHandles {
+  const makeAiClient = opts.getAiClient ?? getAiClient;
   const idleTimeoutMs = opts.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   const sessions = new Map<string, PtySession>();
   const devProxyToken = crypto.randomBytes(24).toString('hex');
@@ -687,21 +693,31 @@ export function registerDebugTerminalPtyRoutes(
       return;
     }
 
+    // These turns spend the server's key like a chat turn, so they count on the prepaid meter too.
+    const bill = (r: { text?: string; usageMetadata?: { totalTokenCount?: number } }, model: string) =>
+      recordPrepaidUsage(
+        'agent',
+        r.usageMetadata?.totalTokenCount ?? Math.max(1, Math.round((prompt.length + (r.text ?? '').length) / 4)),
+        model
+      );
+
     try {
-      const ai = getAiClient();
+      const ai = makeAiClient();
       const response = await ai.models.generateContent({
         model: requestedModel,
         contents: prompt,
       });
+      bill(response, requestedModel);
       res.json({ ok: true, text: response.text ?? '', model: requestedModel });
     } catch (err) {
       if (requestedModel !== FREE_FALLBACK_MODEL) {
         try {
-          const ai = getAiClient();
+          const ai = makeAiClient();
           const fallback = await ai.models.generateContent({
             model: FREE_FALLBACK_MODEL,
             contents: prompt,
           });
+          bill(fallback, FREE_FALLBACK_MODEL);
           res.json({ ok: true, text: fallback.text ?? '', model: FREE_FALLBACK_MODEL });
           return;
         } catch {
