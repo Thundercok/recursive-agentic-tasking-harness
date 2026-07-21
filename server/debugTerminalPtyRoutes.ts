@@ -309,9 +309,13 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     return crypto.timingSafeEqual(provided, expected);
   };
 
-  const teardownSession = (sessionId: string) => {
+  const teardownSession = (sessionId: string, reason?: string) => {
     const sess = sessions.get(sessionId);
     if (!sess) return;
+    if (reason) {
+      for (const client of sess.clients) writeSse(client, 'error', { message: reason });
+      for (const ws of sess.wsClients) sendWsJson(ws, { t: 'error', message: reason });
+    }
     sessions.delete(sessionId);
     sendBridgeFrame(sess.proc, { t: 'kill' });
     try {
@@ -353,7 +357,7 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     const now = Date.now();
     for (const [id, sess] of sessions.entries()) {
       if (now - sess.lastActivityAt > IDLE_TIMEOUT_MS) {
-        teardownSession(id);
+        teardownSession(id, `This shell was closed after ${IDLE_TIMEOUT_MS / 60_000} minutes with no input or output.`);
       }
     }
   }, 60_000);
@@ -404,9 +408,16 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
     const cols = clampDim(body.cols, 20, 320, 100);
     const rows = clampDim(body.rows, 6, 120, 30);
 
+    // The oldest shell makes room; it used to end showing only "exit 0", as if it had finished.
+    let closedSessionId: string | undefined;
     if (sessions.size >= MAX_PTY_SESSIONS) {
-      const oldestId = sessions.keys().next().value;
-      if (oldestId) teardownSession(oldestId);
+      closedSessionId = sessions.keys().next().value;
+      if (closedSessionId) {
+        teardownSession(
+          closedSessionId,
+          `This shell was closed because another terminal was opened: two terminals (${MAX_PTY_SESSIONS}) run at once at most.`
+        );
+      }
     }
 
     const bridgePath = path.join(ROOT_DIR, 'server', 'ptyBridge.py');
@@ -524,6 +535,7 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       cwd: session.cwd,
       cols,
       rows,
+      ...(closedSessionId ? { closedSessionId } : {}),
     });
   });
 
