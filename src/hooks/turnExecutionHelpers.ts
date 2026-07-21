@@ -470,3 +470,17 @@ export function describeRunFailure(err: unknown): { aborted: boolean; reason: st
   const { aborted, message } = describeStreamFailure(err);
   return { aborted, reason: aborted ? 'Run stopped.' : message === 'Stream connection failed.' ? 'Could not connect to rat.' : message };
 }
+
+const CHAT_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const OTHER_IMAGE_EXT = /\.(heic|heif|bmp|tiff?|avif|ico|jxl|raw|cr2|nef|dng|psd)$/i;
+
+/**
+ * A photo in a format the chat cannot take (iPhone HEIC, BMP, TIFF…) fell through to the text reader and was
+ * refused as "not a text file. Attach text, code or images", which reads as nonsense for an image.
+ */
+export function unsupportedImageReason(file: { name: string; type: string }): string | null {
+  if (CHAT_IMAGE_MIME.has(file.type) || file.type === 'image/svg+xml') return null;
+  if (!file.type.startsWith('image/') && !OTHER_IMAGE_EXT.test(file.name)) return null;
+  const ext = file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'this';
+  return `${file.name} is a ${ext} image; the chat takes PNG, JPEG, WebP or GIF. Export it in one of those and attach it again.`;
+}

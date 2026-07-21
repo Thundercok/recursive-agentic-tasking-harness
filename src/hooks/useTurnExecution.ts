@@ -36,6 +36,7 @@ import {
   readFileAsDataUrl,
   readIndexedDocuments,
   rewriteComposerPrefix,
+  unsupportedImageReason,
 } from './turnExecutionHelpers';
 
 export { computeRouteHint };
@@ -188,6 +189,12 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           } catch {
             notify(`Could not attach ${file.name}`);
           }
+          continue;
+        }
+
+        const imageProblem = unsupportedImageReason(file);
+        if (imageProblem) {
+          notify(imageProblem);
           continue;
         }
 
