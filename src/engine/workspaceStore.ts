@@ -433,12 +433,31 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
   }
 }
 
+/**
+ * The `max` threads used most recently (and always the open one), in their list order. Taking the first `max`
+ * of the list dropped an older thread the user was working in, so its offline edits were lost on reload.
+ */
+function recentConversations(snapshot: WorkspaceSnapshot, max: number): WorkspaceConversation[] {
+  if (snapshot.conversations.length <= max) return snapshot.conversations;
+  const time = (c: WorkspaceConversation) => {
+    const t = Date.parse(c.updatedAt);
+    return Number.isFinite(t) ? t : 0;
+  };
+  const keep = new Set(
+    [...snapshot.conversations]
+      .sort((a, b) => Number(b.id === snapshot.activeConversationId) - Number(a.id === snapshot.activeConversationId) || time(b) - time(a))
+      .slice(0, max)
+      .map((c) => c.id)
+  );
+  return snapshot.conversations.filter((c) => keep.has(c.id));
+}
+
 export function saveWorkspaceSnapshot(snapshot: WorkspaceSnapshot): boolean {
   try {
     // Strip heavy base64 image blobs before persisting to localStorage to stay well below quota
     const compact: WorkspaceSnapshot = {
       ...snapshot,
-      conversations: snapshot.conversations.slice(0, 40).map((c) => ({
+      conversations: recentConversations(snapshot, 40).map((c) => ({
         ...c,
         messages: c.messages.slice(-40).map((m) => ({
           ...m,
