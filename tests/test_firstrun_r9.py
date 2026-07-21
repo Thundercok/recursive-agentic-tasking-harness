@@ -350,3 +350,38 @@ def test_history_shows_lane_names_and_local_time(tmp_path: Path):
     assert out.returncode == 0, out.stderr
     assert "claude_code" not in out.stdout and " claude " in out.stdout
     assert "2026-12-16 18:08" in out.stdout and "+00:00" not in out.stdout
+
+
+def test_job_list_says_how_a_finished_job_ended(tmp_path: Path, monkeypatch, capsys):
+    import json
+
+    from rat import jobs
+
+    d = tmp_path / "jobs"
+    d.mkdir()
+    for jid, code in (("aaaa1111", 3), ("bbbb2222", 0)):
+        (d / f"{jid}.json").write_text(json.dumps({"id": jid, "command": "make test", "status": "done", "exit_code": code,
+                                                    "log": str(d / f"{jid}.log"), "pid": 1}))
+    monkeypatch.setenv("RAT_JOBS_DIR", str(d))
+    assert jobs.main(["list"]) == 0
+    out = capsys.readouterr().out
+    failed = next(ln for ln in out.splitlines() if ln.startswith("aaaa1111"))
+    assert "exit 3" in failed and "aaaa1111.log" in failed
+    ok = next(ln for ln in out.splitlines() if ln.startswith("bbbb2222"))
+    assert "exit 0" in ok
+
+
+def test_job_help_is_help(capsys):
+    from rat import jobs
+
+    assert jobs.main(["--help"]) == 0
+    assert "rat job run" in capsys.readouterr().out
+
+
+def test_job_with_an_unwritable_state_folder_is_one_line(tmp_path: Path):
+    blocker = tmp_path / "afile"
+    blocker.write_text("")
+    for verb in (["list"], ["run", "--", "echo", "hi"]):
+        out = _rat(tmp_path, "job", *verb, RAT_STATE_DIR=str(blocker / "state"))
+        assert out.returncode == 2, out.stdout
+        assert "Traceback" not in out.stderr and "can't write the state folder" in out.stderr

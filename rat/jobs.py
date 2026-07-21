@@ -313,6 +313,9 @@ def main(args: list[str]) -> int:
             after = "End your turn now; the result arrives as a new message." if record["chat_id"] else "No chat to notify."
             print(f"job {record['id']} started · log: {record['log']}\n{after}")
             return 0
+    if verb in ("-h", "--help", "help"):
+        print(USAGE)
+        return 0
     if verb == "list":
         records = [r for r in map(_read, _jobs_dir().glob("*.json")) if r]
         records.sort(key=lambda r: float(r.get("started") or 0))  # file names are random ids: oldest first
@@ -321,7 +324,7 @@ def main(args: list[str]) -> int:
             code = r.get("exit_code")
             if state == "done":  # "done" alone hid whether the command failed
                 state = f"exit {code}" if isinstance(code, int) and code >= 0 else "killed"
-            print(f"{r['id']}  {state:<8} {str(r.get('command'))[:70]}")
+            print(f"{r['id']}  {state:<8} {str(r.get('command'))[:70]}  · log: {r.get('log', '?')}")
         if not records:
             print("no jobs")
         return 0

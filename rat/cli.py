@@ -468,6 +468,11 @@ def _main(argv: list[str] | None = None) -> int:
     if raw_argv[:1] == ["job"]:
         from rat import jobs
 
+        if not os.environ.get("RAT_JOBS_DIR") and raw_argv[1:2] in (["run"], ["list"], ["cancel"]):
+            problem = check_state_dir(load_config().state_dir)
+            if problem:
+                print(f"rat: {problem}", file=sys.stderr)
+                return 2
         return jobs.main(raw_argv[1:])
 
     p = argparse.ArgumentParser(

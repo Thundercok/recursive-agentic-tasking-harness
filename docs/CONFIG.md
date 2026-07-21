@@ -39,7 +39,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
 | `RAT_HOOK_EVENT` |  | `rat/hooks.py` |
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/shell.py`, `rat/ui/text.py` |
-| `RAT_JOBS_DIR` |  | `rat/jobs.py` |
+| `RAT_JOBS_DIR` |  | `rat/cli.py`, `rat/jobs.py` |
 | `RAT_JOB_CHAT` |  | `rat/jobs.py` |
 | `RAT_JOB_OWNER` |  | `rat/jobs.py` |
 | `RAT_JOB_PROJECT` |  | `rat/jobs.py` |
