@@ -120,7 +120,7 @@ export function clipChars(text: string, max: number): string {
 export function deriveConversationTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/\s+/g, ' ')
-    .replace(/^(agent:|@[\w-]+(?![\w/.-])|\/(build|plan|architect|ask|race|p|docs|notes|note|translate)(?![\w/.-])|translate:|search:|note:)\s*/i, '')
+    .replace(/^(agent:|@[\w-]+(?![\w/.-])|\/(build|plan|architect|ask|race|raw|p|docs|notes|note|translate)(?![\w/.-])|translate:|search:|note:)\s*/i, '')
     .trim();
   if (!cleaned) return 'Untitled thread';
   // Count code points so an emoji is never cut in half.
