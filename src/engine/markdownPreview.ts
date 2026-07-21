@@ -268,7 +268,8 @@ function codeTokenRe(lang: string): RegExp {
   const cached = codeTokenReCache.get(lang);
   if (cached) return cached;
   const markers: string[] = [];
-  if (!HASH_ONLY_LANGS.has(lang)) markers.push('\\/\\/.*$');
+  // `//` right after a colon is a URL (https://…), not a comment.
+  if (!HASH_ONLY_LANGS.has(lang)) markers.push('(?<!:)\\/\\/.*$');
   if (!SLASH_ONLY_LANGS.has(lang)) markers.push('#.*$');
   const re = new RegExp(`(${[...markers, CODE_TOKEN_BODY].join('|')})`, 'gm');
   codeTokenReCache.set(lang, re);
