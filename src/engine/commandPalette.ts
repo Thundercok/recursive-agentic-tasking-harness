@@ -23,6 +23,8 @@ export interface PaletteItem {
   shortcut?: string;
   active?: boolean;
   keywords?: string;
+  /** Listed only when the query matches it (older threads), so the empty palette stays short. */
+  searchOnly?: boolean;
   action:
     | { type: 'select-project'; projectId: string }
     | { type: 'create-project' }
@@ -261,7 +263,8 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
-  for (const conv of sortedThreads.slice(0, 12)) {
+  // Every thread can be found by name; only the 12 most recent show before anything is typed.
+  for (const [idx, conv] of sortedThreads.entries()) {
     const proj = input.projects.find((p) => p.id === conv.projectId);
     items.push({
       id: `thread-${conv.id}`,
@@ -272,6 +275,7 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       active: conv.id === input.activeConversationId,
       keywords: `chat thread session ${proj?.name ?? ''}`,
       action: { type: 'select-thread', conversationId: conv.id },
+      ...(idx >= 12 ? { searchOnly: true } : {}),
     });
   }
 
@@ -392,7 +396,7 @@ export function filterPaletteItems(
 ): PaletteItem[] {
   const scoped = scope === 'all' ? items : items.filter((item) => item.scope === scope);
   const q = query.trim();
-  if (!q) return scoped;
+  if (!q) return scoped.filter((item) => !item.searchOnly);
 
   return scoped
     .map((item) => {
