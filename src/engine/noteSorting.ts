@@ -79,7 +79,9 @@ export function sortNotes(notes: SmartNote[], sortBy: NoteSortOption): SmartNote
 export function noteMatchesQuery(note: SmartNote, query: string): boolean {
   const q = foldVietnamese(query.trim());
   if (!q) return true;
-  return [note.title, note.content, note.sourceDocName ?? ''].some((field) => foldVietnamese(field).includes(q));
+  // Tags are shown under each title in the list, so they are searched too.
+  const tags = Array.isArray(note.tags) ? note.tags.join(' ') : '';
+  return [note.title, note.content, note.sourceDocName ?? '', tags].some((field) => foldVietnamese(field).includes(q));
 }
 
 /** A download name that keeps Vietnamese (and other) letters; only separators and symbols become dashes. */
