@@ -30,6 +30,8 @@ export interface SlashWorkspaceContext {
   threadCount?: number;
   activeRoute?: string;
   storageMode?: 'synced' | 'saving' | 'fallback';
+  /** Why the server could not run the Python CLI (missing module, no Python), when it said. */
+  bridgeReason?: string;
 }
 
 interface RatExecResponse {
@@ -415,7 +417,9 @@ export function executeSlashCommand(
     command: unknown ? `/rat ${cmd}` : '/rat help',
     title: unknown ? `Could not run /rat ${cmd}` : 'RAT Command Guide',
     summary: unknown
-      ? `"/rat ${cmd}" did not run: the local RAT CLI bridge is not reachable, and the browser only knows status, search, dedup, tools and help.`
+      ? workspaceContext?.bridgeReason
+        ? `"/rat ${cmd}" did not run: ${workspaceContext.bridgeReason}`
+        : `"/rat ${cmd}" did not run: the local RAT CLI bridge is not reachable, and the browser only knows status, search, dedup, tools and help.`
       : 'Ask a direct engineering question, switch modes, race lanes, or invoke local commands.',
     columns: ['Command', 'Description'],
     rows: [
@@ -475,7 +479,9 @@ export async function executeSlashCommandWithBridge(
     }
 
     if (payload.bridgeAvailable === false) {
-      return executeSlashCommand(rawCommand, documents, notes, workspaceContext);
+      // The server says why (no Python, a module missing and "uv sync" to fix it); dropping that left only "not reachable".
+      const bridgeReason = typeof payload.reason === 'string' && payload.reason.trim() ? payload.reason.trim() : undefined;
+      return executeSlashCommand(rawCommand, documents, notes, { ...workspaceContext, bridgeReason });
     }
 
     if (payload.schema === 'rat.cli/1') {
