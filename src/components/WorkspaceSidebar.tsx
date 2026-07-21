@@ -97,6 +97,8 @@ export function WorkspaceSidebar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Import replaces every thread and note; it ran the moment a file was picked.
+  const [pendingImport, setPendingImport] = useState<File | null>(null);
 
   if (!open) return null;
 
@@ -487,6 +489,39 @@ export function WorkspaceSidebar({
         )}
       </div>
 
+      {pendingImport && (
+        <div
+          role="alertdialog"
+          aria-label="Confirm workspace import"
+          className="owca-seam-t flex shrink-0 flex-col gap-1.5 border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-3 py-2 text-[11.5px]"
+        >
+          <span className="text-[var(--ink)]">
+            Replace all threads, projects and notes with <span className="font-medium">{pendingImport.name}</span>? Export
+            first to keep what is here now.
+          </span>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPendingImport(null)}
+              className="rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-testid="workspace-import-confirm"
+              onClick={() => {
+                onImportWorkspace(pendingImport);
+                setPendingImport(null);
+              }}
+              className="rat-hand-btn rat-hand-btn-danger h-6 px-2 text-[11px]"
+            >
+              Replace
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Hardware Sync & Backup Plate Footer */}
       <div className="owca-seam-t flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--muted)]">
         <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -529,7 +564,7 @@ export function WorkspaceSidebar({
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) {
-                onImportWorkspace(file);
+                setPendingImport(file);
                 e.target.value = '';
               }
             }}
