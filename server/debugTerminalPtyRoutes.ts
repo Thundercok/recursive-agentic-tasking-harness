@@ -701,6 +701,11 @@ export function registerDebugTerminalPtyRoutes(app: Express): DebugTerminalPtyHa
       }
 
       if (parsedUrl.pathname !== '/api/debug/terminal/pty/ws') {
+        // Nothing else takes upgrades here (Vite runs without its WebSocket): answer, or the client hangs.
+        if (server.listenerCount('upgrade') <= 1) {
+          socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+        }
         return;
       }
 
