@@ -30,6 +30,8 @@ const SAFE_ENV_KEYS = [
   'PYTHONPATH',
 ];
 
+const SECRET_NAME_RE = /(KEY|_TOKEN$|SECRET|PASSWORD|PASSWD|CREDENTIAL)/;
+
 export type ResolvedDebugCwd =
   | { ok: true; absPath: string; relPath: string }
   | { ok: false; error: string };
@@ -81,6 +83,11 @@ export function buildSanitizedDebugEnv(
     if (typeof val === 'string' && val.length > 0) {
       clean[key] = val;
     }
+  }
+  // rat's own settings, so `rat` in the shell routes and caps as the desk does; never a key or token.
+  for (const [key, val] of Object.entries(sourceEnv)) {
+    if (!/^(RAT|WAKEUP)_/.test(key) || SECRET_NAME_RE.test(key)) continue;
+    if (typeof val === 'string' && val.length > 0) clean[key] = val;
   }
   return clean;
 }
