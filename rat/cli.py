@@ -8,6 +8,7 @@ import shlex
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from rat.adapters.base import Budget
 from rat.config import check_state_dir, load_config
@@ -152,8 +153,19 @@ def cmd_history(engine: WakeupEngine, limit: int) -> int:
     for e in entries[-limit:]:
         ic = _c("✓", C_OK) if e.verdict == "verified" else (_c("◐", C_WARN) if e.verdict == "low" else _c("✕", C_ERROR))
         tok = f"{e.tokens} tok" if e.tokens is not None else "-"
-        print(f"  {ic} {e.task_id:<24} {e.agent:<11} {e.seconds:>5.1f}s  {tok:<10} {_c(e.timestamp, C_MUTED)}")
+        lane = _lane_of(SimpleNamespace(task_id=e.task_id, result=SimpleNamespace(agent_name=e.agent)))
+        print(f"  {ic} {e.task_id:<24} {lane:<11} {e.seconds:>5.1f}s  {tok:<10} {_c(_local_time(e.timestamp), C_MUTED)}")
     return 0
+
+
+def _local_time(stamp: str) -> str:
+    """An ISO timestamp from the run log as local `YYYY-MM-DD HH:MM`; anything else as it is."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return stamp
 
 
 def cmd_vitals(engine: WakeupEngine) -> int:

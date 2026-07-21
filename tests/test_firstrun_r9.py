@@ -336,3 +336,17 @@ def test_status_does_not_say_ready_twice(tmp_path: Path):
                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     line = next(ln for ln in out.stdout.splitlines()[2:] if " claude " in ln)
     assert line.count("ready") == 1, line
+
+
+def test_history_shows_lane_names_and_local_time(tmp_path: Path):
+    import json
+
+    state = tmp_path / "state"
+    state.mkdir()
+    row = {"task_id": "rat-claude-8f752e", "agent": "claude_code", "version": "2", "budget": {}, "tokens": 15,
+           "seconds": 0.04, "verdict": "verified", "raw_log_paths": [], "timestamp": "2026-12-16T11:08:13.962311+00:00"}
+    (state / "runlog.jsonl").write_text(json.dumps(row) + "\n")
+    out = _rat(tmp_path, "history", TZ="UTC-7")  # POSIX TZ: seven hours east of UTC
+    assert out.returncode == 0, out.stderr
+    assert "claude_code" not in out.stdout and " claude " in out.stdout
+    assert "2026-12-16 18:08" in out.stdout and "+00:00" not in out.stdout
