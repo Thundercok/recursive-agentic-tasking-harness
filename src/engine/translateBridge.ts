@@ -84,3 +84,14 @@ export function translationNoteTitle(record: Pick<TranslationRecord, 'direction'
   const snippet = words.length > 48 ? `${words.slice(0, 48).join('').trimEnd()}…` : words.join('');
   return snippet ? `${dir}: ${snippet}` : `Translation (${dir})`;
 }
+
+/** What /api/translate takes in one request (server/aiRoutes.ts MAX_TRANSLATE_CHARS). */
+export const MAX_TRANSLATE_CHARS = 12_000;
+
+/** Page text for "Translate page": the whole page up to what the server takes (it was cut at 2000 without a word). */
+export function pageTextForTranslation(text: string): { text: string; cut: boolean } {
+  if (text.length <= MAX_TRANSLATE_CHARS) return { text, cut: false };
+  const head = text.slice(0, MAX_TRANSLATE_CHARS);
+  const space = head.lastIndexOf(' ');
+  return { text: space > MAX_TRANSLATE_CHARS / 2 ? head.slice(0, space) : head, cut: true };
+}

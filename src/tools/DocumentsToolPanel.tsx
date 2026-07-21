@@ -12,6 +12,7 @@ import {
 import type { CitationSource, PageReaderState, WorkspaceDocument } from '../types';
 import { hybridSearchPages, verifyAnswerAgainstEvidence } from '../engine/hybridSearch';
 import { formatQaSourceLabel, requestDocumentAnswer } from '../engine/qaBridge';
+import { pageTextForTranslation } from '../engine/translateBridge';
 import { buildQaPassages, parseUploadedFile, saveDocsToStorage } from '../engine/pdfParser';
 import { PageReaderPane } from '../components/PageReaderPane';
 import type { ToolHostBridge } from './registry';
@@ -416,7 +417,9 @@ export function DocumentsToolPanel({
           }}
           onTranslatePage={(text) => {
             setPageReader(null);
-            host.openTool('translate', text.slice(0, 2000));
+            const prepared = pageTextForTranslation(text);
+            host.openTool('translate', prepared.text);
+            if (prepared.cut) host.notify('This page is long: only its first 12,000 characters were put in Translate.');
           }}
           onSaveExcerpt={(docName, pNum, heading, text) => {
             const title = heading ? `${docName} p.${pNum} — ${heading}` : `${docName} p.${pNum}`;
