@@ -10,6 +10,11 @@ import { AGENT_RUN_TIMEOUT_MS, MAX_RUN_PROMPT_CHARS, buildRatCoreRunScript } fro
 import { normalizeChatBody } from './chatBody.ts';
 import { secretRefusal } from './secretGuard.ts';
 
+/** What tokenDiet attaches to a Gemini turn: six files, these image types, under 8,000,000 base64 characters. */
+const MAX_CHAT_FILES = 6;
+const CHAT_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const MAX_CHAT_IMAGE_B64 = 8_000_000;
+
 /** Earlier turns the local agent sees, newest kept first when they do not all fit. */
 const LOCAL_HISTORY_CHARS = 24_000;
 
@@ -69,6 +74,35 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
     const sendsImages = [body.images, body.attachments].some(
       (a) => Array.isArray(a) && a.some((f) => typeof f.data === 'string' && f.data.length > 0)
     );
+    // Files past the sixth, an image of a type Gemini is not sent, or one over the size it is sent
+    // were left out of the request without a word (tokenDiet's attachment rules).
+    const sentFiles: Array<{ name?: string; mimeType?: string; data?: string; textExcerpt?: string }> = Array.isArray(body.attachments)
+      ? body.attachments
+      : [
+          ...(Array.isArray(body.images) ? body.images : []),
+          ...(Array.isArray(body.textExcerpts) ? body.textExcerpts.map((e) => ({ name: e.name, textExcerpt: e.excerpt })) : []),
+        ];
+    if (sentFiles.length > MAX_CHAT_FILES) {
+      res.status(400).json({ error: `This message has ${sentFiles.length} files; a message takes up to ${MAX_CHAT_FILES}. Send the rest in another message.` });
+      return;
+    }
+    for (const [i, f] of sentFiles.entries()) {
+      if (typeof f.data !== 'string' || !f.data) continue;
+      const label = f.name?.trim() || `image ${i + 1}`;
+      if (!CHAT_IMAGE_MIMES.has(f.mimeType ?? '')) {
+        res.status(415).json({
+          error: `${label} is ${f.mimeType || 'of no stated type'}; chat takes ${[...CHAT_IMAGE_MIMES].join(', ')} images. Convert it first.`,
+        });
+        return;
+      }
+      if (f.data.length >= MAX_CHAT_IMAGE_B64) {
+        res.status(413).json({
+          error: `${label} is about ${Math.round((f.data.length * 3) / 4 / 1e5) / 10} MB; chat takes images under about 6 MB. Shrink it first.`,
+        });
+        return;
+      }
+    }
+
     if (cleanedMessages.length === 0 && !sendsFiles) {
       res.status(400).json({ error: 'At least one message is required.' });
       return;
