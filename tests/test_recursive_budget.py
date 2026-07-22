@@ -142,8 +142,8 @@ def test_task_budget_counts_calls_even_when_usage_is_unknown():
     budget = TaskBudget()
     budget.charge_plan(None)
     budget.charge_exec(120)
-    assert budget.planned_calls == 1
-    assert budget.executed_calls == 1
+    assert budget.planned_runs == 1
+    assert budget.executed_runs == 1
     assert budget.unmetered_calls == 1
 
 
@@ -176,4 +176,4 @@ def test_engine_callbacks_tag_planner_and_leaf_calls(tmp_path):
         ("build", {"turn_id": "tree-test", "chat_key": "project:chat", "role": "tree_exec",
                    "route_reason": "recursive leaf execution"}),
     ]
-    assert budget.planned_calls == budget.executed_calls == 1
+    assert budget.planned_runs == budget.executed_runs == 1
