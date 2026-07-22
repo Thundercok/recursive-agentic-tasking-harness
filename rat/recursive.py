@@ -57,6 +57,8 @@ class TaskBudget:
     planned_tokens: int = 0
     executed_tokens: int = 0
     unmetered_calls: int = 0  # model calls whose usage was unknown: not free, not counted in the spend
+    planned_calls: int = 0
+    executed_calls: int = 0
 
     @property
     def spent_tokens(self) -> int:
@@ -79,9 +81,11 @@ class TaskBudget:
         return max(0, int(tokens or 0))
 
     def charge_plan(self, tokens: int | None, unmetered: int = 0) -> None:
+        self.planned_calls += 1
         self.planned_tokens += self._charge(tokens, unmetered)
 
     def charge_exec(self, tokens: int | None, unmetered: int = 0) -> None:
+        self.executed_calls += 1
         self.executed_tokens += self._charge(tokens, unmetered)
 
 
@@ -271,7 +275,7 @@ def _outcome_usage(out) -> tuple[int | None, int]:
 
 
 def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder: str | None = None,
-                     budget: TaskBudget | None = None) -> tuple[Decider, Runner]:
+                     budget: TaskBudget | None = None, *, turn_id: str = "", chat_key: str = "") -> tuple[Decider, Runner]:
     """Wire the solver to a `WakeupEngine`: the planner answers in plan mode (defaulting to `agy-cheap` when
     available and healthy), leaves run in build mode. Leaves share `workdir` (no per-task worktree) so a later
     sub-task builds on what an earlier one wrote. With `budget`, each call's tokens are charged to it; pass the
@@ -279,7 +283,11 @@ def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder:
 
     def decide(prompt: str) -> str:
         lane = planner or _default_planner(engine, prompt)
-        out = engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="plan")
+        out = engine.execute_once(
+            lane, prompt, workdir, use_worktree=False, mode="plan",
+            call_meta={"turn_id": turn_id, "chat_key": chat_key, "role": "tree_plan",
+                       "route_reason": "recursive task planner"},
+        )
         if budget is not None:
             budget.charge_plan(*_outcome_usage(out))
         return out.response_text
@@ -287,7 +295,11 @@ def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder:
     def run(goal: str, context: str) -> tuple[bool, str]:
         prompt = f"{context}\n\nYour task: {goal}" if context else goal
         lane = builder or engine.choose_agent(prompt=prompt).agent
-        out = engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="build")
+        out = engine.execute_once(
+            lane, prompt, workdir, use_worktree=False, mode="build",
+            call_meta={"turn_id": turn_id, "chat_key": chat_key, "role": "tree_exec",
+                       "route_reason": "recursive leaf execution"},
+        )
         if budget is not None:
             budget.charge_exec(*_outcome_usage(out))
         check_ok = out.check is None or out.check.passed
