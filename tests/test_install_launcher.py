@@ -8,7 +8,7 @@ INSTALLER = ROOT / "tools" / "install_rat.sh"
 
 
 def _launcher_passthrough() -> set[str]:
-    m = re.search(r'""\|-\*\|([a-z|]+)\) ;;', INSTALLER.read_text(encoding="utf-8"))
+    m = re.search(r'""\|-\*\|([a-z|-]+)\) ;;', INSTALLER.read_text(encoding="utf-8"))
     assert m, "launcher case list not found"
     return set(m.group(1).split("|"))
 

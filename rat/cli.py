@@ -490,7 +490,36 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 _COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
-                              "job", "eval", "tree")
+                              "job", "eval", "tree", "slim-chats")
+
+
+def cmd_slim_chats(engine: WakeupEngine, *, dry_run: bool) -> int:
+    """List (or slim) the chat files that hold a diff over MAX_DIFF_BYTES; a real run backs each file up first."""
+    import shutil
+
+    from rat.worktree import MAX_DIFF_BYTES
+    from datetime import datetime
+
+    store = engine.store
+    backup = engine.cfg.state_dir / "backups" / f"slim-chats-{datetime.now():%Y%m%d-%H%M%S}"
+    total = 0
+    for fp in sorted(engine.cfg.sessions_dir.glob("*/*.jsonl")):
+        size = fp.stat().st_size
+        if size <= MAX_DIFF_BYTES:  # a file this small cannot hold a diff over the cap
+            continue
+        would = store.slim_chat_file(fp, dry_run=True)
+        if not would:
+            continue
+        if not dry_run:
+            dest = backup / fp.parent.name / fp.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(fp, dest)
+            would = store.slim_chat_file(fp)
+        total += would
+        print(f"{fp.parent.name}/{fp.name}  {size / 1e6:.1f} MB → {(size - would) / 1e6:.1f} MB")
+    verb = "would save" if dry_run else "saved"
+    print(f"{verb} {total / 1e6:.1f} MB" + ("" if dry_run or not total else f"; originals in {backup}"))
+    return 0
 
 
 def _command_index(argv: list[str]) -> int:
@@ -694,6 +723,11 @@ def _main(argv: list[str] | None = None) -> int:
     p_tree.add_argument("--max-tokens", type=_positive_int, default=None, help="token cap (default 4,000,000)")
     p_tree.add_argument("--workdir", default=".", help="folder to run in (default: the current one)")
 
+    p_slim = sub.add_parser(
+        "slim-chats", help="Move diffs over 2 MB out of chat files into raw/ patches (old chats from before the cap)",
+        description="Each chat file is copied to backups/ first, then rewritten with the big diffs moved to raw/.")
+    p_slim.add_argument("--dry-run", action="store_true", help="list the files and the space saved; change nothing")
+
     args, extra = p.parse_known_args(argv)
     if extra:
         msg = f"unrecognized arguments: {' '.join(extra)}"
@@ -737,6 +771,8 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"rat: {_install_hint(engine, runtimes)} Prompts will fail until then.", file=sys.stderr)
         return run_shell(engine, initial_project=proj)
 
+    if args.cmd == "slim-chats":
+        return cmd_slim_chats(engine, dry_run=args.dry_run)
     if args.cmd == "status":
         return cmd_status(engine)
     if args.cmd == "vitals":

@@ -749,21 +749,100 @@ class WorkspaceStore(QuotaCache):
         return None
 
     def append_turn(self, project_dir: Path, turn: SessionTurn, chat_id: str = "default") -> Path:
-        line = json.dumps(asdict(turn), ensure_ascii=False)
-        if "\n" in line:
-            raise ValueError("append_turn serialized line must not contain raw newlines")
         with self._lock:
             fp = self._chat_file(project_dir, chat_id)
+            turn = self._cut_diff(turn, fp)
+            line = json.dumps(asdict(turn), ensure_ascii=False)
+            if "\n" in line:
+                raise ValueError("append_turn serialized line must not contain raw newlines")
             fp.parent.mkdir(parents=True, exist_ok=True)
-            with fp.open("a", encoding="utf-8") as f:
+            while True:
+                with fp.open("a", encoding="utf-8") as f:
+                    try:
+                        import fcntl
+                        fcntl.flock(f, fcntl.LOCK_EX)
+                    except (ImportError, OSError):
+                        pass
+                    try:  # slim_chat_file replaced the file while this waited for the lock: append to the new one
+                        if os.fstat(f.fileno()).st_ino != fp.stat().st_ino:
+                            continue
+                    except OSError:
+                        pass
+                    f.write(line + "\n")
+                    f.flush()
+                return fp
+
+    # Diffs over MAX_DIFF_BYTES live in raw/ patches: before the cap, one turn could store a 157 MB diff and every
+    # read of that chat (a switch, ^O) paid for it.
+    _DIFF_CUT = "[diff cut: whole diff in {}]"
+
+    def _diff_patch(self, chat_file: Path, diff: str) -> Path:
+        digest = hashlib.sha1(diff.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        return self.cfg.raw_dir / f"diff-{chat_file.parent.name}-{chat_file.stem}-{digest}.patch"
+
+    def _cut_diff(self, turn: SessionTurn, chat_file: Path, max_diff: int | None = None, write: bool = True) -> SessionTurn:
+        from rat.worktree import MAX_DIFF_BYTES
+
+        limit = MAX_DIFF_BYTES if max_diff is None else max_diff
+        raw = turn.diff.encode("utf-8", "surrogatepass") if turn.diff else b""
+        if len(raw) <= limit:
+            return turn
+        patch = self._diff_patch(chat_file, turn.diff)
+        if write:
+            patch.parent.mkdir(parents=True, exist_ok=True)
+            if not patch.is_file():
+                _replace_text(patch, turn.diff)
+        mark = self._DIFF_CUT.format(patch)
+        head = raw[: max(0, limit - len(mark.encode()) - 2)]
+        head = head[: head.rfind(b"\n") + 1] if b"\n" in head else head
+        kept = head.decode("utf-8", "ignore") + mark
+        from dataclasses import replace as _dc_replace
+
+        return _dc_replace(turn, diff=kept)
+
+    def slim_chat_file(self, path: Path, max_diff: int | None = None, *, dry_run: bool = False) -> int:
+        """Move each turn's diff over `max_diff` bytes (default MAX_DIFF_BYTES) to a raw/ patch; the turn keeps the
+        diff's head and a last line naming the patch. Rewrites the file atomically under its lock and returns the
+        bytes saved (with dry_run, the bytes it would save; nothing is written)."""
+        path = Path(path)
+        with self._lock, path.open("rb") as f:
+            try:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            old_size = os.fstat(f.fileno()).st_size
+            out: list[str] = []
+            changed = False
+            for raw_line in f:
+                line = raw_line.decode("utf-8", "surrogateescape").rstrip("\n")
                 try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                except (ImportError, OSError):
-                    pass
-                f.write(line + "\n")
-                f.flush()
-            return fp
+                    data = json.loads(line)
+                    turn = SessionTurn(**data) if isinstance(data, dict) else None
+                except (ValueError, TypeError):
+                    turn = None
+                if turn is None:
+                    out.append(line)
+                    continue
+                cut = self._cut_diff(turn, path, max_diff, write=not dry_run)
+                if cut is turn:
+                    out.append(line)
+                else:
+                    changed = True
+                    out.append(json.dumps(asdict(cut), ensure_ascii=False))
+            if not changed:
+                return 0
+            text = "".join(ln + "\n" for ln in out)
+            new_size = len(text.encode("utf-8", "surrogateescape"))
+            if not dry_run:
+                tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+                try:
+                    tmp.write_bytes(text.encode("utf-8", "surrogateescape"))
+                    os.replace(tmp, path)
+                except BaseException:
+                    tmp.unlink(missing_ok=True)
+                    raise
+            return max(0, old_size - new_size)
 
     def _summary_file(self, project_dir: Path, chat_id: str) -> Path:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
