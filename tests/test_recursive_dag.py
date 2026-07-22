@@ -154,3 +154,54 @@ def test_pick_ready_wave_gates_overlapping_and_undeclared_files_on_workdir():
     q_undeclared = [Subtask(goal="a"), Subtask(goal="b")]
     assert _pick_ready_wave(q_undeclared, set(), max_parallel=2, has_workdir=True) == [0]
     assert _pick_ready_wave(q_undeclared, set(), max_parallel=2, has_workdir=False) == [0, 1]
+
+
+def test_a_failed_sibling_keeps_the_one_that_succeeded_in_the_same_wave():
+    """A fails and B succeeds in one parallel wave; C needs B. B stays done, A is replanned, and C runs."""
+    from rat.recursive import Limits
+
+    ran: list[str] = []
+
+    def decide(prompt: str) -> str:
+        if prompt.startswith("A sub-task of this task failed."):
+            return json.dumps({"action": "split", "subtasks": [{"goal": "A-retry", "files": ["a2.py"]}]})
+        if "Task: root" in prompt:
+            return json.dumps({
+                "action": "split",
+                "subtasks": [
+                    {"goal": "A", "files": ["a.py"]},
+                    {"goal": "B", "files": ["b.py"]},
+                    {"goal": "C", "files": ["c.py"], "depends_on": ["B"]},
+                ],
+            })
+        return json.dumps({"action": "do"})
+
+    def run(goal: str, _ctx: str):
+        ran.append(goal)
+        return (goal != "A"), f"result {goal}"
+
+    root = RecursiveSolver(decide, run, limits=Limits(max_parallel=2)).solve("root")
+    by_goal = {c.goal: c for c in root.children}
+    assert by_goal["B"].status == "done"
+    assert by_goal["A"].status == "failed" and by_goal["A"].replaced
+    assert by_goal["A-retry"].status == "done" and by_goal["C"].status == "done"
+    assert root.status == "done", root.result
+    assert sorted(ran[:2]) == ["A", "B"] and ran.count("B") == 1
+
+
+def test_two_failed_siblings_in_one_wave_are_each_replanned():
+    from rat.recursive import Limits
+
+    def decide(prompt: str) -> str:
+        if prompt.startswith("A sub-task of this task failed."):
+            failed = prompt.split("Failed sub-task: ", 1)[1].split("\n", 1)[0]
+            return json.dumps({"action": "split", "subtasks": [{"goal": f"{failed}-retry"}]})
+        if "Task: root" in prompt:
+            return json.dumps({"action": "split", "subtasks": [
+                {"goal": "A", "files": ["a.py"]}, {"goal": "B", "files": ["b.py"]}]})
+        return json.dumps({"action": "do"})
+
+    root = RecursiveSolver(decide, lambda g, _c: (g.endswith("-retry"), g),
+                           limits=Limits(max_parallel=2, max_replans=2)).solve("root")
+    assert root.status == "done", root.result
+    assert sorted(c.goal for c in root.children if c.status == "done") == ["A-retry", "B-retry"]

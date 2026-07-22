@@ -718,6 +718,8 @@ class RecursiveSolver:
                     ]
                     children = [f.result() for f in futs]
 
+            # Record the whole wave first: a sibling that succeeded next to a failed one stays done, so the
+            # replan never re-runs it and steps that depend on it can still run.
             for child in children:
                 node.children.append(child)
                 if child.touched_files:
@@ -737,6 +739,8 @@ class RecursiveSolver:
                         self._emit("conflict", node)
                 if child.status == "done":
                     done_goals.add(child.goal.strip().lower())
+            for child in children:
+                if child.status == "done":
                     continue
                 if self._cancelled():
                     node.status = "skipped"
@@ -796,7 +800,6 @@ class RecursiveSolver:
                 if new_conflicts:
                     node.conflicts.extend(c for c in new_conflicts if c not in node.conflicts)
                     self._emit("conflict", node)
-                break  # re-evaluate the updated queue from the next wave
         node.status = "done"
         node.result = "\n".join(f"- {c.goal[:80]}: {c.result[:300]}" for c in node.children if c.status == "done")
 
