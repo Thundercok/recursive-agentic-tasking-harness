@@ -849,7 +849,6 @@ class ExecutionManager:
                     elif event.type == "auto_continue" and not cancel_ev.is_set():
                         flushed = pbuf.flush()
                         if flushed:
-                            had_streamed = True
                             self.event_queue.put(ParagraphEvent(skey, flushed))
                         self.event_queue.put(
                             AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1))

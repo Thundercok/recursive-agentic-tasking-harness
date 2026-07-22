@@ -749,11 +749,20 @@ class WorkspaceStore(QuotaCache):
         return None
 
     def append_turn(self, project_dir: Path, turn: SessionTurn, chat_id: str = "default") -> Path:
+        line = json.dumps(asdict(turn), ensure_ascii=False)
+        if "\n" in line:
+            raise ValueError("append_turn serialized line must not contain raw newlines")
         with self._lock:
             fp = self._chat_file(project_dir, chat_id)
             fp.parent.mkdir(parents=True, exist_ok=True)
             with fp.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(asdict(turn), ensure_ascii=False) + "\n")
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                except (ImportError, OSError):
+                    pass
+                f.write(line + "\n")
+                f.flush()
             return fp
 
     def _summary_file(self, project_dir: Path, chat_id: str) -> Path:

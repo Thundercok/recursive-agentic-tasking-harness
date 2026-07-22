@@ -44,7 +44,7 @@ def test_solver_never_runs_leaf_on_invalid_output_or_parse_failure():
         ("", "parse_failure", "planner_parse_failure"),
     ]:
         ran = []
-        node = RecursiveSolver(lambda _p, r=raw: r, lambda g, c: (ran.append(g) or True, "ok")).solve("root")
+        node = RecursiveSolver(lambda _p, r=raw: r, lambda g, c, out=ran: (out.append(g) or True, "ok")).solve("root")
         assert ran == []
         assert node.status == "failed"
         assert node.plan_kind == expected_plan

@@ -55,7 +55,7 @@ def test_runlog_append_only_and_read(tmp_path: Path) -> None:
             raw_log_paths=["logs/t1.txt"],
         ),
     )
-    e2 = append_entry(
+    append_entry(
         log_file,
         RunLogEntry(
             task_id="t2",

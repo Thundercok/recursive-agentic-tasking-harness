@@ -24,8 +24,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Install
         run: uv sync --frozen
-      - name: Lint (syntax errors and undefined names)
-        run: uvx ruff@0.17.7 check --select E9,F63,F7,F82 rat tests
+      - name: Lint (syntax errors, undefined names, unused locals, bugbear)
+        run: uvx ruff@0.17.7 check --select E9,F63,F7,F82,F841,B006,B007,B012,B023,B904 rat tests
       - name: Config doc is current
         run: python tools/gen_config_doc.py --check
       - name: Tests

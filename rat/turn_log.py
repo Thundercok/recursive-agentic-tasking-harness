@@ -69,6 +69,9 @@ def log_agent_call(
     if cost_usd is None:  # the CLI billed nothing in dollars (AGY): price it from the user's table, if there is one
         cost_usd = estimate_cost(load_prices(cfg.prices_file), eff_model or "", res.agent_name, billable)
         cost_source = "table" if cost_usd is not None else ""
+    reject_reason = ""
+    if verdict.status == "rejected":
+        reject_reason = (verdict.summary or "").strip() or (f"exit={res.exit_code}" if res.exit_code else "rejected")
     append_entry(
         cfg.runlog_file,
         RunLogEntry(
@@ -95,6 +98,7 @@ def log_agent_call(
             chat_key=str(meta.get("chat_key", "")),
             context_action=str(meta.get("context_action", "")),
             context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
+            reject_reason=reject_reason,
         ),
     )
     pool = quota_pool(agent, eff_model)

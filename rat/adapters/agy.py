@@ -413,7 +413,7 @@ class AgyAdapter(AgentAdapter):
                                 clean_response = resp.strip()
                                 reported_claims = [x.strip() for x in resp.splitlines() if x.strip()]
                     if et == "step_update":
-                        cap_note = turn_cap_hit(budget, max(_current_burn()[0], calls_tokens), model_calls)
+                        cap_note = turn_cap_hit(budget, calls_tokens or _current_burn()[0], model_calls)
                         if cap_note:
                             stopped_reason = "turn_cap"
                             stopped_detail = cap_note

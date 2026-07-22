@@ -524,7 +524,7 @@ class WakeupEngine:
         return self._finish_turn(
             outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
             snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
-            escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state,
+            escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state, role=role,
         )
 
     def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
@@ -567,7 +567,8 @@ class WakeupEngine:
 
     def _finish_turn(self, outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
                      snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
-                     escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool) -> TurnOutcome:
+                     escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool,
+                     role: str = "primary") -> TurnOutcome:
         """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
@@ -594,6 +595,7 @@ class WakeupEngine:
             on_reset=lambda why: append_reset(
                 self.cfg.resets_file, task_id=outcome.task_id, agent=agent, chat_key=chat_key, reason=why),
             ledger_state_block=tc.ledger_state_block, proj_instructions=proj_instructions, r_hits=tc.r_hits,
+            role=role,
         )
         if not cancelled:
             if tc.is_stateful:

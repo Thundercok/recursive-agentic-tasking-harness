@@ -430,7 +430,10 @@ def _git_changes(cwd: Path) -> tuple[int, int, int] | None:
         if st.returncode != 0:
             return None
         files = sum(1 for ln in st.stdout.splitlines() if ln.strip())
-        ns = subprocess.run(["git", "diff", "--numstat", "HEAD"], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=1)
+        ns = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--numstat", "HEAD"],
+            cwd=cwd, capture_output=True, text=True, errors="replace", timeout=1,
+        )
         ins = dels = 0
         for ln in ns.stdout.splitlines():
             a, d, *_ = ln.split("\t") + ["", ""]
@@ -540,7 +543,6 @@ def _dock_notices(health) -> str:
     parts = []
     if health.turns and health.level == "rot":  # only rot is urgent enough for the alerts line
         col = C_DANGER if health.level == "rot" else C_WARN
-        label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
         cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
         state = health.syndrome if health.syndrome != "healthy" else health.level
         said = VERDICTS.get(state, "Chat needs attention.").rstrip(".")

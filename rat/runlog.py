@@ -38,6 +38,7 @@ class RunLogEntry:
     context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by context reset
     cost_source: str = ""  # where cost_usd came from: provider (CLI billed it) | table (prices.json estimate) | ""
     billable_tokens: int | None = None  # uncached-equivalent burn (cache reads at 0.1x): what the quota counts; `tokens` is the raw total
+    reject_reason: str = ""  # non-empty when verdict == "rejected"
 
     def with_timestamp(self) -> RunLogEntry:
         if self.timestamp:

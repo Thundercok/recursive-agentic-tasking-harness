@@ -320,6 +320,7 @@ def settle_conversation(
     proj_instructions: str,
     r_hits: list,
     on_reset=None,
+    role: str = "primary",
 ) -> str | None:
     """Store or clear the lane's conversation id after a turn; the conversation id the next turn resumes, or None.
 
@@ -328,15 +329,17 @@ def settle_conversation(
     `on_reset(reason)` is told why (turn_cap or fail_streak).
     """
     stateful = lane_is_stateful(agent)
-    if outcome.result.conversation_id and stateful:
+    if outcome.result.conversation_id and outcome.result.conversation_id != "__NEW__" and stateful:
         store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
     reset = cap_reset_due(outcome.result.stopped_reason, stateful=stateful, cancelled=cancelled)
     reason = "turn_cap" if reset else ""
     if not cancelled and stateful:
         failed = turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason)
         # A cap stop is neither a failure nor a success: leave the streak as it was.
-        if outcome.result.stopped_reason != "turn_cap" and fail_streaks.note(f"{chat_key}:{agent}", failed):
-            reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
+        # An escalation retry shares the primary turn's failure: don't double-count if it also fails.
+        if outcome.result.stopped_reason != "turn_cap" and not (role == "escalation" and failed):
+            if fail_streaks.note(f"{chat_key}:{agent}", failed):
+                reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
     if not reset and not cancelled and stateful and outcome.result.exit_code != 0 and _session_lost(outcome.result):
         reset, reason = True, "lost_session"  # resuming it again fails the same way, so start a fresh thread now
     if reset and on_reset is not None:

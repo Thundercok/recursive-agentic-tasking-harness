@@ -220,7 +220,7 @@ class WarmAgySession:
                                     verb, h_sum, r_det = extract_agy_step(tname, su, workdir)
                                     on_step(step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
                     burn = live_exact_tokens if live_exact_tokens is not None else (base_est + step_idx * 3_500 + streamed_chars // 4)
-                    cap_note = turn_cap_hit(budget, max(burn, calls_tokens), model_calls)
+                    cap_note = turn_cap_hit(budget, calls_tokens or burn, model_calls)
                     if cap_note:
                         # Stop the run; the next turn reopens the session on the same conversation.
                         self.close()
