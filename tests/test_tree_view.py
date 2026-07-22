@@ -366,3 +366,24 @@ def test_tree_command_refuses_a_second_tree_and_an_unknown_resume_and_lists_when
     V.keep(session_key(tmp_path, "c1"), running)
     asyncio.run(_cmd_tree_live("/tree do more", ctx))
     assert "tree abc is still running in this chat" in capsys.readouterr().out
+
+
+def test_banners_when_away_for_needs_you_and_the_end_with_its_duration(tmp_path, monkeypatch):
+    from rat import notify
+
+    sent = []
+    monkeypatch.setattr(notify, "notify_away",
+                        lambda state, ev, title, body, duration=None: sent.append((ev, title, body, duration)))
+    sess = V.TreeSession(lambda **kw: None, tmp_path, notify_state=object())
+    sess._notify({"kind": "needs_you", "detail": "dollar cap reached ($0.30 of $0.25). Double the cap and go on?"})
+    sess._notify({"kind": "node_end", "detail": "x"})
+    sess._notify({"kind": "tree_end", "tree_status": "unverified", "detail": "no check command"})
+    sess._notify({"kind": "tree_end", "tree_status": "paused", "detail": "claude quota is under the 15% floor"})
+    assert [(e, t) for e, t, _, _ in sent] == [("needs_you", "RAT tree needs you"), ("done", "RAT tree unverified"),
+                                              ("failed", "RAT tree paused")]
+    assert sent[0][3] is None and sent[1][3] is not None  # a question always; an ending only after a long tree
+
+
+def test_tab_title_counts_steps_while_running(tmp_path):
+    t = sample(tmp_path)
+    assert V.title(t, frame=0) == "⠋ 1/5 · $0.41 · rat tree"
