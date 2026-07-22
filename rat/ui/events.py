@@ -42,12 +42,16 @@ from rat.style import C_ERROR, RESET
 _CLEAR_VISIBLE = "\033[H\033[J"
 
 
-def _tail_for_screen(rendered: str, rows: int) -> str:
-    """The last `rows` lines of a rendered reply, with a faint count of what was cut; styles are closed at the cut."""
+RECAP_MAX_LINES = 400  # coming back to a chat prints its whole last reply up to this; Terminal's scrollback holds it
+
+
+def _tail_for_screen(rendered: str, max_lines: int = RECAP_MAX_LINES) -> str:
+    """The last `max_lines` lines of a rendered reply, with a faint count of what was cut; styles are closed at the
+    cut. It used to cut to the screen's height, so most replies needed /log to be read after a switch."""
     lines = rendered.splitlines()
-    if rows <= 0 or len(lines) <= rows:
+    if max_lines <= 0 or len(lines) <= max_lines:
         return rendered
-    cut = len(lines) - rows
+    cut = len(lines) - max_lines
     return f"{C_FAINT}  ⋮ {cut} earlier line(s) · /log for the whole reply{RESET}\n" + "\n".join(lines[cut:]) + RESET
 
 
@@ -568,12 +572,12 @@ class ShellEventView:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
             if cleared and last_turns and last_turns[-1].response.strip():
                 # the screen was just cleared: bring back the last exchange so the chat is not an empty page
-                rows = shutil.get_terminal_size((100, 24)).lines
+                cols = shutil.get_terminal_size((100, 24)).columns
                 last = last_turns[-1]
                 ask_line = " ".join(last.prompt.split())
-                write_fn(f"\n{C_MUTED}  ▸ {_fit_plain(ask_line, 90)}{RESET}")
+                write_fn(f"\n{C_MUTED}  ▸ {_fit_plain(ask_line, cols - 5)}{RESET}")
                 body = strip_internal_tags(parse_ask(last.response)[0]) or last.response
-                write_fn(f"\n{_tail_for_screen(render_reply_ansi(body, cwd=project_dir), max(6, rows - 12))}")
+                write_fn(f"\n{_tail_for_screen(render_reply_ansi(body, cwd=project_dir))}")
                 write_fn(f"  {C_MUTED}{last.agent} · {last.verdict} · (/log history){RESET}")
             elif last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
