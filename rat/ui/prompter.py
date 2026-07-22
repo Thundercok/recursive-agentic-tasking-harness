@@ -17,14 +17,33 @@ from rat.ui import dock
 from rat.ui.dock import _format_toolbar, _invalidate_toolbar_cache
 from rat.ui.events import ShellEventView
 from rat.ui.text import _cycle_mode
-from rat.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES
+from rat.ui.blocks import _fit_plain
+from rat.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES, _vis_len, chat_colour
 from rat.style import BOLD, C_FAINT, RESET
 
-def prompt_label(mode: str, effort: str | None) -> str:
-    """'build·high ❯ ' in the mode's colour: what the next turn does. Project, chat and model are in the title, the
-    header and the dock, so a typed line has almost the whole width (it used to start ~60 columns in)."""
-    eff = f"·{effort}" if effort else ""
-    return f"{MODE_STYLES.get(mode, C_OK)}{mode}{eff}{RESET} {C_ACCENT}{BOLD}❯{RESET} "
+PROMPT_NAME_COLS = 28  # "project · chat title" together; the typed line keeps the rest
+_DEFAULT = SessionConfig()
+
+
+def prompt_label(project: str, title: str, mode: str, effort: str | None, *, key: str) -> str:
+    """'tool-lm · login fix ❯ ': the chat you are typing into, its title in the chat's own colour. Mode and effort
+    come first only when they are not the defaults ('plan · …', 'auto·high · …')."""
+    title = " ".join(title.split()) or "new chat"
+    title = _fit_plain(title, min(_vis_len(title), max(16, PROMPT_NAME_COLS - _vis_len(project) - 3)))
+    room = PROMPT_NAME_COLS - _vis_len(title) - 3
+    proj = f"{C_MUTED}{_fit_plain(project, room)} · {RESET}" if room >= 4 and project else ""
+    head = ""
+    if effort and effort != _DEFAULT.effort:
+        head = f"{MODE_STYLES.get(mode, C_OK)}{mode}·{effort}{RESET}{C_MUTED} · {RESET}"
+    elif mode != _DEFAULT.mode:
+        head = f"{MODE_STYLES.get(mode, C_OK)}{mode}{RESET}{C_MUTED} · {RESET}"
+    col = chat_colour(key)
+    return f"{head}{proj}{col}{title}{RESET} {col}{BOLD}❯{RESET} "
+
+
+def fit_placeholder(text: str, label: str, cols: int) -> str:
+    """The grey hint after the prompt, cut to the room the prompt leaves, so it never wraps to a second line."""
+    return _fit_plain(text, max(1, cols - 1 - _vis_len(label)))
 
 
 def hug_input(session) -> None:
@@ -221,26 +240,34 @@ class TerminalPrompter:
                 pass
 
         maybe_sync_async(self.engine.store, on_done=_on_quota_synced)
+        chat_title = dock._short_chat_title(self.engine, self._active_project, chat_id, max_len=60)
+
+        def _label() -> str:
+            cfg = self.sessions.get_config(self._active_project, chat_id)
+            return prompt_label(self._active_project.name, chat_title, cfg.mode, cfg.effort, key=skey)
 
         def _prompt_ansi() -> ANSI:
-            cfg = self.sessions.get_config(self._active_project, chat_id)
             run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \
                 if dock.live_steps_enabled() else ""
             jl = "".join(f"{C_MUTED}  {_job_line(r)}{RESET}\n" for r in self.runtime.running_jobs(self._active_project, chat_id))
-            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{prompt_label(cfg.mode, cfg.effort)}")
+            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{_label()}")
 
-        def _placeholder_ansi() -> ANSI:
+        def _placeholder_text() -> str:
             if self.runtime.is_running(skey):
                 verb = "Enter steers live/queues" if self.runtime.has_live_steer(skey) else "Enter queues"
                 steps = "" if dock.live_steps_enabled() else " · /steps shows steps"
-                return ANSI(f"{C_FAINT}Working… {verb} · ^C stops{steps}{RESET}")
+                return f"Working… {verb} · ^C stops{steps}"
             ask = self.view.pending_ask.get(skey)
             if ask is not None and ask.options:
                 k = len(ask.options)
-                return ANSI(f"{C_FAINT}press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply{RESET}")
+                return f"press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply"
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
-                return ANSI(f"{C_FAINT}A background diff is ready: /apply merges it{RESET}")
-            return ANSI(f"{C_FAINT}Ask anything · / commands · @ file · ⇧Tab mode{RESET}")
+                return "A background diff is ready: /apply merges it"
+            return "Ask anything · / commands · @ file · ⇧Tab mode"
+
+        def _placeholder_ansi() -> ANSI:
+            cols = shutil.get_terminal_size((100, 24)).columns
+            return ANSI(f"{C_FAINT}{fit_placeholder(_placeholder_text(), _label(), cols)}{RESET}")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)

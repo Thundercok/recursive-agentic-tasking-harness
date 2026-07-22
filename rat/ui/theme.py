@@ -53,6 +53,16 @@ _MD_THEME = Theme({
 })
 
 
+_CHAT_COLOURS = (C_ACCENT, C_OK, C_WARN, C_ARCH, C_ASK)
+
+
+def chat_colour(key: str) -> str:
+    """A colour per chat, the same every time, so the prompt tells chats apart at a glance."""
+    import zlib
+
+    return _CHAT_COLOURS[zlib.crc32(key.encode()) % len(_CHAT_COLOURS)]
+
+
 def _vis_len(s: str) -> int:
     """Terminal columns the text takes: wide glyphs (emoji, CJK) count 2, combining marks 0."""
     from wcwidth import wcswidth

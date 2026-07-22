@@ -47,6 +47,12 @@ def live_steps_enabled() -> bool:
 _LAST_TERM_TITLE: str = ""
 
 
+def window_title(chat_title: str, project: str, *, working: int, unread: int, health: int) -> str:
+    """The Terminal tab's title, chat first, since a narrow tab shows only its start."""
+    state = f"● {working} working" if working else (f"◆ {unread} unread" if unread else f"♥ {health}%")
+    return f"{chat_title or 'new chat'} · {project} · RAT · {state}"
+
+
 def set_terminal_title(title: str) -> None:
     global _LAST_TERM_TITLE
     if os.environ.get("WAKEUP_NO_TITLE") == "1":
@@ -359,14 +365,7 @@ def _format_toolbar(
     unread_items = sessions.unread_items(current_project=cwd, exclude_chat=skey) if sessions is not None else []  # the chat on screen is not 'new'
     uc = len(unread_items)
     qc = len(sessions.list_queue(cwd, chat_id)) if sessions is not None else 0
-    tag = chat_tag(chat_id)
-    where = f"{cwd.name} · {chat_title} [{tag}]" if chat_title else f"{cwd.name} [{tag}]"
-    if wc > 0:
-        set_terminal_title(f"RAT · {where} · ● {wc} working")
-    elif uc > 0:
-        set_terminal_title(f"RAT · {where} · ◆ {uc} unread")
-    else:
-        set_terminal_title(f"RAT · {where} · ♥ {health_score}%")
+    set_terminal_title(window_title(chat_title, cwd.name, working=wc, unread=uc, health=health_score))
 
     reason = ""
     eff_agent = pinned_agent
