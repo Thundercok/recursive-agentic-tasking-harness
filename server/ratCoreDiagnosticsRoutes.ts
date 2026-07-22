@@ -348,4 +348,58 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     res.json(result.data);
   });
+
+  // 5. /tree runs, read-only: the list, and one tree with its ordered event log after a seq (poll while it runs)
+  app.get('/api/rat-core/trees', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.config import load_config',
+      'from rat.tree import list_trees',
+      'cfg = load_config()',
+      'print(json.dumps({"available": True, "trees": [{',
+      '    "id": t.id, "goal": t.goal.splitlines()[0][:200] if t.goal else "", "status": t.status,',
+      '    "phase": t.phase, "spent_usd": t.budget.spent_usd, "spent_tokens": t.budget.spent_tokens,',
+      '    "leaves": len(t.leaves()), "done": sum(1 for n in t.leaves() if n.status == "done"),',
+      '    "updated": t.updated, "created": t.created,',
+      '} for t in list_trees(cfg.state_dir, limit=30)]}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 6000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, trees: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.get('/api/rat-core/trees/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[a-f0-9]{4,32}$/.test(id)) {
+      res.status(400).json({ ok: false, error: 'Invalid tree id.' });
+      return;
+    }
+    const rawAfter = Number(req.query.after);
+    const after = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
+    const script = [
+      'import json, sys',
+      'from rat.config import load_config',
+      'from rat.tree import load_tree, read_events',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'cfg = load_config()',
+      'try:',
+      '    t = load_tree(cfg.state_dir, payload["id"])',
+      'except FileNotFoundError as exc:',
+      '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
+      '    raise SystemExit(0)',
+      'after = int(payload.get("after") or 0)',
+      'events = [e for e in read_events(cfg.state_dir, t.id) if int(e.get("seq", 0)) > after]',
+      'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": events[-500:]}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { id, after }, 6000);
+    if (!result.ok) {
+      res.status(500).json({ ok: false, error: result.reason });
+      return;
+    }
+    const data = result.data as { ok: boolean; missing?: boolean };
+    res.status(data.missing ? 404 : 200).json(data);
+  });
 }

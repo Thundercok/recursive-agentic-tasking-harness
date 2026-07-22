@@ -217,6 +217,14 @@ export function QuietStatusBar({
 
       {/* Zone 3 (Right): Essential Actions Only — Command Palette · Terminal · Theme · Layout */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <a
+          href="#/trees"
+          data-testid="header-trees-link"
+          title="/tree runs: each tree's steps and its event log"
+          className="rat-sticker-btn inline-flex h-7 items-center px-2.5 text-[11.5px] font-semibold whitespace-nowrap"
+        >
+          Trees
+        </a>
         <button
           type="button"
           data-testid="header-palette-trigger"

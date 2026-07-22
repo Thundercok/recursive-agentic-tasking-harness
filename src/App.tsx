@@ -46,6 +46,8 @@ import { QuietStatusBar } from './components/QuietStatusBar';
 import { CompanionCardSurface } from './components/CompanionCardSurface';
 import { DeskDrawerStack } from './components/DeskDrawerStack';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { TreeViewer } from './components/TreeViewer';
+import { treeRoute } from './engine/treeView';
 
 const STORAGE_THEME_KEY = 'rat_theme_v3';
 const STORAGE_POSTURE_KEY = 'rat_desk_posture_v1';
@@ -912,6 +914,20 @@ function RatDeskApp() {
 }
 
 export default function App() {
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const onHash = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const treeId = treeRoute(hash);
+  if (treeId !== null) {
+    return (
+      <ErrorBoundary scopeLabel="Trees">
+        <TreeViewer treeId={treeId} onClose={() => (window.location.hash = '')} />
+      </ErrorBoundary>
+    );
+  }
   return (
     <ErrorBoundary scopeLabel="RAT Desk">
       <RatDeskApp />
