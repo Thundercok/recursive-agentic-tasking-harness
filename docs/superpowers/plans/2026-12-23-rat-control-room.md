@@ -126,6 +126,17 @@ Paste: `tools/ui_usage.py` output, both budget timings, the four checks, and a l
 - [ ] **Step 4:** Implement `_tail_for_screen(rendered: str, max_lines: int = 400) -> str` (no longer by screen rows).
 - [ ] **Step 5:** Run the full suite; PASS. Commit `shell: coming back to a chat shows its whole last reply (cut only past 400 lines)`.
 
+### Task 1.3: The start line fits one line
+
+Gate 0 found `  ↳ last (claude_code): … (/log history)` wrapping at 80 columns.
+
+**Files:**
+- Modify: the function that prints the `↳ last` line at launch (`grep -rn "↳ last" rat/`)
+- Test: `tests/test_shell_screen.py`
+
+- [ ] **Step 1:** Test `test_start_line_is_one_line_at_80`: a chat whose last reply's first line is 200 characters; the printed `↳ last` line's plain width is at most 79 and it ends with the `/log` hint.
+- [ ] **Step 2:** Run; FAIL. **Step 3:** Clip the reply text, not the hint, with `_fit_plain`. **Step 4:** Full suite; PASS. Commit `shell: the start line's last-reply preview fits one line`.
+
 ### Gate 1
 
 Captures at 80x24: idle, after `^O` to another chat, back again. The suite result. Stop.
@@ -133,6 +144,28 @@ Captures at 80x24: idle, after `^O` to another chat, back again. The suite resul
 ---
 
 ## Phase 2: `^O` is the control room
+
+### Task 2.0: Old huge diffs leave the chat files
+
+Gate 0: before the 2 MB diff cap (`MAX_DIFF_BYTES` in `rat/worktree.py`, since 2026-12-21) a turn could store its whole diff:
+`beauty-ai-consultant/default.jsonl` is 157 MB for 4 turns, `structured-multi-step-reasoning/c-f77fd1.jsonl` 102 MB. Reading
+them made a switch take up to 997 ms and `^O` up to 723 ms.
+
+**Files:**
+- Modify: `rat/store.py` (`append_turn` and a new `slim_chat_file`), `rat/__main__.py` (`python -m rat slim-chats`)
+- Test: `tests/test_slim_chats.py`
+
+**Interfaces:**
+- Produces: `WorkspaceStore.slim_chat_file(path: Path, max_diff: int = MAX_DIFF_BYTES) -> int` — moves each turn's `diff` over `max_diff` bytes to `raw/diff-<chat>-<n>.patch`, keeps the first `max_diff` bytes in the turn with a last line `[diff cut: whole diff in <path>]`, rewrites the file atomically under the chat's lock, returns the bytes saved.
+- `append_turn` applies the same cut, so no path writes a bigger diff.
+
+- [ ] **Step 1:** Tests:
+  - A chat file with a 5 MB diff turn and two small turns: after `slim_chat_file`, the file is under 2.1 MB, the three turns load with the same prompts and responses, the `.patch` file holds the whole diff byte for byte.
+  - Running it twice saves 0 bytes the second time.
+  - `append_turn` with a 5 MB diff stores the cut form.
+- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Full suite; PASS.
+- [ ] **Step 5:** Run `python -m rat slim-chats --dry-run` on the real state and paste the list; run it for real only after the user's yes (it rewrites their chat files; a backup copy goes to `backups/` first).
+- [ ] **Step 6:** Commit `store: diffs over 2 MB live in raw/ patches, not in the chat file; slim-chats moves the old ones`.
 
 ### Task 2.1: Native list, sorted, with last lines
 
@@ -182,11 +215,14 @@ Captures at 80x24: `^O` with 6 chats in 3 states, and the Tab box. Budget timing
 - Test: `tests/test_why.py`
 
 **Interfaces:**
-- Consumes: the turn record's `verdict` and `unsupported_claims`, the runlog row's `raw_log_paths`, and the project check's stored output (Phase 0 confirms where it lives).
+- Consumes: the turn record's `verdict`, `unsupported_claims`, `check_passed` and `raw_path`; the runlog row whose `raw_log_paths` holds that `raw_path` (`reject_reason`, `seconds`, `budget`).
+- Gate 0: 333 of 369 rejected turns have no claim and `check_passed` unset, so the reason is only in the runlog's `reject_reason` (185 × `agent was killed (SIGKILL)`, 3 × `agent exited with code 1`).
 
 - [ ] **Step 1:** Tests, one per case:
-  - `rejected` with a failed project check: shows `check failed`, the check's last 8 lines, `→ /check last`.
-  - Exit code non-zero or timeout: shows the exit code or `timed out after Ns`, `→ /retry`.
+  - `rejected` with `reject_reason` "agent was killed (SIGKILL)" and `seconds` ≥ `budget.max_seconds`: shows `stopped at the time cap (300 s)`, `→ /retry`; below the cap: `killed (SIGKILL) after N s`.
+  - `rejected` with "agent exited with code 1": shows `exit code 1` and the raw log's last 8 lines, `→ /replay`.
+  - `rejected` with `check_passed=False`: shows `check failed`, `→ /check last`.
+  - No runlog row found: says so in one line, `→ /replay`.
   - `low` with claims: as today.
   - `verified`: `verified: <evidence line>`.
   - Every output is at most 24 lines at 80 columns.
@@ -198,10 +234,14 @@ Captures at 80x24: `^O` with 6 chats in 3 states, and the Tab box. Budget timing
 - Modify: `rat/commands/cmd_settings.py` (`_cmd_ps`)
 - Test: `tests/test_ps.py`
 
+Gate 0: the idle dock's `1 proc` was RAT's own quota probe (`claude -p ok`, `rat/agy_usage.py`) and the MCP servers it starts; `/ps` showed them as chat `-` and each row wrapped.
+
 - [ ] **Step 1:** Tests:
+  - The quota probe's process tree is listed as `quota probe` (not `-`), and the dock's proc count leaves it out.
+  - Every `/ps` row is one line at 80 columns (the command is clipped).
   - `/ps stop <pid>` of a RAT-owned child process (a `sleep 30` started through `lifeline`) ends it and prints `stopped <pid> (<chat>)`.
   - A pid RAT does not own is refused with `not a RAT process`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement with `os.killpg` on the owned process group, as `jobs.cancel` does. **Step 4:** Full suite; PASS. Commit `/ps stop <pid> ends a process RAT started, and only those`.
+- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement with `os.killpg` on the owned process group, as `jobs.cancel` does. **Step 4:** Full suite; PASS. Commit `/ps: names RAT's own quota probe, keeps rows to one line, and stop <pid> ends a process RAT started`.
 
 ### Gate 3
 
@@ -209,24 +249,18 @@ Captures at 80x24: `^O` with 6 chats in 3 states, and the Tab box. Budget timing
 
 ---
 
-## Phase 4: no model babysitting (only if Gate 0 found a wait)
+## Phase 4: no model babysitting — closed at Gate 0
 
-### Task 4.1: Remove each wait found in Task 0.4
-
-For each wait listed at Gate 0, one test and one commit:
-
-- **Test:** the situation that used to wait, run with stdin closed, finishes without reading input, and the turn footer shows `⇄ <old> → <new>: <reason>`.
-- **Change:** delete the prompt and keep the automatic choice. `/agent` pinning is unchanged and tested to win over it.
-
-If Gate 0 found none, this phase is closed with that evidence and nothing is built.
-
-### Gate 4
-
-The tests and footers. Stop.
+Nothing to build. The asking ladder is gone: the last runlog row with route reason `approved for this turn` is 2026-12-22 09:53 UTC
+(253 such rows on 2026-12-21 and 22), and the only `[y/N]` prompts left are commit, revert, apply, allow and retry.
+The two-week check still counts `/agent`.
 
 ---
 
 ## Phase 5: turns survive `/reload` and crashes
+
+Gate 0: 0 of 185 killed runs fell within 30 s after a `/reload` (today `/reload` refuses while turns run). This phase is for reloading at
+any time without fear and surviving a crash, not for a measured loss. It stays last; at Gate 4's place the user decides whether to start it.
 
 ### Task 5.1: Event file format
 
@@ -296,7 +330,7 @@ A capture of `/reload` during a running turn, before and after, at 80x24. The te
 
 Two weeks later, run `.venv/bin/python tools/ui_usage.py --since <last gate date>` and compare with the spec's targets:
 
-- `/log` at most 3.75 a day.
-- `/agent` at most 1.1 a day.
+- `/log` at most 3.57 a day (half of 7.14, measured at Gate 0 over 21 days).
+- `/agent` at most 1.05 a day (half of 2.1).
 - `/reload force` 0.
-- No reload-caused `cancelled` rows.
+- `runs killed … within 30s after a /reload` stays 0.
