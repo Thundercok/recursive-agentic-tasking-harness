@@ -574,6 +574,9 @@ class TreeRun:
                 self._root_check()
         except _Stop as stop:
             t.status, t.reason = stop.status, stop.reason
+            for n in [t.root, *t.nodes]:
+                if n.status in ("running", "needs_you"):  # stopped mid-step (cap, quota, cancel): not running any more
+                    n.status = "waiting"
         self.emit("tree_end", detail=t.reason)
         return t
 

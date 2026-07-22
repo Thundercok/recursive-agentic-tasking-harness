@@ -569,6 +569,8 @@ def test_under_the_quota_floor_without_an_asker_the_tree_pauses_and_resume_runs_
     assert t.status == "paused" and "15% floor" in t.reason
     assert fake.calls == [] and t.budget.calls == 0  # nothing ran, nothing charged
     t2 = T.load_tree(tmp_path / "state", t.id)
+    assert t2.root.status == "waiting"  # a paused tree shows no step as still running
+    assert events[-1]["kind"] == "tree_end" and events[-1]["tree_status"] == "paused"
     TreeRun(t2, fake.hooks(), tmp_path / "state").run()
     assert t2.status == "done", t2.reason
     assert t2.root.lane == "claude" and t2.root.calls == 1
