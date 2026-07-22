@@ -241,9 +241,10 @@ def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
                                    args.max_usd))
         return 0
     out = evals.new_run_dir(engine.cfg.state_dir)
-    print(f"rat eval · {len(tasks)} task(s) × {variants} × {args.trials} trial(s) · rows in {out}")
+    print(f"rat eval · {len(tasks)} task(s) × {variants} × {args.trials} trial(s) · rows in {out}", flush=True)
     results, not_run = evals.run_eval(tasks, variants, args.trials, out, agent=args.agent, model=args.model,
-                                      max_usd=args.max_usd, keep=args.keep)
+                                      max_usd=args.max_usd, keep=args.keep,
+                                      log=lambda m: print(m, flush=True))  # progress shows in a redirected log
     print()
     print(evals.format_report(results, variants, source=str(out / "results.jsonl")))
     if not_run:
