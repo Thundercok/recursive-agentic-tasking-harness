@@ -79,9 +79,7 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{RESET} {C_BRIGHT}{BOLD}{ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
     right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
-    top = f"\n{_fit(left + ' ' * gap + right, target_w)}"
-    rule = f"{C_RULE}{'─' * target_w}{RESET}"
-    return f"{top}\n{rule}"
+    return f"\n{_fit(left + ' ' * gap + right, target_w)}"  # one line; no rule under it
 
 
 _RANGE_RE = re.compile(r"(:\d+(?:-\d+)?)$")

@@ -227,6 +227,73 @@ def _budget_alert(engine: WakeupEngine, cwd: Path, chat_id: str) -> str:
 
 
 COMPACT_COLS = 120  # below this width the dock drops the context bar (text stays)
+_SEP1 = f" {C_RULE}│{RESET} "  # between the parts of the one-line dock
+_DROP_FIRST = ("route", "ctx", "chats")  # when the line is too long, these go, in this order; quota and alerts stay
+
+
+def dock_line(parts: list[tuple[str, str]], cols: int) -> str:
+    """The whole compact dock: one line, at most `cols - 1` wide. `parts` are (kind, text) in display order; kinds
+    are alert, branch, chats, route, ctx, quota. Too long: drop route, then ctx, then chats; an alert is clipped so
+    the quota still shows."""
+    keep = [(k, v.strip()) for k, v in parts if v and v.strip()]
+    width = cols - 2
+
+    def total() -> int:
+        return _vis_len(_SEP1.join(v for _, v in keep))
+
+    for kind in _DROP_FIRST:
+        if total() <= width:
+            break
+        keep = [(k, v) for k, v in keep if k != kind]
+    if total() > width and keep and keep[0][0] == "alert":
+        rest = _vis_len(_SEP1.join(v for _, v in keep[1:])) + 3 if len(keep) > 1 else 0
+        keep[0] = ("alert", _fit(keep[0][1], max(16, width - rest)))
+    return _fit(" " + _SEP1.join(v for _, v in keep), cols - 1)
+
+
+_CHAT_WORDS = {"done": "done", "failed": "failed", "asks": "asks you", "blocked": "blocked", "check": "check failed",
+               "capped": "capped", "busy": "busy", "standby": "standing by"}
+
+
+def chats_segment(*, working: int = 0, unread_items: list[tuple[str, str]] | None = None, queued: int = 0,
+                  jobs: int = 0, procs: int = 0, turbo: bool = False, tasks: dict | None = None) -> str:
+    """Other work, as counts in words: '● 1 working · ✗ 1 failed · ✓ 2 done ^O · 2 queued · 1 job'. Chats that
+    need you come first; ^O opens them."""
+    bits: list[str] = []
+    if turbo:
+        bits.append(f"{C_WARN}⚡ turbo{RESET}")
+    if working:
+        bits.append(f"{C_ACCENT}● {working} working{RESET}")
+    if unread_items:
+        counts: dict[str, int] = {}
+        for _label, kind in unread_items:
+            counts[kind] = counts.get(kind, 0) + 1
+        marks = []
+        for kind in sorted(counts, key=_unread_rank):
+            glyph, colour = _UNREAD_MARKS.get(kind, _UNREAD_MARKS["done"])
+            marks.append(f"{colour}{glyph} {counts[kind]} {_CHAT_WORDS.get(kind, kind)}{RESET}")
+        bits.append(f" {C_MUTED}·{RESET} ".join(marks) + f" {C_MUTED}^O{RESET}")
+    if tasks:
+        active = sum(1 for ev in tasks.values() if ev.status == "pending")
+        failed = sum(1 for ev in tasks.values() if ev.status == "failed")
+        if active or failed:
+            bits.append(f"{C_MUTED}steps{RESET}" + (f" {C_ACCENT}● {active} active{RESET}" if active else "")
+                        + (f" {C_DANGER}✗ {failed} failed{RESET}" if failed else ""))
+    if queued:
+        bits.append(f"{C_WARN}{queued} queued{RESET}")
+    if jobs:
+        bits.append(f"{C_ACCENT}{jobs} job{'s' if jobs != 1 else ''}{RESET}")
+    if procs:
+        bits.append(f"{C_MUTED}{procs} proc{RESET}")
+    return f" {C_MUTED}·{RESET} ".join(bits)
+
+
+def route_segment(agent: str | None, model: str | None) -> str:
+    """The pinned model, short ('sonnet'); "" when none is pinned, since the quota part already names the lane.
+    Mode and effort are on the prompt."""
+    from rat.ui.text import _short_model_name
+
+    return f"{C_TEXT}{_short_model_name(model)}{RESET}" if _short_model_name(model) else ""
 
 
 def _status_line(segments: dict[str, str], cols: int) -> str:
@@ -357,11 +424,21 @@ def _format_toolbar(
     if alerts:  # attention items sit at the top too, and the line goes away once they clear
         rows.append(_fit(" " + _SEP.join(alerts), cols - 1))
 
-    if compact_dock:
-        status = _status_line(
-            {"repo": repo_row, "route": route_row, "context": ctx_row, "quota": quota_row, "run": last_run}, cols
-        )
-        rows.append(status)
+    if compact_dock:  # one line, right under the input: alert, other chats, model, context, quota
+        chats = chats_segment(working=wc, unread_items=marks, queued=qc, jobs=jc, procs=procs,
+                              turbo=bool(getattr(getattr(sessions, "state", None), "turbo", False)),
+                              tasks=task_activity)
+        alert = alerts[0] + (f" {C_MUTED}+{len(alerts) - 1}{RESET}" if len(alerts) > 1 else "") if alerts else ""
+        branch = _read_git_branch(cwd)  # only off main: the shell already warns there, and it must not scroll away
+        off_main = f"{C_WARN}{BOLD}⎇ {branch} !{RESET}" if branch and branch not in ("main", "master") else ""
+        line = dock_line([("alert", alert), ("branch", off_main), ("chats", chats),
+                          ("route", route_segment(eff_agent, model)),
+                          ("ctx", ctx_row), ("quota", quota_text)], cols)
+        if runtime is not None and not live_steps_enabled():
+            tree_lines = _running_tree(runtime, skey, now, cols)
+            if tree_lines:
+                return "\n".join(tree_lines + [line])
+        return line
     else:
         top_status = _fit(" " + _SEP.join([s for s in (repo_row.strip(), route_row.strip()) if s]), cols - 1)
         meters: list[tuple[float, str]] = []  # vertical bars: chat context, then 7d and 5h quota

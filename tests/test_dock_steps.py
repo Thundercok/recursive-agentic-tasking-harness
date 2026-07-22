@@ -65,27 +65,27 @@ def test_running_line_is_empty_when_idle() -> None:
     assert dock.running_line(Idle(), "k", 100) == ""
 
 
-def test_status_bar_is_one_line_and_alerts_add_a_line(tmp_path, monkeypatch) -> None:
+def test_status_bar_is_one_line_with_the_running_work_in_it(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 140)
     lines = _toolbar(tmp_path).split("\n")
-    assert len(lines) == 3  # rule, running-job notice above, then the status bar
-    assert "1 job running" in lines[1] and "1 working" in "\n".join(lines)
+    assert len(lines) == 1  # no rule and no extra rows: jobs and working chats are parts of the one line
+    assert "1 job" in lines[0] and "1 working" in lines[0]
 
 
-def test_dock_is_a_rule_then_compact_packed_lines(tmp_path, monkeypatch) -> None:
+def test_dock_is_one_line_without_a_rule(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 140)
-    rows = _toolbar(tmp_path).split("\n")[1:]
-    assert len(rows) <= 3
-    assert tmp_path.name in rows[-1] and "context" not in rows[-1]  # status is last, running notice above it
+    rows = _toolbar(tmp_path).split("\n")
+    assert len(rows) == 1 and "─" not in rows[0]
+    assert "context" not in rows[0]  # the project name is in the header and the title, not repeated here
 
 
 def test_dock_rows_never_reach_the_edge_on_a_narrow_terminal(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 60)
-    rows = _toolbar(tmp_path).split("\n")[1:]
-    assert len(rows) == 2  # status bar, then the running-job notice
+    rows = _toolbar(tmp_path).split("\n")
+    assert len(rows) == 1  # the running job is a part of the one line, which drops parts to fit
     assert all(dock._vis_len(r) < 60 for r in rows)
 
 

@@ -16,9 +16,32 @@ from rat.session import SessionConfig, SessionManager, session_key
 from rat.ui import dock
 from rat.ui.dock import _format_toolbar, _invalidate_toolbar_cache
 from rat.ui.events import ShellEventView
-from rat.ui.text import _cycle_mode, _short_model_name
+from rat.ui.text import _cycle_mode
 from rat.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES
 from rat.style import BOLD, C_FAINT, RESET
+
+def prompt_label(mode: str, effort: str | None) -> str:
+    """'build·high ❯ ' in the mode's colour: what the next turn does. Project, chat and model are in the title, the
+    header and the dock, so a typed line has almost the whole width (it used to start ~60 columns in)."""
+    eff = f"·{effort}" if effort else ""
+    return f"{MODE_STYLES.get(mode, C_OK)}{mode}{eff}{RESET} {C_ACCENT}{BOLD}❯{RESET} "
+
+
+def hug_input(session) -> None:
+    """Keep the dock right under the input line. prompt_toolkit lets the input window grow to the bottom of the
+    screen and reserves 8 rows for the menu whenever completion is on, so a fresh shell drew the prompt at the top,
+    a dozen blank rows, then the dock at the bottom. Now the input takes only its own lines, plus room for the menu
+    while a menu is open."""
+    from prompt_toolkit.filters import to_filter
+    from prompt_toolkit.layout.controls import BufferControl
+    from prompt_toolkit.layout.dimension import Dimension
+
+    buf = session.default_buffer
+    for win in session.layout.find_all_windows():
+        if isinstance(win.content, BufferControl) and win.content.buffer is buf:
+            win.dont_extend_height = to_filter(True)
+            win.height = lambda: Dimension(min=session.reserve_space_for_menu) if buf.complete_state else Dimension()
+
 
 def _safe_history(path: str):
     """A FileHistory that never keeps a line holding an API key or token (see secret_guard)."""
@@ -148,6 +171,7 @@ class TerminalPrompter:
             }),
         )
         self._install_shrink_redraw()
+        hug_input(self.session)
 
     def _install_shrink_redraw(self) -> None:
         """Stop ghost prompts when the window is narrowed.
@@ -200,15 +224,10 @@ class TerminalPrompter:
 
         def _prompt_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
-            p_col = MODE_STYLES.get(cfg.mode, C_OK)
-            who = _short_model_name(cfg.model) or cfg.agent or "auto"
-            eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
-            title = dock._short_chat_title(self.engine, self._active_project, chat_id, max_len=20)
-            where = f"{self._active_project.name} · {title}" if title else f"{self._active_project.name} [{dock.chat_tag(chat_id)}]"
             run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \
                 if dock.live_steps_enabled() else ""
             jl = "".join(f"{C_MUTED}  {_job_line(r)}{RESET}\n" for r in self.runtime.running_jobs(self._active_project, chat_id))
-            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{C_MUTED}[{where}]{RESET} {p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
+            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{prompt_label(cfg.mode, cfg.effort)}")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):
@@ -220,8 +239,8 @@ class TerminalPrompter:
                 k = len(ask.options)
                 return ANSI(f"{C_FAINT}press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply{RESET}")
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
-                return ANSI(f"{C_FAINT}Background worktree diff ready — /apply to merge, or ask anything…{RESET}")
-            return ANSI(f"{C_FAINT}Ask anything · ⇧Tab mode · ^O chats · @ file · /agent · /? help{RESET}")
+                return ANSI(f"{C_FAINT}A background diff is ready: /apply merges it{RESET}")
+            return ANSI(f"{C_FAINT}Ask anything · / commands · @ file · ⇧Tab mode{RESET}")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)

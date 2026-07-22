@@ -1519,14 +1519,17 @@ def test_ui_translucent_toolbar_markdown_ledger_strip_and_git_branch(tmp_path: P
 
     hdr = format_header(eng, repo, "default", SessionConfig(agent="agy-claude", mode="build"))
     assert "⎇ main" in hdr
-    assert ("─" * 130) in hdr
+    assert len(hdr.strip("\n").splitlines()) == 1 and "─" not in hdr  # one line, no rule under it
 
     bar = _format_toolbar(eng, "agy-claude", "default", project_dir=repo)
-    assert "⎇ main" in bar
+    assert "⎇" not in bar  # on main the branch is only in the header; off main the dock warns (below)
     assert "not synced" in bar
     assert "/quota sync" in bar
-    assert "─" in bar
+    assert "─" not in bar and "\n" not in bar
     assert "\033[2m" not in bar
+    subprocess.run(["git", "checkout", "-q", "-b", "feat"], cwd=repo, check=True)
+    _invalidate_toolbar_cache()
+    assert "⎇ feat !" in _format_toolbar(eng, "agy-claude", "default", project_dir=repo)
 
 
 def test_archived_chat_listing_restore_and_cross_chat_recall(tmp_path: Path) -> None:

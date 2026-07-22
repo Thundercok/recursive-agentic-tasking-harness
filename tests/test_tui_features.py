@@ -334,8 +334,8 @@ def test_compact_1_row_dock_and_toggle(env_ctx: CommandContext, monkeypatch) -> 
         env_ctx.engine, "agy-claude", env_ctx.chat_id, project_dir=env_ctx.cwd,
         runtime=env_ctx.runtime, sessions=env_ctx.sessions,
     )
-    # 1 rule line + 1 compact status row when idle
-    assert len(idle_bar.split("\n")) == 2
+    # the compact dock is one line, with no rule above it
+    assert len(idle_bar.split("\n")) == 1
 
     assert dispatch_command("/dock full", env_ctx).handled is True
     assert env_ctx.sessions.state.compact_dock is False

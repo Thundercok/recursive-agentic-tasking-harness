@@ -26,6 +26,7 @@ from rat.commands.cmd_session import note_session
 from rat.engine import WakeupEngine
 from rat.ui.prompter import PromptAction
 from rat.ui.text import diff_stats
+from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
@@ -512,7 +513,8 @@ def _notice_once(ctx: CommandContext, name: str, text: str) -> None:
     marker = ctx.engine.cfg.state_dir / f"notice_{name}"
     if marker.exists():
         return
-    print(f"{C_WARN}  {text}{RESET}")
+    cols = shutil.get_terminal_size((100, 24)).columns
+    print(f"{C_WARN}{_fit('  ' + text, cols - 1)}{RESET}")  # one line: a notice that wrapped read as two
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
 
