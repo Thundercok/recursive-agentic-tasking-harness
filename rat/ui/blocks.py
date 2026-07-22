@@ -10,7 +10,7 @@ from rat.outcomes import TurnOutcome
 from rat.runtime import ToolEvent
 from rat.worktree import git_toplevel
 from rat.session import SessionConfig
-from rat.ui.text import file_link, _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_binary_paths, diff_file_stats, diff_stats, file_kind
+from rat.ui.text import file_link, _read_git_branch, _short_model_name, _short_unverified, diff_binary_paths, diff_file_stats, diff_stats, file_kind
 from rat.ui.theme import (
     C_ACCENT,
     C_BRIGHT,
@@ -43,15 +43,11 @@ def format_turn_marker(prompt: str, width: int | None = None, queued: bool = Fal
 
 
 def route_badge(cfg: SessionConfig) -> str:
-    """`▸ claude (pinned) · sonnet · high` or `▸ auto · high`: what the next turn will use, and who chose it."""
-    lane = f"{cfg.agent} {C_MUTED}(pinned){RESET}{C_ACCENT}" if cfg.agent else "auto"
-    parts = [lane]
-    model = _short_model_name(cfg.model)
-    if model:
-        parts.append(model)
-    if cfg.effort:
-        parts.append(cfg.effort)
-    return f"{C_ACCENT}▸ {' · '.join(parts)}{RESET}"
+    """`▸ claude (pinned) · sonnet`, or "" when the router picks: only what you pinned. Mode and effort are on the
+    prompt, so the header no longer repeats them."""
+    lane = f"{cfg.agent} {C_MUTED}(pinned){RESET}{C_ACCENT}" if cfg.agent else ""
+    parts = [x for x in (lane, _short_model_name(cfg.model)) if x]
+    return f"{C_ACCENT}▸ {' · '.join(parts)}{RESET}" if parts else ""
 
 
 def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: SessionConfig) -> str:
@@ -65,8 +61,6 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     branch = _read_git_branch(cwd)
 
     route_lbl = route_badge(cfg)
-    m_badge = _mode_badge(cfg.mode, show_build=True)
-    eff_part = ""
     turns_part = f" {C_MUTED}· {n_turns}t{RESET}" if n_turns else ""
 
     if branch:
@@ -77,7 +71,7 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
         branch_s = ""
     tag = chat_tag(chat_id)
     left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{RESET} {C_BRIGHT}{BOLD}{ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
-    right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
+    right = f"{route_lbl}{turns_part}".strip()
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
     return f"\n{_fit(left + ' ' * gap + right, target_w)}"  # one line; no rule under it
 

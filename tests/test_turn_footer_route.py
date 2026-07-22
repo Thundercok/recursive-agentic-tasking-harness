@@ -49,10 +49,10 @@ def test_footer_silent_when_route_is_the_same():
     assert "was" not in text
 
 
-def test_header_badge_marks_pinned_vs_auto_and_always_shows_effort():
+def test_header_badge_marks_only_what_is_pinned():
+    # effort and mode moved to the prompt ("build·high ❯"), so the header badge no longer repeats them
     from rat.session import SessionConfig
     from rat.ui.blocks import route_badge
     pinned = ANSI.sub("", route_badge(SessionConfig("claude", "sonnet-5-5", "build", "medium")))
-    auto = ANSI.sub("", route_badge(SessionConfig(None, None, "build", "high")))
-    assert "claude" in pinned and "pinned" in pinned and "medium" in pinned
-    assert "auto" in auto and "pinned" not in auto and "high" in auto
+    assert "claude" in pinned and "pinned" in pinned and "sonnet" in pinned and "medium" not in pinned
+    assert route_badge(SessionConfig(None, None, "build", "high")) == ""
