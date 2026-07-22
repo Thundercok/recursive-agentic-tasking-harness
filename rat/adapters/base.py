@@ -4,6 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import difflib
+import json
 import os
 from pathlib import Path
 import signal
@@ -292,6 +293,49 @@ def turn_cap_hit(budget: "Budget", burn_tokens: int, model_calls: int) -> str:
     if calls is not None and calls > 0 and model_calls >= calls:
         return f"model call cap {calls} reached"
     return ""
+
+
+def tool_call_sig(tool_name: str, tool_input: object) -> str:
+    """Canonical signature for detecting repeated identical tool calls."""
+    try:
+        payload = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
+    except TypeError:
+        payload = repr(tool_input)
+    return f"{tool_name}:{payload}"
+
+
+def tool_loop_limit(env_var: str = "RAT_LOOP_LIMIT", fallback_default: int = 4) -> int:
+    """Max consecutive identical tool calls before stopping (0 disables)."""
+    raw = os.environ.get(env_var, "").strip()
+    if not raw and env_var != "RAT_LOOP_LIMIT":
+        raw = os.environ.get("RAT_LOOP_LIMIT", "").strip()
+    if not raw:
+        return fallback_default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return fallback_default
+
+
+class ToolLoopGuard:
+    """Stop a streaming or tool-calling run after `limit` consecutive identical calls (0 disables)."""
+
+    def __init__(self, limit: int | None = None) -> None:
+        self.limit = tool_loop_limit() if limit is None else max(0, int(limit))
+        self._last_sig = ""
+        self.streak = 0
+
+    def observe(self, tool_name: str, tool_input: object) -> str:
+        """Record one tool call; return a stop detail when `limit` is hit, else ''."""
+        sig = tool_call_sig(tool_name, tool_input)
+        if sig == self._last_sig:
+            self.streak += 1
+        else:
+            self._last_sig = sig
+            self.streak = 1
+        if self.limit > 0 and self.streak >= self.limit:
+            return f"repeated identical {tool_name} call {self.streak}×"
+        return ""
 
 
 @dataclass

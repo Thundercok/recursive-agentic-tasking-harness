@@ -14,6 +14,7 @@ from typing import Any, Callable
 from rat import lifeline
 from rat.adapters.base import (
     Budget,
+    ToolLoopGuard,
     emit_tool_hook,
     line_diff_counts,
     normalize_tool_verb,
@@ -429,6 +430,7 @@ def run_tool_loop(
     saw_tokens = False
     steps = 0
     max_steps = max(1, int(budget.max_steps))
+    loop_guard = ToolLoopGuard()
 
     for step in range(1, max_steps + 1):
         if cancel_event is not None and cancel_event.is_set():
@@ -490,6 +492,12 @@ def run_tool_loop(
                 return ToolLoopResult(
                     response_text="", exit_code=130, tokens=total_tokens if saw_tokens else None,
                     steps=steps, trace=trace, stopped_reason="cancelled", stopped_detail="cancelled by user",
+                )
+            loop_detail = loop_guard.observe(call.name, call.arguments)
+            if loop_detail:
+                return ToolLoopResult(
+                    response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
+                    steps=steps, trace=trace, stopped_reason="loop_guard", stopped_detail=loop_detail,
                 )
             ct0 = time.perf_counter()
             rem_cmd = max(1.0, budget.max_seconds - (time.perf_counter() - t0))

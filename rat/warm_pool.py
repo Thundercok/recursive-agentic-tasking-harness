@@ -11,19 +11,13 @@ import time
 from pathlib import Path
 
 from rat import envfile, lifeline
-from rat.adapters.agy import agy_cli_mode, extract_agy_step, summarize_tool_call_stats
+from rat.adapters.agy import AgyStreamReducer, agy_cli_mode
 from rat.adapters.base import (
     AgentResult,
     Budget,
-    billable_tokens_from_usage,
-    cache_read_from_usage,
-    context_from_usage,
     drain_stderr,
-    emit_tool_hook,
-    has_cache_usage,
     start_cancel_watcher,
     terminate_process_group,
-    turn_cap_hit,
     wall_time_stop,
 )
 from rat.models import resolve_agy_model_and_effort
@@ -131,23 +125,21 @@ class WarmAgySession:
             self.close()  # the process ended unseen; mark it dead so the next turn starts a new one
             raise
 
-        raw_lines: list[str] = []
-        streamed_parts: list[str] = []
-        step_idx = 0
-        streamed_chars = 0
-        live_exact_tokens: int | None = None
-        base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(prompt) // 3 + 3_000)
-        clean_response = ""
-        reported_claims: list[str] = []
-        turn_total_tokens: int | None = None
-        turn_uncached_tokens: int | None = None
-        context: int | None = None
-        turn_cache_read = 0
+        reducer = AgyStreamReducer(
+            prompt=prompt,
+            workdir=workdir,
+            budget=budget,
+            t0=t0,
+            base_ctx_tokens=base_ctx_tokens,
+            conversation_id=self.conversation_id,
+            prev_cum_tokens=self.prev_cum_tokens,
+            prev_cum_cache_read=self.prev_cum_cache_read,
+            on_delta=on_delta,
+            on_progress=on_progress,
+            on_tool=on_tool,
+            on_step=on_step,
+        )
         exit_code = 0
-        model_calls = 0
-        calls_tokens = 0
-        stopped_reason = ""
-        stopped_detail = ""
 
         # The deadline kills a stalled CLI; stdout then ends and the session is marked dead below.
         stop_watch = start_cancel_watcher(self.proc, cancel_event, budget.max_seconds)
@@ -157,103 +149,13 @@ class WarmAgySession:
                     self.close()
                     exit_code = 130
                     break
-                raw_lines.append(ln)
-                s = ln.strip()
-                if not s:
-                    continue
-                try:
-                    ev = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(ev, dict):
-                    continue
-
-                _su = ev.get("step_update")
-                if isinstance(_su, dict) and _su.get("step_type") == "agent_response":
-                    _su_usage = _su.get("usage")
-                    _ctx = context_from_usage(_su_usage)  # per model call, not cumulative
-                    if _ctx:
-                        context = _ctx
-                    _billable = billable_tokens_from_usage(_su_usage)
-                    if _billable:
-                        calls_tokens += _billable
-                    if isinstance(_su_usage, dict):
-                        model_calls += 1
-                et = ev.get("event")
-                for container in (ev, ev.get("step_update")):
-                    if isinstance(container, dict):
-                        u = container.get("usage")
-                        if isinstance(u, dict) and isinstance(u.get("total_tokens"), int) and u["total_tokens"] > 0:
-                            live_exact_tokens = max(0, int(u["total_tokens"]) - self.prev_cum_tokens)
-
-                if et == "init" and isinstance(ev.get("conversation_id"), str):
-                    self.conversation_id = ev["conversation_id"]
-                elif et == "step_update":
-                    su = ev.get("step_update") or {}
-                    if isinstance(su, dict):
-                        st_type = su.get("step_type")
-                        st_state = str(su.get("state") or "ACTIVE").upper()
-                        if st_type == "agent_response" and isinstance(su.get("text_delta"), str):
-                            delta = su["text_delta"]
-                            streamed_parts.append(delta)
-                            streamed_chars += len(delta)
-                            if on_delta is not None:
-                                on_delta(delta)
-                            if on_progress is not None:
-                                tok_now = live_exact_tokens if live_exact_tokens is not None else (base_est + streamed_chars // 4)
-                                on_progress(tok_now, live_exact_tokens is not None, step_idx)
-                        elif st_type == "tool":
-                            tname = str(su.get("tool_name") or "")
-                            if tname:
-                                if st_state == "ACTIVE":
-                                    step_idx += 1
-                                b_tok = live_exact_tokens if live_exact_tokens is not None else (base_est + step_idx * 3_500 + streamed_chars // 4)
-                                b_ex = live_exact_tokens is not None
-                                el = time.perf_counter() - t0
-                                if st_state == "ACTIVE":
-                                    if on_progress is not None:
-                                        on_progress(b_tok, b_ex, step_idx)
-                                    if on_tool is not None:
-                                        verb, detail, ins_n, dels_n = summarize_tool_call_stats(tname, su, workdir)
-                                        emit_tool_hook(on_tool, step_idx, verb, detail, b_tok, b_ex, el, ins_n, dels_n)
-                                if on_step is not None:
-                                    verb, h_sum, r_det = extract_agy_step(tname, su, workdir)
-                                    on_step(step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
-                    burn = live_exact_tokens if live_exact_tokens is not None else (base_est + step_idx * 3_500 + streamed_chars // 4)
-                    cap_note = turn_cap_hit(budget, calls_tokens or burn, model_calls)
-                    if cap_note:
-                        # Stop the run; the next turn reopens the session on the same conversation.
-                        self.close()
-                        exit_code = 1
-                        stopped_reason = "turn_cap"
-                        stopped_detail = cap_note
-                        break
-                elif et == "result":
-                    res_obj = ev.get("result") or {}
-                    if isinstance(res_obj, dict):
-                        if isinstance(res_obj.get("conversation_id"), str) and res_obj["conversation_id"]:
-                            self.conversation_id = res_obj["conversation_id"]
-                        usage = res_obj.get("usage")
-                        if isinstance(usage, dict):
-                            cum_tot = int(usage.get("total_tokens") or 0)
-                            cum_cr = cache_read_from_usage(usage)
-                            if context is None:
-                                context = context_from_usage(usage)
-                            if cum_tot > 0:
-                                delta_tot = max(0, cum_tot - self.prev_cum_tokens)
-                                delta_cr = max(0, cum_cr - self.prev_cum_cache_read)
-                                self.prev_cum_tokens = cum_tot
-                                self.prev_cum_cache_read = cum_cr
-                                turn_cache_read = delta_cr
-                                turn_total_tokens = delta_tot
-                                if delta_cr > 0 or has_cache_usage(usage):
-                                    turn_uncached_tokens = max(0, delta_tot - delta_cr)
-                        resp = res_obj.get("response")
-                        if isinstance(resp, str) and resp.strip():
-                            clean_response = resp.strip()
-                            reported_claims = [x.strip() for x in resp.splitlines() if x.strip()]
-                        if str(res_obj.get("status") or "").upper() == "ERROR":
-                            exit_code = 1
+                action = reducer.feed_line(ln)
+                if action == "stop":
+                    # Stop the run; the next turn reopens the session on the same conversation.
+                    self.close()
+                    exit_code = 1
+                    break
+                if action == "done":
                     break
             else:
                 self.alive = False
@@ -263,42 +165,47 @@ class WarmAgySession:
             raise
         finally:
             stop_watch.set()
+
+        summary = reducer.finalize()
+        self.conversation_id = summary.conversation_id
+        self.prev_cum_tokens = summary.new_cum_tokens
+        self.prev_cum_cache_read = summary.new_cum_cache_read
+        if summary.result_error and exit_code == 0 and not summary.stopped_reason:
+            exit_code = 1
         if cancel_event is not None and cancel_event.is_set() and not self.alive:
             # Cancelled mid-turn; the cancel watcher may have killed the process before the loop saw the event.
             self.close()
             exit_code = 130
+        stopped_reason, stopped_detail = summary.stopped_reason, summary.stopped_detail
         if not stopped_reason:  # the watcher killed a stalled CLI at max_seconds: a pause at the cap
             stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, exit_code == 130)
 
-        if turn_total_tokens is None and calls_tokens > 0:
-            # Stopped before agy's result (turn cap, cancel, timeout): count the model calls already made.
-            turn_total_tokens = calls_tokens
-        if not clean_response and streamed_parts:
-            clean_response = "".join(streamed_parts).strip()
-        if not reported_claims and clean_response:
-            reported_claims = [x.strip() for x in clean_response.splitlines() if x.strip()]
         wall = round(time.perf_counter() - t0, 3)
 
         return (
             AgentResult(
-                stdout="".join(raw_lines),
-                stderr=self.stderr_tail() if (exit_code not in (0, 130) and stopped_reason != "turn_cap") else "",
+                stdout=summary.stdout,
+                stderr=(
+                    self.stderr_tail()
+                    if (exit_code not in (0, 130) and stopped_reason not in ("turn_cap", "loop_guard"))
+                    else ""
+                ),
                 exit_code=exit_code,
                 diff=capture_diff(workdir),
-                reported_claims=reported_claims,
-                tokens=turn_total_tokens,
-                uncached_tokens=turn_uncached_tokens,
-                cache_read_tokens=turn_cache_read,
-                context_tokens=context,
+                reported_claims=summary.reported_claims,
+                tokens=summary.tokens,
+                uncached_tokens=summary.uncached_tokens,
+                cache_read_tokens=summary.cache_read_tokens,
+                context_tokens=summary.context_tokens,
                 wall_seconds=wall,
                 agent_name=self.agent_name,
                 agent_version="warm",
-                conversation_id=self.conversation_id,
-                response_text=clean_response,
+                conversation_id=summary.conversation_id,
+                response_text=summary.response_text,
                 stopped_reason=stopped_reason,
                 stopped_detail=stopped_detail,
             ),
-            turn_cache_read,
+            summary.cache_read_tokens,
         )
 
 

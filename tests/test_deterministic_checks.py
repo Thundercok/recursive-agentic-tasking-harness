@@ -104,3 +104,44 @@ def test_log_agent_call_records_reject_reason(tmp_path):
     assert len(entries) == 1
     assert entries[0].verdict == "rejected"
     assert entries[0].reject_reason.strip() != ""
+
+
+def test_no_duplicated_agy_stream_reducer_in_rat():
+    """Only rat/adapters/agy.py may reduce agy stream-json events; other lanes must use AgyStreamReducer."""
+    allowed = ROOT / "rat" / "adapters" / "agy.py"
+    offenders: list[str] = []
+    for path in sorted((ROOT / "rat").rglob("*.py")):
+        if path == allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        str_lits = {
+            n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
+        calls = {
+            (n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))
+        }
+        if "step_update" in str_lits and (
+            "text_delta" in str_lits
+            or "turn_cap_hit" in calls
+            or "billable_tokens_from_usage" in calls
+        ):
+            offenders.append(str(path.relative_to(ROOT)))
+    assert offenders == [], f"Duplicated agy stream reducer outside agy.py: {offenders}"
+
+
+def test_no_inline_tool_loop_guard_in_rat():
+    """All lanes must use ToolLoopGuard from rat/adapters/base.py instead of inline streak state."""
+    allowed = ROOT / "rat" / "adapters" / "base.py"
+    banned = {"same_tool_streak", "last_tool_sig"}
+    offenders: list[str] = []
+    for path in sorted((ROOT / "rat").rglob("*.py")):
+        if path == allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in banned}
+        if names:
+            offenders.append(f"{path.relative_to(ROOT)}: {sorted(names)}")
+    assert offenders == [], f"Inline tool-loop guard state found: {offenders}"

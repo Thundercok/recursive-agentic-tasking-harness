@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from rat import lifeline
@@ -16,6 +17,7 @@ from rat.adapters.base import (
     AgentAdapter,
     AgentResult,
     Budget,
+    ToolLoopGuard,
     billable_tokens_from_usage,
     cache_read_from_usage,
     context_from_usage,
@@ -61,6 +63,27 @@ def _shorten_path(raw_path: str, workdir: Path) -> str:
         return raw_path
 
 
+def _tool_params(step_update: dict) -> dict:
+    """Extract parameter dictionary from an `agy` tool `step_update`."""
+    ti = step_update.get("tool_info")
+    if isinstance(ti, dict):
+        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
+        if isinstance(cand, str):
+            try:
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+        elif isinstance(cand, dict):
+            return cand
+    for k in ("parameters", "args", "input"):
+        v = step_update.get(k)
+        if isinstance(v, dict):
+            return v
+    return {}
+
+
 def summarize_tool_call(tool_name: str, step_update: dict, workdir: Path) -> tuple[str, str]:
     """Extract a concise `(verb, detail)` pair from an `agy` tool step_update."""
     low = tool_name.strip().lower()
@@ -81,25 +104,7 @@ def summarize_tool_call(tool_name: str, step_update: dict, workdir: Path) -> tup
     else:
         verb = normalize_tool_verb(low)
 
-    ti = step_update.get("tool_info")
-    params: dict = {}
-    if isinstance(ti, dict):
-        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
-        if isinstance(cand, str):
-            try:
-                parsed = json.loads(cand)
-                if isinstance(parsed, dict):
-                    params = parsed
-            except Exception:
-                pass
-        elif isinstance(cand, dict):
-            params = cand
-    if not params:
-        for k in ("parameters", "args", "input"):
-            v = step_update.get(k)
-            if isinstance(v, dict):
-                params = v
-                break
+    params = _tool_params(step_update)
 
     detail = ""
     for pk in ("Path", "path", "file_path", "TargetFile", "ScriptPath", "Directory", "SearchPath"):
@@ -152,25 +157,7 @@ def summarize_tool_call_stats(tool_name: str, step_update: dict, workdir: Path) 
     verb, detail = summarize_tool_call(tool_name, step_update, workdir)
     if verb not in ("edit", "write"):
         return verb, detail, 0, 0
-    ti = step_update.get("tool_info")
-    params: dict = {}
-    if isinstance(ti, dict):
-        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
-        if isinstance(cand, str):
-            try:
-                parsed = json.loads(cand)
-                if isinstance(parsed, dict):
-                    params = parsed
-            except Exception:
-                pass
-        elif isinstance(cand, dict):
-            params = cand
-    if not params:
-        for k in ("parameters", "args", "input"):
-            v = step_update.get(k)
-            if isinstance(v, dict):
-                params = v
-                break
+    params = _tool_params(step_update)
     ins = dels = 0
     chunks = params.get("ReplacementChunks")
     if isinstance(chunks, list):
@@ -196,18 +183,250 @@ def summarize_tool_call_stats(tool_name: str, step_update: dict, workdir: Path) 
 def extract_agy_step(tool_name: str, step_update: dict, workdir: Path) -> tuple[str, str, str]:
     """Return `(verb, human_summary, raw_detail)` for the collapsible activity tree."""
     low = tool_name.strip().lower()
-    ti = step_update.get("tool_info")
-    params: dict = {}
-    if isinstance(ti, dict):
-        cand = ti.get("parameters") or ti.get("args") or ti.get("input") or ti
-        if isinstance(cand, dict):
-            params = cand
+    params = _tool_params(step_update)
     if low == "update_focus":
         focus = str(params.get("focus") or "").strip()
         return "focus", focus, ""
     verb, raw_detail = summarize_tool_call(tool_name, step_update, workdir)
     t_sum = str(params.get("toolSummary") or "").strip()
     return verb, (t_sum or raw_detail), raw_detail
+
+
+@dataclass(frozen=True)
+class AgyStreamSummary:
+    """Finalized stream state shared by cold (`AgyAdapter`) and warm (`WarmAgySession`) lanes."""
+
+    stdout: str
+    response_text: str
+    reported_claims: list[str]
+    tokens: int | None
+    uncached_tokens: int | None
+    cache_read_tokens: int
+    context_tokens: int | None
+    conversation_id: str | None
+    stopped_reason: str
+    stopped_detail: str
+    result_error: bool
+    new_cum_tokens: int
+    new_cum_cache_read: int
+
+
+class AgyStreamReducer:
+    """Pure state machine reducing `agy --output-format stream-json` lines into an `AgyStreamSummary`.
+
+    Keeps process lifecycles separate between one-shot and persistent warm sessions while enforcing
+    one token/cache accounting model, one burn estimate, one turn-cap check, and one `ToolLoopGuard`.
+    """
+
+    def __init__(
+        self,
+        *,
+        prompt: str,
+        workdir: Path,
+        budget: Budget,
+        t0: float,
+        base_ctx_tokens: int = 0,
+        conversation_id: str | None = None,
+        prev_cum_tokens: int = 0,
+        prev_cum_cache_read: int = 0,
+        on_delta=None,
+        on_progress=None,
+        on_tool=None,
+        on_step=None,
+        loop_guard: ToolLoopGuard | None = None,
+    ) -> None:
+        self.workdir = workdir
+        self.budget = budget
+        self.t0 = t0
+        self.base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(prompt) // 3 + 3_000)
+        self.conversation_id = conversation_id
+        self.prev_cum_tokens = prev_cum_tokens
+        self.prev_cum_cache_read = prev_cum_cache_read
+        self.new_cum_tokens = prev_cum_tokens
+        self.new_cum_cache_read = prev_cum_cache_read
+        self.on_delta = on_delta
+        self.on_progress = on_progress
+        self.on_tool = on_tool
+        self.on_step = on_step
+        self.loop_guard = loop_guard if loop_guard is not None else ToolLoopGuard()
+
+        self.raw_lines: list[str] = []
+        self.streamed_parts: list[str] = []
+        self.step_idx = 0
+        self.model_calls = 0
+        self.streamed_chars = 0
+        self.live_exact_tokens: int | None = None
+        self.calls_tokens = 0  # sum of every model call's billable context (per call, not cumulative)
+        self.context: int | None = None
+        self.tokens: int | None = None
+        self.cache_read = 0
+        self.step_cache_read = 0
+        self.saw_cache_field = False
+        self.clean_response = ""
+        self.reported_claims: list[str] = []
+        self.stopped_reason = ""
+        self.stopped_detail = ""
+        self.result_error = False
+
+    def current_burn(self) -> tuple[int, bool]:
+        if self.live_exact_tokens is not None:
+            return self.live_exact_tokens, True
+        step_overhead = self.step_idx * max(3_500, self.base_est // 8)
+        return self.base_est + step_overhead + (self.streamed_chars // 4), False
+
+    def feed_line(self, ln: str) -> str:
+        """Consume one stdout line; return `'continue'`, `'stop'` (guard/cap hit), or `'done'` (result seen)."""
+        self.raw_lines.append(ln)
+        s = ln.strip()
+        if not s:
+            return "continue"
+        try:
+            ev = json.loads(s)
+        except json.JSONDecodeError:
+            return "continue"
+        if not isinstance(ev, dict):
+            return "continue"
+        return self.feed_event(ev)
+
+    def feed_event(self, ev: dict) -> str:
+        """Consume one decoded stream-json event dict."""
+        for container in (ev, ev.get("step_update")):
+            if isinstance(container, dict):
+                u = container.get("usage")
+                if isinstance(u, dict) and isinstance(u.get("total_tokens"), int) and u["total_tokens"] > 0:
+                    self.live_exact_tokens = max(0, int(u["total_tokens"]) - self.prev_cum_tokens)
+
+        et = ev.get("event")
+        if et == "init" and isinstance(ev.get("conversation_id"), str):
+            self.conversation_id = ev["conversation_id"]
+            return "continue"
+
+        if et == "step_update":
+            su = ev.get("step_update")
+            if isinstance(su, dict):
+                st_type = su.get("step_type")
+                if st_type == "agent_response":
+                    su_usage = su.get("usage")
+                    ctx = context_from_usage(su_usage)  # per model call, not cumulative
+                    if ctx:
+                        self.context = ctx
+                    billable = billable_tokens_from_usage(su_usage)
+                    if billable:
+                        self.calls_tokens += billable
+                    if has_cache_usage(su_usage):
+                        self.saw_cache_field = True
+                        self.step_cache_read += cache_read_from_usage(su_usage)
+                    if isinstance(su_usage, dict):
+                        self.model_calls += 1
+                        if self.model_calls == MODEL_CALL_WARN_AT:
+                            logging.getLogger(__name__).warning(
+                                "agy run reached %d model calls; long runs re-send context each call",
+                                self.model_calls,
+                            )
+                    if isinstance(su.get("text_delta"), str):
+                        delta = su["text_delta"]
+                        self.streamed_parts.append(delta)
+                        self.streamed_chars += len(delta)
+                        if self.on_delta is not None:
+                            self.on_delta(delta)
+                        if self.on_progress is not None:
+                            b_tok, b_ex = self.current_burn()
+                            self.on_progress(b_tok, b_ex, self.step_idx)
+                elif st_type == "tool":
+                    st_state = str(su.get("state") or "ACTIVE").upper()
+                    tname = str(su.get("tool_name") or "")
+                    if tname:
+                        if st_state == "ACTIVE":
+                            loop_detail = self.loop_guard.observe(tname, _tool_params(su))
+                            if loop_detail:
+                                self.stopped_reason = "loop_guard"
+                                self.stopped_detail = loop_detail
+                                logging.getLogger(__name__).info("agy run stopped: %s", loop_detail)
+                                return "stop"
+                            self.step_idx += 1
+                        b_tok, b_ex = self.current_burn()
+                        el = time.perf_counter() - self.t0
+                        if st_state == "ACTIVE":
+                            if self.on_progress is not None:
+                                self.on_progress(b_tok, b_ex, self.step_idx)
+                            if self.on_tool is not None:
+                                verb, detail, ins_n, dels_n = summarize_tool_call_stats(tname, su, self.workdir)
+                                emit_tool_hook(self.on_tool, self.step_idx, verb, detail, b_tok, b_ex, el, ins_n, dels_n)
+                        if self.on_step is not None:
+                            verb, h_sum, r_det = extract_agy_step(tname, su, self.workdir)
+                            self.on_step(self.step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
+            cap_note = turn_cap_hit(self.budget, self.calls_tokens or self.current_burn()[0], self.model_calls)
+            if cap_note:
+                self.stopped_reason = "turn_cap"
+                self.stopped_detail = cap_note
+                logging.getLogger(__name__).info("agy run stopped: %s", cap_note)
+                return "stop"
+            return "continue"
+
+        if et == "result":
+            res_obj = ev.get("result") or {}
+            if isinstance(res_obj, dict):
+                if isinstance(res_obj.get("conversation_id"), str) and res_obj["conversation_id"]:
+                    self.conversation_id = res_obj["conversation_id"]
+                usage = res_obj.get("usage")
+                if isinstance(usage, dict):
+                    cum_tot = int(usage.get("total_tokens") or 0) if isinstance(usage.get("total_tokens"), int) else 0
+                    cum_cr = cache_read_from_usage(usage)
+                    if self.context is None:
+                        self.context = context_from_usage(usage)
+                    if has_cache_usage(usage):
+                        self.saw_cache_field = True
+                    if cum_tot > 0:
+                        self.tokens = max(0, cum_tot - self.prev_cum_tokens)
+                        self.new_cum_tokens = cum_tot
+                        if has_cache_usage(usage):
+                            self.cache_read = max(0, cum_cr - self.prev_cum_cache_read)
+                            self.new_cum_cache_read = cum_cr
+                    elif has_cache_usage(usage):
+                        self.cache_read = max(0, cum_cr - self.prev_cum_cache_read)
+                resp = res_obj.get("response")
+                if isinstance(resp, str) and resp.strip():
+                    self.clean_response = resp.strip()
+                    self.reported_claims = [x.strip() for x in resp.splitlines() if x.strip()]
+                if str(res_obj.get("status") or "").upper() == "ERROR":
+                    self.result_error = True
+            return "done"
+
+        return "continue"
+
+    def finalize(self) -> AgyStreamSummary:
+        """Apply fallbacks for stopped or partial streams and return final metrics."""
+        clean_response = self.clean_response
+        if not clean_response and self.streamed_parts:
+            clean_response = "".join(self.streamed_parts).strip()
+        reported_claims = list(self.reported_claims)
+        if not reported_claims and clean_response:
+            reported_claims = [x.strip() for x in clean_response.splitlines() if x.strip()]
+        cache_read = self.cache_read
+        if cache_read == 0 and self.step_cache_read > 0:
+            cache_read = self.step_cache_read
+        tokens = self.tokens
+        uncached_tokens: int | None = None
+        if tokens is not None and (cache_read > 0 or self.saw_cache_field):
+            uncached_tokens = max(0, tokens - cache_read)
+        if tokens is None and self.calls_tokens > 0:
+            # Stopped before agy's result (turn cap, loop guard, cancel, timeout): count model calls already made.
+            tokens = self.calls_tokens
+        return AgyStreamSummary(
+            stdout="".join(self.raw_lines),
+            response_text=clean_response,
+            reported_claims=reported_claims,
+            tokens=tokens,
+            uncached_tokens=uncached_tokens,
+            cache_read_tokens=cache_read,
+            context_tokens=self.context,
+            conversation_id=self.conversation_id,
+            stopped_reason=self.stopped_reason,
+            stopped_detail=self.stopped_detail,
+            result_error=self.result_error,
+            new_cum_tokens=self.new_cum_tokens,
+            new_cum_cache_read=self.new_cum_cache_read,
+        )
 
 
 class AgyAdapter(AgentAdapter):
@@ -289,24 +508,18 @@ class AgyAdapter(AgentAdapter):
         conv_id: str | None = self.conversation_id
 
         if streaming:
-            raw_lines: list[str] = []
-            streamed_parts: list[str] = []
-            step_idx = 0
-            model_calls = 0
-            streamed_chars = 0
-            live_exact_tokens: int | None = None
-            calls_tokens = 0  # sum of every model call's context: what a long run really re-sends
-            step_cache_read = 0
-            saw_cache_field = False
-            stopped_reason = ""
-            stopped_detail = ""
-            base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
-
-            def _current_burn() -> tuple[int, bool]:
-                if live_exact_tokens is not None:
-                    return live_exact_tokens, True
-                step_overhead = step_idx * max(3_500, base_est // 8)
-                return base_est + step_overhead + (streamed_chars // 4), False
+            reducer = AgyStreamReducer(
+                prompt=task,
+                workdir=workdir,
+                budget=budget,
+                t0=t0,
+                base_ctx_tokens=base_ctx_tokens,
+                conversation_id=conv_id,
+                on_delta=on_delta,
+                on_progress=on_progress,
+                on_tool=on_tool,
+                on_step=on_step,
+            )
 
             proc = lifeline.popen(
                 cmd,
@@ -326,100 +539,12 @@ class AgyAdapter(AgentAdapter):
                     if cancel_event is not None and cancel_event.is_set():
                         terminate_process_group(proc)
                         break
-                    raw_lines.append(ln)
-                    s = ln.strip()
-                    if not s:
-                        continue
-                    try:
-                        ev = json.loads(s)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(ev, dict):
-                        continue
-                    _su = ev.get("step_update")
-                    if isinstance(_su, dict) and _su.get("step_type") == "agent_response":
-                        _su_usage = _su.get("usage")
-                        _ctx = context_from_usage(_su_usage)  # per model call, not cumulative
-                        if _ctx:
-                            context = _ctx
-                        _billable = billable_tokens_from_usage(_su_usage)
-                        if _billable:
-                            calls_tokens += _billable
-                        if has_cache_usage(_su_usage):
-                            saw_cache_field = True
-                            step_cache_read += cache_read_from_usage(_su_usage)
-                    et = ev.get("event")
-                    for container in (ev, ev.get("step_update")):
-                        if isinstance(container, dict):
-                            u = container.get("usage")
-                            if isinstance(u, dict) and isinstance(u.get("total_tokens"), int) and u["total_tokens"] > 0:
-                                live_exact_tokens = u["total_tokens"]
-
-                    if et == "init" and isinstance(ev.get("conversation_id"), str):
-                        conv_id = ev["conversation_id"]
-                    elif et == "step_update":
-                        su = ev.get("step_update") or {}
-                        if isinstance(su, dict):
-                            if su.get("step_type") == "agent_response" and isinstance(su.get("usage"), dict):
-                                model_calls += 1
-                                if model_calls == MODEL_CALL_WARN_AT:
-                                    logging.getLogger(__name__).warning(
-                                        "agy run reached %d model calls; long runs re-send context each call",
-                                        model_calls,
-                                    )
-                            if su.get("step_type") == "agent_response" and isinstance(su.get("text_delta"), str):
-                                delta = su["text_delta"]
-                                streamed_parts.append(delta)
-                                streamed_chars += len(delta)
-                                if on_delta is not None:
-                                    on_delta(delta)
-                                if on_progress is not None:
-                                    b_tok, b_ex = _current_burn()
-                                    on_progress(b_tok, b_ex, step_idx)
-                            elif su.get("step_type") == "tool":
-                                st_state = str(su.get("state") or "ACTIVE").upper()
-                                tname = su.get("tool_name")
-                                if tname:
-                                    if st_state == "ACTIVE":
-                                        step_idx += 1
-                                    b_tok, b_ex = _current_burn()
-                                    el = time.perf_counter() - t0
-                                    if st_state == "ACTIVE":
-                                        if on_progress is not None:
-                                            on_progress(b_tok, b_ex, step_idx)
-                                        if on_tool is not None:
-                                            verb, detail, ins_n, dels_n = summarize_tool_call_stats(tname, su, workdir)
-                                            emit_tool_hook(on_tool, step_idx, verb, detail, b_tok, b_ex, el, ins_n, dels_n)
-                                    if on_step is not None:
-                                        verb, h_sum, r_det = extract_agy_step(tname, su, workdir)
-                                        on_step(step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
-                    elif et == "result":
-                        res_obj = ev.get("result") or {}
-                        if isinstance(res_obj, dict):
-                            if isinstance(res_obj.get("conversation_id"), str) and res_obj["conversation_id"]:
-                                conv_id = res_obj["conversation_id"]
-                            usage = res_obj.get("usage")
-                            if isinstance(usage, dict):
-                                tot = usage.get("total_tokens")
-                                if isinstance(tot, int) and tot > 0:
-                                    tokens = tot
-                                if context is None:
-                                    context = context_from_usage(usage)
-                                if has_cache_usage(usage):
-                                    saw_cache_field = True
-                                    cache_read = cache_read_from_usage(usage)
-                            resp = res_obj.get("response")
-                            if isinstance(resp, str) and resp.strip():
-                                clean_response = resp.strip()
-                                reported_claims = [x.strip() for x in resp.splitlines() if x.strip()]
-                    if et == "step_update":
-                        cap_note = turn_cap_hit(budget, calls_tokens or _current_burn()[0], model_calls)
-                        if cap_note:
-                            stopped_reason = "turn_cap"
-                            stopped_detail = cap_note
-                            logging.getLogger(__name__).info("agy run stopped: %s", cap_note)
-                            terminate_process_group(proc)
-                            break
+                    action = reducer.feed_line(ln)
+                    if action == "stop":
+                        terminate_process_group(proc)
+                        break
+                    if action == "done":
+                        break
                 proc.wait(timeout=budget.max_seconds)
             except subprocess.TimeoutExpired:
                 terminate_process_group(proc)
@@ -432,38 +557,30 @@ class AgyAdapter(AgentAdapter):
                 stop_watch.set()
                 lifeline.release(proc)
             stderr_text = stderr_so_far()
-            stdout_text = "".join(raw_lines)
+            summary = reducer.finalize()
             cancelled = bool(cancel_event and cancel_event.is_set())
             exit_code = 130 if cancelled else (proc.returncode or 0)
+            if summary.result_error and exit_code == 0 and not summary.stopped_reason:
+                exit_code = 1
+            stopped_reason, stopped_detail = summary.stopped_reason, summary.stopped_detail
             if not stopped_reason:
                 stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
-            if not clean_response and streamed_parts:
-                clean_response = "".join(streamed_parts).strip()
-            if not reported_claims and clean_response:
-                reported_claims = [x.strip() for x in clean_response.splitlines() if x.strip()]
-            if cache_read == 0 and step_cache_read > 0:
-                cache_read = step_cache_read
-            if tokens is not None and (cache_read > 0 or saw_cache_field):
-                uncached_tokens = max(0, tokens - cache_read)
-            if tokens is None and calls_tokens > 0:
-                # Stopped before agy's result (turn cap, cancel, timeout): count the model calls already made.
-                tokens = calls_tokens
             wall = round(time.perf_counter() - t0, 3)
             return AgentResult(
-                stdout=stdout_text,
+                stdout=summary.stdout,
                 stderr=stderr_text,
                 exit_code=exit_code,
                 diff=capture_diff(workdir),
-                reported_claims=reported_claims,
-                tokens=tokens,
-                uncached_tokens=uncached_tokens,
-                cache_read_tokens=cache_read,
-                context_tokens=context,
+                reported_claims=summary.reported_claims,
+                tokens=summary.tokens,
+                uncached_tokens=summary.uncached_tokens,
+                cache_read_tokens=summary.cache_read_tokens,
+                context_tokens=summary.context_tokens,
                 wall_seconds=wall,
                 agent_name=self.name,
                 agent_version=self.version(),
-                conversation_id=conv_id,
-                response_text=clean_response,
+                conversation_id=summary.conversation_id,
+                response_text=summary.response_text,
                 stopped_reason=stopped_reason,
                 stopped_detail=stopped_detail,
             )
