@@ -141,4 +141,3 @@ Other docs: [CONFIG](docs/CONFIG.md), [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RES
 
 MIT license.
 
-Made by Huỳnh Nhật Huy.
