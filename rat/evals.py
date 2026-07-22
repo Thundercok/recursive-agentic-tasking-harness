@@ -32,8 +32,10 @@ TASKS_DIR = Path(__file__).resolve().parent.parent / "evals" / "tasks"
 # Appended to every task prompt: the trial folder is the whole project for this task.
 WORK_HERE = "\n\nWork only in the current folder; it is the whole project. Do not commit."
 # The project check /tree runs on its own (the agent may read and run it too): this repo's own test suite as it stands
-# in the trial folder, the agent's new tests included. The hidden check files are not there yet.
-PROJECT_CHECK = "{python} -m pytest -q -p no:cacheprovider"
+# in the trial folder, the agent's new tests included. The hidden check files are not there yet. The installer tests
+# are left out: they need a .venv inside the checkout, which a trial folder does not have.
+PROJECT_CHECK = ("{python} -m pytest -q -p no:cacheprovider --ignore=tests/test_install_launcher.py "
+                 "--ignore=tests/test_firstrun_r9.py")
 
 
 @dataclass(frozen=True)
