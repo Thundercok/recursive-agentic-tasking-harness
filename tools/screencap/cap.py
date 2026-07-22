@@ -25,7 +25,8 @@ def main() -> None:
         if (SRC / f).exists() and not (state / f).exists():
             shutil.copy(SRC / f, state / f)
     env = dict(os.environ, RAT_STATE_DIR=str(state), TERM=os.environ.get("CAP_TERM", "xterm-256color"),
-               COLUMNS=str(cols), LINES=str(rows), RAT_NO_UPDATE_CHECK="1")
+               COLUMNS=str(cols), LINES=str(rows), RAT_NO_UPDATE_CHECK="1", PYTHONPATH=REPO,  # CAP_CWD may be outside the repo
+               WAKEUP_NO_QUOTA_SYNC="1")  # no quota probe: a capture must never send a model call
     env.pop("NO_COLOR", None)
     t = Term([f"{REPO}/.venv/bin/python", "-m", "rat"], cols, rows, env, os.environ.get("CAP_CWD", REPO))
     t.pump(float(os.environ.get("CAP_WAIT", "6")))
