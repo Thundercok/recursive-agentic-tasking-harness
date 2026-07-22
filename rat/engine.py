@@ -20,6 +20,7 @@ from rat.adapters import get_adapter
 from rat.adapters.base import Budget
 from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
+    assess_topic_shift,
     default_turn_caps,
 )
 from rat.health import ChatHealth, evaluate_chat_health
@@ -284,6 +285,7 @@ class WakeupEngine:
         # `rat job run` inside this turn reports back to this chat (RAT_JOB_* in every spawn's environment).
         with envfile.use_project(workdir), jobs.for_chat(self.cfg.state_dir, workdir, chat_id):
             out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
+            out = self._climb_ladder(out, workdir, args, kwargs)
             out = self._escalate_claude_model(prompt, out, workdir, args, kwargs)
             cancel = kwargs.get("cancel_event")
             out = self._auto_continue(out, workdir, args, kwargs)
@@ -302,12 +304,43 @@ class WakeupEngine:
                 out = self._escalate_failed_check(prompt, first, out, workdir, args, kwargs)
             return out
 
+    def _ladder_chat_key(self, workdir: Path, args, kwargs) -> str | None:
+        chat_id = args[0] if args else kwargs.get("chat_id")
+        return f"{project_slug(workdir.resolve())}:{chat_id}" if chat_id else None
+
+    def _climb_ladder(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
+        """The ladder saw a hard signal: rerun the task one rung up, now, without asking, and keep that rung.
+
+        At the ceiling it only says so. The rerun is an `escalation` turn: it plans from the kept rung, carries the
+        escalation mark (so it cannot climb again) and shares the primary turn's failure count."""
+        offer = getattr(out, "ladder_offer", None)
+        cancel = kwargs.get("cancel_event")
+        if offer is None or kwargs.get("role", "primary") != "primary" or (cancel is not None and cancel.is_set()):
+            return out
+        notify = kwargs.get("on_switch")
+        lane = out.result.agent_name
+        if offer.kind == "at_ceiling":
+            if notify is not None:
+                notify(lane, lane, None, f"{offer.reason} · {offer.from_label} is this chat's ceiling (/ladder top)")
+            return replace(out, ladder_offer=None)
+        chat_id = str(args[0] if args else kwargs.get("chat_id") or "default")
+        try:
+            model_ladder.keep_rung(self.store, workdir, chat_id, offer.rung)
+        except OSError:
+            return out
+        if notify is not None:
+            notify(lane, lane, offer.label, f"{offer.from_label} → {offer.label}: {offer.reason}")
+        nxt = self._execute_chat_turn(offer.prompt, workdir, *args, **{**kwargs, "role": "escalation"})
+        return replace(nxt, ladder_offer=None)
+
     def _escalate_claude_model(self, prompt: str, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
-        """Retry a failed unpinned haiku Claude turn once on sonnet, within the loop token budget."""
+        """Retry a failed unpinned haiku Claude turn once on sonnet, within the loop token budget.
+        Not when the ladder planned the turn: the ladder already climbs on a failed run."""
         cancel = kwargs.get("cancel_event")
         pinned_model = kwargs.get("model") or (args[3] if len(args) >= 4 else None)
         if (
             kwargs.get("role", "primary") != "primary"
+            or self._ladder_chat_key(workdir, args, kwargs) in self._ladder_turns()
             or pinned_model
             or out.result.agent_name not in ("claude", "claude_code")
             or claude_default_model() != "haiku"
@@ -334,12 +367,13 @@ class WakeupEngine:
     def _auto_continue(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
         """A turn cut off at its cap resumes itself, so the user never has to type "continue".
 
-        Up to RAT_AUTO_CONTINUE extra rounds (default 3; 0 = off). Stops when cancelled, when a round ends
+        Up to RAT_AUTO_CONTINUE extra rounds (default 1; 0 = off), on the same thread: a cap stop keeps the
+        conversation, so the round picks up where the run stopped. Stops when cancelled, when a round ends
         without the cap, or when a round makes no progress (same answer text twice)."""
         try:
-            limit = max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "3") or 0))
+            limit = max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "1") or 0))
         except ValueError:
-            limit = 3
+            limit = 1
         cancel = kwargs.get("cancel_event")
         on_continue = kwargs.get("on_continue")
         seen = getattr(out, "response_text", "")
@@ -363,22 +397,28 @@ class WakeupEngine:
         return d
 
     def _ladder_plan(self, prompt: str, workdir: Path, chat_id: str, chat_key: str, pinned_agent: str | None,
-                     model: str | None, role: str, lean: bool, downgraded: bool) -> model_ladder.LadderPlan | None:
+                     model: str | None, role: str, lean: bool, downgraded: bool,
+                     recent_turns=()) -> model_ladder.LadderPlan | None:
         """The model-ladder rung for this turn, or None when the ladder does not apply.
 
-        A primary turn plans afresh (and uses up a one-turn yes); a check-fix retry stays on the primary turn's rung; a
-        budget downgrade or any other role leaves the ladder out."""
+        A primary turn plans afresh; a ladder climb (`escalation`) plans from the rung it just kept; a check-fix retry
+        stays on the last turn's rung; a budget downgrade or any other role leaves the ladder out. A primary turn on a
+        new topic drops the kept rung."""
         turns = self._ladder_turns()
         if role == "check_fix":
             prev = turns.get(chat_key)
             return prev[0] if prev is not None else None
-        if role != "primary" or lean:
+        if role not in ("primary", "escalation") or lean:
             return None
         if downgraded:
             turns.pop(chat_key, None)
             return None
         try:
-            settings = model_ladder.take_grant(self.store, workdir, chat_id)
+            settings = model_ladder.load_ladder(self.store, workdir, chat_id)
+            if role == "primary" and settings.kept_rung is not None and recent_turns and prompt:
+                if assess_topic_shift(prompt, list(recent_turns)).shifted:
+                    model_ladder.forget_rung(self.store, workdir, chat_id)
+                    settings = replace(settings, kept_rung=None)
         except OSError:
             settings = model_ladder.LadderSettings()
         bypass_tiers: set[str] = set()
@@ -430,7 +470,7 @@ class WakeupEngine:
             return second
         chat_id = args[0] if args else kwargs.get("chat_id")
         if chat_id and f"{project_slug(workdir.resolve())}:{chat_id}" in self._ladder_turns():
-            return second  # model ladder: no silent lane switch; the turn carries an offer to climb instead
+            return second  # model ladder: it climbs rungs on its own lane; no switch to another lane
         lane = self._escalation_lane(second.result.agent_name)
         if lane is None:
             return second
@@ -535,7 +575,8 @@ class WakeupEngine:
             bypass_budget=bypass_budget, lean=lean, role=role,
         )
         pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
-        ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded)
+        ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded,
+                                        recent_turns)
         pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)
         if role == "primary" and not lean and prompt and is_correction(prompt) and self.router.mode() != "order":
             try:
@@ -577,12 +618,7 @@ class WakeupEngine:
 
         if ladder_plan is not None and not cancelled:
             original = self._ladder_turns().get(chat_key, (ladder_plan, prompt))[1]
-            offer = ladder_offer(
-                ladder_plan,
-                original,
-                outcome,
-                cache_warm=outcome.result.cache_read_tokens > 0,
-            )
+            offer = ladder_offer(ladder_plan, original, outcome)
             if offer is not None:
                 outcome = replace(outcome, ladder_offer=offer)
 

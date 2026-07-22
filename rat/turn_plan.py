@@ -10,6 +10,7 @@ from rat.adapters.base import Budget
 from rat.budget_guard import BudgetExceededError, evaluate_chat_budget
 from rat.outcomes import RouteDecision, TurnOutcome
 from rat.resource_policy import classify_task
+from rat.turn_budget import turn_failed
 
 
 @dataclass(frozen=True)
@@ -106,12 +107,10 @@ def build_exec_kwargs(
     return kw
 
 
-def ladder_offer(ladder_plan, original_prompt: str, outcome: TurnOutcome, *, cache_warm: bool = False):
-    """What the ladder suggests after this turn (a bigger step, or a fix for a failed check), or None."""
+def ladder_offer(ladder_plan, original_prompt: str, outcome: TurnOutcome):
+    """What the ladder does after this turn (climb one rung, or note the ceiling), or None."""
     return model_ladder.offer_after_turn(
         ladder_plan, original_prompt, outcome.response_text, outcome.result.diff,
         check_failed=outcome.check is not None and not outcome.check.passed,
-        cap_hit=outcome.result.stopped_reason == "turn_cap",
-        cap_detail=outcome.result.stopped_detail,
-        cache_warm=cache_warm,
+        failed=turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason),
     )

@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from rat.context_controller import build_working_set_seed, rank_spans_bm25
-from rat.model_ladder import LadderPlan, LadderSettings, apply_stopping_cap, escalate_instruction, offer_after_turn, plan_turn
+from rat.model_ladder import LadderPlan, LadderSettings, apply_stopping_cap, plan_turn
 from rat.optimal_stopping import (
     fit_stopping_policies,
     load_stopping_policies,
@@ -49,16 +49,6 @@ def test_build_working_set_seed_packs_bm25_matched_text_window(tmp_path: Path) -
     seed = build_working_set_seed(tmp_path, ("notes.md",), prompt="calibration threshold tokens")
     assert "calibration threshold is 12000 tokens" in seed
     assert "line 1:" not in seed
-
-
-def test_escalate_instruction_packed_evidence_restricts_search() -> None:
-    plain = escalate_instruction()
-    packed = escalate_instruction(packed_evidence=True)
-    assert "do not search the whole repo" in packed
-    assert "ESCALATE:" in packed
-    assert "Otherwise do the task normally" in plain
-    assert "SELF_VERIFY:" in plain
-    assert "SELF_VERIFY:" in packed
 
 
 def _row(tier: str, completed: bool, burn: int):
@@ -135,35 +125,12 @@ def test_rung0_bypass_tiers_and_plan_turn() -> None:
     bypass = rung0_bypass_tiers(rows, min_samples=10, fail_rate_min=0.60)
     assert bypass == {"routine"}
 
-    small = LadderSettings(enabled=True, profile="small", ceiling=2, ask_above=1)
+    small = LadderSettings(enabled=True, profile="small", ceiling=2)
     p_routine = plan_turn(small, "routine", bypass_tiers=bypass)
     assert p_routine is not None and p_routine.rung == 1
     assert "learned bypass" in p_routine.reason
     p_light = plan_turn(small, "light", bypass_tiers=bypass)
     assert p_light is not None and p_light.rung == 0
-
-
-def test_offer_after_turn_cache_warm_defers_soft_but_keeps_hard() -> None:
-    small = LadderSettings(enabled=True, profile="small", ceiling=2, ask_above=1)
-    plan = plan_turn(small, "routine")
-    assert plan is not None
-
-    # Soft signal (low self-verify) is deferred when prompt cache is warm.
-    assert offer_after_turn(
-        plan, "fix bug", "Done.\nSELF_VERIFY: 40 | unsure", "",
-        check_failed=False, cap_hit=False, cache_warm=True,
-    ) is None
-    # Hard signal (failed check or explicit ESCALATE) still escalates even when warm.
-    hard_esc = offer_after_turn(
-        plan, "fix bug", "ESCALATE: too big", "",
-        check_failed=False, cap_hit=False, cache_warm=True,
-    )
-    assert hard_esc is not None and hard_esc.kind == "escalate"
-    hard_chk = offer_after_turn(
-        plan, "fix bug", "Done.\nSELF_VERIFY: 90 | ok", "",
-        check_failed=True, cap_hit=False, cache_warm=True,
-    )
-    assert hard_chk is not None and hard_chk.kind == "escalate"
 
 
 def test_engine_ladder_plan_uses_runlog_bypass_tiers(tmp_path: Path, monkeypatch) -> None:
@@ -184,25 +151,9 @@ def test_engine_ladder_plan_uses_runlog_bypass_tiers(tmp_path: Path, monkeypatch
             ),
         )
     eng = WakeupEngine(cfg)
-    save_ladder(eng.store, tmp_path, "c1", LadderSettings(enabled=True, profile="small", ceiling=2, ask_above=1))
+    save_ladder(eng.store, tmp_path, "c1", LadderSettings(enabled=True, profile="small", ceiling=2))
     monkeypatch.setattr(eng, "probe_runtimes", lambda: (RuntimeStatus("agy-gemini", True, "/x/agy", True, "ready"),))
 
     plan = eng._ladder_plan("fix the parser bug", tmp_path, "c1", "k1", None, None, "primary", False, False)
     assert plan is not None and plan.rung == 1
     assert "learned bypass" in plan.reason
-
-
-def test_engine_ladder_offer_defers_soft_when_cache_warm(tmp_path: Path) -> None:
-    from rat.adapters.base import AgentResult
-    from rat.outcomes import TurnOutcome
-    from rat.turn_plan import ladder_offer
-    from rat.verifier import VerificationReport
-
-    small = LadderSettings(enabled=True, profile="small", ceiling=2, ask_above=1)
-    plan = plan_turn(small, "routine")
-    assert plan is not None
-    warm_res = AgentResult(stdout="", stderr="", exit_code=0, diff="", agent_name="agy-gemini", cache_read_tokens=500)
-    outcome = TurnOutcome("t", warm_res, VerificationReport(status="verified"), tmp_path / "raw", "Done.\nSELF_VERIFY: 40 | unsure")
-
-    assert ladder_offer(plan, "fix bug", outcome, cache_warm=warm_res.cache_read_tokens > 0) is None
-    assert ladder_offer(plan, "fix bug", outcome, cache_warm=False) is not None

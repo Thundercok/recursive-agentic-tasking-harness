@@ -1,4 +1,4 @@
-"""Model ladder: pinned model is a ceiling, climbing past neon-medium asks first, and every turn has a live cap."""
+"""Model ladder: starts cheap, climbs one rung on its own on a hard signal, never asks, and every turn has a live cap."""
 from __future__ import annotations
 
 import json
@@ -44,10 +44,8 @@ def test_lane_ladders_support_agy_claude_and_claude() -> None:
     assert ac is not None and ac.lane == "agy-claude" and ac.model == "claude-sonnet-5-5-low"
     cl = ml.plan_turn(SMALL, "routine", "claude", None)
     assert cl is not None and cl.lane == "claude" and cl.model == "haiku"
-    cl_c = ml.plan_turn(SMALL, "complex", "claude", None)
-    assert cl_c is not None and cl_c.model == "haiku" and cl_c.needs_ask and cl_c.offer_rung == 2
-    offer = ml.offer_after_turn(cl, "fix it", "ESCALATE: tricky", "", check_failed=False, cap_hit=False)
-    assert offer is not None and offer.label == "sonnet" and offer.from_label == "haiku"
+    offer = ml.offer_after_turn(cl, "fix it", "ESCALATE: tricky", "", check_failed=False)
+    assert offer is not None and offer.kind == "escalate" and offer.label == "sonnet" and offer.from_label == "haiku"
 
 
 def test_claude_model_calls_count_deduplicates_by_id() -> None:
@@ -59,38 +57,39 @@ def test_claude_model_calls_count_deduplicates_by_id() -> None:
     assert mc.count == 2 and mc.total == 120
 
 
-def test_big_profile_runs_each_tier_on_its_rung_and_asks_before_neon_high() -> None:
+def test_big_profile_runs_each_tier_on_its_rung_up_to_the_ceiling() -> None:
     light, routine, complex_ = (ml.plan_turn(ON, t) for t in ("light", "routine", "complex"))
     assert (light.lane, light.model, light.cap_tokens) == ("agy-gemini", "gemini-4-neon-low", 20_000)
-    assert (routine.model, routine.needs_ask, routine.cap_tokens) == ("gemini-4-neon-medium", False, 120_000)
-    # complex wants neon-high: without a yes it runs on neon-medium and says what it would need
-    assert complex_.model == "gemini-4-neon-medium" and complex_.needs_ask and complex_.offer_rung == 2
-
-
-def test_a_yes_always_or_ask_off_lets_complex_run_on_neon_high() -> None:
-    granted = ml.plan_turn(replace(ON, grant_rung=2), "complex")
-    assert granted.model == "gemini-4-neon-high" and granted.granted and granted.cap_tokens == 300_000
-    assert ml.plan_turn(replace(ON, always_tiers=("complex",)), "complex").model == "gemini-4-neon-high"
-    assert ml.plan_turn(replace(ON, ask=False), "complex").model == "gemini-4-neon-high"
+    assert (routine.model, routine.cap_tokens) == ("gemini-4-neon-medium", 120_000)
+    # the default ceiling is rung 1: complex runs there, with the complex cap, and nothing asks
+    assert complex_.model == "gemini-4-neon-medium" and complex_.ceiling == 1 and complex_.cap_tokens == 300_000
+    assert ml.plan_turn(replace(ON, ceiling=2), "complex").model == "gemini-4-neon-high"
 
 
 def test_pinned_model_is_the_ceiling_not_the_floor() -> None:
-    p = ml.plan_turn(ON, "complex", "agy-gemini", "gemini-4-neon-medium")
-    assert p.model == "gemini-4-neon-medium" and not p.needs_ask and p.ceiling == 1
+    p = ml.plan_turn(replace(ON, ceiling=2), "complex", "agy-gemini", "gemini-4-neon-medium")
+    assert p.model == "gemini-4-neon-medium" and p.ceiling == 1
     assert ml.plan_turn(ON, "light", "agy-gemini", "gemini-4-neon-high").model == "gemini-4-neon-low"
-    assert ml.plan_turn(replace(ON, grant_rung=2), "complex", None, "neon-medium").model == "gemini-4-neon-medium"
+    assert ml.plan_turn(replace(ON, kept_rung=2, ceiling=2), "complex", None, "neon-medium").model == "gemini-4-neon-medium"
     # a pinned ladder lane with no model leaves the ceiling to the settings
     assert ml.plan_turn(replace(ON, ceiling=1), "complex", "agy-gemini", None).ceiling == 1
 
 
-def test_small_profile_starts_cheap_and_asks_only_for_complex() -> None:
+def test_small_profile_starts_cheap_but_complex_starts_on_its_rung() -> None:
     assert ml.plan_turn(SMALL, "routine").model == "gemini-4-neon-low"
-    c = ml.plan_turn(SMALL, "complex")
-    assert c.model == "gemini-4-neon-low" and c.needs_ask and c.offer_rung == 2
-    assert ml.plan_turn(replace(SMALL, always_tiers=("complex",)), "complex").model == "gemini-4-neon-high"
+    assert ml.plan_turn(SMALL, "complex").model == "gemini-4-neon-medium"  # capped at the default ceiling
+    assert ml.plan_turn(replace(SMALL, ceiling=2), "complex").model == "gemini-4-neon-high"
+    assert ml.plan_turn(SMALL, "routine", bypass_tiers={"routine"}).model == "gemini-4-neon-medium"
 
 
-# ── what the small model says, and the offer after a turn ───────────────────
+def test_a_kept_rung_is_the_floor_until_forgotten() -> None:
+    kept = ml.plan_turn(replace(SMALL, kept_rung=1), "light", "claude", None)
+    assert kept.model == "sonnet" and "kept after climbing" in kept.reason
+    assert kept.cap_tokens == ml.DEFAULT_CAPS["routine"]  # the rung's tier cap, not light's 20k
+    assert ml.plan_turn(replace(SMALL, kept_rung=2), "light", "claude", None).model == "sonnet"  # ceiling wins
+
+
+# ── what the small model says, and the climb after a turn ───────────────────
 
 
 def test_escalate_line_is_read_from_anywhere_in_the_reply() -> None:
@@ -98,54 +97,34 @@ def test_escalate_line_is_read_from_anywhere_in_the_reply() -> None:
     assert ml.parse_escalate("no need to escalate: done") is None
 
 
-def test_escalation_reason_order() -> None:
-    assert ml.escalation_reason("p", "ESCALATE: too big", check_failed=True).startswith("model asked")
-    assert ml.escalation_reason("p", "partial", cap_hit=True, check_failed=True) == "hit the turn cap before finishing"
-    assert ml.escalation_reason("p", "Done, edited io.py.", check_failed=True) == "project check still fails"
-    assert ml.escalation_reason("p", "Done.\nSELF_VERIFY: 45 | unsure about edge case") == (
-        "self-verify 45/100: unsure about edge case"
-    )
-    assert ml.escalation_reason("p", "Done.\nSELF_VERIFY: 85 | all checks covered") is None
-    assert "uncertainty" in ml.escalation_reason("p", "I'm not sure this compiles, I cannot see your files")
-    assert ml.escalation_reason("p", "Done, edited io.py and added a test.") is None
+def test_only_hard_signals_climb() -> None:
+    assert ml.escalation_reason("ESCALATE: too big", check_failed=True).startswith("model asked")
+    assert ml.escalation_reason("Done, edited io.py.", check_failed=True) == "project check still fails"
+    assert ml.escalation_reason("", failed=True) == "the run failed"
+    assert ml.escalation_reason("Done.\nSELF_VERIFY: 20 | unsure") is None
+    assert ml.escalation_reason("I'm not sure this compiles, I cannot see your files") is None
+    assert "SELF_VERIFY" not in ml.escalate_instruction()
+    assert "do not search" not in ml.escalate_instruction() and "Read files" in ml.escalate_instruction()
 
 
-def test_self_verify_parser_and_offer() -> None:
-    assert ml.parse_self_verify("ok\nSELF_VERIFY: 120 | over max") == (100, "over max")
-    assert ml.parse_self_verify("SELF_VERIFY: 55") == (55, "")
-    assert ml.parse_self_verify("self_verify: 40 | missed null check") == (40, "missed null check")
-    assert ml.parse_self_verify("no grade here") is None
-    assert "SELF_VERIFY:" in ml.escalate_instruction()
-    assert "SELF_VERIFY:" in ml.escalate_instruction(packed_evidence=True)
-    sv_prompt = ml.self_verify_prompt("fix bug", "patched line 10", "+x = 1")
-    assert "SELF_VERIFY:" in sv_prompt and "fix bug" in sv_prompt and "+x = 1" in sv_prompt
-
-    plan = ml.plan_turn(SMALL, "routine")
-    offer = ml.offer_after_turn(
-        plan, "fix bug", "Done.\nSELF_VERIFY: 50 | might break callers", "",
-        check_failed=False, cap_hit=False,
-    )
-    assert offer is not None and offer.kind == "escalate" and offer.rung == 1
-    assert "self-verify 50/100: might break callers" in offer.reason
-
-
-def test_offer_climbs_with_the_original_prompt_and_diff() -> None:
-    plan = ml.plan_turn(SMALL, "routine")
+def test_offer_climbs_one_rung_with_the_original_prompt_and_diff() -> None:
+    plan = ml.plan_turn(replace(SMALL, ceiling=2), "routine")
     offer = ml.offer_after_turn(plan, "fix the parser", "ESCALATE: grammar is ambiguous", "+x = 1",
-                                check_failed=False, cap_hit=False)
+                                check_failed=False)
     assert offer.kind == "escalate" and offer.rung == 1 and offer.label == "neon-medium"
     assert offer.prompt.startswith("fix the parser") and "neon-low: model asked" in offer.prompt
     assert "+x = 1" in offer.prompt
-    # complex on the small profile jumps straight to its tier's rung
-    big = ml.offer_after_turn(ml.plan_turn(SMALL, "complex"), "p", "ESCALATE: x", "", check_failed=False, cap_hit=False)
-    assert big.rung == 2
+    # the escalated task never climbs again
+    up = ml.plan_turn(replace(SMALL, ceiling=2, kept_rung=1), "routine")
+    assert ml.offer_after_turn(up, offer.prompt, "ESCALATE: still hard", "", check_failed=False) is None
 
 
-def test_cap_hit_offers_to_continue_and_the_ceiling_offers_nothing_else() -> None:
-    top = ml.plan_turn(replace(ON, grant_rung=2), "complex")
-    cont = ml.offer_after_turn(top, "p", "half done", "", check_failed=False, cap_hit=True)
-    assert cont.kind == "continue" and cont.rung == 2 and cont.prompt == ml.CONTINUE_PROMPT
-    assert ml.offer_after_turn(top, "p", "I'm not sure", "", check_failed=True, cap_hit=False) is None
+def test_a_cap_stop_is_not_a_signal_and_the_ceiling_only_notes() -> None:
+    plan = ml.plan_turn(SMALL, "routine")
+    assert ml.offer_after_turn(plan, "p", "half done", "", check_failed=False) is None
+    top = ml.plan_turn(replace(ON, kept_rung=1), "routine")
+    note = ml.offer_after_turn(top, "p", "ESCALATE: x", "", check_failed=False)
+    assert note.kind == "at_ceiling" and note.prompt == "" and note.from_label == "neon-medium"
 
 
 # ── settings file ───────────────────────────────────────────────────────────
@@ -159,19 +138,31 @@ class _Store:
         return self.root
 
 
-def test_settings_round_trip_and_a_yes_is_used_once(tmp_path: Path, monkeypatch) -> None:
+def test_settings_round_trip_and_the_kept_rung(tmp_path: Path, monkeypatch) -> None:
     st = _Store(tmp_path)
     assert ml.load_ladder(st, tmp_path, "c") == ml.LadderSettings(enabled=True, profile="small")
     ml.save_ladder(st, tmp_path, "c", replace(SMALL, caps={**ml.DEFAULT_CAPS, "routine": 50_000}))
-    ml.allow_tier(st, tmp_path, "c", "complex")
-    ml.grant_once(st, tmp_path, "c", 2)
-    got = ml.take_grant(st, tmp_path, "c")
-    assert got.profile == "small" and got.caps["routine"] == 50_000 and got.always_tiers == ("complex",)
-    assert got.grant_rung == 2 and ml.load_ladder(st, tmp_path, "c").grant_rung is None
+    ml.keep_rung(st, tmp_path, "c", 1)
+    got = ml.load_ladder(st, tmp_path, "c")
+    assert got.profile == "small" and got.caps["routine"] == 50_000 and got.kept_rung == 1
+    assert ml.load_ladder(st, tmp_path, "c").kept_rung == 1  # reading does not use it up
+    ml.forget_rung(st, tmp_path, "c")
+    assert ml.load_ladder(st, tmp_path, "c").kept_rung is None
     (tmp_path / "bad.ladder.json").write_text("{nope")
     assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings(enabled=True, profile="small")
     monkeypatch.setenv("RAT_LADDER", "0")
     assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings()
+
+
+def test_an_old_asking_file_turns_its_ask_line_into_the_ceiling(tmp_path: Path) -> None:
+    old = {"enabled": True, "profile": "small", "ceiling": 2, "ask_above": 1, "ask": True,
+           "always_tiers": ["complex"], "grant_rung": 2, "caps": {"light": 20000}, "max_model_calls": 15}
+    (tmp_path / "c.ladder.json").write_text(json.dumps(old))
+    got = ml.load_ladder(_Store(tmp_path), tmp_path, "c")
+    assert got.ceiling == 1 and got.kept_rung is None and got.profile == "small"
+    old["ask"] = False  # it already climbed without asking: its ceiling stands
+    (tmp_path / "c.ladder.json").write_text(json.dumps(old))
+    assert ml.load_ladder(_Store(tmp_path), tmp_path, "c").ceiling == 2
 
 
 def test_env_turns_the_ladder_on_where_no_chat_file_exists(tmp_path: Path, monkeypatch) -> None:
@@ -310,86 +301,143 @@ def _engine(tmp_path: Path, monkeypatch, replies: list[dict], calls: list[dict])
     monkeypatch.setattr("shutil.which", lambda _: None)
     from rat.outcomes import RuntimeStatus
 
-    monkeypatch.setattr(eng, "probe_runtimes", lambda: (RuntimeStatus("agy-gemini", True, "/x/agy", True, "ready"),))
+    monkeypatch.setattr(eng, "probe_runtimes", lambda: (
+        RuntimeStatus("agy-gemini", True, "/x/agy", True, "ready"),
+        RuntimeStatus("claude", True, "/x/claude", True, "ready"),
+    ))
     return eng
 
 
-def test_engine_routes_by_rung_caps_the_turn_and_uses_a_yes_once(tmp_path: Path, monkeypatch) -> None:
+def _work(tmp_path: Path) -> Path:
+    work = tmp_path / "proj"
+    work.mkdir(exist_ok=True)
+    return work
+
+
+def test_engine_routes_by_rung_and_caps_the_turn(tmp_path: Path, monkeypatch) -> None:
     calls: list[dict] = []
     eng = _engine(tmp_path, monkeypatch, [], calls)
-    work = tmp_path / "proj"
-    work.mkdir()
+    work = _work(tmp_path)
     st = eng.store.load_state()
     ml.save_ladder(eng.store, work, "c", ON)
     eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini", model="gemini-4-neon-high")
     first = calls[-1]
-    assert (first["agent"], first["model"]) == ("agy-gemini", "gemini-4-neon-medium")  # no yes yet
+    assert (first["agent"], first["model"]) == ("agy-gemini", "gemini-4-neon-medium")  # the default ceiling
     assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 15
     assert first["call_meta"]["route_reason"].startswith("ladder neon-medium")
-    assert ml.escalate_instruction() in first["prompt"]  # neon-high is above: medium may ask to climb
-    ml.grant_once(eng.store, work, "c", 2)
+    assert ml.escalate_instruction() not in first["prompt"]  # at the ceiling there is nowhere to climb
+    ml.save_ladder(eng.store, work, "c", replace(ON, ceiling=2))
     eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini", model="gemini-4-neon-high")
-    assert calls[-1]["model"] == "gemini-4-neon-high" and ml.escalate_instruction() not in calls[-1]["prompt"]
-    eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini", model="gemini-4-neon-high")
-    assert calls[-1]["model"] == "gemini-4-neon-medium"  # the yes covered one turn
+    assert calls[-1]["model"] == "gemini-4-neon-high"
 
 
-def test_engine_attaches_offers_and_never_switches_lanes_silently(tmp_path: Path, monkeypatch) -> None:
+def test_escalate_climbs_one_rung_in_the_same_turn_and_keeps_it(tmp_path: Path, monkeypatch) -> None:
     calls: list[dict] = []
-    eng = _engine(tmp_path, monkeypatch, [{"text": "ESCALATE: needs a schema change"}], calls)
-    work = tmp_path / "proj"
-    work.mkdir()
+    eng = _engine(tmp_path, monkeypatch, [{"text": "ESCALATE: needs a schema change"}, {"text": "Done."}], calls)
+    work = _work(tmp_path)
+    st = eng.store.load_state()
+    ml.save_ladder(eng.store, work, "c", SMALL)
+    switches: list[tuple] = []
+    out = eng.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st,
+                                on_switch=lambda *a: switches.append(a))
+    assert [c["model"] for c in calls] == ["gemini-4-neon-low", "gemini-4-neon-medium"]
+    assert ml.escalate_instruction() in calls[0]["prompt"]
+    assert calls[1]["prompt"].startswith("add a --dry-run flag to cli.py") and "[Escalated from neon-low" in calls[1]["prompt"]
+    assert ml.escalate_instruction() not in calls[1]["prompt"]
+    assert calls[1]["budget"].turn_token_cap == 120_000
+    assert out.response_text == "Done." and out.ladder_offer is None
+    assert switches and "neon-low → neon-medium: model asked: needs a schema change" in switches[-1][3]
+    assert ml.load_ladder(eng.store, work, "c").kept_rung == 1
+    eng.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st)
+    assert calls[-1]["model"] == "gemini-4-neon-medium" and len(calls) == 3  # kept: no second haiku-style try
+
+
+def test_a_failed_claude_run_climbs_once_through_the_ladder_only(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    eng = _engine(tmp_path, monkeypatch, [{"exit": 1, "text": "boom"}, {"exit": 1, "text": "boom"}], calls)
+    work = _work(tmp_path)
+    st = eng.store.load_state()
+    ml.save_ladder(eng.store, work, "c", replace(SMALL, ceiling=2))
+    eng.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st, pinned_agent="claude")
+    # haiku, then the ladder's sonnet; no extra haiku→sonnet retry and no second climb to opus
+    assert [c["model"] for c in calls] == ["haiku", "sonnet"]
+
+
+def test_cap_stop_and_ceiling_never_ask_or_rerun(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    eng = _engine(tmp_path, monkeypatch, [{"stopped": "turn_cap", "exit": 1, "text": "half"}], calls)
+    work = _work(tmp_path)
     st = eng.store.load_state()
     ml.save_ladder(eng.store, work, "c", SMALL)
     out = eng.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st)
-    assert calls[-1]["agent"] == "agy-gemini" and calls[-1]["budget"].turn_token_cap == 120_000
-    assert out.ladder_offer.kind == "escalate" and out.ladder_offer.rung == 1
-    assert out.ladder_offer.prompt.startswith("add a --dry-run flag to cli.py")
+    assert out.ladder_offer is None and len(calls) == 1
 
-    # a capped run offers to continue on the same rung
-    eng2 = _engine(tmp_path, monkeypatch, [{"stopped": "turn_cap", "exit": 1, "text": "half"}], calls)
-    out2 = eng2.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st)
-    assert out2.ladder_offer.kind == "continue" and out2.ladder_offer.rung == 0
+    calls.clear()
+    eng2 = _engine(tmp_path, monkeypatch, [{"text": "ESCALATE: x"}], calls)
+    ml.save_ladder(eng2.store, work, "c2", ON)
+    switches: list[tuple] = []
+    out2 = eng2.execute_chat_turn("add a --dry-run flag to cli.py", work, "c2", st,
+                                  on_switch=lambda *a: switches.append(a))
+    assert len(calls) == 1 and out2.ladder_offer is None
+    assert "ceiling" in switches[-1][3]
 
-    # the ladder is off: no offers, routing as before
-    ml.save_ladder(eng.store, work, "c", ml.LadderSettings())
+    # the ladder is off: no climb, routing as before
+    calls.clear()
+    ml.save_ladder(eng.store, work, "c3", ml.LadderSettings())
     eng3 = _engine(tmp_path, monkeypatch, [{"text": "ESCALATE: x"}], calls)
-    out3 = eng3.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st)
-    assert out3.ladder_offer is None and "budget" not in calls[-1]
+    out3 = eng3.execute_chat_turn("add a --dry-run flag to cli.py", work, "c3", st)
+    assert out3.ladder_offer is None and "budget" not in calls[-1] and len(calls) == 1
 
 
-def test_failed_check_twice_becomes_an_offer_not_a_lane_switch(tmp_path: Path, monkeypatch) -> None:
+def test_a_new_topic_drops_the_kept_rung(tmp_path: Path, monkeypatch) -> None:
+    from rat.store import SessionTurn
+
+    eng = _engine(tmp_path, monkeypatch, [], [])
+    work = _work(tmp_path)
+    ml.save_ladder(eng.store, work, "c", replace(SMALL, kept_rung=1))
+    recent = [SessionTurn("t", "agy-gemini", "add a --dry-run flag to the cli parser and its tests",
+                          "Added --dry-run to cli.py and tests/test_cli.py.", "verified")] * 3
+    same = eng._ladder_plan("make the --dry-run flag in the cli parser print the plan", work, "c", "k", None, None,
+                            "primary", False, False, recent)
+    assert same.model == "gemini-4-neon-medium"
+    other = eng._ladder_plan("write release notes for the macOS installer translations", work, "c", "k", None, None,
+                             "primary", False, False, recent)
+    assert other.model == "gemini-4-neon-low" and ml.load_ladder(eng.store, work, "c").kept_rung is None
+
+
+def test_failed_check_twice_on_the_ladder_does_not_switch_lanes(tmp_path: Path, monkeypatch) -> None:
     fail = CheckResult("pytest -q", 1, 1.0, "1 failed")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
-    work = tmp_path / "proj"
-    work.mkdir()
+    work = _work(tmp_path)
     seen: list[str] = []
     plan = ml.plan_turn(SMALL, "routine")
-    key_offer = ml.LadderOffer("escalate", 1, "routine", "project check still fails", "p", "neon-low")
 
     def fake_turn(prompt, workdir, chat_id, state, **kw):
         seen.append(kw.get("role", "primary"))
         eng._ladder_turns()[f"{project_slug(workdir.resolve())}:{chat_id}"] = (plan, prompt)
         res = AgentResult(stdout="", stderr="", exit_code=0, diff="+x", agent_name="agy-cheap", tokens=10)
-        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "done",
-                           check=fail, ladder_offer=key_offer)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", "done", check=fail)
 
     monkeypatch.setattr(eng, "_execute_chat_turn", fake_turn)
-    out = eng.execute_chat_turn("fix it", work, "c", None)
+    eng.execute_chat_turn("fix it", work, "c", None)
     assert seen == ["primary", "check_fix"]  # no check_escalation turn on another lane
-    assert out.ladder_offer is key_offer
 
 
-def test_ladder_command_and_table(tmp_path: Path) -> None:
+def test_ladder_command_and_table(tmp_path: Path, capsys) -> None:
+    from rat.commands.cmd_routing import _cmd_ladder
     from rat.commands.table import SLASH_COMMANDS
 
     assert any(name == "/ladder" for name, _ in SLASH_COMMANDS)
-    text = ml.format_settings(replace(SMALL, always_tiers=("complex",)))
-    assert text.startswith("ladder small") and "neon-high*" in text and "always ok: complex" in text
+    text = ml.format_settings(replace(SMALL, ceiling=2, kept_rung=1), "claude")
+    assert text.startswith("ladder small") and "opus*" in text and "kept on sonnet" in text
+    assert "asks" not in text
     assert json.dumps(ml.LadderSettings().__dict__["caps"])  # caps stay JSON-able
-
-
-# ── shell: one-key asks ─────────────────────────────────────────────────────
+    ctx = _ctx(tmp_path, "claude", None)
+    _cmd_ladder("/ladder top opus", ctx)
+    assert ml.load_ladder(ctx.engine.store, tmp_path, "c").ceiling == 2
+    ml.keep_rung(ctx.engine.store, tmp_path, "c", 1)
+    _cmd_ladder("/ladder forget", ctx)
+    assert ml.load_ladder(ctx.engine.store, tmp_path, "c").kept_rung is None
 
 
 def _ctx(tmp_path: Path, agent=None, model=None):
@@ -401,51 +449,6 @@ def _ctx(tmp_path: Path, agent=None, model=None):
     cfg = SessionConfig(agent, model, "build", "medium")
     return SimpleNamespace(engine=SimpleNamespace(store=store), cwd=tmp_path, chat_id="c",
                            sessions=SimpleNamespace(get_config=lambda *_a: cfg))
-
-
-def _keys(monkeypatch, pressed: str, seen: list):
-    from rat import shell
-
-    async def fake_select(title, items, expect_keys=(), **_kw):
-        seen.append((title, [k for k, _ in items], expect_keys))
-        return None, pressed
-
-    sent: list[str] = []
-    monkeypatch.setattr(shell, "inline_select_async", fake_select)
-    monkeypatch.setattr(shell, "_submit_prompt", lambda _ctx, text, **_kw: sent.append(text))
-    return shell, sent
-
-
-@pytest.mark.parametrize("pressed, grant, always", [("y", 2, ()), ("a", 2, ("complex",)), ("n", None, ())])
-def test_pre_turn_gate_asks_once_for_neon_high(tmp_path: Path, monkeypatch, pressed, grant, always) -> None:
-    import asyncio
-
-    seen: list = []
-    shell, _ = _keys(monkeypatch, pressed, seen)
-    ctx = _ctx(tmp_path, "agy-gemini", "gemini-4-neon-high")
-    ml.save_ladder(ctx.engine.store, tmp_path, "c", ON)
-    assert asyncio.run(shell._ladder_gate(ctx, COMPLEX)) is True
-    got = ml.load_ladder(ctx.engine.store, tmp_path, "c")
-    assert got.grant_rung == grant and got.always_tiers == always
-    assert seen[0][2] == ("y", "n", "a") and "neon-high" in seen[0][0]
-    seen.clear()
-    assert asyncio.run(shell._ladder_gate(ctx, "fix the typo in io.py")) is True and seen == []  # routine: no ask
-
-
-def test_offer_yes_grants_the_rung_and_sends_the_escalation(tmp_path: Path, monkeypatch) -> None:
-    import asyncio
-
-    seen: list = []
-    shell, sent = _keys(monkeypatch, "y", seen)
-    ctx = _ctx(tmp_path)
-    offer = ml.LadderOffer("escalate", 2, "complex", "model asked: x", "the task\n\n[Escalated…]", "neon-low")
-    asyncio.run(shell._ask_ladder_offer(ctx, offer))
-    assert sent == ["the task\n\n[Escalated…]"]
-    assert ml.load_ladder(ctx.engine.store, tmp_path, "c").grant_rung == 2
-
-    shell, sent = _keys(monkeypatch, "n", seen)
-    asyncio.run(shell._ask_ladder_offer(ctx, replace(offer, kind="continue", prompt=ml.CONTINUE_PROMPT)))
-    assert sent == [] and seen[-1][2] == ("y", "n")
 
 
 def test_real_turn_keeps_check_and_worktree_so_the_fix_retry_runs(tmp_path: Path, monkeypatch) -> None:

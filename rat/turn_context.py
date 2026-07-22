@@ -45,7 +45,7 @@ from rat.prompting import (
 from rat.skills import format_skills_block, match_skills, skills_path_for
 from rat.store import SessionTurn, WakeupState, WorkspaceStore
 from rat.token_diet import build_repo_radar
-from rat.turn_budget import FailStreaks, cap_reset_due, turn_failed
+from rat.turn_budget import FailStreaks, turn_failed
 from rat.warm_pool import WarmProcessPool
 
 RESET_ACTIONS = ("cold_reset", "surgical_reset")
@@ -283,8 +283,7 @@ def prepare_turn_context(
         include_reply_style=not resumed_thread,
     )
     if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
-        has_packed = bool(radar_block.strip() or "[WORKING SET DIGEST]" in full_prompt)
-        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction(packed_evidence=has_packed)}"
+        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction()}"
     return TurnContext(
         agent=agent, is_stateful=is_stateful, conv_id=conv_id, base_ctx=base_ctx, rotated_from=rotated_from,
         ctx_decision=ctx_decision, ledger_state_block=ledger_state_block, state_block=state_block,
@@ -324,15 +323,14 @@ def settle_conversation(
 ) -> str | None:
     """Store or clear the lane's conversation id after a turn; the conversation id the next turn resumes, or None.
 
-    `agent` is the lane that answered (it may have escalated). A turn that stopped on its cap, or the third failure
-    in a row on a lane, clears the id so the next turn starts a fresh thread.
-    `on_reset(reason)` is told why (turn_cap or fail_streak).
+    `agent` is the lane that answered (it may have escalated). The third failure in a row on a lane, or a lost
+    session, clears the id so the next turn starts a fresh thread. A cap stop keeps it: the continue resumes it.
+    `on_reset(reason)` is told why (fail_streak or lost_session).
     """
     stateful = lane_is_stateful(agent)
     if outcome.result.conversation_id and outcome.result.conversation_id != "__NEW__" and stateful:
         store.set_conversation_id(workdir, agent, outcome.result.conversation_id, state, chat_id=chat_id)
-    reset = cap_reset_due(outcome.result.stopped_reason, stateful=stateful, cancelled=cancelled)
-    reason = "turn_cap" if reset else ""
+    reset, reason = False, ""  # a cap stop keeps the thread: the auto-continue round resumes it
     if not cancelled and stateful:
         failed = turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason)
         # A cap stop is neither a failure nor a success: leave the streak as it was.
@@ -344,7 +342,7 @@ def settle_conversation(
         reset, reason = True, "lost_session"  # resuming it again fails the same way, so start a fresh thread now
     if reset and on_reset is not None:
         on_reset(reason)
-    if reset:  # a capped or repeatedly failing turn leaves a bloated thread; the next turn starts fresh
+    if reset:  # a repeatedly failing or lost thread: the next turn starts fresh
         store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
     eff_conv_id = None if reset else (outcome.result.conversation_id or conv_id)
     if not cancelled and not lean and eff_conv_id and stateful:

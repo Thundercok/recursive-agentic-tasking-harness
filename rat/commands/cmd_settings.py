@@ -467,11 +467,11 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
 
 
 def auto_continue_rounds() -> int:
-    """Same parse as engine.py: RAT_AUTO_CONTINUE, default 3, 0 = off."""
+    """Same parse as engine.py: RAT_AUTO_CONTINUE, default 1, 0 = off."""
     try:
-        return max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "3") or 0))
+        return max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "1") or 0))
     except ValueError:
-        return 3
+        return 1
 
 
 def _notify_summary(state) -> str:
@@ -524,7 +524,7 @@ def _cmd_settings(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat import model_ladder
 
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
-    ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id))
+    ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id), cfg.agent)
     rounds = auto_continue_rounds()
     rows = [
         ("agent", cfg.agent or "auto (triage on)", "/agent"),

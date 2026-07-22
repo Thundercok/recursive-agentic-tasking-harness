@@ -44,8 +44,20 @@ def _cmd_router(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-_LADDER_USAGE = ("/ladder [big · small · off · top <neon-high|neon-medium|neon-low> · ask on|off · "
-                 "cap <light|routine|complex> <N>k · calls <N> · forget · reset]")
+_LADDER_USAGE = ("/ladder [big · small · off · top <rung, e.g. sonnet|opus|neon-high> · "
+                 "cap <light|routine|complex> <N>k · calls <N> · forget (drop the kept rung) · reset]")
+
+
+def _rung_for(name: str, lane: str | None) -> int | None:
+    """The rung named in `/ladder top`, on the chat's lane first, then on any lane's ladder."""
+    idx = model_ladder.rung_by_name(name, lane)
+    if idx is not None:
+        return idx
+    for ln in model_ladder.LANE_LADDERS:
+        idx = model_ladder.rung_by_name(name, ln)
+        if idx is not None:
+            return idx
+    return None
 
 
 @command("/ladder", args=("/ladder",))
@@ -53,26 +65,25 @@ def _cmd_ladder(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line[len("/ladder"):].strip().lower().split()
     store, cwd, chat = ctx.engine.store, ctx.cwd, ctx.chat_id
     cur = model_ladder.load_ladder(store, cwd, chat)
+    lane = ctx.sessions.get_config(cwd, chat).agent
     new = None
     if not parts:
-        print(f"{C_ACCENT}  {model_ladder.format_settings(cur)}{RESET}")
+        print(f"{C_ACCENT}  {model_ladder.format_settings(cur, lane)}{RESET}")
         print(f"{C_MUTED}  {_LADDER_USAGE}{RESET}")
         return CommandResult()
     head, rest = parts[0], parts[1:]
     if head in ("big", "on", "small"):
         new = replace(cur, enabled=True, profile="small" if head == "small" else "big")
     elif head == "off":
-        new = replace(cur, enabled=False, grant_rung=None)
-    elif head == "top" and len(rest) == 1 and model_ladder.rung_by_name(rest[0]) is not None:
-        new = replace(cur, ceiling=model_ladder.rung_by_name(rest[0]))
-    elif head == "ask" and rest in (["on"], ["off"]):
-        new = replace(cur, ask=rest[0] == "on")
+        new = replace(cur, enabled=False, kept_rung=None)
+    elif head == "top" and len(rest) == 1 and _rung_for(rest[0], lane) is not None:
+        new = replace(cur, ceiling=_rung_for(rest[0], lane))
     elif head == "cap" and len(rest) == 2 and rest[0] in model_ladder.TIERS and parse_token_amount(rest[1]):
         new = replace(cur, caps={**cur.caps, rest[0]: parse_token_amount(rest[1])})
     elif head == "calls" and len(rest) == 1 and rest[0].isdigit() and int(rest[0]) > 0:
         new = replace(cur, max_model_calls=int(rest[0]))
     elif head == "forget":
-        new = replace(cur, always_tiers=(), grant_rung=None)
+        new = replace(cur, kept_rung=None)
     elif head == "reset":
         model_ladder.clear_ladder(store, cwd, chat)
         print(f"{C_MUTED}  ladder settings cleared for this chat{RESET}")
@@ -81,7 +92,7 @@ def _cmd_ladder(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_ERROR}  usage: {_LADDER_USAGE}{RESET}")
         return CommandResult()
     model_ladder.save_ladder(store, cwd, chat, new)
-    print(f"{C_ACCENT}  {model_ladder.format_settings(new)}{RESET}")
+    print(f"{C_ACCENT}  {model_ladder.format_settings(new, lane)}{RESET}")
     return CommandResult()
 
 
@@ -201,7 +212,7 @@ def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     args = line[len("/route"):].split()
     if not args:
-        ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id))
+        ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id), cfg.agent)
         print(route_control.format_route_status(cfg.agent, cfg.model, cfg.mode, cfg.effort, ladder))
         return CommandResult()
     change = route_control.parse_route_args(args, tuple(EFFORT_LEVELS))

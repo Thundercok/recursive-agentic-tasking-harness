@@ -286,8 +286,6 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         elif pick_b == "once":
             bypass_budget = True
 
-    if not await _ladder_gate(ctx, prompt_text):
-        return
     _submit_prompt(ctx, prompt_text, echo_user=True, bypass_budget=bypass_budget)
 
 
@@ -402,71 +400,6 @@ async def _lane_drift_gate(ctx: CommandContext) -> bool:
         _invalidate_toolbar_cache()
         print(f"{C_ACCENT}  lane ▸ {last_label}{RESET}")
     return True
-
-
-async def _ladder_choice(title: str, yes: str, no: str, always: str | None = None) -> str:
-    """One key: y, n or a (Enter takes the highlighted line, Esc means no)."""
-    items = [("y", f"y  {yes}"), ("n", f"n  {no}")]
-    if always:
-        items.append(("a", f"a  {always}"))
-    keys = ("y", "n", "a") if always else ("y", "n")
-    pick, pressed = await inline_select_async(title, items, expect_keys=keys)
-    return pressed or pick or "n"
-
-
-async def _ladder_gate(ctx: CommandContext, prompt_text: str) -> bool:
-    """Model ladder, before a turn: a task that wants a rung above the ask line asks first. False: cancelled."""
-    from rat import model_ladder
-    from rat.resource_policy import classify_task
-
-    settings = model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id)
-    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
-    plan = model_ladder.plan_turn(settings, classify_task(prompt_text).tier, cfg.agent, cfg.model)
-    if plan is None or not plan.needs_ask or plan.offer_rung is None:
-        return True
-    up, here = model_ladder.rung_label(plan.lane, plan.offer_rung), model_ladder.rung_label(plan.lane, plan.rung)
-    pick = await _ladder_choice(
-        f"▲ {plan.tier} task · use {up}?",
-        f"{up} for this task ({settings.caps.get(plan.tier, 0) // 1000}k tok cap)",
-        f"run on {here}",
-        f"always {up} for {plan.tier} tasks in this chat",
-    )
-    if pick == "a":
-        model_ladder.allow_tier(ctx.engine.store, ctx.cwd, ctx.chat_id, plan.tier)
-    if pick in ("y", "a"):
-        model_ladder.grant_once(ctx.engine.store, ctx.cwd, ctx.chat_id, plan.offer_rung)
-    return True
-
-
-async def _ask_ladder_offer(ctx: CommandContext, offer) -> None:
-    """Model ladder, after a turn: climb to a bigger rung, or continue past the turn cap. One key."""
-    from rat import model_ladder
-
-    if not model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id).ask:
-        print(f"{C_MUTED}  ladder: auto-accepted {offer.label}{RESET}")
-        model_ladder.grant_once(ctx.engine.store, ctx.cwd, ctx.chat_id, offer.rung)
-        _submit_prompt(ctx, offer.prompt, echo_user=True)
-        return
-    if offer.kind == "continue":
-        pick = await _ladder_choice(
-            f"▲ {offer.from_label} {offer.reason} · continue?",
-            f"continue on {offer.label} (same conversation, fresh cap)",
-            "stop here",
-        )
-    else:
-        pick = await _ladder_choice(
-            f"▲ {offer.from_label}: {offer.reason} · use {offer.label} for this task?",
-            f"{offer.label} for this task only",
-            f"no, keep {offer.from_label}",
-            f"always {offer.label} for {offer.tier} tasks in this chat",
-        )
-    if pick not in ("y", "a"):
-        print(f"{C_MUTED}  ladder: stayed on {offer.from_label}{RESET}")
-        return
-    if pick == "a":
-        model_ladder.allow_tier(ctx.engine.store, ctx.cwd, ctx.chat_id, offer.tier)
-    model_ladder.grant_once(ctx.engine.store, ctx.cwd, ctx.chat_id, offer.rung)
-    _submit_prompt(ctx, offer.prompt, echo_user=True)
 
 
 def _submit_steer(
@@ -659,9 +592,6 @@ async def _run_interactive(ctx: CommandContext) -> int:
         auto_ask = ctx.view.pending_ask.get(skey_now) if turbo_on else None
         if auto_ask is not None and auto_ask.question.startswith("Topic shifted mid-chat"):
             auto_ask = None
-        if skey_now in ctx.view.pending_ladder and not ctx.runtime.is_running(skey_now):
-            await _ask_ladder_offer(ctx, ctx.view.pending_ladder.pop(skey_now))
-            continue
         if skey_now in ctx.view.pending_allow:  # the turn was blocked: ask now instead of waiting for /allow
             ctx.view.pending_allow.discard(skey_now)
             action = PromptAction(kind="submit", text="/allow")
@@ -690,8 +620,6 @@ async def _run_interactive(ctx: CommandContext) -> int:
             return _graceful_exit(ctx)
 
         ctx.confirm_exit = False
-        if action.kind == "ladder":  # a model-ladder offer arrived while prompting; the loop top asks it
-            continue
         key_line = {"switch": "/c", "last": "/-"}.get(action.kind)
         if key_line:                    # ^O and Ctrl-^ take the same route as typing the command
             await dispatch_command_async(key_line, ctx)

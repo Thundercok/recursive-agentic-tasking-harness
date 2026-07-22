@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def append_reset(path: Path, *, task_id: str, agent: str, chat_key: str, reason: str) -> None:
-    """One row per reset. `reason` is turn_cap or fail_streak; `task_id` matches the run-log row of the turn that triggered it."""
+    """One row per reset. `reason` is fail_streak or lost_session; `task_id` matches the run-log row of the turn that triggered it."""
     row = {
         "timestamp": datetime.now(timezone.utc).isoformat(), "task_id": task_id,
         "agent": agent, "chat_key": chat_key, "reason": reason,

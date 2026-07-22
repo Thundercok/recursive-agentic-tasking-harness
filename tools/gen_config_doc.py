@@ -29,7 +29,7 @@ WHAT = {
                  "Default `agy-claude,agy-gemini,agy-orch,claude,ollama`.",
     "RAT_CHAT_CAP": "Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). "
                     "Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says.",
-    "RAT_AUTO_CONTINUE": "Extra rounds rat runs by itself when a turn stops at its cap, so you never type `continue`. Default `3`; `0` turns it off.",
+    "RAT_AUTO_CONTINUE": "Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off.",
     "RAT_AUTO_TRIAGE": "`0` stops sending short general questions to the local model. Default on.",
     "RAT_LOCAL_MODEL": "Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`.",
     "RAT_PROJECTS_DIR": "Folders that hold your git projects (`:`-separated). "
@@ -44,7 +44,6 @@ WHAT = {
     "RAT_ALLOW_ROUTINE_OPUS": "`1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`.",
     "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI.",
     "RAT_FAIL_STREAK": "Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off.",
-    "RAT_CAP_RESET": "`0` keeps the conversation after a turn stopped on its token cap.",
     "RAT_EXPLORE_HINT": "`0` drops the hint that asks Claude to prefer Grep/Glob/Read over shell commands.",
     "RAT_GITHUB": "`0` stops adding GitHub context (via `gh`) to prompts.",
     "RAT_IMG_PREVIEW": "Inline image preview in the terminal; `0` turns it off.",

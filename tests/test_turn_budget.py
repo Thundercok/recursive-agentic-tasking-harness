@@ -9,7 +9,7 @@ from rat import turn_budget as tb
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for name in ("RAT_CLAUDE_DEFAULT_MODEL", "RAT_CLAUDE_DEFAULT_EFFORT", "RAT_LOOP_TOKEN_BUDGET",
-                 "RAT_CAP_RESET", "RAT_FAIL_STREAK", "X_SWITCH", "X_INT"):
+                 "RAT_FAIL_STREAK", "X_SWITCH", "X_INT"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -50,15 +50,6 @@ def test_loop_token_budget(monkeypatch) -> None:
     assert tb.loop_token_budget() == 1000
     monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "lots")
     assert tb.loop_token_budget() == 400_000
-
-
-def test_cap_reset_only_on_a_stateful_uncancelled_cap_stop(monkeypatch) -> None:
-    assert tb.cap_reset_due("turn_cap", stateful=True, cancelled=False)
-    assert not tb.cap_reset_due("turn_cap", stateful=False, cancelled=False)
-    assert not tb.cap_reset_due("turn_cap", stateful=True, cancelled=True)
-    assert not tb.cap_reset_due("", stateful=True, cancelled=False)
-    monkeypatch.setenv("RAT_CAP_RESET", "0")
-    assert not tb.cap_reset_due("turn_cap", stateful=True, cancelled=False)
 
 
 def test_fail_streak_resets_on_the_third_failure_and_restarts_the_count(monkeypatch) -> None:

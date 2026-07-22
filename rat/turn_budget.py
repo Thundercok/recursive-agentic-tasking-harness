@@ -47,22 +47,12 @@ def loop_token_budget() -> int:
 
 def turn_failed(exit_code: int, verdict_status: str, stopped_reason: str = "") -> bool:
     """A failed turn: non-zero exit or a rejected verdict. A cap stop is not one: the run was cut off (exit 1), not
-    wrong, and the next turn resumes on a fresh thread. "low" is not one either: it only means the answer cites a number
+    wrong, and the next round resumes the same thread. "low" is not one either: it only means the answer cites a number
     or path the verifier could not find in the log (135 of tempotec's 497 runs, all exit 0), and counting it cleared
     healthy threads."""
     if stopped_reason == "turn_cap":
         return False
     return exit_code != 0 or verdict_status == "rejected"
-
-
-def cap_reset_due(stopped_reason: str, *, stateful: bool, cancelled: bool) -> bool:
-    """A turn that stopped on its cap leaves a bloated thread; the next one starts fresh. RAT_CAP_RESET=0 disables."""
-    return (
-        not cancelled
-        and stateful
-        and stopped_reason == "turn_cap"
-        and os.environ.get("RAT_CAP_RESET", "1") != "0"
-    )
 
 
 class FailStreaks:

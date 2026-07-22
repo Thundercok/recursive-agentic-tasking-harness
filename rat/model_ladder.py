@@ -1,14 +1,15 @@
-"""Model ladder: a pinned model is a ceiling, not a floor, and climbing past `ask_above` asks first.
+"""Model ladder: start cheap, climb silently on a hard signal, never ask.
 
-Rungs (cheapest first): agy-gemini · gemini-4-neon-low, gemini-4-neon-medium, gemini-4-neon-high. Two profiles:
+Rungs (cheapest first) per lane: claude haiku, sonnet, opus; agy-gemini neon-low, neon-medium, neon-high; agy-claude
+sonnet-low, sonnet-medium. Two profiles:
 
-- big: each turn starts on the rung its task tier needs (light 0, routine 1, complex 2), up to the ceiling. A rung above
-  `ask_above` waits for a yes; without one the turn runs on `ask_above`.
-- small: every turn starts on rung 0. The small model may answer `ESCALATE: <reason>`; that, a failed check, an unsure
-  answer or a hit turn cap becomes an offer to rerun the task one or more rungs up. Complex prompts ask before the turn.
+- big: each turn starts on the rung its task tier needs (light 0, routine 1, complex 2), up to the ceiling.
+- small: every turn starts on rung 0 (complex tasks on their rung). The cheap model may answer `ESCALATE: <reason>`;
+  that, a failed run or a failed project check reruns the task one rung up inside the same turn, with a one-line
+  notice. One climb per task. The rung it reached is kept for the chat until the topic changes.
 
-Every rung gets a per-turn token cap and a model-call cap that the agy adapter enforces live; hitting it stops the run
-and offers to continue on the same conversation.
+The ceiling (default: rung 1, sonnet) is the only limit; a signal at the ceiling becomes a notice, not a question.
+Every rung gets a per-turn token cap and a model-call cap that the adapters enforce live.
 
 Pure logic plus the per-chat settings file; no processes. Off unless /ladder (or RAT_LADDER=big|small) turns it on.
 """
@@ -21,12 +22,11 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from rat.intent import assess_local_confidence
 from rat.jsonio import atomic_write_json
 from rat.lanes import canonical
 
 Profile = Literal["big", "small"]
-OfferKind = Literal["escalate", "continue"]
+OfferKind = Literal["escalate", "at_ceiling"]
 TIERS: tuple[str, ...] = ("light", "routine", "complex")
 
 
@@ -57,7 +57,9 @@ LANE_LADDERS: dict[str, tuple[Rung, ...]] = {
 TIER_RUNG: dict[str, int] = {"light": 0, "routine": 1, "complex": 2}
 DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 120_000, "complex": 300_000}
 DEFAULT_MAX_MODEL_CALLS = 15
-TOP = len(LADDER) - 1
+DEFAULT_CEILING = 1  # sonnet / neon-medium / sonnet-medium: opus-class rungs only when the chat raises the ceiling
+TOP = max(len(r) for r in LANE_LADDERS.values()) - 1
+ESCALATED_MARK = "[Escalated from "
 
 
 def ladder_for_lane(lane: str | None) -> tuple[Rung, ...]:
@@ -75,13 +77,10 @@ def rung_label(lane: str | None, idx: int) -> str:
 class LadderSettings:
     enabled: bool = False
     profile: Profile = "big"
-    ceiling: int = TOP
-    ask_above: int = 1                      # rungs above this need a yes (default: anything above neon-medium)
-    ask: bool = True                        # False: climb without asking
-    always_tiers: tuple[str, ...] = ()      # tiers answered "always" in this chat
+    ceiling: int = DEFAULT_CEILING
     caps: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_CAPS))
     max_model_calls: int = DEFAULT_MAX_MODEL_CALLS
-    grant_rung: int | None = None           # one-turn yes: the next primary turn may run on this rung
+    kept_rung: int | None = None            # the rung an earlier climb reached; the chat's floor until the topic changes
 
 
 @dataclass(frozen=True)
@@ -93,19 +92,16 @@ class LadderPlan:
     model: str
     cap_tokens: int
     max_model_calls: int
-    needs_ask: bool = False   # a higher rung (`offer_rung`) wants a yes before the turn
-    offer_rung: int | None = None
-    granted: bool = False     # ran on a one-turn yes
     reason: str = ""
 
 
 @dataclass(frozen=True)
 class LadderOffer:
     kind: OfferKind
-    rung: int                 # rung to run on if the user says yes
+    rung: int                 # rung to rerun on (the current rung for at_ceiling)
     tier: str
     reason: str
-    prompt: str               # what to send on yes
+    prompt: str               # what to rerun with ("" for at_ceiling)
     from_label: str
     lane: str = ""
 
@@ -155,7 +151,10 @@ def plan_turn(
     *,
     bypass_tiers: set[str] | frozenset[str] = frozenset(),
 ) -> LadderPlan | None:
-    """The rung for one primary turn, or None when the ladder is off or the pin is outside it."""
+    """The rung for one turn, or None when the ladder is off or the pin is outside it. Never asks.
+
+    big: the tier's rung. small: rung 0, except complex tasks and learned bypass tiers, which start on their rung.
+    A rung kept from an earlier climb in this chat is the floor. Everything stops at the ceiling."""
     if not settings.enabled:
         return None
     applies, pin_ceiling = pinned_ceiling(lane, model)
@@ -166,35 +165,21 @@ def plan_turn(
     tier = tier if tier in TIER_RUNG else "routine"
     ceiling = max(0, min(top, min(settings.ceiling, pin_ceiling) if pin_ceiling is not None else settings.ceiling))
     target = min(TIER_RUNG[tier], ceiling)
-    ask_above = max(0, min(top, int(settings.ask_above)))
-    wants_ask = target > ask_above
-    pre_ok = (not settings.ask) or tier in settings.always_tiers
-    needs_ask = False
-    offer: int | None = None
-    granted = False
-    if settings.grant_rung is not None:
-        rung, granted, reason = min(max(0, min(top, int(settings.grant_rung))), ceiling), True, "approved for this turn"
-    elif settings.profile == "small":
-        if wants_ask and pre_ok:
-            rung, reason = target, f"{tier}: allowed in this chat"
-        elif tier in bypass_tiers and target > 0 and (not wants_ask or pre_ok):
-            rung, reason = target, f"{tier}: learned bypass of rung 0"
-        else:
-            rung, reason = 0, "small profile: start on the cheap rung"
-            if wants_ask:
-                needs_ask, offer = True, target
+    if settings.profile == "small" and tier != "complex" and tier not in bypass_tiers:
+        rung, reason = 0, "small profile: start on the cheap rung"
+    elif settings.profile == "small" and tier != "complex":
+        rung, reason = target, f"{tier}: learned bypass of rung 0"
     else:
-        if wants_ask and not pre_ok:
-            rung, needs_ask, offer, reason = ask_above, True, target, f"{tier}: {rungs[target].label} needs a yes"
-        else:
-            rung, reason = target, f"{tier} task"
+        rung, reason = target, f"{tier} task"
+    kept = settings.kept_rung
+    if kept is not None and min(int(kept), ceiling) > rung:
+        rung, reason = min(int(kept), ceiling), "kept after climbing in this chat"
     caps = settings.caps or DEFAULT_CAPS
-    cap_tier = TIERS[min(rung, len(TIERS) - 1)] if granted else tier
+    rung_tier = TIERS[min(rung, len(TIERS) - 1)]
+    cap = max(int(caps.get(t, DEFAULT_CAPS.get(t, 120_000))) for t in (tier, rung_tier))
     return LadderPlan(
         tier=tier, rung=rung, ceiling=ceiling, lane=rungs[rung].lane, model=rungs[rung].model,
-        cap_tokens=int(caps.get(cap_tier, DEFAULT_CAPS.get(cap_tier, 120_000))),
-        max_model_calls=max(1, int(settings.max_model_calls)),
-        needs_ask=needs_ask, offer_rung=offer, granted=granted,
+        cap_tokens=cap, max_model_calls=max(1, int(settings.max_model_calls)),
         reason=f"ladder {rungs[rung].label}: {reason}",
     )
 
@@ -202,58 +187,14 @@ def plan_turn(
 # ── What the small model is told, and how its answer is read ────────────────
 
 _ESCALATE_RE = re.compile(r"^\s*ESCALATE:\s*(.+?)\s*$", re.MULTILINE)
-_SELF_VERIFY_RE = re.compile(r"^\s*SELF_VERIFY:\s*(\d{1,3})\s*(?:\|\s*(.+?))?\s*$", re.MULTILINE | re.IGNORECASE)
-DEFAULT_SELF_VERIFY_MIN = 70
 
 
-def _self_verify_min() -> int:
-    raw = os.environ.get("RAT_SELF_VERIFY_MIN", "").strip()
-    if not raw:
-        return DEFAULT_SELF_VERIFY_MIN
-    try:
-        return max(0, min(100, int(raw)))
-    except ValueError:
-        return DEFAULT_SELF_VERIFY_MIN
-
-
-def escalate_instruction(*, packed_evidence: bool = False) -> str:
-    if packed_evidence:
-        return (
-            "[Model ladder] You run on a cheaper model with packed evidence above. Operate strictly on those spans: "
-            "do not search the whole repo or read full files. If the packed evidence is insufficient, or the task "
-            "needs multi-file edits or guessing, make no edits and reply with exactly one line: "
-            "ESCALATE: <short reason>. Otherwise complete the task and end with one line: "
-            "SELF_VERIFY: <0-100> | <short confidence note>."
-        )
+def escalate_instruction() -> str:
     return (
-        "[Model ladder] You run on a cheaper model. If this task needs a stronger model (a change across many files, a "
-        "bug you cannot pin down, or you would be guessing), make no edits and reply with exactly one line: "
-        "ESCALATE: <short reason>. Otherwise do the task normally and end with one line: "
-        "SELF_VERIFY: <0-100> | <short confidence note>."
+        "[Model ladder] You run on a cheaper model. Read files and run commands as you need. If this task needs a "
+        "stronger model (a change across many files, a bug you cannot pin down, or you would be guessing), make no "
+        "edits and reply with exactly one line: ESCALATE: <short reason>."
     )
-
-
-def self_verify_prompt(original: str, response: str, diff: str = "", *, diff_cap: int = 2_000) -> str:
-    """Compact AutoMix-style black-box grading prompt for a separate self-verification call."""
-    parts = [
-        "Grade the draft answer below for correctness and completeness against the task.",
-        "Reply with exactly one line: SELF_VERIFY: <0-100> | <short reason>",
-        f"\nTask:\n{original.strip()}",
-        f"\nDraft answer:\n{response.strip()}",
-    ]
-    if diff.strip():
-        parts.append(f"\nDiff:\n```diff\n{diff.strip()[:diff_cap]}\n```")
-    return "\n".join(parts)
-
-
-def parse_self_verify(text: str) -> tuple[int, str] | None:
-    """Parse `(score_0_100, note)` from a `SELF_VERIFY: <score> | <note>` line, or None if absent."""
-    m = _SELF_VERIFY_RE.search(text or "")
-    if not m:
-        return None
-    score = max(0, min(100, int(m.group(1))))
-    note = (m.group(2) or "").strip()[:200]
-    return score, note
 
 
 def apply_stopping_cap(plan: LadderPlan, policies: dict | None) -> LadderPlan:
@@ -279,39 +220,28 @@ def parse_escalate(text: str) -> str | None:
     return m.group(1)[:200] if m else None
 
 
-def escalation_reason(
-    prompt: str,
-    response: str,
-    *,
-    check_failed: bool = False,
-    cap_hit: bool = False,
-    self_verify_min: int | None = None,
-) -> str | None:
-    """Why this turn should be offered to a bigger rung, or None. Checked in order of how plain the signal is."""
+def escalation_reason(response: str, *, check_failed: bool = False, failed: bool = False) -> str | None:
+    """Why this turn should rerun one rung up, or None. Only hard signals: the model asked, the run failed, or the
+    project check failed. Self-grades and wording guesses cost a rerun for nothing, so they are not signals."""
     asked = parse_escalate(response)
     if asked:
         return f"model asked: {asked}"
-    if cap_hit:
-        return "hit the turn cap before finishing"
     if check_failed:
         return "project check still fails"
-    sv = parse_self_verify(response)
-    if sv is not None:
-        score, note = sv
-        threshold = _self_verify_min() if self_verify_min is None else max(0, min(100, int(self_verify_min)))
-        if score < threshold:
-            return f"self-verify {score}/100: {note}" if note else f"self-verify {score}/100 below {threshold}"
-    label, why = assess_local_confidence(prompt, response)
-    if label == "low" and why != "empty/too-short local output":
-        return why
+    if failed:
+        return "the run failed"
     return None
 
 
 def escalation_prompt(original: str, from_label: str, reason: str, diff: str = "", diff_cap: int = 6_000) -> str:
-    out = f"{original}\n\n[Escalated from {from_label}: {reason}]"
+    out = f"{original}\n\n{ESCALATED_MARK}{from_label}: {reason}]"
     if diff.strip():
         out += f"\nIts edits so far (keep, fix or revert them):\n```diff\n{diff.strip()[:diff_cap]}\n```"
     return out
+
+
+def is_escalated(prompt: str) -> bool:
+    return ESCALATED_MARK in (prompt or "")
 
 
 CONTINUE_PROMPT = "Continue the same task from where you stopped. Do not redo finished steps."
@@ -319,30 +249,22 @@ CONTINUE_PROMPT = "Continue the same task from where you stopped. Do not redo fi
 
 def offer_after_turn(
     plan: LadderPlan, original_prompt: str, response: str, diff: str, *,
-    check_failed: bool, cap_hit: bool, cap_detail: str = "",
-    cache_warm: bool = False,
+    check_failed: bool, failed: bool = False,
 ) -> LadderOffer | None:
-    """The question to put to the user after a turn on `plan`, if any.
+    """What the engine does after a turn on `plan`: climb one rung, note that the ceiling stopped a climb, or nothing.
 
-    When `cache_warm` is True, soft signals (low self-verify or regex uncertainty) are deferred so we do not
-    break a warm prompt cache mid-thread; hard signals (`ESCALATE:`, cap hit, failed check) still escalate.
-    """
-    here = rung_label(plan.lane, plan.rung)
-    if cap_hit and not parse_escalate(response):
-        why = cap_detail or f"{plan.cap_tokens // 1000}k tok or {plan.max_model_calls} model calls"
-        return LadderOffer("continue", plan.rung, plan.tier,
-                           f"stopped at the turn cap ({why})",
-                           CONTINUE_PROMPT, here, lane=plan.lane)
-    if plan.rung >= plan.ceiling:
+    A turn cut off at its cap is not a signal: the engine continues it on the same thread. A task climbs once."""
+    if is_escalated(original_prompt):
         return None
-    reason = escalation_reason(original_prompt, response, check_failed=check_failed, cap_hit=cap_hit)
+    reason = escalation_reason(response, check_failed=check_failed, failed=failed)
     if reason is None:
         return None
-    is_hard = bool(parse_escalate(response)) or cap_hit or check_failed
-    if cache_warm and not is_hard:
-        return None
-    up = max(plan.rung + 1, min(TIER_RUNG.get(plan.tier, 1), plan.ceiling))
-    return LadderOffer("escalate", up, plan.tier, reason, escalation_prompt(original_prompt, here, reason, diff), here, lane=plan.lane)
+    here = rung_label(plan.lane, plan.rung)
+    if plan.rung >= plan.ceiling:
+        return LadderOffer("at_ceiling", plan.rung, plan.tier, reason, "", here, lane=plan.lane)
+    up = plan.rung + 1
+    return LadderOffer("escalate", up, plan.tier, reason, escalation_prompt(original_prompt, here, reason, diff), here,
+                       lane=plan.lane)
 
 
 # ── Per-chat settings file ───────────────────────────────────────────────────
@@ -364,6 +286,8 @@ def _env_default() -> LadderSettings:
 
 
 def load_ladder(store, project_dir: Path, chat_id: str = "default") -> LadderSettings:
+    """The chat's settings. A file from the asking ladder (it has `ask`) keeps its cost line: the rung that used to
+    need a yes (`ask_above`) becomes the ceiling, since nothing asks any more."""
     fp = _file(store, project_dir, chat_id)
     if not fp.is_file():
         return _env_default()
@@ -380,29 +304,26 @@ def load_ladder(store, project_dir: Path, chat_id: str = "default") -> LadderSet
             v = raw_caps.get(t)
             if isinstance(v, int) and v > 0:
                 caps[t] = v
-    grant = d.get("grant_rung")
     prof = d.get("profile")
-    always = d.get("always_tiers")
     calls = d.get("max_model_calls")
+    kept = d.get("kept_rung")
+    ceiling = _clamp(d["ceiling"]) if isinstance(d.get("ceiling"), int) else DEFAULT_CEILING
+    if d.get("ask", False) is True and isinstance(d.get("ask_above"), int):
+        ceiling = min(ceiling, _clamp(d["ask_above"]))
     return LadderSettings(
         enabled=bool(d.get("enabled", False)),
         profile=prof if prof in ("big", "small") else "big",
-        ceiling=_clamp(d["ceiling"]) if isinstance(d.get("ceiling"), int) else TOP,
-        ask_above=_clamp(d["ask_above"]) if isinstance(d.get("ask_above"), int) else 1,
-        ask=bool(d.get("ask", True)),
-        always_tiers=tuple(t for t in always if t in TIERS) if isinstance(always, list) else (),
+        ceiling=ceiling,
         caps=caps,
         max_model_calls=calls if isinstance(calls, int) and calls > 0 else DEFAULT_MAX_MODEL_CALLS,
-        grant_rung=_clamp(grant) if isinstance(grant, int) else None,
+        kept_rung=_clamp(kept) if isinstance(kept, int) else None,
     )
 
 
 def save_ladder(store, project_dir: Path, chat_id: str, settings: LadderSettings) -> Path:
     fp = _file(store, project_dir, chat_id)
     fp.parent.mkdir(parents=True, exist_ok=True)
-    d = asdict(settings)
-    d["always_tiers"] = list(settings.always_tiers)
-    atomic_write_json(fp, d)
+    atomic_write_json(fp, asdict(settings))
     return fp
 
 
@@ -410,31 +331,24 @@ def clear_ladder(store, project_dir: Path, chat_id: str) -> None:
     _file(store, project_dir, chat_id).unlink(missing_ok=True)
 
 
-def grant_once(store, project_dir: Path, chat_id: str, rung: int) -> None:
-    save_ladder(store, project_dir, chat_id, replace(load_ladder(store, project_dir, chat_id), grant_rung=_clamp(rung)))
-
-
-def allow_tier(store, project_dir: Path, chat_id: str, tier: str) -> None:
+def keep_rung(store, project_dir: Path, chat_id: str, rung: int) -> None:
+    """After a climb: later turns in this chat start on `rung` until the topic changes."""
     cur = load_ladder(store, project_dir, chat_id)
-    if tier in TIERS and tier not in cur.always_tiers:
-        save_ladder(store, project_dir, chat_id, replace(cur, always_tiers=(*cur.always_tiers, tier)))
+    if cur.kept_rung != _clamp(rung):
+        save_ladder(store, project_dir, chat_id, replace(cur, kept_rung=_clamp(rung)))
 
 
-def take_grant(store, project_dir: Path, chat_id: str) -> LadderSettings:
-    """Settings for this turn; a one-turn yes is used up by reading it."""
+def forget_rung(store, project_dir: Path, chat_id: str) -> None:
     cur = load_ladder(store, project_dir, chat_id)
-    if cur.grant_rung is not None:
-        save_ladder(store, project_dir, chat_id, replace(cur, grant_rung=None))
-    return cur
+    if cur.kept_rung is not None:
+        save_ladder(store, project_dir, chat_id, replace(cur, kept_rung=None))
 
 
-def format_settings(s: LadderSettings) -> str:
+def format_settings(s: LadderSettings, lane: str | None = None) -> str:
     if not s.enabled:
-        return "ladder off · /ladder big (pinned model = ceiling) · /ladder small (cheap first, asks to climb)"
-    rungs = " → ".join(
-        f"{r.label}{'*' if i == s.ceiling else ''}" for i, r in enumerate(LADDER) if i <= s.ceiling
-    )
-    ask = f"asks above {LADDER[s.ask_above].label}" if s.ask else "climbs without asking"
+        return "ladder off · /ladder big (each task on its tier's rung) · /ladder small (cheap first, climbs on its own)"
+    rungs = ladder_for_lane(lane)
+    shown = " → ".join(f"{r.label}{'*' if i == s.ceiling else ''}" for i, r in enumerate(rungs) if i <= s.ceiling)
     caps = " · ".join(f"{t} {s.caps.get(t, 0) // 1000}k" for t in TIERS)
-    always = f" · always ok: {', '.join(s.always_tiers)}" if s.always_tiers else ""
-    return f"ladder {s.profile}: {rungs} · {ask} · turn caps {caps} · ≤{s.max_model_calls} model calls{always}"
+    kept = f" · kept on {rung_label(lane, s.kept_rung)}" if s.kept_rung is not None else ""
+    return f"ladder {s.profile}: {shown} · climbs without asking · turn caps {caps} · ≤{s.max_model_calls} model calls{kept}"

@@ -49,6 +49,13 @@ def test_cap_then_finish_resumes_once():
     assert result.response_text == "part two"
 
 
+def test_default_is_one_round_so_a_second_cap_stops():
+    fake = _Fake([_out("b"), _out("c")])
+    result = _run(fake, _out("a"))
+    assert len(fake.calls) == 1
+    assert result.response_text == "b" and result.result.stopped_reason == "turn_cap"
+
+
 def test_limit_is_respected(monkeypatch):
     monkeypatch.setenv("RAT_AUTO_CONTINUE", "2")
     fake = _Fake([_out("b"), _out("c"), _out("d")])

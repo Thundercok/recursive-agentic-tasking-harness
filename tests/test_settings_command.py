@@ -10,7 +10,7 @@ from rat.commands.types import CommandResult
 from rat.session import SessionConfig
 
 
-@pytest.mark.parametrize(("env", "want"), [(None, 3), ("0", 0), ("5", 5), ("", 0), ("nope", 3), ("-2", 0)])
+@pytest.mark.parametrize(("env", "want"), [(None, 1), ("0", 0), ("5", 5), ("", 0), ("nope", 1), ("-2", 0)])
 def test_auto_continue_rounds_matches_engine_parse(monkeypatch, env, want):
     if env is None:
         monkeypatch.delenv("RAT_AUTO_CONTINUE", raising=False)

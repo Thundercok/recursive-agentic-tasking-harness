@@ -30,7 +30,6 @@ from rat.runtime import (
     TurnStartedEvent,
 )
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
-from rat.model_ladder import LadderOffer
 from rat.session import SessionManager, session_key
 from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_live_tool_line, format_turn_footer
 from rat.ui.blocks import _fit_plain, where_label
@@ -65,7 +64,6 @@ class ShellEventView:
         self.unread_finished: dict[str, TurnFinishedEvent] = {}
         self.turn_started: dict[str, float] = {}  # when each chat's turn began, for the long-turn notify threshold
         self.pending_allow: set[str] = set()  # sessions whose last turn was blocked; the shell asks before the next prompt
-        self.pending_ladder: dict[str, LadderOffer] = {}  # model ladder: climb or continue? asked before the next prompt
         self.pending_steps: dict[str, list[StepRecord]] = {}
         self.last_steps: dict[str, tuple[float, list[StepRecord]]] = {}
         # Short paragraph held back until we know if tools follow it (narration) or not (answer).
@@ -311,11 +309,6 @@ class ShellEventView:
                 self._set_pending_ask(ev)
                 started = self.turn_started.pop(ev.session_key, None)
                 duration = time.time() - started if started is not None else None
-                offer = ev.outcome.ladder_offer if ev.outcome is not None and not ev.cancelled and not ev.error else None
-                if offer is not None:
-                    self.pending_ladder[ev.session_key] = offer
-                else:
-                    self.pending_ladder.pop(ev.session_key, None)
                 _invalidate_toolbar_cache()
 
                 if is_active:

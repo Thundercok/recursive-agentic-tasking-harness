@@ -66,8 +66,8 @@ Not a bug. A `/trim` sat between the two Claude turns (`trim_chat` clears the co
 
 ## Cost controls (untested in real runs)
 
-- **Turn-cap reset:** a turn that stops on its cap clears that lane's conversation id, so the next turn starts fresh. `RAT_CAP_RESET=0` turns it off.
+- **Turn-cap reset (removed 2026-12-22):** a cap stop used to clear the conversation id, so the automatic `continue` landed in a fresh thread that had forgotten the task (31 tasks looped 6+ times, Dec 15-22). A cap stop now keeps the thread and continues once (`RAT_AUTO_CONTINUE`, default 1).
 - **Explore hint:** Claude turns get a system-prompt line preferring Grep/Glob/Read over Bash `grep`/`sed`/`cat`. `RAT_EXPLORE_HINT=0` turns it off.
 - **Default effort:** unset Claude turns run at `medium` (`RAT_CLAUDE_DEFAULT_EFFORT`; `cli` restores the CLI default). Check `/cost` after a few days.
 - **Failure streak (tempotec loop):** 3 failed turns in a row (non-zero exit or a rejected verdict; a "low" verdict is not a failure) on one stateful lane clear its conversation id, so retries stop re-reading a long failing thread. `RAT_FAIL_STREAK=N` sets the count, `0` turns it off. The streak is kept in `fail_streaks.json` in the state dir, so it survives a restart.
-- **Reset log:** every cap or streak reset appends a row to `~/.local/state/rat/resets.jsonl` (`task_id` matches the `runlog.jsonl` row, `reason` is `turn_cap` or `fail_streak`). Compare the cost of the turns after a reset with the ones before.
+- **Reset log:** every cap or streak reset appends a row to `~/.local/state/rat/resets.jsonl` (`task_id` matches the `runlog.jsonl` row, `reason` is `fail_streak` or `lost_session`; rows before 2026-12-22 may say `turn_cap`). Compare the cost of the turns after a reset with the ones before.

@@ -61,7 +61,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/gh", "this project's GitHub repo, latest CI runs and open PRs (in ~/github: every project's repo)"),
     ("/router", "learned routing: /router [stats · order · shadow · learned · fit · reset]"),
     ("/route", "show or set lane, model and effort in one line (/route auto · /route claude sonnet-5-5 high)"),
-    ("/ladder", "model ladder: pinned model is a ceiling, asks before climbing (/ladder big · small · off · top · cap)"),
+    ("/ladder", "model ladder: starts cheap, climbs on its own up to the ceiling (/ladder big · small · off · top · cap)"),
     ("/budget", "this chat's token cap: /budget 200k · off · mode ask|downgrade|block"),
     ("/cost", "dollars per day and model from the run log (/cost [days · backfill · resets], default 7)"),
     ("/new", "new chat in this project"),

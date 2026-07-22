@@ -53,18 +53,11 @@ def _run(eng, tmp_path, monkeypatch, stopped):
     return eng.store.get_conversation_id(tmp_path, "claude", st, chat_id="c1")
 
 
-def test_turn_cap_clears_conversation(tmp_path, monkeypatch):
-    monkeypatch.delenv("RAT_CAP_RESET", raising=False)
-    assert _run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, "turn_cap") is None
-
-
-def test_turn_cap_reset_can_be_disabled(tmp_path, monkeypatch):
-    monkeypatch.setenv("RAT_CAP_RESET", "0")
+def test_turn_cap_keeps_conversation(tmp_path, monkeypatch):
     assert _run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, "turn_cap") == "conv-old"
 
 
 def test_normal_turn_keeps_conversation(tmp_path, monkeypatch):
-    monkeypatch.delenv("RAT_CAP_RESET", raising=False)
     assert _run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, None) == "conv-old"
 
 
@@ -96,19 +89,24 @@ def test_failure_streak_can_be_disabled(tmp_path, monkeypatch):
     assert out[-1] == "conv-old"
 
 
-def test_capped_turn_continues_itself_then_stops(tmp_path, monkeypatch):
+def test_capped_turn_continues_once_on_the_same_thread_then_stops(tmp_path, monkeypatch):
+    from rat.model_ladder import CONTINUE_PROMPT
+
     eng = _engine(tmp_path, monkeypatch)
     monkeypatch.delenv("RAT_AUTO_CONTINUE", raising=False)
     prompts: list[str] = []
+    convs: list[str | None] = []
 
     def fake_once(agent, prompt, conversation_id=None, **_kw):
         prompts.append(prompt)
-        capped = len(prompts) < 3  # the third round finishes
-        res = AgentResult(stdout="ok", stderr="", exit_code=1 if capped else 0, diff="", agent_name=agent,
-                          stopped_reason="turn_cap" if capped else None)
+        convs.append(conversation_id)
+        res = AgentResult(stdout="ok", stderr="", exit_code=1, diff="", agent_name=agent,
+                          conversation_id="conv-1", stopped_reason="turn_cap")
         return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"part {len(prompts)}")
 
     monkeypatch.setattr(eng, "execute_once", fake_once)
     st = eng.store.load_state()
     out = eng.execute_chat_turn("t1", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
-    assert len(prompts) == 3 and out.result.stopped_reason is None
+    # one continue round, on the thread the capped run left; a second cap stops instead of looping
+    assert len(prompts) == 2 and CONTINUE_PROMPT in prompts[1] and convs[1] == "conv-1"
+    assert out.result.stopped_reason == "turn_cap"

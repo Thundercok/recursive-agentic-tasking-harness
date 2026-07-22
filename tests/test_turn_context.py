@@ -18,7 +18,7 @@ from rat.warm_pool import WarmProcessPool
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for name in ("RAT_CAP_RESET", "RAT_FAIL_STREAK", "WAKEUP_NO_ASSIST", "WAKEUP_REPLY_STYLE", "RAT_GITHUB"):
+    for name in ("RAT_FAIL_STREAK", "WAKEUP_NO_ASSIST", "WAKEUP_REPLY_STYLE", "RAT_GITHUB"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")  # no repo radar: keeps prompts small and deterministic
 
@@ -85,12 +85,12 @@ def test_a_stateless_lane_stores_nothing(store, proj) -> None:
     assert store.get_conversation_id(proj, "ollama", st, chat_id="x") is None
 
 
-def test_a_cap_stop_clears_the_conversation_and_returns_none(store, proj) -> None:
+def test_a_cap_stop_keeps_the_conversation_so_the_continue_resumes_it(store, proj) -> None:
     st = store.load_state()
     store.set_conversation_id(proj, "claude", "conv-old", st, chat_id="x")
     eff, st = _settle(store, proj, _outcome("conv-new", stopped="turn_cap"))
-    assert eff is None
-    assert store.get_conversation_id(proj, "claude", st, chat_id="x") is None
+    assert eff == "conv-new"
+    assert store.get_conversation_id(proj, "claude", st, chat_id="x") == "conv-new"
 
 
 def test_three_failures_in_a_row_clear_the_conversation(store, proj) -> None:
@@ -167,7 +167,7 @@ def test_on_reset_names_why_the_thread_was_cleared(store, proj, tmp_path) -> Non
     for _ in range(3):
         _settle(store, proj, _outcome(exit_code=1), streaks=streaks, on_reset=seen.append)
     _settle(store, proj, _outcome(), on_reset=seen.append)  # a good turn: no reset
-    assert seen == ["turn_cap", "fail_streak"]
+    assert seen == ["fail_streak"]  # a cap stop is not a reset
 
 
 def test_append_reset_writes_one_row(tmp_path) -> None:
