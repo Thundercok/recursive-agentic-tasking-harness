@@ -34,7 +34,7 @@ The Web Desk is a React/TypeScript client served by the local Express applicatio
 
 ## Agent-P boundary
 
-[Agent-P](https://github.com/Thundercok/agent-p) is a separate native macOS assistant. RAT can optionally call its local model-backed routes when configured, but RAT does not require Agent-P to run its core harness.
+[Agent-P](https://github.com/Thundercok/agent-p) is a separate browser-based PDF reader with in-browser semantic retrieval and grounded document explanations. It is not RAT's terminal or Web Desk interface, and RAT's core harness does not depend on it.
 
 ## Development checks
 
