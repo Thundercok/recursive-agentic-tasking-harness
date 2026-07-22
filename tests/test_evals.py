@@ -39,7 +39,7 @@ def _toy(tmp_path: Path) -> evals.EvalTask:
     _git(repo, "commit", "-qm", "later")
     return evals.EvalTask(id="toy", tier="easy", prompt="add() subtracts", repo=repo, base=base, fix=fix,
                           check="{python} -m pytest -q -p no:cacheprovider test_calc.py",
-                          check_files=("test_calc.py",))
+                          check_files=("test_calc.py",), project_check="")  # the toy has no test suite
 
 
 def test_the_twelve_tasks_load_with_four_per_tier_and_real_commits():
@@ -78,6 +78,15 @@ def test_the_trial_folder_has_one_commit_no_fix_and_no_check_file(tmp_path):
 def test_validate_proves_the_check_fails_before_the_fix_and_passes_after(tmp_path):
     v = evals.validate_task(_toy(tmp_path), tmp_path / "val")
     assert v.start_exit != 0 and v.fix_exit == 0 and v.ok
+    assert v.project_exit is None
+
+
+def test_validate_refuses_a_task_whose_project_check_fails_at_the_start(tmp_path):
+    from dataclasses import replace
+
+    v = evals.validate_task(replace(_toy(tmp_path), project_check="{python} -c 'import calc; assert calc.add(1, 1) == 2'"),
+                            tmp_path / "val")
+    assert v.project_exit != 0 and not v.ok
 
 
 def _fake_variant(fix: bool, cost: float | None):
@@ -137,18 +146,26 @@ def test_direct_is_one_build_call_in_the_trial_folder(tmp_path):
     assert kw["mode"] == "build" and kw["use_worktree"] is False and kw["model"] == "sonnet"
 
 
-def test_tree_plans_then_runs_a_leaf_with_the_same_lane(tmp_path):
-    calls = []
+def test_tree_tries_directly_with_the_task_project_check_and_the_same_lane(tmp_path):
+    from dataclasses import replace
+
+    calls, checks = [], {}
 
     def execute_once(lane, prompt, workdir, use_worktree=False, mode="build", **kw):
-        calls.append((lane, mode, kw.get("model")))
-        return SimpleNamespace(response_text='{"action": "do"}', check=None,
-                               result=SimpleNamespace(exit_code=0, tokens=1),
-                               verdict=SimpleNamespace(status="verified"))
+        calls.append((lane, mode, kw.get("model"), kw["call_meta"]["role"]))
+        return SimpleNamespace(response_text="fixed", result=SimpleNamespace(exit_code=0, cost_usd=0.01,
+                                                                             total_tokens=5, diff=""))
 
-    eng = SimpleNamespace(execute_once=execute_once, choose_agent=lambda **_k: SimpleNamespace(agent="other"))
-    evals._tree(evals._Pinned(eng, "haiku"), "claude", _toy(tmp_path), tmp_path)
-    assert calls == [("claude", "plan", "haiku"), ("claude", "build", "haiku")]
+    store = SimpleNamespace(set_check_cmd=lambda wd, cmd: checks.__setitem__(wd, cmd),
+                            get_check_cmd=lambda wd: checks.get(wd))
+    eng = SimpleNamespace(execute_once=execute_once, store=store, choose_agent=lambda **_k: SimpleNamespace(agent="x"),
+                          cfg=SimpleNamespace(state_dir=tmp_path / "state", default_timeout=30.0))
+    evals._tree(evals._Pinned(eng, "haiku"), "claude", replace(_toy(tmp_path), project_check="true"), tmp_path)
+    assert calls == [("claude", "build", "haiku", "leaf")]  # the direct attempt passed its check: no planner call
+    assert checks[tmp_path] == "true"
+    from rat.tree import list_trees
+    (t,) = list_trees(tmp_path / "state")
+    assert t.status == "done" and t.root_check == "true"
 
 
 def _r(task, variant, passed, usd, trial=1):
@@ -184,8 +201,8 @@ def test_dry_run_prints_calls_and_cost_and_calls_no_model(tmp_path, monkeypatch,
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
     assert cli.main(["eval", "--dry-run", "--tasks", "easy"]) == 0
     out = capsys.readouterr().out
-    assert "= 12 calls" in out  # 4 easy tasks: 1 direct call + 2 /tree calls each
-    assert "1 rows of" in out and "$0.12 at the median" in out and "no model was called" in out
+    assert "= 8 calls" in out  # 4 easy tasks: 1 direct call + 1 /tree call (its direct attempt) each
+    assert "1 rows of" in out and "$0.08 at the median" in out and "no model was called" in out
     assert "0 rows of" in out and "seconds >= 60" in out  # the one logged call was short: no coding-call price
 
 

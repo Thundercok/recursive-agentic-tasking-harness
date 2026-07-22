@@ -31,6 +31,9 @@ TIERS = ("easy", "medium", "multi")
 TASKS_DIR = Path(__file__).resolve().parent.parent / "evals" / "tasks"
 # Appended to every task prompt: the trial folder is the whole project for this task.
 WORK_HERE = "\n\nWork only in the current folder; it is the whole project. Do not commit."
+# The project check /tree runs on its own (the agent may read and run it too): this repo's own test suite as it stands
+# in the trial folder, the agent's new tests included. The hidden check files are not there yet.
+PROJECT_CHECK = "{python} -m pytest -q -p no:cacheprovider"
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class EvalTask:
     fixture: Path | None = None  # instead of repo: a folder with repo/ (start), fix/ and check/ (overlays)
     timeout_s: float = 900.0  # wall-time cap of each call
     est_steps: int = 1  # sub-tasks a split would need; sizes the /tree estimate in --dry-run
+    project_check: str = PROJECT_CHECK  # what /tree checks its work with; "" for none
 
 
 def load_task(path: Path) -> EvalTask:
@@ -78,6 +82,7 @@ def load_task(path: Path) -> EvalTask:
         fix=str(data.get("fix") or ""), check_files=tuple(data.get("check_files") or ()), fixture=fixture,
         timeout_s=float(budget.get("timeout_s", 900.0)),
         est_steps=max(1, int(budget.get("est_steps", 1))),
+        project_check=str(data.get("project_check", PROJECT_CHECK)).strip(),
     )
 
 
@@ -143,9 +148,12 @@ def install_check_files(task: EvalTask, ws: Path) -> None:
         target.write_bytes(_git(["show", f"{task.fix}:{rel}"], task.repo))
 
 
+def _cmd(template: str) -> str:
+    return template.replace("{python}", shlex.quote(sys.executable))
+
+
 def run_task_check(task: EvalTask, ws: Path) -> CheckResult:
-    cmd = task.check.replace("{python}", shlex.quote(sys.executable))
-    return run_check(cmd, ws, timeout=600.0)
+    return run_check(_cmd(task.check), ws, timeout=600.0)
 
 
 @dataclass
@@ -155,23 +163,28 @@ class Validation:
     fix_exit: int
     start_tail: str
     fix_tail: str
+    project_exit: int | None = None  # the project check on the starting files, before the check files; None: none
+    project_tail: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.start_exit != 0 and self.fix_exit == 0
+        return self.start_exit != 0 and self.fix_exit == 0 and self.project_exit in (0, None)
 
 
 def validate_task(task: EvalTask, scratch: Path) -> Validation:
-    """Prove the check fails on the starting files and passes on the known fix."""
+    """Prove the check fails on the starting files and passes on the known fix, and that the project check passes on
+    the starting files (else /tree could never pass its direct attempt)."""
     start, fixed = scratch / task.id / "start", scratch / task.id / "fix"
     for d in (start, fixed):
         shutil.rmtree(d, ignore_errors=True)
     export_start(task, start)
+    project = run_check(_cmd(task.project_check), start, timeout=900.0) if task.project_check else None
     install_check_files(task, start)
     export_fixed(task, fixed)
     install_check_files(task, fixed)
     a, b = run_task_check(task, start), run_task_check(task, fixed)
-    return Validation(task.id, a.exit_code, b.exit_code, a.tail, b.tail)
+    return Validation(task.id, a.exit_code, b.exit_code, a.tail, b.tail,
+                      project.exit_code if project else None, project.tail if project else "")
 
 
 # ── variants ───────────────────────────────────────────────────────────────────
@@ -198,21 +211,23 @@ def _direct(engine, agent: str, task: EvalTask, ws: Path) -> None:
 
 
 def _tree(engine, agent: str, task: EvalTask, ws: Path) -> None:
-    """The current /tree: plan, maybe split, run leaves in the same folder. Planner and leaves use `agent`."""
-    from rat.recursive import RecursiveSolver, engine_callbacks
+    """/tree as the shell runs it: direct first, then one plan if the project check fails. Planner and leaves use
+    `agent`; the project check is the task's `project_check`."""
+    from rat.tree import run_tree
 
-    decide, run = engine_callbacks(engine, ws, planner=agent, builder=agent)
-    RecursiveSolver(decide, run, workdir=ws).solve(task.prompt + WORK_HERE)
+    engine.store.set_check_cmd(ws, _cmd(task.project_check) if task.project_check else None)
+    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent)
 
 
 VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree}
 
 
 def planned_calls(variant: str, task: EvalTask) -> int:
-    """Calls a trial is expected to make. /tree: a planner call per node plus a leaf per sub-task (no replans)."""
-    if variant == "direct":
+    """Calls a trial is expected to make. /tree: the direct attempt; a task sized for several steps is counted as if
+    it failed and was planned once (planner + one call per step, no replans)."""
+    if variant == "direct" or task.est_steps <= 1:
         return 1
-    return 2 if task.est_steps <= 1 else 2 * task.est_steps + 1
+    return 2 + task.est_steps
 
 
 # ── running ────────────────────────────────────────────────────────────────────
@@ -360,7 +375,7 @@ def format_dry_run(tasks: list[EvalTask], variants: list[str], trials: int, pric
         else:
             lines.append(f"  median ${price.median:.4f} · p90 ${price.p90:.4f} per call → "
                          f"${calls * price.median:.2f} at the median, ${calls * price.p90:.2f} at p90")
-    lines.append("/tree replans would add calls")
+    lines.append("/tree: a failed direct attempt on an easy task, a repair or a replan would add calls")
     lines.append(f"--max-usd: {max_usd if max_usd is not None else 'not set'}; no model was called")
     return "\n".join(lines)
 

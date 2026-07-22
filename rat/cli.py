@@ -229,10 +229,13 @@ def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
             for t in tasks:
                 v = evals.validate_task(t, Path(tmp))
                 bad += not v.ok
-                print(f"{t.id:28} start exit {v.start_exit:<3} fix exit {v.fix_exit:<3} {'ok' if v.ok else 'BAD'}")
+                proj = "-" if v.project_exit is None else v.project_exit
+                print(f"{t.id:28} start exit {v.start_exit:<3} fix exit {v.fix_exit:<3} project check at start "
+                      f"{proj!s:<3} {'ok' if v.ok else 'BAD'}", flush=True)
                 if not v.ok:
-                    print(f"  start: {v.start_tail[-400:]}\n  fix: {v.fix_tail[-400:]}")
-        print(f"{len(tasks) - bad}/{len(tasks)} task(s) fail before the fix and pass after it")
+                    print(f"  start: {v.start_tail[-400:]}\n  fix: {v.fix_tail[-400:]}\n  project: {v.project_tail[-600:]}")
+        print(f"{len(tasks) - bad}/{len(tasks)} task(s) fail before the fix, pass after it, and pass the project "
+              f"check at the start")
         return 1 if bad else 0
     model = args.model or (claude_default_model() if args.agent == "claude" else None) or ""
     if args.dry_run:
@@ -250,6 +253,52 @@ def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
     if not_run:
         print(f"not run: {not_run} trial(s) (--max-usd)")
     return 0
+
+
+def cmd_tree(engine: WakeupEngine, args: argparse.Namespace) -> int:
+    """`rat tree "<goal>"`: the shell's /tree code path. With --json the tree goes to stdout and progress to stderr."""
+    import json
+
+    from rat import tree as T
+
+    words = list(args.words)
+    words += ["--split"] * args.split + ["--json"] * args.json
+    words += ["--max-usd", str(args.max_usd)] if args.max_usd is not None else []
+    words += ["--max-tokens", str(args.max_tokens)] if args.max_tokens is not None else []
+    try:
+        opts = T.parse_tree_args(words)
+    except ValueError as exc:
+        print(f"rat tree: {exc}", file=sys.stderr)
+        return 2
+    if opts["list"]:
+        trees = T.list_trees(engine.cfg.state_dir)
+        if opts["json"]:
+            print(json.dumps([t.to_dict() for t in trees], ensure_ascii=False))
+        for t in [] if opts["json"] else trees:
+            print(f"{t.id}  {t.status:10} ${t.budget.spent_usd:.4f}  {t.goal.splitlines()[0][:70]}")
+        return 0
+    progress = sys.stderr if opts["json"] else sys.stdout
+
+    def show(ev: dict) -> None:
+        text = T.format_event(ev)
+        if text is not None:
+            print(text, file=progress, flush=True)
+
+    workdir = Path(args.workdir).expanduser().resolve()
+    try:
+        tree = T.run_tree_interruptible(
+            engine, workdir, opts.get("goal"), resume_id=opts["resume"], force_split=opts["split"],
+            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], on_event=show,
+            on_cancel=lambda: print("cancelling… (rat tree resume <id> continues it)", file=progress, flush=True))
+    except FileNotFoundError as exc:
+        print(f"rat tree: {exc}", file=sys.stderr)
+        return 2
+    if opts["json"]:
+        print(json.dumps(tree.to_dict(), ensure_ascii=False))
+    else:
+        print()
+        print("\n".join(T.format_tree(tree)))
+    return 0 if tree.status == "done" else 3 if tree.status == "unverified" else 1
 
 
 def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
@@ -432,7 +481,7 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 _COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
-                              "job", "eval")
+                              "job", "eval", "tree")
 
 
 def _command_index(argv: list[str]) -> int:
@@ -621,6 +670,18 @@ def _main(argv: list[str] | None = None) -> int:
     p_eval.add_argument("--report", default=None, metavar="RUN", help="print the report of a past run (folder or results.jsonl)")
     p_eval.add_argument("--keep", action="store_true", help="keep each trial's folder to inspect it")
 
+    p_tree = sub.add_parser(
+        "tree", help="Try a task directly; if its check fails, plan it once and run the plan's leaves",
+        description="The shell's /tree. The project check decides \"done\"; without one the result is unverified. "
+                    "Exit 0 done, 3 unverified, 1 failed, stopped or cancelled. `rat tree resume <id>` continues a "
+                    "saved tree; `rat tree list` lists them.")
+    p_tree.add_argument("words", nargs="*", metavar="goal", help='the goal, or "resume <id>", or "list"')
+    p_tree.add_argument("--split", action="store_true", help="skip the direct attempt and plan at once")
+    p_tree.add_argument("--json", action="store_true", help="print the final tree as JSON on stdout")
+    p_tree.add_argument("--max-usd", type=float, default=None, help="dollar cap (default 2.00)")
+    p_tree.add_argument("--max-tokens", type=_positive_int, default=None, help="token cap (default 4,000,000)")
+    p_tree.add_argument("--workdir", default=".", help="folder to run in (default: the current one)")
+
     args, extra = p.parse_known_args(argv)
     if extra:
         msg = f"unrecognized arguments: {' '.join(extra)}"
@@ -729,6 +790,8 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "eval":
         return cmd_eval(engine, args)
+    if args.cmd == "tree":
+        return cmd_tree(engine, args)
     if args.cmd == "run":
         if args.top_project:
             if args.workdir != ".":

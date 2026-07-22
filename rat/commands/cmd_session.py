@@ -694,95 +694,52 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/tree", args=("/tree",))
 def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Solve a task recursively: plan, split into sub-tasks, recurse, verify each leaf (`/tree <task>`)."""
-    from rat.recursive import RecursiveSolver, engine_callbacks, task_event_bridge
+    """Try a task directly; if its check fails, plan it once and run the plan's leaves (`/tree [--split] <task>`,
+    `/tree resume <id>`, `/tree list`)."""
+    import shlex
 
-    task = line[5:].strip()
-    if not task:
-        print(f"{C_MUTED}  usage: /tree <task>{RESET}")
+    from rat import tree as T
+
+    try:
+        opts = T.parse_tree_args(shlex.split(line[5:]))
+    except ValueError as exc:
+        print(f"{C_MUTED}  {exc}{RESET}")
         return CommandResult()
-    import threading
-    import time
+    state_dir = ctx.engine.cfg.state_dir
+    if opts["list"]:
+        for t in T.list_trees(state_dir):
+            print(f"  {t.id}  {t.status:10} ${t.budget.spent_usd:.4f}  {t.goal.splitlines()[0][:70]}")
+        return CommandResult()
+    colors = {"done": C_OK, "failed": C_ERROR, "skipped": C_WARN, "stopped": C_WARN, "cancelled": C_WARN}
 
-    cancel_event = threading.Event()
-    decide, run = engine_callbacks(ctx.engine, ctx.cwd, cancel_event=cancel_event)
-    started: dict[int, float] = {}
-    colors = {"done": C_OK, "failed": C_ERROR, "skipped": C_WARN}
-    marks = {"done": "✓", "failed": "✗", "skipped": "⊘"}
-
-    def show(kind: str, n) -> None:
-        pad = "  " * n.depth
-        title = n.goal.splitlines()[0][:90]
-        if kind == "task":
-            started[id(n)] = time.monotonic()
-            print(f"{C_ACCENT}  {pad}▸ {title}{RESET}{C_MUTED}  (thinking…){RESET}", flush=True)
-        elif kind == "split":
-            print(f"{C_ARCH}  {pad}  ⑂ split into {n.planned} sub-tasks{RESET}", flush=True)
-            if n.why:
-                print(f"{C_MUTED}  {pad}    why: {n.why}{RESET}", flush=True)
-        elif kind == "replan":
-            print(f"{C_WARN}  {pad}  ↻ a sub-task failed, replanning ({n.replans}/{solver.limits.max_replans})…{RESET}", flush=True)
-        else:
-            took = time.monotonic() - started.get(id(n), time.monotonic())
-            color = colors.get(n.status, C_MUTED)
-            kind_label = "split" if n.planned else "leaf"
-            print(f"{color}  {pad}{marks.get(n.status, '?')} {n.status} · {kind_label} · {took:.1f}s{RESET}", flush=True)
-            if not n.planned and n.why:
-                print(f"{C_MUTED}  {pad}    why not split: {n.why}{RESET}")
-            if n.replaced:
-                print(f"{C_WARN}  {pad}    replaced by the replan below{RESET}")
-            text = n.result.strip()
-            if text and not n.planned:
-                for ln in text.splitlines()[:6]:
-                    print(f"{C_MUTED}  {pad}    │ {ln[:110]}{RESET}")
-                if len(text.splitlines()) > 6:
-                    print(f"{C_MUTED}  {pad}    │ … {len(text.splitlines()) - 6} more line(s){RESET}")
+    def show(ev: dict) -> None:
+        text = T.format_event(ev)
+        if text is None:
+            return
+        kind = ev["kind"]
+        status = ev["tree_status"] if kind == "tree_end" else ev["status"]
+        col = C_WARN if kind in ("budget_warning", "replan_start", "plan_invalid") else \
+            C_ARCH if kind.startswith("plan") else colors.get(status, C_MUTED if kind != "node_start" else C_ACCENT)
+        print(f"{col}  {text}{RESET}", flush=True)
 
     runtime = getattr(ctx, "runtime", None)
     event_q = getattr(runtime, "event_queue", None)
-    on_event = (
-        task_event_bridge(event_q, session_key(ctx.cwd, getattr(ctx, "chat_id", "")), also_call=show, quiet=True)
-        if event_q is not None
-        else show
-    )
-    solver = RecursiveSolver(decide, run, on_event=on_event, workdir=ctx.cwd, cancel_event=cancel_event)
-    t0 = time.monotonic()
-    outcome: list = []
-    errors: list[BaseException] = []
-
-    def _run_tree() -> None:
-        try:
-            outcome.append(solver.solve(task))
-        except BaseException as exc:
-            errors.append(exc)
-
-    worker = threading.Thread(target=_run_tree, daemon=True)
-    worker.start()
-    while worker.is_alive():
-        try:
-            worker.join(timeout=0.1)
-        except KeyboardInterrupt:
-            if not cancel_event.is_set():
-                cancel_event.set()
-                print(f"\n{C_WARN}  ⊘ cancelling /tree…{RESET}", flush=True)
-    if errors:
-        raise errors[0]
-    root = outcome[0]
-    nodes = list(root.walk())
-    count = lambda s: sum(1 for n in nodes if n.status == s)  # noqa: E731
-    leaves = [n for n in nodes if not n.planned]
-    print(f"\n{BOLD}  tree{RESET}")
-    for ln in root.render().splitlines():
-        col = (C_OK if "[ok]" in ln else C_ERROR if "[FAIL]" in ln
-               else C_WARN if "[skip]" in ln or "[replaced]" in ln else C_MUTED)
-        print(f"{col}  {ln}{RESET}")
-    depth = max(n.depth for n in nodes)
-    color = C_OK if root.status == "done" else C_WARN if root.status == "skipped" else C_ERROR
-    print(f"{color}  {root.status}{RESET}{C_MUTED} · {len(nodes)} tasks ({len(leaves)} leaves) · depth {depth} · "
-          f"{count('done')} ok / {sum(1 for n in nodes if n.status == 'failed' and not n.replaced)} failed / {count('skipped')} skipped · replans {sum(n.replans for n in nodes)} · "
-          f"{time.monotonic() - t0:.0f}s{RESET}")
-    if root.status != "done" and root.result:
-        print(f"{C_ERROR}  why: {root.result[:200]}{RESET}")
+    on_event = (T.task_event_bridge(event_q, session_key(ctx.cwd, getattr(ctx, "chat_id", "")), also_call=show,
+                                    quiet=True) if event_q is not None else show)
+    try:
+        tree = T.run_tree_interruptible(
+            ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"], force_split=opts["split"],
+            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], on_event=on_event,
+            on_cancel=lambda: print(f"\n{C_WARN}  ⊘ cancelling /tree… (resume with /tree resume <id>){RESET}",
+                                    flush=True))
+    except FileNotFoundError as exc:
+        print(f"{C_WARN}  {exc}{RESET}")
+        return CommandResult()
+    print(f"\n{BOLD}  tree {tree.id}{RESET}")
+    for row in T.format_tree(tree):
+        print(f"{C_MUTED}  {row}{RESET}")
+    if tree.status in ("stopped", "cancelled", "failed"):
+        print(f"{C_MUTED}  resume: /tree resume {tree.id}{' --max-usd <more>' if tree.status == 'stopped' else ''}{RESET}")
     return CommandResult()
 
 

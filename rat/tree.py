@@ -853,3 +853,127 @@ def task_event_bridge(event_queue, session_key: str, also_call: Callable[[dict],
             also_call(ev)
 
     return _emit
+
+
+# ── shared by /tree and `rat tree` ───────────────────────────────────────────
+
+_MARK = {"done": "✓", "failed": "✗", "skipped": "⊘", "waiting": "·", "running": "▸"}
+
+
+def format_event(ev: dict) -> str | None:
+    """One plain line for an event, or None for events that print nothing."""
+    pad = "  " * max(0, int(ev.get("depth", 0)))
+    kind, node, detail = ev["kind"], ev.get("node", ""), ev.get("detail", "")
+    if kind == "tree_start":
+        return f"tree {ev['tree']} · {detail}"
+    if kind == "tree_resume":
+        return f"resuming tree {ev['tree']} at {ev.get('phase', '')}"
+    if kind == "node_start":
+        what = "direct attempt" if node == "root" else f"{node}: {ev.get('goal', '')}"
+        return f"{pad}▸ {what} ({detail})"
+    if kind == "node_end":
+        return f"{pad}{_MARK.get(ev['status'], '?')} {node} {ev['status']} · {detail}"
+    if kind == "plan_start":
+        return "  planning the tree…"
+    if kind == "plan_invalid":
+        return f"  plan invalid: {detail}"
+    if kind == "plan_end":
+        return f"  plan: {detail}"
+    if kind == "replan_start":
+        return f"{pad}↻ {node} failed, replanning it: {detail}"
+    if kind == "replan_end":
+        return f"{pad}  new {node}: {detail}"
+    if kind == "budget_warning":
+        return f"  ! budget: {detail}"
+    if kind == "root_check":
+        return f"  root check {detail}"
+    if kind == "tree_end":
+        return f"{ev['tree_status']} · {detail} · ${ev.get('spent_usd', 0):.4f} · {ev.get('calls', 0)} call(s)"
+    return None
+
+
+def format_tree(tree: Tree) -> list[str]:
+    """The tree as rows: state, id, goal, dollars, seconds."""
+    rows = []
+    r = tree.root
+    rows.append(f"{_MARK.get(r.status, '·')} root  {r.status:8} ${r.cost_usd:.4f} {r.seconds:5.0f}s  {_clip(tree.goal, 70)}")
+    for n in tree.nodes:
+        pad = "  " * n.depth
+        rows.append(f"{pad}{_MARK.get(n.status, '·')} {n.id:6} {n.status:8} ${n.cost_usd:.4f} {n.seconds:5.0f}s  "
+                    f"{_clip(n.goal, 70 - 2 * n.depth)}")
+    b = tree.budget
+    rows.append(f"{tree.status} · ${b.spent_usd:.4f} of ${b.max_usd:.2f} · {b.spent_tokens:,} of {b.max_tokens:,} tokens"
+                f" · {b.calls} call(s) · {tree.reason}")
+    return rows
+
+
+def run_tree_interruptible(engine, workdir: Path, goal: str | None = None, *, on_cancel=None, **kw) -> Tree:
+    """`run_tree` on a worker thread; Ctrl-C cancels the tree (it stays resumable) instead of killing the process."""
+    cancel = kw.pop("cancel_event", None) or threading.Event()
+    out: list[Tree] = []
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            out.append(run_tree(engine, workdir, goal, cancel_event=cancel, **kw))
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the caller's thread
+            errors.append(exc)
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    while th.is_alive():
+        try:
+            th.join(timeout=0.1)
+        except KeyboardInterrupt:
+            if not cancel.is_set():
+                cancel.set()
+                if on_cancel is not None:
+                    on_cancel()
+    if errors:
+        raise errors[0]
+    return out[0]
+
+
+def list_trees(state_dir: Path, limit: int = 10) -> list[Tree]:
+    files = [f for f in trees_dir(state_dir).glob("*.json")]
+    out = []
+    for f in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        try:
+            out.append(Tree.from_dict(json.loads(f.read_text(encoding="utf-8"))))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def parse_tree_args(words: list[str]) -> dict:
+    """`[resume <id> | list] [--split] [--json] [--max-usd N] [--max-tokens N] <goal…>` -> options; ValueError on misuse."""
+    opts: dict = {"split": False, "json": False, "max_usd": None, "max_tokens": None, "resume": None, "list": False}
+    rest: list[str] = []
+    it = iter(words)
+    for w in it:
+        if w == "--split":
+            opts["split"] = True
+        elif w == "--json":
+            opts["json"] = True
+        elif w in ("--max-usd", "--max-tokens"):
+            val = next(it, None)
+            try:
+                num = float(val) if w == "--max-usd" else int(val)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                raise ValueError(f"{w} needs a number") from None
+            if num <= 0:
+                raise ValueError(f"{w} must be above 0")
+            opts["max_usd" if w == "--max-usd" else "max_tokens"] = num
+        else:
+            rest.append(w)
+    if rest[:1] == ["resume"]:
+        if len(rest) != 2:
+            raise ValueError("usage: tree resume <id>")
+        opts["resume"] = rest[1]
+    elif rest == ["list"]:
+        opts["list"] = True
+    else:
+        opts["goal"] = " ".join(rest).strip()
+        if not opts["goal"]:
+            raise ValueError("usage: tree [--split] [--max-usd N] [--max-tokens N] <goal> | tree resume <id> | tree list")
+    return opts
