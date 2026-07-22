@@ -33,7 +33,9 @@ test('/api/rat/exec: a command that hangs says it timed out and leaves no proces
   const runner = { bin: slow, baseArgs: ['-m', 'rat'], label: 'slow' };
   const app = express();
   app.use(express.json());
-  registerRatCoreExecutionRoutes(app, runner, createRatCoreExecutors(runner, true), { execTimeoutMs: 800 });
+  // 3 s, not less: under a parallel `npm test` the shell can take most of a second to start, and a timeout that
+  // kills it before it writes child.pid fails the test for the wrong reason (ENOENT on the pid file).
+  registerRatCoreExecutionRoutes(app, runner, createRatCoreExecutors(runner, true), { execTimeoutMs: 3000 });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
