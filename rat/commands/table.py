@@ -32,6 +32,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/status", "agents, quota and chats at a glance"),
     ("/ps", "working chats and the agent processes behind them"),
     ("/diff", "the last turn's diff, or the working tree's"),
+    ("/branch", "show current and local git branches, or switch (/branch [name])"),
     ("/do", "act on the last reply: set a key, run a command, edit a file, open a link (/do N)"),
     ("/env", "project .env: list keys · set KEY (hidden) · rm KEY · edit"),
     ("/open", "open a changed file in $EDITOR (/open N, or path[:line])"),

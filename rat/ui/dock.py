@@ -487,7 +487,9 @@ def _dock_repo_row(
         loc += f" {C_MUTED}[{chat_tag(chat_id)}]{RESET}"
     if not branch:
         return loc
-    row = f"{loc} {C_MUTED}⎇ {branch}{RESET}"
+    b_col = f"{C_OK}" if branch in ("main", "master") else f"{C_WARN}{BOLD}"
+    b_flag = "" if branch in ("main", "master") else " !"
+    row = f"{loc} {b_col}⎇ {branch}{b_flag}{RESET}"
     ch = _cached_git_changes(cwd)
     if ch is None:
         return row

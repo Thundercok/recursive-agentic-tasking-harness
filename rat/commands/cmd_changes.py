@@ -514,6 +514,56 @@ def _cmd_steps(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+@command("/branch", "/br", args=("/branch",))
+def _cmd_branch(line: str, ctx: CommandContext) -> CommandResult | None:
+    parts = line.split(None, 1)
+    target = parts[1].strip() if len(parts) > 1 else ""
+    root = git_toplevel(ctx.cwd)
+    if root is None:
+        print(f"{C_MUTED}  not a git repository{RESET}")
+        return CommandResult()
+    if target:
+        proc = subprocess.run(
+            ["git", "checkout", target],
+            cwd=str(root),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
+            print(f"{C_ERROR}  checkout failed: {err}{RESET}")
+            return CommandResult()
+        print(f"{C_OK}  ✓ switched to branch {BOLD}{target}{RESET}")
+        return CommandResult()
+    cur_p = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=str(root),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    cur = cur_p.stdout.strip() if cur_p.returncode == 0 else "unknown"
+    color = C_OK if cur in ("main", "master") else C_WARN
+    note = "" if cur in ("main", "master") else f"  {C_WARN}(not on main){RESET}"
+    print(f"  {C_MUTED}branch:{RESET} {color}{BOLD}{cur}{RESET}{note}")
+    br_p = subprocess.run(
+        ["git", "branch", "--format=%(refname:short)"],
+        cwd=str(root),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if br_p.returncode == 0:
+        for b in (ln.strip() for ln in br_p.stdout.splitlines() if ln.strip()):
+            mark = f"{color}*{RESET}" if b == cur else " "
+            print(f"  {mark} {b}")
+    return CommandResult()
+
+
 @command("/apply", "/ap")
 def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
     wt_info = ctx.sessions.get_last_worktree(ctx.cwd, ctx.chat_id)
@@ -522,7 +572,8 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     wt_path, wt_branch, wt_diff = wt_info
     nf, ins, dels = diff_stats(wt_diff)
-    print(f"  {C_ACCENT}worktree {wt_branch}:{RESET} {nf} file(s) {C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}")
+    wt_label = wt_branch or "detached"
+    print(f"  {C_ACCENT}worktree {wt_label}:{RESET} {nf} file(s) {C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}")
     _print_color_diff(clip_diff(wt_diff, 4000))  # a bare [:4000] cut it with no word before "Apply?"
     if input("  Apply this patch to working tree? [y/N] ").strip().lower() == "y":
         from rat.hooks import run_hooks

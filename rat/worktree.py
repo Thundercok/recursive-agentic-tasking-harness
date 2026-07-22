@@ -38,9 +38,8 @@ class TaskWorktree:
 
 
 def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", parent_dir: Path | None = None) -> TaskWorktree:
-    """Create an isolated detached/branched git worktree for `task_id`."""
+    """Create an isolated detached git worktree for `task_id` without creating a new branch."""
     safe_id = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in task_id)
-    branch = f"rat-task/{safe_id}"
     base_dir = parent_dir if parent_dir is not None else (repo_root / ".rat_worktrees")
     base_dir.mkdir(parents=True, exist_ok=True)
     if parent_dir is None:
@@ -50,11 +49,11 @@ def create_worktree(repo_root: Path, task_id: str, base_ref: str = "HEAD", paren
     if base_ref == "HEAD" and has_commit(repo_root) is False:
         raise RuntimeError("This git repository has no commit yet, and a worktree needs one to branch from: "
                            "commit once, then try again.")
-    proc = _run_git(repo_root, "worktree", "add", "-b", branch, str(wt_path), base_ref)
+    proc = _run_git(repo_root, "worktree", "add", "--detach", str(wt_path), base_ref)
     if proc.returncode != 0:
         why = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
         raise RuntimeError(f"Could not create a worktree for this task: {why}")
-    return TaskWorktree(repo_root=repo_root, path=wt_path, branch=branch)
+    return TaskWorktree(repo_root=repo_root, path=wt_path, branch="")
 
 
 def has_commit(workdir: Path) -> bool | None:
@@ -105,7 +104,7 @@ def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
     if wt.path.exists():
         shutil.rmtree(wt.path, ignore_errors=True)
     _run_git(wt.repo_root, "worktree", "prune")
-    if delete_branch:
+    if delete_branch and wt.branch:
         _run_git(wt.repo_root, "branch", "-D", wt.branch)
 
 

@@ -69,7 +69,12 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     eff_part = ""
     turns_part = f" {C_MUTED}· {n_turns}t{RESET}" if n_turns else ""
 
-    branch_s = f" {C_MUTED}⎇ {branch}{RESET}" if branch else ""
+    if branch:
+        b_col = f"{C_OK}" if branch in ("main", "master") else f"{C_WARN}{BOLD}"
+        b_flag = "" if branch in ("main", "master") else " !"
+        branch_s = f" {b_col}⎇ {branch}{b_flag}{RESET}"
+    else:
+        branch_s = ""
     tag = chat_tag(chat_id)
     left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{RESET} {C_BRIGHT}{BOLD}{ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
     right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
