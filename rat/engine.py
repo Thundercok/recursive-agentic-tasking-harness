@@ -628,6 +628,8 @@ class WakeupEngine:
         router = self.router
         if router.mode() == "order":
             return
+        if outcome.result.stopped_reason == "turn_cap":  # RAT's own budget stopped it: says nothing about the lane
+            return
         tier = getattr(decision, "task_tier", "") or (classify_task(prompt).tier if prompt else "routine")
         ok = (
             outcome.result.exit_code == 0

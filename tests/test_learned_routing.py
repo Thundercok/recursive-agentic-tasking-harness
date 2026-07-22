@@ -429,3 +429,13 @@ def test_engine_adds_github_block_only_to_github_prompts(tmp_path: Path, monkeyp
     assert "[GITHUB]" not in prompts[-1]
     eng.execute_chat_turn("write the PR description", root, "c1", st)
     assert "[GITHUB] Thundercok/agent-p · branch main" in prompts[-1]
+
+
+def test_turn_cap_stop_teaches_the_router_nothing(tmp_path: Path) -> None:
+    """RAT's own budget stopped the run (exit -9): not evidence that the lane fails."""
+    eng = _engine(tmp_path)
+    res = AgentResult(stdout="", stderr="", exit_code=-9, diff="", agent_name="claude", tokens=30_000,
+                      stopped_reason="turn_cap", stopped_detail="turn token cap 120,000 reached")
+    out = TurnOutcome("t", res, VerificationReport(status="rejected", exit_code=-9), tmp_path, "")
+    eng._learn_from_turn(RouteDecision("claude", "t", (), task_tier="routine"), "claude", None, out, "p", "k")
+    assert "routine|claude" not in eng.router.arms

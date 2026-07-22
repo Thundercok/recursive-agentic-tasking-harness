@@ -249,6 +249,30 @@ def _entry_fields(entry: Any) -> tuple[str, dict[str, Any], bool]:
     )
 
 
+# Prompts RAT writes itself (ladder continue/escalate, job notices) or that name no procedure (acks, bare pastes,
+# questions): a trace under them is not a reusable skill. Dec 2026: "Continue the same task..." x15, "OK", "go".
+_AUTO_PROMPT_RE = re.compile(
+    r"^\s*(?:Continue the same task from where you stopped|\[JOB [0-9a-f]+ finished|<pasted id=[0-9a-f]+>\s*$)"
+    r"|\[Escalated from [^\]]*\]",
+    re.IGNORECASE | re.MULTILINE,
+)
+_ACK_WORDS = frozenset({"ok", "okay", "k", "go", "yes", "y", "no", "n", "sure", "yep", "yeah", "aight", "continue",
+                        "thanks", "thx", "done", "next", "proceed", "do", "it", "that", "this", "please", "pls"})
+
+
+def is_skill_prompt(prompt: str) -> bool:
+    """True when `prompt` asks for a task whose tool steps are worth reusing: not RAT's own follow-up prompts, not an
+    ack ("OK", "go"), a bare paste or a question."""
+    text = str(prompt or "").strip()
+    if not text or _AUTO_PROMPT_RE.search(text):
+        return False
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if first.endswith("?"):
+        return False
+    words = [w for w in re.findall(r"[^\W\d_]+", first.lower()) if w not in _ACK_WORDS]
+    return len(words) >= 2
+
+
 def skills_path_for(workdir: Path, cfg: WakeupConfig | None = None) -> Path:
     c = cfg or load_config()
     resolved = str(workdir.resolve())
@@ -266,7 +290,7 @@ def extract_skill(
     max_steps: int = 12,
 ) -> Skill | None:
     """Build a Skill from a verified run's successful tool trace steps, or None if ineligible."""
-    if verdict != "verified" or not trace:
+    if verdict != "verified" or not trace or not is_skill_prompt(prompt):
         return None
     steps: list[SkillStep] = []
     kw: set[str] = _tokenize(prompt)
@@ -411,6 +435,8 @@ def match_skills(
         return []
     scored: list[tuple[float, Skill]] = []
     for skill in load_skills(path):
+        if not is_skill_prompt(skill.title):  # stored before the filter existed
+            continue
         hay = set(skill.keywords) | _tokenize(skill.title)
         if not hay:
             continue

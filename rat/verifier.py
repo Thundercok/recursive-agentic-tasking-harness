@@ -90,7 +90,10 @@ _FILE_EDIT_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 # a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
-_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_./-])(\d+(?:\.\d+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])")
+# "19,344" is one number (thousands separators), found in a log as "19,344" or "19344"; "#111110" is a color, not a number
+_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9_./#-])(\d{1,3}(?:,\d{3})+(?![\d])|\d+(?:\.\d+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])"
+)
 
 # dates, times and percents are read off a screen or a calendar, not off a tool log: not checked as numbers
 _SOFT_NUMBER_RE = re.compile(
@@ -98,6 +101,7 @@ _SOFT_NUMBER_RE = re.compile(
     r"|\b\d{1,2}:\d{2}(?::\d{2})?\b"  # 14:05
     r"|\b(?:19|20)\d{2}\b"  # a year
     r"|\d+(?:\.\d+)?\s?%"  # 100%, 61.5 %
+    r"|(?:\b(?:about|around|roughly|approximately|approx\.?|nearly|almost)\s+|~\s?)\d[\d,]*(?:\.\d+)?"  # estimates
 )
 
 _LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the item number is not a claim
@@ -105,8 +109,15 @@ _LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the ite
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _EDIT_VERB = r"(?:edit|modif|updat|chang|touch|creat|delet|remov|writ|wrot|sav|patch|fix)"
 # "I did not modify x.py", "No changes were made to x.py": a statement of what was left alone.
-_NEGATED_EDIT_RE = re.compile(rf"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b)[^.;]{{0,40}}?\b{_EDIT_VERB}|\bno\s+(?:changes?|edits?)\b",
+# "Editing x.md was blocked, so I could not add it", "x.py is not in the diff": the edit did not happen.
+_NEGATED_EDIT_RE = re.compile(rf"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b)[^.;]{{0,40}}?\b{_EDIT_VERB}|\bno\s+(?:changes?|edits?)\b"
+                              r"|\b(?:blocked|denied|refused|unable\s+to|could\s+not|couldn't|cannot|can't)\b"
+                              r"|\bnot\s+in\s+the\s+diff\b",
                               re.IGNORECASE)
+# "Want me to run pytest to confirm the test passes?": an offer or a question asserts nothing.
+_QUESTION_RE = re.compile(r"\?[\s*_`)\]]*$")
+# Lines that assert nothing done: the ladder's ESCALATE / SELF_VERIFY protocol, and plans ("I'll set X in y.py").
+_NOT_A_CLAIM_RE = re.compile(r"^\W*(?:ESCALATE|SELF_VERIFY)\s*:|\bI(?:'ll|\u2019ll|\s+will)\b")
 # Advice to the user ("To fix it, update x.py", "You could edit x.py", "- Change app.py to ..."): nothing was claimed.
 _ADVICE_RE = re.compile(
     r"^(?:[-*+]\s+|\d+[.)]\s+)?(?:(?:to|if)\b[^,]{0,80},\s*)?(?:then\s+|just\s+)?"
@@ -118,7 +129,7 @@ _ADVICE_RE = re.compile(
 
 
 _NEGATION_LEAD_RE = re.compile(
-    r"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b|\bno\b)[^,.;]{0,30}$",
+    r"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b|\bno\b|\bnothing\b|\bnone\b)[^,.;]{0,30}$",
     re.IGNORECASE,
 )
 _EXTERNAL_ACTION_CHECKS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
@@ -317,6 +328,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     has_raw_test_fail = last_run == "fail" or (result.exit_code != 0)
 
     for claim in _claim_lines(result.reported_claims):
+        if _QUESTION_RE.search(claim) or _NOT_A_CLAIM_RE.search(claim):
+            continue
         # (a) Test-pass claim check
         if _TEST_CLAIM_RE.search(claim):
             if has_raw_test_fail:
@@ -338,7 +351,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
 
         # (c) Numbers in claim must appear in raw logs
         for num in _NUMBER_RE.findall(_SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))):
-            if not re.search(rf"(?<![0-9.]){re.escape(num)}(?!\d|\.\d)", number_log):
+            if not any(re.search(rf"(?<![0-9.]){re.escape(form)}(?!\d|\.\d)", number_log)
+                       for form in dict.fromkeys((num, num.replace(",", "")))):
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")
 

@@ -20,6 +20,7 @@ from rat.adapters.base import (
     AgentResult,
     Budget,
     ToolLoopGuard,
+    billable_tokens_from_usage,
     drain_stderr,
     emit_tool_hook,
     line_diff_counts,
@@ -144,6 +145,7 @@ class _ModelCalls:
 
     def __init__(self) -> None:
         self._usage: dict[str, int] = {}
+        self._billable: dict[str, int] = {}
         self._unmetered: set[str] = set()
         self._anon = 0
 
@@ -158,12 +160,21 @@ class _ModelCalls:
         if isinstance(usage, dict):
             self._unmetered.discard(key)
             self._usage[key] = _context_size(usage)[0] or 0
+            self._billable[key] = billable_tokens_from_usage(usage) or 0
         elif key not in self._usage:
             self._unmetered.add(key)
 
     @property
     def total(self) -> int | None:
         return sum(self._usage.values()) if self._usage else None
+
+    @property
+    def billable(self) -> int | None:
+        """Uncached-equivalent burn (cache reads at 0.1x): what the turn cap measures, as on the agy lane.
+
+        Claude Code resends ~25k tokens of system prompt and tools as cache reads on every call; counting them in full
+        stopped routine turns after ~5 tool calls."""
+        return sum(self._billable.values()) if self._billable else None
 
     @property
     def unmetered(self) -> int:
@@ -474,7 +485,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                             if c_tok:
                                 tokens, cache_read = c_tok, c_read
                                 context = c_tok
-                        cap_note = turn_cap_hit(budget, calls.total or tokens or 0, calls.count)
+                        cap_note = turn_cap_hit(budget, calls.billable or 0, calls.count)
                         if cap_note:
                             stopped_reason, stopped_detail = "turn_cap", cap_note
                             terminate_process_group(proc)

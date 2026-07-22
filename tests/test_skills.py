@@ -282,3 +282,32 @@ def test_extract_stream_tool_trace_claude_and_agy() -> None:
     assert a_skill is not None
     assert len(a_skill.steps) == 1
     assert a_skill.steps[0].args_hint == {"cmd": "pytest -q"}
+
+
+def test_auto_prompts_acks_and_pastes_never_become_skills(tmp_path: Path) -> None:
+    """Dec 2026 log: "Continue the same task..." (x15), "OK", "go", job notices and bare pastes filled the library and
+    were injected into every prompt as VERIFIED SKILLS."""
+    from rat.model_ladder import CONTINUE_PROMPT
+
+    trace = [ToolTraceEntry(1, "run_command", {"cmd": "pytest -q"}, True, "1 passed", 0.2)]
+    junk = [
+        CONTINUE_PROMPT,
+        "[JOB 148419f7 finished: exit 0 after 1.5 min]\nFull log: /x.log\n\nContinue the task.",
+        "fix it\n\n[Escalated from haiku: evidence lacks tracebacks]",
+        "<pasted id=0af472>",
+        "OK", "go", "sure", "yes", "aight, do we have anything left?",
+    ]
+    for prompt in junk:
+        assert extract_skill(prompt, trace, verdict="verified") is None, prompt
+    assert extract_skill("run the verifier tests", trace, verdict="verified") is not None
+
+
+def test_junk_skills_already_stored_are_not_matched(tmp_path: Path) -> None:
+    from rat.model_ladder import CONTINUE_PROMPT
+    from rat.skills import Skill, SkillStep, atomic_write_json
+
+    path = tmp_path / "skills.json"
+    bad = Skill(skill_id="aaa", title=CONTINUE_PROMPT, keywords=["pytest", "tests", "run"],
+                steps=[SkillStep(tool="Bash", args_hint={"cmd": "pytest -q"}, ok=True)], verified_count=15)
+    atomic_write_json(path, {"skills": [bad.to_dict()]})
+    assert match_skills("run pytest tests", path) == []

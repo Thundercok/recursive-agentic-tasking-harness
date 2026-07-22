@@ -71,7 +71,10 @@ def log_agent_call(
         cost_source = "table" if cost_usd is not None else ""
     reject_reason = ""
     if verdict.status == "rejected":
-        reject_reason = (verdict.summary or "").strip() or (f"exit={res.exit_code}" if res.exit_code else "rejected")
+        if res.stopped_reason:  # RAT stopped it (cap, loop guard): the kill signal is ours, not the agent's failure
+            reject_reason = f"stopped by {res.stopped_reason}: {res.stopped_detail or ''}".rstrip(": ")
+        else:
+            reject_reason = (verdict.summary or "").strip() or (f"exit={res.exit_code}" if res.exit_code else "rejected")
     append_entry(
         cfg.runlog_file,
         RunLogEntry(

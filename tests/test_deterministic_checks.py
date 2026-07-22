@@ -106,6 +106,21 @@ def test_log_agent_call_records_reject_reason(tmp_path):
     assert entries[0].reject_reason.strip() != ""
 
 
+def test_cap_stop_reject_reason_names_the_cap_not_the_kill_signal(tmp_path):
+    """A run RAT stopped at its turn cap dies by SIGKILL; the runlog must say it was the cap."""
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    cfg.raw_dir.mkdir(parents=True, exist_ok=True)
+    res = AgentResult(agent_name="claude_code", agent_version="2", exit_code=-9, stdout="", stderr="", diff="",
+                      tokens=30_000, wall_seconds=15.0, stopped_reason="turn_cap",
+                      stopped_detail="turn token cap 120,000 reached (~141,999 tok)")
+    log_agent_call(cfg, WorkspaceStore(cfg), task_id="t-cap", agent="claude", prompt="go", workdir=tmp_path, res=res,
+                   verdict=VerificationReport(status="rejected", exit_code=-9), resp_text="",
+                   budget=Budget(max_steps=5, max_seconds=60), eff_model="sonnet", meta={})
+    reason = read_entries(cfg.runlog_file)[0].reject_reason
+    assert reason.startswith("stopped by turn_cap: turn token cap 120,000")
+    assert "SIGKILL" not in reason
+
+
 def test_no_duplicated_agy_stream_reducer_in_rat():
     """Only rat/adapters/agy.py may reduce agy stream-json events; other lanes must use AgyStreamReducer."""
     allowed = ROOT / "rat" / "adapters" / "agy.py"
