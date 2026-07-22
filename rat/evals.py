@@ -218,7 +218,7 @@ def _tree(engine, agent: str, task: EvalTask, ws: Path) -> None:
     from rat.tree import run_tree
 
     engine.store.set_check_cmd(ws, _cmd(task.project_check) if task.project_check else None)
-    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent)
+    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent, quota_floor=False)  # measure, never pause
 
 
 VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree}

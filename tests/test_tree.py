@@ -501,3 +501,102 @@ def test_planner_falls_back_when_agy_is_missing_unhealthy_or_a_planner_is_named(
     named = _AgyEngine(tmp_path)
     T.engine_hooks(named, tmp_path, planner="codex").call("p", "planner", "plan", {})
     assert [e.seen[0][0] for e in (eng, sick, named)] == ["claude", "claude", "codex"]
+
+
+# ── needs you: the cap and the quota floor ──────────────────────────────────
+
+def _asker(*answers):
+    asked: list[tuple[str, str]] = []
+    it = iter(answers)
+
+    def ask(kind, question):
+        asked.append((kind, question))
+        return next(it)
+
+    return ask, asked
+
+
+def test_at_the_cap_the_tree_asks_and_a_yes_doubles_the_cap_and_goes_on(tmp_path):
+    # direct ($0.30, check fails) -> cap $0.25 reached: ask -> $0.50 -> plan ($0.60) -> ask -> $1.00 -> leaf -> done
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False, True]}, cost=0.30)
+    ask, asked = _asker(True, True)
+    hooks = fake.hooks()
+    hooks.ask = ask
+    t = new_tree("fix", tmp_path, "pytest -q", max_usd=0.25)
+    events: list[dict] = []
+    TreeRun(t, hooks, tmp_path / "state", on_event=events.append).run()
+    assert t.status == "done", t.reason
+    assert [k for k, _ in asked] == ["budget", "budget"] and "Double the cap" in asked[0][1]
+    assert t.budget.max_usd == 1.0
+    kinds = [e["kind"] for e in events]
+    assert kinds.index("needs_you") < kinds.index("answered") < kinds.index("budget_raised") < kinds.index("plan_end")
+    needs = next(e for e in events if e["kind"] == "needs_you")
+    assert needs["status"] == "needs_you" and needs["tree_status"] == "needs_you" and needs["ask"] == "budget"
+    assert t.root.status == "failed"  # the node got its own status back after the question
+
+
+def test_at_the_cap_a_no_stops_the_tree_and_without_an_asker_it_stops_at_once(tmp_path):
+    for ask in (lambda k, q: False, None):
+        fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False]}, cost=0.30)
+        hooks = fake.hooks()
+        hooks.ask = ask
+        t = new_tree("fix", tmp_path, "pytest -q", max_usd=0.25)
+        TreeRun(t, hooks, tmp_path / "state").run()
+        assert t.status == "stopped" and "dollar cap" in t.reason
+        assert fake.roles() == ["leaf"]  # the direct attempt only; the plan call was never made
+
+
+class Floor(Fake):
+    """The first build call finds its lane under the quota floor; a call with over_floor=True runs."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.metas: list[dict] = []
+
+    def call(self, prompt, role, mode, meta):
+        self.metas.append(dict(meta))
+        if not meta.get("over_floor") and len(self.metas) == 1:
+            return CallResult(text="", ok=False, blocked="claude quota is under the 15% floor (7d 9% left)",
+                              lane="claude")
+        res = super().call(prompt, role, mode, meta)
+        res.lane = "claude"
+        return res
+
+
+def test_under_the_quota_floor_without_an_asker_the_tree_pauses_and_resume_runs_it(tmp_path):
+    fake = Floor(checks={"pytest -q": [True]})
+    t, events = run(fake, tmp_path)
+    assert t.status == "paused" and "15% floor" in t.reason
+    assert fake.calls == [] and t.budget.calls == 0  # nothing ran, nothing charged
+    t2 = T.load_tree(tmp_path / "state", t.id)
+    TreeRun(t2, fake.hooks(), tmp_path / "state").run()
+    assert t2.status == "done", t2.reason
+    assert t2.root.lane == "claude" and t2.root.calls == 1
+
+
+def test_under_the_quota_floor_a_yes_runs_the_call_past_the_floor(tmp_path):
+    fake = Floor(checks={"pytest -q": [True]})
+    ask, asked = _asker(True)
+    hooks = fake.hooks()
+    hooks.ask = ask
+    t = new_tree("fix", tmp_path, "pytest -q")
+    TreeRun(t, hooks, tmp_path / "state").run()
+    assert t.status == "done", t.reason
+    assert [k for k, _ in asked] == ["quota"] and "Run this call anyway?" in asked[0][1]
+    assert fake.metas[-1].get("over_floor") is True
+
+
+def test_quota_floor_reason_names_the_pool_what_is_left_and_when_it_reopens(monkeypatch):
+    from rat import quota_screen
+
+    q = quota_screen.PoolQuota(pool="claude", d7_rem=9.0, h5_rem=80.0, source="exact", age_s=10, spent_tokens=0,
+                               d7_reset_in=2 * 86400.0, h5_reset_in=3600.0, h5_reset_exact=True, eta_s=None,
+                               lanes=("claude",), floor=15)
+    monkeypatch.setattr(quota_screen, "build_quota_report", lambda store, cfg: [q])
+    eng = SimpleNamespace(store=None, cfg=None)
+    why = T.quota_floor_reason(eng, "claude")
+    assert why.startswith("claude quota is under the 15% floor") and "7d 9% left" in why and "reopens in 2d" in why
+    assert T.quota_floor_reason(eng, "ollama") == ""  # no quota, never blocked
+    ok = quota_screen.PoolQuota(**{**q.__dict__, "d7_rem": 60.0})
+    monkeypatch.setattr(quota_screen, "build_quota_report", lambda store, cfg: [ok])
+    assert T.quota_floor_reason(eng, "claude") == ""

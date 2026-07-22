@@ -8,7 +8,10 @@
                                                 -> the root check runs on the original goal: only it makes the
                                                    tree "done"
 
-Every tree has a dollar and a token cap, checked before each model call. The tree is saved after every change, and
+Every tree has a dollar and a token cap, checked before each model call, and each call is refused while its lane's
+quota is under the floor (`RAT_QUOTA_FLOOR_PCT`). With an `ask` hook (the shell) the tree then waits for the user:
+the node shows "needs you" until they raise the cap or run past the floor; without one (`rat tree`, `rat eval`) a cap
+stops the tree and the floor pauses it, both resumable. The tree is saved after every change, and
 every change is appended to the tree's event log, so `rat tree resume <id>` continues without rerunning a finished
 leaf. A leaf is handed its goal, its files, a diff summary of the leaves it depends on and the exact error lines of
 its last failure: never a transcript.
@@ -33,8 +36,8 @@ from jsonschema import Draft202012Validator
 
 from rat.jsonio import atomic_write_json
 
-TreeStatus = str  # running | done | failed | unverified | stopped | cancelled
-NodeStatus = str  # waiting | running | done | failed | skipped
+TreeStatus = str  # running | needs_you | done | failed | unverified | stopped | paused | cancelled
+NodeStatus = str  # waiting | running | needs_you | done | failed | skipped
 
 DEFAULT_MAX_USD = 2.0
 DEFAULT_MAX_TOKENS = 4_000_000
@@ -126,6 +129,7 @@ class Node:
     calls: int = 0
     seconds: float = 0.0
     model: str = ""
+    lane: str = ""  # the agent lane its last call ran on: decides whether it is billed in tokens of a quota or dollars
 
     @property
     def depth(self) -> int:
@@ -263,6 +267,20 @@ class TreeBudget:
             self.warned.extend(crossed)
             return crossed
 
+    def raise_cap(self) -> str:
+        """Double whichever cap was reached (the user approved going on); returns the new caps, one line."""
+        with self._lock:
+            if self.spent_usd >= self.max_usd:
+                self.max_usd = round(self.max_usd * 2, 2)
+            if self.spent_tokens >= self.max_tokens:
+                self.max_tokens *= 2
+            self.warned = [w for w in self.warned if self._pct() >= w]
+            return f"${self.max_usd:.2f}, {self.max_tokens:,} tokens"
+
+    def _pct(self) -> float:
+        return max(self.spent_usd / self.max_usd if self.max_usd > 0 else 1.0,
+                   self.spent_tokens / self.max_tokens if self.max_tokens > 0 else 1.0) * 100
+
     def to_dict(self) -> dict:
         with self._lock:
             return {k: v for k, v in asdict(self).items()}
@@ -365,6 +383,8 @@ class CallResult:
     error: str = ""  # why it was not ok
     cancelled: bool = False
     model: str = ""
+    lane: str = ""
+    blocked: str = ""  # the call was not made: its lane's quota is under the floor (why, one line)
 
 
 @dataclass
@@ -377,11 +397,13 @@ class CheckOutcome:
 @dataclass
 class Hooks:
     """What the tree needs from the outside world. `call(prompt, role, mode, meta)`: one model call;
-    `check(cmd)`: run a shell check in the workdir; `snapshot()`/`diff(a, b)`: git state, for diff summaries."""
+    `check(cmd)`: run a shell check in the workdir; `snapshot()`/`diff(a, b)`: git state, for diff summaries;
+    `ask(kind, question)`: block until the user approves (True) or declines; None means nobody can be asked."""
     call: Callable[[str, str, str, dict], CallResult]
     check: Callable[[str], CheckOutcome]
     snapshot: Callable[[], str | None] = lambda: None
     diff: Callable[[str, str], str] = lambda a, b: ""
+    ask: Callable[[str, str], bool] | None = None
 
 
 _CALL_SCOPE: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("rat_tree_call", default={})
@@ -510,7 +532,7 @@ class TreeRun:
         trees_dir(self.state_dir).mkdir(parents=True, exist_ok=True)
         atomic_write_json(tree_file(self.state_dir, self.tree.id), self.tree.to_dict())
 
-    def emit(self, kind: str, node: Node | None = None, detail: str = "") -> None:
+    def emit(self, kind: str, node: Node | None = None, detail: str = "", **extra) -> None:
         with self._lock:
             self.tree.seq += 1
             ev = {"seq": self.tree.seq, "t": round(time.time(), 3), "tree": self.tree.id, "kind": kind,
@@ -518,7 +540,7 @@ class TreeRun:
                   "depth": node.depth if node else 0, "goal": _clip(node.goal, 160) if node else "",
                   "status": node.status if node else self.tree.status, "detail": detail,
                   "tree_status": self.tree.status, "phase": self.tree.phase,
-                  "spent_usd": self.tree.budget.spent_usd, "calls": self.tree.budget.calls}
+                  "spent_usd": self.tree.budget.spent_usd, "calls": self.tree.budget.calls, **extra}
             self.save()
             fp = events_file(self.state_dir, self.tree.id)
             with fp.open("a", encoding="utf-8") as fh:
@@ -538,7 +560,7 @@ class TreeRun:
             t.phase = "plan" if not t.nodes else "leaves"
         t.status, t.reason = "running", ""
         for n in [t.root, *t.nodes]:
-            if n.status == "running":  # a crash or cancel mid-call: that call's work is redone
+            if n.status in ("running", "needs_you"):  # a crash or cancel mid-call: that call's work is redone
                 n.status = "waiting"
         self.emit("tree_start" if t.seq == 0 else "tree_resume", detail=_clip(t.goal, 160))
         try:
@@ -558,17 +580,41 @@ class TreeRun:
     def _cancelled(self) -> bool:
         return bool(self.cancel_event is not None and self.cancel_event.is_set())
 
+    def _ask(self, node: Node, kind: str, question: str) -> bool:
+        """Wait for the user ("needs you" on the node and the tree); False at once when nobody can be asked."""
+        if self.hooks.ask is None:
+            return False
+        before, tree_before = node.status, self.tree.status
+        node.status, self.tree.status = "needs_you", "needs_you"
+        self.emit("needs_you", node, question, ask=kind)
+        try:
+            yes = bool(self.hooks.ask(kind, question))
+        finally:
+            node.status, self.tree.status = before, tree_before
+        if self._cancelled():
+            raise _Stop("cancelled", "cancelled")
+        self.emit("answered", node, "approved" if yes else "declined", ask=kind)
+        return yes
+
     def _call(self, node: Node, role: str, mode: str, prompt: str) -> CallResult:
         if self._cancelled():
             raise _Stop("cancelled", "cancelled")
         if (why := self.tree.budget.stop_reason()) is not None:
-            raise _Stop("stopped", why)
+            if not self._ask(node, "budget", f"{why}. Double the cap and go on?"):
+                raise _Stop("stopped", why)
+            self.emit("budget_raised", node, f"cap now {self.tree.budget.raise_cap()}")
         meta = {"tree_id": self.tree.id, "node_id": node.id,
                 "parent_id": "" if node.id == "root" else (node.parent or "root"), "role": role}
         token = _CALL_SCOPE.set(meta)
-        t0 = time.monotonic()
         try:
+            t0 = time.monotonic()
             res = self.hooks.call(prompt, role, mode, dict(meta))
+            if res.blocked:
+                if not self._ask(node, "quota", f"{res.blocked}. Run this call anyway?"):
+                    node.lane = res.lane or node.lane
+                    raise _Stop("paused", res.blocked)
+                t0 = time.monotonic()
+                res = self.hooks.call(prompt, role, mode, dict(meta, over_floor=True))
         finally:
             _CALL_SCOPE.reset(token)
         node.calls += 1
@@ -576,6 +622,7 @@ class TreeRun:
         node.cost_usd = round(node.cost_usd + (res.cost_usd or 0.0), 6)
         node.tokens += res.tokens or 0
         node.model = res.model or node.model
+        node.lane = res.lane or node.lane
         for pct in self.tree.budget.charge(res.cost_usd, res.tokens):
             b = self.tree.budget
             self.emit("budget_warning", node,
@@ -770,11 +817,33 @@ def default_planner(engine, prompt: str) -> str:
     return engine.choose_agent(prompt=prompt).agent
 
 
+def quota_floor_reason(engine, lane: str, model: str | None = None) -> str:
+    """Why `lane` should not spend now: its pool is under the quota floor or used up; "" when it may (or when the
+    lane has no quota, or nothing is known)."""
+    try:
+        from rat.lanes import quota_pool
+        from rat.quota_screen import build_quota_report, fmt_duration
+
+        pool = quota_pool(lane, model)
+        if not pool:
+            return ""
+        q = next((x for x in build_quota_report(engine.store, engine.cfg) if x.pool == pool), None)
+        if q is None or q.status not in ("low", "blocked"):
+            return ""
+        left = " · ".join(f"{w} {v:.0f}% left" for w, v in (("7d", q.d7_rem), ("5h", q.h5_rem)) if v is not None)
+        reopen = q.d7_reset_in if (q.d7_rem is not None and q.d7_rem < q.floor) else q.h5_reset_in
+        when = f", reopens in {fmt_duration(reopen)}" if reopen is not None else ""
+        return f"{pool} quota is under the {q.floor}% floor ({left}{when})"
+    except Exception:  # noqa: BLE001 - an unreadable quota file never blocks work
+        return ""
+
+
 def engine_hooks(engine, workdir: Path, planner: str | None = None, builder: str | None = None,
-                 cancel_event: threading.Event | None = None, check_timeout: float | None = None) -> Hooks:
+                 cancel_event: threading.Event | None = None, check_timeout: float | None = None,
+                 ask: Callable[[str, str], bool] | None = None, quota_floor: bool = True) -> Hooks:
     """Wire a tree to a `WakeupEngine`: planner calls run in plan mode, leaves in build mode in `workdir` itself.
     After a build call the `on_turn_complete` hooks run, and a failed hook fails the call. Checks run through
-    `verifier.run_check`."""
+    `verifier.run_check`. With `quota_floor`, a call whose lane is under the quota floor is not made (`blocked`)."""
     from rat.hooks import run_hooks
     from rat.verifier import run_check
     from rat.worktree import diff_between, snapshot_tree
@@ -784,6 +853,9 @@ def engine_hooks(engine, workdir: Path, planner: str | None = None, builder: str
     def call(prompt: str, role: str, mode: str, meta: dict) -> CallResult:
         lane = (planner or default_planner(engine, prompt)) if role == "planner" else \
             (builder or engine.choose_agent(prompt=prompt).agent)
+        if quota_floor and not meta.pop("over_floor", False) and (why := quota_floor_reason(engine, lane)):
+            return CallResult(text="", ok=False, blocked=why, lane=lane)
+        meta.pop("over_floor", None)
         kw: dict = {"use_worktree": False, "mode": mode, "call_meta": meta}
         if cancel_event is not None:
             kw["cancel_event"] = cancel_event
@@ -804,21 +876,22 @@ def engine_hooks(engine, workdir: Path, planner: str | None = None, builder: str
                 error = "\n".join(f"hook `{h.name}` failed (exit {h.exit_code}): {h.last_line}" for h in failed)
         return CallResult(text=out.response_text or "", ok=not error and not cancelled, cost_usd=r.cost_usd,
                           tokens=tokens, error=error, cancelled=cancelled,
-                          model=str(getattr(r, "model", "") or lane))
+                          model=str(getattr(r, "model", "") or lane), lane=lane)
 
     def check(cmd: str) -> CheckOutcome:
         res = run_check(cmd, workdir, timeout=timeout)
         return CheckOutcome(passed=res.passed, exit_code=res.exit_code, output=getattr(res, "tail", "") or "")
 
     return Hooks(call=call, check=check, snapshot=lambda: snapshot_tree(workdir),
-                 diff=lambda a, b: diff_between(workdir, a, b))
+                 diff=lambda a, b: diff_between(workdir, a, b), ask=ask)
 
 
 def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str | None = None,
              force_split: bool = False, max_usd: float | None = None, max_tokens: int | None = None,
              planner: str | None = None, builder: str | None = None, on_event=None,
              cancel_event: threading.Event | None = None, state_dir: Path | None = None,
-             hooks: Hooks | None = None) -> Tree:
+             hooks: Hooks | None = None, ask: Callable[[str, str], bool] | None = None,
+             quota_floor: bool = True) -> Tree:
     """The one code path behind `/tree` and `rat tree`: start a tree for `goal`, or resume `resume_id`."""
     state_dir = Path(state_dir or engine.cfg.state_dir)
     if resume_id:
@@ -831,7 +904,8 @@ def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str |
     else:
         check_cmd = engine.store.get_check_cmd(workdir) or ""
         tree = new_tree(goal or "", workdir, check_cmd, force_split, max_usd, max_tokens)
-    hooks = hooks or engine_hooks(engine, workdir, planner=planner, builder=builder, cancel_event=cancel_event)
+    hooks = hooks or engine_hooks(engine, workdir, planner=planner, builder=builder, cancel_event=cancel_event,
+                                  ask=ask, quota_floor=quota_floor)
     return TreeRun(tree, hooks, state_dir, on_event=on_event, cancel_event=cancel_event).run()
 
 
@@ -857,7 +931,7 @@ def task_event_bridge(event_queue, session_key: str, also_call: Callable[[dict],
 
 # ── shared by /tree and `rat tree` ───────────────────────────────────────────
 
-_MARK = {"done": "✓", "failed": "✗", "skipped": "⊘", "waiting": "·", "running": "▸"}
+_MARK = {"done": "✓", "failed": "✗", "skipped": "⊘", "waiting": "·", "running": "▸", "needs_you": "?"}
 
 
 def format_event(ev: dict) -> str | None:
@@ -884,6 +958,12 @@ def format_event(ev: dict) -> str | None:
     if kind == "replan_end":
         return f"{pad}  new {node}: {detail}"
     if kind == "budget_warning":
+        return f"  ! budget: {detail}"
+    if kind == "needs_you":
+        return f"{pad}? {node} needs you: {detail}"
+    if kind == "answered":
+        return f"{pad}  {node}: {detail}"
+    if kind == "budget_raised":
         return f"  ! budget: {detail}"
     if kind == "root_check":
         return f"  root check {detail}"
