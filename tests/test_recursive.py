@@ -173,7 +173,7 @@ def test_engine_callbacks_defaults_planner_to_agy_cheap(tmp_path, monkeypatch):
         def choose_agent(self, prompt="", runtimes=None):
             return SimpleNamespace(agent="agy-gemini")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
             calls.append((lane, mode))
             return SimpleNamespace(
                 response_text='{"action": "do"}',
@@ -208,7 +208,7 @@ def test_engine_callbacks_planner_falls_back_when_agy_missing_or_unhealthy(tmp_p
         def choose_agent(self, prompt="", runtimes=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
             calls.append((lane, mode))
             return SimpleNamespace(response_text='{"action": "do"}')
 
