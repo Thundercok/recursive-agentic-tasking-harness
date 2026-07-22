@@ -76,7 +76,7 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 
 | Variable | What it does | Read in |
 |:---|:---|:---|
-| `RAT_AGENT` | Hooks: the lane that ran the turn. | `rat/turn_verify.py` |
+| `RAT_AGENT` | Hooks: the lane that ran the turn. | `rat/tree.py`, `rat/turn_verify.py` |
 | `RAT_EMIT_EVENTS` | Web Desk: makes `python -m rat` stream its progress as events. | `rat/application.py`, `server/ratCoreExecutors.ts` |
 | `RAT_HOOK_EVENT` | Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`). | `rat/hooks.py` |
 | `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/cli.py`, `rat/jobs.py` |

@@ -1,42 +1,12 @@
-"""Tests for the RecursiveSolver on_event -> RuntimeEvent (TaskEvent) bridge."""
+"""The shell's task roster: TaskEvents from /tree in the event view, the dock, /tasks and the switcher.
+(The bridge that publishes them is tested in test_tree.py.)"""
 from __future__ import annotations
 
-import json
 import queue
 from types import SimpleNamespace
 
-from rat.recursive import RecursiveSolver, task_event_bridge
 from rat.runtime import TaskEvent
 from rat.ui.events import ShellEventView
-
-
-def test_task_event_bridge_emits_typed_events_and_forwards():
-    q: queue.Queue = queue.Queue()
-    seen: list[tuple[str, str]] = []
-    bridge = task_event_bridge(q, "proj::c1", also_call=lambda k, n: seen.append((k, n.goal)))
-
-    def decide(prompt):
-        if "Task: root" in prompt:
-            return json.dumps({"action": "split", "subtasks": ["a"]})
-        return json.dumps({"action": "do"})
-
-    def run(_goal, _ctx):
-        return True, "ok"
-
-    RecursiveSolver(decide, run, on_event=bridge).solve("root")
-
-    events = []
-    while not q.empty():
-        events.append(q.get_nowait())
-    assert all(isinstance(ev, TaskEvent) for ev in events)
-    assert [(ev.event_kind, ev.goal, ev.status) for ev in events] == [
-        ("task", "root", "pending"),
-        ("split", "root", "pending"),
-        ("task", "a", "pending"),
-        ("done", "a", "done"),
-        ("done", "root", "done"),
-    ]
-    assert len(seen) == len(events)
 
 
 def test_shell_event_view_tracks_and_renders_task_events():

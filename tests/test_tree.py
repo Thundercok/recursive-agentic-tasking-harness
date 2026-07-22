@@ -402,3 +402,102 @@ def test_task_event_bridge_publishes_node_events_for_the_roster(tmp_path):
     assert [(e.event_kind, e.goal, e.status) for e in evs if e.goal == "do a"] == [
         ("task", "do a", "pending"), ("done", "do a", "done")]
     assert seen[0] == "tree_start" and seen[-1] == "tree_end"
+
+
+def test_two_failed_leaves_are_each_replanned_alone(tmp_path):
+    fake = Fake(planner=[plan(leaf("A"), leaf("B"), leaf("C", deps=["A", "B"])),
+                         json.dumps({"id": "A", "goal": "A again"}), json.dumps({"id": "B", "goal": "B again"})],
+                leaf_ok=lambda nid, n: nid == "C" or n == 2)
+    t, _ = run(fake, tmp_path, split=True)
+    assert t.status == "done", t.reason
+    assert [(r, nid) for r, nid, _ in fake.calls] == [
+        ("planner", "root"), ("leaf", "A"), ("planner", "A"), ("leaf", "A"),
+        ("leaf", "B"), ("planner", "B"), ("leaf", "B"), ("leaf", "C")]
+
+
+def test_cancel_kills_the_running_leaf_process_group_and_runs_nothing_after(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    from rat.adapters.base import start_cancel_watcher
+
+    cancel = threading.Event()
+    holder: dict = {}
+    fake = Fake(planner=[plan(leaf("long"), leaf("never"))])
+
+    def call(prompt, role, mode, meta):
+        if role == "planner":
+            return fake.call(prompt, role, mode, meta)
+        if meta["node_id"] == "never":
+            holder["never_ran"] = True
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        stop_watch = start_cancel_watcher(proc, cancel)
+        holder["proc"] = proc
+        try:
+            proc.wait(timeout=5)
+        finally:
+            stop_watch.set()
+        return CallResult(text="", ok=proc.returncode == 0, cancelled=cancel.is_set())
+
+    timer = threading.Timer(0.15, cancel.set)
+    timer.start()
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    t0 = time.monotonic()
+    try:
+        TreeRun(t, Hooks(call=call, check=fake.check), tmp_path / "state", cancel_event=cancel).run()
+    finally:
+        timer.cancel()
+    assert time.monotonic() - t0 < 3.0
+    assert holder["proc"].poll() is not None
+    assert "never_ran" not in holder
+    assert t.status == "cancelled" and [n.status for n in t.nodes] == ["waiting", "waiting"]
+
+
+def test_engine_hooks_forward_the_cancel_event(tmp_path):
+    seen = {}
+    eng = _Engine(tmp_path)
+    real = eng.execute_once
+
+    def execute_once(agent, prompt, workdir, **kw):
+        seen["cancel"] = kw.get("cancel_event")
+        return real(agent, prompt, workdir, **kw)
+
+    eng.execute_once = execute_once
+    cancel = threading.Event()
+    T.engine_hooks(eng, tmp_path, builder="claude", cancel_event=cancel).call("x", "leaf", "build", {})
+    assert seen["cancel"] is cancel
+
+
+class _AgyEngine(_Engine):
+    def __init__(self, tmp_path, healthy=True):
+        super().__init__(tmp_path)
+        self.healthy = healthy
+
+    def probe_runtimes(self):
+        return (SimpleNamespace(name="agy-gemini", available=True, healthy=self.healthy),
+                SimpleNamespace(name="claude", available=True, healthy=True))
+
+    def choose_agent(self, prompt="", runtimes=None):
+        return SimpleNamespace(agent="claude")
+
+
+def test_planner_defaults_to_agy_cheap_when_agy_is_healthy(tmp_path, monkeypatch):
+    monkeypatch.setattr(T.shutil, "which", lambda name: "/usr/local/bin/agy" if name == "agy" else None)
+    eng = _AgyEngine(tmp_path)
+    hooks = T.engine_hooks(eng, tmp_path)
+    hooks.call("plan it", "planner", "plan", {})
+    hooks.call("do it", "leaf", "build", {})
+    assert [(a, m) for a, m, _, _ in eng.seen] == [("agy-cheap", "plan"), ("claude", "build")]
+
+
+def test_planner_falls_back_when_agy_is_missing_unhealthy_or_a_planner_is_named(tmp_path, monkeypatch):
+    monkeypatch.setattr(T.shutil, "which", lambda name: None)
+    eng = _AgyEngine(tmp_path)
+    T.engine_hooks(eng, tmp_path).call("p", "planner", "plan", {})
+    monkeypatch.setattr(T.shutil, "which", lambda name: "/usr/local/bin/agy")
+    sick = _AgyEngine(tmp_path, healthy=False)
+    T.engine_hooks(sick, tmp_path).call("p", "planner", "plan", {})
+    named = _AgyEngine(tmp_path)
+    T.engine_hooks(named, tmp_path, planner="codex").call("p", "planner", "plan", {})
+    assert [e.seen[0][0] for e in (eng, sick, named)] == ["claude", "claude", "codex"]

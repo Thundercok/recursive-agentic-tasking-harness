@@ -56,7 +56,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/handoff", "summarize this chat with Ollama and continue in a fresh one"),
     ("/sub", "hand one job to a small subchat; its result lands here (/sub <task>)"),
     ("/brainstorm", "isolated ideation chat in architect mode (/brainstorm [topic · back · promote])"),
-    ("/tree", "solve a task recursively: split, recurse, verify each leaf (/tree <task>)"),
+    ("/tree", "try a task directly; if its check fails, plan once and run the leaves (/tree [--split] <task> | resume <id> | list)"),
     ("/projects", "read-only cross-repo file browser (/projects [id] [path], blocks secrets)"),
     ("/gh", "this project's GitHub repo, latest CI runs and open PRs (in ~/github: every project's repo)"),
     ("/router", "learned routing: /router [stats · order · shadow · learned · fit · reset]"),
