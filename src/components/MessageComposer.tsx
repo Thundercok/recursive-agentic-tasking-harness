@@ -486,7 +486,7 @@ export function MessageComposer({
           {/* Tight Control Rail + Primary Actions */}
           <div
             ref={toolbarRef}
-            className="rat-composer-rail flex items-center justify-between gap-2 px-3 py-2"
+            className="rat-composer-rail flex flex-wrap items-center justify-between gap-2 px-3 py-2"
           >
             <ComposerLeftPopovers
               openMenu={openMenu}
@@ -505,7 +505,7 @@ export function MessageComposer({
             />
 
             {/* Right: Attach + Raw + Race + Send/Stop */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
