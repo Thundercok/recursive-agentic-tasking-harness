@@ -487,3 +487,12 @@ def test_config_doc_describes_the_check_retry_and_claude_switches():
 def test_config_doc_does_not_promise_false_or_off_for_every_switch():
     head = _config_doc().split("| Variable")[0]
     assert "Switches are on unless set to `0`, `false`, `no` or `off`" not in head
+
+
+@pytest.mark.parametrize("extra", [["--model", "opus"], ["--agent", "ollama"], ["--local"], ["--no-worktree"],
+                                   ["--keep-worktree"]])
+def test_race_refuses_options_it_would_ignore(tmp_path: Path, extra: list[str]):
+    env_path = _fake_claude_env(tmp_path)["PATH"]
+    out = _rat(tmp_path, "run", "--race", "claude,ollama", *extra, "x", PATH=env_path)
+    assert out.returncode == 2
+    assert extra[0] in out.stderr and "--race" in out.stderr

@@ -219,6 +219,14 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     if args.race:
         from rat.lanes import canonical
 
+        ignored = [flag for flag, on in (("--agent", args.agent), ("--local", args.local), ("--model", args.model),
+                                         ("--no-worktree", args.no_worktree), ("--keep-worktree", args.keep_worktree))
+                   if on]
+        if ignored:
+            print(f"rat: {', '.join(ignored)} can't be used with --race (each lane runs its own default model in its "
+                  "own worktree, and the losers' worktrees are removed).", file=sys.stderr)
+            return 2
+
         agents = [canonical(a) for a in args.race.split(",") if a.strip()]
         if len(agents) < 2:
             print("--race requires at least 2 agents, e.g. --race agy-claude,ollama", file=sys.stderr)
