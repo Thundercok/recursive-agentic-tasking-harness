@@ -53,6 +53,8 @@ class SessionSummary:
     status: Literal["working", "unread", "error", "ready"]
     queued_count: int
     live_detail: str = ""
+    last_agent: str = ""
+    last_model: str = ""
 
 
 class SessionManager:
@@ -62,6 +64,7 @@ class SessionManager:
         self.store = store
         self.state = state if state is not None else store.load_state()
         self._lock = threading.RLock()
+        self.unread_meta: dict[str, tuple[str, str]] = {}  # skey -> (label, kind) for the dock's marks
         self._drafts: dict[str, str] = {}
         self._last_worktrees: dict[str, tuple[Path, str, str]] = {}
 
@@ -258,6 +261,13 @@ class SessionManager:
                 if item.get("project") == resolved and item.get("chat_id") == chat_id
             ]
 
+    def has_queued(self, skey: str) -> bool:
+        with self._lock:
+            return any(
+                session_key(Path(item.get("project") or ""), item.get("chat_id") or "") == skey
+                for item in (self.state.queued_messages or [])
+            )
+
     def total_queued_count(self) -> int:
         with self._lock:
             return len(self.state.queued_messages or [])
@@ -291,22 +301,58 @@ class SessionManager:
 
     # ── Unread tracking ─────────────────────────────────────────────────────
 
-    def mark_unread(self, project_dir: Path, chat_id: str, unread: bool = True) -> None:
+    def mark_unread(self, project_dir: Path, chat_id: str, unread: bool = True, *,
+                    label: str | None = None, kind: str = "done") -> None:
         with self._lock:
             skey = session_key(project_dir, chat_id)
             cur = [x for x in (self.state.unread_sessions or []) if x != skey]
-            if unread:
+            if unread and not self.store.is_archived(project_dir, chat_id):
                 cur.append(skey)
+                self.unread_meta[skey] = (label or chat_id[:8], kind)
+                resolved = str(project_dir.resolve())
+                recent = list(self.state.recent_projects or [])
+                if resolved not in recent:
+                    try:
+                        is_dir = project_dir.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if is_dir:
+                        recent.insert(0, resolved)
+                        self.state.recent_projects = recent
             self.state.unread_sessions = cur
             self.store.save_state(self.state)
 
     def is_unread(self, project_dir: Path, chat_id: str) -> bool:
         with self._lock:
+            if self.store.is_archived(project_dir, chat_id):
+                return False
             return session_key(project_dir, chat_id) in (self.state.unread_sessions or [])
 
-    def unread_count(self) -> int:
+    def unread_count(self, current_project: Path | None = None, exclude_chat: str | None = None) -> int:
+        return len(self.unread_items(current_project, exclude_chat))
+
+    def unread_items(self, current_project: Path | None = None, exclude_chat: str | None = None) -> list[tuple[str, str, str]]:
+        """(label, kind, session key) per unread chat the dock should show, in the order they finished."""
         with self._lock:
-            return len(self.state.unread_sessions or [])
+            raw = list(self.state.unread_sessions or [])
+            if not raw:
+                return []
+            visible_slugs: set[str] | None = None
+            if current_project is not None:
+                visible_slugs = {project_slug(current_project.resolve())}
+                for p in self.store.discover_projects(self.state):
+                    visible_slugs.add(project_slug(p.resolve()))
+            items: list[tuple[str, str, str]] = []
+            for skey in raw:
+                if skey == exclude_chat or self.store.is_archived_key(skey):
+                    continue
+                if visible_slugs is not None:
+                    slug, sep, _ = skey.rpartition(":")
+                    if not sep or slug not in visible_slugs:
+                        continue
+                label, kind = self.unread_meta.get(skey, (skey.rpartition(":")[2][:8], "done"))
+                items.append((label, kind, skey))
+            return items
 
     # ── Cross-project session discovery ─────────────────────────────────────
 
@@ -329,32 +375,57 @@ class SessionManager:
                 p_str = str(item.get("project") or "")
                 cid = str(item.get("chat_id") or "default")
                 if p_str:
-                    k = session_key(Path(p_str), cid)
+                    p_path = Path(p_str)
+                    try:
+                        if p_path.is_dir():
+                            rp = p_path.resolve()
+                            if rp not in projects:
+                                projects.append(rp)
+                    except OSError:
+                        pass
+                    k = session_key(p_path, cid)
                     q_counts[k] = q_counts.get(k, 0) + 1
+
+            # Synthesize any running/unread chats whose project is known even if they have no turns yet
+            extra_by_slug: dict[str, list[str]] = {}
+            for skey in (*runs.keys(), *(self.state.unread_sessions or [])):
+                slug, sep, cid = skey.rpartition(":")
+                if sep and slug and cid and cid not in extra_by_slug.setdefault(slug, []):
+                    extra_by_slug[slug].append(cid)
 
             summaries: list[SessionSummary] = []
             seen_keys: set[str] = set()
             for proj in projects:
                 chats = self.store.list_chats(proj)
                 active_cid = self.store.get_active_chat(proj, self.state)
+                proj_slug = project_slug(proj)
+                extra_cids: list[str] = []
                 if proj == cur_res and not any(c.chat_id == active_cid for c in chats):
-                    skey = session_key(proj, active_cid)
+                    extra_cids.append(active_cid)
+                for cid in extra_by_slug.get(proj_slug, ()):
+                    if cid not in extra_cids and not any(c.chat_id == cid for c in chats):
+                        if not self.store.is_archived(proj, cid):
+                            extra_cids.append(cid)
+                for cid in extra_cids:
+                    skey = session_key(proj, cid)
+                    if skey in seen_keys:
+                        continue
                     seen_keys.add(skey)
                     r_stat, r_det = runs.get(skey, ("", ""))
                     st: Literal["working", "unread", "error", "ready"] = (
                         "working" if r_stat == "running"
-                        else ("unread" if self.is_unread(proj, active_cid)
+                        else ("unread" if self.is_unread(proj, cid)
                               else ("error" if r_stat == "error" else "ready"))
                     )
                     summaries.append(
                         SessionSummary(
                             session_key=skey,
                             project_dir=proj,
-                            chat_id=active_cid,
-                            title=self.store.get_chat_title(proj, active_cid, turns=[]),
+                            chat_id=cid,
+                            title=self.store.get_chat_title(proj, cid, turns=[]),
                             turns=0,
                             updated_at="",
-                            config=self.get_config(proj, active_cid),
+                            config=self.get_config(proj, cid),
                             status=st,
                             queued_count=q_counts.get(skey, 0),
                             live_detail=r_det,
@@ -383,6 +454,8 @@ class SessionManager:
                             status=st,
                             queued_count=q_counts.get(skey, 0),
                             live_detail=r_det,
+                            last_agent=c.last_agent,
+                            last_model=c.last_model,
                         )
                     )
 
@@ -393,7 +466,16 @@ class SessionManager:
 
             summaries.sort(key=lambda s: s.updated_at, reverse=True)
             summaries.sort(key=_sort_key)
-            return _nest_subchats(self.store, summaries)
+            ordered = _nest_subchats(self.store, summaries)
+            if self.state.chat_order:
+                order_idx = {k: i for i, k in enumerate(self.state.chat_order)}
+                pinned = sorted(
+                    [s for s in ordered if s.session_key in order_idx],
+                    key=lambda s: order_idx[s.session_key],
+                )
+                rest = [s for s in ordered if s.session_key not in order_idx]
+                return pinned + rest
+            return ordered
 
 
 def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> list[SessionSummary]:
@@ -411,6 +493,20 @@ def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> li
         pk = parents.get(s.session_key)
         if pk and pk in keys:
             children.setdefault(pk, []).append(s)
+    prio_rank = {"working": 0, "unread": 1, "error": 2, "ready": 3}
+
+    def _subtree_prio(s: SessionSummary, visiting: set[str]) -> int:
+        best = prio_rank[s.status]
+        if s.session_key in visiting:
+            return best
+        visiting.add(s.session_key)
+        for c in children.get(s.session_key, []):
+            best = min(best, _subtree_prio(c, visiting))
+        return best
+
+    roots = [s for s in summaries if not (parents.get(s.session_key) in keys)]
+    roots.sort(key=lambda s: _subtree_prio(s, set()))
+
     out: list[SessionSummary] = []
     seen: set[str] = set()
 
@@ -422,10 +518,7 @@ def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> li
         for c in children.get(s.session_key, []):
             _emit(c)  # a /sub inside a /brainstorm chat nests two levels deep
 
-    for s in summaries:
-        pk = parents.get(s.session_key)
-        if pk and pk in keys:
-            continue
+    for s in roots:
         _emit(s)
     for s in summaries:  # a parent loop leaves no root to start from: keep those chats listed
         _emit(s)

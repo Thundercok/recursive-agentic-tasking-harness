@@ -29,6 +29,7 @@ from pathlib import Path
 from rat.jsonio import file_lock
 
 _DENIED_RE = re.compile(r"permission check failed|denied permission", re.IGNORECASE)
+_WRITE_FILE_MSG_RE = re.compile(r"write_file\(([^)]+)\)")
 
 
 def _chain_segments(cmd: str) -> list[str]:
@@ -59,7 +60,7 @@ def _chain_segments(cmd: str) -> list[str]:
     return [seg.strip() for seg in out if seg.strip()]
 
 
-_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
+_PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
 # Tools whose second word is a subcommand worth scoping to (`git push`, not just `git`).
 _SUBCOMMAND_TOOLS = {"git", "npm", "pnpm", "yarn", "uv", "cargo", "docker", "pip", "brew", "go", "gh", "kubectl", "agy"}
 
@@ -179,6 +180,10 @@ def parse_denials(stdout: str) -> list[Denial]:
                 action, target = "command", str(params["CommandLine"])
             else:
                 path = next((str(params[k]) for k in _PATH_KEYS if params.get(k)), "")
+                if not path:
+                    m = _WRITE_FILE_MSG_RE.search(msg)
+                    if m:
+                        path = m.group(1).strip()
                 action, target = ("write_file", path) if path else (str(su.get("tool_name", "tool")), "")
             found.append(Denial(action, target, suggest_rules(action, target)))
         pd = ev.get("permission_denials")

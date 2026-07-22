@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import re
 import shutil
+import sys
+import time
 from pathlib import Path
 from typing import Callable
 
+from rat import notify
 from rat.pastes import collapse
 from rat.route_control import format_switch_line
 from rat.engine import WakeupEngine, _plain_stdout_fallback
 
 from rat.runtime import (
     ExecutionManager,
+    JobEvent,
     ParagraphEvent,
     StepRecord,
     SwitchEvent,
@@ -22,12 +26,25 @@ from rat.runtime import (
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
 from rat.model_ladder import LadderOffer
 from rat.session import SessionManager, session_key
-from rat.ui.blocks import format_header, format_turn_marker, format_live_tool_line, format_turn_footer
+from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_live_tool_line, format_turn_footer
 from rat.ui.blocks import _fit_plain
 from rat.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
 from rat.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
 from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
 from rat.style import C_ERROR, RESET
+
+# Clear the visible screen only. \033[2J would push it into macOS Terminal's scrollback, and \033[3J would erase it.
+_CLEAR_VISIBLE = "\033[H\033[J"
+
+
+def _tail_for_screen(rendered: str, rows: int) -> str:
+    """The last `rows` lines of a rendered reply, with a faint count of what was cut; styles are closed at the cut."""
+    lines = rendered.splitlines()
+    if rows <= 0 or len(lines) <= rows:
+        return rendered
+    cut = len(lines) - rows
+    return f"{C_FAINT}  ⋮ {cut} earlier line(s) · /log for the whole reply{RESET}\n" + "\n".join(lines[cut:]) + RESET
+
 
 class ShellEventView:
     """Drains RuntimeEvents on the main thread into append-only scrollback."""
@@ -40,6 +57,7 @@ class ShellEventView:
         self.runtime = runtime
         self.in_flight_rendered: dict[str, list[str]] = {}
         self.unread_finished: dict[str, TurnFinishedEvent] = {}
+        self.turn_started: dict[str, float] = {}  # when each chat's turn began, for the long-turn notify threshold
         self.pending_allow: set[str] = set()  # sessions whose last turn was blocked; the shell asks before the next prompt
         self.pending_ladder: dict[str, LadderOffer] = {}  # model ladder: climb or continue? asked before the next prompt
         self.pending_steps: dict[str, list[StepRecord]] = {}
@@ -73,6 +91,7 @@ class ShellEventView:
             is_active = ev.session_key == active_skey
 
             if isinstance(ev, TurnStartedEvent):
+                self.turn_started[ev.session_key] = time.time()
                 self.__dict__.setdefault("session_cwd", {})[ev.session_key] = ev.project_dir
                 self.pending_ask.pop(ev.session_key, None)
                 self.in_ask.pop(ev.session_key, None)
@@ -80,6 +99,16 @@ class ShellEventView:
                 self._record(ev.session_key, msg)
                 if is_active:
                     write_fn(msg)
+
+            elif isinstance(ev, JobEvent):
+                cmd = ev.command if len(ev.command) <= 60 else ev.command[:59] + "…"
+                if ev.state == "finished" and not is_active:
+                    notify.notify_away(self.sessions.state, "job_finished", "RAT", f"Job {ev.job_id} finished · {cmd}")
+                line = (f"\n  {C_MUTED}job {ev.job_id} started · {cmd} (log: {ev.detail}){RESET}" if ev.state == "started"
+                        else f"\n  {C_MUTED}{ev.detail.strip('[]')}{RESET}")
+                self._record(ev.session_key, line)
+                if is_active:
+                    write_fn(line)
 
             elif isinstance(ev, ToolEvent):
                 held = self.held_para.pop(ev.session_key, None)
@@ -127,6 +156,8 @@ class ShellEventView:
                 self.live_run_open.discard(ev.session_key)
                 self.in_ask.pop(ev.session_key, None)
                 self._set_pending_ask(ev)
+                started = self.turn_started.pop(ev.session_key, None)
+                duration = time.time() - started if started is not None else None
                 offer = ev.outcome.ladder_offer if ev.outcome is not None and not ev.cancelled and not ev.error else None
                 if offer is not None:
                     self.pending_ladder[ev.session_key] = offer
@@ -139,14 +170,29 @@ class ShellEventView:
                     if _was_blocked(ev):
                         self.pending_allow.add(ev.session_key)
                 else:
-                    if not ev.cancelled:
-                        self.sessions.mark_unread(ev.project_dir, ev.chat_id, True)
+                    if not ev.cancelled and not self.engine.store.is_archived(ev.project_dir, ev.chat_id):
+                        label = f"{ev.project_dir.name}/{ev.title[:28]}"
+                        kind = _finish_kind(ev, asks=ev.session_key in self.pending_ask)
+                        self.sessions.mark_unread(ev.project_dir, ev.chat_id, True, label=label, kind=kind)
                         self.unread_finished[ev.session_key] = ev
                         tag = "failed" if ev.error else "ready"
                         write_fn(
-                            f"\n  {C_MUTED}· [{ev.project_dir.name}/{ev.title[:28]}] {tag} · ^O to switch{RESET}"
+                            f"\n  {C_MUTED}· [{label}] {tag} · ^O to switch{RESET}"
                         )
+                        self._notify_finished(ev, label, duration, kind)
         return had_any
+
+    def _notify_finished(self, ev: TurnFinishedEvent, label: str, duration: float | None, kind: str) -> None:
+        """One banner per finished background turn, for the kind the dock shows."""
+        if kind in ("done", "capped") and self._on_standby(ev.session_key):
+            return  # a job is still running for it: the job_finished banner and the resumed turn come later
+        notify.notify_away(self.sessions.state, _KIND_EVENT[kind], "RAT", _KIND_TEXT[kind].format(label=label), duration)
+
+    def _on_standby(self, skey: str) -> bool:
+        try:
+            return skey in self.runtime.chats_with_running_jobs()
+        except Exception:
+            return False
 
     def _set_pending_ask(self, ev: TurnFinishedEvent) -> None:
         ask = None
@@ -246,6 +292,8 @@ class ShellEventView:
         is_cap_stop = out.result.stopped_reason == "turn_cap"
         if not ev.had_streamed_output:
             if body:
+                who = " · ".join(x for x in (out.result.agent_name, out.model) if x)
+                write_fn(f"\n{C_MUTED}◆ answered by {who}{RESET}")
                 write_fn(f"\n{render_markdown_ansi(body, cwd=ev.project_dir)}")
             elif not ask and not is_cap_stop and out.result.stderr.strip():
                 write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
@@ -264,6 +312,12 @@ class ShellEventView:
         routes[skey] = now
         return text
 
+    def _last_lane(self, project_dir: Path, chat_id: str, turns: list | None = None) -> str:
+        """The lane that answered this chat's last turn ("" for a new chat)."""
+        if turns is None:
+            turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
+        return str(turns[-1].agent) if turns else ""
+
     def enter_session(
         self,
         project_dir: Path,
@@ -274,9 +328,29 @@ class ShellEventView:
     ) -> None:
         skey = session_key(project_dir, chat_id)
         cfg = self.sessions.get_config(project_dir, chat_id)
+        here = (project_dir.resolve(), chat_id)
+        last_turns = None  # the chat's last turn, read once and shared by the recap and the lane note below
+        prev = self.__dict__.get("_entered")
+        cleared = False
+        if prev is not None and prev != here:  # the chat we leave goes grey so the one we are in stands out
+            p_dir, p_chat = prev
+            p_title = " ".join((self.engine.store.get_chat_title(p_dir, p_chat) or p_chat[:8]).split())
+            # the marker stays in scrollback as a divider; on a terminal the screen is then cleared for the new chat
+            write_fn(f"\n{C_FAINT}  left {p_dir.name} / {_fit_plain(p_title, 40)} [{chat_tag(p_chat)}]{RESET}")
+            if sys.stdout.isatty():
+                write_fn(_CLEAR_VISIBLE)
+                cleared = True
+        self._entered = here
         write_fn(format_header(self.engine, project_dir, chat_id, cfg))
 
         if self.runtime.is_running(skey):
+            # a reply that finished while you were elsewhere, then a new turn started: show it, and clear the
+            # dock's "new reply" note, which would otherwise stay up for a chat you are looking at
+            if self.sessions.is_unread(project_dir, chat_id):
+                self.sessions.mark_unread(project_dir, chat_id, False)
+                fin = self.unread_finished.pop(skey, None)
+                if fin is not None and fin.outcome is not None and fin.outcome.response_text:
+                    write_fn(f"\n{render_reply_ansi(fin.outcome.response_text, cwd=project_dir)}")
             for block in self.in_flight_rendered.get(skey, []):
                 write_fn(block)
         elif self.sessions.is_unread(project_dir, chat_id):
@@ -287,7 +361,7 @@ class ShellEventView:
                     write_fn(f"\n{render_reply_ansi(fin.outcome.response_text, cwd=project_dir)}")
                 write_fn(f"\n{self._footer(skey, fin.outcome)}")
             else:
-                turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
+                last_turns = turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
                 if turns:
                     clean_resp = _plain_stdout_fallback(turns[-1].response)
                     if clean_resp:
@@ -297,7 +371,16 @@ class ShellEventView:
                     write_fn(f"\n  {icon}{RESET} {C_TEXT}{turns[-1].agent}{RESET}  {C_MUTED}{v}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
-            if last_turns and last_turns[-1].response.strip():
+            if cleared and last_turns and last_turns[-1].response.strip():
+                # the screen was just cleared: bring back the last exchange so the chat is not an empty page
+                rows = shutil.get_terminal_size((100, 24)).lines
+                last = last_turns[-1]
+                ask_line = " ".join(last.prompt.split())
+                write_fn(f"\n{C_MUTED}  ▸ {_fit_plain(ask_line, 90)}{RESET}")
+                body = strip_internal_tags(parse_ask(last.response)[0]) or last.response
+                write_fn(f"\n{_tail_for_screen(render_reply_ansi(body, cwd=project_dir), max(6, rows - 12))}")
+                write_fn(f"  {C_MUTED}{last.agent} · {last.verdict} · (/log history){RESET}")
+            elif last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
                 max_c = min(86, max(40, cols - 32))
                 body_r, ask_r = parse_ask(last_turns[-1].response)
@@ -315,10 +398,41 @@ class ShellEventView:
                     recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
                     write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):{RESET} {C_TEXT}{recap}{RESET}  {C_MUTED}(/log history){RESET}")
 
+        last_lane = self._last_lane(project_dir, chat_id, last_turns)
+        if last_lane and cfg.agent and cfg.agent != last_lane and not self.runtime.is_running(skey):
+            write_fn(
+                f"  {C_WARN}⇄ this chat last ran on {last_lane}, now pinned to {cfg.agent}{RESET} "
+                f"{C_MUTED}(/agent {last_lane} to go back){RESET}"
+            )
+
         if not self.runtime.is_running(skey):
             qn = len(self.sessions.list_queue(project_dir, chat_id))
             if qn > 0:
                 write_fn(f"  {C_WARN}· {qn} queued message(s) waiting{RESET} {C_MUTED}(/queue · /queue run · /queue clear){RESET}")
+
+
+# What a finished background chat is, most urgent first in the dock's mark. "done" only when nothing is left.
+_KIND_EVENT = {"failed": "failed", "asks": "needs_you", "blocked": "needs_you", "check": "check_failed",
+               "capped": "done", "done": "done"}
+_KIND_TEXT = {"failed": "✕ {label} failed", "asks": "{label} is asking you something",
+              "blocked": "{label} is asking you something", "check": "{label}: project check still failing",
+              "capped": "{label} hit its turn cap", "done": "✓ {label} finished"}
+
+
+def _finish_kind(ev: TurnFinishedEvent, asks: bool) -> str:
+    """The kind of a finished turn: failed, asks, blocked, check, capped, or done."""
+    if ev.error:
+        return "failed"
+    if asks:
+        return "asks"
+    if _was_blocked(ev):
+        return "blocked"
+    check = ev.outcome.check if ev.outcome is not None else None
+    if check is not None and not check.passed:
+        return "check"
+    if getattr(getattr(ev.outcome, "result", None), "stopped_reason", "") == "turn_cap":
+        return "capped"
+    return "done"
 
 
 def _was_blocked(ev: TurnFinishedEvent) -> bool:

@@ -404,12 +404,31 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command("/reload", "/restart")
+@command("/reload", "/restart", args=("/reload",))
 def _cmd_reload(line: str, ctx: CommandContext) -> CommandResult | None:
-    if ctx.runtime.working_count() > 0:
+    """Restart RAT in the same project and chat. Refuses while work is running unless `/reload force`."""
+    force = line.split()[-1:] == ["force"]
+    working = ctx.runtime.working_count()
+    jobs = ctx.runtime.running_job_count()
+    if (working or jobs) and not force:
+        print(f"{C_WARN}  not reloading: {working} turn(s) and {jobs} job(s) still running{RESET}")
+        print(f"{C_MUTED}  wait for them, or /reload force (cancels the turns; jobs keep running){RESET}")
+        return CommandResult()
+    if working:
         ctx.runtime.cancel_all()
+    try:
+        ctx.engine.store.save_state(ctx.sessions.state)
+    except Exception:
+        print(f"{C_WARN}  state save failed; not reloading{RESET}")
+        return CommandResult()
     print(f"{C_ACCENT}  reloading RAT…{RESET}")
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    if sys.stdout.isatty():
+        sys.stdout.write(f"\r\033[K{RESET}\033[?25h")
+    sys.stdout.flush()
+    os.chdir(ctx.cwd)
+    # orig_argv keeps `-m rat`; sys.argv alone loses it and re-runs rat/__main__.py as a bare script.
+    argv = [sys.executable, *getattr(sys, "orig_argv", [sys.executable, *sys.argv])[1:]]
+    os.execv(sys.executable, argv)
 
 
 @command("/new", "/reset", args=("/new",))
@@ -458,13 +477,59 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     if not task:
         print(f"{C_MUTED}  usage: /tree <task>{RESET}")
         return CommandResult()
+    import time
+
     decide, run = engine_callbacks(ctx.engine, ctx.cwd)
-    solver = RecursiveSolver(
-        decide, run,
-        on_event=lambda kind, n: print(f"{C_MUTED}  {'  ' * n.depth}{'▸' if kind == 'task' else '✓' if n.status == 'done' else '✗'} {n.goal.splitlines()[0][:90]}{RESET}"),
-    )
+    started: dict[int, float] = {}
+    colors = {"done": C_OK, "failed": C_ERROR, "skipped": C_WARN}
+    marks = {"done": "✓", "failed": "✗", "skipped": "⊘"}
+
+    def show(kind: str, n) -> None:
+        pad = "  " * n.depth
+        title = n.goal.splitlines()[0][:90]
+        if kind == "task":
+            started[id(n)] = time.monotonic()
+            print(f"{C_ACCENT}  {pad}▸ {title}{RESET}{C_MUTED}  (thinking…){RESET}", flush=True)
+        elif kind == "split":
+            print(f"{C_ARCH}  {pad}  ⑂ split into {n.planned} sub-tasks{RESET}", flush=True)
+            if n.why:
+                print(f"{C_MUTED}  {pad}    why: {n.why}{RESET}", flush=True)
+        elif kind == "replan":
+            print(f"{C_WARN}  {pad}  ↻ a sub-task failed, replanning ({n.replans}/{solver.limits.max_replans})…{RESET}", flush=True)
+        else:
+            took = time.monotonic() - started.get(id(n), time.monotonic())
+            color = colors.get(n.status, C_MUTED)
+            kind_label = "split" if n.planned else "leaf"
+            print(f"{color}  {pad}{marks.get(n.status, '?')} {n.status} · {kind_label} · {took:.1f}s{RESET}", flush=True)
+            if not n.planned and n.why:
+                print(f"{C_MUTED}  {pad}    why not split: {n.why}{RESET}")
+            if n.replaced:
+                print(f"{C_WARN}  {pad}    replaced by the replan below{RESET}")
+            text = n.result.strip()
+            if text and not n.planned:
+                for ln in text.splitlines()[:6]:
+                    print(f"{C_MUTED}  {pad}    │ {ln[:110]}{RESET}")
+                if len(text.splitlines()) > 6:
+                    print(f"{C_MUTED}  {pad}    │ … {len(text.splitlines()) - 6} more line(s){RESET}")
+
+    solver = RecursiveSolver(decide, run, on_event=show)
+    t0 = time.monotonic()
     root = solver.solve(task)
-    print(f"{C_ACCENT}  {root.status}: {solver.nodes} tasks{RESET}")
+    nodes = list(root.walk())
+    count = lambda s: sum(1 for n in nodes if n.status == s)  # noqa: E731
+    leaves = [n for n in nodes if not n.planned]
+    print(f"\n{BOLD}  tree{RESET}")
+    for ln in root.render().splitlines():
+        col = (C_OK if "[ok]" in ln else C_ERROR if "[FAIL]" in ln
+               else C_WARN if "[skip]" in ln or "[replaced]" in ln else C_MUTED)
+        print(f"{col}  {ln}{RESET}")
+    depth = max(n.depth for n in nodes)
+    color = C_OK if root.status == "done" else C_ERROR
+    print(f"{color}  {root.status}{RESET}{C_MUTED} · {len(nodes)} tasks ({len(leaves)} leaves) · depth {depth} · "
+          f"{count('done')} ok / {sum(1 for n in nodes if n.status == 'failed' and not n.replaced)} failed / {count('skipped')} skipped · replans {sum(n.replans for n in nodes)} · "
+          f"{time.monotonic() - t0:.0f}s{RESET}")
+    if root.status != "done" and root.result:
+        print(f"{C_ERROR}  why: {root.result[:200]}{RESET}")
     return CommandResult()
 
 

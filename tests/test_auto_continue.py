@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from rat import model_ladder
+from rat.engine import WakeupEngine as Engine
+
+
+def _out(text: str, reason: str = "turn_cap"):
+    return SimpleNamespace(response_text=text, result=SimpleNamespace(stopped_reason=reason))
+
+
+class _Fake:
+    """Stands in for Engine: _auto_continue only calls _execute_chat_turn."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls: list[tuple] = []
+
+    def _execute_chat_turn(self, prompt, workdir, *args, **kwargs):
+        self.calls.append((prompt, args, kwargs))
+        return self.replies.pop(0)
+
+
+def _run(fake, out, **kwargs):
+    return Engine._auto_continue(fake, out, workdir="/tmp", args=("chat",), kwargs=kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _default_limit(monkeypatch):
+    monkeypatch.delenv("RAT_AUTO_CONTINUE", raising=False)
+
+
+def test_no_cap_means_no_continue():
+    fake = _Fake([])
+    out = _out("done", reason="end_turn")
+    assert _run(fake, out) is out
+    assert fake.calls == []
+
+
+def test_cap_then_finish_resumes_once():
+    fake = _Fake([_out("part two", reason="end_turn")])
+    result = _run(fake, _out("part one"))
+    assert len(fake.calls) == 1
+    assert fake.calls[0][0] == model_ladder.CONTINUE_PROMPT
+    assert result.response_text == "part two"
+
+
+def test_limit_is_respected(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "2")
+    fake = _Fake([_out("b"), _out("c"), _out("d")])
+    result = _run(fake, _out("a"))
+    assert len(fake.calls) == 2
+    assert result.response_text == "c"
+
+
+def test_zero_turns_auto_continue_off(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "0")
+    fake = _Fake([_out("b")])
+    _run(fake, _out("a"))
+    assert fake.calls == []
+
+
+def test_cancel_before_round_stops(monkeypatch):
+    cancel = threading.Event()
+    cancel.set()
+    fake = _Fake([_out("b")])
+    _run(fake, _out("a"), cancel_event=cancel)
+    assert fake.calls == []
+
+
+def test_cancel_during_round_stops_next_round(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "5")
+    cancel = threading.Event()
+    replies = [_out("b"), _out("c"), _out("d")]
+
+    class _Cancelling(_Fake):
+        def _execute_chat_turn(self, prompt, workdir, *args, **kwargs):
+            reply = super()._execute_chat_turn(prompt, workdir, *args, **kwargs)
+            cancel.set()
+            return reply
+
+    fake = _Cancelling(replies)
+    _run(fake, _out("a"), cancel_event=cancel)
+    assert len(fake.calls) == 1
+
+
+def test_stall_same_text_stops_after_one_round(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "5")
+    fake = _Fake([_out("same"), _out("never used")])
+    result = _run(fake, _out("same"))
+    assert len(fake.calls) == 1
+    assert result.response_text == "same"
+
+
+def test_non_number_env_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "lots")
+    fake = _Fake([_out("b", reason="end_turn")])
+    _run(fake, _out("a"))
+    assert len(fake.calls) == 1
+
+
+def test_stall_ignores_surrounding_whitespace(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "5")
+    fake = _Fake([_out("  same\n")])
+    _run(fake, _out("same"))
+    assert len(fake.calls) == 1

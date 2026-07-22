@@ -57,6 +57,19 @@ def test_agy_pool_usage_recorded(tmp_path, monkeypatch):
     assert seen == [("agy-gemini", 500)]
 
 
+def test_agy_pool_usage_passes_conversation_id(tmp_path, monkeypatch):
+    cfg, store = _setup(tmp_path)
+    seen = []
+    monkeypatch.setattr(
+        store,
+        "record_agy_usage",
+        lambda pool, n, *, conversation_id=None: seen.append((pool, n, conversation_id)),
+    )
+    monkeypatch.setattr(turn_log, "quota_pool", lambda agent, model: "agy-gemini")
+    _log(cfg, store, tmp_path, _res(tokens=500, conversation_id="cid-42"), agent="agy")
+    assert seen == [("agy-gemini", 500, "cid-42")]
+
+
 def test_cache_only_turn_bills_a_tenth(tmp_path, monkeypatch):
     cfg, store = _setup(tmp_path)
     seen = []

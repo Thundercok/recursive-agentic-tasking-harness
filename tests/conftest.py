@@ -23,3 +23,19 @@ def agent_bins(tmp_path, monkeypatch):
         stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
     return bindir
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_real_global_instructions(monkeypatch, tmp_path_factory):
+    """The developer's own ~/.rat/instructions.md must not leak into prompts the tests pin."""
+    from rat import prompt_cache
+
+    real = prompt_cache.load_global_instructions
+    empty_home = tmp_path_factory.mktemp("nohome")
+    monkeypatch.setattr(prompt_cache, "load_global_instructions", lambda home=None, max_chars=1200: real(home or empty_home, max_chars))
+    import rat.turn_context as tc
+
+    monkeypatch.setattr(tc, "load_global_instructions", prompt_cache.load_global_instructions)

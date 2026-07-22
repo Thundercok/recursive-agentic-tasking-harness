@@ -80,16 +80,30 @@ def _cmd_open(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+_WHY_REASONS = {
+    "test_claim_contradicted": ("The agent said tests passed, but the test output shows failures.", "/check last runs the project check again."),
+    "test_claim_no_evidence": ("The agent mentioned tests, but no test output was in the run.", "ask it to run them, or /check last."),
+    "file_not_in_diff": ("The agent named a file it did not change in this turn's diff.", "/diff shows what really changed."),
+    "number_not_in_raw_log": ("A number in the answer appears nowhere in the tool output.", "/replay shows the raw run."),
+}
+
+
 @command("/why")
 def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
-    last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+    from rat import subchat
+
+    # Subchat result cards, /trim and handoff turns are bookkeeping; /why is about the last turn an agent answered.
+    skip = {subchat.SUBCHAT_AGENT, "trim", "handoff"}
+    last = [t for t in store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=8) if t.agent not in skip][-1:]
     claims = last[-1].unsupported_claims if last else []
     if not claims:
         verdict = last[-1].verdict if last else ""
         if "rejected" in verdict:
             print(f"{C_WARN}  rejected, but not for a claim:{RESET} {C_MUTED}non-zero exit (crash, timeout or cap stop), "
                   f"or a failed project check. /check last or /replay shows the run.{RESET}")
+        elif last and verdict not in ("", "verified", "cancelled"):
+            print(f"{C_MUTED}  verdict is '{verdict}' with no listed claim; /replay shows the run{RESET}")
         else:
             print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
         return CommandResult()
@@ -97,8 +111,13 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
         reason, sep, claim = u.partition(": ")
         if not sep:
             reason, claim = "unverified", u
-        print(f"\n  {C_WARN}{n}. {reason}{RESET}")
+        key, _, arg = reason.partition("(")
+        meaning, fix = _WHY_REASONS.get(key, ("RAT found no evidence for this claim.", "/replay shows the run."))
+        shown = f"{reason}" if not arg else f"{key} · {arg.rstrip(')')}"
+        print(f"\n  {C_WARN}{n}. {shown}{RESET}")
+        print(f"  {C_MUTED}{meaning}{RESET}")
         print(render_markdown_ansi(claim.strip()))
+        print(f"  {C_MUTED}→ {fix}{RESET}")
     return CommandResult()
 
 

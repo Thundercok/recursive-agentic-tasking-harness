@@ -10,6 +10,7 @@ from typing import Literal
 
 from rat.pastes import PasteBox
 from rat.engine import WakeupEngine
+from rat.jobs import describe_running as _job_line
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
 from rat.ui import dock
@@ -204,7 +205,8 @@ class TerminalPrompter:
             eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
             run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \
                 if dock.live_steps_enabled() else ""
-            return ANSI(f"\n{run + chr(10) if run else ''}{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
+            jl = "".join(f"{C_MUTED}  {_job_line(r)}{RESET}\n" for r in self.runtime.running_jobs(self._active_project, chat_id))
+            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):

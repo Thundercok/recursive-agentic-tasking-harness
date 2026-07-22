@@ -177,41 +177,62 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
 async def pick_and_switch_session_async(ctx: CommandContext) -> None:
     """Cross-project inline session switcher (^O / /switch / /c)."""
     cur_skey = session_key(ctx.cwd, ctx.chat_id)
-    summaries = ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses())
-    items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
     by_key: dict[str, object] = {}
-    for s in summaries:
-        by_key[s.session_key] = s
-        mark = "▸" if s.session_key == cur_skey else " "
-        badge = {
-            "working": f"{C_ACCENT}● working{RESET}",
-            "unread": f"{C_OK}◆ unread {RESET}",
-            "error": f"{C_ERROR}✕ error  {RESET}",
-            "ready": f"{C_MUTED}○ ready  {RESET}",
-        }[s.status]
-        ag = s.config.agent or "auto"
-        ms = _short_model_name(s.config.model)
-        ag_lbl = f"{ag}·{ms}" if ms else ag
-        q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
-        items.append(
-            (
-                s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
+
+    def _build_items() -> list[tuple[str, str]]:
+        by_key.clear()
+        summaries = ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses())
+        items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
+        for s in summaries:
+            by_key[s.session_key] = s
+            mark = "▸" if s.session_key == cur_skey else " "
+            badge = {
+                "working": f"{C_ACCENT}● working{RESET}",
+                "unread": f"{C_OK}◆ unread {RESET}",
+                "error": f"{C_ERROR}✕ error  {RESET}",
+                "ready": f"{C_MUTED}○ ready  {RESET}",
+            }[s.status]
+            ag = s.config.agent or "auto"
+            ms = _short_model_name(s.config.model)
+            ag_lbl = f"{ag}·{ms}" if ms else ag
+            q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
+            if s.last_agent:
+                lm = _short_model_name(s.last_model)
+                ran = f"{s.last_agent}·{lm}" if lm else s.last_agent
+                drift = bool(s.config.agent and s.config.agent != s.last_agent)
+                ag_lbl += f" {C_WARN}⇄ ran {ran}{RESET}{C_MUTED}" if drift else f" ran {ran}"
+            items.append(
+                (
+                    s.session_key,
+                    f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
+                )
             )
-        )
 
-    arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
-    if arch_list:
-        items.append((
-            "__ARCHIVED__",
-            f"  ▸ Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
-        ))
-        items.append((
-            "__UNARCHIVE__",
-            f"  ↺ Restore last archived chat: {arch_list[0].title[:28]}",
-        ))
+        arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
+        if arch_list:
+            items.append((
+                "__ARCHIVED__",
+                f"  ▸ Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
+            ))
+            items.append((
+                "__UNARCHIVE__",
+                f"  ↺ Restore last archived chat: {arch_list[0].title[:28]}",
+            ))
+        return items
 
-    picked, pressed = await inline_select_async("chats (^X archive · ^P projects)", items, expect_keys=("ctrl-x", "ctrl-p"))
+    def _reset_order() -> list[tuple[str, str]]:
+        ctx.engine.store.set_chat_order([], ctx.sessions.state)
+        return _build_items()
+
+    picked, pressed = await inline_select_async(
+        "chats (^X archive · ^P projects)",
+        _build_items(),
+        expect_keys=("ctrl-x", "ctrl-p"),
+        number_shortcuts=True,
+        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}),
+        on_reorder=lambda order: ctx.engine.store.set_chat_order(order, ctx.sessions.state),
+        on_reset=_reset_order,
+    )
     if pressed == "ctrl-p":  # ^O ^P: projects, without taking ^P from readline at the prompt
         await pick_project_async(ctx)
         return
@@ -324,10 +345,24 @@ async def browse_folders_async(start_dir: Path) -> Path | None:
 
 
 async def pick_project_async(ctx: CommandContext) -> None:
-    projects = ctx.engine.store.discover_projects(ctx.sessions.state)
-    items: list[tuple[str, str]] = [("__BROWSE__", "+ Browse folders...")]
-    items.extend((str(p), ("▸ " if p == ctx.cwd else "  ") + p.name) for p in projects)
-    picked, _ = await inline_select_async("project", items)
+    def _build_items() -> list[tuple[str, str]]:
+        projects = ctx.engine.store.discover_projects(ctx.sessions.state)
+        items: list[tuple[str, str]] = [("__BROWSE__", "+ Browse folders...")]
+        items.extend((str(p), ("▸ " if p == ctx.cwd else "  ") + p.name) for p in projects)
+        return items
+
+    def _reset_order() -> list[tuple[str, str]]:
+        ctx.engine.store.set_project_order([], ctx.sessions.state)
+        return _build_items()
+
+    picked, _ = await inline_select_async(
+        "project",
+        _build_items(),
+        number_shortcuts=True,
+        fixed_keys=frozenset({"__BROWSE__"}),
+        on_reorder=lambda order: ctx.engine.store.set_project_order(order, ctx.sessions.state),
+        on_reset=_reset_order,
+    )
     if picked == "__BROWSE__":
         chosen = await browse_folders_async(ctx.cwd)
         picked = str(chosen) if chosen is not None else None

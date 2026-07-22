@@ -166,6 +166,7 @@ class WakeupEngine:
         diet_state: WakeupState | None = None,
         call_meta: dict | None = None,
         require_worktree: bool = False,
+        snapshot_hint: str | None = None,
     ) -> TurnOutcome:
         if budget is not None:
             b = budget
@@ -199,7 +200,9 @@ class WakeupEngine:
             adp, eff_conv_id = turn_adapter.build_adapter(agent, eff_model, effort, conversation_id, mode, lean_mode, get_adapter)
             # Outside a fresh worktree the tree may hold the user's own uncommitted edits: the adapter's diff is
             # against HEAD and would carry them into the verifier, the run record and the undo web reads from it.
-            snap_before = snapshot_tree(run_dir) if wt is None else None
+            # `snapshot_hint` is the chat turn's own snapshot of this same folder, taken moments ago: reuse it
+            # rather than add/write-tree the whole repo a second time before the agent starts.
+            snap_before = (snapshot_hint or snapshot_tree(run_dir)) if wt is None else None
             res, cache_read_tok = turn_adapter.call_adapter(
                 self.warm_pool, adp, agent, prompt, run_dir, b, warm_key=warm_key, effort=effort, mode=mode,
                 lean_mode=lean_mode, conv_id=eff_conv_id, on_delta=on_delta, base_ctx_tokens=base_ctx_tokens,
@@ -274,6 +277,7 @@ class WakeupEngine:
         with envfile.use_project(workdir), jobs.for_chat(self.cfg.state_dir, workdir, chat_id):
             out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
             cancel = kwargs.get("cancel_event")
+            out = self._auto_continue(out, workdir, args, kwargs)
             bypass_diet = bool(kwargs.get("bypass_diet", False))
             if (
                 out.check is not None and not out.check.passed and out.worktree_path is None
@@ -288,6 +292,27 @@ class WakeupEngine:
                 out = self._execute_chat_turn(fix, workdir, *args, lean=True, role="check_fix", **kwargs)
                 out = self._escalate_failed_check(prompt, first, out, workdir, args, kwargs)
             return out
+
+    def _auto_continue(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
+        """A turn cut off at its cap resumes itself, so the user never has to type "continue".
+
+        Up to RAT_AUTO_CONTINUE extra rounds (default 3; 0 = off). Stops when cancelled, when a round ends
+        without the cap, or when a round makes no progress (same answer text twice)."""
+        try:
+            limit = max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "3") or 0))
+        except ValueError:
+            limit = 3
+        cancel = kwargs.get("cancel_event")
+        seen = getattr(out, "response_text", "")
+        for _ in range(limit):
+            if getattr(out.result, "stopped_reason", "") != "turn_cap" or (cancel is not None and cancel.is_set()):
+                break
+            nxt = self._execute_chat_turn(model_ladder.CONTINUE_PROMPT, workdir, *args, **kwargs)
+            stalled = nxt.response_text.strip() == seen.strip()
+            out, seen = nxt, nxt.response_text
+            if stalled:
+                break
+        return out
 
     def _ladder_turns(self) -> dict[str, tuple[model_ladder.LadderPlan, str]]:
         """Per chat: the ladder plan of its last primary turn and that turn's prompt (check-fix retries reuse them)."""
@@ -393,6 +418,11 @@ class WakeupEngine:
         lean: bool = False,
         role: str = "primary",
     ) -> TurnOutcome:
+        # The "before" snapshot only has to exist before the agent starts, so it runs while the route and prompt
+        # are prepared. Nothing in between touches the working tree.
+        snap_pool = ThreadPoolExecutor(max_workers=1)
+        snap_future = snap_pool.submit(snapshot_tree, workdir)
+        snap_pool.shutdown(wait=False)
         all_turns = self.store.load_turns(workdir, chat_id=chat_id)
         profile = subchat.profile_for(self.store, workdir, chat_id)
         recent_turns = all_turns[-profile.recent_window:]
@@ -411,7 +441,7 @@ class WakeupEngine:
         conv_id, ctx_decision, full_prompt = tc.conv_id, tc.ctx_decision, tc.full_prompt
         proj_instructions = tc.proj_instructions
 
-        snapshot_before = snapshot_tree(workdir)
+        snapshot_before = snap_future.result()
         turn_id = uuid.uuid4().hex[:12]
         exec_kw = build_exec_kwargs(
             agent=agent, full_prompt=full_prompt, workdir=workdir, model=model, use_worktree=use_worktree,
@@ -419,8 +449,10 @@ class WakeupEngine:
             turn_id=turn_id, role=role, mode=mode, effort=effort, state=state,
             warm_key=chat_key, default_timeout=self.cfg.default_timeout, on_delta=on_delta,
             on_progress=on_progress, on_tool=on_tool, on_step=on_step, cancel_event=cancel_event,
-            steer_queue=steer_queue,
+            steer_queue=steer_queue, user_prompt=prompt,
         )
+        if not use_worktree:
+            exec_kw["snapshot_hint"] = snapshot_before
         outcome = self.execute_once(**exec_kw)
 
         cancelled = bool(cancel_event is not None and cancel_event.is_set())

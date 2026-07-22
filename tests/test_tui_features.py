@@ -328,6 +328,7 @@ def test_compact_1_row_dock_and_toggle(env_ctx: CommandContext, monkeypatch) -> 
     import os
 
     monkeypatch.setattr(dock.shutil, "get_terminal_size", lambda *_a, **_k: os.terminal_size((140, 24)))
+    monkeypatch.setattr(dock, "_cached_proc_count", lambda: 0)  # real ps count would add a row
     dock._invalidate_toolbar_cache()
     idle_bar = dock._format_toolbar(
         env_ctx.engine, "agy-claude", env_ctx.chat_id, project_dir=env_ctx.cwd,
@@ -446,3 +447,27 @@ def test_brainstorm_isolated_subchat_back_and_promote(env_ctx: CommandContext, c
     pst = env_ctx.engine.store.get_session_state(env_ctx.cwd, chat_id=parent_id)
     assert "brainstorm:" in " ".join(pst.decisions.keys())
     capsys.readouterr()
+
+
+def test_reload_refuses_while_busy_and_restarts_with_original_argv(env_ctx: CommandContext, monkeypatch, capsys) -> None:
+    import os
+    import sys
+
+    execs: list[tuple] = []
+    monkeypatch.setattr(os, "execv", lambda exe, argv: execs.append((exe, argv)))
+    cancelled: list[bool] = []
+    monkeypatch.setattr(env_ctx.runtime, "cancel_all", lambda *a, **k: cancelled.append(True))
+    monkeypatch.setattr(env_ctx.runtime, "working_count", lambda: 1)
+
+    dispatch_command("/reload", env_ctx)
+    assert "not reloading" in capsys.readouterr().out
+    assert not execs and not cancelled
+
+    dispatch_command("/reload force", env_ctx)
+    assert cancelled and len(execs) == 1
+    assert execs[0][1][0] == sys.executable
+
+    execs.clear()
+    monkeypatch.setattr(env_ctx.runtime, "working_count", lambda: 0)
+    dispatch_command("/reload", env_ctx)
+    assert len(execs) == 1

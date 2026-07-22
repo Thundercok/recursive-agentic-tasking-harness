@@ -146,3 +146,15 @@ def test_blocked_turn_is_flagged_for_an_immediate_allow_prompt() -> None:
     assert _was_blocked(mk('{"type": "result"}')) is False
     assert _was_blocked(mk(denied, cancelled=True)) is False
     assert _was_blocked(SimpleNamespace(cancelled=False, outcome=None)) is False
+
+
+def test_edit_file_path_param_and_msg_fallback() -> None:
+    step = lambda params: json.dumps({
+        "event": "step_update",
+        "step_update": {
+            "state": "ERROR", "step_type": "tool", "tool_name": "edit_file",
+            "tool_info": {"parameters": params, "error": {"message": "user denied permission for write_file(/tmp/x.md)"}},
+        },
+    })
+    assert parse_denials(step({"Path": "/tmp/y.md"}))[0].rules == ["write_file(/tmp/y.md)"]
+    assert parse_denials(step({}))[0].rules == ["write_file(/tmp/x.md)"]

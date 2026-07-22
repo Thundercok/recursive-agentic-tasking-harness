@@ -31,6 +31,7 @@ from rat.prompt_cache import (
     deduplicate_history_turns,
     filter_unchanged_resumed_context,
     get_seen_radar_targets,
+    load_global_instructions,
     load_project_instructions,
     record_radar_targets,
     record_resumed_context,
@@ -189,6 +190,9 @@ def prepare_turn_context(
             if ws_digest:
                 state_block = f"{state_block.strip()}\n\n{ws_digest}" if state_block.strip() else ws_digest
     proj_instructions = "" if lean else load_project_instructions(workdir)
+    glob_instructions = "" if lean else load_global_instructions()
+    if glob_instructions:
+        proj_instructions = f"{glob_instructions}\n\n{proj_instructions}".strip()
     if not lean and mode == "build":
         from rat import jobs
 

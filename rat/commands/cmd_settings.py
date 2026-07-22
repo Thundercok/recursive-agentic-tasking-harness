@@ -1,6 +1,7 @@
 """Slash commands: agent/model/mode/effort, quota, health, help."""
 from __future__ import annotations
 
+import os
 
 from rich.panel import Panel
 
@@ -125,10 +126,44 @@ def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
         dot = f"{C_OK}●{RESET}" if (r.available and r.healthy) else (f"{C_WARN}◐{RESET}" if r.available else f"{C_MUTED}○{RESET}")
         print(f"  {dot} {r.name:<11} {C_MUTED}{r.note}{RESET}")
     wc = ctx.runtime.working_count()
-    uc = ctx.sessions.unread_count()
+    uc = ctx.sessions.unread_count(current_project=ctx.cwd)
     qc = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
     if wc or uc or qc:
         print(f"  {C_MUTED}sessions: {wc} working · {uc} unread · {qc} queued here{RESET}")
+    return CommandResult()
+
+
+@command("/ps")
+def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Working chats, then the agent processes rat started for them."""
+    import time
+
+    from rat.procs import descendants
+    from rat.ui import _format_duration
+
+    snaps = ctx.runtime.snapshots()
+    titles = {s.session_key: s for s in ctx.sessions.list_all_sessions(ctx.cwd)}
+    if not snaps:
+        print(f"  {C_MUTED}no chat is working{RESET}")
+    else:
+        print(f"  {BOLD}working chats ({len(snaps)}){RESET}")
+        for sn in snaps:
+            sm = titles.get(sn.session_key)
+            name = f"{sm.project_dir.name}/{sm.title[:28]}" if sm else sn.session_key
+            here = f" {C_ACCENT}◂ here{RESET}" if sn.session_key == session_key(ctx.cwd, ctx.chat_id) else ""
+            print(f"  {C_OK}●{RESET} {name:<40} {sn.agent:<12} {_format_duration(time.time() - sn.started_at):>6}{here}")
+    procs = descendants()
+    if procs:
+        from rat import lifeline
+
+        owners = lifeline.owners()
+        print(f"  {BOLD}processes ({len(procs)}){RESET}  {C_MUTED}pid · running for · chat · command{RESET}")
+        for p in procs:
+            owner = owners.get(p.pid)
+            sm = titles.get(owner) if owner else None
+            chat = f"{sm.project_dir.name}/{sm.title[:20]}" if sm else (owner or "-")
+            cmd = p.command if len(p.command) <= 60 else p.command[:59] + "…"
+            print(f"  {C_MUTED}{p.pid:>7}  {p.elapsed:>9}  {chat:<30}  {cmd}{RESET}")
     return CommandResult()
 
 
@@ -428,6 +463,81 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
             print(f"{C_MUTED}  What to do: {h.prescription}{RESET}")
     if sub in ("full", "check"):
         return _cmd_health("/health", ctx)
+    return CommandResult()
+
+
+def auto_continue_rounds() -> int:
+    """Same parse as engine.py: RAT_AUTO_CONTINUE, default 3, 0 = off."""
+    try:
+        return max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "3") or 0))
+    except ValueError:
+        return 3
+
+
+def _notify_summary(state) -> str:
+    from rat import notify
+
+    on = sum(1 for _, v in notify.describe(state) if v)
+    secs = notify.min_seconds(state)
+    return f"{on} of {len(notify.EVENTS)} on · turns over {secs}s" if secs else f"{on} of {len(notify.EVENTS)} on · any length"
+
+
+@command("/notify", args=("/notify",))
+def _cmd_notify(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Desktop banner for background chats: /notify · <event> on|off · all on|off · long <seconds>."""
+    from rat import notify
+
+    state = ctx.sessions.state
+    words = line.split()[1:]
+    usage = (f"{C_WARN}  usage: /notify [status] | <event> on|off | all on|off | long <seconds>"
+             f"  (events: {', '.join(notify.EVENTS)}){RESET}")
+    if not words or words == ["status"]:
+        print(f"{BOLD}  desktop banner · only when the terminal is not focused, never for the chat on screen{RESET}")
+        for name, on in notify.describe(state):
+            mark = f"{C_OK}on {RESET}" if on else f"{C_MUTED}off{RESET}"
+            print(f"  {name:<13} {mark}  {C_MUTED}{notify.EVENTS[name]}{RESET}")
+        secs = notify.min_seconds(state)
+        print(f"  {'long turns':<13} {f'over {secs}s' if secs else 'any length'}  {C_MUTED}(done, failed, check, asking){RESET}")
+        return CommandResult()
+    if len(words) == 2 and words[1] in ("on", "off"):
+        if words[0] == "all":
+            for name in notify.EVENTS:
+                notify.set_event(state, name, words[1] == "on")
+        elif words[0] in notify.EVENTS:
+            notify.set_event(state, words[0], words[1] == "on")
+        else:
+            print(usage)
+            return CommandResult()
+    elif len(words) == 2 and words[0] == "long" and words[1].isdigit():
+        notify.set_min_seconds(state, int(words[1]))
+    else:
+        print(usage)
+        return CommandResult()
+    ctx.engine.store.save_state(state)
+    print(f"{C_ACCENT}  notify ▸ {_notify_summary(state)}{RESET}")
+    return CommandResult()
+
+
+@command("/settings", args=("/settings",))
+def _cmd_settings(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Read-only view of this chat's settings, with the command that changes each."""
+    from rat import model_ladder
+
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id))
+    rounds = auto_continue_rounds()
+    rows = [
+        ("agent", cfg.agent or "auto (triage on)", "/agent"),
+        ("model", cfg.model or "default", "/model"),
+        ("effort", cfg.effort, "/effort"),
+        ("mode", cfg.mode, "/mode"),
+        ("ladder", ladder, "/ladder"),
+        ("auto-continue", f"{rounds} rounds" if rounds else "off", "RAT_AUTO_CONTINUE"),
+        ("notify", _notify_summary(getattr(ctx.sessions, "state", None)), "/notify"),
+    ]
+    print(f"{BOLD}  settings · this chat{RESET}")
+    for name, value, where in rows:
+        print(f"  {C_ACCENT}{name:<14}{RESET} {value}  {C_MUTED}← {where}{RESET}")
     return CommandResult()
 
 

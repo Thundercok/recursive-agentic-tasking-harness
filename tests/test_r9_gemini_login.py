@@ -21,7 +21,7 @@ def gemini_on_path(tmp_path, monkeypatch):
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "RAT_DEV_GEMINI_URL"):
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"):
         monkeypatch.delenv(k, raising=False)
     cfg = WakeupConfig(state_dir=tmp_path / "state")
     return cfg, WorkspaceStore(cfg)

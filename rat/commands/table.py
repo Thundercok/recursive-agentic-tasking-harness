@@ -30,6 +30,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/diet", "tokens saved so far (/diet on · off · reset)"),
     ("/raw", "bypass automatic token diet for one turn (/raw <prompt>)"),
     ("/status", "agents, quota and chats at a glance"),
+    ("/ps", "working chats and the agent processes behind them"),
     ("/diff", "the last turn's diff, or the working tree's"),
     ("/do", "act on the last reply: set a key, run a command, edit a file, open a link (/do N)"),
     ("/env", "project .env: list keys · set KEY (hidden) · rm KEY · edit"),
@@ -69,6 +70,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/cd", "change folder and remember it as a project"),
     ("/inbox", "open a chat with no project (~/github/_inbox)"),
     ("/turbo", "hands-off: take the agent's recommended answer, allow blocked tools"),
+    ("/notify", "desktop banner when a background chat finishes, fails or needs you (/notify status)"),
     ("/dock", "bottom status bar density: /dock [compact · full]"),
     ("/ref", "browse any file or folder and add it to your prompt (@ + Tab for repo files)"),
     ("/c", "switch or archive chats in this project"),
@@ -83,7 +85,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/log", "read earlier turns in full (/log N, default 10)"),
     ("/history", "the last 10 runs in every project: verdict, agent, time"),
     ("/clear", "clear the screen"),
-    ("/reload", "restart RAT"),
+    ("/reload", "restart RAT in this chat (force: cancel running turns)"),
     ("/help", "keys, quota details and commands"),
     ("/quit", "quit RAT"),
 )
@@ -119,6 +121,7 @@ EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("/log", "read earlier turns"),
         ("!cmd", "run a shell command (!git status)"),
         ("/status", "quotas and runtimes"),
+        ("/ps", "what is running now: chats and processes"),
         ("/env", "project .env: keys for the agents (hidden prompt)"),
     )),
 )

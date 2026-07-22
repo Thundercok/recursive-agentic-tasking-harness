@@ -133,3 +133,94 @@ def test_parse_decision_takes_first_valid_object_not_greedy_span() -> None:
     assert parse_decision(text) == {"action": "split", "subtasks": ["a", "b"]}
     assert parse_decision('{"x": 1} then {"action": "give_up"}') == {"action": "give_up"}
     assert parse_decision("no json") == {"action": "do"}
+
+
+def test_replaced_step_is_marked_and_why_is_kept():
+    from rat.recursive import RecursiveSolver
+
+    replies = iter([
+        '{"action":"split","why":"two parts","subtasks":["a","b"]}',
+        '{"action":"do","why":"tiny"}',
+        '{"action":"do"}',
+        '{"action":"split","subtasks":["b2"]}',
+        '{"action":"do"}',
+    ])
+    solver = RecursiveSolver(lambda p: next(replies), lambda g, c: (g != "b", g))
+    root = solver.solve("root")
+    assert root.status == "done" and root.why == "two parts"
+    assert [c.replaced for c in root.children] == [False, True, False]
+    assert root.children[0].why == "tiny"
+    assert "[replaced]" in root.render() and "[FAIL]" not in root.render()
+
+
+def test_unparseable_planner_answer_says_it_defaulted():
+    from rat.recursive import RecursiveSolver
+
+    solver = RecursiveSolver(lambda p: "I think maybe", lambda g, c: (True, "ok"))
+    assert "no usable answer" in solver.solve("x").why
+
+
+def test_engine_callbacks_defaults_planner_to_agy_cheap(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from rat.recursive import engine_callbacks
+
+    calls = []
+
+    class _FakeEngine:
+        def probe_runtimes(self):
+            return (SimpleNamespace(name="agy-gemini", available=True, healthy=True),)
+
+        def choose_agent(self, prompt="", runtimes=None):
+            return SimpleNamespace(agent="agy-gemini")
+
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+            calls.append((lane, mode))
+            return SimpleNamespace(
+                response_text='{"action": "do"}',
+                check=None,
+                result=SimpleNamespace(exit_code=0),
+                verdict=SimpleNamespace(status="verified"),
+            )
+
+    monkeypatch.setattr("rat.recursive.shutil.which", lambda name: "/usr/local/bin/agy" if name == "agy" else None)
+    decide, run = engine_callbacks(_FakeEngine(), tmp_path)
+    assert decide("plan task") == '{"action": "do"}'
+    assert run("do leaf", "") == (True, '{"action": "do"}')
+    assert calls == [("agy-cheap", "plan"), ("agy-gemini", "build")]
+
+
+def test_engine_callbacks_planner_falls_back_when_agy_missing_or_unhealthy(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from rat.recursive import engine_callbacks
+
+    calls = []
+
+    class _FakeEngine:
+        def __init__(self, healthy: bool):
+            self._healthy = healthy
+
+        def probe_runtimes(self):
+            return (
+                SimpleNamespace(name="agy-gemini", available=True, healthy=self._healthy),
+                SimpleNamespace(name="claude", available=True, healthy=True),
+            )
+
+        def choose_agent(self, prompt="", runtimes=None):
+            return SimpleNamespace(agent="claude")
+
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+            calls.append((lane, mode))
+            return SimpleNamespace(response_text='{"action": "do"}')
+
+    monkeypatch.setattr("rat.recursive.shutil.which", lambda name: None)
+    decide, _ = engine_callbacks(_FakeEngine(healthy=True), tmp_path)
+    decide("no agy")
+
+    monkeypatch.setattr("rat.recursive.shutil.which", lambda name: "/usr/local/bin/agy")
+    decide2, _ = engine_callbacks(_FakeEngine(healthy=False), tmp_path)
+    decide2("unhealthy agy")
+
+    decide3, _ = engine_callbacks(_FakeEngine(healthy=True), tmp_path, planner="claude")
+    decide3("explicit planner")
+
+    assert calls == [("claude", "plan"), ("claude", "plan"), ("claude", "plan")]

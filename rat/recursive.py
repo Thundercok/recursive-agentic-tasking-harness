@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
@@ -33,6 +34,9 @@ class TaskNode:
     result: str = ""
     children: list["TaskNode"] = field(default_factory=list)
     replans: int = 0
+    why: str = ""  # the planner's one-line reason for doing or splitting this task
+    replaced: bool = False  # a failed step that a replan replaced: its work was redone by new sub-tasks
+    planned: int = 0  # how many sub-tasks the planner split this node into (0 = a leaf)
 
     def walk(self):
         yield self
@@ -40,7 +44,7 @@ class TaskNode:
             yield from c.walk()
 
     def render(self, indent: int = 0) -> str:
-        mark = {"done": "ok", "failed": "FAIL", "skipped": "skip", "pending": "..."}[self.status]
+        mark = "replaced" if self.replaced else {"done": "ok", "failed": "FAIL", "skipped": "skip", "pending": "..."}[self.status]
         line = f"{'  ' * indent}[{mark}] {self.goal.splitlines()[0][:100]}"
         return "\n".join([line, *(c.render(indent + 1) for c in self.children)])
 
@@ -61,9 +65,9 @@ Task: {goal}
 Depth {depth} of {max_depth}.{force}
 
 Answer with ONE JSON object and nothing else:
-  {{"action": "do"}}                                  the task is small enough for one agent turn
-  {{"action": "split", "subtasks": ["...", "..."]}}   independent, ordered sub-tasks (2-{max_children}); each is solved the same way
-Split only when the parts are clearly simpler than the whole."""
+  {{"action": "do", "why": "..."}}                                  the task is small enough for one agent turn
+  {{"action": "split", "why": "...", "subtasks": ["...", "..."]}}   independent, ordered sub-tasks (2-{max_children}); each is solved the same way
+"why" is one short sentence saying why you chose that. Split only when the parts are clearly simpler than the whole."""
 
 REPLAN_PROMPT = """A sub-task of this task failed.
 
@@ -94,6 +98,10 @@ def parse_decision(text: str) -> dict:
     return {"action": "do"}
 
 
+def _has_decision(text: str) -> bool:
+    return bool(re.search(r'"action"\s*:\s*"(do|split|give_up)"', text or ""))
+
+
 def _subtasks(d: dict, limits: Limits) -> list[str]:
     raw = d.get("subtasks") if d.get("action") == "split" else None
     if not isinstance(raw, list):
@@ -119,10 +127,16 @@ class RecursiveSolver:
         self.nodes += 1
         self.on_event("task", node)
 
-        subtasks = [] if depth >= self.limits.max_depth else self._plan(node, context)
+        if depth >= self.limits.max_depth:
+            node.why = f"depth limit {self.limits.max_depth} reached: must be done directly"
+            subtasks = []
+        else:
+            subtasks = self._plan(node, context)
         if not subtasks:
             self._do(node, context)
         else:
+            node.planned = len(subtasks)
+            self.on_event("split", node)
             self._split(node, subtasks, context)
         self.on_event("done", node)
         return node
@@ -135,7 +149,12 @@ class RecursiveSolver:
             goal=node.goal, ctx=f"Context:\n{context}\n" if context else "", depth=node.depth,
             max_depth=self.limits.max_depth, force=force, max_children=self.limits.max_children,
         )
-        return _subtasks(parse_decision(self.decide(prompt)), self.limits)
+        text = self.decide(prompt)
+        decision = parse_decision(text)
+        node.why = str(decision.get("why") or "").strip()[:200]
+        if not node.why and not _has_decision(text):
+            node.why = "planner gave no usable answer: defaulted to do"
+        return _subtasks(decision, self.limits)
 
     def _do(self, node: TaskNode, context: str) -> None:
         ok, text = self.run(node.goal, context)
@@ -156,8 +175,11 @@ class RecursiveSolver:
                 node.result = f"sub-task failed: {child.goal[:80]}: {child.result[:300]}"
                 return
             node.replans += 1
+            child.replaced = True  # provisional: undone below if the replan gives nothing
+            self.on_event("replan", node)
             fix = self._replan(node, child, queue)
             if not fix:
+                child.replaced = False
                 node.status = "failed"
                 node.result = f"sub-task failed, no recovery: {child.goal[:80]}"
                 return
@@ -183,12 +205,26 @@ class RecursiveSolver:
         return "\n".join(parts)[-3000:]
 
 
+def _default_planner(engine, prompt: str) -> str:
+    """Default `/tree` planning to `agy-cheap` when `agy` is installed and healthy, else route normally."""
+    if shutil.which("agy"):
+        probe = getattr(engine, "probe_runtimes", None)
+        if not callable(probe):
+            return "agy-cheap"
+        probed = probe()
+        if any(r.name in ("agy-gemini", "agy-claude") and r.available and r.healthy for r in probed):
+            return "agy-cheap"
+        return engine.choose_agent(prompt=prompt, runtimes=probed).agent
+    return engine.choose_agent(prompt=prompt).agent
+
+
 def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder: str | None = None) -> tuple[Decider, Runner]:
-    """Wire the solver to a `WakeupEngine`: the planner answers in plan mode, leaves run in build mode.
-    Leaves share `workdir` (no per-task worktree) so a later sub-task builds on what an earlier one wrote."""
+    """Wire the solver to a `WakeupEngine`: the planner answers in plan mode (defaulting to `agy-cheap` when
+    available and healthy), leaves run in build mode. Leaves share `workdir` (no per-task worktree) so a later
+    sub-task builds on what an earlier one wrote."""
 
     def decide(prompt: str) -> str:
-        lane = planner or engine.choose_agent(prompt=prompt).agent
+        lane = planner or _default_planner(engine, prompt)
         return engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="plan").response_text
 
     def run(goal: str, context: str) -> tuple[bool, str]:

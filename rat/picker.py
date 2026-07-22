@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from prompt_toolkit.application import Application
@@ -84,21 +85,123 @@ def _pt_key(expect_key: str) -> str:
     return "c-" + expect_key[5:] if expect_key.startswith("ctrl-") else expect_key
 
 
-async def inline_select_async(
+def _number_map_for(
+    plain_items: list[tuple[str, str, str]],
+    fixed_keys: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, int]:
+    """Assign 1–9 shortcut numbers to the first nine non-fixed rows."""
+    out: dict[str, int] = {}
+    slot = 1
+    for k, _lbl, _pl in plain_items:
+        if k in fixed_keys:
+            continue
+        if slot > 9:
+            break
+        out[k] = slot
+        slot += 1
+    return out
+
+
+def _move_item(
+    plain_items: list[tuple[str, str, str]],
+    idx: int,
+    delta: int,
+    fixed_keys: set[str] | frozenset[str] = frozenset(),
+) -> tuple[int, bool]:
+    """Swap `plain_items[idx]` by `delta` (-1/+1) if neither row is fixed."""
+    if not (0 <= idx < len(plain_items)):
+        return idx, False
+    if plain_items[idx][0] in fixed_keys:
+        return idx, False
+    target = idx + delta
+    if not (0 <= target < len(plain_items)) or plain_items[target][0] in fixed_keys:
+        return idx, False
+    plain_items[idx], plain_items[target] = plain_items[target], plain_items[idx]
+    return target, True
+
+
+def _render_select_lines(
+    title: str,
+    query: str,
+    vis: list[tuple[str, str]],
+    idx: int,
+    max_visible: int,
+    *,
+    number_map: dict[str, int] | None = None,
+    hint: str | None = None,
+) -> list[str]:
+    hint_txt = hint if hint is not None else "↑↓ · Enter · Esc"
+    lines: list[str] = [
+        f"  {C_RULE}{'─' * 68}{RESET}",
+        f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {query}{REVERSE} {RESET}  {C_MUTED}({hint_txt}){RESET}",
+    ]
+    if not vis:
+        lines.append(f"  {C_MUTED}  no matches{RESET}")
+        return lines
+    start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
+    window = vis[start : start + max_visible]
+    if start > 0:
+        lines.append(f"  {C_MUTED}  ↑ {start} more above{RESET}")
+    show_nums = bool(number_map)
+    for offset, (k, lbl) in enumerate(window):
+        real_i = start + offset
+        if show_nums:
+            num = number_map.get(k) if number_map else None
+            if real_i == idx:
+                tag = f"{C_ACCENT}{num}{RESET} " if num is not None else "  "
+                lines.append(f"  {BOLD}{C_ACCENT}▸{RESET} {tag}{BOLD}{lbl}{RESET}")
+            else:
+                tag = f"{C_MUTED}{num}{RESET} " if num is not None else "  "
+                lines.append(f"    {tag}{lbl}")
+        else:
+            if real_i == idx:
+                lines.append(f"  {BOLD}{C_ACCENT}▸{RESET} {BOLD}{lbl}{RESET}")
+            else:
+                lines.append(f"    {lbl}")
+    below = len(vis) - (start + len(window))
+    if below > 0:
+        lines.append(f"  {C_MUTED}  ↓ {below} more below (type to filter){RESET}")
+    return lines
+
+
+def _build_select_app(
     title: str,
     items: list[tuple[str, str]],
     expect_keys: tuple[str, ...] = (),
     max_visible: int = 10,
-) -> tuple[str | None, str]:
-    """Borderless floating inline selector using prompt_toolkit."""
-    if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return None, ""
-
+    *,
+    number_shortcuts: bool = False,
+    fixed_keys: set[str] | frozenset[str] = frozenset(),
+    on_reorder: Callable[[list[str]], None] | None = None,
+    on_reset: Callable[[], list[tuple[str, str]]] | None = None,
+    input=None,
+    output=None,
+) -> Application[tuple[str | None, str]]:
     state: dict[str, object] = {"query": "", "idx": 0}
-    plain_items = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in items]
+    fixed = frozenset(fixed_keys)
+    plain_items: list[tuple[str, str, str]] = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in items]
 
     def _filtered() -> list[tuple[str, str]]:
         return rank_filtered_items(str(state["query"]), plain_items)  # type: ignore[return-value]
+
+    def _active_numbers() -> dict[str, int]:
+        if not number_shortcuts or str(state["query"]):
+            return {}
+        return _number_map_for(plain_items, fixed)
+
+    hint_parts: list[str] = []
+    if number_shortcuts:
+        hint_parts.append("1-9")
+    else:
+        hint_parts.append("↑↓")
+    if on_reorder is not None:
+        hint_parts.append("⇧↑↓/^K^J move")
+    if on_reset is not None:
+        hint_parts.append("^R auto")
+    if not number_shortcuts and on_reorder is None:
+        hint_parts.append("Enter")
+    hint_parts.append("Esc")
+    hint_txt = " · ".join(hint_parts)
 
     def _render() -> ANSI:
         q = str(state["query"])
@@ -109,23 +212,19 @@ async def inline_select_async(
             state["idx"] = idx
         else:
             idx = 0
-
-        lines: list[str] = [
-            f"  {C_RULE}{'─' * 68}{RESET}",
-            f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {q}{REVERSE} {RESET}  {C_MUTED}(↑↓ · Enter · Esc){RESET}",
-        ]
-        if not vis:
-            lines.append(f"  {C_MUTED}  no matches{RESET}")
-        else:
-            start = max(0, idx - max_visible + 1) if idx >= max_visible else 0
-            window = vis[start : start + max_visible]
-            for offset, (_k, lbl) in enumerate(window):
-                real_i = start + offset
-                if real_i == idx:
-                    lines.append(f"  {BOLD}{C_ACCENT}▸{RESET} {BOLD}{lbl}{RESET}")
-                else:
-                    lines.append(f"    {lbl}")
-        return ANSI("\n".join(lines))
+        return ANSI(
+            "\n".join(
+                _render_select_lines(
+                    title,
+                    q,
+                    vis,
+                    idx,
+                    max_visible,
+                    number_map=_active_numbers(),
+                    hint=hint_txt,
+                )
+            )
+        )
 
     kb = KeyBindings()
 
@@ -148,6 +247,39 @@ async def inline_select_async(
     for key in ("down", "c-n"):
         if key not in pt_expect:
             kb.add(key)(_down)
+
+    if on_reorder is not None:
+        def _move(delta: int):
+            def _handler(ev) -> None:
+                if str(state["query"]):
+                    return
+                new_idx, moved = _move_item(plain_items, int(state["idx"]), delta, fixed)
+                if moved:
+                    state["idx"] = new_idx
+                    on_reorder([k for k, _, _ in plain_items if k not in fixed])
+                    ev.app.invalidate()
+            return _handler
+
+        kb.add("s-up")(_move(-1))
+        kb.add("escape", "up")(_move(-1))
+        if "c-k" not in pt_expect:
+            kb.add("c-k")(_move(-1))
+        kb.add("s-down")(_move(1))
+        kb.add("escape", "down")(_move(1))
+        if "c-j" not in pt_expect:
+            kb.add("c-j")(_move(1))
+
+    if on_reset is not None and "c-r" not in pt_expect:
+        @kb.add("c-r")
+        def _reset(ev) -> None:
+            fresh = on_reset()
+            plain_items[:] = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in fresh]
+            state["query"] = ""
+            if plain_items:
+                state["idx"] = max(0, min(int(state["idx"]), len(plain_items) - 1))
+            else:
+                state["idx"] = 0
+            ev.app.invalidate()
 
     @kb.add("enter")
     def _accept(ev) -> None:
@@ -184,16 +316,56 @@ async def inline_select_async(
     @kb.add("<any>")
     def _type(ev) -> None:
         ch = ev.data
-        if ch and ch.isprintable():
-            state["query"] = str(state["query"]) + ch
-            state["idx"] = 0
-            ev.app.invalidate()
+        if not ch or not ch.isprintable():
+            return
+        if number_shortcuts and not str(state["query"]) and ch in "123456789":
+            nums = _active_numbers()
+            slot = int(ch)
+            for k, n in nums.items():
+                if n == slot:
+                    ev.app.exit(result=(k, ""))
+                    return
+        state["query"] = str(state["query"]) + ch
+        state["idx"] = 0
+        ev.app.invalidate()
 
     app: Application[tuple[str | None, str]] = Application(
         layout=Layout(HSplit([Window(content=FormattedTextControl(_render))])),
         key_bindings=kb,
         full_screen=False,
         erase_when_done=True,
+        input=input,
+        output=output,
+    )
+    if on_reorder is not None:
+        app.ttimeoutlen = 0.05
+        app.timeoutlen = 0.1
+    return app
+
+
+async def inline_select_async(
+    title: str,
+    items: list[tuple[str, str]],
+    expect_keys: tuple[str, ...] = (),
+    max_visible: int = 10,
+    *,
+    number_shortcuts: bool = False,
+    fixed_keys: set[str] | frozenset[str] = frozenset(),
+    on_reorder: Callable[[list[str]], None] | None = None,
+    on_reset: Callable[[], list[tuple[str, str]]] | None = None,
+) -> tuple[str | None, str]:
+    """Borderless floating inline selector using prompt_toolkit."""
+    if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None, ""
+    app = _build_select_app(
+        title,
+        items,
+        expect_keys=expect_keys,
+        max_visible=max_visible,
+        number_shortcuts=number_shortcuts,
+        fixed_keys=fixed_keys,
+        on_reorder=on_reorder,
+        on_reset=on_reset,
     )
     return await app.run_async()
 

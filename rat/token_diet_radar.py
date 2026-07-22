@@ -160,6 +160,25 @@ def _extract_traceback_refs(text: str, workdir: Path) -> list[tuple[str, int]]:
     return refs
 
 
+_GIT_TTL: dict[tuple[str, str], tuple[float, object]] = {}
+_FILES_TTL_S = 5.0  # git's file list changes rarely between two turns
+_DIRTY_TTL_S = 2.0  # short: the last turn's edits must show up in the next turn's radar
+
+
+def _ttl_cached(kind: str, workdir: Path, ttl: float, fn):
+    """Reuse a git-derived result for a few seconds; two turns sent back to back ran the same git calls twice."""
+    import time
+
+    key = (kind, str(workdir))
+    hit = _GIT_TTL.get(key)
+    now = time.monotonic()
+    if hit is not None and now - hit[0] < ttl:
+        return hit[1]
+    val = fn(workdir)
+    _GIT_TTL[key] = (now, val)
+    return val
+
+
 def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
     if not (workdir / ".git").exists():
         return {}
@@ -230,8 +249,12 @@ def scout_candidate_targets(
     if not explicit_terms and not plain_keywords and not tb_refs and not include_ambient:
         return []
 
-    dirty_map = _git_dirty_hunks(workdir)
-    rel_files = _list_scout_files(workdir)
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as pool:  # the two git calls are independent; overlap their waits
+        dirty_fut = pool.submit(_ttl_cached, "dirty", workdir, _DIRTY_TTL_S, _git_dirty_hunks)
+        rel_files = _ttl_cached("files", workdir, _FILES_TTL_S, _list_scout_files)
+        dirty_map = dirty_fut.result()
     indexed_files: dict[str, object] = {}
     by_span: dict[tuple[str, int, int], CandidateTarget] = {}
 
@@ -498,3 +521,22 @@ def build_repo_radar(
         + "]"
     )
     return block, chosen, min(12_000, 3_000 * len(chosen))
+
+
+def prewarm_radar_index(workdir: Path) -> None:
+    """Index the project's code files on a daemon thread so the first turn's radar finds them cached.
+    Cold, this took ~1.6 s on rat's own repo; the per-file caches are stat-keyed, so edits are still noticed."""
+    import threading
+
+    def _warm() -> None:
+        try:
+            for rel in _list_scout_files(workdir):
+                p = workdir / rel
+                if p.suffix.lower() == ".py":
+                    _index_py_file(workdir, rel, p)
+                elif p.is_file():
+                    index_multilang_file(workdir, rel, p)
+        except Exception:  # a warm-up must never bother the shell
+            pass
+
+    threading.Thread(target=_warm, name="radar-prewarm", daemon=True).start()

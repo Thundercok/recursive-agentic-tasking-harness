@@ -122,3 +122,27 @@ def test_a_capped_turn_says_continue_once_with_the_reason() -> None:
     card = _card(TurnOutcome("t1", res, VerificationReport(status="low"), Path("/tmp/x.json"), "partial"))
     assert card.count("continue") == 1
     assert "40 tool calls" in card
+
+
+def test_why_skips_bookkeeping_turns(tmp_path, monkeypatch, capsys) -> None:
+    from rich.console import Console
+
+    from rat.commands import CommandContext, dispatch_command
+    from rat.config import WakeupConfig
+    from rat.engine import WakeupEngine
+    from rat.runtime import ExecutionManager
+    from rat.session import SessionManager
+    from rat.shell import ShellEventView
+    from rat.store import SessionTurn
+
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store, eng.store.load_state())
+    rt = ExecutionManager(eng, sm)
+    ctx = CommandContext(eng, sm, rt, ShellEventView(eng, sm, rt), Console(), tmp_path, "default")
+    eng.store.append_turn(tmp_path, SessionTurn.make(
+        "claude_code", "p", "r", "low", unsupported_claims=["file_not_in_diff(a.py): I edited a.py"]), chat_id="default")
+    eng.store.append_turn(tmp_path, SessionTurn.make("trim", "[TRIMMED]", "x", "verified"), chat_id="default")
+    dispatch_command("/why", ctx)
+    out = capsys.readouterr().out
+    assert "file_not_in_diff" in out and "did not change" in out

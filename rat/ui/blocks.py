@@ -57,8 +57,8 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     cwd = project_dir.resolve()
     cols = shutil.get_terminal_size((100, 24)).columns
     target_w = max(10, cols - 2)  # max(52, ...) drew a header wider than a narrow window, which wrapped it
-    turns = engine.store.load_turns(cwd, chat_id=chat_id)
-    ctitle_raw = " ".join((engine.store.get_chat_title(cwd, chat_id, turns=turns) or chat_id[:8]).split())
+    n_turns = engine.store.turn_count(cwd, chat_id)  # a line count; parsing every turn here made a switch slower as the chat grew
+    ctitle_raw = " ".join((engine.store.get_chat_title(cwd, chat_id, turns=[None] if n_turns else []) or chat_id[:8]).split())
     max_t = max(20, min(44, target_w - 46))
     ctitle = _fit_plain(ctitle_raw, max_t)  # by columns, so a CJK title is not twice as wide as planned
     branch = _read_git_branch(cwd)
@@ -66,11 +66,11 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
     route_lbl = route_badge(cfg)
     m_badge = _mode_badge(cfg.mode, show_build=True)
     eff_part = ""
-    turns_part = f" {C_MUTED}· {len(turns)}t{RESET}" if turns else ""
+    turns_part = f" {C_MUTED}· {n_turns}t{RESET}" if n_turns else ""
 
     branch_s = f" {C_MUTED}⎇ {branch}{RESET}" if branch else ""
     tag = chat_tag(chat_id)
-    left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{C_TEXT} {ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
+    left = f"{C_BRIGHT}{BOLD}{cwd.name}{RESET}{branch_s} {C_MUTED}/{RESET} {C_BRIGHT}{BOLD}{ctitle}{RESET} {C_MUTED}[{tag}]{RESET}"
     right = f"{route_lbl} {m_badge}{eff_part}{turns_part}"
     gap = max(2, target_w - _vis_len(left) - _vis_len(right))
     top = f"\n{_fit(left + ' ' * gap + right, target_w)}"

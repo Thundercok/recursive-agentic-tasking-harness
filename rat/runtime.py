@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal, Union
 
 from rat.automode import AUTO, resolve_mode
+from rat import lifeline
 from rat.log import warn
 from rat.outcomes import TurnOutcome
 
@@ -201,7 +202,17 @@ class TurnFinishedEvent:
     had_streamed_output: bool
 
 
-RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, SwitchEvent, TurnFinishedEvent]
+@dataclass(frozen=True)
+class JobEvent:
+    """A `rat job` started ("started") or ended ("finished"), so the chat that owns it can say so."""
+    session_key: str
+    job_id: str
+    command: str
+    state: str
+    detail: str = ""
+
+
+RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, SwitchEvent, TurnFinishedEvent, JobEvent]
 
 
 @dataclass(frozen=True)
@@ -284,8 +295,60 @@ class ExecutionManager:
         self._runs: dict[str, _ActiveRun] = {}
         self._last_errors: dict[str, str] = {}
         self._jobs_poller: threading.Thread | None = None
+        self._announced_jobs: set[str] = set()
 
     JOB_POLL_SECONDS = 5.0
+
+    def running_jobs(self, project: Path, chat_id: str) -> list[dict]:
+        """Jobs this chat started that are still running."""
+        from rat import jobs
+
+        jobs_dir = self.engine.cfg.state_dir / "jobs"
+        if not jobs_dir.is_dir():
+            return []
+        rows = jobs.running(jobs_dir, chat_id)
+        return [r for r in rows if Path(str(r.get("project") or "")) == project.resolve()]
+
+    def chats_with_running_jobs(self) -> set[str]:
+        """Session keys of the chats that started a job still running (they stand by for it)."""
+        from rat import jobs
+
+        jobs_dir = self.engine.cfg.state_dir / "jobs"
+        if not jobs_dir.is_dir():
+            return set()
+        out: set[str] = set()
+        for r in jobs.running(jobs_dir):
+            if int(r.get("owner") or 0) not in (0, os.getpid()) or not r.get("project") or not r.get("chat_id"):
+                continue
+            out.add(session_key(Path(str(r["project"])), str(r["chat_id"])))
+        return out
+
+    def running_job_count(self) -> int:
+        """Jobs still running that this process started, across all chats."""
+        from rat import jobs
+
+        jobs_dir = self.engine.cfg.state_dir / "jobs"
+        if not jobs_dir.is_dir():
+            return 0
+        return sum(1 for r in jobs.running(jobs_dir) if int(r.get("owner") or 0) in (0, os.getpid()))
+
+    def announce_started_jobs(self) -> int:
+        """Tell each chat once that a job it started is now running. Returns how many were announced."""
+        from rat import jobs
+
+        jobs_dir = self.engine.cfg.state_dir / "jobs"
+        if not jobs_dir.is_dir():
+            return 0
+        n = 0
+        for r in jobs.running(jobs_dir):
+            project, chat_id, jid = Path(str(r.get("project") or "")), str(r.get("chat_id") or ""), str(r["id"])
+            if not chat_id or jid in self._announced_jobs or not project.is_dir():
+                continue
+            self._announced_jobs.add(jid)
+            self.event_queue.put(JobEvent(session_key(project, chat_id), jid, str(r.get("command") or ""), "started",
+                                          str(r.get("log") or "")))
+            n += 1
+        return n
 
     def deliver_finished_jobs(self) -> int:
         """Send each finished `rat job` back into the chat that started it, as a new turn (queued while that chat is
@@ -302,6 +365,11 @@ class ExecutionManager:
             if not chat_id or not project.is_dir():
                 continue
             try:
+                if str(record["id"]) not in self._announced_jobs:  # finished before the next poll: still say it ran
+                    self.event_queue.put(JobEvent(session_key(project, chat_id), str(record["id"]),
+                                                  str(record.get("command") or ""), "started", str(record.get("log") or "")))
+                self.event_queue.put(JobEvent(session_key(project, chat_id), str(record["id"]),
+                                              str(record.get("command") or ""), "finished", jobs.result_message(record).split("\n", 1)[0]))
                 self.submit(project, chat_id, jobs.result_message(record))
                 sent += 1
             except Exception:
@@ -317,6 +385,7 @@ class ExecutionManager:
             while True:
                 time.sleep(self.JOB_POLL_SECONDS)
                 try:
+                    self.announce_started_jobs()
                     self.deliver_finished_jobs()
                 except Exception:
                     warn("runtime: job delivery failed")
@@ -336,6 +405,13 @@ class ExecutionManager:
     def working_count(self) -> int:
         with self._lock:
             return len(self._runs)
+
+    def snapshots(self) -> list[ActiveRunSnapshot]:
+        """Every working chat, oldest first."""
+        with self._lock:
+            keys = list(self._runs)
+        snaps = [s for s in (self.get_snapshot(k) for k in keys) if s is not None]
+        return sorted(snaps, key=lambda s: s.started_at)
 
     def get_snapshot(self, skey: str) -> ActiveRunSnapshot | None:
         with self._lock:
@@ -756,7 +832,7 @@ class ExecutionManager:
                 ):
                     self.drain_next_queued(project_dir, chat_id)
 
-        t = threading.Thread(target=_worker, daemon=True)
+        t = threading.Thread(target=lifeline.run_owned(skey, _worker), daemon=True)
         run.thread = t
         t.start()
 
@@ -859,7 +935,7 @@ class ExecutionManager:
                     TurnFinishedEvent(skey, proj, chat_id, title, winner, cancel_ev.is_set(), err_msg, False)
                 )
 
-        t = threading.Thread(target=_race_worker, daemon=True)
+        t = threading.Thread(target=lifeline.run_owned(skey, _race_worker), daemon=True)
         run.thread = t
         t.start()
         return True

@@ -245,6 +245,7 @@ def test_cached_reads_do_not_falsely_trip_turn_cap(tmp_path: Path, warm: bool) -
 
 def _engine(tmp_path: Path, monkeypatch, replies: list[dict], calls: list[dict]) -> WakeupEngine:
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "0")  # these tests look at the single capped turn
     monkeypatch.setenv("RAT_ROUTER", "order")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
 

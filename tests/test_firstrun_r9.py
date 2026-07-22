@@ -196,7 +196,7 @@ def _fake_claude_env(tmp_path: Path, **extra: str) -> dict[str, str]:
     exe = bin_dir / "claude"
     exe.write_text(FAKE_CLAUDE.format(py=sys.executable))
     exe.chmod(0o755)
-    git_dir = str(Path(shutil.which("git")).parent)
+    git_dir = str(Path(shutil.which("git")).resolve().parent)  # not ~/.local/bin, where a git symlink would expose the real agy
     return _env(tmp_path, PATH=f"{bin_dir}{os.pathsep}{git_dir}", RAT_CLAUDE_HELPERS="0", **extra)
 
 

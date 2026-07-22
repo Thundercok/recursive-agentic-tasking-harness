@@ -138,7 +138,9 @@ def snapshot_tree(workdir: Path) -> str | None:
     Uses a temporary index file so the user's working tree and `.git/index` are never modified.
     Returns None outside a git repository.
     """
-    if _git(workdir, "rev-parse", "--is-inside-work-tree").returncode != 0:
+    probe = _git(workdir, "rev-parse", "--is-inside-work-tree", "--git-path", "index")  # one git start, not two
+    inside = probe.stdout.splitlines()
+    if probe.returncode != 0 or not inside or inside[0].strip() != "true":
         return None
     fd, tmp_index = tempfile.mkstemp(prefix="rat-idx-")
     os.close(fd)
@@ -148,7 +150,7 @@ def snapshot_tree(workdir: Path) -> str | None:
     try:
         # Start from a copy of the repo's own index: its stat cache lets `add -A` skip unchanged files. An index
         # rebuilt from HEAD has none, so every tracked file was read and hashed again, three times a turn.
-        real_index = _git(workdir, "rev-parse", "--git-path", "index").stdout.strip()  # relative to workdir
+        real_index = inside[1].strip() if len(inside) > 1 else ""  # relative to workdir
         try:
             if not real_index:
                 raise OSError("no index path")

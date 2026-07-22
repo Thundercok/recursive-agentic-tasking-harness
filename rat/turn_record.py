@@ -59,6 +59,7 @@ def record_turn(
                     denied=denied_dicts(outcome),
                     breakdown=breakdown,
                     raw_path=str(outcome.raw_path),
+                    model=outcome.model or "",
                 ),
                 chat_id=chat_id,
             )
@@ -84,6 +85,7 @@ def record_turn(
             breakdown=breakdown,
             check_passed=outcome.check.passed if outcome.check is not None else None,
             raw_path=str(outcome.raw_path),
+            model=outcome.model or "",
         ),
         chat_id=chat_id,
     )

@@ -8,6 +8,7 @@ from rat.adapters.base import AgentResult, Budget
 from rat.config import WakeupConfig
 from rat.lanes import quota_pool
 from rat.log_compressor import estimate_tokens
+from rat.pricing import estimate_cost, load_prices
 from rat.runlog import RunLogEntry, append_entry
 from rat.store import WorkspaceStore
 from rat.verifier import VerificationReport
@@ -61,6 +62,13 @@ def log_agent_call(
         ),
         encoding="utf-8",
     )
+    billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
+    if billable == 0 and res.cache_read_tokens > 0:
+        billable = max(1, res.cache_read_tokens // 10)
+    cost_usd, cost_source = res.cost_usd, "provider" if res.cost_usd is not None else ""
+    if cost_usd is None:  # the CLI billed nothing in dollars (AGY): price it from the user's table, if there is one
+        cost_usd = estimate_cost(load_prices(cfg.prices_file), eff_model or "", res.agent_name, billable)
+        cost_source = "table" if cost_usd is not None else ""
     append_entry(
         cfg.runlog_file,
         RunLogEntry(
@@ -69,6 +77,7 @@ def log_agent_call(
             version=res.agent_version,
             budget={"max_steps": budget.max_steps, "max_seconds": budget.max_seconds, "max_tokens": budget.max_tokens},
             tokens=res.tokens,
+            billable_tokens=billable if billable else None,
             seconds=res.wall_seconds,
             verdict=verdict.status,
             raw_log_paths=[str(raw_out)],
@@ -76,10 +85,11 @@ def log_agent_call(
             role=str(meta.get("role", "primary")),
             model=eff_model or "",
             route_reason=str(meta.get("route_reason", "")),
-            task_tier=str(meta.get("task_tier", "")),
+            task_tier=str(meta.get("task_tier") or meta.get("logged_tier") or ""),
             quota_trust=str(meta.get("quota_trust", "")),
             token_source="actual" if res.tokens else "none",
-            cost_usd=res.cost_usd,
+            cost_usd=cost_usd,
+            cost_source=cost_source,
             est_tokens=estimate_tokens(prompt) + estimate_tokens(resp_text),
             completed=res.exit_code == 0 and verdict.status != "rejected",
             chat_key=str(meta.get("chat_key", "")),
@@ -87,10 +97,10 @@ def log_agent_call(
             context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
         ),
     )
-    billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
-    if billable == 0 and res.cache_read_tokens > 0:
-        billable = max(1, res.cache_read_tokens // 10)
     pool = quota_pool(agent, eff_model)
     if pool in ("agy-claude", "agy-gemini") and billable:
-        store.record_agy_usage(pool, billable)
+        if res.conversation_id:
+            store.record_agy_usage(pool, billable, conversation_id=res.conversation_id)
+        else:
+            store.record_agy_usage(pool, billable)
     return raw_out

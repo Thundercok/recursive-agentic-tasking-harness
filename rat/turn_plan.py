@@ -55,7 +55,7 @@ def build_exec_kwargs(
     *, agent: str, full_prompt: str, workdir: Path, model: str | None, use_worktree: bool, conv_id: str | None,
     decision: RouteDecision, tc, ladder_plan, ctx_decision, turn_id: str, role: str, mode: str, effort: str | None,
     state, warm_key: str, default_timeout: float, on_delta=None, on_progress=None, on_tool=None, on_step=None,
-    cancel_event=None, steer_queue=None,
+    cancel_event=None, steer_queue=None, user_prompt: str = "",
 ) -> dict:
     """The keyword arguments for `execute_once`. A fresh claude thread asks for `__NEW__`; a ladder plan adds a budget."""
     eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
@@ -86,6 +86,9 @@ def build_exec_kwargs(
             "chat_key": warm_key or "",
             "route_reason": ladder_plan.reason if ladder_plan is not None else decision.reason,
             "task_tier": decision.task_tier,
+            # Log-only: a pinned lane skips routing, so decision.task_tier is "". Never feeds the turn caps.
+            "logged_tier": decision.task_tier or (ladder_plan.tier if ladder_plan is not None else "")
+            or (classify_task(user_prompt).tier if user_prompt else ""),
             "quota_trust": trust,
             "context_action": ctx_decision.action if ctx_decision is not None else "",
             "context_saved_tokens": tc.rotation_saved_tokens,

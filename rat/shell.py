@@ -364,6 +364,28 @@ def _submit_steer(
     _invalidate_toolbar_cache()
 
 
+def _print_radar_hint_later(ctx: CommandContext, prompt_text: str) -> None:
+    """The "⊹ radar ▸" hint is only a display line (the turn builds its own radar), and finding it takes ~100 ms
+    (about a second on the first prompt), so it is found off the prompt thread: the next prompt is ready at once
+    and the line prints above it (the prompt runs under patch_stdout)."""
+    import threading
+
+    cwd, chat_id, store = ctx.cwd, ctx.chat_id, ctx.engine.store
+
+    def _work() -> None:
+        try:
+            _, hits, _ = build_repo_radar(prompt_text, cwd, store.load_turns(cwd, chat_id=chat_id, limit=3))
+            if hits:
+                labels = ", ".join(
+                    f"{h.rel_path}#{h.symbol}" if h.symbol else f"{h.rel_path}:{h.start_line}-{h.end_line}" for h in hits
+                )
+                print(f"  {C_MUTED}⊹ radar ▸ {labels}{RESET}")
+        except Exception:
+            warn("shell: radar hint failed")
+
+    threading.Thread(target=_work, name="rat-radar-hint", daemon=True).start()
+
+
 def _submit_prompt(
     ctx: CommandContext,
     prompt_text: str,
@@ -419,17 +441,7 @@ def _submit_prompt(
         for ref, why in unattached_refs(prompt_text, ctx.cwd, attached):
             print(f"  {C_WARN}! @{ref} {why}{RESET}")
     if status == "started" and not bypass_diet and ctx.sessions.state.assist_mode and "@" not in prompt_text:
-        _, radar_hits, _ = build_repo_radar(
-            prompt_text,
-            ctx.cwd,
-            ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=3),
-        )
-        if radar_hits:
-            labels = ", ".join(
-                f"{h.rel_path}#{h.symbol}" if h.symbol else f"{h.rel_path}:{h.start_line}-{h.end_line}"
-                for h in radar_hits
-            )
-            print(f"  {C_MUTED}⊹ radar ▸ {labels}{RESET}")
+        _print_radar_hint_later(ctx, prompt_text)
     if status == "queued" and qmsg is not None:
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         prev = collapse(qmsg.prompt).splitlines()[0][:56]
@@ -448,6 +460,12 @@ def _notice_once(ctx: CommandContext, name: str, text: str) -> None:
 
 
 async def _run_interactive(ctx: CommandContext) -> int:
+    from rat.adapters.ollama import prewarm_ollama_async
+
+    prewarm_ollama_async(ctx.engine.cfg.local_model)
+    from rat.token_diet_radar import prewarm_radar_index
+
+    prewarm_radar_index(ctx.cwd)
     prompter = TerminalPrompter(ctx.engine, ctx.sessions, ctx.runtime, ctx.view, _build_completer())
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
     _notice_once(ctx, "ctrl-t", "^T now swaps two letters, as in your shell · ⇧Tab changes mode")

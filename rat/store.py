@@ -30,6 +30,7 @@ class WakeupState:
     queued_messages: list[dict[str, str | None]] | None = None
     session_configs: dict[str, dict[str, str | None]] | None = None
     unread_sessions: list[str] | None = None
+    notify: dict | None = None  # desktop banner: {"events": {name: bool}, "min_seconds": int}
     conversation_turn_counts: dict[str, int] | None = None
     lean_mode: bool = True
     assist_mode: bool = True
@@ -39,6 +40,8 @@ class WakeupState:
     diet_stats: dict[str, int] | None = None
     diet_events: list[dict] | None = None
     recent_projects: list[str] | None = None
+    project_order: list[str] | None = None
+    chat_order: list[str] | None = None
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
     model_efforts: dict[str, str] | None = None
@@ -51,6 +54,7 @@ class ChatMeta:
     updated_at: str
     turns: int
     last_agent: str = ""
+    last_model: str = ""
 
 
 @dataclass
@@ -76,6 +80,8 @@ class SessionTurn:
     check_passed: bool | None = None
     # Path to the turn's raw execution JSON log for `/replay`.
     raw_path: str = ""
+    # Model that answered, "" for turns saved before this field existed or when the CLI chose it.
+    model: str = ""
 
     @classmethod
     def make(
@@ -93,6 +99,7 @@ class SessionTurn:
         breakdown: dict[str, int] | None = None,
         check_passed: bool | None = None,
         raw_path: str = "",
+        model: str = "",
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -109,6 +116,7 @@ class SessionTurn:
             breakdown=dict(breakdown) if breakdown else None,
             check_passed=check_passed,
             raw_path=raw_path,
+            model=model or "",
         )
 
 
@@ -147,6 +155,9 @@ def project_slug(project_dir: Path) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
 
 
+MAX_RECENT_PROJECTS = 50
+
+
 class WorkspaceStore(QuotaCache):
     """Cohesive store for wakeup workspace state, multi-chat threads, and quota caches."""
 
@@ -178,6 +189,7 @@ class WorkspaceStore(QuotaCache):
                 queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
                 session_configs=data.get("session_configs") if isinstance(data.get("session_configs"), dict) else {},
                 unread_sessions=[str(x) for x in data.get("unread_sessions")] if isinstance(data.get("unread_sessions"), list) else [],
+                notify=data.get("notify") if isinstance(data.get("notify"), dict) else None,
                 conversation_turn_counts=_int_map(data.get("conversation_turn_counts")),
                 lean_mode=bool(data.get("lean_mode", True)),
                 assist_mode=bool(data.get("assist_mode", True)),
@@ -187,6 +199,8 @@ class WorkspaceStore(QuotaCache):
                 diet_stats=_int_map(data.get("diet_stats")),
                 diet_events=[x for x in data.get("diet_events") if isinstance(x, dict)][-20:] if isinstance(data.get("diet_events"), list) else [],
                 recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
+                project_order=[str(x) for x in data.get("project_order")] if isinstance(data.get("project_order"), list) else [],
+                chat_order=[str(x) for x in data.get("chat_order")] if isinstance(data.get("chat_order"), list) else [],
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
                 model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
@@ -234,6 +248,7 @@ class WorkspaceStore(QuotaCache):
                     "queued_messages": state.queued_messages or [],
                     "session_configs": state.session_configs or {},
                     "unread_sessions": state.unread_sessions or [],
+                    "notify": state.notify or {},
                     "conversation_turn_counts": state.conversation_turn_counts or {},
                     "lean_mode": state.lean_mode,
                     "assist_mode": state.assist_mode,
@@ -242,7 +257,9 @@ class WorkspaceStore(QuotaCache):
                     "diet_paused": state.diet_paused,
                     "diet_stats": state.diet_stats or {},
                     "diet_events": (state.diet_events or [])[-20:],
-                    "recent_projects": (state.recent_projects or [])[:12],
+                    "recent_projects": (state.recent_projects or [])[:MAX_RECENT_PROJECTS],
+                    "project_order": state.project_order or [],
+                    "chat_order": state.chat_order or [],
                     "active_chats": state.active_chats or {},
                     "conversation_ids": state.conversation_ids or {},
                     "model_efforts": state.model_efforts or {},
@@ -254,7 +271,7 @@ class WorkspaceStore(QuotaCache):
         recent = [p for p in (state.recent_projects or []) if p != resolved]
         recent.insert(0, resolved)
         state.last_project = resolved
-        state.recent_projects = recent[:12]
+        state.recent_projects = recent[:MAX_RECENT_PROJECTS]
         self.save_state(state)
         return state
 
@@ -266,12 +283,56 @@ class WorkspaceStore(QuotaCache):
         repos: list[Path] = []
         for raw in st.recent_projects or []:
             p = Path(raw).expanduser()
-            if p.is_dir():
+            try:
+                ok = p.is_dir()
+            except OSError:
+                ok = False
+            if ok:
                 res = p.resolve()
                 if res not in seen:
                     seen.add(res)
                     repos.append(res)
+        if st.project_order:
+            order_idx: dict[str, int] = {}
+            for i, raw in enumerate(st.project_order):
+                try:
+                    k = str(Path(raw).expanduser().resolve())
+                except OSError:
+                    k = str(raw)
+                order_idx.setdefault(k, i)
+            pinned = sorted([p for p in repos if str(p) in order_idx], key=lambda p: order_idx[str(p)])
+            rest = [p for p in repos if str(p) not in order_idx]
+            return pinned + rest
         return repos
+
+    def set_project_order(self, order: list[Path | str], state: WakeupState) -> None:
+        """Persist custom project order (empty list clears custom order back to recency)."""
+        with self._lock:
+            cleaned: list[str] = []
+            seen: set[str] = set()
+            for item in order:
+                try:
+                    resolved = str(Path(item).expanduser().resolve())
+                except OSError:
+                    resolved = str(item)
+                if resolved and resolved not in seen:
+                    seen.add(resolved)
+                    cleaned.append(resolved)
+            state.project_order = cleaned
+            self.save_state(state)
+
+    def set_chat_order(self, order: list[str], state: WakeupState) -> None:
+        """Persist custom chat order (empty list clears custom order back to auto-sort)."""
+        with self._lock:
+            cleaned: list[str] = []
+            seen: set[str] = set()
+            for key in order:
+                s = str(key).strip()
+                if s and s not in seen:
+                    seen.add(s)
+                    cleaned.append(s)
+            state.chat_order = cleaned
+            self.save_state(state)
 
     def add_project(self, project_dir: Path, state: WakeupState) -> Path:
         resolved = project_dir.expanduser().resolve()
@@ -286,6 +347,13 @@ class WorkspaceStore(QuotaCache):
             return None
         t_str = str(target.resolve())
         state.recent_projects = [p for p in (state.recent_projects or []) if p != t_str]
+        if state.project_order:
+            state.project_order = [p for p in state.project_order if p != t_str]
+        prefix = f"{project_slug(target)}:"
+        if state.unread_sessions:
+            state.unread_sessions = [x for x in state.unread_sessions if not x.startswith(prefix)]
+        if state.chat_order:
+            state.chat_order = [x for x in state.chat_order if not x.startswith(prefix)]
         if state.last_project == t_str:
             state.last_project = state.recent_projects[0] if state.recent_projects else None
         self.save_state(state)
@@ -360,8 +428,8 @@ class WorkspaceStore(QuotaCache):
     def _archived_file(self, project_dir: Path) -> Path:
         return self._project_dir(project_dir) / "_archived.json"
 
-    def _load_archived(self, project_dir: Path) -> list[str]:
-        af = self._archived_file(project_dir)
+    def _load_archived_slug(self, slug: str) -> list[str]:
+        af = self.cfg.sessions_dir / slug / "_archived.json"
         if not af.is_file():
             return []
         try:
@@ -371,16 +439,39 @@ class WorkspaceStore(QuotaCache):
             warn("store: unreadable %s", af)
             return []
 
+    def _load_archived(self, project_dir: Path) -> list[str]:
+        return self._load_archived_slug(project_slug(project_dir))
+
+    def is_archived(self, project_dir: Path, chat_id: str) -> bool:
+        return chat_id in self._load_archived(project_dir)
+
+    def is_archived_key(self, session_key: str) -> bool:
+        slug, sep, cid = session_key.rpartition(":")
+        if not sep or not slug or not cid:
+            return False
+        return cid in self._load_archived_slug(slug)
+
     def archive_chat(self, project_dir: Path, chat_id: str, state: WakeupState) -> str:
         """Archive a chat (non-destructive). Archiving the active chat switches to another or a fresh one; archiving
         any other chat keeps the active one, which is returned."""
-        active = (state.active_chats or {}).get(project_slug(project_dir))
+        slug = project_slug(project_dir)
+        active = (state.active_chats or {}).get(slug)
         with file_lock(self._archived_file(project_dir)):
             arch = self._load_archived(project_dir)
             if chat_id not in arch:
                 arch.append(chat_id)
                 atomic_write_json(self._archived_file(project_dir), arch)
+        skey = f"{slug}:{chat_id}"
+        state_dirty = False
+        if state.unread_sessions and skey in state.unread_sessions:
+            state.unread_sessions = [x for x in state.unread_sessions if x != skey]
+            state_dirty = True
+        if state.chat_order and skey in state.chat_order:
+            state.chat_order = [x for x in state.chat_order if x != skey]
+            state_dirty = True
         if active and active != chat_id and active not in arch:
+            if state_dirty:
+                self.save_state(state)
             return active
         remaining = self.list_chats(project_dir)
         next_cid = remaining[0].chat_id if remaining else self.create_chat(project_dir, state)
@@ -504,7 +595,7 @@ class WorkspaceStore(QuotaCache):
                 else datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
             )
             count = self.turn_count(project_dir, cid) if last else 0
-            chats.append(ChatMeta(cid, title, updated, count, last[-1].agent if last else ""))
+            chats.append(ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else ""))
         seen = {c.chat_id for c in chats}
         for cid, title in titles.items():
             if cid not in seen and cid not in archived:
@@ -816,6 +907,7 @@ def _parse_turns(lines: list[str]) -> list[SessionTurn]:
                     ),
                     check_passed=d.get("check_passed") if isinstance(d.get("check_passed"), bool) else None,
                     raw_path=str(d.get("raw_path") or ""),
+                    model=str(d.get("model") or ""),
                 )
             )
         except Exception:

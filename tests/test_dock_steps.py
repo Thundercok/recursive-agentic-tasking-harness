@@ -25,6 +25,9 @@ class _Runtime:
     def working_count(self) -> int:
         return 1
 
+    def running_job_count(self) -> int:
+        return 1
+
 
 def _toolbar(tmp_path: Path) -> str:
     dock._invalidate_toolbar_cache()
@@ -66,8 +69,8 @@ def test_status_bar_is_one_line_and_alerts_add_a_line(tmp_path, monkeypatch) -> 
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 140)
     lines = _toolbar(tmp_path).split("\n")
-    assert len(lines) == 3  # rule, working notice above, then the status bar
-    assert "working" in lines[1] and "working" not in lines[2]
+    assert len(lines) == 3  # rule, running-job notice above, then the status bar
+    assert "1 job running" in lines[1] and "1 working" in "\n".join(lines)
 
 
 def test_dock_is_a_rule_then_compact_packed_lines(tmp_path, monkeypatch) -> None:
@@ -75,14 +78,14 @@ def test_dock_is_a_rule_then_compact_packed_lines(tmp_path, monkeypatch) -> None
     _cols(monkeypatch, 140)
     rows = _toolbar(tmp_path).split("\n")[1:]
     assert len(rows) <= 3
-    assert tmp_path.name in rows[-1] and "context" not in rows[-1]  # status is last, working notice above it
+    assert tmp_path.name in rows[-1] and "context" not in rows[-1]  # status is last, running notice above it
 
 
 def test_dock_rows_never_reach_the_edge_on_a_narrow_terminal(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("WAKEUP_LIVE_STEPS", "1")
     _cols(monkeypatch, 60)
     rows = _toolbar(tmp_path).split("\n")[1:]
-    assert len(rows) == 2  # status bar, then the working notice
+    assert len(rows) == 2  # status bar, then the running-job notice
     assert all(dock._vis_len(r) < 60 for r in rows)
 
 
@@ -131,5 +134,47 @@ def test_short_paths_drops_the_project_and_home_prefix(tmp_path, monkeypatch) ->
 
 
 def test_turbo_shows_on_the_top_row_only_when_on() -> None:
-    assert "turbo" in _ANSI_VIS_RE.sub("", dock._dock_sessions_row(0, 0, 0, True))
-    assert dock._dock_sessions_row(0, 0, 0) == ""
+    assert "turbo" in _ANSI_VIS_RE.sub("", dock._dock_sessions_row(True))
+    assert dock._dock_sessions_row() == ""
+
+
+def test_dock_row_shows_only_running_jobs_and_processes() -> None:
+    plain = lambda t: _ANSI_VIS_RE.sub("", t)  # noqa: E731
+    row = plain(dock._dock_sessions_row(False, 2, 4))
+    assert "2 jobs running" in row and row.rstrip().endswith("4 proc  (/ps)") and "⏳" not in row
+    assert "1 job running" in plain(dock._dock_sessions_row(False, 1, 0))
+    assert dock._dock_sessions_row(False, 0, 0) == ""  # idle: nothing
+
+
+def test_process_count_is_read_from_ps_off_thread_and_at_most_once_per_window(monkeypatch) -> None:
+    import threading
+    import time
+
+    import rat.procs as procs
+
+    for t in threading.enumerate():  # a `ps` thread left by an earlier test would overwrite the cache mid-test
+        if t.name == "rat-ps":
+            t.join(5)
+    calls: list[int] = []
+    done, release = threading.Event(), threading.Event()
+
+    def fake(*a, **k):
+        calls.append(1)
+        done.set()
+        release.wait(2)  # a slow `ps`: the repaint must not wait for it
+        return [object(), object()]
+
+    monkeypatch.setattr(procs, "descendants", fake)
+    monkeypatch.setitem(dock._PROC_CACHE, "ts", -1e9)
+    monkeypatch.setitem(dock._PROC_CACHE, "n", 0)
+    monkeypatch.setitem(dock._PROC_CACHE, "busy", False)
+    assert dock._cached_proc_count() == 0  # the repaint did not wait: it shows the last count
+    assert done.wait(2)
+    assert dock._cached_proc_count() == 0 and len(calls) == 1  # still reading: no second `ps`
+    release.set()
+    for _ in range(100):
+        if not dock._PROC_CACHE["busy"]:
+            break
+        time.sleep(0.01)
+    assert dock._cached_proc_count() == 2
+    assert len(calls) == 1

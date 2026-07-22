@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+from rat import notify
 from rat.engine import WakeupEngine
 from rat.lanes import quota_pool
 from rat.runtime import ActiveRunSnapshot, ExecutionManager, format_step_phrase
@@ -124,9 +125,8 @@ def _dock_route_row(agent: str | None, model: str | None, mode: str, effort: str
 
 
 def _read_last_run(cfg, chat_key: str | None = None) -> dict | None:
-    """The newest run-log entry, or with `chat_key` the newest of that chat (rows from before chat_key was
-    logged count for every chat). Reads only the file's tail. The log holds every project's runs, so another
-    chat's failed run showed "run failed (/why)" here, and /why had nothing to say about it."""
+    """The newest run-log entry, or with `chat_key` the newest of that exact chat. Reads only the file's tail.
+    Runs logged without a chat_key (such as /tree or CLI `rat run`) must not bleed into a chat's dock alert."""
     import json
 
     try:
@@ -144,7 +144,7 @@ def _read_last_run(cfg, chat_key: str | None = None) -> dict | None:
             continue
         if not isinstance(row, dict):
             continue
-        if chat_key is None or row.get("chat_key") in (chat_key, "", None):
+        if chat_key is None or row.get("chat_key") == chat_key:
             return row
     return None
 
@@ -285,7 +285,8 @@ def _format_toolbar(
 
     skey = session_key(cwd, chat_id)
     wc = runtime.working_count() if runtime is not None else 0
-    uc = sessions.unread_count() if sessions is not None else 0
+    unread_items = sessions.unread_items(current_project=cwd, exclude_chat=skey) if sessions is not None else []  # the chat on screen is not 'new'
+    uc = len(unread_items)
     qc = len(sessions.list_queue(cwd, chat_id)) if sessions is not None else 0
     where = f"{cwd.name} [{chat_tag(chat_id)}]"
     if wc > 0:
@@ -321,7 +322,14 @@ def _format_toolbar(
         _TOOLBAR_CACHE["quota_row"] = quota_row
         _TOOLBAR_CACHE["quota_alert"] = quota_alert
 
-    sess_row = _dock_sessions_row(wc, uc, qc, bool(getattr(getattr(sessions, "state", None), "turbo", False)))  # working, unread, queued: notifications, so they get the alerts line
+    if sessions is not None:
+        notify.quota_blocked(sessions.state, active_pool if not is_local else None, bool(quota_alert))
+    jc = runtime.running_job_count() if hasattr(runtime, "running_job_count") else 0
+    procs = _cached_proc_count()
+    job_chats = runtime.chats_with_running_jobs() if unread_items and hasattr(runtime, "chats_with_running_jobs") else set()
+    marks = _settled_items(unread_items, runtime, sessions, _chat_proc_counts(), job_chats)
+    sess_row = _dock_sessions_row(bool(getattr(getattr(sessions, "state", None), "turbo", False)), jc, procs,
+                                  working=wc, unread_items=marks, queued=qc)
     route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
     watch_alert = _watch_alert(engine, cwd)
     alerts = [a for a in (_dock_notices(health), watch_alert, budget_alert, quota_alert, last_alert) if a]
@@ -621,14 +629,117 @@ def _dock_why_row(health) -> str:
     return f"{col}" + f"{RESET} {C_MUTED}·{RESET} {col}".join(reasons) + f"{RESET}"
 
 
-def _dock_sessions_row(working: int, unread: int, queued: int, turbo: bool = False) -> str:
+_PROC_TTL_SECONDS = 2.0
+_PROC_CACHE: dict[str, object] = {"ts": -1e9, "n": 0, "chat": {}, "busy": False}
+
+
+def _refresh_proc_count() -> None:
+    from rat import lifeline
+    from rat.procs import descendants, owned_counts, ps_table
+
+    try:
+        table = ps_table()
+        _PROC_CACHE["n"] = len(descendants(table=table))
+        counts, gone = owned_counts(lifeline.owners(), table)
+        lifeline.forget_owners(gone)
+        _PROC_CACHE["chat"] = counts
+    finally:
+        _PROC_CACHE["ts"] = time.monotonic()
+        _PROC_CACHE["busy"] = False
+
+
+def _cached_proc_count() -> int:
+    """Processes below rat. `ps` takes ~25 ms, so it runs in a thread at most every couple of seconds and the
+    dock shows the last count: a repaint (every keystroke, every chat switch) never waits for it."""
+    if time.monotonic() - float(_PROC_CACHE["ts"]) >= _PROC_TTL_SECONDS and not _PROC_CACHE["busy"]:
+        _PROC_CACHE["busy"] = True
+        import threading
+
+        threading.Thread(target=_refresh_proc_count, name="rat-ps", daemon=True).start()
+    return int(_PROC_CACHE["n"])
+
+
+def _chat_proc_counts() -> dict[str, int]:
+    """Agent processes per chat (session key), from the same background `ps` as the count above."""
+    return dict(_PROC_CACHE.get("chat") or {})  # type: ignore[arg-type]
+
+
+def _settled_items(unread_items: list[tuple[str, str, str]], runtime, sessions, chat_procs: dict[str, int],
+                   job_chats: set[str] | None = None) -> list[tuple[str, str]]:
+    """(label, mark kind). A 'done' chat is not finished while it stands by for a job ('standby'), or still has
+    a process, a turn or a queued prompt ('busy')."""
+    out = []
+    for label, kind, skey in unread_items:
+        if kind != "done":
+            out.append((label, kind))
+        elif job_chats and skey in job_chats:
+            out.append((label, "standby"))
+        elif (chat_procs.get(skey, 0) > 0
+              or (runtime is not None and runtime.is_running(skey))
+              or (sessions is not None and sessions.has_queued(skey))):
+            out.append((label, "busy"))
+        else:
+            out.append((label, kind))
+    return out
+
+
+def _working_subchats(engine: WakeupEngine, runtime: ExecutionManager | None, cwd: Path) -> int:
+    """Working chats of this project that are a /sub or /brainstorm of another chat."""
+    if runtime is None:
+        return 0
+    try:
+        from rat.subchat import load_links
+
+        linked = {sid for sid, link in load_links(engine.store, cwd).items() if link.get("parent")}
+        if not linked:
+            return 0
+        prefix = session_key(cwd, "")
+        return sum(1 for sn in runtime.snapshots() if sn.session_key.startswith(prefix) and sn.session_key[len(prefix):] in linked)
+    except Exception:  # the dock must never break a repaint
+        return 0
+
+
+_DOCK_UNREAD_SHOWN = 3
+
+
+def _clip(label: str, width: int = 24) -> str:
+    return label if len(label) <= width else label[: width - 1] + "…"
+
+
+_UNREAD_MARKS = {
+    "done": ("✓", C_OK), "failed": ("✗", C_DANGER), "asks": ("?", C_WARN), "blocked": ("!", C_WARN),
+    "check": ("◐", C_WARN), "capped": ("↻", C_MUTED), "busy": ("…", C_MUTED), "standby": ("◷", C_ACCENT),
+}
+_UNREAD_ATTENTION = frozenset({"failed", "asks", "blocked", "check"})
+
+
+def _unread_rank(kind: str) -> int:
+    """Attention first, then capped and busy, then done: the visible slots go to what needs you."""
+    return 0 if kind in _UNREAD_ATTENTION else (2 if kind == "done" else 1)  # standby, busy, capped sit with each other
+
+
+def _dock_sessions_row(turbo: bool = False, jobs: int = 0, procs: int = 0, *, working: int = 0,
+                       unread_items: list[tuple[str, str]] | None = None, queued: int = 0) -> str:
+    """The top dock row: turbo, working chats, finished chats as ✓ name · ✗ name (^O), queued prompts, jobs and processes."""
     parts = []
     if turbo:
         parts.append(f"{C_WARN}⚡ turbo{RESET}")
     if working:
         parts.append(f"{C_ACCENT}● {working} working{RESET}")
-    if unread:
-        parts.append(f"{C_OK}◆ {unread} new {'reply' if unread == 1 else 'replies'}{RESET}  {C_MUTED}(^O){RESET}")
+    if unread_items:
+        ordered = sorted(unread_items, key=lambda it: _unread_rank(it[1]))
+        shown = ordered[:_DOCK_UNREAD_SHOWN]
+        marks = []
+        for label, kind in shown:
+            glyph, colour = _UNREAD_MARKS.get(kind, _UNREAD_MARKS["done"])
+            marks.append(f"{colour}{glyph} {_clip(label)}{RESET}")
+        more = len(unread_items) - len(shown)
+        tail = f" {C_MUTED}+{more} more{RESET}" if more > 0 else ""
+        parts.append(f" {C_MUTED}·{RESET} ".join(marks) + tail + f"  {C_MUTED}(^O){RESET}")
     if queued:
         parts.append(f"{C_WARN}{queued} queued{RESET}  {C_MUTED}(/queue){RESET}")
+    if jobs:
+        parts.append(f"{C_ACCENT}{jobs} job{'s' if jobs != 1 else ''} running{RESET}")
+    if procs:
+        parts.append(f"{C_MUTED}{procs} proc  (/ps){RESET}")
     return (" " + f"  {C_MUTED}·{RESET}  ".join(parts)) if parts else ""
