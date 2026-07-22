@@ -1,6 +1,6 @@
 # RAT Architecture
 
-RAT is a local-first agent harness. It routes tasks to coding-agent CLIs, runs work in isolated Git worktrees, verifies results, and records task state. A task may delegate subtasks.
+RAT is a local-first agent harness. It routes tasks to coding-agent CLIs, runs them (in an isolated Git worktree where step 4 below says so), verifies results, and records task state. A task may delegate subtasks.
 
 ## Components
 
@@ -26,7 +26,7 @@ Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the orde
 
 ## State
 
-Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `raw/` (each task's raw output) and `rat.log` (swallowed warnings). Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
+Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Web Desk
 

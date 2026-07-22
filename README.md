@@ -1,12 +1,12 @@
 # RAT: Recursive Agentic Tasking
 
-RAT takes a prompt, picks an agent CLI for it, runs the task, verifies the result, and retries once if the project check fails.
+RAT takes a prompt, picks an agent CLI for it, runs the task and verifies the result. In the shell, when the project check you set with `/check <command>` fails after a turn, the agent gets one more turn to fix it.
 A task can spawn sub-tasks.
 
 - **Route.** A learned router (a bandit) picks a lane per prompt. No fixed pipeline.
 - **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. In a git repo, agents can race in parallel worktrees.
 - **Verify.** A verifier decides which result wins.
-- **Track.** Quota, vitals, run logs and chats are kept per project.
+- **Track.** Chats are kept per project; quota readings, the run log and the router's stats are kept once for all projects.
 
 Two front ends share the same Python package `rat`:
 
@@ -37,14 +37,16 @@ rat status                 # which agent CLIs rat found, and where it will route
 ```
 
 If `install_rat.sh` prints `add to PATH`, run the `export` line it shows (and add it to your shell's rc file).
-Without the launcher, run `uv run python -m rat ...` from the checkout instead of `rat ...`.
+Without the launcher, run `uv run rat ...` (or `uv run python -m rat ...`) from the checkout instead of `rat ...`.
+To remove the launcher: `tools/install_rat.sh --uninstall` (see [Uninstall and reset](#uninstall-and-reset)).
 
 ## Quick start
 
 ```sh
 rat                          # the interactive shell in the current folder (/? lists commands)
 rat -p myproject             # the shell in a project folder, or a project under ~/Documents/Github or ~/Projects
-rat "explain this repo"      # one task, answer printed (the launcher turns free text into `rat run ...`)
+rat "explain this repo"      # one task, answer printed (free text is `rat run ...`)
+rat -p myproject "add tests" # one task in that project
 rat run --agent claude "fix the failing test"
 git diff | rat run "review this diff"   # piped stdin is added to the task
 rat history                  # recent runs and their verdicts
@@ -53,7 +55,8 @@ rat --help                   # every command; rat run --help for its options
 
 Where a task runs:
 
-- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints where it kept the changes and the command that applies them. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
+- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree and its `rat-task/...` branch afterwards. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
+- `rat run` does not run the project check or hooks; shell turns do.
 - In the shell, turns edit the project folder directly; a build turn moves to a worktree only while another turn is running in the same repo.
 
 ## Settings and files
@@ -67,6 +70,14 @@ A value rat cannot use (a typo in `RAT_ORDER`, `RAT_CHAT_CAP=abc`) is reported o
 | rat's own warnings | `<state dir>/rat.log` (`RAT_DEBUG=1` also prints them) |
 | Keys for one project's agents (`/env set` in the shell) | `<project>/.env`, mode 600, added to `.gitignore` |
 | Web Desk settings | `.env` and `.env.local` in this checkout (start from `.env.example`) |
+
+Files rat reads from a project, all optional:
+
+| File | What it is for |
+|---|---|
+| `RAT.md`, `.rat/instructions.md` or `AGENTS.md` | Standing instructions added to the shell's prompts in that project (the first file found, up to 2400 characters). |
+| `.rat/hooks.json` | Shell commands run after a turn, e.g. `{"on_turn_complete": [{"cmd": "make lint", "when": "changed"}]}`; the events are `on_turn_complete`, `before_apply` and `on_verify_fail`, and a hook gets `RAT_AGENT`, `RAT_VERDICT` and `RAT_HOOK_EVENT`. |
+| `.mcp.json` | The only MCP servers Claude turns load (`RAT_CLAUDE_MCP=1` loads yours too). |
 
 ## Web Desk
 
@@ -93,6 +104,16 @@ bun run dev                 # http://127.0.0.1:3000
 | `can't write the state folder` | Fix that folder's permissions, or set `RAT_STATE_DIR` to a folder you can write. |
 | An agent's edits are not in your files after `rat run` | They are in the worktree rat printed; run the `git ... | git apply` line it showed. |
 | Web Desk page is `Cannot GET /` or never loads | Something else may hold the port: try `PORT=3100 bun run dev`. |
+
+## Uninstall and reset
+
+| To | Do |
+|---|---|
+| Remove the `rat` command | `tools/install_rat.sh --uninstall` (it removes only its own launcher). |
+| Start over with no chats, run log, quota readings or router stats | Delete the state folder, `~/.local/state/rat` (or your `RAT_STATE_DIR`). |
+| Forget one project's chats | Delete its folder under `<state dir>/sessions/` (the shell's `/chats` archives one chat at a time). |
+| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ... && git ... branch -D ...` line it printed. For all of them: delete `.rat_worktrees/`, run `git worktree prune`, then `git branch -D` each `rat-task/...` branch. |
+| Remove everything | The above, then delete this checkout. |
 
 ## Develop
 
