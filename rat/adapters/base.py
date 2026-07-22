@@ -302,6 +302,9 @@ class AgentResult:
     diff: str
     reported_claims: list[str] = field(default_factory=list)
     tokens: int | None = None
+    # Every model call in this run that reported usage, summed (None when none did). `tokens` keeps its own meaning.
+    total_tokens: int | None = None
+    unmetered_calls: int = 0  # model calls in this run that reported no usage
     uncached_tokens: int | None = None
     cache_read_tokens: int = 0
     # Size of the model's context on its last call (system, tools, chat, cached or not); None when the CLI does not say.

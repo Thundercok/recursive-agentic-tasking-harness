@@ -106,6 +106,41 @@ def _save_claude_limits(ev: dict) -> None:
 
 
 
+class _ModelCalls:
+    """Usage of every model call in one Claude run, summed.
+
+    A streamed message repeats its usage on each content block, so calls are keyed by message id and counted once.
+    A message with no id counts once per event (assumed: the CLI always sends ids).
+    """
+
+    def __init__(self) -> None:
+        self._usage: dict[str, int] = {}
+        self._unmetered: set[str] = set()
+        self._anon = 0
+
+    def observe(self, msg: object) -> None:
+        mid = msg.get("id") if isinstance(msg, dict) else None
+        if isinstance(mid, str) and mid:
+            key = mid
+        else:
+            key = f"anon-{self._anon}"
+            self._anon += 1
+        usage = msg.get("usage") if isinstance(msg, dict) else None
+        if isinstance(usage, dict):
+            self._unmetered.discard(key)
+            self._usage[key] = _context_size(usage)[0] or 0
+        elif key not in self._usage:
+            self._unmetered.add(key)
+
+    @property
+    def total(self) -> int | None:
+        return sum(self._usage.values()) if self._usage else None
+
+    @property
+    def unmetered(self) -> int:
+        return len(self._unmetered)
+
+
 def _context_size(usage: object) -> tuple[int | None, int]:
     """(context tokens, cache-read tokens) from a Claude usage dict.
 
@@ -302,6 +337,8 @@ class ClaudeCodeAdapter(AgentAdapter):
         cost_usd: float | None = None
         cache_read = 0
         context: int | None = None  # only from a per-call usage; the run total is not a context size
+        calls = _ModelCalls()  # every model call's usage, summed into total_tokens
+        total_tokens: int | None = None
         reported_claims: list[str] = []
         cli_error = False  # the result event says the CLI itself failed (usage limit, auth, API error)
         clean_response = ""
@@ -395,6 +432,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     elif et == "assistant":
                         msg = ev.get("message") or {}
+                        calls.observe(msg)
                         if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
                             # Last API call = the real context window now (system, tools, history, cached or not).
                             c_tok, c_read = _context_size(msg["usage"])
@@ -433,6 +471,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                         cost_usd = sane_cost(result_cost(ev))  # per-run; total_cost_usd would count earlier turns of a live session
                         if tokens is None:  # no per-call usage seen: fall back to the run total
                             tokens, cache_read = _context_size(ev.get("usage"))
+                        if calls.total is None:
+                            total_tokens = _context_size(ev.get("usage"))[0]
                         res_txt = ev.get("result")
                         if isinstance(res_txt, str) and res_txt.strip():
                             clean_response = res_txt.strip()
@@ -486,6 +526,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                 diff=capture_diff(workdir),
                 reported_claims=reported_claims,
                 tokens=tokens,
+                total_tokens=calls.total if calls.total is not None else total_tokens,
+                unmetered_calls=calls.unmetered,
                 cost_usd=cost_usd,
                 cache_read_tokens=cache_read,
                 context_tokens=context,
@@ -553,6 +595,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             diff=capture_diff(workdir),
             reported_claims=reported_claims,
             tokens=tokens,
+            total_tokens=tokens,  # json mode reports only the run total
             cost_usd=json_cost,
             cache_read_tokens=cache_read,
             context_tokens=context,

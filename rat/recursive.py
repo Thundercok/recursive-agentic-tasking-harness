@@ -50,6 +50,42 @@ class TaskNode:
 
 
 @dataclass
+class TaskBudget:
+    """Token budget for one recursive task. `cap_tokens=None` means no cap; spend is still recorded.
+    `engine_callbacks` charges it: planner calls to `planned_tokens`, leaf runs to `executed_tokens`."""
+    cap_tokens: int | None = None
+    planned_tokens: int = 0
+    executed_tokens: int = 0
+    unmetered_calls: int = 0  # model calls whose usage was unknown: not free, not counted in the spend
+
+    @property
+    def spent_tokens(self) -> int:
+        return self.planned_tokens + self.executed_tokens
+
+    @property
+    def remaining_tokens(self) -> int | None:
+        return None if self.cap_tokens is None else max(0, self.cap_tokens - self.spent_tokens)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.cap_tokens is not None and self.spent_tokens >= self.cap_tokens
+
+    def _charge(self, tokens: int | None, unmetered: int) -> int:
+        """Record a call's usage; returns the tokens to add. Unknown usage (None) counts as one unmetered call."""
+        n = max(0, int(unmetered or 0))
+        if tokens is None and n == 0:
+            n = 1
+        self.unmetered_calls += n
+        return max(0, int(tokens or 0))
+
+    def charge_plan(self, tokens: int | None, unmetered: int = 0) -> None:
+        self.planned_tokens += self._charge(tokens, unmetered)
+
+    def charge_exec(self, tokens: int | None, unmetered: int = 0) -> None:
+        self.executed_tokens += self._charge(tokens, unmetered)
+
+
+@dataclass
 class Limits:
     max_depth: int = 3
     max_nodes: int = 15
@@ -111,11 +147,13 @@ def _subtasks(d: dict, limits: Limits) -> list[str]:
 
 
 class RecursiveSolver:
-    def __init__(self, decide: Decider, run: Runner, limits: Limits | None = None, on_event=None) -> None:
+    def __init__(self, decide: Decider, run: Runner, limits: Limits | None = None, on_event=None,
+                 budget: TaskBudget | None = None) -> None:
         self.decide = decide
         self.run = run
         self.limits = limits or Limits()
         self.on_event = on_event or (lambda *_: None)
+        self.budget = budget
         self.nodes = 0
 
     def solve(self, goal: str, context: str = "", depth: int = 0) -> TaskNode:
@@ -123,6 +161,10 @@ class RecursiveSolver:
         if self.nodes >= self.limits.max_nodes:
             node.status = "skipped"
             node.result = "node budget used up"
+            return node
+        if self.budget is not None and self.budget.exhausted:
+            node.status = "skipped"
+            node.result = "token budget used up"
             return node
         self.nodes += 1
         self.on_event("task", node)
@@ -218,19 +260,36 @@ def _default_planner(engine, prompt: str) -> str:
     return engine.choose_agent(prompt=prompt).agent
 
 
-def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder: str | None = None) -> tuple[Decider, Runner]:
+def _outcome_usage(out) -> tuple[int | None, int]:
+    """(tokens summed over the call's model calls, calls with unknown usage). Adapters without `total_tokens`
+    fall back to `tokens`."""
+    r = out.result
+    tokens = getattr(r, "total_tokens", None)
+    if tokens is None:
+        tokens = getattr(r, "tokens", None)
+    return tokens, int(getattr(r, "unmetered_calls", 0) or 0)
+
+
+def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder: str | None = None,
+                     budget: TaskBudget | None = None) -> tuple[Decider, Runner]:
     """Wire the solver to a `WakeupEngine`: the planner answers in plan mode (defaulting to `agy-cheap` when
     available and healthy), leaves run in build mode. Leaves share `workdir` (no per-task worktree) so a later
-    sub-task builds on what an earlier one wrote."""
+    sub-task builds on what an earlier one wrote. With `budget`, each call's tokens are charged to it; pass the
+    same object to `RecursiveSolver` so it stops when the budget is spent."""
 
     def decide(prompt: str) -> str:
         lane = planner or _default_planner(engine, prompt)
-        return engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="plan").response_text
+        out = engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="plan")
+        if budget is not None:
+            budget.charge_plan(*_outcome_usage(out))
+        return out.response_text
 
     def run(goal: str, context: str) -> tuple[bool, str]:
         prompt = f"{context}\n\nYour task: {goal}" if context else goal
         lane = builder or engine.choose_agent(prompt=prompt).agent
         out = engine.execute_once(lane, prompt, workdir, use_worktree=False, mode="build")
+        if budget is not None:
+            budget.charge_exec(*_outcome_usage(out))
         check_ok = out.check is None or out.check.passed
         ok = out.result.exit_code == 0 and out.verdict.status != "rejected" and check_ok
         return ok, out.response_text.strip()
