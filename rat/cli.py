@@ -269,7 +269,7 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
             else:
                 print(f"rat: {_install_hint(engine, engine.probe_runtimes())}", file=sys.stderr)
             return 2
-        print(_c(f"▸ {dec.agent} ({dec.reason})", C_ACCENT))
+        print(_c(f"▸ {dec.agent} · {dec.reason}", C_ACCENT))
         out = engine.execute_once(
             agent=dec.agent,
             prompt=task,
@@ -279,6 +279,7 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
             use_worktree=not args.no_worktree,
             keep_worktree=args.keep_worktree,
             triaged_local=dec.triaged_local,
+            call_meta={"route_reason": dec.reason, "task_tier": getattr(dec, "task_tier", "") or ""},
         )
         print(_c(f"[{out.task_id}] {out.verdict.status} · exit={out.result.exit_code} · {out.result.wall_seconds}s · tok={out.result.tokens}", C_MUTED))
 

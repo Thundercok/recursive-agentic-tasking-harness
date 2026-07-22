@@ -496,3 +496,18 @@ def test_race_refuses_options_it_would_ignore(tmp_path: Path, extra: list[str]):
     out = _rat(tmp_path, "run", "--race", "claude,ollama", *extra, "x", PATH=env_path)
     assert out.returncode == 2
     assert extra[0] in out.stderr and "--race" in out.stderr
+
+
+@POSIX
+def test_run_records_why_its_lane_was_picked(tmp_path: Path):
+    """`rat efficiency` listed every `rat run` call as 'no reason recorded'."""
+    import json
+
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "explain the build"], env=_fake_claude_env(tmp_path),
+                         cwd=str(tmp_path), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "(auto (" not in out.stdout  # "▸ claude (auto (ready))"
+    row = json.loads((tmp_path / "state" / "runlog.jsonl").read_text().splitlines()[-1])
+    assert row["route_reason"] and row["task_tier"]
+    eff = _rat(tmp_path, "efficiency", PATH=_fake_claude_env(tmp_path)["PATH"]).stdout
+    assert "no reason recorded" not in eff
