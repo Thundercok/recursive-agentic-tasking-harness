@@ -93,6 +93,24 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
         return raw_p
 
 
+def _tool_call_sig(tool_name: str, tool_input: dict) -> str:
+    """Canonical signature for detecting repeated identical tool calls."""
+    try:
+        payload = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
+    except TypeError:
+        payload = repr(tool_input)
+    return f"{tool_name}:{payload}"
+
+
+def _claude_loop_limit() -> int:
+    """Max consecutive identical tool calls before stopping (0 disables)."""
+    raw = os.environ.get("RAT_CLAUDE_LOOP_LIMIT", "4").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 4
+
+
 def _format_untracked_audit(
     new_files: list[str],
     trash_files: list[str],
@@ -372,6 +390,9 @@ class ClaudeCodeAdapter(AgentAdapter):
             assistant_fallback_parts: list[str] = []
             step_idx = 0
             streamed_chars = 0
+            last_tool_sig = ""
+            same_tool_streak = 0
+            loop_limit = _claude_loop_limit()
             base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
 
             proc = lifeline.popen(
@@ -479,6 +500,17 @@ class ClaudeCodeAdapter(AgentAdapter):
                                     step_idx += 1
                                     tname = str(blk.get("name") or "tool")
                                     tin = blk.get("input") if isinstance(blk.get("input"), dict) else {}
+                                    sig = _tool_call_sig(tname, tin)
+                                    if sig == last_tool_sig:
+                                        same_tool_streak += 1
+                                    else:
+                                        last_tool_sig = sig
+                                        same_tool_streak = 1
+                                    if loop_limit > 0 and same_tool_streak >= loop_limit:
+                                        stopped_reason = "loop_guard"
+                                        stopped_detail = f"repeated identical {tname} call {same_tool_streak}×"
+                                        terminate_process_group(proc)
+                                        break
                                     verb, detail, ins_n, dels_n = summarize_claude_tool_stats(tname, tin, workdir)
                                     h_sum = str(tin.get("description") or "").strip() or detail
                                     el = time.perf_counter() - t0
@@ -490,6 +522,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                                         on_step(step_idx, verb, h_sum, detail, "ACTIVE", est_tok, False, el)
                                 elif bt == "text" and isinstance(blk.get("text"), str):
                                     assistant_fallback_parts.append(blk["text"])
+                        if stopped_reason == "loop_guard":
+                            break
 
                     elif et == "rate_limit_event":
                         _save_claude_limits(ev)
