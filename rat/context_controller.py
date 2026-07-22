@@ -18,6 +18,7 @@ from typing import Literal
 
 from rat.health import ChatHealth
 from rat.lanes import canonical
+from rat.pricing import cache_multipliers
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
 from rat.token_diet_surgical import _python_ast_outline
@@ -124,7 +125,9 @@ def _text_bm25_spans(
     hits = rank_spans_bm25(prompt, candidates)
     return [candidates[idx][1] for idx, _ in hits[:max_spans]]
 
+# Fallback cache prices for a model rat.pricing does not list (unknown): read 0.10x, write 1.25x on Claude lanes.
 CACHE_READ_ALPHA = 0.10
+CACHE_WRITE_BETA_CLAUDE = 1.25
 DEFAULT_TTL_SECONDS = 300.0
 CLAUDE_TTL_SECONDS = 3600.0  # measured: Claude resumes up to 60 min idle stay cheap (write share 3%)
 MIN_CONTEXT_TOKENS = 20_000
@@ -283,6 +286,7 @@ class ContextInputs:
     cache_known: bool = False
     has_working_set: bool = False
     ttl_seconds: float | None = None
+    model: str = ""          # model slug; picks the cache prices (rat.pricing.cache_multipliers)
 
 
 @dataclass(frozen=True)
@@ -399,8 +403,12 @@ def decide_context(inp: ContextInputs) -> ContextDecision:
     ctx = max(0, int(inp.context_tokens))
     seed = max(0, int(inp.seed_tokens))
     k = expected_calls(inp.mode, inp.task_tier)
-    alpha = CACHE_READ_ALPHA
-    beta = 1.25 if "claude" in (inp.lane or "").lower() else 1.0
+    prices = cache_multipliers(inp.model)
+    if prices is not None:
+        alpha, beta = prices.read, prices.write_5m
+    else:
+        alpha = CACHE_READ_ALPHA
+        beta = CACHE_WRITE_BETA_CLAUDE if "claude" in (inp.lane or "").lower() else 1.0
     default_ttl = CLAUDE_TTL_SECONDS if "claude" in (inp.lane or "").lower() else DEFAULT_TTL_SECONDS
     ttl = inp.ttl_seconds if inp.ttl_seconds is not None else _env_float("RAT_CACHE_TTL_SECONDS", default_ttl)
 

@@ -531,7 +531,7 @@ class WakeupEngine:
         tc = prepare_turn_context(
             self.store, self.warm_pool, workdir, chat_id, state, chat_key, prompt, mode, decision,
             all_turns, recent_turns, profile, self.assess_chat_health(recent_turns, lane=agent),
-            lean=lean, eff_bypass=eff_bypass, ladder_plan=ladder_plan, role=role,
+            lean=lean, eff_bypass=eff_bypass, ladder_plan=ladder_plan, role=role, model=model or "",
         )
         conv_id, ctx_decision, full_prompt = tc.conv_id, tc.ctx_decision, tc.full_prompt
         proj_instructions = tc.proj_instructions

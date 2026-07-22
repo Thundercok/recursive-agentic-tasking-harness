@@ -7,6 +7,7 @@ No prices ship with rat: provider prices change and AGY bills in quota, not doll
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -35,3 +36,40 @@ def estimate_cost(prices: dict[str, float], model: str, agent: str, billable_tok
         if keys:
             return round(prices[max(keys, key=len)] * billable_tokens / 1_000_000, 6)
     return None
+
+
+# Prompt-cache prices as multiples of a model's base input price, from Anthropic's price page
+# (https://platform.claude.com/docs/en/about-claude/pricing, "Prompt caching", read 2026-12-22).
+# Every Claude model writes the 5-minute cache at 1.25x and the 1-hour cache at 2x; the read (hit) multiple
+# depends on the model. Keys match as substrings of the model slug, longest first. A model not listed here,
+# a bare CLI alias ("haiku", "sonnet", "opus") or a non-Claude model is unknown: cache_multipliers returns None.
+CACHE_PRICES_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching"
+_CLAUDE_WRITE_5M = 1.25
+_CLAUDE_WRITE_1H = 2.0
+_CACHE_READ: dict[str, float] = {
+    "claude-fable-5-2": 0.025, "claude-mythos-5-2": 0.025,
+    "claude-fable-5-1": 0.025, "claude-mythos-5-1": 0.025,
+    "claude-fable-5": 0.10, "claude-mythos-5": 0.10,
+    "claude-opus-5-6": 0.05, "claude-opus-5-5": 0.05, "claude-opus-5": 0.10,
+    "claude-opus-4-8": 0.10, "claude-opus-4-7": 0.10, "claude-opus-4-6": 0.10, "claude-opus-4-5": 0.10,
+    "claude-opus-4-1": 0.10, "claude-opus-4": 0.10,
+    "claude-sonnet-5-6": 0.05, "claude-sonnet-5-5": 0.05, "claude-sonnet-5": 0.10,
+    "claude-sonnet-4-6": 0.10, "claude-sonnet-4-5": 0.10, "claude-sonnet-4": 0.10,
+    "claude-haiku-5-5": 0.10, "claude-haiku-4-5": 0.10,
+}
+
+
+@dataclass(frozen=True)
+class CacheMultipliers:
+    write_5m: float
+    write_1h: float
+    read: float
+
+
+def cache_multipliers(model: str | None) -> CacheMultipliers | None:
+    """Cache write/read prices as multiples of base input for `model`, or None when the page does not list it."""
+    name = (model or "").strip().lower()
+    keys = [k for k in _CACHE_READ if name and k in name]
+    if not keys:
+        return None
+    return CacheMultipliers(_CLAUDE_WRITE_5M, _CLAUDE_WRITE_1H, _CACHE_READ[max(keys, key=len)])

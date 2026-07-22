@@ -138,6 +138,7 @@ def prepare_turn_context(
     eff_bypass: bool,
     ladder_plan,
     role: str,
+    model: str = "",
 ) -> TurnContext:
     agent = decision.agent
     is_stateful = lane_is_stateful(agent)
@@ -178,6 +179,7 @@ def prepare_turn_context(
                 hard_cap=profile.rotate_tokens,
                 cache_known=any(t.cache_read_tokens is not None for t in recent_turns[-2:]),
                 has_working_set=bool(active_files),
+                model=model,
             )
         )
         if ctx_decision.action in RESET_ACTIONS:

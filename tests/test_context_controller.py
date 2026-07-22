@@ -487,3 +487,36 @@ def test_claude_cache_ttl_is_an_hour_others_five_minutes(monkeypatch) -> None:
     assert act("claude_code", 1800) == "keep"
     assert act("claude_code", 7200) == "cold_reset"
     assert act("agy-gemini", 1800) == "cold_reset"
+
+
+def _warm_inputs(model: str) -> ContextInputs:
+    return ContextInputs(
+        lane="claude",
+        mode="ask",
+        task_tier="routine",
+        context_tokens=100_000,
+        seed_tokens=4_000,
+        idle_seconds=30.0,
+        health=_health(last_tokens=100_000, cache_hit_pct=92),
+        prompt_overlap=0.5,
+        active_files=(),
+        hard_cap=0,
+        cache_known=True,
+        model=model,
+    )
+
+
+def test_keep_cost_uses_the_models_own_cache_read_price(monkeypatch) -> None:
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
+    # Opus 5.5 reads its cache at 0.05x base input, Haiku 4.5 at 0.10x: a warm thread costs half as much to keep.
+    opus = decide_context(_warm_inputs("claude-opus-5-5"))
+    haiku = decide_context(_warm_inputs("claude-haiku-4-5"))
+    assert opus.keep_cost * 2 == haiku.keep_cost
+
+
+def test_unknown_model_keeps_the_old_cache_assumption(monkeypatch) -> None:
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
+    # A bare alias names no price on the page: the decision falls back to 0.10x read, 1.25x write.
+    alias = decide_context(_warm_inputs("haiku"))
+    listed_at_tenth = decide_context(_warm_inputs("claude-haiku-4-5"))
+    assert (alias.keep_cost, alias.reset_cost) == (listed_at_tenth.keep_cost, listed_at_tenth.reset_cost)
