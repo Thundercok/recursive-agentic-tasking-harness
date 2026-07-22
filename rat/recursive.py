@@ -57,8 +57,8 @@ class TaskBudget:
     planned_tokens: int = 0
     executed_tokens: int = 0
     unmetered_calls: int = 0  # model calls whose usage was unknown: not free, not counted in the spend
-    planned_calls: int = 0
-    executed_calls: int = 0
+    planned_runs: int = 0
+    executed_runs: int = 0
 
     @property
     def spent_tokens(self) -> int:
@@ -81,11 +81,11 @@ class TaskBudget:
         return max(0, int(tokens or 0))
 
     def charge_plan(self, tokens: int | None, unmetered: int = 0) -> None:
-        self.planned_calls += 1
+        self.planned_runs += 1
         self.planned_tokens += self._charge(tokens, unmetered)
 
     def charge_exec(self, tokens: int | None, unmetered: int = 0) -> None:
-        self.executed_calls += 1
+        self.executed_runs += 1
         self.executed_tokens += self._charge(tokens, unmetered)
 
 
