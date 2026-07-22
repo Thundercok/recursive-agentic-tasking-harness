@@ -204,7 +204,7 @@ def _fake_agy(tmp_path: Path, warm: bool) -> Path:
             out({{"event": "step_update", "step_update": {{"step_type": "agent_response", "text_delta": "x",
                  "usage": {{"input_tokens": 10000}}}}}})
             out({{"event": "step_update", "step_update": {{"step_type": "tool", "tool_name": "read_file",
-                 "state": "ACTIVE", "args": {{}}}}}})
+                 "state": "ACTIVE", "args": {{"path": f"step_{{i}}.py"}}}}}})
             time.sleep(0.01)
         out({{"event": "result", "result": {{"response": "finished", "conversation_id": "conv-7"}}}})
         """)

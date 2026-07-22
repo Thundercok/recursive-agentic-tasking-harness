@@ -16,13 +16,14 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_BANDIT_DECAY` | Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`. | `rat/learned_router.py` |
 | `RAT_BIN_DIR` | Where `tools/install_rat.sh` puts the `rat` launcher. Default `~/.local/bin`. | `tools/install_rat.sh` |
 | `RAT_BRAINSTORM_ROTATE_TOKENS` | The same for a brainstorm chat. Default `40000`. | `rat/subchat.py` |
-| `RAT_CACHE_TTL_SECONDS` | How long an idle agent conversation counts as cached. Default `3600` for Claude, `300` for other lanes. | `rat/context_controller.py` |
+| `RAT_CACHE_TTL_SECONDS` | How long an idle agent conversation counts as cached. Default `3600` for Claude, `300` for other lanes. | `rat/context_controller.py`, `rat/shell.py` |
 | `RAT_CAP_RESET` | `0` keeps the conversation after a turn stopped on its token cap. | `rat/turn_budget.py` |
 | `RAT_CHAT_CAP` | Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says. | `rat/config.py` |
 | `RAT_CHEAP_LIGHT` | `0` stops sending light questions to `agy-cheap` when there is no local model. | `rat/routing.py` |
 | `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_HELPERS` | `0` stops giving Claude its cheap helper subagents (`--agents`). | `rat/adapters/claude_code.py` |
+| `RAT_CLAUDE_LOOP_LIMIT` |  | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `0` stops sending a message you type during a Claude turn into that running turn. | `rat/adapters/claude_code.py`, `rat/runtime.py` |
 | `RAT_CLAUDE_USER` | `1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept). | `rat/adapters/claude_code.py` |
@@ -38,17 +39,20 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` |  | `rat/ui/text.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py` |
+| `RAT_LOOP_LIMIT` |  | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py` |
+| `RAT_PREWARM` |  | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
+| `RAT_SELF_VERIFY_MIN` |  | `rat/model_ladder.py` |
 | `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `tools/install_rat.sh` |
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |

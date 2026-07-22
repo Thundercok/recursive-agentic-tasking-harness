@@ -16,8 +16,13 @@ FAIL = CheckResult("pytest -q", 1, 2.0, "E   assert 1 == 2\n1 failed")
 PASS = CheckResult("pytest -q", 0, 2.0, "1 passed")
 
 
-def _out(check, worktree=None, diff="", tokens=1000, agent="claude"):
-    return SimpleNamespace(check=check, worktree_path=worktree, result=SimpleNamespace(diff=diff, tokens=tokens, agent_name=agent))
+def _out(check, worktree=None, diff="", tokens=1000, agent="claude", exit_code=0, status="verified"):
+    return SimpleNamespace(
+        check=check,
+        worktree_path=worktree,
+        verdict=SimpleNamespace(status=status),
+        result=SimpleNamespace(diff=diff, tokens=tokens, agent_name=agent, exit_code=exit_code, stopped_reason=""),
+    )
 
 
 @pytest.fixture(autouse=True)
