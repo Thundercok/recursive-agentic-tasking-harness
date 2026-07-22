@@ -536,8 +536,8 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     print(f"{color}  {root.status}{RESET}{C_MUTED} · {len(nodes)} tasks ({len(leaves)} leaves) · depth {depth} · "
           f"{count('done')} ok / {sum(1 for n in nodes if n.status == 'failed' and not n.replaced)} failed / {count('skipped')} skipped · replans {sum(n.replans for n in nodes)} · "
           f"{time.monotonic() - t0:.0f}s{RESET}")
-    print(f"{C_MUTED}  usage · planner {budget.planned_calls} calls / {budget.planned_tokens:,} reported tokens · "
-          f"execution {budget.executed_calls} calls / {budget.executed_tokens:,} reported tokens · "
+    print(f"{C_MUTED}  usage · planner {budget.planned_runs} agent runs / {budget.planned_tokens:,} reported tokens · "
+          f"execution {budget.executed_runs} agent runs / {budget.executed_tokens:,} reported tokens · "
           f"{budget.unmetered_calls} calls without usage data · id {tree_id}{RESET}")
     if root.status != "done" and root.result:
         print(f"{C_ERROR}  why: {root.result[:200]}{RESET}")
