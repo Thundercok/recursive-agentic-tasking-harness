@@ -24,7 +24,7 @@ class RunLogEntry:
     timestamp: str = ""
     # One row per model call. The fields below were added later; rows written before them load with the defaults.
     turn_id: str = ""  # groups the calls of one chat turn (primary, escalation, check-fix)
-    role: str = "primary"  # primary | escalation | check_fix
+    role: str = "primary"  # chat: primary | escalation | check_fix | check_escalation; /tree: planner | leaf
     model: str = ""  # model slug the lane ran, "" for the lane default
     route_reason: str = ""  # why the router picked this lane
     task_tier: str = ""  # light | routine | complex
@@ -39,6 +39,14 @@ class RunLogEntry:
     cost_source: str = ""  # where cost_usd came from: provider (CLI billed it) | table (prices.json estimate) | ""
     billable_tokens: int | None = None  # uncached-equivalent burn (cache reads at 0.1x): what the quota counts; `tokens` is the raw total
     reject_reason: str = ""  # non-empty when verdict == "rejected"
+    # The call's tokens by kind, summed over its API calls; None when the lane does not report them.
+    input_tokens: int | None = None  # uncached input
+    output_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    tree_id: str = ""  # the /tree run the call belongs to; "" for a chat turn
+    node_id: str = ""  # its node in that tree
+    parent_id: str = ""  # that node's parent; "" for the root
 
     def with_timestamp(self) -> RunLogEntry:
         if self.timestamp:

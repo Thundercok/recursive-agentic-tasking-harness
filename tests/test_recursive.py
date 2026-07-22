@@ -178,7 +178,7 @@ def test_engine_callbacks_defaults_planner_to_agy_cheap(tmp_path, monkeypatch):
         def choose_agent(self, prompt="", runtimes=None):
             return SimpleNamespace(agent="agy-gemini")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             calls.append((lane, mode))
             return SimpleNamespace(
                 response_text='{"action": "do"}',
@@ -213,7 +213,7 @@ def test_engine_callbacks_planner_falls_back_when_agy_missing_or_unhealthy(tmp_p
         def choose_agent(self, prompt="", runtimes=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             calls.append((lane, mode))
             return SimpleNamespace(response_text='{"action": "do"}')
 
@@ -456,7 +456,7 @@ def _verify_test_engine(tmp_path, *, exit_code=0, diff="diff --git a/x.py b/x.py
         def choose_agent(self, prompt="", runtimes=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             self.calls.append((lane, mode))
             res = AgentResult(stdout="ok", stderr="", exit_code=exit_code, diff=diff, agent_name=lane)
             verdict = VerificationReport(
@@ -663,3 +663,36 @@ def test_node_budget_skip_propagates_actual_reason_to_remaining_siblings():
     assert root.children[1].result == "node budget used up"
     assert root.children[2].result == "skipped: node budget used up"
     assert "earlier sibling skipped" not in root.children[2].result
+
+
+def test_tree_calls_carry_tree_node_parent_and_role(tmp_path, monkeypatch):
+    import json as _json
+    from types import SimpleNamespace
+
+    from rat.recursive import RecursiveSolver, engine_callbacks
+
+    metas: list[dict] = []
+
+    class _FakeEngine:
+        def probe_runtimes(self):
+            return ()
+
+        def choose_agent(self, prompt="", runtimes=None):
+            return SimpleNamespace(agent="claude")
+
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None, **_kw):
+            metas.append(dict(call_meta or {}))
+            text = '{"action": "do"}'
+            if "Task: root" in prompt:
+                text = _json.dumps({"action": "split", "subtasks": [{"goal": "leaf one"}]})
+            return SimpleNamespace(response_text=text, check=None, result=SimpleNamespace(exit_code=0),
+                                   verdict=SimpleNamespace(status="verified"))
+
+    decide, run = engine_callbacks(_FakeEngine(), tmp_path, planner="claude", builder="claude")
+    solver = RecursiveSolver(decide, run)
+    root = solver.solve("root")
+    assert root.status == "done"
+    roles = [(m["role"], m["node_id"], m["parent_id"]) for m in metas]
+    assert roles == [("planner", "n1", ""), ("planner", "n2", "n1"), ("leaf", "n2", "n1")]
+    assert {m["tree_id"] for m in metas} == {solver.tree_id}
+    assert decide("outside a tree") == '{"action": "do"}' and metas[-1] == {"role": "planner"}

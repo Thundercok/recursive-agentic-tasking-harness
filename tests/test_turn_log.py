@@ -91,3 +91,34 @@ def test_plain_stdout_fallback_hides_event_streams():
     assert turn_log.plain_stdout_fallback('{"type": "result"}\nx') == ""
     assert turn_log.plain_stdout_fallback("hello") == "hello"
     assert turn_log.plain_stdout_fallback("") == ""
+
+
+def test_row_has_the_token_split_and_tree_ids(tmp_path):
+    from rat.adapters.base import TokenSplit
+
+    cfg, store = _setup(tmp_path)
+    split = TokenSplit(input=8, output=100, cache_write=9200, cache_read=9000)
+    _log(cfg, store, tmp_path, _res(token_split=split, cost_usd=0.01),
+         meta={"role": "leaf", "tree_id": "t9", "node_id": "n2", "parent_id": "n1"})
+    _log(cfg, store, tmp_path, _res())  # a lane that reports no split
+    new, plain = read_entries(cfg.runlog_file)
+    assert (new.input_tokens, new.output_tokens, new.cache_write_tokens, new.cache_read_tokens) == (8, 100, 9200, 9000)
+    assert (new.role, new.tree_id, new.node_id, new.parent_id) == ("leaf", "t9", "n2", "n1")
+    assert plain.input_tokens is None and plain.cache_write_tokens is None and plain.tree_id == ""
+
+
+def test_rows_written_before_the_split_still_load(tmp_path):
+    from dataclasses import asdict
+
+    from rat.runlog import RunLogEntry
+
+    cfg, _store = _setup(tmp_path)
+    old = asdict(RunLogEntry(task_id="t", agent="claude_code", version="", budget={}, tokens=1, seconds=1.0,
+                             verdict="verified", raw_log_paths=[]))
+    for k in ("input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens", "tree_id", "node_id",
+              "parent_id"):
+        old.pop(k)
+    cfg.runlog_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.runlog_file.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    (row,) = read_entries(cfg.runlog_file)
+    assert row.input_tokens is None and row.node_id == ""

@@ -13,12 +13,15 @@ any agent CLI; `engine_callbacks` wires them to a `WakeupEngine`.
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import hashlib
 import json
 import re
 import shutil
 import subprocess
 import threading
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
@@ -99,6 +102,8 @@ class TaskNode:
     failure_kind: FailureKind = ""  # "", execution/verification/check or planner failure kind
     plan_kind: PlanKind = ""  # classification of the planner decision for this node
     context_metrics: ContextMetrics | None = None  # estimated token breakdown (not provider counts)
+    node_id: str = ""  # unique in its tree ("n1" is the root); "" for a node that never ran
+    parent_id: str = ""
 
     def walk(self):
         yield self
@@ -499,6 +504,17 @@ def _pick_ready_wave(
     return wave
 
 
+_CALL_SCOPE: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("rat_tree_call", default={})
+
+
+def call_scope() -> dict[str, str]:
+    """tree_id, node_id, parent_id and role (planner | leaf) of the /tree model call being made now; {} outside one.
+
+    The solver sets it around each `decide` and `run` call, in the thread that makes the call, so the engine
+    callbacks can log which node of which tree a call belongs to without changing the Decider/Runner signatures."""
+    return dict(_CALL_SCOPE.get())
+
+
 class RecursiveSolver:
     def __init__(self, decide: Decider, run: Runner, limits: Limits | None = None, on_event=None,
                  budget: TaskBudget | None = None, workdir: Path | None = None,
@@ -511,7 +527,17 @@ class RecursiveSolver:
         self.workdir = workdir
         self.cancel_event = cancel_event
         self.nodes = 0
+        self.tree_id = uuid.uuid4().hex[:12]
         self._lock = threading.Lock()
+
+    @contextmanager
+    def _scope(self, node: TaskNode, role: str):
+        token = _CALL_SCOPE.set({"tree_id": self.tree_id, "node_id": node.node_id, "parent_id": node.parent_id,
+                                 "role": role})
+        try:
+            yield
+        finally:
+            _CALL_SCOPE.reset(token)
 
     def _emit(self, kind: str, node: TaskNode) -> None:
         with self._lock:
@@ -524,12 +550,13 @@ class RecursiveSolver:
         return None if self.budget is None else self.budget.stop_reason
 
     def solve(self, goal: str, context: str = "", depth: int = 0, files: list[str] | None = None,
-              context_metrics: ContextMetrics | None = None) -> TaskNode:
+              context_metrics: ContextMetrics | None = None, parent_id: str = "") -> TaskNode:
         node = TaskNode(
             goal=goal,
             depth=depth,
             files=list(files or []),
             context_metrics=context_metrics,
+            parent_id=parent_id,
         )
         if self._cancelled():
             node.plan_kind = "cancelled"
@@ -547,6 +574,7 @@ class RecursiveSolver:
                 node.result = reason
                 return node
             self.nodes += 1
+            node.node_id = f"n{self.nodes}"
         self._emit("task", node)
 
         if depth >= self.limits.max_depth:
@@ -610,7 +638,8 @@ class RecursiveSolver:
             goal=node.goal, ctx=f"Context:\n{context}\n" if context else "", depth=node.depth,
             max_depth=self.limits.max_depth, force=force, max_children=self.limits.max_children,
         )
-        text = self.decide(prompt)
+        with self._scope(node, "planner"):
+            text = self.decide(prompt)
         if self._cancelled():
             node.plan_kind = "cancelled"
             return []
@@ -637,7 +666,8 @@ class RecursiveSolver:
             node.result = reason
             return
         before = _git_snapshot(self.workdir)
-        res = self.run(node.goal, context)
+        with self._scope(node, "leaf"):
+            res = self.run(node.goal, context)
         ok, text = res
         after = _git_snapshot(self.workdir)
         if self.workdir is not None:
@@ -701,7 +731,8 @@ class RecursiveSolver:
             if len(prepared) == 1:
                 sub, child_ctx, child_metrics = prepared[0]
                 children = [
-                    self.solve(sub.goal, child_ctx, node.depth + 1, files=sub.files, context_metrics=child_metrics)
+                    self.solve(sub.goal, child_ctx, node.depth + 1, files=sub.files, context_metrics=child_metrics,
+                               parent_id=node.node_id)
                 ]
             else:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(prepared)) as pool:
@@ -713,6 +744,7 @@ class RecursiveSolver:
                             node.depth + 1,
                             sub.files,
                             child_metrics,
+                            node.node_id,
                         )
                         for sub, child_ctx, child_metrics in prepared
                     ]
@@ -810,8 +842,10 @@ class RecursiveSolver:
         queued = "\n".join(f"- {s.goal[:100]}" for s in pending) or "(nothing)"
         # each new sub-task costs at least one node: never plan more than the budget can still run
         max_new = max(1, min(self.limits.max_replan_children, self.limits.max_nodes - self.nodes))
-        text = self.decide(REPLAN_PROMPT.format(
-            goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600], pending=queued, max_new=max_new))
+        with self._scope(node, "planner"):
+            text = self.decide(REPLAN_PROMPT.format(
+                goal=node.goal, done=done, failed=failed.goal, failure=failed.result[:600], pending=queued,
+                max_new=max_new))
         if self._cancelled() or self._budget_stop() is not None:
             return []
         pd = classify_decision(text, self.limits, allow_give_up=True)
@@ -972,7 +1006,7 @@ def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder:
         if cancel_event is not None and cancel_event.is_set():
             return ""
         lane = planner or _default_planner(engine, prompt)
-        kw: dict = {"use_worktree": False, "mode": "plan"}
+        kw: dict = {"use_worktree": False, "mode": "plan", "call_meta": call_scope() or {"role": "planner"}}
         if cancel_event is not None:
             kw["cancel_event"] = cancel_event
         out = engine.execute_once(lane, prompt, workdir, **kw)
@@ -985,7 +1019,7 @@ def engine_callbacks(engine, workdir: Path, planner: str | None = None, builder:
             return _RunOutcome(False, "cancelled", "")
         prompt = f"{context}\n\nYour task: {goal}" if context else goal
         lane = builder or engine.choose_agent(prompt=prompt).agent
-        kw: dict = {"use_worktree": False, "mode": "build"}
+        kw: dict = {"use_worktree": False, "mode": "build", "call_meta": call_scope() or {"role": "leaf"}}
         if cancel_event is not None:
             kw["cancel_event"] = cancel_event
         out = engine.execute_once(lane, prompt, workdir, **kw)

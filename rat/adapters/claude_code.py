@@ -20,8 +20,10 @@ from rat.adapters.base import (
     AgentResult,
     Budget,
     ToolLoopGuard,
+    TokenSplit,
     billable_tokens_from_usage,
     drain_stderr,
+    token_split_from_usage,
     emit_tool_hook,
     line_diff_counts,
     normalize_tool_verb,
@@ -146,6 +148,7 @@ class _ModelCalls:
     def __init__(self) -> None:
         self._usage: dict[str, int] = {}
         self._billable: dict[str, int] = {}
+        self._split: dict[str, TokenSplit] = {}
         self._unmetered: set[str] = set()
         self._anon = 0
 
@@ -161,8 +164,16 @@ class _ModelCalls:
             self._unmetered.discard(key)
             self._usage[key] = _context_size(usage)[0] or 0
             self._billable[key] = billable_tokens_from_usage(usage) or 0
+            split = token_split_from_usage(usage)
+            if split is not None:
+                self._split[key] = split
         elif key not in self._usage:
             self._unmetered.add(key)
+
+    @property
+    def split(self) -> TokenSplit | None:
+        """Input, output, cache-write and cache-read tokens of every call, summed; None when no call reported usage."""
+        return sum(self._split.values(), TokenSplit()) if self._split else None
 
     @property
     def total(self) -> int | None:
@@ -383,6 +394,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         context: int | None = None  # only from a per-call usage; the run total is not a context size
         calls = _ModelCalls()  # every model call's usage, summed into total_tokens
         total_tokens: int | None = None
+        split: TokenSplit | None = None  # the run's tokens by kind
         reported_claims: list[str] = []
         cli_error = False  # the result event says the CLI itself failed (usage limit, auth, API error)
         clean_response = ""
@@ -532,6 +544,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                             tokens, cache_read = _context_size(ev.get("usage"))
                         if calls.total is None:
                             total_tokens = _context_size(ev.get("usage"))[0]
+                            split = token_split_from_usage(ev.get("usage"))
                         res_txt = ev.get("result")
                         if isinstance(res_txt, str) and res_txt.strip():
                             clean_response = res_txt.strip()
@@ -590,6 +603,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 reported_claims=reported_claims,
                 tokens=tokens,
                 total_tokens=calls.total if calls.total is not None else total_tokens,
+                token_split=calls.split or split,
                 unmetered_calls=calls.unmetered,
                 cost_usd=cost_usd,
                 cache_read_tokens=cache_read,
@@ -640,6 +654,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 _save_claude_limits(payload)
                 # json mode only reports the run total: an upper bound on the context after several calls.
                 tokens, cache_read = _context_size(payload.get("usage"))
+                split = token_split_from_usage(payload.get("usage"))
                 per_run = result_cost(payload)
                 if per_run is None and isinstance(payload.get("total_cost_usd"), (int, float)):
                     per_run = float(payload["total_cost_usd"])  # one process, one run: the total is this run's
@@ -664,6 +679,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             reported_claims=reported_claims,
             tokens=tokens,
             total_tokens=tokens,  # json mode reports only the run total
+            token_split=split,
             cost_usd=json_cost,
             cache_read_tokens=cache_read,
             context_tokens=context,

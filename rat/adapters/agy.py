@@ -20,6 +20,7 @@ from rat.adapters.base import (
     ToolLoopGuard,
     billable_tokens_from_usage,
     cache_read_from_usage,
+    token_split_from_usage,
     context_from_usage,
     drain_stderr,
     emit_tool_hook,
@@ -612,6 +613,7 @@ class AgyAdapter(AgentAdapter):
         exit_code = 130 if cancelled else (proc_sync.returncode or 0)
         stopped_reason, stopped_detail = wall_time_stop(t0, budget, exit_code, cancelled)
 
+        split = None
         try:
             payload = json.loads(out_s)
             if isinstance(payload, dict):
@@ -636,6 +638,7 @@ class AgyAdapter(AgentAdapter):
                         cache_read = cache_read_from_usage(usage)
                         if tokens is not None:
                             uncached_tokens = max(0, tokens - cache_read)
+                    split = token_split_from_usage(usage)
                 for key in ("result", "response", "text", "output"):
                     val = payload.get(key)
                     if isinstance(val, str) and val.strip():
@@ -656,6 +659,7 @@ class AgyAdapter(AgentAdapter):
             tokens=tokens,
             uncached_tokens=uncached_tokens,
             cache_read_tokens=cache_read,
+            token_split=split,
             context_tokens=context,
             wall_seconds=wall,
             agent_name=self.name,

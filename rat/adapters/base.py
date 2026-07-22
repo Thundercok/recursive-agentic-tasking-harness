@@ -225,6 +225,35 @@ def context_from_usage(usage: object) -> int | None:
     return total or None
 
 
+@dataclass(frozen=True)
+class TokenSplit:
+    """Tokens of one run by kind, summed over its model calls: uncached input, output, cache writes, cache reads."""
+    input: int = 0
+    output: int = 0
+    cache_write: int = 0
+    cache_read: int = 0
+
+    def __add__(self, other: TokenSplit) -> TokenSplit:
+        return TokenSplit(self.input + other.input, self.output + other.output,
+                          self.cache_write + other.cache_write, self.cache_read + other.cache_read)
+
+
+def token_split_from_usage(usage: object) -> TokenSplit | None:
+    """The split of one usage dict (Claude or agy key names); None when it reports no token count at all."""
+    if not isinstance(usage, dict):
+        return None
+
+    def _n(k: str) -> int:
+        v = usage.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", *_CACHE_READ_KEYS)
+    if not any(isinstance(usage.get(k), int) for k in keys):
+        return None
+    return TokenSplit(_n("input_tokens"), _n("output_tokens"), _n("cache_creation_input_tokens"),
+                      cache_read_from_usage(usage))
+
+
 _CACHE_READ_KEYS: tuple[str, ...] = ("cache_read_tokens", "cache_read_input_tokens", "cached_tokens")
 CACHE_READ_WEIGHT: float = 0.10
 
@@ -362,6 +391,7 @@ class AgentResult:
     stopped_reason: str = ""  # "turn_cap" when a Budget cap stopped the run; "" otherwise
     stopped_detail: str = ""  # human-readable detail for stopped_reason (e.g. from turn_cap_hit)
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
+    token_split: TokenSplit | None = None  # the run's tokens by kind, when the CLI reports them (Claude does)
 
 
 _VERSION_CACHE: dict[tuple[str, float], str] = {}

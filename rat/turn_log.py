@@ -69,6 +69,7 @@ def log_agent_call(
     if cost_usd is None:  # the CLI billed nothing in dollars (AGY): price it from the user's table, if there is one
         cost_usd = estimate_cost(load_prices(cfg.prices_file), eff_model or "", res.agent_name, billable)
         cost_source = "table" if cost_usd is not None else ""
+    split = getattr(res, "token_split", None)
     reject_reason = ""
     if verdict.status == "rejected":
         if res.stopped_reason:  # RAT stopped it (cap, loop guard): the kill signal is ours, not the agent's failure
@@ -102,6 +103,13 @@ def log_agent_call(
             context_action=str(meta.get("context_action", "")),
             context_saved_tokens=int(meta.get("context_saved_tokens", 0) or 0),
             reject_reason=reject_reason,
+            input_tokens=split.input if split else None,
+            output_tokens=split.output if split else None,
+            cache_write_tokens=split.cache_write if split else None,
+            cache_read_tokens=split.cache_read if split else None,
+            tree_id=str(meta.get("tree_id", "")),
+            node_id=str(meta.get("node_id", "")),
+            parent_id=str(meta.get("parent_id", "")),
         ),
     )
     pool = quota_pool(agent, eff_model)

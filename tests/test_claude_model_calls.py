@@ -64,3 +64,16 @@ def test_no_calls_observed_means_no_total():
     calls = _ModelCalls()
     assert calls.total is None
     assert calls.unmetered == 0
+
+
+def test_split_sums_each_kind_once_per_message():
+    from rat.adapters.base import TokenSplit
+
+    calls = _ModelCalls()
+    for _ in range(2):  # one message streamed twice
+        calls.observe({"id": "m1", "usage": {"input_tokens": 5, "output_tokens": 40,
+                                             "cache_creation_input_tokens": 9000, "cache_read_input_tokens": 0}})
+    calls.observe({"id": "m2", "usage": {"input_tokens": 3, "output_tokens": 60,
+                                         "cache_creation_input_tokens": 200, "cache_read_input_tokens": 9000}})
+    assert calls.split == TokenSplit(input=8, output=100, cache_write=9200, cache_read=9000)
+    assert _ModelCalls().split is None  # no usage seen: unknown, not zero

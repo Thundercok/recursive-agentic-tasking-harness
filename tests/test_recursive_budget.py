@@ -57,7 +57,7 @@ def test_engine_callbacks_charges_plan_and_exec_tokens(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             calls.append(mode)
             tokens = 40 if mode == "plan" else 75
             return SimpleNamespace(
@@ -82,7 +82,7 @@ def test_engine_callbacks_without_budget_or_token_field_still_runs(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             return SimpleNamespace(
                 response_text="ok",
                 check=None,
@@ -118,7 +118,7 @@ def test_engine_callbacks_prefers_total_tokens_and_flags_unmetered(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", **_kw):
             if mode == "plan":  # run total 500, last call 200: the total is charged
                 result = SimpleNamespace(exit_code=0, tokens=200, total_tokens=500, unmetered_calls=0)
             else:  # no usage reported at all
