@@ -281,7 +281,10 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
             triaged_local=dec.triaged_local,
             call_meta={"route_reason": dec.reason, "task_tier": getattr(dec, "task_tier", "") or ""},
         )
-        print(_c(f"[{out.task_id}] {out.verdict.status} · exit={out.result.exit_code} · {out.result.wall_seconds}s · tok={out.result.tokens}", C_MUTED))
+        tok = out.result.tokens if out.result.tokens is not None else "?"
+        print(_c(f"[{out.task_id}] {out.verdict.status} · exit={out.result.exit_code} · {out.result.wall_seconds}s · tok={tok}", C_MUTED))
+        if out.result.exit_code != 0 and (out.result.wall_seconds or 0) >= args.timeout * 0.95:
+            print(_c(f"  stopped at the --timeout of {args.timeout:g}s; give it longer with --timeout <seconds>", C_WARN))
 
     if out.verdict.unsupported_claims:
         for u in out.verdict.unsupported_claims:

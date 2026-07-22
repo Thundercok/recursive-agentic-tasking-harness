@@ -540,3 +540,14 @@ def test_quota_credits_says_when_they_are_used(tmp_path: Path, monkeypatch, caps
     monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
     assert cli.main(["quota", "credits", "1200"]) == 0
     assert "Antigravity" in capsys.readouterr().out
+
+
+@POSIX
+def test_run_stopped_by_timeout_says_so(tmp_path: Path):
+    exe_env = _fake_claude_env(tmp_path)
+    exe = Path(exe_env["PATH"].split(os.pathsep)[0]) / "claude"
+    exe.write_text(exe.read_text().replace('if os.environ.get("FAKE_EDIT")', 'import time; time.sleep(20)\nif os.environ.get("FAKE_EDIT")'))
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "--timeout", "1", "slow task"], env=exe_env, cwd=str(tmp_path),
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 1
+    assert "--timeout" in out.stdout + out.stderr and "tok=None" not in out.stdout
