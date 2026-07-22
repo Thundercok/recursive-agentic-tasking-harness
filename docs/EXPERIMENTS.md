@@ -9,7 +9,7 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 |:---|:---|:---|:---|:---|
 | 12-15 | Backfill `cost_usd` from the result event's `total_cost_usd` | Showed **$1,218** vs a true $132 | `total_cost_usd` is cumulative for the whole process, so a persistent session counts every earlier turn again | `model_usage_since_last_result` (per run); `rat/cost_backfill.py::result_cost` |
 | 12-15 | Judge cost by the runlog `tokens` field | Misleading | Mixes cache writes with output; `est_tokens` sums to 0.49M against 29M actual, so the 16k `max_tokens` budget gates nothing | Log dollars (`cost_usd`), read with `/cost` |
-| 12-15 | Leave the `claude` lane with no model | 75 runs on Opus cost **$62** | RAT passed no `--model`, and `--setting-sources project,local` hides the user's own default, so the CLI fell back to Opus | Lane default is `sonnet`; Opus is opt-in (`rat/lanes.py`) |
+| 12-15 | Leave the `claude` lane with no model | 75 runs on Opus cost **$62** | RAT passed no `--model`, and `--setting-sources project,local` hides the user's own default, so the CLI fell back to Opus | Lane default is `haiku`; Sonnet and Opus are opt-in (`rat/lanes.py`) |
 | 12-15 | Model ladder on Hydrogen low / Carbon medium / Carbon high | Replaced | Carbon is never worth its cost; Hydrogen only wins at the cheap, low-score end | Neon low / medium / high on `agy-gemini` |
 | 12-15 | Hard stop at about 30 model calls, then ask | **Not built** | The long runs are not stuck, an ask gets answered "go on", and people start a new chat when something is really wrong or the work is done. Turn limits never helped much | Needs an automatic action, not a question |
 | 12-18 | Web Desk as a full workbench: debug terminal, Ask/Translate (Agent-P), Notes, Documents/PDF reader, prepaid meter, web token-diet ledger, vitals and evolve drawers | Cut | Too much upkeep for a front end friends only need for chat, run output and settings | Desk keeps chat, runs, history, status and settings; removed code is in `~/github/_archive/rat-desk-cut-20261218` |
@@ -56,9 +56,9 @@ Per-token rates fitted from the logs: Sonnet 5.5 is about $4/M cache write, $0.1
 
 If a guard asks "continue?", the answer will be "go on". A guard has to act without a question (mask, trim, switch to a cheaper model, or start fresh) and only report afterwards.
 
-## Unpinned Claude turns default to Sonnet
+## Unpinned Claude turns default to Haiku
 
-RAT passed no `--model`, so unpinned turns ran on Opus (75 runs, $62, ~47% of spend). Now `claude_default_model()` in `rat/turn_budget.py` picks `sonnet`; `/model` pins still win. `RAT_CLAUDE_DEFAULT_MODEL=cli` restores the old behaviour. Check `/cost` after a few days.
+RAT passed no `--model`, so unpinned turns ran on Opus (75 runs, $62, ~47% of spend). Now `claude_default_model()` in `rat/turn_budget.py` picks `haiku` (it first picked `sonnet`); `/model` pins still win. `RAT_CLAUDE_DEFAULT_MODEL=cli` restores the old behaviour. Check `/cost` after a few days.
 
 ## The 95h resume that "skipped" the reset
 
