@@ -110,3 +110,28 @@ def test_placeholder_never_wraps_after_a_long_prompt():
     assert dock._vis_len(label) + dock._vis_len(tip) <= 79
     assert plain(tip).startswith("Ask anything")
     assert fit_placeholder("short", label, 80) == "short"
+
+
+def test_start_line_is_one_line_at_80(tmp_path, monkeypatch):
+    import shutil
+    from os import terminal_size
+
+    from rat.config import WakeupConfig
+    from rat.engine import WakeupEngine
+    from rat.runtime import ExecutionManager
+    from rat.session import SessionManager
+    from rat.store import SessionTurn
+    from rat.ui import ShellEventView
+
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a, **k: terminal_size((80, 24)))
+    proj = tmp_path / "p"
+    proj.mkdir()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    sm = SessionManager(eng.store, eng.store.load_state())
+    view = ShellEventView(eng, sm, ExecutionManager(eng, sm))
+    eng.store.append_turn(proj, SessionTurn.make("claude_code", "go", "word " * 40, "verified"), chat_id="a")
+    out: list[str] = []
+    view.enter_session(proj, "a", out.append)
+    last = [plain(ln) for chunk in out for ln in chunk.splitlines() if "↳ last" in ln]
+    assert len(last) == 1
+    assert dock._vis_len(last[0]) <= 79 and last[0].endswith("(/log history)")

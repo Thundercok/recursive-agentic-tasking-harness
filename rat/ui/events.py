@@ -35,7 +35,7 @@ from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_li
 from rat.ui.blocks import _fit_plain, where_label
 from rat.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
 from rat.ui.text import _diff_changed_files, _is_narration, file_link, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
-from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
+from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration, _vis_len
 from rat.style import C_ERROR, RESET
 
 # Clear the visible screen only. \033[2J would push it into macOS Terminal's scrollback, and \033[3J would erase it.
@@ -581,7 +581,6 @@ class ShellEventView:
                 write_fn(f"  {C_MUTED}{last.agent} · {last.verdict} · (/log history){RESET}")
             elif last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
-                max_c = min(86, max(40, cols - 32))
                 body_r, ask_r = parse_ask(last_turns[-1].response)
                 raw_r = strip_internal_tags(body_r) or (ask_r.question if ask_r else "")
                 first_ln = next(
@@ -594,7 +593,9 @@ class ShellEventView:
                     "",
                 )
                 if first_ln:
-                    recap = (first_ln[: max_c - 1] + "…") if len(first_ln) > max_c else first_ln
+                    head, tail = f"  ↳ last ({last_turns[-1].agent}): ", "  (/log history)"
+                    # the reply gives way, never the hint: the line is one row at any width (it wrapped at 80)
+                    recap = _fit_plain(first_ln, max(8, min(86, cols - 1 - _vis_len(head) - _vis_len(tail))))
                     write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):{RESET} {C_TEXT}{recap}{RESET}  {C_MUTED}(/log history){RESET}")
 
         last_lane = self._last_lane(project_dir, chat_id, last_turns)
