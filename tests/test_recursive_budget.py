@@ -135,3 +135,45 @@ def test_engine_callbacks_prefers_total_tokens_and_flags_unmetered(tmp_path):
     assert budget.planned_tokens == 500
     assert budget.executed_tokens == 0
     assert budget.unmetered_calls == 1
+
+
+
+def test_task_budget_counts_calls_even_when_usage_is_unknown():
+    budget = TaskBudget()
+    budget.charge_plan(None)
+    budget.charge_exec(120)
+    assert budget.planned_calls == 1
+    assert budget.executed_calls == 1
+    assert budget.unmetered_calls == 1
+
+
+def test_engine_callbacks_tag_planner_and_leaf_calls(tmp_path):
+    calls = []
+
+    class _FakeEngine:
+        def choose_agent(self, prompt="", runtimes=None, preferred=None):
+            return SimpleNamespace(agent="claude")
+
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
+            calls.append((mode, call_meta))
+            return SimpleNamespace(
+                response_text='{"action": "do"}',
+                check=None,
+                result=SimpleNamespace(exit_code=0, tokens=10),
+                verdict=SimpleNamespace(status="verified"),
+            )
+
+    budget = TaskBudget()
+    decide, run = engine_callbacks(
+        _FakeEngine(), tmp_path, planner="claude", budget=budget,
+        turn_id="tree-test", chat_key="project:chat",
+    )
+    decide("plan task")
+    run("leaf", "")
+    assert calls == [
+        ("plan", {"turn_id": "tree-test", "chat_key": "project:chat", "role": "tree_plan",
+                  "route_reason": "recursive task planner"}),
+        ("build", {"turn_id": "tree-test", "chat_key": "project:chat", "role": "tree_exec",
+                   "route_reason": "recursive leaf execution"}),
+    ]
+    assert budget.planned_calls == budget.executed_calls == 1
