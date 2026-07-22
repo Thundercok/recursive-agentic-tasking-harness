@@ -532,3 +532,11 @@ def test_run_outside_a_repo_says_the_folder_was_edited_directly(tmp_path: Path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert (folder / "fake_edit.txt").exists()
     assert "not a git repo" in out.stdout and str(folder) in out.stdout
+
+
+def test_quota_credits_says_when_they_are_used(tmp_path: Path, monkeypatch, capsys):
+    from rat import cli
+
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+    assert cli.main(["quota", "credits", "1200"]) == 0
+    assert "Antigravity" in capsys.readouterr().out

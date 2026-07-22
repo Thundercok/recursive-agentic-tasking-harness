@@ -618,7 +618,8 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "quota":
         if args.lane == "credits":
             engine.store.write_credits(args.seven_day)
-            print(f"saved AI credits: {args.seven_day}")
+            print(f"saved AI credits: {args.seven_day} (rat status shows them on an Antigravity lane that has used up "
+                  "its weekly quota)")
         elif args.lane == "claude":
             engine.store.write_claude_limit(args.seven_day, args.five_hour)
             print(f"saved claude: 7d {args.seven_day}%" + (f" · 5h {args.five_hour}%" if args.five_hour is not None else ""))
