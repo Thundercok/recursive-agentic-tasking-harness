@@ -9,7 +9,7 @@
                                                    tree "done"
 
 Every tree has a dollar and a token cap, checked before each model call, and each call is refused while its lane's
-quota is under the floor (`RAT_QUOTA_FLOOR_PCT`). With an `ask` hook (the shell) the tree then waits for the user:
+quota is under the floor (`quota_floor_pct`, 15% by default). With an `ask` hook (the shell) the tree then waits for the user:
 the node shows "needs you" until they raise the cap or run past the floor; without one (`rat tree`, `rat eval`) a cap
 stops the tree and the floor pauses it, both resumable. The tree is saved after every change, and
 every change is appended to the tree's event log, so `rat tree resume <id>` continues without rerunning a finished
