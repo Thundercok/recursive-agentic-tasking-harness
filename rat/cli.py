@@ -301,8 +301,8 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     wt_path, wt_branch = getattr(out, "worktree_path", None), getattr(out, "worktree_branch", None)
     if not diff and not wt_path and not _git_repo(workdir):
         print(_c(f"(not a git repo: the agent worked in {workdir} directly, and rat can't list what it changed)", C_MUTED))
-    if wt_path and wt_branch:
-        # The run's edits sit uncommitted in a worktree on its own branch; the user's checkout is untouched.
+    if wt_path:
+        # The run's edits sit uncommitted in a worktree (detached, or on its own branch); the user's checkout is untouched.
         from rat.worktree import repo_toplevel
 
         q = shlex.quote
@@ -311,13 +311,14 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         except OSError:
             root = Path(wt_path).parent.parent
         wt, top = q(str(wt_path)), q(str(root))
+        on = f" (branch {wt_branch})" if wt_branch else ""
         if diff:
-            print(_c(f"changes kept in {wt_path} (branch {wt_branch}); your files are unchanged. Apply them with:\n"
+            print(_c(f"changes kept in {wt_path}{on}; your files are unchanged. Apply them with:\n"
                      f"  git -C {wt} add -A && git -C {wt} diff --cached HEAD | git -C {top} apply", C_ACCENT))
         else:
-            print(_c(f"worktree kept at {wt_path} (branch {wt_branch}); the agent made no changes.", C_ACCENT))
-        print(_c(f"remove it when you are done:\n  git -C {top} worktree remove --force {wt} && "
-                 f"git -C {top} branch -D {q(str(wt_branch))}", C_MUTED))
+            print(_c(f"worktree kept at {wt_path}{on}; the agent made no changes.", C_ACCENT))
+        drop_branch = f" && git -C {top} branch -D {q(str(wt_branch))}" if wt_branch else ""
+        print(_c(f"remove it when you are done:\n  git -C {top} worktree remove --force {wt}{drop_branch}", C_MUTED))
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 
