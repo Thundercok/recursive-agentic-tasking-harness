@@ -551,3 +551,10 @@ def test_run_stopped_by_timeout_says_so(tmp_path: Path):
                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     assert out.returncode == 1
     assert "--timeout" in out.stdout + out.stderr and "tok=None" not in out.stdout
+
+
+def test_help_job_is_job_help(capsys):
+    from rat import cli
+
+    assert cli.main(["help", "job"]) == 0
+    assert "rat job run" in capsys.readouterr().out

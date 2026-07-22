@@ -407,7 +407,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     head, word, rest = argv[:i], argv[i], argv[i + 1:]
     if word == "help" and not rest:
         return [*head, "--help"]
-    if word == "help" and rest[0] in _COMMANDS and rest[0] != "job" and len(rest) == 1:
+    if word == "help" and rest[0] in _COMMANDS and len(rest) == 1:
         return [*head, rest[0], "--help"]
     if word == "version" and not rest:
         return [*head, "--version"]
