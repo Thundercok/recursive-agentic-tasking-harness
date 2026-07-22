@@ -6,6 +6,8 @@ import struct
 import zlib
 from pathlib import Path
 
+import pytest
+
 from rat.image_info import image_size
 
 
@@ -73,7 +75,17 @@ def test_quadrant_split_picks_the_right_glyph():
     assert _color_dist((100, 100, 100), (100, 140, 100)) > _color_dist((100, 100, 100), (100, 100, 140))
 
 
-def test_preview_aspect_ratio_and_ansi_dedup(tmp_path: Path):
+@pytest.fixture
+def colour_on(monkeypatch):
+    """Previews are empty when colour is off (NO_COLOR, TERM=dumb), which rat.style reads once at import."""
+    from rat import image_info, style
+
+    monkeypatch.setattr(image_info, "ENABLED", True)
+    monkeypatch.setattr(style, "ENABLED", True)
+    monkeypatch.setattr(image_info, "RESET", "\033[0m")
+
+
+def test_preview_aspect_ratio_and_ansi_dedup(tmp_path: Path, colour_on):
     import pytest
 
     pytest.importorskip("PIL")
@@ -111,7 +123,7 @@ def test_braille_is_plain_text_and_fits(tmp_path: Path):
     assert render_braille(tmp_path / "missing.png") == ""
 
 
-def test_inline_protocol_detection_and_sequences(tmp_path: Path, monkeypatch):
+def test_inline_protocol_detection_and_sequences(tmp_path: Path, monkeypatch, colour_on):
     import pytest
 
     pytest.importorskip("PIL")
@@ -142,7 +154,7 @@ def _colours(text: str) -> int:
     return len(set(re.findall(r"[34]8;(5;\d+|2;\d+;\d+;\d+)", text)))
 
 
-def test_markdown_renders_local_images_via_best_preview(tmp_path: Path, monkeypatch):
+def test_markdown_renders_local_images_via_best_preview(tmp_path: Path, monkeypatch, colour_on):
     import pytest
 
     pytest.importorskip("PIL")
