@@ -344,7 +344,11 @@ def _format_toolbar(
     task_row = _dock_tasks_row(task_activity) if task_activity else ""
     route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
     watch_alert = _watch_alert(engine, cwd)
-    alerts = [a for a in (_dock_notices(health), watch_alert, budget_alert, quota_alert, last_alert) if a]
+    from rat.ui.tree_view import dock_alert
+
+    tree_alert = dock_alert(skey)
+    tree_alert = f"{C_WARN if 'needs you' in tree_alert else C_ACCENT}{tree_alert}{RESET}" if tree_alert else ""
+    alerts = [a for a in (tree_alert, _dock_notices(health), watch_alert, budget_alert, quota_alert, last_alert) if a]
     rows: list[str] = []
     if sess_row:  # working / unread / queued sit at the top of the dock, above the status line
         rows.append(_fit(" " + sess_row, cols - 1))

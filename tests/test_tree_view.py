@@ -210,6 +210,8 @@ def test_session_runs_the_tree_on_a_thread_and_waits_for_an_answer(tmp_path):
     assert sess.error is None and sess.result is not None, (sess.error, sess.running)
     assert sess.result.status == "done", sess.result.reason
     assert asked == 2 and sess.result.budget.max_usd == 1.0
+    assert V.dock_alert("chat") == f"tree {sess.tree.id} done · /tree to see it"
+    sess.seen = True
     assert V.dock_alert("chat") == ""
 
 
@@ -234,3 +236,133 @@ def test_cancel_while_waiting_for_an_answer_ends_the_question(tmp_path):
     sess.cancel.set()
     sess.thread.join(5)
     assert sess.result.status == "cancelled" and sess.ask_now is None
+
+
+# ── the live view, driven by keys ───────────────────────────────────────────
+
+def _drive(sess, script):
+    """Run `live_view` with a pipe for a keyboard; `script(inp)` types into it from a thread."""
+    import asyncio
+
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    async def go():
+        with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+            th = threading.Thread(target=script, args=(inp,), daemon=True)
+            th.start()
+            return await asyncio.wait_for(V.live_view(sess), 10)
+
+    return asyncio.run(go())
+
+
+def _budget_tree(tmp_path, checks=(False, True)):
+    from tests.test_tree import Fake, leaf, plan
+
+    state = tmp_path / "state"
+
+    def start(on_event, cancel_event, ask):
+        hooks = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": list(checks)}, cost=0.30).hooks()
+        hooks.ask = ask
+        t = new_tree("fix", tmp_path, "pytest -q", max_usd=0.25)
+        return T.TreeRun(t, hooks, state, on_event=on_event, cancel_event=cancel_event).run()
+
+    return V.TreeSession(start, state).run()
+
+
+def _when(cond, timeout=5.0):
+    end = time.time() + timeout
+    while not cond() and time.time() < end:
+        time.sleep(0.01)
+    return cond()
+
+
+def test_live_view_a_approves_each_question_and_closes_when_the_tree_is_done(tmp_path):
+    sess = _budget_tree(tmp_path)
+
+    def keys(inp):
+        seen = None
+        while sess.running:
+            q = sess.ask_now
+            if q is not None and q is not seen:
+                seen = q
+                inp.send_text("a")
+            time.sleep(0.01)
+
+    assert _drive(sess, keys) == "done"
+    assert sess.result.status == "done" and sess.result.budget.max_usd == 1.0
+
+
+def test_live_view_q_hides_a_running_tree_and_x_x_cancels_it(tmp_path):
+    sess = _budget_tree(tmp_path)
+    assert _drive(sess, lambda inp: (_when(lambda: sess.ask_now is not None), inp.send_text("q"))) == "hidden"
+    assert sess.running and sess.ask_now is not None  # still waiting for the user, in the background
+
+    def decline(inp):
+        inp.send_text("x")  # declines the question: the cap stops the tree, and the view stays to show it
+        _when(lambda: not sess.running)
+        time.sleep(0.3)
+        inp.send_text("q")
+    assert _drive(sess, decline) == "closed"
+    assert sess.result.status == "stopped"
+
+
+def test_live_view_x_twice_cancels_a_running_tree(tmp_path):
+    from tests.test_tree import Fake
+
+    gate = threading.Event()
+    state = tmp_path / "state"
+
+    class Slow(Fake):
+        def call(self, prompt, role, mode, meta):
+            gate.wait(5)
+            return super().call(prompt, role, mode, meta)
+
+    def start(on_event, cancel_event, ask):
+        t = new_tree("fix", tmp_path, "pytest -q")
+        return T.TreeRun(t, Slow(checks={"pytest -q": [False]}).hooks(), state, on_event=on_event,
+                         cancel_event=cancel_event).run()
+
+    sess = V.TreeSession(start, state).run()
+
+    def keys(inp):
+        _when(lambda: sess.tree is not None)
+        inp.send_text("x")
+        time.sleep(0.2)
+        assert not sess.cancel.is_set()  # one x only asks
+        inp.send_text("x")
+        _when(sess.cancel.is_set)
+        gate.set()
+        _when(lambda: not sess.running)
+        time.sleep(0.3)
+        inp.send_text("q")
+    assert _drive(sess, keys) == "closed"
+    assert sess.result.status == "cancelled"
+
+
+def test_live_view_r_retries_a_stopped_tree(tmp_path):
+    sess = _budget_tree(tmp_path)
+    assert _when(lambda: sess.ask_now is not None)
+    sess.answer(False)
+    assert _when(lambda: not sess.running) and sess.result.status == "stopped"
+    assert _drive(sess, lambda inp: inp.send_text("r")) == "retry"
+
+
+def test_tree_command_refuses_a_second_tree_and_an_unknown_resume_and_lists_when_bare(tmp_path, capsys):
+    import asyncio
+    from types import SimpleNamespace
+
+    from rat.commands.cmd_session import _cmd_tree_live
+    from rat.session import session_key
+
+    ctx = SimpleNamespace(cwd=tmp_path, chat_id="c1", engine=SimpleNamespace(cfg=SimpleNamespace(state_dir=tmp_path)),
+                          runtime=None, sessions=None)
+    asyncio.run(_cmd_tree_live("/tree resume nope", ctx))
+    assert "no saved tree 'nope'" in capsys.readouterr().out
+    asyncio.run(_cmd_tree_live("/tree", ctx))  # nothing to show: the list, empty
+    assert capsys.readouterr().out == ""
+    running = SimpleNamespace(running=True, tree=SimpleNamespace(id="abc"))
+    V.keep(session_key(tmp_path, "c1"), running)
+    asyncio.run(_cmd_tree_live("/tree do more", ctx))
+    assert "tree abc is still running in this chat" in capsys.readouterr().out

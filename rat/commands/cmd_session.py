@@ -17,7 +17,7 @@ from rat.session import session_key
 from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi
 from rat.ui.text import visible_controls
 from rat.worktree import git_toplevel, undo_patch
-from rat.commands.registry import command
+from rat.commands.registry import command, interactive
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 
@@ -741,6 +741,98 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     if tree.status in ("stopped", "cancelled", "failed"):
         print(f"{C_MUTED}  resume: /tree resume {tree.id}{' --max-usd <more>' if tree.status == 'stopped' else ''}{RESET}")
     return CommandResult()
+
+
+@interactive("/tree", args=("/tree",))
+async def _cmd_tree_live(line: str, ctx: CommandContext) -> CommandResult | None:
+    """/tree in the interactive shell: the tree runs on a worker thread and is drawn live under the prompt.
+    q hides it (it keeps running, the dock says when it needs you); bare `/tree` shows it again."""
+    import shlex
+    from functools import partial
+
+    from rat import tree as T
+    from rat.ui import tree_view as V
+
+    skey = session_key(ctx.cwd, getattr(ctx, "chat_id", ""))
+    sess = V.session_for(skey)
+    try:
+        words = shlex.split(line[5:])
+    except ValueError:
+        return _cmd_tree(line, ctx)
+    if not words:
+        if sess is not None and sess.tree is not None:
+            return await _watch_tree(ctx, sess, skey)
+        return _cmd_tree("/tree list", ctx)
+    try:
+        opts = T.parse_tree_args(words)
+    except ValueError:
+        return _cmd_tree(line, ctx)  # prints the usage
+    if opts["list"] or opts["json"]:
+        return _cmd_tree(line, ctx)
+    if sess is not None and sess.running:
+        print(f"{C_WARN}  tree {sess.tree.id if sess.tree else ''} is still running in this chat · /tree to watch it, "
+              f"x x there cancels it{RESET}")
+        return CommandResult()
+    if opts["resume"]:
+        try:
+            T.load_tree(ctx.engine.cfg.state_dir, opts["resume"])
+        except FileNotFoundError as exc:
+            print(f"{C_WARN}  {exc}{RESET}")
+            return CommandResult()
+    start = partial(T.run_tree, ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"],
+                    force_split=opts["split"], max_usd=opts["max_usd"], max_tokens=opts["max_tokens"])
+    return await _watch_tree(ctx, _start_tree(ctx, skey, start), skey)
+
+
+def _start_tree(ctx: CommandContext, skey: str, start):
+    from rat import tree as T
+    from rat.ui import tree_view as V
+
+    event_q = getattr(getattr(ctx, "runtime", None), "event_queue", None)
+    on_event = T.task_event_bridge(event_q, skey, quiet=True) if event_q is not None else None
+    sess = V.TreeSession(start, ctx.engine.cfg.state_dir, notify_state=getattr(ctx.sessions, "state", None),
+                         on_event=on_event).run()
+    V.keep(skey, sess)
+    _invalidate_toolbar_cache()
+    return sess
+
+
+async def _watch_tree(ctx: CommandContext, sess, skey: str) -> CommandResult:
+    import shutil
+    from functools import partial
+
+    from rat import style as S
+    from rat import tree as T
+    from rat.ui import tree_view as V
+    from rat.ui.dock import set_terminal_title
+
+    while True:
+        outcome = await V.live_view(sess, quota=lambda: V.quota_text(ctx.engine, sess.tree))
+        set_terminal_title("")
+        _invalidate_toolbar_cache()
+        tree = sess.tree
+        if outcome == "hidden":
+            print(f"{C_MUTED}  tree {tree.id if tree else ''} keeps running · /tree shows it again · "
+                  f"the dock says when it needs you{RESET}")
+            return CommandResult()
+        sess.seen = True
+        if sess.error is not None:
+            print(f"{C_ERROR}  /tree failed: {sess.error}{RESET}")
+            return CommandResult()
+        if tree is None:
+            return CommandResult()
+        cols = shutil.get_terminal_size((100, 30)).columns
+        for row in V.render(tree, V.ViewState(selected=""), width=cols, height=10_000, color=S.ENABLED,
+                            ascii=V.plain_terminal(), show_footer=False):
+            print(row)
+        if outcome == "retry":
+            start = partial(T.run_tree, ctx.engine, ctx.cwd, resume_id=tree.id)
+            sess = _start_tree(ctx, skey, start)
+            continue
+        if tree.status in V.RETRYABLE:
+            print(f"{C_MUTED}  resume: /tree resume {tree.id}"
+                  f"{' --max-usd <more>' if tree.status == 'stopped' else ''}{RESET}")
+        return CommandResult()
 
 
 @command("/tasks", args=("/tasks",))

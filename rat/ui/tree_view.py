@@ -256,6 +256,24 @@ def render(tree: T.Tree, vs: ViewState | None = None, *, width: int = 80, height
     return [x.translate(_TO_ASCII) for x in lines] if ascii else lines
 
 
+def quota_text(engine, tree: T.Tree | None) -> str:
+    """The quota left in the pool the tree's latest call used, for the header: `claude 7d 81% 5h 64%`."""
+    if tree is None:
+        return ""
+    from rat.lanes import quota_pool
+    from rat.quota_screen import build_quota_report
+
+    lanes = [n for n in sorted([tree.root, *tree.nodes], key=lambda n: n.calls) if n.lane]
+    pool = next((quota_pool(n.lane, n.model) for n in reversed(lanes) if quota_pool(n.lane, n.model)), None)
+    if not pool:
+        return ""
+    q = next((x for x in build_quota_report(engine.store, engine.cfg) if x.pool == pool), None)
+    if q is None:
+        return ""
+    left = " ".join(f"{w} {v:.0f}%" for w, v in (("7d", q.d7_rem), ("5h", q.h5_rem)) if v is not None)
+    return f"{pool} {left}".strip()
+
+
 def title(tree: T.Tree, frame: int = 0) -> str:
     """The terminal tab title while a tree runs: `⠹ 2/5 · $0.41 · rat tree`."""
     leaves = tree.leaves()
@@ -283,6 +301,7 @@ class TreeSession:
         self.ask_now: tuple[str, str] | None = None
         self.live_since: dict[str, float] = {}
         self.started = time.time()
+        self.seen = False  # the user has looked at it since it ended
         self.listeners: list[Callable[[dict], None]] = []
         self._answer = threading.Event()
         self._yes = False
@@ -379,6 +398,8 @@ def dock_alert(key: str) -> str:
         leaves = sess.tree.leaves()
         step = f" {sum(1 for n in leaves if n.status == 'done')}/{len(leaves)}" if leaves else ""
         return f"tree {sess.tree.id} running{step} · /tree to watch"
+    if not sess.seen:
+        return f"tree {sess.tree.id} {TREE_WORD.get(sess.tree.status, sess.tree.status)} · /tree to see it"
     return ""
 
 
