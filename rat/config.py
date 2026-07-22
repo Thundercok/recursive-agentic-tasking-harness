@@ -1,6 +1,7 @@
 """rat's settings (environment variables, see docs/CONFIG.md) and the paths of its state files.
 
-Every setting has a RAT_* name; the older WAKEUP_* name is still read when the RAT_* one is unset. A value rat
+The settings read here have a RAT_* name; the older WAKEUP_* name is still read when the RAT_* one is unset. A few
+switches elsewhere still have only their WAKEUP_* name (docs/CONFIG.md, "Older names"). A value rat
 cannot use is replaced by the default and described in `WakeupConfig.warnings`, which the `rat` command prints once.
 """
 from __future__ import annotations

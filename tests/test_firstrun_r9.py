@@ -517,3 +517,7 @@ def test_evolve_propose_without_ollama_fails(tmp_path: Path):
     out = _rat(tmp_path, "evolve", "--propose")
     assert out.returncode == 1
     assert "ollama" in out.stdout + out.stderr
+
+
+def test_config_doc_says_chat_cap_does_not_raise_claude_or_ollama():
+    assert "32000" in _doc_sections(_config_doc())[""]["RAT_CHAT_CAP"]

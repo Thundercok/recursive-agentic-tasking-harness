@@ -17,7 +17,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_BRAINSTORM_ROTATE_TOKENS` | The same for a brainstorm chat. Default `40000`. | `rat/subchat.py` |
 | `RAT_CACHE_TTL_SECONDS` | How long an idle agent conversation counts as cached. Default `3600` for Claude, `300` for other lanes. | `rat/context_controller.py` |
 | `RAT_CAP_RESET` | `0` keeps the conversation after a turn stopped on its token cap. | `rat/turn_budget.py` |
-| `RAT_CHAT_CAP` | Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). | `rat/config.py` |
+| `RAT_CHAT_CAP` | Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says. | `rat/config.py` |
 | `RAT_CHEAP_LIGHT` | `0` stops sending light questions to `agy-cheap` when there is no local model. | `rat/routing.py` |
 | `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `medium`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `sonnet`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |

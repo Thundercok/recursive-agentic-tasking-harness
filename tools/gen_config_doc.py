@@ -27,7 +27,8 @@ WHAT = {
     "RAT_STATE_DIR": "Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`.",
     "RAT_ORDER": "Lanes to route to, in order of preference, comma-separated. "
                  "Default `agy-claude,agy-gemini,agy-orch,claude,ollama`.",
-    "RAT_CHAT_CAP": "Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works).",
+    "RAT_CHAT_CAP": "Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). "
+                    "Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says.",
     "RAT_AUTO_TRIAGE": "`0` stops sending short general questions to the local model. Default on.",
     "RAT_LOCAL_MODEL": "Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`.",
     "RAT_PROJECTS_DIR": "Folders that hold your git projects (`:`-separated). "
