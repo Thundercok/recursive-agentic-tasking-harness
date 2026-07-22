@@ -221,12 +221,28 @@ def _tree(engine, agent: str, task: EvalTask, ws: Path) -> None:
     run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent, quota_floor=False)  # measure, never pause
 
 
-VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree}
+def _tree_split(engine, agent: str, task: EvalTask, ws: Path, fork: bool = False) -> None:
+    """/tree --split: no direct attempt, so every trial plans and runs leaves. Leaves start cold."""
+    from rat.tree import run_tree
+
+    engine.store.set_check_cmd(ws, _cmd(task.project_check) if task.project_check else None)
+    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent, quota_floor=False,
+             force_split=True, fork=fork)
+
+
+def _tree_fork(engine, agent: str, task: EvalTask, ws: Path) -> None:
+    """/tree --split where every leaf starts from a fork of the planner's saved session (the shared-cache test)."""
+    _tree_split(engine, agent, task, ws, fork=True)
+
+
+VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree, "tree-split": _tree_split, "tree-fork": _tree_fork}
 
 
 def planned_calls(variant: str, task: EvalTask) -> int:
     """Calls a trial is expected to make. /tree: the direct attempt; a task sized for several steps is counted as if
     it failed and was planned once (planner + one call per step, no replans)."""
+    if variant in ("tree-split", "tree-fork"):
+        return 1 + max(task.est_steps, 1)  # no direct attempt: planner + one call per step
     if variant == "direct" or task.est_steps <= 1:
         return 1
     return 2 + task.est_steps

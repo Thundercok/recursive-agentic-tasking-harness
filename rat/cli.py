@@ -667,7 +667,8 @@ def _main(argv: list[str] | None = None) -> int:
                     "variant, then runs the task's hidden check. Reports pass rate, dollars, cache-write tokens, calls "
                     "and wall time per task, and the paired per-task difference between variants.")
     p_eval.add_argument("--variant", default="direct,tree",
-                        help="comma list of variants, first is the baseline: direct, tree (default direct,tree)")
+                        help="comma list of variants, first is the baseline: direct, tree, tree-split (no direct "
+                             "attempt), tree-fork (tree-split, leaves fork the planner's session) (default direct,tree)")
     p_eval.add_argument("--trials", type=_positive_int, default=1, help="trials per task and variant (default 1)")
     p_eval.add_argument("--tasks", default="", help="comma list of task ids, tiers or tags (default: all)")
     p_eval.add_argument("--agent", default="claude", help="lane for every call, planner included (default claude)")

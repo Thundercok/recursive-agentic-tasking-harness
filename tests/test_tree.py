@@ -602,3 +602,62 @@ def test_quota_floor_reason_names_the_pool_what_is_left_and_when_it_reopens(monk
     ok = quota_screen.PoolQuota(**{**q.__dict__, "d7_rem": 60.0})
     monkeypatch.setattr(quota_screen, "build_quota_report", lambda store, cfg: [ok])
     assert T.quota_floor_reason(eng, "claude") == ""
+
+
+# ── shared-cache experiment (phase 3) ───────────────────────────────────────
+
+def test_fork_saves_the_planner_session_and_every_leaf_forks_it(tmp_path):
+    seen: list[tuple[str, str, str]] = []  # (role, node, session asked for)
+    fake = Fake(planner=[plan(leaf("a"), leaf("b", deps=["a"]))], checks={"pytest -q": [False, True]})
+
+    def call(prompt, role, mode, meta):
+        seen.append((role, meta["node_id"], meta.get("session", "")))
+        res = fake.call(prompt, role, mode, meta)
+        if meta.get("session") == "__NEW__":
+            res.session_id = "explore-1"
+        return res
+
+    t = new_tree("fix the bug", tmp_path, "pytest -q", fork=True)
+    events: list[dict] = []
+    TreeRun(t, Hooks(call=call, check=fake.check), tmp_path / "state", on_event=events.append).run()
+    assert t.status == "done", t.reason
+    assert seen == [("leaf", "root", ""), ("planner", "root", "__NEW__"),
+                    ("leaf", "a", "fork:explore-1"), ("leaf", "b", "fork:explore-1")]
+    assert t.explore_session == "explore-1"
+    assert "leaves fork session explore-" in next(e for e in events if e["kind"] == "plan_end")["detail"]
+    again = T.load_tree(tmp_path / "state", t.id)
+    assert again.fork and again.explore_session == "explore-1"
+
+
+def test_without_fork_no_call_asks_for_a_session(tmp_path):
+    seen: list[str] = []
+    fake = Fake(planner=[plan(leaf("a"))])
+
+    def call(prompt, role, mode, meta):
+        seen.append(meta.get("session", ""))
+        return fake.call(prompt, role, mode, meta)
+
+    t = new_tree("fix the bug", tmp_path, "pytest -q", force_split=True)
+    TreeRun(t, Hooks(call=call, check=fake.check), tmp_path / "state").run()
+    assert seen == ["", ""] and not t.explore_session
+
+
+def test_engine_hooks_pass_the_session_and_return_its_id(tmp_path):
+    got: dict = {}
+
+    class Eng:
+        cfg = SimpleNamespace(default_timeout=10)
+
+        def execute_once(self, lane, prompt, workdir, **kw):
+            got.update(kw)
+            r = SimpleNamespace(exit_code=0, cost_usd=0.01, total_tokens=5, model="haiku", diff="",
+                                conversation_id="new-sess")
+            return SimpleNamespace(result=r, response_text="ok")
+
+    hooks = T.engine_hooks(Eng(), tmp_path, planner="claude", builder="claude", quota_floor=False)
+    res = hooks.call("plan it", "planner", "plan", {"node_id": "root", "session": "__NEW__"})
+    assert got["conversation_id"] == "__NEW__" and "session" not in got["call_meta"]
+    assert res.session_id == "new-sess"
+    got.clear()
+    res = hooks.call("plan it", "planner", "plan", {"node_id": "root"})
+    assert "conversation_id" not in got and res.session_id == ""

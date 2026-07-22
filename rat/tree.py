@@ -300,6 +300,8 @@ class Tree:
     workdir: str
     root_check: str = ""  # the project check; "" means the result can only be unverified
     force_split: bool = False
+    fork: bool = False  # experiment: the planner's call is a saved Claude session and every leaf starts from a fork of it
+    explore_session: str = ""  # that saved session's id, once the planner has run
     status: TreeStatus = "running"
     phase: str = "direct"  # direct | plan | leaves | root_check | end
     reason: str = ""  # why it ended the way it did, one line
@@ -312,8 +314,9 @@ class Tree:
     seq: int = 0  # events written so far
 
     def to_dict(self) -> dict:
-        d = {k: getattr(self, k) for k in ("id", "goal", "workdir", "root_check", "force_split", "status", "phase",
-                                            "reason", "plan_why", "created", "updated", "seq")}
+        d = {k: getattr(self, k) for k in ("id", "goal", "workdir", "root_check", "force_split", "fork",
+                                            "explore_session", "status", "phase", "reason", "plan_why", "created",
+                                            "updated", "seq")}
         d["root"] = asdict(self.root)
         d["nodes"] = [asdict(n) for n in self.nodes]
         d["budget"] = self.budget.to_dict()
@@ -324,7 +327,8 @@ class Tree:
         fields = Node.__dataclass_fields__
         mk = lambda x: Node(**{k: v for k, v in x.items() if k in fields})  # noqa: E731
         t = cls(id=d["id"], goal=d["goal"], workdir=d["workdir"])
-        for k in ("root_check", "force_split", "status", "phase", "reason", "plan_why", "created", "updated", "seq"):
+        for k in ("root_check", "force_split", "fork", "explore_session", "status", "phase", "reason", "plan_why",
+                  "created", "updated", "seq"):
             if k in d:
                 setattr(t, k, d[k])
         t.root = mk(d["root"])
@@ -385,6 +389,7 @@ class CallResult:
     model: str = ""
     lane: str = ""
     blocked: str = ""  # the call was not made: its lane's quota is under the floor (why, one line)
+    session_id: str = ""  # the saved session the call ran in, when it asked for one
 
 
 @dataclass
@@ -599,7 +604,7 @@ class TreeRun:
         self.emit("answered", node, "approved" if yes else "declined", ask=kind)
         return yes
 
-    def _call(self, node: Node, role: str, mode: str, prompt: str) -> CallResult:
+    def _call(self, node: Node, role: str, mode: str, prompt: str, session: str = "") -> CallResult:
         if self._cancelled():
             raise _Stop("cancelled", "cancelled")
         if (why := self.tree.budget.stop_reason()) is not None:
@@ -609,6 +614,8 @@ class TreeRun:
         meta = {"tree_id": self.tree.id, "node_id": node.id,
                 "parent_id": "" if node.id == "root" else (node.parent or "root"), "role": role}
         token = _CALL_SCOPE.set(meta)
+        if session:  # "__NEW__": save this call's session; "fork:<id>": start from a copy of session <id>
+            meta = dict(meta, session=session)
         try:
             t0 = time.monotonic()
             res = self.hooks.call(prompt, role, mode, dict(meta))
@@ -641,7 +648,8 @@ class TreeRun:
         node.status, node.attempts = "running", node.attempts + 1
         self.emit("node_start", node, f"attempt {node.attempts}")
         before = self.hooks.snapshot()
-        res = self._call(node, "leaf", "build", prompt)
+        fork = f"fork:{self.tree.explore_session}" if self.tree.fork and self.tree.explore_session and node.id != "root" else ""
+        res = self._call(node, "leaf", "build", prompt, session=fork)
         after = self.hooks.snapshot()
         if before and after:
             files, stat = diff_stat(self.hooks.diff(before, after))
@@ -695,8 +703,11 @@ class TreeRun:
         schema = json.dumps(PLAN_SCHEMA, separators=(",", ":"))
         planner = Node(id="plan", goal="plan the tree")
         self.emit("plan_start", planner)
-        text = self._call(t.root, "planner", "plan", PLAN_PROMPT.format(
-            goal=t.goal, direct=direct, schema=schema, max_leaves=MAX_LEAVES)).text
+        res = self._call(t.root, "planner", "plan", PLAN_PROMPT.format(
+            goal=t.goal, direct=direct, schema=schema, max_leaves=MAX_LEAVES), session="__NEW__" if t.fork else "")
+        text = res.text
+        if t.fork and res.session_id:
+            t.explore_session = res.session_id
         nodes, why, errors = parse_plan(text)
         if nodes is None:
             self.emit("plan_invalid", planner, "; ".join(errors)[:300])
@@ -708,7 +719,8 @@ class TreeRun:
             self.emit("plan_invalid", planner, "; ".join(errors)[:300])
             raise _Stop("failed", "the planner gave no valid plan after one repair: " + "; ".join(errors)[:200])
         t.nodes, t.plan_why, t.phase = nodes, why, "leaves"
-        self.emit("plan_end", planner, f"{len(t.leaves())} leaves" + (f": {why}" if why else ""))
+        self.emit("plan_end", planner, f"{len(t.leaves())} leaves" + (f": {why}" if why else "")
+                  + (f"; leaves fork session {t.explore_session[:8]}" if t.fork and t.explore_session else ""))
 
     def _leaves(self) -> None:
         t = self.tree
@@ -800,9 +812,9 @@ class _Stop(Exception):
 # ── entry points ─────────────────────────────────────────────────────────────
 
 def new_tree(goal: str, workdir: Path, root_check: str = "", force_split: bool = False,
-             max_usd: float | None = None, max_tokens: int | None = None) -> Tree:
+             max_usd: float | None = None, max_tokens: int | None = None, fork: bool = False) -> Tree:
     return Tree(id=uuid.uuid4().hex[:10], goal=goal, workdir=str(workdir), root_check=root_check or "",
-                force_split=force_split,
+                force_split=force_split, fork=fork,
                 budget=TreeBudget(max_usd=DEFAULT_MAX_USD if max_usd is None else float(max_usd),
                                   max_tokens=DEFAULT_MAX_TOKENS if max_tokens is None else int(max_tokens)))
 
@@ -859,7 +871,10 @@ def engine_hooks(engine, workdir: Path, planner: str | None = None, builder: str
         if quota_floor and not meta.pop("over_floor", False) and (why := quota_floor_reason(engine, lane)):
             return CallResult(text="", ok=False, blocked=why, lane=lane)
         meta.pop("over_floor", None)
+        session = meta.pop("session", "")
         kw: dict = {"use_worktree": False, "mode": mode, "call_meta": meta}
+        if session:
+            kw["conversation_id"] = session
         if cancel_event is not None:
             kw["cancel_event"] = cancel_event
         out = engine.execute_once(lane, prompt, workdir, **kw)
@@ -879,7 +894,8 @@ def engine_hooks(engine, workdir: Path, planner: str | None = None, builder: str
                 error = "\n".join(f"hook `{h.name}` failed (exit {h.exit_code}): {h.last_line}" for h in failed)
         return CallResult(text=out.response_text or "", ok=not error and not cancelled, cost_usd=r.cost_usd,
                           tokens=tokens, error=error, cancelled=cancelled,
-                          model=str(getattr(r, "model", "") or lane), lane=lane)
+                          model=str(getattr(r, "model", "") or lane), lane=lane,
+                          session_id=(getattr(r, "conversation_id", None) or "") if session else "")
 
     def check(cmd: str) -> CheckOutcome:
         res = run_check(cmd, workdir, timeout=timeout)
@@ -894,8 +910,9 @@ def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str |
              planner: str | None = None, builder: str | None = None, on_event=None,
              cancel_event: threading.Event | None = None, state_dir: Path | None = None,
              hooks: Hooks | None = None, ask: Callable[[str, str], bool] | None = None,
-             quota_floor: bool = True) -> Tree:
-    """The one code path behind `/tree` and `rat tree`: start a tree for `goal`, or resume `resume_id`."""
+             quota_floor: bool = True, fork: bool = False) -> Tree:
+    """The one code path behind `/tree` and `rat tree`: start a tree for `goal`, or resume `resume_id`. `fork` is
+    the shared-cache experiment (docs/EXPERIMENTS.md): leaves start from a fork of the planner's saved session."""
     state_dir = Path(state_dir or engine.cfg.state_dir)
     if resume_id:
         tree = load_tree(state_dir, resume_id)
@@ -906,7 +923,7 @@ def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str |
         workdir = Path(tree.workdir)
     else:
         check_cmd = engine.store.get_check_cmd(workdir) or ""
-        tree = new_tree(goal or "", workdir, check_cmd, force_split, max_usd, max_tokens)
+        tree = new_tree(goal or "", workdir, check_cmd, force_split, max_usd, max_tokens, fork)
     hooks = hooks or engine_hooks(engine, workdir, planner=planner, builder=builder, cancel_event=cancel_event,
                                   ask=ask, quota_floor=quota_floor)
     return TreeRun(tree, hooks, state_dir, on_event=on_event, cancel_event=cancel_event).run()
