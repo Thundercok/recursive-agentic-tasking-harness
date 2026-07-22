@@ -1,0 +1,18 @@
+id = "medium-tree-failed-sibling"
+tier = "medium"
+tags = ["tree"]
+repo = "."
+base = "bfb65237^"
+fix = "bfb65237"
+check_files = ["tests/test_recursive_dag.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_recursive_dag.py::test_a_failed_sibling_keeps_the_one_that_succeeded_in_the_same_wave tests/test_recursive_dag.py::test_two_failed_siblings_in_one_wave_are_each_replanned"
+prompt = """
+Bug in /tree (rat/recursive.py, RecursiveSolver): when sub-tasks run in one parallel wave and one of them fails
+while a sibling succeeds, the sibling that succeeded is not kept: it is replanned or run again, and a sub-task that
+depends on it may never run. When two siblings fail in the same wave, they are not each replanned. A sibling that
+succeeded must stay done and not run again; every failed sibling must be replanned. Add tests.
+"""
+
+[budget]
+timeout_s = 900
+est_steps = 1

@@ -1,0 +1,19 @@
+id = "medium-claude-reset-times"
+tier = "medium"
+tags = ["quota"]
+repo = "."
+base = "2a780d3b^"
+fix = "2a780d3b"
+check_files = ["tests/test_r9_claude_calibrate_reset.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_claude_calibrate_reset.py"
+prompt = """
+Bug: setting Claude's remaining quota by hand ("rat quota claude 0", WorkspaceStore.write_claude_limit) rewrites the
+Claude limits file without the reset times Claude reported (five_hour_resets_at, seven_day_resets_at). After you
+calibrate a used-up week, Claude then reads as used up for seven days instead of becoming available again at the
+real reset. Calibrating must keep the reset times that are still in the future and drop the ones already past.
+Add tests.
+"""
+
+[budget]
+timeout_s = 900
+est_steps = 1

@@ -1,0 +1,22 @@
+id = "medium-trim-empty"
+tier = "medium"
+tags = ["chat", "handoff"]
+repo = "."
+base = "8dc6f3ec^"
+fix = "8dc6f3ec"
+check_files = ["tests/test_r9_trim_handoff.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_trim_handoff.py"
+prompt = """
+Bugs in /trim and /handoff (engine.trim_chat, engine.run_handoff):
+- /trim on an empty chat adds a turn and reports 0 -> about 400 tokens.
+- /trim right after a /trim adds another turn and counts the same savings again in
+  state.diet_stats["handoff_saved_tokens"].
+- /handoff of a chat with no turns opens an empty handoff chat.
+Expected: when nothing was said since the last /trim or /handoff (or ever), /trim changes nothing and returns
+(size, size) with the chat's current size, (0, 0) for an empty chat. /handoff of a chat with no turns raises
+ValueError saying there is nothing to hand off. Add tests.
+"""
+
+[budget]
+timeout_s = 900
+est_steps = 2

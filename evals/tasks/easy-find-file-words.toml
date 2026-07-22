@@ -1,0 +1,17 @@
+id = "easy-find-file-words"
+tier = "easy"
+tags = ["shell", "commands"]
+repo = "."
+base = "2b89145d^"
+fix = "2b89145d"
+check_files = ["tests/test_cli_r9.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_cli_r9.py::test_find_file_matches_every_word_not_the_whole_phrase"
+prompt = """
+Bug: /f <query> in the rat shell, without fzf installed (rat.commands.find_file.pick_file), looks for the whole query
+as one substring, so "/f auth login" finds nothing although src/auth/login.py exists. With several words it should
+keep the paths that contain every word, as fzf does. Add a test.
+"""
+
+[budget]
+timeout_s = 600
+est_steps = 1

@@ -202,6 +202,55 @@ def _stdin_text(task_given: bool) -> str:
     return stream.read().strip()
 
 
+def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
+    from rat import evals
+    from rat.turn_budget import claude_default_model
+
+    if args.report:
+        results = evals.read_results(Path(args.report).expanduser())
+        variants = list(dict.fromkeys(r.variant for r in results))
+        print(evals.format_report(results, variants, source=str(Path(args.report).expanduser())))
+        return 0
+    variants = [v.strip() for v in args.variant.split(",") if v.strip()]
+    unknown = [v for v in variants if v not in evals.VARIANTS]
+    if unknown or not variants:
+        print(f"rat eval: unknown variant {', '.join(unknown) or '(none)'}; variants: {', '.join(evals.VARIANTS)}",
+              file=sys.stderr)
+        return 2
+    tasks = evals.load_tasks(select=args.tasks)
+    if not tasks:
+        print(f"rat eval: no task matches {args.tasks!r}", file=sys.stderr)
+        return 2
+    if args.validate:
+        import tempfile
+
+        bad = 0
+        with tempfile.TemporaryDirectory(prefix="rat-eval-validate-") as tmp:
+            for t in tasks:
+                v = evals.validate_task(t, Path(tmp))
+                bad += not v.ok
+                print(f"{t.id:28} start exit {v.start_exit:<3} fix exit {v.fix_exit:<3} {'ok' if v.ok else 'BAD'}")
+                if not v.ok:
+                    print(f"  start: {v.start_tail[-400:]}\n  fix: {v.fix_tail[-400:]}")
+        print(f"{len(tasks) - bad}/{len(tasks)} task(s) fail before the fix and pass after it")
+        return 1 if bad else 0
+    model = args.model or (claude_default_model() if args.agent == "claude" else None) or ""
+    if args.dry_run:
+        prices = [evals.price_per_call(engine.cfg.runlog_file, args.agent, model, s) for s in (0.0, 60.0)]
+        print(evals.format_dry_run(tasks, variants, args.trials, prices, args.agent, model or "(lane default)",
+                                   args.max_usd))
+        return 0
+    out = evals.new_run_dir(engine.cfg.state_dir)
+    print(f"rat eval · {len(tasks)} task(s) × {variants} × {args.trials} trial(s) · rows in {out}")
+    results, not_run = evals.run_eval(tasks, variants, args.trials, out, agent=args.agent, model=args.model,
+                                      max_usd=args.max_usd, keep=args.keep)
+    print()
+    print(evals.format_report(results, variants, source=str(out / "results.jsonl")))
+    if not_run:
+        print(f"not run: {not_run} trial(s) (--max-usd)")
+    return 0
+
+
 def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
     piped = _stdin_text(bool(task))
@@ -382,7 +431,7 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 _COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
-                              "job")
+                              "job", "eval")
 
 
 def _command_index(argv: list[str]) -> int:
@@ -553,6 +602,24 @@ def _main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--keep-worktree", action="store_true", help="keep the task's worktree afterwards to inspect it")
     p_run.add_argument("task", nargs=argparse.REMAINDER, help="the task prompt")
 
+    p_eval = sub.add_parser(
+        "eval", help="Run the bug-fix tasks in evals/tasks through variants and compare them",
+        description="Each trial gets a fresh folder exported from the task's starting commit (no history), runs the "
+                    "variant, then runs the task's hidden check. Reports pass rate, dollars, cache-write tokens, calls "
+                    "and wall time per task, and the paired per-task difference between variants.")
+    p_eval.add_argument("--variant", default="direct,tree",
+                        help="comma list of variants, first is the baseline: direct, tree (default direct,tree)")
+    p_eval.add_argument("--trials", type=_positive_int, default=1, help="trials per task and variant (default 1)")
+    p_eval.add_argument("--tasks", default="", help="comma list of task ids, tiers or tags (default: all)")
+    p_eval.add_argument("--agent", default="claude", help="lane for every call, planner included (default claude)")
+    p_eval.add_argument("--model", default=None, help="model for every call (default: the lane's default)")
+    p_eval.add_argument("--max-usd", type=float, default=None, help="start no trial once this much was spent")
+    p_eval.add_argument("--dry-run", action="store_true", help="print the planned calls and estimated cost; call no model")
+    p_eval.add_argument("--validate", action="store_true",
+                        help="prove each task's check fails on its starting commit and passes on its known fix")
+    p_eval.add_argument("--report", default=None, metavar="RUN", help="print the report of a past run (folder or results.jsonl)")
+    p_eval.add_argument("--keep", action="store_true", help="keep each trial's folder to inspect it")
+
     args, extra = p.parse_known_args(argv)
     if extra:
         msg = f"unrecognized arguments: {' '.join(extra)}"
@@ -659,6 +726,8 @@ def _main(argv: list[str] | None = None) -> int:
                          f"(is the model pulled? `ollama pull {engine.cfg.local_model}`)", C_WARN))
                 return 1
         return 0
+    if args.cmd == "eval":
+        return cmd_eval(engine, args)
     if args.cmd == "run":
         if args.top_project:
             if args.workdir != ".":

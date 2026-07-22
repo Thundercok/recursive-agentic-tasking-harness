@@ -1,0 +1,19 @@
+id = "multi-apply-binary"
+tier = "multi"
+tags = ["worktree", "patch"]
+repo = "."
+base = "54b9d4f7^"
+fix = "54b9d4f7"
+check_files = ["tests/test_r9_apply_binary.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_apply_binary.py"
+prompt = """
+Bug: /apply of a /bg worktree fails as a whole when the agent added or changed a binary file (an image, say). The
+diff from rat.worktree.capture_diff has no content for binary files, and rat.patch.apply_patch_subset can't apply it.
+Binary files added or changed in the worktree must come over byte for byte together with the text changes. If the
+user changed that binary file in their checkout meanwhile, apply must refuse, name the file in its error, and apply
+nothing at all. Add tests.
+"""
+
+[budget]
+timeout_s = 1200
+est_steps = 2

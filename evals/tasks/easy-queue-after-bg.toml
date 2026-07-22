@@ -1,0 +1,17 @@
+id = "easy-queue-after-bg"
+tier = "easy"
+tags = ["shell", "queue"]
+repo = "."
+base = "34815b62^"
+fix = "34815b62"
+check_files = ["tests/test_r9_queue_after_bg.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_queue_after_bg.py"
+prompt = """
+Bug: in the rat shell, while a chat has a /bg turn running (ExecutionManager.submit(..., use_worktree=True)), a
+second message sent to the same chat is queued, but it never starts after the /bg turn finishes cleanly. It waits
+forever. A queued message must start when the turn ahead of it finishes cleanly, /bg turns included. Add a test.
+"""
+
+[budget]
+timeout_s = 600
+est_steps = 1

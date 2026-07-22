@@ -1,0 +1,18 @@
+id = "easy-failed-turn-once"
+tier = "easy"
+tags = ["chat", "cost"]
+repo = "."
+base = "8b5f0a47^"
+fix = "8b5f0a47"
+check_files = ["tests/test_cost_controls.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_cost_controls.py::test_one_user_turn_counts_as_at_most_one_failure"
+prompt = """
+Bug: a chat forgets its Claude conversation after 3 failed turns in a row. But when one user turn makes several
+failing calls (the primary call, the escalation retry and the check-fix retry all fail), each of those calls counts
+as a failure, so the conversation is reset on the user's second failed turn instead of the third. One failed user
+turn must count as at most one failure. Add a test.
+"""
+
+[budget]
+timeout_s = 600
+est_steps = 1

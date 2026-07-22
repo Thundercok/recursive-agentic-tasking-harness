@@ -1,0 +1,18 @@
+id = "easy-quota-percent"
+tier = "easy"
+tags = ["shell", "quota"]
+repo = "."
+base = "e68e97d9^"
+fix = "e68e97d9"
+check_files = ["tests/test_cli_r9.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_cli_r9.py::test_quota_refuses_a_percent_outside_0_to_100"
+prompt = """
+Bug: in the rat shell, "/quota claude 150" prints "saved claude: 7d 150%", although a quota is the percent LEFT
+(0-100); the store then keeps something else, and "/quota agy-claude -5" blocks that lane. The same goes for the
+optional second (5-hour) number, as in "/quota claude 50 300". /quota must refuse a percent outside 0-100, print
+that it has to be between 0 and 100, and save nothing. Add a test.
+"""
+
+[budget]
+timeout_s = 600
+est_steps = 1

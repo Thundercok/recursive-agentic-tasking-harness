@@ -73,7 +73,7 @@ export PYTHONPATH="$ROOT\${PYTHONPATH:+:\$PYTHONPATH}"
 case "\${1:-}" in
   help) shift; set -- --help "\$@" ;;
   version) shift; set -- --version "\$@" ;;
-  ""|-*|shell|status|vitals|efficiency|router|history|quota|evolve|run|job) ;;
+  ""|-*|shell|status|vitals|efficiency|router|history|quota|evolve|run|job|eval) ;;
   *) set -- run "\$@" ;;
 esac
 exec "$PY" -m rat "\$@"

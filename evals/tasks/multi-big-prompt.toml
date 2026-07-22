@@ -1,0 +1,22 @@
+id = "multi-big-prompt"
+tier = "multi"
+tags = ["adapters"]
+repo = "."
+base = "13fadadf^"
+fix = "13fadadf"
+check_files = ["tests/test_r9_big_prompt.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_big_prompt.py"
+prompt = """
+Bug: a prompt over 128 KB (big @file attachments) crashes the agent lanes with "Argument list too long", because the
+adapters in rat/adapters/ pass the prompt as a command-line argument.
+- Ollama (OllamaAdapter) must take the prompt on stdin instead, with and without streaming (on_delta), still
+  running "ollama run <model>".
+- Lanes that can only take the prompt as an argument (ClaudeCodeAdapter, AgyAdapter, and Gemini) must refuse such a
+  prompt before starting the CLI: raise RuntimeError with the prompt's size in KB and the advice to attach less with
+  @file.
+Add tests.
+"""
+
+[budget]
+timeout_s = 1200
+est_steps = 3

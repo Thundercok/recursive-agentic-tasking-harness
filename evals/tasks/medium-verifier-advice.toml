@@ -1,0 +1,20 @@
+id = "medium-verifier-advice"
+tier = "medium"
+tags = ["verifier"]
+repo = "."
+base = "fc191087^"
+fix = "fc191087"
+check_files = ["tests/test_r9_verifier_advice.py"]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_verifier_advice.py"
+prompt = """
+Bug: the verifier (rat.verifier.verify_result) marks read-only answers with "claim(s) not supported by evidence".
+It treats as claims: lines inside a fenced code block of the reply (``` or ~~~), advice to the user such as
+"To fix it, update settings.py", "You could edit config.py" or "- Change app.py to read the env var", and
+statements of what was left alone such as "I did not modify config.py", "I didn't touch or change utils.py" or
+"No changes were made to main.py". None of these is a claim. A real claim such as "I updated settings.py" must
+still be checked against the diff. Add tests.
+"""
+
+[budget]
+timeout_s = 900
+est_steps = 1
