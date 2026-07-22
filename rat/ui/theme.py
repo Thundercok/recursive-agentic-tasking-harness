@@ -49,7 +49,7 @@ _MD_THEME = Theme({
     "markdown.code": "#a5d6ff",
     "markdown.item.bullet": "bold #5fd7ff",
     "markdown.block_quote": "italic #9ca3af",
-    "markdown.hr": "#4e4e4e",
+    "markdown.hr": "#767676",  # 243, as C_RULE
 })
 
 

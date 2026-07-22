@@ -161,7 +161,7 @@ class TerminalPrompter:
             enable_suspend=False,
             style=Style.from_dict({
                 "": "#f0f4f8",
-                "placeholder": "#6e7681 italic",
+                "placeholder": "#949494 italic",  # 246, as C_FAINT
                 "bottom-toolbar": "bg:default #d0d7de noreverse",
                 "completion-menu": "bg:#1c2128 #e6edf3",
                 "completion-menu.completion": "bg:#1c2128 #e6edf3",
