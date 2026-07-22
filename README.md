@@ -3,10 +3,12 @@
 RAT takes a prompt, picks an agent CLI for it, runs the task and verifies the result. In the shell, when the project check you set with `/check <command>` fails after a turn, the agent gets one more turn to fix it.
 A task can spawn sub-tasks.
 
-- **Route.** A learned router (a bandit) picks a lane per prompt. No fixed pipeline.
-- **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. In a git repo, agents can race in parallel worktrees.
-- **Verify.** A verifier decides which result wins.
-- **Track.** Chats are kept per project; quota readings, the run log and the router's stats are kept once for all projects.
+- **Route.** A tier-aware policy selects among installed agent CLIs. A contextual bandit learns from outcomes and token cost; `shadow` mode is the default, while learned routing is opt-in.
+- **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. `rat run` and races use isolated worktrees inside Git repositories; interactive shell turns normally edit the project directly.
+- **Decompose.** An experimental recursive solver can split a task into bounded subtasks and solve them through the same planner/runner/verifier path. Nested-split tests exist; the real task-tree evaluation has not yet been rerun.
+- **Control context and tokens.** Token Diet tools reduce repeated prompt material, while a cache- and health-aware context controller chooses whether to keep, reset, or isolate a conversation.
+- **Verify.** A verifier checks candidate results against execution evidence; project checks are a separate shell feature.
+- **Track.** Chats are kept per project; quota readings, per-call usage, the run log and router statistics are stored centrally.
 
 Two front ends share the same Python package `rat`:
 
@@ -82,6 +84,19 @@ Files rat reads from a project, all optional:
 | `~/.rat/instructions.md` | Not in a project: standing instructions for every project, added before the project's own (up to 1200 characters). |
 | `.rat/hooks.json` | Shell commands run after a turn, e.g. `{"on_turn_complete": [{"cmd": "make lint", "when": "changed"}]}`; the events are `on_turn_complete`, `before_apply` and `on_verify_fail`, and a hook gets `RAT_AGENT`, `RAT_VERDICT` and `RAT_HOOK_EVENT`. |
 | `.mcp.json` | The only MCP servers Claude turns load (`RAT_CLAUDE_MCP=1` loads yours too). |
+
+## Recursive tasking, context control, and token economy
+
+The recursive solver in rat/recursive.py models a task as either a direct leaf or a bounded split into subtasks. Subtasks pass through the same solve path, with limits on depth, total nodes, and replans. Nested-split tests are present, but the real task-tree evaluation has not yet been rerun; treat this as an implemented experimental path, not a validated performance claim.
+
+The resource controls are separate mechanisms:
+
+- **Learned routing:** a contextual Thompson-sampling bandit learns lane success and token cost by task tier. shadow is the default and logs recommendations without changing routes; learned is opt-in after warm-up.
+- **Context lifecycle:** the controller compares estimated keep-versus-reset cost and can keep a thread, cold-reset it, surgically reset it, or isolate a subchat using cache warmth, topic overlap, expected call fanout, and chat health.
+- **Token Diet:** deduplication, multilingual slicing, repository radar, log compression, lean-skill stripping, local intercepts, and handoff compaction.
+- **Run ledger:** rat efficiency reports per-call usage and routing information. Cache reads are not counted as saved tokens.
+
+The resource-policy benchmark used stubbed routes. Provider token/cost savings and routine-task answer quality have not been measured in live comparative runs. See [RESOURCE_POLICY](docs/RESOURCE_POLICY.md) and [EXPERIMENTS](docs/EXPERIMENTS.md) for measurements, failures, and limits.
 
 ## Web Desk
 
