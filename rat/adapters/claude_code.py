@@ -27,7 +27,7 @@ from rat.adapters.base import (
     terminate_process_group,
     turn_cap_hit,
 )
-from rat.worktree import capture_diff
+from rat.worktree import audit_new_untracked, capture_diff, list_untracked_files
 
 
 def summarize_claude_tool_stats(tool_name: str, tool_input: dict, workdir: Path) -> tuple[str, str, int, int]:
@@ -91,6 +91,23 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
         return raw_p
     except Exception:
         return raw_p
+
+
+def _format_untracked_audit(
+    new_files: list[str],
+    trash_files: list[str],
+    limit: int = 12,
+) -> tuple[str, list[dict]]:
+    """Format a post-turn warning note and structured trace entry for newly created untracked files."""
+    if not new_files:
+        return "", []
+    shown = trash_files if trash_files else new_files
+    label = "new untracked files (suspect trash)" if trash_files else "new untracked files"
+    head = ", ".join(shown[:limit])
+    more = f" (+{len(shown) - limit} more)" if len(shown) > limit else ""
+    note = f"[rat audit] {label}: {head}{more}"
+    trace = [{"tool": "rat_audit", "new_untracked": new_files, "suspect_trash": trash_files}]
+    return note, trace
 
 
 def _save_claude_limits(ev: dict) -> None:
@@ -347,6 +364,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         reported_claims: list[str] = []
         cli_error = False  # the result event says the CLI itself failed (usage limit, auth, API error)
         clean_response = ""
+        untracked_before = list_untracked_files(workdir)
 
         if streaming:
             raw_lines: list[str] = []
@@ -529,6 +547,10 @@ class ClaudeCodeAdapter(AgentAdapter):
             if clean_response and not cli_error:  # the CLI's own error text is not the agent's report
                 reported_claims = [ln.strip() for ln in clean_response.splitlines() if ln.strip()]
             wall = round(time.perf_counter() - t0, 3)
+            new_untracked, trash_files = audit_new_untracked(untracked_before, list_untracked_files(workdir))
+            audit_note, audit_trace = _format_untracked_audit(new_untracked, trash_files)
+            if audit_note:
+                stderr_str = f"{stderr_str.rstrip()}\n{audit_note}".lstrip()
             return AgentResult(
                 stdout=stdout_str,
                 stderr=stderr_str,
@@ -548,6 +570,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                 agent_version=self.version(),
                 conversation_id=None if unsaved else conv_id,
                 response_text=clean_response,
+                tool_trace=audit_trace,
             )
 
         proc_s = lifeline.popen(
@@ -598,6 +621,10 @@ class ClaudeCodeAdapter(AgentAdapter):
         except json.JSONDecodeError:
             pass
 
+        new_untracked, trash_files = audit_new_untracked(untracked_before, list_untracked_files(workdir))
+        audit_note, audit_trace = _format_untracked_audit(new_untracked, trash_files)
+        if audit_note:
+            stderr_str = f"{stderr_str.rstrip()}\n{audit_note}".lstrip()
         return AgentResult(
             stdout=stdout_str,
             stderr=stderr_str,
@@ -616,4 +643,5 @@ class ClaudeCodeAdapter(AgentAdapter):
             agent_version=self.version(),
             conversation_id=None if unsaved else conv_id,
             response_text=clean_response,
+            tool_trace=audit_trace,
         )

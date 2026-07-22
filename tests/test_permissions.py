@@ -158,3 +158,27 @@ def test_edit_file_path_param_and_msg_fallback() -> None:
     })
     assert parse_denials(step({"Path": "/tmp/y.md"}))[0].rules == ["write_file(/tmp/y.md)"]
     assert parse_denials(step({}))[0].rules == ["write_file(/tmp/x.md)"]
+
+
+def test_allow_dedupes_denied_and_explains_empty_rules(tmp_path: Path, capsys) -> None:
+    from types import SimpleNamespace
+
+    from rat.commands.cmd_changes import _cmd_allow
+
+    denied = [
+        {"action": "command", "target": "", "rules": []},
+        {"action": "command", "target": "", "rules": []},
+        {"action": "command", "target": "ls && du", "rules": []},
+    ]
+    ctx = SimpleNamespace(
+        engine=SimpleNamespace(store=SimpleNamespace(load_turns=lambda *a, **k: [SimpleNamespace(denied=denied, prompt="")])),
+        sessions=SimpleNamespace(state=SimpleNamespace(turbo=False)),
+        turbo_streak=0,
+        cwd=tmp_path,
+        chat_id="c1",
+    )
+    _cmd_allow("/allow", ctx)
+    out = capsys.readouterr().out
+    assert out.count("command (target not reported)") == 1
+    assert "didn't report the target" in out
+    assert "no safe rule could be built" in out

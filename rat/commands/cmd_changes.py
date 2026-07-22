@@ -213,11 +213,21 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_MUTED}  nothing was blocked in the last turn{RESET}")
         return CommandResult()
     granted: list[str] = []
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
     for d in denied:
+        key = (str(d.get("action") or ""), str(d.get("target") or ""), tuple(d.get("rules") or []))
+        if key in seen:
+            continue
+        seen.add(key)
         print(f"\n  {C_ERROR}× {d.get('target') or d.get('action', 'tool') + ' (target not reported)'}{RESET}")
         rules = d.get("rules") or []
         if not rules:
-            print(f"{C_MUTED}  the agent didn't report the target; add a rule by hand in {settings_path()} (agy) or .claude/settings.local.json (Claude Code){RESET}")
+            reason = (
+                "no safe rule could be built for this target"
+                if d.get("target")
+                else "the agent didn't report the target (e.g. chained command or redirect)"
+            )
+            print(f"{C_MUTED}  {reason}; nothing for /allow to add — add a rule by hand in {settings_path()} (agy) or .claude/settings.local.json (Claude Code){RESET}")
             continue
         for rule in rules:
             dest = settings_for_rule(rule, ctx.cwd)

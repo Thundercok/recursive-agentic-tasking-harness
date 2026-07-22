@@ -216,6 +216,46 @@ def git_toplevel(workdir: Path) -> Path | None:
     return Path(top) if proc.returncode == 0 and top else None
 
 
+_TRASH_SUFFIXES: tuple[str, ...] = (
+    ".tmp", ".bak", ".orig", ".rej", ".swp", ".swo", ".log", ".out", ".pid", "~",
+)
+_TRASH_NAME_PARTS: tuple[str, ...] = (
+    "scratch", "debug", "trash", "junk", ".ds_store",
+)
+_TRASH_DIRS: frozenset[str] = frozenset({"tmp", "temp", "scratch", "trash", "junk"})
+
+
+def list_untracked_files(workdir: Path) -> set[str]:
+    """Return relative paths of untracked non-ignored files in `workdir` (empty outside git)."""
+    proc = _git(workdir, "ls-files", "--others", "--exclude-standard", "-z")
+    if proc.returncode != 0 or not proc.stdout:
+        return set()
+    return {p for p in proc.stdout.split("\0") if p}
+
+
+def is_suspect_trash(rel_path: str) -> bool:
+    """True when `rel_path` matches common leftover, temp, or scratch file patterns."""
+    low = rel_path.lower().replace("\\", "/")
+    parts = [p for p in low.split("/") if p]
+    if not parts:
+        return False
+    name = parts[-1]
+    if name.endswith(_TRASH_SUFFIXES):
+        return True
+    if any(tok in name for tok in _TRASH_NAME_PARTS):
+        return True
+    if name.startswith(("tmp_", "tmp-", "temp_", "temp-", "dump_", "dump-")):
+        return True
+    return any(d in _TRASH_DIRS for d in parts[:-1])
+
+
+def audit_new_untracked(before: set[str], after: set[str]) -> tuple[list[str], list[str]]:
+    """Return `(new_files, suspect_trash)` comparing untracked sets before and after a turn."""
+    new_files = sorted(after - before)
+    suspect_trash = [p for p in new_files if is_suspect_trash(p)]
+    return new_files, suspect_trash
+
+
 def snapshot_tree(workdir: Path) -> str | None:
     """Return a git tree SHA capturing tracked and untracked files as they are now.
 
