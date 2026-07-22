@@ -70,7 +70,7 @@
 **Interfaces:**
 - Produces: fixture `big_store(tmp_path) -> CommandContext` with 60 chats in 16 projects, each with 3 turns.
 
-- [ ] **Step 1:** Write `test_chat_list_is_ready_fast`: build the `^O` items (the function that builds them today, `pick_and_switch_session`'s list, factored as `chat_items(ctx) -> list[tuple[str, str]]` in `rat/commands/pickers.py`) 20 times; assert p95 under 0.150 s.
+- [ ] **Step 1:** Write `test_chat_list_is_ready_fast`: `SessionManager.list_all_sessions` (the data `^O` lists) 20 times; assert p95 under 0.150 s. Phase 0 changes no product code, so `chat_items` is factored out in Task 2.1, which then times it here.
 - [ ] **Step 2:** Write `test_switch_redraw_is_fast`: `ctx.view.enter_session(...)` into a non-current chat with output to a `StringIO`, 20 times; assert p95 under 0.100 s.
 - [ ] **Step 3:** Run both and record the p95 values. If one fails, mark it `xfail(strict=True, reason="budget not met yet; Phase 2 fixes")` and say so in the gate. This is the baseline, not a weakened test.
 - [ ] **Step 4:** Commit `test: switching budgets from the control-room design (60 chats, 16 projects)`.
@@ -142,7 +142,7 @@ Captures at 80x24: idle, after `^O` to another chat, back again. The suite resul
 
 **Interfaces:**
 - Produces: `SessionSummary.last_line: str` (first non-empty plain line of the last reply, or the pending ask's question) and `status` gains `"asks"`.
-- Produces: `chat_items(ctx) -> list[tuple[str, str]]`, sorted asks, error, unread, working, ready; ties most recent first.
+- Produces: `chat_items(ctx) -> list[tuple[str, str]]` in `rat/commands/pickers.py` (factored out of `pick_and_switch_session`; `tests/test_switch_budget.py` switches to timing it), sorted asks, error, unread, working, ready; ties most recent first.
 
 - [ ] **Step 1:** Tests:
   - Order for five chats, one per status: `["asks", "error", "unread", "working", "ready"]`.
