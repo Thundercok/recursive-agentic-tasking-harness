@@ -56,6 +56,9 @@ class ChatMeta:
     turns: int
     last_agent: str = ""
     last_model: str = ""
+    last_line: str = ""  # the last reply's question or first line (rat.ask.reply_preview)
+    asks: bool = False  # the last reply waits on you
+    failed: bool = False  # the last turn was rejected
 
 
 @dataclass
@@ -514,7 +517,11 @@ class WorkspaceStore(QuotaCache):
             else datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
         )
         count = self.turn_count(project_dir, cid) if last else 0
-        meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "")
+        from rat.ask import reply_preview
+
+        line, asks = reply_preview(last[-1].response) if last else ("", False)
+        meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "",
+                        line, asks, bool(last) and last[-1].verdict == "rejected")
         self._chat_meta_cache[key] = (*sig, meta)
         return meta
 

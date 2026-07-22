@@ -1,6 +1,6 @@
 """Switching budgets from the control-room design: 60 chats in 16 projects, measured on this machine.
 
-- the ^O chat list's data is ready: p95 under 150 ms (the fzf process start is not in this number)
+- the ^O chat list's rows are ready (chat_items, which ^O draws inline; no process starts): p95 under 150 ms
 - a switch redraws the other chat: p95 under 100 ms
 """
 from __future__ import annotations
@@ -56,12 +56,18 @@ def test_fixture_has_the_design_size(big_store):
 
 
 def test_chat_list_is_ready_fast(big_store):
-    _eng, sm, rt, chats = big_store
+    from types import SimpleNamespace
+
+    from rat.commands.pickers import chat_items
+
+    eng, sm, rt, chats = big_store
+    ctx = SimpleNamespace(engine=eng, sessions=sm, runtime=rt, cwd=chats[0][0], chat_id=chats[0][1])
     samples = []
     for _ in range(RUNS):
         t0 = time.perf_counter()
-        sm.list_all_sessions(chats[0][0], rt.active_statuses())
+        rows = chat_items(ctx)
         samples.append(time.perf_counter() - t0)
+    assert len(rows) > CHATS
     p95 = _p95(samples)
     print(f"\n^O list data p95 {p95 * 1000:.1f} ms (budget 150)")
     assert p95 < 0.150

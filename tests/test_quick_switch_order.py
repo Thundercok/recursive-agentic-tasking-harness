@@ -230,11 +230,11 @@ def test_persistent_chat_order_overrides_autosort_and_prunes_archived(tmp_path: 
     reloaded = store.load_state()
     assert k1 not in (reloaded.chat_order or [])
 
-    # Clearing chat_order restores auto-sort (working c2 first)
+    # Clearing chat_order restores auto-sort: what waits on you (unread c3) before what runs (c2)
     store.set_chat_order([], reloaded)
     sm3 = SessionManager(store, reloaded)
     auto_listed = [s.session_key for s in sm3.list_all_sessions(p1, active_runs={k2: ("running", "tool")})]
-    assert auto_listed[0] == k2
+    assert auto_listed[0] == k3 and auto_listed.index(k3) < auto_listed.index(k2)
 
 
 def test_picker_wrappers_wire_shortcuts_and_reorder_callbacks(tmp_path: Path, monkeypatch) -> None:
@@ -269,7 +269,7 @@ def test_picker_wrappers_wire_shortcuts_and_reorder_callbacks(tmp_path: Path, mo
     asyncio.run(pickers.pick_project_async(ctx))
 
     chat_call, proj_call = captured
-    assert chat_call["number_shortcuts"] is True
+    assert not chat_call.get("number_shortcuts")  # 1-9 clashed with typing to filter (control-room spec)
     assert "__NEW__" in chat_call["fixed_keys"]
     chat_call["on_reorder"]([session_key(p1, "c2"), session_key(p1, "c1")])
     assert eng.store.load_state().chat_order == [session_key(p1, "c2"), session_key(p1, "c1")]

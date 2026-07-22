@@ -102,6 +102,24 @@ def parse_ask(text: str) -> tuple[str, Ask | None]:
     return _fallback(body)
 
 
+_STATE_HEADINGS = ("Decisions", "Constraints", "Open Tasks", "Confirmed Facts", "Files Touched")
+
+
+def reply_preview(text: str) -> tuple[str, bool]:
+    """(one plain line for a list, whether the reply waits on you): the ask's question when it asks, else the
+    reply's first line of prose. Shared by ^O's rows and the shell's "↳ last" line."""
+    body, ask = parse_ask(text or "")
+    if ask is not None:
+        return ask.question, True
+    from rat.ui.text import strip_internal_tags
+
+    for ln in strip_internal_tags(body).splitlines():
+        s = _plain(ln.strip().lstrip("#*-•> ").strip())
+        if s and s.rstrip(":") not in _STATE_HEADINGS:
+            return s, False
+    return "", False
+
+
 def format_ask_box(ask: Ask, width: int | None = None) -> str:
     cols = width or shutil.get_terminal_size((100, 24)).columns
     room = max(30, min(cols, 100) - 6)

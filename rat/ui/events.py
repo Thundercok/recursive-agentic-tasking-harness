@@ -29,7 +29,7 @@ from rat.runtime import (
     TurnFinishedEvent,
     TurnStartedEvent,
 )
-from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
+from rat.ask import Ask, format_ask_box, hide_ask, parse_ask, reply_preview
 from rat.session import SessionManager, session_key
 from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_live_tool_line, format_turn_footer
 from rat.ui.blocks import _fit_plain, where_label
@@ -581,17 +581,7 @@ class ShellEventView:
                 write_fn(f"  {C_MUTED}{last.agent} · {last.verdict} · (/log history){RESET}")
             elif last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
-                body_r, ask_r = parse_ask(last_turns[-1].response)
-                raw_r = strip_internal_tags(body_r) or (ask_r.question if ask_r else "")
-                first_ln = next(
-                    (
-                        ln.strip().lstrip("#*-•> ").strip()
-                        for ln in raw_r.splitlines()
-                        if ln.strip()
-                        and ln.strip().rstrip(":") not in ("Decisions", "Constraints", "Open Tasks", "Confirmed Facts", "Files Touched")
-                    ),
-                    "",
-                )
+                first_ln = reply_preview(last_turns[-1].response)[0]
                 if first_ln:
                     head, tail = f"  ↳ last ({last_turns[-1].agent}): ", "  (/log history)"
                     # the reply gives way, never the hint: the line is one row at any width (it wrapped at 80)

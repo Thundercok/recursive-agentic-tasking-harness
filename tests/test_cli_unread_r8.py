@@ -25,8 +25,13 @@ def test_archiving_an_unread_chat_from_the_switcher_clears_unread(tmp_path: Path
     eng.store.append_turn(proj, SessionTurn.make("claude", "bg job", "done", "verified"), chat_id=other)
     eng.store.set_active_chat(proj, "c1", sm.state)
     sm.mark_unread(proj, other, True)
-    monkeypatch.setattr(pickers, "_fzf_pick", lambda *a, **k: (session_key(proj, other), "ctrl-x"))
-    pickers.pick_and_switch_session(ctx)
+    import asyncio
+
+    async def fake_select(*a, **k):  # ^O's inline list (the fzf switcher it replaced is gone)
+        return session_key(proj, other), "ctrl-x"
+
+    monkeypatch.setattr(pickers, "inline_select_async", fake_select)
+    asyncio.run(pickers.pick_and_switch_session_async(ctx))
     assert [c.chat_id for c in eng.store.list_archived_chats(proj)] == [other]
     assert sm.unread_count() == 0
 

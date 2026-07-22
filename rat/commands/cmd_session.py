@@ -9,7 +9,7 @@ from pathlib import Path
 from rat.pastes import collapse
 from rat.commands.helpers import _short_cwd_for, typed_path
 from rat.ui.theme import _pad
-from rat.commands.pickers import pick_and_switch_session, pick_project
+from rat.commands.pickers import chat_items, pick_project
 from rat.commands.types import CommandContext, CommandResult
 from rat.ledger import StateEvent, replay_ledger
 from rat.runlog import read_entries
@@ -195,8 +195,11 @@ def _cmd_last(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/c", "/chats", "/switch", args=("/chats", "/c", "/switch"))
 def _cmd_c(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line.split(maxsplit=2)
-    if len(parts) < 2:
-        pick_and_switch_session(ctx)
+    if len(parts) < 2:  # the shell opens the inline list (pickers._ia_switch); here, print its rows
+        for key, label in chat_items(ctx):
+            if not key.startswith("__"):
+                print(label)
+        print(f"{C_MUTED}  /chats <words> opens one · ^O in the shell{RESET}")
         return CommandResult()
 
     sub = parts[1].strip().lower()

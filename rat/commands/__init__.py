@@ -14,7 +14,6 @@ from rat.commands.helpers import _browse_folders, _build_completer
 from rat.commands.pickers import (
     pick_agent_or_setting,
     pick_agent_or_setting_async,
-    pick_and_switch_session,
     pick_and_switch_session_async,
     pick_archived_chat_async,
     pick_project,
@@ -34,7 +33,6 @@ __all__ = [
     "dispatch_command",
     "pick_agent_or_setting",
     "pick_agent_or_setting_async",
-    "pick_and_switch_session",
     "pick_and_switch_session_async",
     "pick_archived_chat_async",
     "pick_project",

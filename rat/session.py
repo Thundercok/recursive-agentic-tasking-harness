@@ -50,11 +50,27 @@ class SessionSummary:
     turns: int
     updated_at: str
     config: SessionConfig
-    status: Literal["working", "unread", "error", "ready"]
+    status: Literal["asks", "error", "unread", "working", "ready"]
     queued_count: int
     live_detail: str = ""
     last_agent: str = ""
     last_model: str = ""
+    last_line: str = ""
+
+
+# ^O's order: what waits on you first (a question, a failure, a reply you have not read), then what runs, then the rest
+STATUS_RANK = {"asks": 0, "error": 1, "unread": 2, "working": 3, "ready": 4}
+
+
+def _status(run_status: str, unread: bool, asks: bool, failed: bool = False
+            ) -> Literal["asks", "error", "unread", "working", "ready"]:
+    if run_status == "running":
+        return "working"
+    if asks:
+        return "asks"
+    if run_status == "error" or failed:
+        return "error"
+    return "unread" if unread else "ready"
 
 
 class SessionManager:
@@ -446,11 +462,7 @@ class SessionManager:
                         continue
                     seen_keys.add(skey)
                     r_stat, r_det = runs.get(skey, ("", ""))
-                    st: Literal["working", "unread", "error", "ready"] = (
-                        "working" if r_stat == "running"
-                        else ("unread" if self.is_unread(proj, cid)
-                              else ("error" if r_stat == "error" else "ready"))
-                    )
+                    st = _status(r_stat, self.is_unread(proj, cid), False)
                     summaries.append(
                         SessionSummary(
                             session_key=skey,
@@ -471,11 +483,7 @@ class SessionManager:
                         continue
                     seen_keys.add(skey)
                     r_stat, r_det = runs.get(skey, ("", ""))
-                    st = (
-                        "working" if r_stat == "running"
-                        else ("unread" if self.is_unread(proj, c.chat_id)
-                              else ("error" if r_stat == "error" else "ready"))
-                    )
+                    st = _status(r_stat, self.is_unread(proj, c.chat_id), c.asks, c.failed)
                     summaries.append(
                         SessionSummary(
                             session_key=skey,
@@ -490,11 +498,12 @@ class SessionManager:
                             live_detail=r_det,
                             last_agent=c.last_agent,
                             last_model=c.last_model,
+                            last_line=c.last_line,
                         )
                     )
 
             def _sort_key(s: SessionSummary) -> tuple[int, int, str]:
-                prio = {"working": 0, "unread": 1, "error": 2, "ready": 3}[s.status]
+                prio = STATUS_RANK[s.status]
                 is_cur = 0 if s.project_dir == cur_res else 1
                 return (prio, is_cur, "")
 
@@ -527,7 +536,7 @@ def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> li
         pk = parents.get(s.session_key)
         if pk and pk in keys:
             children.setdefault(pk, []).append(s)
-    prio_rank = {"working": 0, "unread": 1, "error": 2, "ready": 3}
+    prio_rank = STATUS_RANK
 
     def _subtree_prio(s: SessionSummary, visiting: set[str]) -> int:
         best = prio_rank[s.status]

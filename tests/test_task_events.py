@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import re
 from types import SimpleNamespace
 
 from rat.runtime import TaskEvent
@@ -88,7 +89,7 @@ def test_cmd_tasks_renders_active_first(tmp_path, capsys):
     assert out.index("active-job") < out.index("broken-job") < out.index("finished-job")
 
 
-def test_switcher_groups_sessions_by_state(tmp_path, monkeypatch):
+def test_switcher_rows_name_the_state_without_group_headers(tmp_path, monkeypatch):
     import asyncio
     from rat.commands import pickers
 
@@ -103,13 +104,15 @@ def test_switcher_groups_sessions_by_state(tmp_path, monkeypatch):
             config=SimpleNamespace(agent="claude", model="", mode="agent"),
             last_agent="",
             last_model="",
+            last_line="a reply",
+            live_detail="",
             turns=1,
         )
 
-    summaries = [
-        _s("s_done", "ready", "Done chat"),
-        _s("s_work", "working", "Busy chat"),
+    summaries = [  # list_all_sessions already sorts: what waits on you, then what runs, then the rest
         _s("s_need", "unread", "Unread chat"),
+        _s("s_work", "working", "Busy chat"),
+        _s("s_done", "ready", "Done chat"),
     ]
     ctx = SimpleNamespace(
         cwd=tmp_path,
@@ -129,9 +132,10 @@ def test_switcher_groups_sessions_by_state(tmp_path, monkeypatch):
     monkeypatch.setattr(pickers, "inline_select_async", fake_select)
     asyncio.run(pickers.pick_and_switch_session_async(ctx))
 
-    keys = [k for k, _ in captured["items"]]
-    assert keys.index("__HDR_NEEDS__") < keys.index("s_need") < keys.index("__HDR_WORKING__") < keys.index("s_work") < keys.index("__HDR_DONE__") < keys.index("s_done")
-    assert {"__HDR_NEEDS__", "__HDR_WORKING__", "__HDR_DONE__"} <= captured["fixed_keys"]
+    rows = [(k, re.sub(r"\x1b\[[0-9;]*m", "", lbl)) for k, lbl in captured["items"] if not k.startswith("__")]
+    assert [k for k, _ in rows] == ["s_need", "s_work", "s_done"]  # one row each, in the listed order
+    assert [lbl.split()[1] if lbl.startswith("▸") else lbl.split()[0] for _, lbl in rows] == ["unread", "working", "ready"]
+    assert not any(k.startswith("__HDR") for k, _ in captured["items"])  # the status word replaced the headers
 
 
 def test_task_history_records_immutable_attempts_and_survives_reload(tmp_path, capsys):

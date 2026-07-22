@@ -174,6 +174,46 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
     ).strip()
 
 
+_STATUS_WORD = {"asks": C_WARN, "error": C_ERROR, "unread": C_OK, "working": C_ACCENT, "ready": C_MUTED}
+
+
+def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> list[tuple[str, str]]:
+    """^O's rows, one line each: `state · project / title · last line of the reply`, what waits on you first
+    (list_all_sessions sorts them). `by_key` is filled with each row's SessionSummary."""
+    import shutil
+
+    from rat.ui.blocks import _fit_plain
+    from rat.ui.theme import _vis_len
+
+    cur_skey = session_key(ctx.cwd, ctx.chat_id)
+    room = min(shutil.get_terminal_size((80, 24)).columns, 100) - 5  # the list draws 4 columns before each row
+    items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
+    for s in ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses()):
+        if by_key is not None:
+            by_key[s.session_key] = s
+        mark = "▸ " if s.session_key == cur_skey else "  "
+        proj = _fit_plain(s.project_dir.name, 12)
+        title = _fit_plain(" ".join(s.title.split()) or "new chat", 20)
+        last = s.last_line or ("(no reply yet)" if s.status != "working" else (s.live_detail or "working…"))
+        if s.queued_count:
+            last = f"{s.queued_count} queued · {last}"
+        used = 2 + 7 + 3 + _vis_len(proj) + 3 + _vis_len(title) + 3
+        last = _fit_plain(" ".join(last.split()), max(8, room - used))
+        items.append((
+            s.session_key,
+            f"{mark}{_STATUS_WORD[s.status]}{s.status:<7}{RESET}{C_MUTED} · {proj} / {RESET}{title}"
+            f"{C_MUTED} · {last}{RESET}",
+        ))
+    arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
+    if arch_list:
+        items.append((
+            "__ARCHIVED__",
+            f"  ▸ Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
+        ))
+        items.append(("__UNARCHIVE__", f"  ↺ Restore last archived chat: {arch_list[0].title[:28]}"))
+    return items
+
+
 async def pick_and_switch_session_async(ctx: CommandContext) -> None:
     """Cross-project inline session switcher (^O / /switch / /c)."""
     cur_skey = session_key(ctx.cwd, ctx.chat_id)
@@ -181,83 +221,24 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
 
     def _build_items() -> list[tuple[str, str]]:
         by_key.clear()
-        summaries = ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses())
-        items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
-
-        needs_input: list[object] = []
-        working: list[object] = []
-        done: list[object] = []
-        for s in summaries:
-            if s.status in ("unread", "error") or s.queued_count > 0:
-                needs_input.append(s)
-            elif s.status == "working":
-                working.append(s)
-            else:
-                done.append(s)
-
-        def _format_session_row(s: object) -> tuple[str, str]:
-            by_key[s.session_key] = s  # type: ignore[attr-defined]
-            mark = "▸" if s.session_key == cur_skey else " "  # type: ignore[attr-defined]
-            badge = {
-                "working": f"{C_ACCENT}● working{RESET}",
-                "unread": f"{C_OK}◆ unread {RESET}",
-                "error": f"{C_ERROR}✕ error  {RESET}",
-                "ready": f"{C_MUTED}○ ready  {RESET}",
-            }[s.status]  # type: ignore[attr-defined]
-            ag = s.config.agent or "auto"  # type: ignore[attr-defined]
-            ms = _short_model_name(s.config.model)  # type: ignore[attr-defined]
-            ag_lbl = f"{ag}·{ms}" if ms else ag
-            q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""  # type: ignore[attr-defined]
-            if s.last_agent:  # type: ignore[attr-defined]
-                lm = _short_model_name(s.last_model)  # type: ignore[attr-defined]
-                ran = f"{s.last_agent}·{lm}" if lm else s.last_agent  # type: ignore[attr-defined]
-                drift = bool(s.config.agent and s.config.agent != s.last_agent)  # type: ignore[attr-defined]
-                ag_lbl += f" {C_WARN}⇄ ran {ran}{RESET}{C_MUTED}" if drift else f" ran {ran}"
-            return (
-                s.session_key,  # type: ignore[attr-defined]
-                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",  # type: ignore[attr-defined]
-            )
-
-        for hdr_key, hdr_label, group in (
-            ("__HDR_NEEDS__", "Needs input", needs_input),
-            ("__HDR_WORKING__", "Working", working),
-            ("__HDR_DONE__", "Done", done),
-        ):
-            if group:
-                items.append((hdr_key, f"  {C_MUTED}── {hdr_label} ({len(group)}) ──{RESET}"))
-                for s in group:
-                    items.append(_format_session_row(s))
-
-        arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
-        if arch_list:
-            items.append((
-                "__ARCHIVED__",
-                f"  ▸ Archived chats ({len(arch_list)})  {C_MUTED}browse, restore, or pull context{RESET}",
-            ))
-            items.append((
-                "__UNARCHIVE__",
-                f"  ↺ Restore last archived chat: {arch_list[0].title[:28]}",
-            ))
-        return items
+        return chat_items(ctx, by_key)
 
     def _reset_order() -> list[tuple[str, str]]:
         ctx.engine.store.set_chat_order([], ctx.sessions.state)
         return _build_items()
 
-    _header_keys = frozenset({"__HDR_NEEDS__", "__HDR_WORKING__", "__HDR_DONE__"})
     picked, pressed = await inline_select_async(
         "chats (^X archive · ^P projects)",
         _build_items(),
         expect_keys=("ctrl-x", "ctrl-p"),
-        number_shortcuts=True,
-        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}) | _header_keys,
+        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}),
         on_reorder=lambda order: ctx.engine.store.set_chat_order(order, ctx.sessions.state),
         on_reset=_reset_order,
     )
     if pressed == "ctrl-p":  # ^O ^P: projects, without taking ^P from readline at the prompt
         await pick_project_async(ctx)
         return
-    if not picked or picked in _header_keys:
+    if not picked:
         return
     if picked == "__ARCHIVED__":
         await pick_archived_chat_async(ctx)
@@ -458,74 +439,6 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
     _invalidate_toolbar_cache()
     m_lbl = f" · {new_cfg.model}" if new_cfg.model else ""
     print(f"{C_ACCENT}  route ▸ {new_cfg.agent or 'auto'}{m_lbl} [{new_cfg.mode} · {new_cfg.effort}]{RESET}")
-
-
-def pick_and_switch_session(ctx: CommandContext) -> None:
-    """Cross-project session switcher (^O / /switch / /c)."""
-    cur_skey = session_key(ctx.cwd, ctx.chat_id)
-    summaries = ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses())
-    items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
-    by_key: dict[str, object] = {}
-    for s in summaries:
-        by_key[s.session_key] = s
-        mark = "▸" if s.session_key == cur_skey else " "
-        badge = {
-            "working": f"{C_ACCENT}● working{RESET}",
-            "unread": f"{C_OK}◆ unread {RESET}",
-            "error": f"{C_ERROR}✕ error  {RESET}",
-            "ready": f"{C_MUTED}○ ready  {RESET}",
-        }[s.status]
-        ag = s.config.agent or "auto"
-        ms = _short_model_name(s.config.model)
-        ag_lbl = f"{ag}·{ms}" if ms else ag
-        q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
-        items.append(
-            (
-                s.session_key,
-                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
-            )
-        )
-
-    picked, pressed = _fzf_pick(
-        "switch session [Enter open · ^X archive]",
-        items,
-        expect_keys=("ctrl-x",),
-        hint="/chats list, then /chats <words>",
-    )
-    if not picked:
-        return
-    if picked == "__NEW__":
-        ctx.chat_id = ctx.engine.store.create_chat(ctx.cwd, ctx.sessions.state)
-        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
-        return
-
-    sel = by_key.get(picked)
-    if sel is None:
-        return
-    if pressed == "ctrl-x":
-        if ctx.runtime.is_running(sel.session_key):  # type: ignore[attr-defined]
-            print(f"{C_WARN}  cannot archive a working session — stop it first with ^C{RESET}")
-            return
-        old_t = ctx.engine.store.get_chat_title(sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
-        next_cid = ctx.engine.store.archive_chat(sel.project_dir, sel.chat_id, ctx.sessions.state)  # type: ignore[attr-defined]
-        # ^O no longer lists an archived chat, so its unread note would sit in the dock for good
-        ctx.sessions.mark_unread(sel.project_dir, sel.chat_id, False)  # type: ignore[attr-defined]
-        print(f"{C_WARN}  archived ▸ {old_t}  (/unarchive to restore){RESET}")
-        if sel.session_key == cur_skey:  # type: ignore[attr-defined]
-            ctx.chat_id = next_cid
-            ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
-        return
-
-    target_proj = sel.project_dir  # type: ignore[attr-defined]
-    target_cid = sel.chat_id  # type: ignore[attr-defined]
-    if target_proj != ctx.cwd:
-        os.chdir(target_proj)
-        ctx.cwd = target_proj
-        ctx.engine.store.record_project_visit(target_proj, ctx.sessions.state)
-    ctx.chat_id = target_cid
-    ctx.engine.store.set_active_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
-    _invalidate_toolbar_cache()
-    ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
 
 
 def pick_project(ctx: CommandContext) -> None:
