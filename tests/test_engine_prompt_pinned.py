@@ -21,6 +21,7 @@ STYLE = ("[REPLY STYLE: Lead with the answer or outcome in 1-2 sentences. Then a
 def _engine(tmp_path: Path, monkeypatch, seen: list[str]) -> WakeupEngine:
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.delenv("WAKEUP_REPLY_STYLE", raising=False)
+    monkeypatch.setenv("RAT_LADDER", "off")  # ladder defaults on and fires wherever agy is installed
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent",
                         lambda prompt="", preferred=None, **_kw: RouteDecision(preferred or "agy-claude", "t", ()))

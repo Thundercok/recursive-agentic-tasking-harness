@@ -32,6 +32,32 @@ def _cmd_q(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult(exit_code=0)
 
 
+@command("/sleep", "/park", args=("/sleep", "/park"))
+def _cmd_sleep(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Drain active turns up to timeout, checkpoint all chats to parked.json, and exit."""
+    import math
+
+    from rat.park import DEFAULT_DRAIN_TIMEOUT_S, format_park_report, park_and_checkpoint
+
+    parts = line.split(maxsplit=1)
+    timeout_s = DEFAULT_DRAIN_TIMEOUT_S
+    if len(parts) > 1 and parts[1].strip():
+        raw = parts[1].strip()
+        try:
+            timeout_s = float(raw)
+        except ValueError:
+            print(f"{C_WARN}  usage: /sleep [seconds] (got {raw!r}){RESET}")
+            return CommandResult()
+        if not math.isfinite(timeout_s) or timeout_s < 0:
+            print(f"{C_WARN}  usage: /sleep [seconds] (must be >= 0){RESET}")
+            return CommandResult()
+    report = park_and_checkpoint(ctx, timeout_s=timeout_s, emit=print)
+    for msg in format_park_report(report):
+        print(msg)
+    ctx.parked = True
+    return CommandResult(exit_code=0)
+
+
 @command("/clear", "/cls", "clear", "cls")
 def _cmd_clear(line: str, ctx: CommandContext) -> CommandResult | None:
     print("\033[2J\033[H", end="", flush=True)

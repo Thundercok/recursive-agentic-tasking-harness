@@ -336,6 +336,7 @@ class ExecutionManager:
         self._lock = threading.RLock()
         self._runs: dict[str, _ActiveRun] = {}
         self._last_errors: dict[str, str] = {}
+        self._draining = False
         self._jobs_poller: threading.Thread | None = None
         self._announced_jobs: set[str] = set()
         self._inbox_targets: set[tuple[Path, str]] = set()
@@ -396,6 +397,9 @@ class ExecutionManager:
     def deliver_finished_jobs(self) -> int:
         """Send each finished `rat job` back into the chat that started it, as a new turn (queued while that chat is
         busy). Returns how many were delivered. The agent was told the result arrives as a new message."""
+        with self._lock:
+            if self._draining:
+                return 0
         from rat import jobs
 
         jobs_dir = self.engine.cfg.state_dir / "jobs"
@@ -426,10 +430,11 @@ class ExecutionManager:
 
     def deliver_inbox_messages(self) -> int:
         """Pop and submit at most one pending `/send` inbox message per idle chat owned by this process."""
-        from rat import inbox
-
         with self._lock:
+            if self._draining:
+                return 0
             targets = list(self._inbox_targets)
+        from rat import inbox
         sent = 0
         for proj, cid in targets:
             skey = session_key(proj, cid)
@@ -539,7 +544,7 @@ class ExecutionManager:
         # Isolating a second build needs a commit to branch from; a fresh `git init` has none, and the turn failed.
         can_isolate = not use_worktree and eff_mode == "build" and (proj / ".git").exists() and has_commit(proj) is not False
         with self._lock:
-            if skey in self._runs:  # a /bg on a busy chat queues too: two turns in one chat can't both be tracked
+            if self._draining or skey in self._runs:  # draining for sleep, or a /bg on a busy chat: queue it
                 qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg, use_worktree=use_worktree)
                 return "queued", qmsg, []
             if can_isolate:
@@ -659,7 +664,7 @@ class ExecutionManager:
         proj = project_dir.resolve()
         skey = session_key(proj, chat_id)
         with self._lock:
-            if skey in self._runs:
+            if self._draining or skey in self._runs:
                 return False
             qmsg = self.sessions.pop_next_queued(proj, chat_id)
             if qmsg is None:
@@ -992,7 +997,7 @@ class ExecutionManager:
             focus=f"racing {', '.join(agents)}",
         )
         with self._lock:
-            if skey in self._runs:  # replacing the running turn's entry would hide it from /cancel
+            if self._draining or skey in self._runs:  # replacing the running turn's entry would hide it from /cancel
                 return False
             self._runs[skey] = run
         self.event_queue.put(TurnStartedEvent(skey, proj, chat_id, title, prompt, run.agent, "race", False))
@@ -1024,6 +1029,56 @@ class ExecutionManager:
         run.thread = t
         t.start()
         return True
+
+    def drain_all(
+        self,
+        timeout_s: float = 30.0,
+        join_timeout: float = 1.5,
+        on_tick=None,
+    ) -> tuple[list[dict], list[dict]]:
+        """Stop starting new/queued turns, wait up to `timeout_s` for active runs to finish, then cancel any left.
+
+        Returns `(drained, interrupted)` lists of run snapshots.
+        """
+        def _snap(r: _ActiveRun) -> dict:
+            return {
+                "session_key": r.session_key,
+                "project": str(r.project_dir),
+                "chat_id": r.chat_id,
+                "title": r.title,
+                "agent": r.agent,
+                "mode": r.mode,
+            }
+
+        with self._lock:
+            self._draining = True
+            seen: dict[str, dict] = {k: _snap(r) for k, r in self._runs.items()}
+
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        while True:
+            with self._lock:
+                for k, r in self._runs.items():
+                    seen.setdefault(k, _snap(r))
+                alive = len(self._runs)
+            if alive == 0:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if on_tick is not None:
+                on_tick(alive, remaining)
+            time.sleep(min(0.15, remaining))
+
+        with self._lock:
+            for k, r in self._runs.items():
+                seen.setdefault(k, _snap(r))
+            still_running = set(self._runs.keys())
+
+        self.cancel_all(join_timeout=join_timeout)
+
+        drained = [info for k, info in seen.items() if k not in still_running]
+        interrupted = [info for k, info in seen.items() if k in still_running]
+        return drained, interrupted
 
     def cancel_all(self, join_timeout: float = 1.5) -> None:
         with self._lock:

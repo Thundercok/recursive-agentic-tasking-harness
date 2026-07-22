@@ -146,6 +146,14 @@ class OllamaAdapter(AgentAdapter):
             ],
         )
 
+    def _is_custom_cli(self) -> bool:
+        """True when `binary` is an existing executable other than the installed `ollama` (a stand-in CLI)."""
+        resolved = shutil.which(self.binary)
+        if resolved is None:
+            return False
+        system = shutil.which("ollama")
+        return system is None or Path(resolved).resolve() != Path(system).resolve()
+
     def run(
         self,
         task: str,
@@ -162,7 +170,7 @@ class OllamaAdapter(AgentAdapter):
         use_tools = (
             raw_tools_flag.strip().lower() not in {"0", "false", "no", "off"}
             if raw_tools_flag is not None
-            else (Path(self.binary).name == "ollama" or self._explicit_endpoint)
+            else (self._explicit_endpoint or not self._is_custom_cli())
         )
         if use_tools:
             return self._run_with_tools(

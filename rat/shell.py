@@ -68,7 +68,7 @@ def _graceful_exit(ctx: CommandContext) -> int:
         ctx.engine.store.save_state(ctx.sessions.state)
     except Exception:
         warn("shell: exit-time state save failed")
-    parts = ["state saved"]
+    parts = ["parked" if ctx.parked else "state saved"]
     try:
         cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
         turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
@@ -442,6 +442,11 @@ async def _ask_ladder_offer(ctx: CommandContext, offer) -> None:
     """Model ladder, after a turn: climb to a bigger rung, or continue past the turn cap. One key."""
     from rat import model_ladder
 
+    if not model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id).ask:
+        print(f"{C_MUTED}  ladder: auto-accepted {offer.label}{RESET}")
+        model_ladder.grant_once(ctx.engine.store, ctx.cwd, ctx.chat_id, offer.rung)
+        _submit_prompt(ctx, offer.prompt, echo_user=True)
+        return
     if offer.kind == "continue":
         pick = await _ladder_choice(
             f"▲ {offer.from_label} {offer.reason} · continue?",
@@ -639,6 +644,9 @@ async def _run_interactive(ctx: CommandContext) -> int:
         prewarm_radar_index(ctx.cwd)
     prompter = TerminalPrompter(ctx.engine, ctx.sessions, ctx.runtime, ctx.view, _build_completer())
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+    from rat.park import restore_parked_on_launch
+
+    restore_parked_on_launch(ctx.engine.cfg.state_dir, ctx.sessions, emit=print)
     await _stale_launch_check(ctx)
     _notice_once(ctx, "ctrl-t", "^T now swaps two letters, as in your shell · ⇧Tab changes mode")
     _notice_once(ctx, "readline-keys",

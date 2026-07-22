@@ -66,6 +66,7 @@ class SessionManager:
         self._lock = threading.RLock()
         self.unread_meta: dict[str, tuple[str, str]] = {}  # skey -> (label, kind) for the dock's marks
         self._drafts: dict[str, str] = {}
+        self._draft_owners: dict[str, tuple[str, str]] = {}
         self._last_worktrees: dict[str, tuple[Path, str, str]] = {}
 
     def _pending_file(self) -> Path:
@@ -202,8 +203,20 @@ class SessionManager:
             skey = session_key(project_dir, chat_id)
             if text:
                 self._drafts[skey] = text
+                self._draft_owners[skey] = (str(project_dir.resolve()), chat_id)
             else:
                 self._drafts.pop(skey, None)
+                self._draft_owners.pop(skey, None)
+
+    def drafts_snapshot(self) -> list[tuple[Path, str, str]]:
+        """Non-empty composer drafts as (project_dir, chat_id, text)."""
+        with self._lock:
+            out: list[tuple[Path, str, str]] = []
+            for skey, text in self._drafts.items():
+                owner = self._draft_owners.get(skey)
+                if text and owner is not None:
+                    out.append((Path(owner[0]), owner[1], text))
+            return out
 
     # ── Persistent per-session queue ────────────────────────────────────────
 

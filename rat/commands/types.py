@@ -25,6 +25,7 @@ class CommandContext:
     cwd: Path
     chat_id: str
     confirm_exit: bool = False
+    parked: bool = False
     turbo_streak: int = 0  # consecutive hands-off steps in turbo mode; capped so it cannot loop
     dismissed_rot_chats: set[str] = field(default_factory=set)
     dismissed_topic_chats: set[str] = field(default_factory=set)

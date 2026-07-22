@@ -91,6 +91,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/clear", "clear the screen"),
     ("/reload", "restart RAT in this chat (force: cancel running turns)"),
     ("/help", "keys, quota details and commands"),
+    ("/sleep", "drain active turns, park all chats & exit (/sleep [seconds], alias /park)"),
     ("/quit", "quit RAT"),
 )
 
