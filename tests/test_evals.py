@@ -217,3 +217,13 @@ def test_an_unknown_variant_is_refused(tmp_path, monkeypatch, capsys):
 def test_python_placeholder_is_this_interpreter(tmp_path):
     task = evals.EvalTask(id="p", tier="easy", prompt="p", check="{python} -c 'import sys; print(sys.executable)'")
     assert sys.executable in evals.run_task_check(task, tmp_path).tail
+
+
+def test_a_past_run_is_reported_next_to_this_one_and_every_pair_is_compared():
+    old = [_r("t1", "direct", True, 0.03), _r("t1", "tree", True, 0.09)]
+    new = [_r("t1", "tree", True, 0.05)]
+    results, order = evals.with_baseline(new, old)
+    assert order == ["direct", "old-tree", "tree"]
+    text = evals.format_report(results, order)
+    for pair in ("old-tree − direct", "tree − direct", "tree − old-tree"):
+        assert f"paired by task: {pair}" in text

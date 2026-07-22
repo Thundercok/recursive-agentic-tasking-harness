@@ -430,6 +430,15 @@ def _fmt(v, kind: str) -> str:
                                                                               else f"{v:.1f}")
 
 
+def with_baseline(results: list[TrialResult], baseline: list[TrialResult]) -> tuple[list[TrialResult], list[str]]:
+    """Results of a past run next to these: a past variant that this run also has is renamed old-<name>.
+    Returns all results and the variant order (the past run's first)."""
+    new_vs = list(dict.fromkeys(r.variant for r in results))
+    old = [replace(r, variant=f"old-{r.variant}" if r.variant in new_vs else r.variant) for r in baseline]
+    order = list(dict.fromkeys([*(r.variant for r in old), *new_vs]))
+    return [*old, *results], order
+
+
 def format_report(results: list[TrialResult], variants: list[str], source: str = "") -> str:
     tab = per_task(results)
     tasks = sorted({(r.tier, r.task_id) for r in results}, key=lambda x: (TIERS.index(x[0]), x[1]))
@@ -456,9 +465,8 @@ def format_report(results: list[TrialResult], variants: list[str], source: str =
                          f"{_fmt(_mean([m['wall'] for m in ms]), 'wall'):>6}")
             lines.append(f"total spend: {_fmt(total, 'usd')}")
         lines.append("")
-    if len(variants) >= 2:
-        a = variants[0]
-        for b in variants[1:]:
+    for i, a in enumerate(variants):
+        for b in variants[i + 1:]:
             lines.append(f"── paired by task: {b} − {a} (mean over tasks, 95% bootstrap CI over tasks)")
             for metric, kind in (("pass", "pp"), ("usd", "usd"), ("cache_write", "n"), ("calls", "calls"),
                                  ("wall", "wall")):

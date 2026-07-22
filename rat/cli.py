@@ -206,10 +206,15 @@ def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
     from rat import evals
     from rat.turn_budget import claude_default_model
 
+    baseline = evals.read_results(Path(args.baseline).expanduser()) if args.baseline else []
     if args.report:
         results = evals.read_results(Path(args.report).expanduser())
         variants = list(dict.fromkeys(r.variant for r in results))
-        print(evals.format_report(results, variants, source=str(Path(args.report).expanduser())))
+        source = str(Path(args.report).expanduser())
+        if baseline:
+            results, variants = evals.with_baseline(results, baseline)
+            source += f" + {Path(args.baseline).expanduser()}"
+        print(evals.format_report(results, variants, source=source))
         return 0
     variants = [v.strip() for v in args.variant.split(",") if v.strip()]
     unknown = [v for v in variants if v not in evals.VARIANTS]
@@ -249,7 +254,11 @@ def cmd_eval(engine: WakeupEngine, args: argparse.Namespace) -> int:
                                       max_usd=args.max_usd, keep=args.keep,
                                       log=lambda m: print(m, flush=True))  # progress shows in a redirected log
     print()
-    print(evals.format_report(results, variants, source=str(out / "results.jsonl")))
+    source = str(out / "results.jsonl")
+    if baseline:
+        results, variants = evals.with_baseline(results, baseline)
+        source += f" + {Path(args.baseline).expanduser()}"
+    print(evals.format_report(results, variants, source=source))
     if not_run:
         print(f"not run: {not_run} trial(s) (--max-usd)")
     return 0
@@ -669,6 +678,8 @@ def _main(argv: list[str] | None = None) -> int:
                         help="prove each task's check fails on its starting commit and passes on its known fix")
     p_eval.add_argument("--report", default=None, metavar="RUN", help="print the report of a past run (folder or results.jsonl)")
     p_eval.add_argument("--keep", action="store_true", help="keep each trial's folder to inspect it")
+    p_eval.add_argument("--baseline", default=None, metavar="RUN",
+                        help="report a past run next to this one; its variants that this run also has become old-<name>")
 
     p_tree = sub.add_parser(
         "tree", help="Try a task directly; if its check fails, plan it once and run the plan's leaves",
