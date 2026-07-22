@@ -367,9 +367,9 @@ function RatDeskApp() {
       computeWorkspaceContextHealth({
         messages: activeConversation?.messages ?? [],
         attachments: execution.attachments,
-        hostSession: ratCore.vitals?.sessions?.[0] ?? null,
+        hostSession: null,
       }),
-    [activeConversation?.messages, execution.attachments, ratCore.vitals]
+    [activeConversation?.messages, execution.attachments]
   );
 
   const handleToggleRaceLane = useCallback((lane: RatCoreAgentName) => {
@@ -479,9 +479,6 @@ function RatDeskApp() {
             if (action.subTab === 'history') {
               setDrawer({ kind: 'activity', tab: 'history' });
               void ratCore.refreshHistory();
-            } else if (action.subTab === 'evolve') {
-              setDrawer({ kind: 'activity', tab: 'evolve' });
-              void ratCore.refreshEvolve();
             } else {
               setDrawer({ kind: 'activity', tab: 'health' });
               void ratCore.refreshStatusAndVitals();
@@ -649,9 +646,7 @@ function RatDeskApp() {
       pendingAsk={variant === 'docked' ? pendingAsk : null}
       onPickAskOption={(text) => void execution.handleSendMessage(text)}
       bypassDietNextTurn={bypassDietNextTurn}
-      dietPaused={Boolean(ratCore.dietLedger?.diet_paused)}
       onToggleBypassDiet={() => setBypassDietNextTurn((v) => !v)}
-      onResumeDiet={() => void ratCore.mutateDietSettings({ dietPaused: false })}
     />
   );
 
@@ -664,22 +659,6 @@ function RatDeskApp() {
       onToggleSidebar={() => setSidebarOpen((v) => !v)}
       status={ratCore.status}
       pinnedLane={ratCore.pinnedLane}
-      prepaidQuota={ratCore.prepaidQuota}
-      loadingQuota={ratCore.loadingQuota}
-      quotaError={ratCore.quotaError}
-      onMutatePrepaidQuota={ratCore.mutatePrepaidQuota}
-      dietLedger={ratCore.dietLedger}
-      loadingDiet={ratCore.loadingDiet}
-      bypassNextTurn={bypassDietNextTurn}
-      onToggleBypassNextTurn={() => setBypassDietNextTurn((v) => !v)}
-      onToggleDietPaused={async (paused) => {
-        await ratCore.mutateDietSettings({ dietPaused: paused });
-        notify(paused ? 'Token diet paused for this session.' : 'Token diet resumed automatically.');
-      }}
-      onResetDietStats={async () => {
-        await ratCore.mutateDietSettings({ resetStats: true });
-        notify('Token diet counters reset.');
-      }}
       contextHealth={contextHealth}
       activeTask={ratCore.activeTask}
       lastRun={ratCore.lastRun}
@@ -776,7 +755,6 @@ function RatDeskApp() {
         <CompanionCardSurface
           runtimeName={companionRuntimeName}
           runtimeQuota={companionRuntimeQuota}
-          prepaidQuota={ratCore.prepaidQuota}
           activeThreadCount={activeThreadCount}
           theme={theme}
           onChangeTheme={setTheme}

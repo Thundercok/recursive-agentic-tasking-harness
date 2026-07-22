@@ -16,7 +16,7 @@ test('every Web Desk state file in the checkout is git-ignored', { skip: !isChec
     const src = fs.readFileSync(path.join(ROOT_DIR, 'server', f), 'utf8');
     for (const m of src.matchAll(/webStateFile\('([^']+)'\)/g)) names.add(m[1]);
   }
-  assert.ok(names.size >= 4, `found ${[...names]}`);
+  assert.ok(names.size >= 2, `found ${[...names]}`);
   for (const name of names) {
     for (const p of [name, `${name}.tmp.123.456`, `${name}.unreadable-2026-01-01T00-00-00-000Z`]) {
       const r = spawnSync('git', ['check-ignore', '-q', p], { cwd: ROOT_DIR });

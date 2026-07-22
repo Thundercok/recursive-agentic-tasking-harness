@@ -132,9 +132,9 @@ export function resolveContainedPath(relativePath: string): string {
 }
 
 /**
- * Where a Web Desk state file (.rat_prepaid_quota.json, .rat_stub_mode.json, ...) lives: the repo
+ * Where a Web Desk state file (.rat_workspace.json, .rat_stub_mode.json) lives: the repo
  * root, except under `node --test`, where a run-private temp folder keeps the test suite from
- * billing the user's prepaid meter or flipping their stub-mode switch.
+ * overwriting the user's workspace or flipping their stub-mode switch.
  */
 export function webStateFile(name: string): string {
   if (process.env.NODE_TEST_CONTEXT) {

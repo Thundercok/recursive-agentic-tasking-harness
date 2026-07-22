@@ -47,8 +47,6 @@ export function ActivityDrawer({
   useEffect(() => {
     if (activeTab === 'history' && core.history === null) {
       void core.refreshHistory();
-    } else if (activeTab === 'evolve' && core.evolve === null) {
-      void core.refreshEvolve();
     }
   }, [activeTab, core]);
 
@@ -86,13 +84,6 @@ export function ActivityDrawer({
           label="Run History"
           count={core.history?.entries.length}
           onClick={() => onSelectTab('history')}
-        />
-        <TabButton
-          active={activeTab === 'evolve'}
-          testId="activity-tab-evolve"
-          icon={<Sparkles className="h-3.5 w-3.5" />}
-          label="Evolve"
-          onClick={() => onSelectTab('evolve')}
         />
       </div>
 
@@ -283,122 +274,6 @@ export function ActivityDrawer({
         </div>
       )}
 
-      {/* TAB 3: Evolve Diagnostics */}
-      {activeTab === 'evolve' && (
-        <div
-          data-testid="activity-view-evolve"
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
-        >
-          <div className="rat-paper-sheet flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
-            <div className="space-y-0.5">
-              <h2 className="font-display text-[17px] font-semibold leading-tight text-[var(--ink)]">
-                Evolve Analysis
-              </h2>
-              <p className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
-                {core.evolve?.total_runs ?? 0} runs · {core.evolve?.corrected_count ?? 0} corrections ·{' '}
-                {core.evolve?.wasted_cloud_count ?? 0} wasted cloud turns
-              </p>
-            </div>
-            <button
-              type="button"
-              data-testid="evolve-propose-btn"
-              disabled={core.draftingProposal}
-              onClick={() => void core.draftEvolveProposal()}
-              className="rat-sticker-btn h-8 px-3 text-[12px] font-medium disabled:opacity-50"
-            >
-              {core.draftingProposal ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              )}
-              <span>Draft Proposal (Ollama · 0 quota)</span>
-            </button>
-          </div>
-
-          {core.evolve && core.evolve.by_agent.length > 0 ? (
-            <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]">
-              <table className="w-full border-collapse text-left font-mono-tabular text-[11.5px]">
-                <thead>
-                  <tr className="border-b border-[var(--border)] bg-[var(--bg-elevated)]/65 text-[10.5px] text-[var(--muted)]">
-                    <th className="px-3 py-2 font-medium">Agent</th>
-                    <th className="px-3 py-2 text-right font-medium">Runs</th>
-                    <th className="px-3 py-2 text-right font-medium">Verified</th>
-                    <th className="px-3 py-2 text-right font-medium">Rejected</th>
-                    <th className="px-3 py-2 text-right font-medium">Avg time</th>
-                    <th className="px-3 py-2 text-right font-medium">Avg tokens</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hairline)]">
-                  {core.evolve.by_agent.map((st) => (
-                    <tr key={st.agent}>
-                      <td className="px-3 py-2 font-medium text-[var(--ink)]">{st.agent}</td>
-                      <td className="px-3 py-2 text-right">{st.runs}</td>
-                      <td className="px-3 py-2 text-right text-[var(--ok)]">{st.verified_pct}%</td>
-                      <td className="px-3 py-2 text-right text-[var(--danger)]">{st.rejected}</td>
-                      <td className="px-3 py-2 text-right text-[var(--muted)]">
-                        {st.avg_seconds}s
-                      </td>
-                      <td className="px-3 py-2 text-right text-[var(--muted)]">
-                        {formatTokensCompact(st.avg_tokens)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/70 px-4 py-4 text-[12.5px] text-[var(--muted)]">
-              Not enough runlog data yet to compare agent accuracy and token efficiency.
-            </div>
-          )}
-
-          {core.evolve && core.evolve.recommendations.length > 0 && (
-            <div className="rat-paper-sheet space-y-2 rounded-xl p-4">
-              <h3 className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-[var(--muted)]">
-                Recommendations
-              </h3>
-              <ul className="list-disc space-y-1.5 pl-4 text-[12.5px] leading-relaxed text-[var(--ink)]">
-                {core.evolve.recommendations.map((rec, idx) => (
-                  <li key={idx}>{rec}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {core.lastProposal && (
-            <div className="rat-paper-sheet space-y-2 rounded-xl p-4 text-[12.5px]">
-              {core.lastProposal.ok && core.lastProposal.content ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular text-[11.5px] text-[var(--ok)]">
-                      Proposal saved: {core.lastProposal.proposal_path}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSaveToNote(
-                          `Evolve: ${core.lastProposal?.proposal_path || 'proposal'}`,
-                          core.lastProposal?.content || '',
-                          ['Evolve', 'rat']
-                        )
-                      }
-                      className="inline-flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      <BookmarkPlus className="h-3.5 w-3.5" />
-                      <span>Save to Notes</span>
-                    </button>
-                  </div>
-                  <MarkdownPreview content={core.lastProposal.content} />
-                </>
-              ) : (
-                <p className="text-[var(--warn)]">
-                  {core.lastProposal.reason || 'Ollama is not available on PATH.'}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

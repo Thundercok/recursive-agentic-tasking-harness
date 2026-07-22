@@ -34,25 +34,10 @@ import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { QuietSlideDrawer } from './QuietSlideDrawer';
 
 // Lazy-loaded External Tool Panels (zero startup cost until opened)
-const DocumentsToolPanel = lazy(() =>
-  import('../tools/DocumentsToolPanel').then((m) => ({ default: m.DocumentsToolPanel }))
-);
-const NotesToolPanel = lazy(() =>
-  import('../tools/NotesToolPanel').then((m) => ({ default: m.NotesToolPanel }))
-);
-const TranslateToolPanel = lazy(() =>
-  import('../tools/TranslateToolPanel').then((m) => ({ default: m.TranslateToolPanel }))
-);
 const ToolModulesManager = lazy(() =>
   import('../tools/ToolModulesManager').then((m) => ({ default: m.ToolModulesManager }))
 );
 
-// Development-only Debug Terminal — statically dead-code-eliminated in production Vite builds
-const DebugTerminalDrawer = import.meta.env.DEV
-  ? lazy(() =>
-      import('./DebugTerminalDrawer').then((m) => ({ default: m.DebugTerminalDrawer }))
-    )
-  : null;
 
 interface DeskDrawerStackProps {
   drawer: RightDrawerState;
@@ -196,25 +181,6 @@ export function DeskDrawerStack({
               </div>
             }
           >
-            {drawer.kind === 'tool' && drawer.toolId === 'documents' && (
-              <DocumentsToolPanel
-                initialQuery={drawer.initialQuery}
-                host={toolHostBridge}
-                onDocCountChange={onDocCountChange}
-              />
-            )}
-            {drawer.kind === 'tool' && drawer.toolId === 'notes' && (
-              <NotesToolPanel
-                notes={notes}
-                onCreateNote={onCreateNote}
-                onUpdateNote={onUpdateNote}
-                onDeleteNote={onDeleteNote}
-                host={toolHostBridge}
-              />
-            )}
-            {drawer.kind === 'tool' && drawer.toolId === 'translate' && (
-              <TranslateToolPanel initialText={drawer.initialQuery} host={toolHostBridge} />
-            )}
           </Suspense>
         </ErrorBoundary>
       </QuietSlideDrawer>
@@ -258,23 +224,6 @@ export function DeskDrawerStack({
         loadingRaw={ratCore.loadingRaw}
         onFetchRawLog={(taskId) => void ratCore.inspectRawLog(taskId)}
       />
-
-      {/* Development-Only Floating Resizable Desktop Terminal Window (omitted in production builds) */}
-      {import.meta.env.DEV && debugTerminalAvailable && DebugTerminalDrawer && drawer.kind === 'debug-terminal' && (
-        <ErrorBoundary
-          scopeLabel="Debug Terminal"
-          compact
-          onReset={() => setDrawer({ kind: 'none' })}
-        >
-          <Suspense fallback={null}>
-            <DebugTerminalDrawer
-              open={drawer.kind === 'debug-terminal'}
-              onClose={() => setDrawer({ kind: 'none' })}
-              onNotify={notify}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
 
       {/* Global Command Palette (⌘K) */}
       <CommandPalette

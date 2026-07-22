@@ -14,7 +14,6 @@ export interface CompanionPrepaidSummary {
 interface CompanionCardSurfaceProps {
   runtimeName: string;
   runtimeQuota: string | null;
-  prepaidQuota: CompanionPrepaidSummary | null;
   activeThreadCount: number;
   theme: 'dark' | 'light';
   onChangeTheme: (theme: 'dark' | 'light') => void;

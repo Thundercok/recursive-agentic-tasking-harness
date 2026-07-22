@@ -52,7 +52,6 @@ export function computeRouteHint(
   if (/^\/trim\b/i.test(trimmed)) return 'rat · /trim (0 quota)';
   if (/^\/handoff\b/i.test(trimmed)) return 'rat · /handoff (0 quota)';
   if (/^\/vitals\b/i.test(trimmed)) return 'drawer · health & quotas';
-  if (/^\/evolve\b/i.test(trimmed)) return 'drawer · evolve';
   if (/^\/history\b/i.test(trimmed)) return 'drawer · run history';
   if (/^\/race\b/i.test(trimmed) || raceMode) {
     return `rat · parallel race (${raceLaneCount} lanes)`;

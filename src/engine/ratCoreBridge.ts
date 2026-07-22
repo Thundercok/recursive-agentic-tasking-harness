@@ -41,61 +41,6 @@ export async function requestUndoPatch(
   }
 }
 
-export async function fetchPrepaidQuota(): Promise<PrepaidQuotaSnapshot | null> {
-  try {
-    const resp = await fetch('/api/quota/prepaid');
-    if (!resp.ok) return null;
-    return normalizePrepaidQuota(await resp.json());
-  } catch {
-    return null;
-  }
-}
-
-export async function updatePrepaidQuota(payload: {
-  balanceTokens?: number;
-  topUpTokens?: number;
-  resetUsage?: boolean;
-}): Promise<PrepaidQuotaSnapshot | null> {
-  try {
-    const resp = await fetch('/api/quota/prepaid', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!resp.ok) return null;
-    return normalizePrepaidQuota(await resp.json());
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchDietStatus(): Promise<RatCoreDietSavings | null> {
-  try {
-    const resp = await fetch('/api/diet/status');
-    if (!resp.ok) return null;
-    return normalizeRatCoreDietSavings(await resp.json());
-  } catch {
-    return null;
-  }
-}
-
-export async function updateDietSettings(payload: {
-  dietPaused?: boolean;
-  resetStats?: boolean;
-}): Promise<RatCoreDietSavings | null> {
-  try {
-    const resp = await fetch('/api/diet/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!resp.ok) return null;
-    return normalizeRatCoreDietSavings(await resp.json());
-  } catch {
-    return null;
-  }
-}
-
 export async function requestRatCoreTrim(): Promise<RatCoreTrimResponse> {
   try {
     const resp = await fetch('/api/rat-core/trim', { method: 'POST' });

@@ -43,13 +43,13 @@ import {
 export { computeRouteHint };
 
 const CORE_COMMANDS = [
-  '/build', '/plan', '/architect', '/ask', '/raw', '/race', '/trim', '/handoff', '/vitals', '/history', '/evolve',
+  '/build', '/plan', '/architect', '/ask', '/raw', '/race', '/trim', '/handoff', '/vitals', '/history',
   '/rat', '/p',
 ];
 
 const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
-export type ActivityTab = 'health' | 'history' | 'evolve';
+export type ActivityTab = 'health' | 'history';
 
 export type RightDrawerState =
   | { kind: 'none' }
@@ -447,7 +447,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       }
 
       // 2. Quick core drawer & recovery commands
-      if (/^\/(?:handoff|trim|vitals|history|evolve)\b/i.test(rawInput)) keepStagedFiles();
+      if (/^\/(?:handoff|trim|vitals|history)\b/i.test(rawInput)) keepStagedFiles();
       if (/^\/handoff\b/i.test(rawInput)) {
         void handleRunHandoff();
         return;
@@ -464,11 +464,6 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       if (/^\/history\b/i.test(rawInput)) {
         setDrawer({ kind: 'activity', tab: 'history' });
         void ratCore.refreshHistory();
-        return;
-      }
-      if (/^\/evolve\b/i.test(rawInput)) {
-        setDrawer({ kind: 'activity', tab: 'evolve' });
-        void ratCore.refreshEvolve();
         return;
       }
 
@@ -721,13 +716,6 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               content: accumulated,
             }));
           },
-          onDiet: (dietPayload) => {
-            if (dietPayload.ledger) {
-              ratCore.ingestDietSnapshot(dietPayload.ledger);
-            } else {
-              void ratCore.refreshDietStatus();
-            }
-          },
           onError: (errMsg, accumulated) => {
             updateMessageInConversation(convId, assistantId, (m) => ({
               ...m,
@@ -770,8 +758,6 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           },
           };
         });
-        void ratCore.refreshPrepaidQuota();
-        void ratCore.refreshDietStatus();
       } catch (err) {
         const { aborted, message: errMsg } = describeStreamFailure(err);
         updateMessageInConversation(convId, assistantId, (m) =>

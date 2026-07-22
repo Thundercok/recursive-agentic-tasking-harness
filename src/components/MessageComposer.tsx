@@ -70,7 +70,6 @@ const CORE_SLASH_HINTS: ExternalToolSlashCommand[] = [
   { cmd: '/handoff', desc: 'Compress active session context (0 quota)' },
   { cmd: '/vitals', desc: 'Open Health & Quotas drawer' },
   { cmd: '/history', desc: 'Open Run History & Diff ledger' },
-  { cmd: '/evolve', desc: 'Open Evolve diagnostics & proposals' },
   { cmd: '/rat status', desc: 'Check local workspace & CLI status' },
   { cmd: '/rat help', desc: 'Show full RAT command guide' },
 ];

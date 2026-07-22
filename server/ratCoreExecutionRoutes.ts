@@ -1,7 +1,6 @@
 import type { Express } from 'express';
 import { JSON_VIEW_COMMANDS, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
-import { recordPrepaidUsage } from './localStore.ts';
 import { runGroup } from './childGroups.ts';
 import {
   AGENT_RUN_TIMEOUT_MS,
@@ -53,7 +52,6 @@ async function runServerGeminiSingleFallback(
     const totalTokens =
       (response.usageMetadata?.totalTokenCount as number | undefined) ??
       Math.max(1, Math.round((prompt.length + text.length) / 4));
-    recordPrepaidUsage('agent', totalTokens, MODEL);
     const taskId = `gemini-api-${Date.now()}`;
     const candidate = {
       task_id: taskId,

@@ -6,8 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, MODEL, ROOT_DIR, parsePort } from './server/env.ts';
 import { geminiKeySource, getGeminiApiKey } from './server/gemini.ts';
-import { prepaidBalanceEnvProblem, registerLocalStoreRoutes } from './server/localStore.ts';
-import { registerDietRoutes } from './server/dietStore.ts';
+import { registerLocalStoreRoutes } from './server/localStore.ts';
 import {
   createRatCoreExecutors,
   detectPythonRunner,
@@ -17,9 +16,9 @@ import {
   type PythonBridgeProbe,
 } from './server/ratCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
-import { registerDebugTerminalPtyRoutes } from './server/debugTerminalPtyRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
+import { apiTokenFromEnv, apiTokenGuard } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -34,7 +33,6 @@ export interface CreateAppOptions {
 export async function createApp(options: CreateAppOptions = {}): Promise<{
   app: Express;
   isProduction: boolean;
-  attachDebugWebSocket?: (server: HttpServer) => () => void;
   /** Stops the Vite dev server when one was mounted; its file watchers otherwise keep the process alive. */
   closeFrontend: () => Promise<void>;
 }> {
@@ -48,7 +46,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     Boolean(options.forceProduction) ||
     process.env.NODE_ENV === 'production' ||
     (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndex));
-  const debugTerminalEnabled = !isProduction && process.env.NODE_ENV !== 'production';
 
   // Baseline security headers compatible with iframe previews
   app.use((_req, res, next) => {
@@ -59,6 +56,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   });
 
   app.use(requestGuard());
+  app.use('/api', apiTokenGuard(apiTokenFromEnv()));
   // express.json() skips a body of any other type, and the route then said "Prompt is required."
   // about a prompt the caller did send (as text/plain or a form).
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -78,8 +76,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   if (pythonRunner?.problem) console.warn(`rat bridge: ${pythonRunner.problem}`);
   const stubProblem = stubModeEnvProblem();
   if (stubProblem) console.warn(stubProblem);
-  const balanceProblem = prepaidBalanceEnvProblem();
-  if (balanceProblem) console.warn(balanceProblem);
   const hasRatCore = hasRatCorePackage();
   const ratCoreExecutors = createRatCoreExecutors(pythonRunner, hasRatCore);
   // Checked once in the background: health used to call the bridge fine for a Python that does not exist.
@@ -102,7 +98,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       ...(pythonRunner?.problem ? { pythonRunnerProblem: pythonRunner.problem } : {}),
       workspaceStorage: 'local-file',
       model: MODEL,
-      debugTerminalEnabled,
       stubMode: isStubModeEnabled(),
     });
   });
@@ -113,10 +108,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     hasRatCore,
     runRatCorePython: ratCoreExecutors.runRatCorePython,
   });
-  registerDietRoutes(app, {
-    hasRatCore,
-    runRatCorePython: ratCoreExecutors.runRatCorePython,
-  });
   registerRatCoreRoutes(app, pythonRunner, ratCoreExecutors);
   registerAiRoutes(app, {
     pythonRunner,
@@ -124,11 +115,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     runRatCorePython: ratCoreExecutors.runRatCorePython,
   });
 
-  let attachDebugWebSocket: ((server: HttpServer) => () => void) | undefined;
-  if (debugTerminalEnabled) {
-    const debugHandles = registerDebugTerminalPtyRoutes(app);
-    attachDebugWebSocket = debugHandles.attachWebSocket;
-  }
 
   // Every API error is JSON. Errors Express raises itself (bad charset, unknown Content-Encoding, a thrown
   // handler) used to come back as its HTML error page, which the browser then failed to parse.
@@ -263,7 +249,7 @@ export class ErrorOverlay extends HTMLElement {}
     }
   }
 
-  return { app, isProduction, attachDebugWebSocket, closeFrontend };
+  return { app, isProduction, closeFrontend };
 }
 
 /** A start-up failure whose message already says what to do. */
@@ -313,7 +299,7 @@ async function startServer() {
   } catch (err) {
     throw new StartupError((err as Error).message);
   }
-  const { app, isProduction, attachDebugWebSocket } = await createApp();
+  const { app, isProduction } = await createApp();
 
   const server = await listenOrExplain(app, port, HOST);
   const bound = server.address();
@@ -322,10 +308,8 @@ async function startServer() {
     `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${shownPort}`
   );
 
-  const detachDebugWs = attachDebugWebSocket ? attachDebugWebSocket(server) : null;
 
   const shutdown = () => {
-    detachDebugWs?.();
     killAllGroups();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();

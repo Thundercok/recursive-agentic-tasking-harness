@@ -1,8 +1,6 @@
 import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_MODES, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey, isRateLimitError } from './gemini.ts';
-import { recordPrepaidUsage } from './localStore.ts';
-import { isWebDietPaused, recordWebDietSavings } from './dietStore.ts';
 import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
@@ -134,7 +132,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       return;
     }
 
-    const effBypass = Boolean(body.bypassDiet) || isWebDietPaused();
+    const effBypass = Boolean(body.bypassDiet);
 
     if (isStubModeEnabled()) {
       let disconnected = false;
@@ -258,7 +256,6 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
             typeof coreData.tokens === 'number' && coreData.tokens > 0
               ? coreData.tokens
               : Math.max(1, Math.round((latestUserMsg.length + text.length) / 4));
-          recordPrepaidUsage('chat', billed, modelLabel);
           res.write(
             `data: ${JSON.stringify({ type: 'delta', text, delta: text, model: modelLabel })}\n\n`
           );
@@ -317,7 +314,6 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       usageRecorded = true;
       const inputChars = cleanedMessages.reduce((acc, m) => acc + m.content.length, 0);
       const billed = reportedTokens > 0 ? reportedTokens : Math.max(1, Math.round((inputChars + outputChars) / 4));
-      recordPrepaidUsage('chat', billed, activeModel);
       return billed;
     };
 
@@ -441,20 +437,6 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
       if (!res.writableEnded) {
         const billedTokens = recordUsage() ?? 0;
 
-        const hasSavingsToRecord =
-          !effBypass &&
-          (dietRes.totalSavedTokens > 0 || cachedTokens > 0 || dietRes.baselineInputTokens > 0);
-        const updatedLedger = hasSavingsToRecord
-          ? recordWebDietSavings({
-              dedupSavedTokens: dietRes.dedupSavedTokens,
-              sliceSavedTokens: dietRes.sliceSavedTokens,
-              logSavedTokens: dietRes.logSavedTokens,
-              cacheReadTokens: cachedTokens,
-              baselineInputTokens: dietRes.baselineInputTokens,
-              events: dietRes.events,
-            })
-          : undefined;
-
         writeEvent({
           type: 'diet',
           bypassed: effBypass,
@@ -464,7 +446,6 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           logSavedTokens: dietRes.logSavedTokens,
           cacheReadTokens: cachedTokens,
           events: dietRes.events,
-          ledger: updatedLedger,
         });
 
         writeEvent({ type: 'done', done: true, model: activeModel, tokens: billedTokens });

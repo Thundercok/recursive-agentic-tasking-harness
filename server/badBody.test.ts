@@ -39,17 +39,6 @@ async function startApp(t: { after: (fn: () => Promise<void>) => void }) {
     });
 }
 
-test('ask and translate reject non-string input with 400', async (t) => {
-  const post = await startApp(t);
-  for (const body of [{ query: 5 }, { query: ['a'] }, { query: { a: 1 } }, ['x'], 'just text']) {
-    const r = await post('/api/ask', body);
-    assert.equal(r.status, 400, `ask ${JSON.stringify(body)}`);
-  }
-  for (const body of [{ text: 5 }, { text: { a: 1 } }, null]) {
-    const r = await post('/api/translate', body);
-    assert.equal(r.status, 400, `translate ${JSON.stringify(body)}`);
-  }
-});
 
 test('chat stream ignores badly typed optional fields', async (t) => {
   const prev = process.env.RAT_STUB_MODE;

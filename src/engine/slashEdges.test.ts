@@ -37,10 +37,3 @@ describe('thread titles', () => {
   });
 });
 
-describe('tool slash commands', () => {
-  it('/note followed by a new line goes to Notes, not to a paid agent turn', () => {
-    const m = matchExternalToolSlashCommand('/note\nbuy milk tomorrow', DEFAULT_EXTERNAL_TOOLS, ['notes']);
-    assert.equal(m?.toolId, 'notes');
-    assert.equal(m?.arg, 'buy milk tomorrow');
-  });
-});

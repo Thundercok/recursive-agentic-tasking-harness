@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import type { Express, Response } from 'express';
 import { webStateFile } from './env.ts';
-import type { AskPassagePayload } from './localPythonAi.ts';
 import type { TokenDietLedger } from '../src/engine/tokenDiet.ts';
 
 const STUB_MODE_FILE = webStateFile('.rat_stub_mode.json');
@@ -493,98 +492,4 @@ export async function streamStubCoreRun(opts: {
       mode: opts.mode,
     })
   );
-}
-
-export function buildStubAskResult(query: string, passages: AskPassagePayload[]): Record<string, unknown> {
-  const keywords = extractKeywords(query);
-  let bestIdx = 0;
-  let bestScore = -1;
-
-  passages.forEach((p, idx) => {
-    const hay = `${p.docName} ${p.heading || ''} ${p.text}`.toLowerCase();
-    let score = 0;
-    for (const kw of keywords) {
-      if (hay.includes(kw)) score += 1;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = idx;
-    }
-  });
-
-  const primary = passages[bestIdx] || passages[0];
-  const sentences = primary.text
-    .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const bullets = (sentences.length > 0 ? sentences.slice(0, 3) : [primary.text.slice(0, 180)]).map(
-    (excerpt, idx) => ({
-      term: idx === 0 ? 'Matched Excerpt' : `Context ${idx + 1}`,
-      detail: excerpt.slice(0, 220),
-    })
-  );
-
-  return {
-    found: true,
-    title: `[Stub] ${primary.heading || primary.docName} (p. ${primary.pageNumber})`,
-    bullets,
-    primarySourceIndex: bestIdx,
-    sectionLabel: primary.heading || `Page ${primary.pageNumber}`,
-    source: 'stub',
-    engine: 'stub-local',
-    model: 'stub/qa-local',
-  };
-}
-
-export function buildStubTranslateResult(
-  text: string,
-  direction: 'en-vi' | 'vi-en'
-): Record<string, unknown> {
-  const label = direction === 'vi-en' ? 'VI -> EN' : 'EN -> VI';
-  const keywords = extractKeywords(text).slice(0, 4);
-  return {
-    direction,
-    translatedText: `[Stub ${label} · 0 paid API]\n${text}`,
-    glossary: keywords.map((kw) => ({
-      source: kw,
-      target: kw,
-      note: 'Stub glossary term (offline test mode)',
-    })),
-    source: 'stub',
-    engine: 'stub-local',
-    model: 'stub/translate-local',
-  };
-}
-
-function extractUserPromptFromFramed(raw: string): string {
-  let text = raw.trim();
-  const marker = 'Current user request:';
-  const markerIdx = text.lastIndexOf(marker);
-  if (markerIdx >= 0) {
-    text = text.slice(markerIdx + marker.length).trim();
-  } else {
-    // Strip leading [REPLY STYLE: ...] and [MODE: ...] blocks injected by rat
-    while (/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]/.test(text)) {
-      text = text.replace(/^\[(?:REPLY STYLE|MODE):[\s\S]*?\]\s*/, '').trim();
-    }
-  }
-  return text || raw.trim();
-}
-
-export function buildStubTerminalGeminiReply(prompt: string, model?: string): {
-  text: string;
-  model: string;
-} {
-  const userRequest = extractUserPromptFromFramed(prompt);
-  const snippet = summarizePrompt(userRequest, 100);
-  return {
-    model: model ? `stub/${model}` : STUB_MODEL_LABEL,
-    text: [
-      `[rat stub] Received: "${snippet}"`,
-      '- Stubs Mode is ON (0 paid API calls).',
-      '- Real bash PTY, `rat` TUI, and window resizing are live.',
-    ].join('\n'),
-  };
 }

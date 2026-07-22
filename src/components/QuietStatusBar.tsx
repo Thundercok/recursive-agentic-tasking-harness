@@ -11,13 +11,10 @@ import {
 import type { DeskPostureMode } from '../engine/deskPosture';
 import { HardwareLed } from './HardwareOrnaments';
 import { SunMoonToggle } from './SunMoonToggle';
-import { PrepaidQuotaPopover } from './PrepaidQuotaPopover';
 import type { ContextHealthSnapshot } from '../engine/contextHealth';
 import {
   formatQuotaCompact,
   resolveActiveRuntime,
-  type PrepaidQuotaSnapshot,
-  type RatCoreDietSavings,
   type RatCoreLaneSelection,
   type RatCoreRunResponse,
   type RatCoreStatus,
@@ -39,20 +36,6 @@ interface QuietStatusBarProps {
   onToggleSidebar: () => void;
   status: RatCoreStatus | null;
   pinnedLane: RatCoreLaneSelection;
-  prepaidQuota: PrepaidQuotaSnapshot | null;
-  loadingQuota: boolean;
-  quotaError: string | null;
-  onMutatePrepaidQuota: (payload: {
-    balanceTokens?: number;
-    topUpTokens?: number;
-    resetUsage?: boolean;
-  }) => Promise<void>;
-  dietLedger?: RatCoreDietSavings | null;
-  loadingDiet?: boolean;
-  bypassNextTurn?: boolean;
-  onToggleBypassNextTurn?: () => void;
-  onToggleDietPaused?: (paused: boolean) => Promise<void>;
-  onResetDietStats?: () => Promise<void>;
   contextHealth: ContextHealthSnapshot;
   activeTask: ActiveCoreTask | null;
   lastRun: RatCoreRunResponse | null;
@@ -82,11 +65,6 @@ export function QuietStatusBar({
   onToggleSidebar,
   status,
   pinnedLane,
-  prepaidQuota,
-  loadingQuota,
-  quotaError,
-  onMutatePrepaidQuota,
-  dietLedger = null,
   contextHealth,
   activeTask,
   runningHandoff,
@@ -235,22 +213,6 @@ export function QuietStatusBar({
           )}
         </div>
 
-        <div className="hidden lg:inline-flex">
-          <PrepaidQuotaPopover
-            prepaidQuota={prepaidQuota}
-            loadingQuota={loadingQuota}
-            quotaError={quotaError}
-            onMutatePrepaidQuota={onMutatePrepaidQuota}
-            coreHealth={status?.chat_health ?? null}
-            dietSavings={dietLedger ?? status?.diet_savings ?? null}
-            contextHealth={contextHealth}
-            runningHandoff={runningHandoff}
-            runningTrim={runningTrim}
-            onRunHandoff={onRunHandoff}
-            onRunTrim={onRunTrim}
-            onNewConversation={onNewConversation}
-          />
-        </div>
       </div>
 
       {/* Zone 3 (Right): Essential Actions Only — Command Palette · Terminal · Theme · Layout */}
@@ -288,19 +250,6 @@ export function QuietStatusBar({
           </button>
         )}
 
-        {onOpenDebugTerminal && (
-          <button
-            type="button"
-            data-testid="header-debug-terminal-btn"
-            onClick={onOpenDebugTerminal}
-            aria-label="Open Terminal"
-            title="Terminal (⌃`)"
-            className="rat-sticker-btn h-7 gap-1.5 px-2 text-[11.5px] whitespace-nowrap"
-          >
-            <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span className="hidden xl:inline">Terminal</span>
-          </button>
-        )}
 
         <SunMoonToggle theme={theme} onChange={onSetTheme} compact />
 

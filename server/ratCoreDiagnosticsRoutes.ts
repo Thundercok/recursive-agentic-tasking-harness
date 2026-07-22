@@ -1,8 +1,7 @@
 import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
-import { loadWebDietDisk } from './dietStore.ts';
-import { mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
+import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 
@@ -15,7 +14,7 @@ export function registerRatCoreDiagnosticsRoutes(
   // 1. Probe rat runtimes, quotas, 5-signal chat health & token diet savings
   app.get('/api/rat-core/status', async (_req, res) => {
     if (isStubModeEnabled()) {
-      res.json(buildStubCoreStatus(loadWebDietDisk()));
+      res.json(buildStubCoreStatus(createEmptyDietLedger()));
       return;
     }
 
@@ -112,7 +111,6 @@ export function registerRatCoreDiagnosticsRoutes(
 
     const result = await runRatCorePython(script, {}, 8000);
     const hasGeminiApi = Boolean(getGeminiApiKey());
-    const webDiet = loadWebDietDisk();
 
     if (!result.ok) {
       if (hasGeminiApi) {
@@ -126,7 +124,7 @@ export function registerRatCoreDiagnosticsRoutes(
           lean_mode: true,
           assist_mode: true,
           chat_health: null,
-          diet_savings: webDiet,
+          diet_savings: createEmptyDietLedger(),
           route: {
             agent: 'gemini',
             reason: `Server Gemini API (${MODEL}); local rat unavailable: ${result.reason}`,
@@ -151,7 +149,7 @@ export function registerRatCoreDiagnosticsRoutes(
       res.json({
         available: false,
         reason: result.reason,
-        diet_savings: webDiet,
+        diet_savings: createEmptyDietLedger(),
         runtimes: [],
         route: null,
       });
@@ -176,9 +174,10 @@ export function registerRatCoreDiagnosticsRoutes(
       [key: string]: unknown;
     };
 
-    const mergedDiet = mergeDietLedgers(webDiet, data.diet_savings);
-    mergedDiet.diet_paused = Boolean(webDiet.diet_paused || data.diet_savings?.diet_paused);
-    data.diet_savings = mergedDiet;
+    // The desk keeps no diet ledger of its own; only rat's, normalized to the full shape.
+    const ratDiet = mergeDietLedgers(createEmptyDietLedger(), data.diet_savings);
+    ratDiet.diet_paused = Boolean(data.diet_savings?.diet_paused);
+    data.diet_savings = ratDiet;
 
     if (hasGeminiApi && Array.isArray(data.runtimes)) {
       const existingGemini = data.runtimes.find((r) => r.name === 'gemini');
@@ -249,34 +248,6 @@ export function registerRatCoreDiagnosticsRoutes(
     const result = await runRatCorePython(script, { agent }, 6000);
     if (!result.ok) {
       res.json({ ok: false, available: false, agent, models: [], reason: result.reason });
-      return;
-    }
-    res.json(result.data);
-  });
-
-  // 2. Inspect Claude Code & Antigravity session vitals
-  app.get('/api/rat-core/vitals', async (_req, res) => {
-    const script = [
-      'import json',
-      'from rat.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session',
-      'from rat.config import load_config',
-      'from rat.store import WorkspaceStore',
-      'latest = find_latest_sessions()',
-      'sessions = []',
-      'if latest.get("claude") is not None:',
-      '    cv = inspect_claude_session(latest["claude"])',
-      '    sessions.append({"source": cv.source, "context_tokens": cv.context_tokens, "context_limit": cv.context_limit, "context_pct": cv.context_pct, "remaining_pct": cv.remaining_pct, "compactions": cv.compactions, "corrections": cv.corrections, "level": cv.level})',
-      'if latest.get("antigravity") is not None:',
-      '    av = inspect_antigravity_session(latest["antigravity"])',
-      '    sessions.append({"source": av.source, "context_tokens": av.context_tokens, "context_limit": av.context_limit, "context_pct": av.context_pct, "remaining_pct": av.remaining_pct, "compactions": av.compactions, "corrections": av.corrections, "level": av.level})',
-      'store = WorkspaceStore(load_config())',
-      'h5, d7 = store.read_claude_limits()',
-      'print(json.dumps({"available": True, "sessions": sessions, "claude_limits": {"h5_rem": h5, "d7_rem": d7}}, ensure_ascii=False))',
-    ].join('\n');
-
-    const result = await runRatCorePython(script, {}, 8000);
-    if (!result.ok) {
-      res.json({ available: false, reason: result.reason, sessions: [], claude_limits: null });
       return;
     }
     res.json(result.data);
@@ -373,62 +344,6 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     if (data.ok === false && data.error === 'Raw log not found') {
       res.status(404).json({ ...data, error: `Raw log not found for task "${taskId}" (it may have been pruned).` });
-      return;
-    }
-    res.json(result.data);
-  });
-
-  // 5. Evolve diagnostics & local-Ollama proposal drafting (0 cloud quota)
-  app.get('/api/rat-core/evolve', async (_req, res) => {
-    const script = [
-      'import json',
-      'from rat.config import load_config',
-      'from rat.evolve import analyze_runs',
-      'rep = analyze_runs(load_config())',
-      'print(json.dumps({',
-      '    "available": True,',
-      '    "total_runs": rep.total_runs,',
-      '    "by_agent": rep.by_agent,',
-      '    "corrected_count": len(rep.corrected_examples),',
-      '    "wasted_cloud_count": len(rep.wasted_cloud_turns),',
-      '    "recommendations": rep.recommendations,',
-      '}, ensure_ascii=False))',
-    ].join('\n');
-
-    const result = await runRatCorePython(script, {}, 8000);
-    if (!result.ok) {
-      res.json({
-        available: false,
-        reason: result.reason,
-        total_runs: 0,
-        by_agent: {},
-        corrected_count: 0,
-        wasted_cloud_count: 0,
-        recommendations: [],
-      });
-      return;
-    }
-    res.json(result.data);
-  });
-
-  app.post('/api/rat-core/evolve/propose', async (_req, res) => {
-    const script = [
-      'import json',
-      'from rat.config import load_config',
-      'from rat.evolve import analyze_runs, draft_proposal_with_ollama',
-      'cfg = load_config()',
-      'rep = analyze_runs(cfg)',
-      'out = draft_proposal_with_ollama(rep, cfg)',
-      'if out is None:',
-      '    print(json.dumps({"ok": False, "available": True, "reason": "Ollama is not available on PATH or returned no proposal."}))',
-      'else:',
-      '    text = out.read_text(encoding="utf-8", errors="ignore")[:12000]',
-      '    print(json.dumps({"ok": True, "available": True, "proposal_path": out.name, "content": text}, ensure_ascii=False))',
-    ].join('\n');
-
-    const result = await runRatCorePython(script, {}, 50000);
-    if (!result.ok) {
-      res.json({ ok: false, available: false, reason: result.reason });
       return;
     }
     res.json(result.data);

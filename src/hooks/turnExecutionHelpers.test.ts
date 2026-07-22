@@ -7,37 +7,6 @@ import {
   consumeChatSseStream,
 } from './turnExecutionHelpers.ts';
 
-test('computeRouteHint classifies slash commands, race mode, external tools, and default mode', () => {
-  assert.equal(computeRouteHint('', 'build', false, 2, ['documents', 'notes', 'translate']), null);
-  assert.equal(
-    computeRouteHint('', 'build', true, 3, ['documents']),
-    'rat · parallel race (3 lanes)'
-  );
-  assert.equal(
-    computeRouteHint('/architect design modular split', 'build', false, 2, []),
-    'rat · mode architect'
-  );
-  assert.equal(computeRouteHint('/trim', 'build', false, 2, []), 'rat · /trim (0 quota)');
-  assert.equal(computeRouteHint('/handoff', 'build', false, 2, []), 'rat · /handoff (0 quota)');
-  assert.equal(computeRouteHint('/vitals', 'build', false, 2, []), 'drawer · health & quotas');
-  assert.equal(computeRouteHint('/evolve', 'build', false, 2, []), 'drawer · evolve');
-  assert.equal(computeRouteHint('/history', 'build', false, 2, []), 'drawer · run history');
-  assert.equal(
-    computeRouteHint('/race refactor auth', 'build', false, 2, []),
-    'rat · parallel race (2 lanes)'
-  );
-  assert.equal(computeRouteHint('/rat status', 'build', false, 2, []), 'local CLI bridge');
-  assert.equal(computeRouteHint('/p status', 'build', false, 2, []), 'local CLI bridge');
-  assert.equal(
-    computeRouteHint('/translate bonjour', 'build', false, 2, ['translate']),
-    'external tool · Translate'
-  );
-  // Disabled external tool falls back to rat session mode
-  assert.equal(
-    computeRouteHint('/translate bonjour', 'plan', false, 2, ['documents']),
-    'rat · plan'
-  );
-});
 
 test('buildCoreRunExecutionTrace builds verified winner and failed fallback traces cleanly', () => {
   const verified = buildCoreRunExecutionTrace({

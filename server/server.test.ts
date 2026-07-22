@@ -147,29 +147,6 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   });
   assert.equal(wsPutBad.status, 400);
 
-  // 7. Split AI routes validate required inputs cleanly
-  const askEmpty = await fetch(`${baseUrl}/api/ask`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: '   ', passages: [] }),
-  });
-  assert.equal(askEmpty.status, 400);
-
-  const askNoPassages = await fetch(`${baseUrl}/api/ask`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: 'What is in the doc?', passages: [] }),
-  });
-  assert.equal(askNoPassages.status, 200);
-  const askNoPassagesBody = (await askNoPassages.json()) as { found: boolean };
-  assert.equal(askNoPassagesBody.found, false);
-
-  const translateEmpty = await fetch(`${baseUrl}/api/translate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: '   ' }),
-  });
-  assert.equal(translateEmpty.status, 400);
 
   const chatEmpty = await fetch(`${baseUrl}/api/chat/stream`, {
     method: 'POST',
@@ -194,7 +171,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(undoOversized.status, 413);
 });
 
-test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status with zero paid API', async (t) => {
+test('Stubs Mode serves chat SSE, single/race runs, and status with zero paid API', async (t) => {
   const prevGemini = process.env.GEMINI_API_KEY;
   const prevApiKey = process.env.API_KEY;
   const prevStubEnv = process.env.RAT_STUB_MODE;
@@ -286,29 +263,6 @@ test('Stubs Mode serves chat SSE, single/race runs, Q&A, translation, and status
   assert.equal(raceBody.candidates[0].tokens, 0);
   assert.match(raceBody.candidates[0].diff, /diff --git/);
 
-  // Grounded Q&A & Translate return stub responses cleanly
-  const askRes = await fetch(`${baseUrl}/api/ask`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query: 'How does cache work?',
-      passages: [{ docName: 'spec.pdf', pageNumber: 2, text: 'The cache stores tokens locally.' }],
-    }),
-  });
-  assert.equal(askRes.status, 200);
-  const askBody = (await askRes.json()) as { found: boolean; source: string };
-  assert.equal(askBody.found, true);
-  assert.equal(askBody.source, 'stub');
-
-  const trRes = await fetch(`${baseUrl}/api/translate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'Local workspace test', direction: 'en-vi' }),
-  });
-  assert.equal(trRes.status, 200);
-  const trBody = (await trRes.json()) as { source: string; translatedText: string };
-  assert.equal(trBody.source, 'stub');
-  assert.match(trBody.translatedText, /Local workspace test/);
 });
 
 test('Web Desk execution bridge delegates to the shared application entry point', () => {

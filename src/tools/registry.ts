@@ -28,50 +28,7 @@ export interface ToolHostBridge {
 
 export const ENABLED_TOOLS_STORAGE_KEY = 'rat_desk_external_tools_v1';
 
-export const DEFAULT_EXTERNAL_TOOLS: ExternalToolManifest[] = [
-  {
-    id: 'documents',
-    name: 'Documents & PDF Reader',
-    shortLabel: 'Docs & PDF',
-    description: 'Index local PDFs and text files, run hybrid search, inspect pages, and hand excerpts into the agent thread.',
-    version: '1.0.0',
-    category: 'knowledge',
-    defaultEnabled: true,
-    slashCommands: [
-      { cmd: '/docs', desc: 'Open Documents & PDF Reader tool' },
-      { cmd: '/docs ', desc: 'Search indexed project documents' },
-    ],
-    capabilities: ['PDF parsing', 'Local hybrid search', 'Document Q&A', 'Page reader'],
-  },
-  {
-    id: 'notes',
-    name: 'Notes',
-    shortLabel: 'Notes',
-    description: 'Capture, search, and organize markdown notes outside the main thread and send snippets back to any agent.',
-    version: '1.0.0',
-    category: 'capture',
-    defaultEnabled: true,
-    slashCommands: [
-      { cmd: '/notes', desc: 'Open Notes tool' },
-      { cmd: '/note ', desc: 'Quick-save a note to the Notes tool' },
-    ],
-    capabilities: ['Markdown editor', 'Live preview', 'Quick capture from replies'],
-  },
-  {
-    id: 'translate',
-    name: 'Translation (EN ↔ VI)',
-    shortLabel: 'Translate',
-    description: 'Translate technical copy between English and Vietnamese via the local model or server bridge.',
-    version: '1.0.0',
-    category: 'language',
-    defaultEnabled: true,
-    slashCommands: [
-      { cmd: '/translate', desc: 'Open EN ↔ VI Translation tool' },
-      { cmd: '/translate ', desc: 'Translate text via Translation tool' },
-    ],
-    capabilities: ['English ↔ Vietnamese', 'Local Ollama or Gemini bridge', 'History'],
-  },
-];
+export const DEFAULT_EXTERNAL_TOOLS: ExternalToolManifest[] = [];
 
 export interface StorageLike {
   getItem: (key: string) => string | null;

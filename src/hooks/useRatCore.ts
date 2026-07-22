@@ -2,31 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { readJsonBody } from '../engine/httpJson';
 import { describeRunFailure } from './turnExecutionHelpers';
 import {
-  fetchDietStatus,
-  fetchPrepaidQuota,
   fetchRatCoreModels,
-  normalizeRatCoreDietSavings,
-  normalizeRatCoreEvolve,
   normalizeRatCoreHistory,
   normalizeRatCoreRunResponse,
   normalizeRatCoreStatus,
-  normalizeRatCoreVitals,
   requestRatCoreTrim,
-  updateDietSettings,
-  updatePrepaidQuota,
   type AgentSubView,
-  type PrepaidQuotaSnapshot,
-  type RatCoreDietSavings,
-  type RatCoreEvolveReport,
   type RatCoreHandoffResponse,
   type RatCoreHistoryResponse,
   type RatCoreLaneSelection,
   type RatCoreModelOption,
-  type RatCoreProposalResponse,
   type RatCoreRunResponse,
   type RatCoreStatus,
   type RatCoreTrimResponse,
-  type RatCoreVitals,
   type RawLogPreview,
 } from '../engine/ratCoreBridge';
 import {
@@ -66,45 +54,25 @@ export interface UseRatCoreReturn {
   setActiveSubView: (view: AgentSubView) => void;
 
   status: RatCoreStatus | null;
-  vitals: RatCoreVitals | null;
-  prepaidQuota: PrepaidQuotaSnapshot | null;
-  dietLedger: RatCoreDietSavings | null;
   history: RatCoreHistoryResponse | null;
-  evolve: RatCoreEvolveReport | null;
 
   loadingStatus: boolean;
-  loadingQuota: boolean;
-  loadingDiet: boolean;
-  quotaError: string | null;
   loadingHistory: boolean;
-  loadingEvolve: boolean;
   runningTask: boolean;
   activeTask: ActiveCoreTask | null;
   runningHandoff: boolean;
   runningTrim: boolean;
-  draftingProposal: boolean;
 
   lastRun: RatCoreRunResponse | null;
   lastHandoff: RatCoreHandoffResponse | null;
   lastTrim: RatCoreTrimResponse | null;
-  lastProposal: RatCoreProposalResponse | null;
 
   selectedRawTaskId: string | null;
   rawPreview: RawLogPreview | null;
   loadingRaw: boolean;
 
   refreshStatusAndVitals: () => Promise<void>;
-  refreshPrepaidQuota: () => Promise<void>;
-  refreshDietStatus: () => Promise<void>;
-  mutateDietSettings: (payload: { dietPaused?: boolean; resetStats?: boolean }) => Promise<void>;
-  ingestDietSnapshot: (raw: unknown) => void;
-  mutatePrepaidQuota: (payload: {
-    balanceTokens?: number;
-    topUpTokens?: number;
-    resetUsage?: boolean;
-  }) => Promise<void>;
   refreshHistory: () => Promise<void>;
-  refreshEvolve: () => Promise<void>;
   inspectRawLog: (taskId: string) => Promise<void>;
   clearRawLog: () => void;
   runCoreTask: (opts: {
@@ -119,7 +87,6 @@ export interface UseRatCoreReturn {
   }) => Promise<RatCoreRunResponse>;
   runHandoff: () => Promise<RatCoreHandoffResponse>;
   runTrim: () => Promise<RatCoreTrimResponse>;
-  draftEvolveProposal: () => Promise<RatCoreProposalResponse>;
 }
 
 export function useRatCore(active: boolean): UseRatCoreReturn {
@@ -135,28 +102,18 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const [activeSubView, setActiveSubView] = useState<AgentSubView>('run');
 
   const [status, setStatus] = useState<RatCoreStatus | null>(null);
-  const [vitals, setVitals] = useState<RatCoreVitals | null>(null);
-  const [prepaidQuota, setPrepaidQuota] = useState<PrepaidQuotaSnapshot | null>(null);
-  const [dietLedger, setDietLedger] = useState<RatCoreDietSavings | null>(null);
   const [history, setHistory] = useState<RatCoreHistoryResponse | null>(null);
-  const [evolve, setEvolve] = useState<RatCoreEvolveReport | null>(null);
 
   const [loadingStatus, setLoadingStatus] = useState(false);
-  const [loadingQuota, setLoadingQuota] = useState(false);
-  const [loadingDiet, setLoadingDiet] = useState(false);
-  const [quotaError, setQuotaError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [loadingEvolve, setLoadingEvolve] = useState(false);
   const [runningTask, setRunningTask] = useState(false);
   const [activeTask, setActiveTask] = useState<ActiveCoreTask | null>(null);
   const [runningHandoff, setRunningHandoff] = useState(false);
   const [runningTrim, setRunningTrim] = useState(false);
-  const [draftingProposal, setDraftingProposal] = useState(false);
 
   const [lastRun, setLastRun] = useState<RatCoreRunResponse | null>(null);
   const [lastHandoff, setLastHandoff] = useState<RatCoreHandoffResponse | null>(null);
   const [lastTrim, setLastTrim] = useState<RatCoreTrimResponse | null>(null);
-  const [lastProposal, setLastProposal] = useState<RatCoreProposalResponse | null>(null);
 
   const [selectedRawTaskId, setSelectedRawTaskId] = useState<string | null>(null);
   const [rawPreview, setRawPreview] = useState<RawLogPreview | null>(null);
@@ -175,102 +132,13 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     return next;
   }, []);
 
-  const refreshPrepaidQuota = useCallback(async () => {
-    setLoadingQuota(true);
-    try {
-      const snap = await fetchPrepaidQuota();
-      if (snap) {
-        setPrepaidQuota(snap);
-        setQuotaError(null);
-      } else {
-        setQuotaError('quota offline');
-      }
-    } finally {
-      setLoadingQuota(false);
-    }
-  }, []);
-
-  const refreshDietStatus = useCallback(async () => {
-    setLoadingDiet(true);
-    try {
-      const snap = await fetchDietStatus();
-      if (snap) {
-        setDietLedger(snap);
-      }
-    } finally {
-      setLoadingDiet(false);
-    }
-  }, []);
-
-  const mutateDietSettings = useCallback(
-    async (payload: { dietPaused?: boolean; resetStats?: boolean }) => {
-      setLoadingDiet(true);
-      try {
-        const snap = await updateDietSettings(payload);
-        if (snap) {
-          setDietLedger(snap);
-          setStatus((prev) => (prev ? { ...prev, diet_savings: snap } : prev));
-        }
-      } finally {
-        setLoadingDiet(false);
-      }
-    },
-    []
-  );
-
-  const ingestDietSnapshot = useCallback((raw: unknown) => {
-    const normalized = normalizeRatCoreDietSavings(raw);
-    if (normalized) {
-      setDietLedger(normalized);
-      setStatus((prev) => (prev ? { ...prev, diet_savings: normalized } : prev));
-    }
-  }, []);
-
-  const mutatePrepaidQuota = useCallback(
-    async (payload: { balanceTokens?: number; topUpTokens?: number; resetUsage?: boolean }) => {
-      setLoadingQuota(true);
-      try {
-        const snap = await updatePrepaidQuota(payload);
-        if (snap) {
-          setPrepaidQuota(snap);
-          setQuotaError(null);
-        }
-      } finally {
-        setLoadingQuota(false);
-      }
-    },
-    []
-  );
-
   const refreshStatusAndVitals = useCallback(async () => {
     setLoadingStatus(true);
-    setLoadingQuota(true);
-    setLoadingDiet(true);
     try {
-      const [statusRes, vitalsRes, quotaSnap, dietSnap] = await Promise.all([
-        fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null),
-        fetch('/api/rat-core/vitals').then((r) => r.json()).catch(() => null),
-        fetchPrepaidQuota(),
-        fetchDietStatus(),
-      ]);
-      const normStatus = normalizeRatCoreStatus(statusRes);
-      setStatus(normStatus);
-      setVitals(normalizeRatCoreVitals(vitalsRes));
-      if (dietSnap) {
-        setDietLedger(dietSnap);
-      } else if (normStatus.diet_savings) {
-        setDietLedger(normStatus.diet_savings);
-      }
-      if (quotaSnap) {
-        setPrepaidQuota(quotaSnap);
-        setQuotaError(null);
-      } else {
-        setQuotaError('quota offline');
-      }
+      const statusRes = await fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null);
+      setStatus(normalizeRatCoreStatus(statusRes));
     } finally {
       setLoadingStatus(false);
-      setLoadingQuota(false);
-      setLoadingDiet(false);
     }
   }, []);
 
@@ -283,18 +151,6 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       setHistory(normalizeRatCoreHistory(data));
     } finally {
       setLoadingHistory(false);
-    }
-  }, []);
-
-  const refreshEvolve = useCallback(async () => {
-    setLoadingEvolve(true);
-    try {
-      const data = await fetch('/api/rat-core/evolve')
-        .then((r) => r.json())
-        .catch(() => null);
-      setEvolve(normalizeRatCoreEvolve(data));
-    } finally {
-      setLoadingEvolve(false);
     }
   }, []);
 
@@ -565,31 +421,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, [refreshStatusAndVitals]);
 
-  const draftEvolveProposal = useCallback(async (): Promise<RatCoreProposalResponse> => {
-    setDraftingProposal(true);
-    try {
-      const resp = await fetch('/api/rat-core/evolve/propose', { method: 'POST' });
-      const data = (await readJsonBody<RatCoreProposalResponse>(resp)) ?? {
-        ok: false,
-        available: false,
-        reason: `The server answered HTTP ${resp.status} without a proposal.`,
-      };
-      setLastProposal(data);
-      return data;
-    } catch (err) {
-      const failed: RatCoreProposalResponse = {
-        ok: false,
-        available: false,
-        reason: err instanceof Error ? err.message : 'Could not reach Ollama.',
-      };
-      setLastProposal(failed);
-      return failed;
-    } finally {
-      setDraftingProposal(false);
-    }
-  }, []);
-
-  // Load runtime status, prepaid quota, and recent runs immediately so Companion & Sidebar are live
+  // Load runtime status and recent runs immediately so Companion & Sidebar are live
   useEffect(() => {
     if (!hasLoadedInitialRef.current) {
       hasLoadedInitialRef.current = true;
@@ -598,15 +430,13 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     }
   }, [refreshHistory, refreshStatusAndVitals]);
 
-  // Lazy-load evolve when its sub-view becomes active
+  // Lazy-load history when its sub-view becomes active
   useEffect(() => {
     if (!active) return;
     if (activeSubView === 'history' && history === null) {
       void refreshHistory();
-    } else if (activeSubView === 'evolve' && evolve === null) {
-      void refreshEvolve();
     }
-  }, [active, activeSubView, evolve, history, refreshEvolve, refreshHistory]);
+  }, [active, activeSubView, history, refreshHistory]);
 
   return {
     pinnedLane,
@@ -623,42 +453,25 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     activeSubView,
     setActiveSubView,
     status,
-    vitals,
-    prepaidQuota,
-    dietLedger,
     history,
-    evolve,
     loadingStatus,
-    loadingQuota,
-    loadingDiet,
-    quotaError,
     loadingHistory,
-    loadingEvolve,
     runningTask,
     activeTask,
     runningHandoff,
     runningTrim,
-    draftingProposal,
     lastRun,
     lastHandoff,
     lastTrim,
-    lastProposal,
     selectedRawTaskId,
     rawPreview,
     loadingRaw,
     refreshStatusAndVitals,
-    refreshPrepaidQuota,
-    refreshDietStatus,
-    mutateDietSettings,
-    ingestDietSnapshot,
-    mutatePrepaidQuota,
     refreshHistory,
-    refreshEvolve,
     inspectRawLog,
     clearRawLog,
     runCoreTask,
     runHandoff,
     runTrim,
-    draftEvolveProposal,
   };
 }
