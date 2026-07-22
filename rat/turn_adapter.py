@@ -11,6 +11,7 @@ from rat.config import WakeupConfig
 from rat.turn_budget import claude_default_effort, claude_default_model
 
 _CLAUDE = ("claude", "claude_code")
+FORK_PREFIX = "fork:"  # conversation_id "fork:<session id>": a new session forked from <session id>
 
 
 def resolve_model_effort(
@@ -38,12 +39,20 @@ def build_adapter(
     agent: str, model: str | None, effort: str | None, conversation_id: str | None, mode: str, lean_mode: bool,
     factory=None,
 ):
-    """Return (adapter, conversation id to resume). `__NEW__` starts a persisted conversation."""
+    """Return (adapter, conversation id to resume). `__NEW__` starts a persisted conversation. `fork:<id>` starts
+    a new Claude session from a copy of session <id> (`--resume <id> --fork-session`), so it reuses that session's
+    cached context; on any other lane it starts a fresh conversation."""
+    fork = bool(conversation_id) and conversation_id.startswith(FORK_PREFIX)
+    if fork:
+        conversation_id = conversation_id[len(FORK_PREFIX):] if agent in _CLAUDE else None
+        fork = bool(conversation_id)
     persist = conversation_id == "__NEW__" or bool(conversation_id)
     conv = None if conversation_id == "__NEW__" else conversation_id
     adp = (factory or get_adapter)(agent, model=model, conversation_id=conv, effort=effort, mode=mode)
     if agent in _CLAUDE and hasattr(adp, "persist_session"):
         adp.persist_session = persist  # type: ignore[attr-defined]
+    if fork and hasattr(adp, "fork_session"):
+        adp.fork_session = True  # type: ignore[attr-defined]
     if hasattr(adp, "lean_mode"):
         adp.lean_mode = lean_mode  # type: ignore[attr-defined]
     return adp, conv

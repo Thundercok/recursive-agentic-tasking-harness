@@ -319,6 +319,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         self.conversation_id = conversation_id
         self.persist_session = persist_session
         self.lean_mode = lean_mode
+        self.fork_session = False  # with conversation_id: start a new session from a copy of that one
 
     def _resolve_bin(self) -> str:
         resolved = shutil.which(self.binary)
@@ -364,6 +365,8 @@ class ClaudeCodeAdapter(AgentAdapter):
         conv_id: str | None = self.conversation_id
         if self.conversation_id:
             cmd.extend(["--resume", self.conversation_id])
+            if self.fork_session:
+                cmd.append("--fork-session")  # the copy gets its own id, reported in the result's session_id
         elif self.persist_session:
             conv_id = str(uuid.uuid4())
             cmd.extend(["--session-id", conv_id])
