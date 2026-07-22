@@ -334,8 +334,9 @@ def settle_conversation(
     if not cancelled and stateful:
         failed = turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason)
         # A cap stop is neither a failure nor a success: leave the streak as it was.
-        # An escalation retry shares the primary turn's failure: don't double-count if it also fails.
-        if outcome.result.stopped_reason != "turn_cap" and not (role == "escalation" and failed):
+        # One user turn is at most one failure: its retries (escalation, check_fix, check_escalation) share the
+        # primary turn's failure, so a failed retry adds nothing; a retry that succeeds still clears the streak.
+        if outcome.result.stopped_reason != "turn_cap" and not (role != "primary" and failed):
             if fail_streaks.note(f"{chat_key}:{agent}", failed):
                 reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
     if not reset and not cancelled and stateful and outcome.result.exit_code != 0 and _session_lost(outcome.result):

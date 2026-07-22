@@ -1,6 +1,8 @@
 """Cost controls: Claude default effort, explore hint, and a fresh thread after a turn-cap stop."""
 from __future__ import annotations
 
+import sys
+
 from rat.adapters import claude_code
 from rat.adapters.base import AgentResult
 from rat.config import WakeupConfig
@@ -110,3 +112,38 @@ def test_capped_turn_continues_once_on_the_same_thread_then_stops(tmp_path, monk
     # one continue round, on the thread the capped run left; a second cap stops instead of looping
     assert len(prompts) == 2 and CONTINUE_PROMPT in prompts[1] and convs[1] == "conv-1"
     assert out.result.stopped_reason == "turn_cap"
+
+
+def test_one_user_turn_counts_as_at_most_one_failure(tmp_path, monkeypatch):
+    """haiku fails, the sonnet retry fails, the check-fix retry fails: still one failed user turn, so the 3-failure
+    reset waits for the user's third failed turn, not their second."""
+    monkeypatch.setenv("RAT_LADDER", "off")
+    monkeypatch.setenv("RAT_FIX_CHECK", "1")
+    monkeypatch.setenv("RAT_ESCALATE_CHECK", "0")
+    monkeypatch.delenv("RAT_FAIL_STREAK", raising=False)
+    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "0")
+    monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
+    eng.store.set_check_cmd(tmp_path, f'"{sys.executable}" -c "import sys; sys.exit(1)"')
+    roles: list[str] = []
+
+    def fake_once(agent, prompt, conversation_id=None, **kw):
+        roles.append((kw.get("call_meta") or {}).get("role", "?"))
+        n = len(roles)
+        (tmp_path / "edited.py").write_text(f"x = {n}\n")
+        res = AgentResult(stdout="x", stderr="", exit_code=0, diff=f"+x = {n}", agent_name=agent, context_tokens=1000,
+                          conversation_id=conversation_id or "conv-new")
+        return TurnOutcome("t", res, VerificationReport(status="rejected"), tmp_path / "raw", "no")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    eng.store.set_conversation_id(tmp_path, "claude", "conv-old", st, chat_id="c1")
+    kept = []
+    for i in range(3):
+        eng.execute_chat_turn(f"fix bug {i}", tmp_path, "c1", st, pinned_agent="claude", mode="build",
+                              extract_state=False)
+        kept.append(eng.store.get_conversation_id(tmp_path, "claude", st, chat_id="c1"))
+    assert roles[:3] == ["primary", "escalation", "check_fix"]  # each user turn made three failing calls
+    assert kept[0] == "conv-old" and kept[1] == "conv-old" and kept[2] is None
