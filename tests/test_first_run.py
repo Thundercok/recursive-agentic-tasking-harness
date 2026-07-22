@@ -253,7 +253,7 @@ def test_shell_opens_quietly_when_an_agent_is_installed(no_agents, agent_bins, c
 
 
 def test_evolve_propose_without_ollama_says_what_is_missing(no_agents, capsys):
-    assert cli.main(["evolve", "--propose"]) == 0
+    assert cli.main(["evolve", "--propose"]) == 1  # nothing was drafted
     out = capsys.readouterr().out
     assert "ollama is not on PATH" in out and "ollama pull" in out
 

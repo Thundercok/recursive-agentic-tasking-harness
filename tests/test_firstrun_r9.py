@@ -511,3 +511,9 @@ def test_run_records_why_its_lane_was_picked(tmp_path: Path):
     assert row["route_reason"] and row["task_tier"]
     eff = _rat(tmp_path, "efficiency", PATH=_fake_claude_env(tmp_path)["PATH"]).stdout
     assert "no reason recorded" not in eff
+
+
+def test_evolve_propose_without_ollama_fails(tmp_path: Path):
+    out = _rat(tmp_path, "evolve", "--propose")
+    assert out.returncode == 1
+    assert "ollama" in out.stdout + out.stderr

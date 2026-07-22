@@ -641,7 +641,7 @@ def _main(argv: list[str] | None = None) -> int:
             if not shutil.which("ollama"):
                 print(_c(f"\n  --propose needs the local model: ollama is not on PATH. Install Ollama, then run "
                          f"`ollama pull {engine.cfg.local_model}`.", C_WARN))
-                return 0
+                return 1
             print(_c("\nDrafting 1 minimal proposal via local Ollama (0 quota)...", C_MUTED))
             out = draft_proposal_with_ollama(rep, engine.cfg)
             if out:
@@ -650,6 +650,7 @@ def _main(argv: list[str] | None = None) -> int:
             else:
                 print(_c(f"  could not draft a proposal: `ollama run {engine.cfg.local_model}` failed or said nothing "
                          f"(is the model pulled? `ollama pull {engine.cfg.local_model}`)", C_WARN))
+                return 1
         return 0
     if args.cmd == "run":
         if args.top_project:
