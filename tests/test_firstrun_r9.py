@@ -521,3 +521,14 @@ def test_evolve_propose_without_ollama_fails(tmp_path: Path):
 
 def test_config_doc_says_chat_cap_does_not_raise_claude_or_ollama():
     assert "32000" in _doc_sections(_config_doc())[""]["RAT_CHAT_CAP"]
+
+
+@POSIX
+def test_run_outside_a_repo_says_the_folder_was_edited_directly(tmp_path: Path):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    out = subprocess.run([sys.executable, "-m", "rat", "run", "add a file"], env=_fake_claude_env(tmp_path, FAKE_EDIT="1"),
+                         cwd=str(folder), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (folder / "fake_edit.txt").exists()
+    assert "not a git repo" in out.stdout and str(folder) in out.stdout

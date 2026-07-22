@@ -296,6 +296,8 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         shown = ", ".join(files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
         print(_c(f"\n── diff ({len(diff.splitlines())} lines · {shown or 'no file names'} · raw: {out.raw_path})", C_MUTED))
     wt_path, wt_branch = getattr(out, "worktree_path", None), getattr(out, "worktree_branch", None)
+    if not diff and not wt_path and not _git_repo(workdir):
+        print(_c(f"(not a git repo: the agent worked in {workdir} directly, and rat can't list what it changed)", C_MUTED))
     if wt_path and wt_branch:
         # The run's edits sit uncommitted in a worktree on its own branch; the user's checkout is untouched.
         from rat.worktree import repo_toplevel
