@@ -349,6 +349,16 @@ def _set_mode(ctx: CommandContext, mode: str) -> None:
     print(f"{C_ACCENT}  mode ▸ {mode}{RESET}{C_MUTED}{ro}{RESET}")
 
 
+@command("/run", args=("/run",))
+def _cmd_run(line: str, ctx: CommandContext) -> CommandResult | None:
+    """`/run <task>`: one build turn for the task (the same as `/build <task>`)."""
+    task = line[4:].strip()
+    if not task:
+        print(f"{C_MUTED}  usage: /run <task> · one build turn; /tree <task> when it needs a plan{RESET}")
+        return CommandResult()
+    return _cmd_mode_shortcut(f"/build {task}", ctx)
+
+
 @command(*(f"/{m}" for m in MODE_ORDER), args=tuple(f"/{m}" for m in MODE_ORDER))
 def _cmd_mode_shortcut(line: str, ctx: CommandContext) -> CommandResult | None:
     """`/plan` switches mode; `/plan <prompt>` switches and sends the prompt in the new mode."""
@@ -384,16 +394,17 @@ def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/help", "/?")
 def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
-    from rat.commands.table import EVERYDAY_HELP
+    from rat.commands.table import DEFAULT_HELP, HELP_KEYS
 
     from rat.ui.theme import _pad, _vis_len
 
-    width = max(_vis_len(k) for _, items in EVERYDAY_HELP for k, _ in items)  # /brainstorm broke a fixed 10
-    for group, items in EVERYDAY_HELP:
-        print(f"\n  {BOLD}{group}{RESET}")
-        for key, desc in items:
-            print(f"    {C_ACCENT}{_pad(key, width)}{RESET} {C_MUTED}{desc}{RESET}")
-    print(f"\n  {C_MUTED}/help all for every command · /status for quotas{RESET}")
+    width = max(_vis_len(k) for k, _ in DEFAULT_HELP)
+    print()
+    for key, desc in DEFAULT_HELP:
+        print(f"  {C_ACCENT}{_pad(key, width)}{RESET} {C_MUTED}{desc}{RESET}")
+    keys = " · ".join(f"{C_ACCENT}{k}{RESET}{C_MUTED} {d}" for k, d in HELP_KEYS)
+    print(f"\n  {C_MUTED}{keys}{RESET}")
+    print(f"  {C_MUTED}/help all lists all {len(SLASH_COMMANDS)} commands · /status for quotas{RESET}")
     return CommandResult()
 
 

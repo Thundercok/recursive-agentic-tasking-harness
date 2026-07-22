@@ -36,12 +36,25 @@ def _run_app_sync_or_raise(app: Application) -> object:
     raise RuntimeError("Use async picker inside a running asyncio event loop.")
 
 
+def fold(text: str) -> str:
+    """Lower case without accents, so `on` finds `ổn` and `dong` finds `đóng`; one character per character."""
+    import unicodedata
+
+    out = []
+    for ch in text.lower():
+        base = unicodedata.normalize("NFKD", ch)
+        base = "".join(c for c in base if not unicodedata.combining(c))
+        out.append({"đ": "d", "ø": "o", "ł": "l"}.get(ch, base[:1] or ch))
+    return "".join(out)
+
+
 def fuzzy_match_score(query: str, text: str) -> int | None:
-    """Return higher score for stronger match (exact/prefix > all-terms > ordered subsequence), or None."""
-    q = query.lower().strip()
+    """Return higher score for stronger match (exact/prefix > all-terms > ordered subsequence), or None.
+    Case and accents are ignored on both sides."""
+    q = fold(query).strip()
     if not q:
         return 0
-    low = text.lower()
+    low = fold(text)
     if q in low:
         pos = low.find(q)
         bonus = 20_000 if pos == 0 else (15_000 if low[pos - 1] in " /_-:.[(" else 10_000)

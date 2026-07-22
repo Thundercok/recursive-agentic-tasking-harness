@@ -265,9 +265,13 @@ def _build_completer():
             if text.startswith("/") and not at_ref:  # "/plan fix @lo" still completes the file
                 from rat.picker import fuzzy_match_score
 
+                from rat.commands.table import DEFAULT_HELP
+
                 low = text.lower()
                 scored: list[tuple[int, int, str, str]] = []
+                first = {c: i for i, (c, _) in enumerate(DEFAULT_HELP)}  # the ten everyday commands lead the list
                 for idx, (cmd, desc) in enumerate(SLASH_COMMANDS):
+                    idx = first.get(cmd, len(first) + idx)
                     if cmd.startswith(low):
                         scored.append((-30_000, idx, cmd, desc))
                     else:

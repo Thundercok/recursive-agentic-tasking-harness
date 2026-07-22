@@ -230,8 +230,13 @@ def test_help_keeps_descriptions_in_one_column(ctx, capsys) -> None:
 
     dispatch_command("/help", ctx)
     plain = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
-    rows = [ln for ln in plain.splitlines() if ln.startswith("    ")]
-    cols = {len(re.match(r"    \S+ +", ln).group(0)) for ln in rows}
+    from rat.commands.table import DEFAULT_HELP
+
+    # The grouped list (four-space rows) became the ten default commands (two-space rows) in Phase 5.
+    names = {c for c, _ in DEFAULT_HELP}
+    rows = [ln for ln in plain.splitlines() if ln.startswith("  /") and ln.split()[0] in names and "lists all" not in ln]
+    assert len(rows) == len(DEFAULT_HELP)
+    cols = {len(re.match(r"  \S+ +", ln).group(0)) for ln in rows}
     assert len(cols) == 1, rows
 
 

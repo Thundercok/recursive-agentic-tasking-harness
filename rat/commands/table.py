@@ -5,6 +5,7 @@ from __future__ import annotations
 SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/switch", "jump to another chat: running, unread or ready (^O)"),
     ("/-", "back to the previous chat, like `cd -` (Ctrl-^)"),
+    ("/run", "do a task now: one build turn (/run <task>), the same as /build <task>"),
     ("/build", "build mode: the agent may edit (/build <prompt> to send one)"),
     ("/plan", "plan mode: read-only, the agent proposes steps (/plan <prompt>)"),
     ("/architect", "architect mode: read-only design talk (/architect <prompt>)"),
@@ -90,43 +91,31 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/history", "the last 10 runs in every project: verdict, agent, time"),
     ("/clear", "clear the screen"),
     ("/reload", "restart RAT in this chat (force: cancel running turns)"),
+    ("/settings", "this chat's settings, and the command that changes each"),
     ("/help", "keys, quota details and commands"),
     ("/sleep", "drain active turns, park all chats & exit (/sleep [seconds], alias /park)"),
     ("/quit", "quit RAT"),
 )
 
-# What plain /help shows, grouped by when you reach for it. `/help all` prints SLASH_COMMANDS.
-EVERYDAY_HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    ("Talk", (
-        ("⇧Tab", "cycle mode: auto → build → plan → architect → ask"),
-        ("/agent", "switch agent / model / effort"),
-        ("^X^E", "edit the prompt in $EDITOR"),
-        ("/retry", "run the last prompt again"),
-        ("/brainstorm", "isolated ideation chat without polluting this context"),
-    )),
-    ("After a turn", (
-        ("/do", "act on the reply: set a key, run a command, open a file or link"),
-        ("/open", "open a changed file in your editor"),
-        ("/diff", "see what changed"),
-        ("/undo", "revert the last turn's edits"),
-        ("/why", "full text of unverified claims"),
-        ("/allow", "grant what the agent was blocked from"),
-    )),
-    ("Chat getting heavy", (
-        ("/fix-chat", "health & guided fix (trim, rewind, handoff, plan)"),
-        ("/trim", "drop tool output from context, keep the chat"),
-        ("/handoff", "carry a summary into a fresh chat"),
-        ("/sub", "send a side job to a small subchat"),
-    )),
-    ("Moving around", (
-        ("/chats", "switch, fuzz-find, archive, recall or unarchive chats (^O)"),
-        ("/projects", "read-only cross-repo file browser (blocks secrets)"),
-        ("^O", "switch chats · ^O ^P project · /new new chat"),
-        ("/f", "find any file and open it in your editor"),
-        ("/log", "read earlier turns"),
-        ("!cmd", "run a shell command (!git status)"),
-        ("/status", "quotas and runtimes"),
-        ("/ps", "what is running now: chats and processes"),
-        ("/env", "project .env: keys for the agents (hidden prompt)"),
-    )),
+# What plain /help shows: the ten commands for every day. `/help all` prints SLASH_COMMANDS, and typing `/` at the
+# prompt searches all of them (these ten first).
+DEFAULT_HELP: tuple[tuple[str, str], ...] = (
+    ("/run", "do a task now: one build turn (/run <task>)"),
+    ("/tree", "try a task; if its check fails, plan it and run the steps live"),
+    ("/diff", "see what changed"),
+    ("/undo", "revert the last turn's edits"),
+    ("/retry", "run the last prompt again"),
+    ("/budget", "this chat's token cap (/budget 200k · off)"),
+    ("/model", "pick the model"),
+    ("/chats", "switch chats (^O)"),
+    ("/settings", "this chat's settings, and the command that changes each"),
+    ("/help", "this list · /help all · /help <word>"),
+)
+HELP_KEYS: tuple[tuple[str, str], ...] = (
+    ("⇧Tab", "mode"),
+    ("^O", "chats"),
+    ("/", "search"),
+    ("^X^E", "editor"),
+    ("!cmd", "shell"),
+    ("@file", "attach"),
 )
