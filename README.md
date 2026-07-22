@@ -50,6 +50,7 @@ rat -p myproject "add tests" # one task in that project
 rat run --agent claude "fix the failing test"
 git diff | rat run "review this diff"   # piped stdin is added to the task
 rat history                  # recent runs and their verdicts
+rat job run -- <command>     # a long command that outlives the turn; rat job list shows exit codes and logs
 rat --help                   # every command; rat run --help for its options
 ```
 
@@ -57,6 +58,8 @@ Where a task runs:
 
 - `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree and its `rat-task/...` branch afterwards. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
 - `rat run` does not run the project check or hooks; shell turns do.
+- `rat run` stops a task after `--timeout`; the message says so and how to give it longer.
+- In the shell, `/ps` lists working chats and the processes rat started.
 - In the shell, turns edit the project folder directly; a build turn moves to a worktree only while another turn is running in the same repo.
 
 ## Settings and files
@@ -76,6 +79,7 @@ Files rat reads from a project, all optional:
 | File | What it is for |
 |---|---|
 | `RAT.md`, `.rat/instructions.md` or `AGENTS.md` | Standing instructions added to the shell's prompts in that project (the first file found, up to 2400 characters). |
+| `~/.rat/instructions.md` | Not in a project: standing instructions for every project, added before the project's own (up to 1200 characters). |
 | `.rat/hooks.json` | Shell commands run after a turn, e.g. `{"on_turn_complete": [{"cmd": "make lint", "when": "changed"}]}`; the events are `on_turn_complete`, `before_apply` and `on_verify_fail`, and a hook gets `RAT_AGENT`, `RAT_VERDICT` and `RAT_HOOK_EVENT`. |
 | `.mcp.json` | The only MCP servers Claude turns load (`RAT_CLAUDE_MCP=1` loads yours too). |
 
@@ -124,24 +128,17 @@ uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
 bun run lint && bun run test && bun run build
 ```
 
+CI (`.github/workflows/ci.yml`) is for milestones; day to day, run the local commands above.
 If you add or rename a `RAT_*` variable, run `uv run python tools/gen_config_doc.py` to refresh `docs/CONFIG.md`; CI fails when it is stale.
 To describe a setting there, add it to `WHAT` in that script.
-
-## Agent-P
-
-RAT does not need [Agent-P](https://github.com/Thundercok/agent-p) (the macOS desktop assistant that was split out of this code).
-Two Web Desk routes, `/api/ask` and `/api/translate`, use Agent-P's local models when it is present:
-
-- `RAT_AGENTP_PYTHON_BIN`: Python interpreter with Agent-P installed.
-- `RAT_AGENTP_HOME`: Agent-P checkout used as the working directory.
-
-Without them these routes use Gemini if `GEMINI_API_KEY` is set, and otherwise answer 503.
 
 ## Status
 
 Extracted from the Agent-P repo with history on 2026-12-15 (`rat_core` renamed to `rat`).
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current repository layout and execution flow.
 Failed experiments and dropped routes: [EXPERIMENTS](docs/EXPERIMENTS.md).
-Other docs: [CONFIG](docs/CONFIG.md), [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md).
+Other docs: [CONFIG](docs/CONFIG.md), [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md), [BACKLOG](docs/BACKLOG.md).
 
 MIT license.
+
+Made by Huỳnh Nhật Huy.

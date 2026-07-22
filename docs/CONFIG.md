@@ -6,10 +6,10 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 
 | Variable | What it does | Read in |
 |:---|:---|:---|
-| `RAT_AGENTP_HOME` | Web Desk: Agent-P checkout used as the working directory for those routes. | `server/localPythonAi.ts` |
-| `RAT_AGENTP_PYTHON_BIN` | Web Desk: Python with Agent-P installed, for `/api/ask` and `/api/translate`. | `server/localPythonAi.ts` |
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
+| `RAT_API_TOKEN` |  | `server/apiToken.ts` |
+| `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself when a turn stops at its cap, so you never type `continue`. Default `3`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/engine.py` |
 | `RAT_AUTO_TRIAGE` | `0` stops sending short general questions to the local model. Default on. | `rat/config.py` |
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
 | `RAT_BANDIT_DECAY` | Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`. | `rat/learned_router.py` |
@@ -40,13 +40,12 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py` |
-| `RAT_PREPAID_BALANCE_TOKENS` | Web Desk: token balance its prepaid meter starts from. Default `250000`. | `server/localStore.ts` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
-| `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/aiRoutes.ts`, `server/ratCoreExecutors.ts` |
+| `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
-| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `server/debugTerminalPtyRoutes.ts`, `tools/install_rat.sh` |
+| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `tools/install_rat.sh` |
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `30000`. | `rat/subchat.py` |
@@ -72,8 +71,6 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 | Variable | What it does | Read in |
 |:---|:---|:---|
 | `RAT_AGENT` | Hooks: the lane that ran the turn. | `rat/turn_verify.py` |
-| `RAT_DEV_GEMINI_TOKEN` | Web Desk debug terminal: the token for that proxy. | `server/debugTerminalPtyRoutes.ts` |
-| `RAT_DEV_GEMINI_URL` | Web Desk debug terminal: the local Gemini proxy it gives the shell. | `rat/probe.py`, `server/debugTerminalPtyRoutes.ts` |
 | `RAT_EMIT_EVENTS` | Web Desk: makes `python -m rat` stream its progress as events. | `rat/application.py`, `server/ratCoreExecutors.ts` |
 | `RAT_HOOK_EVENT` | Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`). | `rat/hooks.py` |
 | `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/cli.py`, `rat/jobs.py` |

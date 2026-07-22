@@ -3,6 +3,7 @@ name = "rat"
 version = "0.1.0"
 description = "RAT (Recursive Agentic Tasking): route a prompt to an agent CLI, run it in git worktrees, verify, and track quota."
 license = "MIT"
+authors = [{ name = "Huỳnh Nhật Huy" }]
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [

@@ -12,6 +12,7 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 | 12-15 | Leave the `claude` lane with no model | 75 runs on Opus cost **$62** | RAT passed no `--model`, and `--setting-sources project,local` hides the user's own default, so the CLI fell back to Opus | Lane default is `sonnet`; Opus is opt-in (`rat/lanes.py`) |
 | 12-15 | Model ladder on Hydrogen low / Carbon medium / Carbon high | Replaced | Carbon is never worth its cost; Hydrogen only wins at the cheap, low-score end | Neon low / medium / high on `agy-gemini` |
 | 12-15 | Hard stop at about 30 model calls, then ask | **Not built** | The long runs are not stuck, an ask gets answered "go on", and people start a new chat when something is really wrong or the work is done. Turn limits never helped much | Needs an automatic action, not a question |
+| 12-18 | Web Desk as a full workbench: debug terminal, Ask/Translate (Agent-P), Notes, Documents/PDF reader, prepaid meter, web token-diet ledger, vitals and evolve drawers | Cut | Too much upkeep for a front end friends only need for chat, run output and settings | Desk keeps chat, runs, history, status and settings; removed code is in `~/github/_archive/rat-desk-cut-20261218` |
 | earlier | `/tree` real task: "Extend `common` with `http.server` JSON helpers" | Root failed | `max_replans=1` was used up by one leaf failure; the tree never went deeper than one level; the replan split 4 ways | Nested-split tests added (`tests/test_recursive.py`); the real task is **not re-run yet** |
 
 ## Long turns: what the data says

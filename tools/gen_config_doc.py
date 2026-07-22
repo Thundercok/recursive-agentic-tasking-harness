@@ -29,6 +29,7 @@ WHAT = {
                  "Default `agy-claude,agy-gemini,agy-orch,claude,ollama`.",
     "RAT_CHAT_CAP": "Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). "
                     "Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says.",
+    "RAT_AUTO_CONTINUE": "Extra rounds rat runs by itself when a turn stops at its cap, so you never type `continue`. Default `3`; `0` turns it off.",
     "RAT_AUTO_TRIAGE": "`0` stops sending short general questions to the local model. Default on.",
     "RAT_LOCAL_MODEL": "Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`.",
     "RAT_PROJECTS_DIR": "Folders that hold your git projects (`:`-separated). "
@@ -52,8 +53,6 @@ WHAT = {
     "RAT_PYTHON_BIN": "Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`.",
     "RAT_CLI_ENTRY": "Web Desk: a different rat entry point to run instead of `-m rat`.",
     "RAT_ALLOWED_HOSTS": "Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`.",
-    "RAT_AGENTP_PYTHON_BIN": "Web Desk: Python with Agent-P installed, for `/api/ask` and `/api/translate`.",
-    "RAT_AGENTP_HOME": "Web Desk: Agent-P checkout used as the working directory for those routes.",
     "RAT_FIX_CHECK": "`0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn "
                      "to fix it.",
     "RAT_ESCALATE_CHECK": "`0`: when the fix turn fails the check too, do not try once more on another lane.",
@@ -78,7 +77,6 @@ WHAT = {
     "RAT_BANDIT_DECAY": "Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`.",
     "RAT_ANTIGRAVITY_BRAIN_DIRS": "Folders with Antigravity transcripts for the quota estimate (`:`-separated), "
                                   "when they are not in the usual places.",
-    "RAT_PREPAID_BALANCE_TOKENS": "Web Desk: token balance its prepaid meter starts from. Default `250000`.",
     "WAKEUP_REPLY_STYLE": "Text put before every agent prompt (answer-first, short replies by default); "
                           "set it empty to send none.",
     "WAKEUP_NO_DIET": "`1` turns the token diet (slicing, radar, log compression) off.",
@@ -87,7 +85,7 @@ WHAT = {
     "WAKEUP_NO_TITLE": "`1` stops rat from setting the terminal title.",
     "WAKEUP_NO_QUOTA_SYNC": "`1` stops the background Antigravity quota sync.",
 }
-# Not settings: rat sets these for the commands it starts (hooks, jobs, the Web Desk's Python and debug terminal).
+# Not settings: rat sets these for the commands it starts (hooks, jobs, the Web Desk's Python).
 SET_BY_RAT = {
     "RAT_AGENT": "Hooks: the lane that ran the turn.",
     "RAT_VERDICT": "Hooks: the turn's verdict (`verified`, `low` or `rejected`).",
@@ -97,8 +95,6 @@ SET_BY_RAT = {
     "RAT_JOB_CHAT": "Jobs: the chat the result is sent back to.",
     "RAT_JOB_OWNER": "Jobs: the rat process that started the job.",
     "RAT_EMIT_EVENTS": "Web Desk: makes `python -m rat` stream its progress as events.",
-    "RAT_DEV_GEMINI_URL": "Web Desk debug terminal: the local Gemini proxy it gives the shell.",
-    "RAT_DEV_GEMINI_TOKEN": "Web Desk debug terminal: the token for that proxy.",
 }
 HEAD = "| Variable | What it does | Read in |\n|:---|:---|:---|\n"
 
