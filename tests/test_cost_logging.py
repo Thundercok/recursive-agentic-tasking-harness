@@ -109,3 +109,141 @@ def test_sane_cost_drops_implausible_values(monkeypatch) -> None:
     assert sane_cost(500.0) == 500.0
     monkeypatch.setenv("RAT_MAX_RUN_COST_USD", "1")
     assert sane_cost(2.0) is None
+
+
+def test_price_table_longest_key_wins_and_bad_entries_skipped(tmp_path: Path) -> None:
+    from rat.pricing import estimate_cost, load_prices
+
+    f = tmp_path / "prices.json"
+    f.write_text('{"gemini": 0.5, "gemini-4-neon-low": 0.1, "bad": "x", "neg": -1, "flag": true}')
+    p = load_prices(f)
+    assert set(p) == {"gemini", "gemini-4-neon-low"}
+    assert estimate_cost(p, "gemini-4-neon-low", "agy-gemini", 2_000_000) == 0.2
+    assert estimate_cost(p, "gemini-4-neon-high", "agy-gemini", 1_000_000) == 0.5
+    assert estimate_cost(p, "", "agy-gemini", 1_000_000) == 0.5          # falls back to the lane name
+    assert estimate_cost(p, "sonnet", "agy-claude", 1_000_000) is None   # no key matches
+    assert estimate_cost(p, "gemini", "agy-gemini", None) is None
+    assert load_prices(tmp_path / "missing.json") == {}
+
+
+def test_lane_tier_report_groups_and_marks_unpriced() -> None:
+    from datetime import datetime, timezone
+
+    from rat.cost_report import format_lane_tier, summarize_lane_tier
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    ts = "2026-12-15T01:00:00+00:00"
+    rows = [_entry(timestamp=ts, task_tier="light", cost_usd=1.0, billable_tokens=4), _entry(timestamp=ts, task_tier="light", cost_usd=0.5),
+            _entry(timestamp=ts, task_tier="complex"), _entry(timestamp=ts),
+            _entry(timestamp="2026-11-01T00:00:00+00:00", task_tier="light", cost_usd=99.0)]  # outside window
+    s = summarize_lane_tier(rows, 7, now=now, tz=timezone.utc)
+    assert s[("claude_code", "light")] == {"runs": 2, "tokens": 20, "usd": 1.5, "unpriced": 0, "billable": 4, "billable_runs": 1}
+    assert s[("claude_code", "complex")]["unpriced"] == 1 and s[("claude_code", "?")]["runs"] == 1
+    out = format_lane_tier(s, 7, {"claude_code": 2})
+    assert "2.0%+" in out  # 4 billable / 2 per % = 2.0%, partial: one of two light rows has no billable count
+    assert "n/a" in out and "$" not in out  # the complex and ? rows have no billable tokens at all
+    assert "n/a" in format_lane_tier(s, 7)
+
+
+def test_pinned_turn_logs_a_tier_without_changing_the_caps_tier() -> None:
+    from types import SimpleNamespace
+
+    from rat import turn_plan
+
+    decision = SimpleNamespace(runtimes=[], triaged_local=False, reason="pinned", task_tier="")
+    base = dict(agent="agy-gemini", full_prompt="p", workdir=Path("."), model=None, use_worktree=False, conv_id=None,
+                decision=decision, tc=SimpleNamespace(base_ctx=0, rotation_saved_tokens=0), ladder_plan=None,
+                ctx_decision=None, turn_id="t", role="primary", mode="build", effort=None, state=SimpleNamespace(),
+                warm_key="k", default_timeout=60.0)
+    meta = turn_plan.build_exec_kwargs(**base, user_prompt="what is a mutex?")["call_meta"]
+    assert meta["task_tier"] == "" and meta["logged_tier"] in ("light", "routine", "complex")
+    ladder = SimpleNamespace(tier="complex", reason="r", cap_tokens=1, max_model_calls=1)
+    assert turn_plan.build_exec_kwargs(**{**base, "ladder_plan": ladder})["call_meta"]["logged_tier"] == "complex"
+
+
+def test_lane_report_shows_5h_and_7d_windows_with_reset_times() -> None:
+    from types import SimpleNamespace
+
+    from rat.cost_report import format_lane_tier, lane_windows
+
+    now = 1_000_000.0
+    limits = {"agy-claude": {"five_hour_rem": 70, "five_hour_resets_at": now + 3600, "seven_day_rem": 90,
+                             "seven_day_resets_at": now + 86400},
+              "agy-gemini": {"five_hour_rem": 50, "updated_at": now - 3600}}  # no printed reset: reading time + 5h
+    quota = {"agy-claude": (88.0, 65.0), "agy-gemini": (4.0, 50.0)}
+    store = SimpleNamespace(read_agy_limits=lambda: limits, effective_agy_quota=lambda lane: quota[lane])
+    w = lane_windows(store, now=now)
+    assert w["agy-claude"]["h5_used"] == 35.0 and w["agy-claude"]["d7_used"] == 12.0
+    assert w["agy-gemini"]["h5_reset"] == now - 3600 + 5 * 3600 and w["agy-gemini"]["d7_reset"] is None
+    out = format_lane_tier({("agy-claude", "light"): {"runs": 1, "tokens": 5, "usd": 0.0, "unpriced": 1}}, 7, windows=w, now=now)
+    assert "5h 35% used, resets" in out and "7d 12% used, resets" in out
+    assert "agy-gemini" in out and "7d 96% used" in out
+
+
+def test_burn_report_ranks_conversations_by_share() -> None:
+    from rat.cost_report import format_burn, top_burners
+
+    p = "/b/{}/.system_generated/logs/transcript.jsonl"
+    s = top_burners({"gemini": {p.format("aaa"): 900, p.format("bbb"): 100}, "claude": {}}, n=1)
+    assert s["gemini"]["top"] == [("aaa", 900)] and s["gemini"]["convs"] == 2
+    out = format_burn(s)
+    assert "aaa" in out and "90.0%" in out and "claude: no conversations" in out
+
+
+def test_claude_share_and_window_in_lane_report(tmp_path: Path) -> None:
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from rat.cost_report import claude_window, format_lane_tier, summarize_claude_share, summarize_lane_tier
+
+    now_dt = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    now_ts = now_dt.timestamp()
+    ts = "2026-12-18T00:00:00+00:00"
+    rows = [
+        _entry(timestamp=ts, model="opus", cost_usd=3.0),
+        _entry(timestamp=ts, model="sonnet", cost_usd=1.0),
+        RunLogEntry(task_id="g", agent="agy-gemini", version="", budget={}, tokens=1000, seconds=1.0,
+                    verdict="verified", raw_log_paths=[], timestamp=ts, model="g", billable_tokens=200),
+    ]
+    share = summarize_claude_share(rows, 7, now=now_dt, tz=timezone.utc)
+    assert share["opus"]["share"] == 0.75 and share["sonnet"]["share"] == 0.25
+
+    cl_file = tmp_path / "claude_limits.json"
+    cl_file.write_text(json.dumps({"five_hour_resets_at": now_ts + 3600, "seven_day_resets_at": now_ts - 10}))
+    store = SimpleNamespace(read_claude_limits=lambda: (21.0, 60.0), cfg=SimpleNamespace(claude_limits_file=cl_file))
+    cw = claude_window(store, now=now_ts)
+    assert cw["claude_code"]["h5_used"] == 79.0 and cw["claude_code"]["d7_used"] == 40.0
+    assert cw["claude_code"]["h5_reset"] == now_ts + 3600 and cw["claude_code"]["d7_reset"] is None
+
+    s = summarize_lane_tier(rows, 7, now=now_dt, tz=timezone.utc)
+    out = format_lane_tier(s, 7, windows=cw, now=now_ts, claude_share=share)
+    assert "claude_code" in out and "$" not in out
+    assert "opus 75% (1 runs) | sonnet 25% (1 runs)" in out
+    assert "5h 79% used, resets" in out and "7d 40% used" in out
+
+
+def test_cmd_cost_lanes_wires_claude_share_and_window(tmp_path: Path, capsys) -> None:
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from rat.commands.cmd_routing import _cmd_cost
+    from rat.runlog import append_entry
+
+    now_ts = datetime.now(timezone.utc).timestamp()
+    runlog = tmp_path / "runlog.jsonl"
+    append_entry(runlog, _entry(timestamp=datetime.now(timezone.utc).isoformat(), model="opus", cost_usd=2.0))
+    cl_file = tmp_path / "claude_limits.json"
+    cl_file.write_text(json.dumps({"five_hour_resets_at": now_ts + 3600}))
+    store = SimpleNamespace(
+        read_agy_limits=lambda: {},
+        read_claude_limits=lambda: (80.0, 90.0),
+        cfg=SimpleNamespace(claude_limits_file=cl_file),
+    )
+    ctx = SimpleNamespace(engine=SimpleNamespace(cfg=SimpleNamespace(runlog_file=runlog), store=store))
+    _cmd_cost("/cost lanes 7", ctx)
+    out = capsys.readouterr().out
+    assert "opus 100% (1 runs)" in out
+    assert "5h 20% used" in out and "7d 10% used" in out
+    assert "$" not in out

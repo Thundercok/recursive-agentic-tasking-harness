@@ -80,6 +80,10 @@ class WakeupConfig:
         return self.state_dir / "agy_limits.json"
 
     @property
+    def prices_file(self) -> Path:
+        return self.state_dir / "prices.json"
+
+    @property
     def claude_limits_file(self) -> Path:
         return self.state_dir / "claude_limits.json"
 

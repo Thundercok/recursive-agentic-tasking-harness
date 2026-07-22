@@ -23,6 +23,8 @@ import threading
 import time
 
 _watchers: dict[int, subprocess.Popen] = {}
+_owners: dict[int, str] = {}  # agent pid -> the chat (session key) whose worker thread started it
+_owning = threading.local()
 _lock = threading.Lock()
 
 TERM_GRACE_S = 4.0
@@ -59,6 +61,10 @@ def popen(args, **kw) -> subprocess.Popen:
                 merged = {**merged, **job_env}
             kw["env"] = merged
     child = subprocess.Popen(args, **kw)
+    owner = getattr(_owning, "key", None)
+    if owner:
+        with _lock:
+            _owners[child.pid] = owner
     token = start_token(child.pid)
     if not token:
         return child                    # already gone, or unreadable: nothing to watch
@@ -73,6 +79,28 @@ def popen(args, **kw) -> subprocess.Popen:
     with _lock:
         _watchers[child.pid] = watcher
     return child
+
+
+def run_owned(key: str, fn):
+    """Wrap a thread target so every agent process it starts is recorded under `key` (a chat's session key)."""
+    def _run(*args, **kw):
+        _owning.key = key
+        try:
+            return fn(*args, **kw)
+        finally:
+            _owning.key = None
+    return _run
+
+
+def owners() -> dict[int, str]:
+    with _lock:
+        return dict(_owners)
+
+
+def forget_owners(pids) -> None:
+    with _lock:
+        for pid in pids:
+            _owners.pop(pid, None)
 
 
 def release(child: subprocess.Popen | None) -> None:

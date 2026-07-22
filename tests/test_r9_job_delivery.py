@@ -55,3 +55,23 @@ def test_chat_turn_spawns_carry_job_env(tmp_path: Path, monkeypatch):
         pass
     assert seen["RAT_JOB_CHAT"] == "c9" and seen["RAT_JOB_OWNER"] == str(os.getpid())
     assert "rat.jobs run" in seen["hint"]
+
+
+def test_user_is_told_a_job_started_is_running_and_finished(tmp_path: Path):
+    proj = tmp_path / "p"
+    proj.mkdir()
+    eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
+    em = ExecutionManager(eng, SessionManager(eng.store))
+    jdir = tmp_path / "state" / "jobs"
+    jdir.mkdir(parents=True)
+    (jdir / "j2.json").write_text(json.dumps({
+        "id": "j2", "command": "make test", "cwd": str(proj), "project": str(proj.resolve()), "chat_id": "c1",
+        "owner": 0, "log": str(jdir / "j2.log"), "started": time.time(), "status": "running", "pid": os.getpid(),
+        "exit_code": None}))
+    assert [r["id"] for r in em.running_jobs(proj, "c1")] == ["j2"]
+    assert em.running_jobs(proj, "other") == []
+    assert em.announce_started_jobs() == 1
+    assert em.announce_started_jobs() == 0  # once only
+    ev = em.event_queue.get(timeout=5)
+    assert ev.job_id == "j2" and ev.state == "started"
+    assert "j2 running" in jobs.describe_running(em.running_jobs(proj, "c1")[0])

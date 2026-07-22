@@ -1,10 +1,13 @@
 """Local zero-quota adapter for Ollama (`ollama run <model>`)."""
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from rat import lifeline
@@ -32,6 +35,40 @@ def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
             pass  # the CLI exited before reading it; its exit code and stderr say why
 
     threading.Thread(target=_write, daemon=True).start()
+
+
+def prewarm_ollama(
+    model: str = "qwen3:4b-instruct",
+    *,
+    keep_alive: str = "15m",
+    timeout: float = 15.0,
+    endpoint: str = "http://127.0.0.1:11434/api/generate",
+) -> bool:
+    """Load `model` into Ollama's memory without generating tokens. Best-effort; returns True on 200."""
+    if not model or shutil.which("ollama") is None:
+        return False
+    payload = json.dumps({"model": model, "prompt": "", "stream": False, "keep_alive": keep_alive}).encode("utf-8")
+    req = urllib.request.Request(endpoint, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
+
+
+def prewarm_ollama_async(model: str = "qwen3:4b-instruct", *, keep_alive: str = "15m") -> threading.Thread | None:
+    """Prewarm `model` in a daemon thread so interactive startup never blocks."""
+    if not model or shutil.which("ollama") is None:
+        return None
+    t = threading.Thread(
+        target=prewarm_ollama,
+        args=(model,),
+        kwargs={"keep_alive": keep_alive},
+        name="rat-ollama-prewarm",
+        daemon=True,
+    )
+    t.start()
+    return t
 
 
 class OllamaAdapter(AgentAdapter):

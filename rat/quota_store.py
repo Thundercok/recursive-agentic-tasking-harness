@@ -116,11 +116,31 @@ ETA_WINDOW_S = 90 * 60  # pace is measured over the last 90 minutes
 ETA_MIN_SPAN_S = 120
 _SAMPLES_KEPT = 60
 _IDE_SCAN_TTL_S = 30.0  # seconds a transcript scan stays fresh enough for routing
+_RAT_CONVS_KEPT = 256  # recent RAT-metered agy conversation_ids excluded from IDE delta scan
 
 
-def _ide_delta(baseline: dict, current: dict[str, int]) -> int:
-    """IDE tokens spent since `baseline` (per-transcript totals from an earlier scan)."""
-    return sum(max(0, tok - int(baseline.get(fp, 0))) for fp, tok in current.items())
+def _conv_id_from_transcript(fp: str) -> str:
+    """Extract `<conversation_id>` from `.../brain/<conversation_id>/.system_generated/logs/transcript.jsonl`."""
+    parts = Path(fp).parts
+    return parts[-4] if len(parts) >= 4 else ""
+
+
+def _rat_conv_ids(entry: dict) -> list[str]:
+    raw = entry.get("rat_conversations")
+    return [c for c in raw if isinstance(c, str) and c] if isinstance(raw, list) else []
+
+
+def _ide_delta(
+    baseline: dict,
+    current: dict[str, int],
+    exclude_conversations: set[str] | frozenset[str] = frozenset(),
+) -> int:
+    """IDE tokens spent since `baseline`, skipping conversations already metered by RAT."""
+    return sum(
+        max(0, tok - int(baseline.get(fp, 0)))
+        for fp, tok in current.items()
+        if not exclude_conversations or _conv_id_from_transcript(fp) not in exclude_conversations
+    )
 
 
 class QuotaCache:
@@ -228,10 +248,11 @@ class QuotaCache:
             tpp_7d = int(prev.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D)
             tpp_5h = int(prev.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H)
             spent = int(prev.get("spent_tokens") or 0)
+            prev_convs = _rat_conv_ids(prev)
             c_map, g_map = self._scan_ide_tokens_uncached()  # calibration baseline: never a memoized scan
             ide_baseline = c_map if lane == "agy-claude" else g_map
             if isinstance(prev.get("ide_baseline"), dict):
-                spent += _ide_delta(prev["ide_baseline"], ide_baseline)  # the observed drop includes IDE spend
+                spent += _ide_delta(prev["ide_baseline"], ide_baseline, set(prev_convs))  # the observed drop includes IDE spend
 
             prev_7d = prev.get("seven_day_rem")
             if isinstance(prev_7d, (int, float)) and spent >= 50_000 and prev_7d > new_7d:
@@ -248,13 +269,15 @@ class QuotaCache:
                 "ide_baseline": ide_baseline,
                 "updated_at": int(time.time()),
             }
+            if prev_convs:
+                entry["rat_conversations"] = prev_convs[-_RAT_CONVS_KEPT:]
             if new_5h is not None:
                 entry["five_hour_rem"] = new_5h
             elif isinstance(prev_5h, (int, float)):
                 # Only the week was given: carry the 5h window as it stands now (spend since the last
                 # reading included) and keep the time it reopens, rather than its stale starting value.
                 now = int(time.time())
-                _, eff_5h = self.effective_agy_quota(lane)
+                _, eff_5h = self._effective_from_entry(lane, prev)
                 entry["five_hour_rem"] = round(eff_5h, 2) if eff_5h is not None else int(prev_5h)
                 h5_end = prev.get("five_hour_resets_at")
                 if not isinstance(h5_end, (int, float)) and prev.get("updated_at"):
@@ -314,7 +337,13 @@ class QuotaCache:
             data["_credits"] = {"remaining": max(0, int(remaining)), "spent_tokens": 0, "updated_at": int(time.time())}  # type: ignore[assignment]
             atomic_write_json(self.cfg.agy_limits_file, data)
 
-    def record_agy_usage(self, lane: str, tokens: int | None) -> None:
+    def record_agy_usage(
+        self,
+        lane: str,
+        tokens: int | None,
+        *,
+        conversation_id: str | None = None,
+    ) -> None:
         with file_lock(self.cfg.agy_limits_file):
             if not tokens or tokens <= 0 or lane not in ("agy-claude", "agy-gemini"):
                 return
@@ -322,10 +351,15 @@ class QuotaCache:
             entry = data.get(lane)
             if not isinstance(entry, dict):
                 return
+            if conversation_id:
+                convs = _rat_conv_ids(entry)
+                if conversation_id not in convs:
+                    convs.append(conversation_id)
+                entry["rat_conversations"] = convs[-_RAT_CONVS_KEPT:]
             if self._roll_agy_windows(lane, entry, int(time.time())):
                 data[lane] = entry
                 atomic_write_json(self.cfg.agy_limits_file, data)
-            d7_before, _ = self.effective_agy_quota(lane)
+            d7_before, _ = self._effective_from_entry(lane, entry)
             entry["spent_tokens"] = int(entry.get("spent_tokens") or 0) + int(tokens)
             data[lane] = entry
             # If lane is already at 0% included quota, overflow burns AI Credits
@@ -352,7 +386,7 @@ class QuotaCache:
         if isinstance(entry.get("ide_baseline"), dict):
             c_map, g_map = self._scan_ide_tokens_uncached()
             ide_now = c_map if lane == "agy-claude" else g_map
-            spent += _ide_delta(entry["ide_baseline"], ide_now)  # IDE spend since the baseline counts too
+            spent += _ide_delta(entry["ide_baseline"], ide_now, set(_rat_conv_ids(entry)))  # IDE spend since the baseline counts too
         tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
         if week_over:
             entry["seven_day_rem"] = 100
@@ -377,20 +411,16 @@ class QuotaCache:
         entry["spent_tokens"] = 0
         return True
 
-    def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:
-        data = self.read_agy_limits()
-        entry = data.get(lane)
-        if not isinstance(entry, dict):
-            return None, None
+    def _effective_from_entry(self, lane: str, entry: dict) -> tuple[float | None, float | None]:
         base_7d = entry.get("seven_day_rem")
         base_5h = entry.get("five_hour_rem")
         spent = int(entry.get("spent_tokens") or 0)
 
-        # Auto-sync delta tokens spent in Antigravity IDE since calibration watermark
+        # Auto-sync delta tokens spent in external Antigravity IDE/CLI sessions since calibration watermark
         ide_base = entry.get("ide_baseline")
         if isinstance(ide_base, dict):
             c_map, g_map = self._scan_ide_tokens()
-            spent += _ide_delta(ide_base, c_map if lane == "agy-claude" else g_map)
+            spent += _ide_delta(ide_base, c_map if lane == "agy-claude" else g_map, set(_rat_conv_ids(entry)))
 
         tpp_7d = max(1, int(entry.get("tokens_per_pct_7d") or DEFAULT_TOKENS_PER_PCT_7D))
         tpp_5h = max(1, int(entry.get("tokens_per_pct_5h") or DEFAULT_TOKENS_PER_PCT_5H))
@@ -415,6 +445,13 @@ class QuotaCache:
             else:
                 eff_5h = max(0.0, min(100.0, float(base_5h) - (spent / tpp_5h)))
         return eff_7d, eff_5h
+
+    def effective_agy_quota(self, lane: str) -> tuple[float | None, float | None]:
+        data = self.read_agy_limits()
+        entry = data.get(lane)
+        if not isinstance(entry, dict):
+            return None, None
+        return self._effective_from_entry(lane, entry)
 
     # ── Run-out time: recent samples give the pace ──────────────────────────
 

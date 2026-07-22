@@ -225,6 +225,23 @@ def load_project_instructions(workdir: Path, max_chars: int = 2400) -> str:
     return ""
 
 
+GLOBAL_INSTRUCTIONS_FILE = Path(".rat") / "instructions.md"
+
+
+def load_global_instructions(home: Path | None = None, max_chars: int = 1200) -> str:
+    """Load `~/.rat/instructions.md`, the standing instructions for every project. Empty when the file is absent."""
+    try:
+        cand = (home or Path.home()) / GLOBAL_INSTRUCTIONS_FILE
+        text = cand.read_text(encoding="utf-8", errors="replace").strip() if cand.is_file() else ""
+    except (OSError, RuntimeError):
+        return ""
+    if not text:
+        return ""
+    if len(text) > max_chars:
+        text = text[:max_chars].rstrip() + "\n... [truncated]"
+    return f"[GLOBAL INSTRUCTIONS (~/.rat/instructions.md)]\n{text}\n[/GLOBAL INSTRUCTIONS]"
+
+
 def assemble_cache_stable_prompt(
     *,
     reply_style: str = "",

@@ -31,6 +31,7 @@ def test_explore_hint_in_system_prompt(tmp_path, monkeypatch):
 def _engine(tmp_path, monkeypatch):
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.setenv("RAT_FIX_CHECK", "0")
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "0")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent", lambda prompt="", preferred=None, **_kw: RouteDecision("claude", "t", ()))
     return eng
@@ -93,3 +94,21 @@ def test_failure_streak_can_be_disabled(tmp_path, monkeypatch):
     monkeypatch.setenv("RAT_FAIL_STREAK", "0")
     out = _fail_run(_engine(tmp_path, monkeypatch), tmp_path, monkeypatch, 4)
     assert out[-1] == "conv-old"
+
+
+def test_capped_turn_continues_itself_then_stops(tmp_path, monkeypatch):
+    eng = _engine(tmp_path, monkeypatch)
+    monkeypatch.delenv("RAT_AUTO_CONTINUE", raising=False)
+    prompts: list[str] = []
+
+    def fake_once(agent, prompt, conversation_id=None, **_kw):
+        prompts.append(prompt)
+        capped = len(prompts) < 3  # the third round finishes
+        res = AgentResult(stdout="ok", stderr="", exit_code=1 if capped else 0, diff="", agent_name=agent,
+                          stopped_reason="turn_cap" if capped else None)
+        return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"part {len(prompts)}")
+
+    monkeypatch.setattr(eng, "execute_once", fake_once)
+    st = eng.store.load_state()
+    out = eng.execute_chat_turn("t1", tmp_path, "c1", st, pinned_agent="claude", extract_state=False)
+    assert len(prompts) == 3 and out.result.stopped_reason is None

@@ -99,10 +99,7 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
             elif d7_rem is not None or h5_rem is not None:
                 note = f"7d {d7_rem:.0f}% · 5h {h5_rem:.0f}%" if (d7_rem is not None and h5_rem is not None) else "ready"
         elif name == "gemini":
-            if os.environ.get("RAT_DEV_GEMINI_URL"):
-                healthy = True
-                note = "stub / dev proxy"
-            elif not _gemini_signed_in():
+            if not _gemini_signed_in():
                 healthy = False
                 note = "needs GEMINI_API_KEY or a `gemini` sign-in"
         elif name == "ollama":

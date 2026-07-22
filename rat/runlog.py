@@ -36,6 +36,8 @@ class RunLogEntry:
     cost_usd: float | None = None  # provider-billed dollars for this call (Claude only; None when not reported)
     chat_key: str = ""  # project:chat the call belongs to; "" for rows written before this field
     context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by context reset
+    cost_source: str = ""  # where cost_usd came from: provider (CLI billed it) | table (prices.json estimate) | ""
+    billable_tokens: int | None = None  # uncached-equivalent burn (cache reads at 0.1x): what the quota counts; `tokens` is the raw total
 
     def with_timestamp(self) -> RunLogEntry:
         if self.timestamp:

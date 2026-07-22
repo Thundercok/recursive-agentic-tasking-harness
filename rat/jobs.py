@@ -197,6 +197,21 @@ def _lost(record: dict) -> bool:
     return time.time() - float(record.get("started") or 0) > START_GRACE_S
 
 
+def running(jobs_dir: Path, chat_id: str | None = None) -> list[dict]:
+    """Jobs whose command is still running (not lost, not finished), oldest first; one chat's if `chat_id` is given."""
+    out = [r for r in map(_read, jobs_dir.glob("*.json")) if r and r.get("status") == "running" and not _lost(r)]
+    if chat_id is not None:
+        out = [r for r in out if r.get("chat_id") == chat_id]
+    return sorted(out, key=lambda r: float(r.get("started") or 0))
+
+
+def describe_running(record: dict) -> str:
+    """'job a1b2c3d4 running 2m 10s · make test' for the line above the prompt."""
+    secs = int(max(0.0, time.time() - float(record.get("started") or 0)))
+    mins, sec = divmod(secs, 60)
+    return f"job {record['id']} running {f'{mins}m ' if mins else ''}{sec}s · {str(record.get('command'))[:60]}"
+
+
 def claim_finished(jobs_dir: Path) -> list[dict]:
     """Finished jobs this process should report, each returned exactly once."""
     out: list[dict] = []
