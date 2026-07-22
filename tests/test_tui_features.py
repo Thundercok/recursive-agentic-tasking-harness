@@ -84,7 +84,7 @@ def test_emit_tool_hook_backward_compatible_and_greyed_live_lines() -> None:
 
     line = format_live_tool_line(ToolEvent("k", 1, "edit", "src/app.py", 0, False, 0.1, ins=12, dels=3), 100)
     plain = _ANSI_VIS_RE.sub("", line)
-    assert "✎ edit src/app.py +12 -3" in plain
+    assert "✎ Editing src/app.py +12 -3" in plain
     assert C_MUTED in line or C_FAINT in line or C_RULE in line
 
 
@@ -104,7 +104,7 @@ def test_shell_event_view_closes_live_rail_before_reply(env_ctx: CommandContext,
     view.drain_events(skey, out.append)
     view._emit_block(skey, "All **done**.", True, out.append)
     joined = "\n".join(out)
-    assert "✎ edit foo.py +4 -1" in _ANSI_VIS_RE.sub("", joined)
+    assert "✎ Editing foo.py +4 -1" in _ANSI_VIS_RE.sub("", joined)
     assert "╰─" in _ANSI_VIS_RE.sub("", joined)
 
 

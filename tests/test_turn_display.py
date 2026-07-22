@@ -68,7 +68,7 @@ def test_live_mode_prints_each_tool_as_it_happens() -> None:
     out: list[str] = []
     v.runtime.event_queue.put(_tool(1))
     v.drain_events("s", out.append)
-    assert "│ $ cmd" in _ANSI.sub("", "".join(out))  # visible before the turn produces any text
+    assert "│ $ Executing cmd" in _ANSI.sub("", "".join(out))  # visible before the turn produces any text
 
     txt = _run(v, [
         _edit(2, "rat/engine.py"),
@@ -76,7 +76,7 @@ def test_live_mode_prints_each_tool_as_it_happens() -> None:
         _tool(3),
         ParagraphEvent("s", "## Result\n\nAll good."),
     ])
-    assert "│ ✎ edit rat/engine.py" in txt
+    assert "│ ✎ Editing rat/engine.py" in txt
     assert "│ ⋯ Zsh is expanding the globs" in txt  # narration becomes a caption above the next tool
     assert "Ran " not in txt  # no summary line: the steps are already on screen
     assert "All good." in txt
@@ -104,7 +104,7 @@ def test_live_read_line_keeps_the_path_and_dims_the_line_range() -> None:
     from rat.ui.theme import C_MUTED
 
     raw = format_live_tool_line(ToolEvent("s", 1, "read", "rat/models.py:180-245", 0, False, 1.0), 100)
-    assert _ANSI.sub("", raw) == "  │ · read rat/models.py:180-245"
+    assert _ANSI.sub("", raw) == "  │ · Reading rat/models.py:180-245"
     assert f"{C_MUTED}:180-245" in raw
 
 
@@ -136,3 +136,81 @@ def test_finished_turn_shows_box_and_sets_pending_ask(tmp_path) -> None:
     assert "Proxy is stale." in txt and "<ask>" not in txt
     assert "YOU DECIDE" in txt and "1 Yes, run it" in txt and "press 1–2" in txt
     assert v.pending_ask["s"].options == ["Yes, run it", "No"]
+
+
+def test_topic_shift_offers_non_blocking_choice_once_per_window(tmp_path) -> None:
+    from rat.adapters.base import AgentResult
+    from rat.outcomes import TurnOutcome
+    from rat.runtime import TurnFinishedEvent
+    from rat.verifier import VerificationReport
+
+    turns = [object()] * 6
+
+    class FakeStore:
+        def load_turns(self, _proj, chat_id=""):
+            return turns
+
+    class FakeEngine:
+        store = FakeStore()
+
+        def assess_chat_health(self, _turns):
+            return type("H", (), {"syndrome": "topic_shift"})()
+
+    v = _view()
+    v.engine = FakeEngine()
+    v.sessions = type("S", (), {"list_queue": lambda *_a: []})()
+    out = TurnOutcome("t", AgentResult("", "", 0, "", wall_seconds=1.0, agent_name="agy-gemini"),
+                      VerificationReport("verified", []), tmp_path, "Done.")
+    ev = TurnFinishedEvent("s", tmp_path, "c1", "t", out, False, None, False)
+
+    lines: list[str] = []
+    v._set_pending_ask(ev)
+    v._emit_finished(ev, lines.append)
+    txt = _ANSI.sub("", "".join(lines))
+    assert "Topic shifted mid-chat" in txt
+    assert v.pending_ask["s"].options == ["/sub", "/new", "stay here"]
+    assert v.pending_ask["s"].recommended == 0
+
+    # Immediate next turn does not nag again.
+    turns.append(object())
+    v._set_pending_ask(ev)
+    assert "s" not in v.pending_ask
+
+    # After 6 more turns, it re-arms cleanly if still shifted.
+    turns.extend([object()] * 5)
+    v._set_pending_ask(ev)
+    assert v.pending_ask["s"].options == ["/sub", "/new", "stay here"]
+
+
+def test_explicit_ask_takes_precedence_over_topic_shift(tmp_path) -> None:
+    from rat.adapters.base import AgentResult
+    from rat.outcomes import TurnOutcome
+    from rat.runtime import TurnFinishedEvent
+    from rat.verifier import VerificationReport
+
+    class FakeStore:
+        def load_turns(self, _proj, chat_id=""):
+            return [object()] * 6
+
+    class FakeEngine:
+        store = FakeStore()
+
+        def assess_chat_health(self, _turns):
+            return type("H", (), {"syndrome": "topic_shift"})()
+
+    v = _view()
+    v.engine = FakeEngine()
+    v.sessions = type("S", (), {"list_queue": lambda *_a: []})()
+    reply = "Done.\n\n<ask>\nShip it?\n1. Yes *\n2. No\n</ask>"
+    out = TurnOutcome("t", AgentResult("", "", 0, "", wall_seconds=1.0, agent_name="agy-gemini"),
+                      VerificationReport("verified", []), tmp_path, reply)
+    ev = TurnFinishedEvent("s", tmp_path, "c1", "t", out, False, None, False)
+
+    lines: list[str] = []
+    v._set_pending_ask(ev)
+    v._emit_finished(ev, lines.append)
+    txt = _ANSI.sub("", "".join(lines))
+    assert "Ship it?" in txt
+    assert "Topic shifted mid-chat" not in txt
+    assert v.pending_ask["s"].options == ["Yes", "No"]
+    assert not getattr(v, "topic_shift_prompted", {})

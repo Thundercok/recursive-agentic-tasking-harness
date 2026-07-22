@@ -1,6 +1,7 @@
 """Run one agent call: pick model and effort, build the adapter, send it cold or through the warm pool."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -14,12 +15,22 @@ _CLAUDE = ("claude", "claude_code")
 
 def resolve_model_effort(
     cfg: WakeupConfig, agent: str, model: str | None, effort: str | None, cheap_agy_model: Callable[[], str],
+    task_tier: str | None = None,
 ) -> tuple[str | None, str | None]:
     eff_model = model or (cfg.local_model if agent == "ollama" else (cheap_agy_model() if agent == "agy-cheap" else None))
+    tier = (task_tier or "").strip().lower()
     if not eff_model and agent in _CLAUDE:
         eff_model = claude_default_model()  # unpinned Claude turns defaulted to Opus: 60% of spend
+    if (
+        agent in _CLAUDE
+        and eff_model
+        and eff_model.lower().startswith("opus")
+        and tier in ("light", "routine")
+        and os.environ.get("RAT_ALLOW_ROUTINE_OPUS", "0").strip().lower() in ("0", "false", "no", "off", "")
+    ):
+        eff_model = "sonnet"
     if not effort and agent in _CLAUDE:
-        effort = claude_default_effort()
+        effort = claude_default_effort(tier or None)
     return eff_model, effort
 
 

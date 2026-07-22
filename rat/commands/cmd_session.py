@@ -11,7 +11,7 @@ from rat.commands.helpers import _short_cwd_for, typed_path
 from rat.ui.theme import _pad
 from rat.commands.pickers import pick_and_switch_session, pick_project
 from rat.commands.types import CommandContext, CommandResult
-from rat.ledger import StateEvent
+from rat.ledger import StateEvent, replay_ledger
 from rat.runlog import read_entries
 from rat.session import session_key
 from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi
@@ -307,6 +307,204 @@ def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+def _parse_observe_args(raw: str) -> tuple[bool, int, str, str]:
+    """Parse `[--sync] [-n <count>] <project> [chat]` for `/observe`."""
+    tokens = raw.split()
+    sync = False
+    limit = 3
+    pos: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--sync":
+            sync = True
+        elif tok == "-n" and i + 1 < len(tokens):
+            try:
+                limit = max(1, min(20, int(tokens[i + 1])))
+                i += 1
+            except ValueError:
+                pos.append(tok)
+        elif tok.startswith("-n") and tok[2:].isdigit():
+            limit = max(1, min(20, int(tok[2:])))
+        else:
+            pos.append(tok)
+        i += 1
+    proj_q = pos[0] if pos else ""
+    chat_q = " ".join(pos[1:]).strip() if len(pos) > 1 else ""
+    return sync, limit, proj_q, chat_q
+
+
+@command("/observe", args=("/observe",))
+def _cmd_observe(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Read-only snapshot of another project's chat; `--sync` saves a short fact to this chat's ledger."""
+    store = ctx.engine.store
+    raw = line[len("/observe"):].strip()
+    sync, limit, proj_q, chat_q = _parse_observe_args(raw)
+    if not proj_q:
+        print(f"{C_MUTED}  usage: /observe [--sync] [-n 3] <project> [chat]{RESET}")
+        return CommandResult()
+
+    proj = store.resolve_project(proj_q, ctx.sessions.state)
+    if proj is None:
+        print(f"{C_MUTED}  no project matches `{proj_q}` · /p lists known projects{RESET}")
+        return CommandResult()
+
+    chats = store.list_chats(proj)
+    if not chats:
+        print(f"{C_MUTED}  no open chats in `{proj.name}`{RESET}")
+        return CommandResult()
+
+    if chat_q:
+        qlow = chat_q.lower()
+        target = next(
+            (c for c in chats if c.chat_id.lower() == qlow or qlow in c.chat_id.lower() or qlow in c.title.lower()),
+            None,
+        )
+        if target is None:
+            print(f"{C_MUTED}  no chat matches `{chat_q}` in `{proj.name}`:{RESET}")
+            for c in chats[:8]:
+                print(f"    {C_ACCENT}{c.chat_id}{RESET} {C_MUTED}· {c.title[:48]} ({c.turns} turns){RESET}")
+            return CommandResult()
+    else:
+        target = chats[0]
+
+    turns = store.load_turns(proj, chat_id=target.chat_id, limit=limit)
+    total = store.turn_count(proj, chat_id=target.chat_id)
+    ledger = replay_ledger(store.load_ledger(proj, chat_id=target.chat_id))
+
+    ts = target.updated_at or "unknown"
+    print(f"  {BOLD}{proj.name}/{target.title}{RESET} {C_MUTED}· {target.chat_id} · {total} turns · {ts}{RESET}")
+    if not ledger.is_empty():
+        badge = ledger.badge()
+        if badge:
+            print(f"  {C_MUTED}ledger:{RESET} {badge}")
+        if ledger.open_tasks:
+            tasks_preview = ", ".join(list(ledger.open_tasks.keys())[:4])
+            more = f" +{len(ledger.open_tasks) - 4}" if len(ledger.open_tasks) > 4 else ""
+            print(f"  {C_MUTED}open:{RESET} {tasks_preview}{more}")
+    if turns:
+        start_idx = max(1, total - len(turns) + 1)
+        for offset, t in enumerate(turns):
+            p_txt = visible_controls(" ".join(collapse(t.prompt).split()))[:100]
+            r_txt = visible_controls(" ".join(collapse(t.response).split()))[:140]
+            agent_tag = f" ({t.agent})" if t.agent else ""
+            print(f"  {C_ACCENT}#{start_idx + offset}{RESET}{C_MUTED}{agent_tag}{RESET} > {p_txt}")
+            if r_txt:
+                print(f"    {r_txt}")
+    else:
+        print(f"  {C_MUTED}(no turns yet){RESET}")
+
+    if not chat_q and len(chats) > 1:
+        print(f"{C_MUTED}  +{len(chats) - 1} other chat(s) in {proj.name} · pass [chat] to pick one{RESET}")
+
+    if sync:
+        parts = [f"{proj.name}/{target.chat_id} ({total}t)"]
+        if ledger.open_tasks:
+            parts.append(f"open:{len(ledger.open_tasks)}")
+        if turns:
+            last = turns[-1]
+            lp = " ".join(collapse(last.prompt).split())[:55]
+            lr = " ".join(collapse(last.response).split())[:75]
+            parts.append(f"last: {lp} -> {lr}")
+        summary = " | ".join(parts)[:180]
+        turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
+        key = f"observe:{proj.name}:{target.chat_id}"
+        store.append_ledger_events(
+            ctx.cwd,
+            [StateEvent(turn_n, "fact", key, summary, "user")],
+            chat_id=ctx.chat_id,
+        )
+        print(f"{C_OK}  ✓ synced `{key}` into current chat ledger{RESET}")
+    return CommandResult()
+
+
+def _parse_send_args(raw: str) -> tuple[bool, str, str, str]:
+    """Parse `[--list] <project> [--chat|-c <chat>] <prompt>` for `/send`."""
+    tokens = raw.split()
+    list_only = False
+    chat_q = ""
+    rest: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--list" and not rest:
+            list_only = True
+        elif tok in ("--chat", "-c") and i + 1 < len(tokens) and not chat_q and rest:
+            chat_q = tokens[i + 1]
+            i += 1
+        else:
+            rest.append(tok)
+        i += 1
+    proj_q = rest[0] if rest else ""
+    prompt = " ".join(rest[1:]).strip() if len(rest) > 1 else ""
+    return list_only, proj_q, chat_q, prompt
+
+
+@command("/send", args=("/send",))
+def _cmd_send(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Queue a prompt into another project chat's locked file inbox (no cross-terminal races)."""
+    from rat import inbox
+
+    store = ctx.engine.store
+    raw = line[len("/send"):].strip()
+    list_only, proj_q, chat_q, prompt = _parse_send_args(raw)
+    if not proj_q or (not list_only and not prompt):
+        print(f"{C_MUTED}  usage: /send <project> [--chat <id|title>] <prompt>  ·  /send --list <project>{RESET}")
+        return CommandResult()
+
+    proj = store.resolve_project(proj_q, ctx.sessions.state)
+    if proj is None:
+        print(f"{C_MUTED}  no project matches `{proj_q}` · /p lists known projects{RESET}")
+        return CommandResult()
+
+    chats = store.list_chats(proj)
+    if not chats:
+        print(f"{C_MUTED}  no open chats in `{proj.name}`{RESET}")
+        return CommandResult()
+
+    if list_only:
+        found = 0
+        for c in chats:
+            pending = inbox.list_pending(store, proj, c.chat_id)
+            if not pending:
+                continue
+            found += len(pending)
+            print(f"  {C_ACCENT}{proj.name}/{c.chat_id}{RESET} {C_MUTED}· {c.title[:48]} ({len(pending)} pending){RESET}")
+            for msg in pending[:5]:
+                prev = " ".join(str(msg.get("prompt") or "").split())[:90]
+                print(f"    {msg.get('id', '?')} · {prev}")
+        if not found:
+            print(f"{C_MUTED}  no pending inbox messages in `{proj.name}`{RESET}")
+        return CommandResult()
+
+    if chat_q:
+        qlow = chat_q.lower()
+        target = next(
+            (c for c in chats if c.chat_id.lower() == qlow or qlow in c.chat_id.lower() or qlow in c.title.lower()),
+            None,
+        )
+        if target is None:
+            print(f"{C_MUTED}  no chat matches `{chat_q}` in `{proj.name}`:{RESET}")
+            for c in chats[:8]:
+                print(f"    {C_ACCENT}{c.chat_id}{RESET} {C_MUTED}· {c.title[:48]} ({c.turns} turns){RESET}")
+            return CommandResult()
+    else:
+        target = chats[0]
+
+    msg = inbox.enqueue(
+        store,
+        proj,
+        target.chat_id,
+        prompt,
+        from_project=ctx.cwd.resolve().name,
+        from_chat=ctx.chat_id,
+    )
+    n_pending = len(inbox.list_pending(store, proj, target.chat_id))
+    print(f"{C_OK}  ✓ queued {msg['id']} → {proj.name}/{target.title} ({target.chat_id}, {n_pending} pending){RESET}")
+    print(f"{C_MUTED}  runs automatically when that chat's rat terminal is idle · /observe {proj.name} {target.chat_id}{RESET}")
+    return CommandResult()
+
+
 @command("/unarchive")
 def _cmd_unarchive(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
@@ -471,23 +669,17 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/tree", args=("/tree",))
 def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     """Solve a task recursively: plan, split into sub-tasks, recurse, verify each leaf (`/tree <task>`)."""
-    from rat.recursive import RecursiveSolver, engine_callbacks
+    from rat.recursive import RecursiveSolver, engine_callbacks, task_event_bridge
 
     task = line[5:].strip()
     if not task:
         print(f"{C_MUTED}  usage: /tree <task>{RESET}")
         return CommandResult()
+    import threading
     import time
-    import uuid
 
-    from rat.recursive import TaskBudget
-
-    tree_id = f"tree-{uuid.uuid4().hex[:12]}"
-    budget = TaskBudget()  # measurement only: no aggregate cap, so existing /tree behaviour is unchanged
-    decide, run = engine_callbacks(
-        ctx.engine, ctx.cwd, budget=budget, turn_id=tree_id,
-        chat_key=f"{ctx.cwd}:{ctx.chat_id}",
-    )
+    cancel_event = threading.Event()
+    decide, run = engine_callbacks(ctx.engine, ctx.cwd, cancel_event=cancel_event)
     started: dict[int, float] = {}
     colors = {"done": C_OK, "failed": C_ERROR, "skipped": C_WARN}
     marks = {"done": "✓", "failed": "✗", "skipped": "⊘"}
@@ -520,9 +712,36 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
                 if len(text.splitlines()) > 6:
                     print(f"{C_MUTED}  {pad}    │ … {len(text.splitlines()) - 6} more line(s){RESET}")
 
-    solver = RecursiveSolver(decide, run, on_event=show)
+    runtime = getattr(ctx, "runtime", None)
+    event_q = getattr(runtime, "event_queue", None)
+    on_event = (
+        task_event_bridge(event_q, session_key(ctx.cwd, getattr(ctx, "chat_id", "")), also_call=show, quiet=True)
+        if event_q is not None
+        else show
+    )
+    solver = RecursiveSolver(decide, run, on_event=on_event, workdir=ctx.cwd, cancel_event=cancel_event)
     t0 = time.monotonic()
-    root = solver.solve(task)
+    outcome: list = []
+    errors: list[BaseException] = []
+
+    def _run_tree() -> None:
+        try:
+            outcome.append(solver.solve(task))
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=_run_tree, daemon=True)
+    worker.start()
+    while worker.is_alive():
+        try:
+            worker.join(timeout=0.1)
+        except KeyboardInterrupt:
+            if not cancel_event.is_set():
+                cancel_event.set()
+                print(f"\n{C_WARN}  ⊘ cancelling /tree…{RESET}", flush=True)
+    if errors:
+        raise errors[0]
+    root = outcome[0]
     nodes = list(root.walk())
     count = lambda s: sum(1 for n in nodes if n.status == s)  # noqa: E731
     leaves = [n for n in nodes if not n.planned]
@@ -532,15 +751,60 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
                else C_WARN if "[skip]" in ln or "[replaced]" in ln else C_MUTED)
         print(f"{col}  {ln}{RESET}")
     depth = max(n.depth for n in nodes)
-    color = C_OK if root.status == "done" else C_ERROR
+    color = C_OK if root.status == "done" else C_WARN if root.status == "skipped" else C_ERROR
     print(f"{color}  {root.status}{RESET}{C_MUTED} · {len(nodes)} tasks ({len(leaves)} leaves) · depth {depth} · "
           f"{count('done')} ok / {sum(1 for n in nodes if n.status == 'failed' and not n.replaced)} failed / {count('skipped')} skipped · replans {sum(n.replans for n in nodes)} · "
           f"{time.monotonic() - t0:.0f}s{RESET}")
-    print(f"{C_MUTED}  usage · planner {budget.planned_runs} agent runs / {budget.planned_tokens:,} reported tokens · "
-          f"execution {budget.executed_runs} agent runs / {budget.executed_tokens:,} reported tokens · "
-          f"{budget.unmetered_calls} calls without usage data · id {tree_id}{RESET}")
     if root.status != "done" and root.result:
         print(f"{C_ERROR}  why: {root.result[:200]}{RESET}")
+    return CommandResult()
+
+
+@command("/tasks", args=("/tasks",))
+def _cmd_tasks(line: str, ctx: CommandContext) -> CommandResult | None:
+    """Show the active-first task roster recorded from `/tree` (`/tasks [#id|goal]` for attempt history)."""
+    skey = session_key(ctx.cwd, getattr(ctx, "chat_id", ""))
+    tasks = getattr(ctx.view, "task_activity", {}).get(skey, {})
+    history = getattr(ctx.view, "task_history", {}).get(skey, {})
+    query = line[6:].strip() if line.startswith("/tasks") else ""
+    if not tasks:
+        print(f"{C_MUTED}  no tasks recorded for this chat yet — run /tree <task>{RESET}")
+        return CommandResult()
+    rank = {"pending": 0, "failed": 1, "skipped": 2, "done": 3}
+    marks = {"pending": "●", "failed": "✗", "skipped": "⊘", "done": "✓"}
+    colors = {"pending": C_ACCENT, "failed": C_ERROR, "skipped": C_WARN, "done": C_OK}
+
+    if query:
+        q = query.lower()
+        match = next(
+            (rec for rec in history.values() if rec.get("id", "").lower() == q or q in rec.get("goal", "").lower()),
+            None,
+        )
+        if match is None:
+            print(f"{C_MUTED}  no task matching '{query}'{RESET}")
+            return CommandResult()
+        print(f"\n{BOLD}  {match['id']} {match['goal'].splitlines()[0][:80]}{RESET} {C_MUTED}[{match['status']}]{RESET}")
+        for att in match.get("attempts", []):
+            col = colors.get(att.get("status", ""), C_MUTED)
+            mark = marks.get(att.get("status", ""), "·")
+            extra = [x for x in (att.get("event_kind"), att.get("failure_kind"), att.get("detail")) if x]
+            tail = f" {C_MUTED}· {' · '.join(extra)}{RESET}" if extra else ""
+            rep = f" {C_WARN}[replaced]{RESET}" if att.get("replaced") else ""
+            print(f"    #{att['attempt']} {col}{mark} {att.get('status', '')}{RESET}{rep}{tail}")
+        return CommandResult()
+
+    ordered = sorted(tasks.values(), key=lambda ev: (rank.get(ev.status, 4), ev.depth, ev.goal))
+    print(f"\n{BOLD}  tasks{RESET} {C_MUTED}({len(ordered)}){RESET}")
+    for ev in ordered:
+        pad = "  " * ev.depth
+        col = colors.get(ev.status, C_MUTED)
+        mark = marks.get(ev.status, "·")
+        rec = history.get(ev.goal)
+        id_lbl = f"{C_MUTED}{rec['id']}{RESET} " if rec and rec.get("id") else ""
+        att_n = len(rec.get("attempts", [])) if rec else 0
+        att_lbl = f" {C_MUTED}({att_n} attempts){RESET}" if att_n > 1 else ""
+        detail = f" {C_MUTED}· {ev.detail}{RESET}" if ev.detail else ""
+        print(f"  {pad}{col}{mark}{RESET} {id_lbl}{ev.goal.splitlines()[0][:80]}{att_lbl}{detail}")
     return CommandResult()
 
 

@@ -7,7 +7,8 @@ import shlex
 import subprocess
 from pathlib import Path
 from rat.style import C_ACCENT, C_ERROR, C_MUTED, RESET
-from rat.ui.text import diff_git_path
+from rat.commands.inline_view import show_inline
+from rat.ui.text import diff_git_path, file_kind, file_link
 
 _LINE_SUFFIX = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::\d+)?$")
 _HUNK_LINE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -60,12 +61,23 @@ def _system_opener() -> str:
     return "open" if sys.platform == "darwin" else "xdg-open"
 
 
+def opens_in_viewer(path: str, cwd: Path) -> bool:
+    """Documents, images and other binaries go to the system viewer: a text editor would show raw bytes."""
+    if file_kind(path):
+        return True
+    try:
+        with open(cwd / path, "rb") as fh:
+            return b"\0" in fh.read(8000)
+    except OSError:
+        return False
+
+
 def editor_command(target: str, cwd: Path) -> list[str]:
     """`$VISUAL`/`$EDITOR` (with +LINE for vi-family editors), else the system opener."""
     m = _LINE_SUFFIX.match(target)
     path, line = (m.group("path"), m.group("line")) if m and not (cwd / target).exists() else (target, None)
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ""
-    if not editor:
+    if not editor or opens_in_viewer(path, cwd):
         return [_system_opener(), path]
     cmd = shlex.split(editor)
     if line and Path(cmd[0]).name in {"vi", "vim", "nvim", "nano", "emacs", "hx", "micro", "kak"}:
@@ -102,6 +114,18 @@ def resolve_numbered_target(target: str, last_diff: str, cwd: Path) -> tuple[str
     return (f"{path}:{line}" if line else path), None
 
 
+_TERMINAL_EDITORS = frozenset({"vi", "vim", "nvim", "nano", "emacs", "hx", "micro", "kak"})
+
+
+def _launch_editor(cmd: list[str], cwd: Path) -> None:
+    """Terminal editors own the screen until they exit; GUI editors and the system opener return at once."""
+    if Path(cmd[0]).name in _TERMINAL_EDITORS:
+        subprocess.run(cmd, cwd=str(cwd), check=False)
+    else:
+        subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def run_open(arg: str, last_diff: str, cwd: Path) -> None:
     target, err = resolve_numbered_target(arg.strip(), last_diff, cwd)
     if err:
@@ -119,14 +143,19 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
         else:
             for i, f in enumerate(files[:20], start=1):
                 ln_tag = f":{hunk_lines[f]}" if f in hunk_lines else ""
-                print(f"  {C_ACCENT}{i:>2}{RESET}  {f}{ln_tag}")
-            pick = input("  open which? [number, 'a' for all, Enter to cancel] ").strip().lower()
+                print(f"  {C_ACCENT}{i:>2}{RESET}  {file_link(f, cwd / f)}{ln_tag}")
+            pick = input(f"  open which? [1-{min(20, len(files))}, a = all, Enter = cancel] ").strip().lower()
             if pick in ("a", "all"):
-                cmd = editor_command_many(files[:20], cwd, first_line=hunk_lines.get(files[0]))
+                text_files = [f for f in files[:20] if not opens_in_viewer(f, cwd)]
+                viewer_files = [f for f in files[:20] if opens_in_viewer(f, cwd)]
                 try:
-                    subprocess.run(cmd, cwd=str(cwd), check=False)
-                except FileNotFoundError:
-                    print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
+                    if text_files:
+                        cmd = editor_command_many(text_files, cwd, first_line=hunk_lines.get(text_files[0]))
+                        _launch_editor(cmd, cwd)
+                    for f in viewer_files:
+                        _launch_editor([_system_opener(), f], cwd)
+                except FileNotFoundError as exc:
+                    print(f"{C_ERROR}  editor not found: {exc.filename} (set $EDITOR){RESET}")
                     return
                 print(f"{C_MUTED}  back in RAT · {len(files[:20])} files{RESET}")
                 return
@@ -134,9 +163,12 @@ def run_open(arg: str, last_diff: str, cwd: Path) -> None:
                 return
             f_pick = files[int(pick) - 1]
             target = f"{f_pick}:{hunk_lines[f_pick]}" if f_pick in hunk_lines else f_pick
+    path_only = target if (cwd / target).exists() else target.rsplit(":", 1)[0]
+    if (cwd / path_only).is_file() and show_inline(cwd / path_only):  # docx text, or an image in iTerm2/WezTerm
+        return
     cmd = editor_command(target, cwd)
     try:
-        subprocess.run(cmd, cwd=str(cwd), check=False)
+        _launch_editor(cmd, cwd)
     except FileNotFoundError:
         print(f"{C_ERROR}  editor not found: {cmd[0]} (set $EDITOR){RESET}")
         return

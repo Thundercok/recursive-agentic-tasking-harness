@@ -80,11 +80,11 @@ def test_backfill_fills_claude_rows_from_raw_logs_and_is_idempotent(tmp_path: Pa
     assert backfill(log) == {"filled": 0, "no_cost_in_raw": 0}
 
 
-def test_unpinned_claude_defaults_to_sonnet(monkeypatch) -> None:
+def test_unpinned_claude_defaults_to_haiku(monkeypatch) -> None:
     from rat.engine import claude_default_model
 
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
-    assert claude_default_model() == "sonnet"
+    assert claude_default_model() == "haiku"
     monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "cli")
     assert claude_default_model() is None
     monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "opus")

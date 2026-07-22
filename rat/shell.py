@@ -228,6 +228,10 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
             elif pick_h == "send":
                 ctx.dismissed_rot_chats.add(skey)
 
+        if not await _topic_shift_gate(ctx, prompt_text):
+            return
+        skey = session_key(ctx.cwd, ctx.chat_id)
+
     from dataclasses import replace as dc_replace
     from rat.budget_guard import (
         evaluate_chat_budget,
@@ -236,6 +240,9 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         save_chat_budget,
     )
     from rat.resource_policy import classify_task
+
+    if not ctx.runtime.is_running(skey) and not await _lane_drift_gate(ctx):
+        return
 
     cfg_now = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     b_eval = evaluate_chat_budget(
@@ -284,6 +291,119 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
     _submit_prompt(ctx, prompt_text, echo_user=True, bypass_budget=bypass_budget)
 
 
+async def _topic_shift_gate(ctx: CommandContext, prompt_text: str) -> bool:
+    """Stop new topics from piling onto a large/warm or stale chat. False: handled (/sub) or cancelled."""
+    from rat.context_controller import (
+        CLAUDE_TTL_SECONDS,
+        DEFAULT_TTL_SECONDS,
+        IDLE_GATE_MIN_CTX,
+        SHORT_FOLLOWUP_IDLE_GRACE_SECONDS,
+        TOPIC_GATE_MIN_CTX,
+        _fmt_idle,
+        assess_topic_shift,
+        idle_seconds_for_lane,
+    )
+
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    if skey in ctx.dismissed_topic_chats or ctx.sessions.is_topic_dismissed(ctx.cwd, ctx.chat_id):
+        return True
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    if len(turns) < 2:
+        return True
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    health = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    last_ctx = health.last_tokens
+    lane = cfg.agent or (turns[-1].agent or "")
+    idle_s = idle_seconds_for_lane(turns, lane)
+    default_ttl = CLAUDE_TTL_SECONDS if "claude" in lane.lower() else DEFAULT_TTL_SECONDS
+    try:
+        ttl = max(0.0, float(os.environ.get("RAT_CACHE_TTL_SECONDS", str(default_ttl))))
+    except ValueError:
+        ttl = default_ttl
+
+    is_idle = last_ctx >= IDLE_GATE_MIN_CTX and idle_s is not None and idle_s > ttl
+    signal = assess_topic_shift(prompt_text, turns) if (last_ctx >= TOPIC_GATE_MIN_CTX or is_idle) else None
+    is_topic_shift = bool(last_ctx >= TOPIC_GATE_MIN_CTX and signal and signal.shifted)
+    is_short_followup = bool(signal and signal.reason == "short follow-up")
+    if is_idle and not is_topic_shift and is_short_followup and idle_s <= max(ttl, SHORT_FOLLOWUP_IDLE_GRACE_SECONDS):
+        is_idle = False
+    if not (is_topic_shift or is_idle):
+        return True
+
+    ctx_note = f"{last_ctx // 1000}k ctx" if last_ctx >= 1000 else f"{len(turns)} turns"
+    if is_idle and is_topic_shift:
+        reason = f"new topic after {_fmt_idle(idle_s)} · {ctx_note}"
+    elif is_idle:
+        reason = f"old chat ({_fmt_idle(idle_s)}) · {ctx_note}"
+    else:
+        reason = f"new topic in warm chat · {ctx_note}"
+
+    pick, _ = await inline_select_async(
+        f"✂ {reason} — start fresh instead of piling on context?",
+        [
+            ("new", "Start fresh /new chat and send there (recommended)"),
+            ("sub", "Run as /sub side-task (keeps this chat clean)"),
+            ("stay", "Send in this chat anyway (don't ask again here)"),
+            ("cancel", "Cancel (keep draft)"),
+        ],
+    )
+    if pick in (None, "cancel"):
+        ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, prompt_text)
+        return False
+    if pick == "sub":
+        dispatch_command(f"/sub {prompt_text}", ctx)
+        return False
+    if pick == "new":
+        old_key = skey
+        ctx.dismissed_rot_chats.discard(old_key)
+        ctx.dismissed_topic_chats.discard(old_key)
+        ctx.sessions.clear_topic_dismissal(ctx.cwd, ctx.chat_id)
+        ctx.chat_id = ctx.engine.store.create_chat(ctx.cwd, ctx.sessions.state)
+        _invalidate_toolbar_cache()
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
+        print(f"{C_OK}  ✓ switched to fresh chat {ctx.chat_id}{RESET}")
+        return True
+    ctx.dismissed_topic_chats.add(skey)
+    ctx.sessions.dismiss_topic(ctx.cwd, ctx.chat_id)
+    return True
+
+
+async def _lane_drift_gate(ctx: CommandContext) -> bool:
+    """Ask before sending when the pinned lane differs from the lane this chat last ran on. False: cancelled."""
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    if not cfg.agent:
+        return True
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+    if not turns:
+        return True
+    last = turns[-1]
+    last_agent = str(getattr(last, "agent", "") or "")
+    if not last_agent or last_agent in ("handoff", "subchat") or last_agent == cfg.agent:
+        return True
+    last_model = str(getattr(last, "model", "") or "")
+    last_label = f"{last_agent} · {last_model}" if last_model else last_agent
+    pin_label = f"{cfg.agent} · {cfg.model}" if cfg.model else cfg.agent
+    pick, _ = await inline_select_async(
+        f"⇄ chat last ran on {last_label}, but lane is pinned to {pin_label} — send on which?",
+        [
+            ("last", f"Switch back to {last_label} and send"),
+            ("pinned", f"Send on {pin_label} (pinned)"),
+            ("cancel", "Cancel"),
+        ],
+    )
+    if pick in (None, "cancel"):
+        return False
+    if pick == "last":
+        ctx.sessions.set_config(
+            ctx.cwd,
+            ctx.chat_id,
+            SessionConfig(last_agent, last_model or None, cfg.mode, cfg.effort),
+        )
+        _invalidate_toolbar_cache()
+        print(f"{C_ACCENT}  lane ▸ {last_label}{RESET}")
+    return True
+
+
 async def _ladder_choice(title: str, yes: str, no: str, always: str | None = None) -> str:
     """One key: y, n or a (Enter takes the highlighted line, Esc means no)."""
     items = [("y", f"y  {yes}"), ("n", f"n  {no}")]
@@ -304,7 +424,7 @@ async def _ladder_gate(ctx: CommandContext, prompt_text: str) -> bool:
     plan = model_ladder.plan_turn(settings, classify_task(prompt_text).tier, cfg.agent, cfg.model)
     if plan is None or not plan.needs_ask or plan.offer_rung is None:
         return True
-    up, here = model_ladder.LADDER[plan.offer_rung].label, model_ladder.LADDER[plan.rung].label
+    up, here = model_ladder.rung_label(plan.lane, plan.offer_rung), model_ladder.rung_label(plan.lane, plan.rung)
     pick = await _ladder_choice(
         f"▲ {plan.tier} task · use {up}?",
         f"{up} for this task ({settings.caps.get(plan.tier, 0) // 1000}k tok cap)",
@@ -459,15 +579,67 @@ def _notice_once(ctx: CommandContext, name: str, text: str) -> None:
     marker.touch()
 
 
+async def _stale_launch_check(ctx: CommandContext) -> None:
+    """On interactive launch, offer a fresh /new chat when resuming a large idle chat."""
+    if not ctx.sessions.state.assist_mode or os.environ.get("WAKEUP_NO_ASSIST") == "1":
+        return
+    from rat.context_controller import (
+        CLAUDE_TTL_SECONDS,
+        DEFAULT_TTL_SECONDS,
+        IDLE_GATE_MIN_CTX,
+        _fmt_idle,
+        idle_seconds_for_lane,
+    )
+
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    if skey in ctx.dismissed_topic_chats or ctx.sessions.is_topic_dismissed(ctx.cwd, ctx.chat_id):
+        return
+    turns = ctx.engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id)
+    if len(turns) < 2:
+        return
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    health = ctx.engine.assess_chat_health(turns, lane=cfg.agent)
+    if health.last_tokens < IDLE_GATE_MIN_CTX:
+        return
+    lane = cfg.agent or (turns[-1].agent or "")
+    idle_s = idle_seconds_for_lane(turns, lane)
+    default_ttl = CLAUDE_TTL_SECONDS if "claude" in lane.lower() else DEFAULT_TTL_SECONDS
+    try:
+        ttl = max(0.0, float(os.environ.get("RAT_CACHE_TTL_SECONDS", str(default_ttl))))
+    except ValueError:
+        ttl = default_ttl
+    if idle_s is None or idle_s <= ttl:
+        return
+    pick, _ = await inline_select_async(
+        f"✂ resumed old chat ({_fmt_idle(idle_s)} · {health.last_tokens // 1000}k ctx) — start fresh?",
+        [
+            ("new", "Start fresh /new chat (recommended)"),
+            ("stay", "Continue in this chat"),
+        ],
+    )
+    if pick == "new":
+        ctx.dismissed_rot_chats.discard(skey)
+        ctx.dismissed_topic_chats.discard(skey)
+        ctx.sessions.clear_topic_dismissal(ctx.cwd, ctx.chat_id)
+        ctx.chat_id = ctx.engine.store.create_chat(ctx.cwd, ctx.sessions.state)
+        _invalidate_toolbar_cache()
+        ctx.view.enter_session(ctx.cwd, ctx.chat_id, print, show_recap=False)
+        print(f"{C_OK}  ✓ switched to fresh chat {ctx.chat_id}{RESET}")
+    else:
+        ctx.dismissed_topic_chats.add(skey)
+        ctx.sessions.dismiss_topic(ctx.cwd, ctx.chat_id)
+
+
 async def _run_interactive(ctx: CommandContext) -> int:
-    from rat.adapters.ollama import prewarm_ollama_async
+    if os.environ.get("RAT_PREWARM", "").strip().lower() in ("1", "true", "yes", "on"):
+        from rat.adapters.ollama import prewarm_ollama_async
+        from rat.token_diet_radar import prewarm_radar_index
 
-    prewarm_ollama_async(ctx.engine.cfg.local_model)
-    from rat.token_diet_radar import prewarm_radar_index
-
-    prewarm_radar_index(ctx.cwd)
+        prewarm_ollama_async(ctx.engine.cfg.local_model)
+        prewarm_radar_index(ctx.cwd)
     prompter = TerminalPrompter(ctx.engine, ctx.sessions, ctx.runtime, ctx.view, _build_completer())
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
+    await _stale_launch_check(ctx)
     _notice_once(ctx, "ctrl-t", "^T now swaps two letters, as in your shell · ⇧Tab changes mode")
     _notice_once(ctx, "readline-keys",
                  "^A ^E ^P ^N ^F ^G ^X now edit text as in your shell · use /agent /steps /p /new /pin /archive, "
@@ -477,6 +649,8 @@ async def _run_interactive(ctx: CommandContext) -> int:
         skey_now = session_key(ctx.cwd, ctx.chat_id)
         turbo_on = ctx.sessions.state.turbo and ctx.turbo_streak < TURBO_MAX_STEPS
         auto_ask = ctx.view.pending_ask.get(skey_now) if turbo_on else None
+        if auto_ask is not None and auto_ask.question.startswith("Topic shifted mid-chat"):
+            auto_ask = None
         if skey_now in ctx.view.pending_ladder and not ctx.runtime.is_running(skey_now):
             await _ask_ladder_offer(ctx, ctx.view.pending_ladder.pop(skey_now))
             continue
@@ -520,6 +694,15 @@ async def _run_interactive(ctx: CommandContext) -> int:
 
         line = action.text.strip()
         if not line:
+            continue
+        if line.lower() == "stay here" and (
+            (ctx.view.pending_ask.get(skey_now) is None or ctx.view.pending_ask[skey_now].question.startswith("Topic shifted mid-chat"))
+            and skey_now in getattr(ctx.view, "topic_shift_prompted", {})
+        ):
+            ctx.view.pending_ask.pop(skey_now, None)
+            ctx.dismissed_topic_chats.add(skey_now)
+            ctx.sessions.dismiss_topic(ctx.cwd, ctx.chat_id)
+            print(f"{C_OK}  ✓ muted topic-shift prompts for this chat{RESET}")
             continue
         guarded = _guard_line(ctx, line)  # an API key typed as a prompt never reaches the agent
         if guarded is None:

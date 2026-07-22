@@ -55,7 +55,7 @@ def build_exec_kwargs(
     *, agent: str, full_prompt: str, workdir: Path, model: str | None, use_worktree: bool, conv_id: str | None,
     decision: RouteDecision, tc, ladder_plan, ctx_decision, turn_id: str, role: str, mode: str, effort: str | None,
     state, warm_key: str, default_timeout: float, on_delta=None, on_progress=None, on_tool=None, on_step=None,
-    cancel_event=None, steer_queue=None, user_prompt: str = "",
+    on_route=None, cancel_event=None, steer_queue=None, user_prompt: str = "",
 ) -> dict:
     """The keyword arguments for `execute_once`. A fresh claude thread asks for `__NEW__`; a ladder plan adds a budget."""
     eff_conv_arg = conv_id if conv_id else ("__NEW__" if agent in ("claude", "claude_code") else None)
@@ -96,6 +96,8 @@ def build_exec_kwargs(
     }
     if steer_queue is not None:
         kw["steer_queue"] = steer_queue
+    if on_route is not None:
+        kw["on_route"] = on_route
     if ladder_plan is not None:
         kw["budget"] = Budget(
             max_steps=10, max_seconds=default_timeout,
@@ -104,11 +106,12 @@ def build_exec_kwargs(
     return kw
 
 
-def ladder_offer(ladder_plan, original_prompt: str, outcome: TurnOutcome):
+def ladder_offer(ladder_plan, original_prompt: str, outcome: TurnOutcome, *, cache_warm: bool = False):
     """What the ladder suggests after this turn (a bigger step, or a fix for a failed check), or None."""
     return model_ladder.offer_after_turn(
         ladder_plan, original_prompt, outcome.response_text, outcome.result.diff,
         check_failed=outcome.check is not None and not outcome.check.passed,
         cap_hit=outcome.result.stopped_reason == "turn_cap",
         cap_detail=outcome.result.stopped_detail,
+        cache_warm=cache_warm,
     )

@@ -1,6 +1,6 @@
 # rat → agent harness: self-evaluation and plan
 
-> **Historical planning note (2026-12-08), not the current implementation map.** The harness now lives in this repository; the earlier statement that it was built elsewhere and that its backlog remained in Agent-P is obsolete. Agent-P is a separate browser-based PDF reader. Since this draft, RAT has gained a bounded recursive solver (rat/recursive.py), token-diet tooling, a cache- and health-aware context controller, and a learned routing bandit. The recursive task-tree path has nested-split tests, but its real task evaluation has not yet been rerun. See [README](../README.md), [ARCHITECTURE](../ARCHITECTURE.md), [RESOURCE_POLICY](RESOURCE_POLICY.md), and [EXPERIMENTS](EXPERIMENTS.md) for current code and evidence. The phase plan below is retained as historical design context, not a statement that each phase remains open.
+Draft, 2026-12-08. **Parked**: the harness is built in a separate repo; rat focuses on the agent TUI for now. (The backlog this note pointed to stayed in the Agent-P repo.)
 
 ## 1. Where rat stands today
 

@@ -85,7 +85,84 @@ _WHY_REASONS = {
     "test_claim_no_evidence": ("The agent mentioned tests, but no test output was in the run.", "ask it to run them, or /check last."),
     "file_not_in_diff": ("The agent named a file it did not change in this turn's diff.", "/diff shows what really changed."),
     "number_not_in_raw_log": ("A number in the answer appears nowhere in the tool output.", "/replay shows the raw run."),
+    "git_action_no_evidence": ("The agent claimed a git action with no matching git output.", "check git status / git log yourself."),
+    "ci_claim_no_evidence": ("The agent claimed CI passed with no matching workflow output.", "check gh run list or your CI page."),
+    "deploy_claim_no_evidence": ("The agent claimed a deploy or release with no matching output.", "verify the target environment before acting."),
 }
+
+
+@command("/skills", args=("/skills",))
+def _cmd_skills(line: str, ctx: CommandContext) -> CommandResult:
+    from rat.skills import clear_skills, delete_skill, load_skills, skills_path_for
+
+    path = skills_path_for(ctx.cwd)
+    _, _, rest = line.partition(" ")
+    parts = rest.strip().split()
+    sub = parts[0].lower() if parts else "list"
+    arg = parts[1] if len(parts) > 1 else ""
+
+    if sub == "clear":
+        removed = clear_skills(path)
+        print(f"{C_MUTED}  cleared {removed} learned skill(s){RESET}")
+        return CommandResult()
+
+    if sub in ("rm", "del", "delete"):
+        if not arg:
+            print(f"{C_WARN}  usage: /skills rm <N|id>{RESET}")
+            return CommandResult()
+        removed_skill = delete_skill(path, arg)
+        if removed_skill is None:
+            print(f"{C_WARN}  skill not found (or ambiguous id): {arg}{RESET}")
+            return CommandResult()
+        print(f"{C_MUTED}  deleted skill {removed_skill.skill_id}: {removed_skill.title}{RESET}")
+        return CommandResult()
+
+    skills = load_skills(path)
+    if sub == "show":
+        if not arg:
+            print(f"{C_WARN}  usage: /skills show <N|id>{RESET}")
+            return CommandResult()
+        target = None
+        if arg.isdigit():
+            idx = int(arg) - 1
+            if 0 <= idx < len(skills):
+                target = skills[idx]
+        else:
+            exact = [s for s in skills if s.skill_id == arg]
+            matches = exact or [s for s in skills if s.skill_id.startswith(arg)]
+            if len(matches) == 1:
+                target = matches[0]
+        if target is None:
+            print(f"{C_WARN}  skill not found (or ambiguous id): {arg}{RESET}")
+            return CommandResult()
+        print(f"\n  {C_WARN}{target.title}{RESET} {C_MUTED}({target.skill_id}, x{target.verified_count}){RESET}")
+        if target.source_agent:
+            print(f"{C_MUTED}  source: {target.source_agent} · updated: {target.updated_at}{RESET}")
+        if target.keywords:
+            print(f"{C_MUTED}  keywords: {', '.join(target.keywords[:12])}{RESET}")
+        for i, st in enumerate(target.steps, start=1):
+            print(f"    {i}. {st.tool} {st.args_hint}")
+        print()
+        return CommandResult()
+
+    if sub != "list":
+        print(f"{C_WARN}  usage: /skills [list · show N · rm N · clear]{RESET}")
+        return CommandResult()
+
+    if not skills:
+        print(f"{C_MUTED}  no verified skills learned for this project yet{RESET}")
+        return CommandResult()
+    print(f"{C_MUTED}  {len(skills)} verified skill(s):{RESET}")
+    for i, s in enumerate(skills, start=1):
+        steps = " -> ".join(
+            f"{st.tool}({st.args_hint.get('path') or st.args_hint.get('cmd') or st.args_hint.get('pattern')})"
+            if (st.args_hint.get("path") or st.args_hint.get("cmd") or st.args_hint.get("pattern"))
+            else st.tool
+            for st in s.steps[:4]
+        )
+        print(f"  {i}. [{s.skill_id[:8]}] x{s.verified_count} {s.title}  {C_MUTED}{steps}{RESET}")
+    print(f"{C_MUTED}  /skills show N · /skills rm N · /skills clear{RESET}")
+    return CommandResult()
 
 
 @command("/why")

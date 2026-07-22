@@ -8,8 +8,9 @@ from pathlib import Path
 from rat.engine import WakeupEngine
 from rat.outcomes import TurnOutcome
 from rat.runtime import ToolEvent
+from rat.worktree import git_toplevel
 from rat.session import SessionConfig
-from rat.ui.text import _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_file_stats, diff_stats
+from rat.ui.text import file_link, _mode_badge, _read_git_branch, _short_model_name, _short_unverified, diff_binary_paths, diff_file_stats, diff_stats, file_kind
 from rat.ui.theme import (
     C_ACCENT,
     C_BRIGHT,
@@ -81,19 +82,31 @@ def format_header(engine: WakeupEngine, project_dir: Path, chat_id: str, cfg: Se
 _RANGE_RE = re.compile(r"(:\d+(?:-\d+)?)$")
 
 
+_ACTIVITY_LABELS = {
+    "read": "Reading",
+    "edit": "Editing",
+    "write": "Editing",
+    "run": "Executing",
+    "search": "Searching",
+    "plan": "Planning",
+    "verify": "Verifying",
+}
+
+
 def _tool_head(verb: str, detail: str) -> tuple[str, str]:
-    """Greyed-out tool activity line (`│ ...`) so live tool calls clearly separate from main answer text."""
+    """Greyed-out tool activity line (`│ ...`) using unified lifecycle labels."""
+    label = _ACTIVITY_LABELS.get(verb, verb)
     if verb == "run":
-        return f"{C_MUTED}${RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
+        return f"{C_MUTED}$ {label}{RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
     if verb in ("edit", "write"):
-        return f"{C_MUTED}✎ {verb}{RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
+        return f"{C_MUTED}✎ {label}{RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
     if verb == "search":
-        return f"{C_MUTED}⌕ search{RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
+        return f"{C_MUTED}⌕ {label}{RESET}", (f" {C_FAINT}{detail}{RESET}" if detail else "")
     if not detail:
-        return f"{C_MUTED}· {verb}{RESET}", ""
+        return f"{C_MUTED}· {label}{RESET}", ""
     m = _RANGE_RE.search(detail)
     path, rng = (detail[: m.start()], m.group(1)) if m and " " not in detail else (detail, "")
-    return f"{C_MUTED}· {verb}{RESET}", f" {C_FAINT}{path}{RESET}" + (f"{C_MUTED}{rng}{RESET}" if rng else "")
+    return f"{C_MUTED}· {label}{RESET}", f" {C_FAINT}{path}{RESET}" + (f"{C_MUTED}{rng}{RESET}" if rng else "")
 
 
 _GUTTER = f"  {C_RULE}│{RESET} "
@@ -119,7 +132,7 @@ def format_live_tool_line(ev: ToolEvent, width: int) -> str:
     return f"{_GUTTER}{head}{det}{stat_suffix}"
 
 
-_CARD_MAX_FILES = 6
+_CARD_MAX_FILES = 4
 
 
 def _fit_plain(text: str, room: int) -> str:
@@ -151,6 +164,16 @@ def _reply_asks(text: str, listed: set[str] = frozenset()) -> str:
         if n:
             parts.append(f"{n} {word}{'s' if n != 1 else ''}")
     return " · ".join(parts)
+
+
+def where_label(worktree_path: Path | None, limit_cols: int) -> str:
+    """Where a turn's changes live: a worktree path (keeps its end) or your own tree. Shared by the card and the stop line."""
+    if worktree_path is None:
+        return "your tree"
+    where = str(worktree_path).replace(str(Path.home()), "~", 1)
+    limit = max(10, limit_cols)
+    shown = where if len(where) <= limit else "…" + where[-(limit - 1):]  # keep the end: the folder name identifies it
+    return f"worktree {shown} · not applied"
 
 
 def format_turn_footer(out: TurnOutcome, width: int | None = None,
@@ -193,17 +216,37 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
     files = diff_file_stats(res.diff) if res.diff.strip() else []
     if files:
         _, ins, dels = diff_stats(res.diff)
-        rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{len(files)} file{'s' if len(files) != 1 else ''}{RESET}  "
-                    f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}")
+        loc = where_label(out.worktree_path, room - 50)
+        binaries = diff_binary_paths(res.diff)
+        count_txt = f"{len(files)} file{'s' if len(files) != 1 else ''}"
+        # no line counts at all (only binaries): leave +0 -0 out
+        stat_plain = f"+{ins} -{dels}  " if ins or dels else ""
+        stat_styled = f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}  " if ins or dels else ""
+        plain_head = f"✎ {count_txt}  {stat_plain}· {loc}"
+        if _vis_len(plain_head) <= room:
+            rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{count_txt}{RESET}  "
+                        f"{stat_styled}{C_MUTED}· {loc}{RESET}")
+        else:  # location on its own row: the header row would overflow the card
+            rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{count_txt}{RESET}"
+                        + (f"  {C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}" if ins or dels else ""))
+            rows.append(f"{C_MUTED}  {_fit_plain(loc, room - 2)}{RESET}")
+        base = out.worktree_path if out.worktree_path is not None else (git_toplevel(Path.cwd()) or Path.cwd())
         name_w = min(max(_vis_len(p) for p, _, _ in files[:_CARD_MAX_FILES]), room - 16)
         for n, (path, a, d) in enumerate(files[:_CARD_MAX_FILES], start=1):
-            counts = (f"{C_OK}+{a}{RESET}" if a else "") + (" " if a and d else "") + (f"{C_DANGER}-{d}{RESET}" if d else "")
-            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{_pad(path, name_w)}{RESET}  {counts}")
+            kind = file_kind(path) or ("binary" if path in binaries else "")
+            if kind:  # no line diff to count: say what it is, not +0 -0
+                counts = f"{C_MUTED}{kind} · open to view{RESET}"
+            else:
+                counts = (f"{C_OK}+{a}{RESET}" if a else "") + (" " if a and d else "") + (f"{C_DANGER}-{d}{RESET}" if d else "")
+            shown_path = _fit_plain(path, name_w)  # long names truncate, so the +/- counts stay on the row
+            label = file_link(shown_path, base / path)  # click to open; pad by the visible width
+            pad = " " * max(0, name_w - _vis_len(shown_path))
+            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{label}{RESET}{pad}  {counts}")
         if len(files) > _CARD_MAX_FILES:
             rows.append(f"  {C_MUTED}+{len(files) - _CARD_MAX_FILES} more (/diff){RESET}")
-        hints += ["/open N (/o)" if len(files) > 1 else "/open (/o)", "/diff (/d)", "/undo (/u)"]
+        hints += ["/open N" if len(files) > 1 else "/open", "/diff", "/undo"]
         if out.worktree_path is not None:
-            hints.append("/apply (/ap)")
+            hints.append("/apply")
 
     chk = out.verdict.check
     if chk is not None:
@@ -220,13 +263,13 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         rows.append(f"{C_MUTED}⏸ paused at safety cap{why_cap} · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
     claims = out.verdict.unsupported_claims
     if len(claims) == 1:
-        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_short_unverified(claims[0])}{RESET}")
+        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_fit_plain(_short_unverified(claims[0]), room - 14)}{RESET}")
     elif claims:  # one line; /why lists them
         rows.append(f"{C_WARN}! {len(claims)} unverified claims{RESET}")
     if out.verdict.unsupported_claims:
         hints.append("/why")
     elif out.verdict.status != "verified" and (chk is None or chk.passed) and res.stopped_reason != "turn_cap":
-        rows.append(f"{C_WARN}! {out.verdict.summary}{RESET}")
+        rows.append(f"{C_WARN}! {_fit_plain(out.verdict.summary, room - 4)}{RESET}")
 
     from rat.permissions import parse_denials
 

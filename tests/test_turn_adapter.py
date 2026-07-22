@@ -27,8 +27,26 @@ def test_agy_cheap_asks_the_picker(tmp_path):
 
 def test_unpinned_claude_gets_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(turn_adapter, "claude_default_model", lambda: "sonnet-x")
-    monkeypatch.setattr(turn_adapter, "claude_default_effort", lambda: "low")
+    monkeypatch.setattr(turn_adapter, "claude_default_effort", lambda tier=None: "low")
     assert turn_adapter.resolve_model_effort(_cfg(tmp_path), "claude_code", None, None, lambda: "c") == ("sonnet-x", "low")
+
+
+def test_routine_opus_downgrades_to_sonnet_and_uses_low_effort(tmp_path, monkeypatch):
+    monkeypatch.delenv("RAT_ALLOW_ROUTINE_OPUS", raising=False)
+    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_EFFORT", raising=False)
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="routine",
+    ) == ("sonnet", "low")
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="light",
+    ) == ("sonnet", "low")
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="complex",
+    ) == ("opus", "medium")
+    monkeypatch.setenv("RAT_ALLOW_ROUTINE_OPUS", "1")
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="routine",
+    ) == ("opus", "low")
 
 
 class _Adp:

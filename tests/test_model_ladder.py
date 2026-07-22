@@ -35,8 +35,28 @@ def _clean_env(monkeypatch):
 
 def test_off_by_default_and_outside_pins_leave_routing_alone() -> None:
     assert ml.plan_turn(ml.LadderSettings(), "complex") is None
-    assert ml.plan_turn(ON, "complex", "claude", None) is None            # pinned lane off the ladder
+    assert ml.plan_turn(ON, "complex", "ollama", None) is None            # pinned lane off the ladder
     assert ml.plan_turn(ON, "complex", "agy-gemini", "gemini-4-neon-xhigh") is None  # model off the ladder
+
+
+def test_lane_ladders_support_agy_claude_and_claude() -> None:
+    ac = ml.plan_turn(SMALL, "routine", "agy-claude", None)
+    assert ac is not None and ac.lane == "agy-claude" and ac.model == "claude-sonnet-5-5-low"
+    cl = ml.plan_turn(SMALL, "routine", "claude", None)
+    assert cl is not None and cl.lane == "claude" and cl.model == "haiku"
+    cl_c = ml.plan_turn(SMALL, "complex", "claude", None)
+    assert cl_c is not None and cl_c.model == "haiku" and cl_c.needs_ask and cl_c.offer_rung == 2
+    offer = ml.offer_after_turn(cl, "fix it", "ESCALATE: tricky", "", check_failed=False, cap_hit=False)
+    assert offer is not None and offer.label == "sonnet" and offer.from_label == "haiku"
+
+
+def test_claude_model_calls_count_deduplicates_by_id() -> None:
+    from rat.adapters.claude_code import _ModelCalls
+    mc = _ModelCalls()
+    mc.observe({"id": "m1", "usage": {"input_tokens": 100}})
+    mc.observe({"id": "m1", "usage": {"input_tokens": 120}})
+    mc.observe({"id": "m2"})
+    assert mc.count == 2 and mc.total == 120
 
 
 def test_big_profile_runs_each_tier_on_its_rung_and_asks_before_neon_high() -> None:
@@ -82,8 +102,31 @@ def test_escalation_reason_order() -> None:
     assert ml.escalation_reason("p", "ESCALATE: too big", check_failed=True).startswith("model asked")
     assert ml.escalation_reason("p", "partial", cap_hit=True, check_failed=True) == "hit the turn cap before finishing"
     assert ml.escalation_reason("p", "Done, edited io.py.", check_failed=True) == "project check still fails"
+    assert ml.escalation_reason("p", "Done.\nSELF_VERIFY: 45 | unsure about edge case") == (
+        "self-verify 45/100: unsure about edge case"
+    )
+    assert ml.escalation_reason("p", "Done.\nSELF_VERIFY: 85 | all checks covered") is None
     assert "uncertainty" in ml.escalation_reason("p", "I'm not sure this compiles, I cannot see your files")
     assert ml.escalation_reason("p", "Done, edited io.py and added a test.") is None
+
+
+def test_self_verify_parser_and_offer() -> None:
+    assert ml.parse_self_verify("ok\nSELF_VERIFY: 120 | over max") == (100, "over max")
+    assert ml.parse_self_verify("SELF_VERIFY: 55") == (55, "")
+    assert ml.parse_self_verify("self_verify: 40 | missed null check") == (40, "missed null check")
+    assert ml.parse_self_verify("no grade here") is None
+    assert "SELF_VERIFY:" in ml.escalate_instruction()
+    assert "SELF_VERIFY:" in ml.escalate_instruction(packed_evidence=True)
+    sv_prompt = ml.self_verify_prompt("fix bug", "patched line 10", "+x = 1")
+    assert "SELF_VERIFY:" in sv_prompt and "fix bug" in sv_prompt and "+x = 1" in sv_prompt
+
+    plan = ml.plan_turn(SMALL, "routine")
+    offer = ml.offer_after_turn(
+        plan, "fix bug", "Done.\nSELF_VERIFY: 50 | might break callers", "",
+        check_failed=False, cap_hit=False,
+    )
+    assert offer is not None and offer.kind == "escalate" and offer.rung == 1
+    assert "self-verify 50/100: might break callers" in offer.reason
 
 
 def test_offer_climbs_with_the_original_prompt_and_diff() -> None:
@@ -116,9 +159,9 @@ class _Store:
         return self.root
 
 
-def test_settings_round_trip_and_a_yes_is_used_once(tmp_path: Path) -> None:
+def test_settings_round_trip_and_a_yes_is_used_once(tmp_path: Path, monkeypatch) -> None:
     st = _Store(tmp_path)
-    assert ml.load_ladder(st, tmp_path, "c") == ml.LadderSettings()
+    assert ml.load_ladder(st, tmp_path, "c") == ml.LadderSettings(enabled=True, profile="small")
     ml.save_ladder(st, tmp_path, "c", replace(SMALL, caps={**ml.DEFAULT_CAPS, "routine": 50_000}))
     ml.allow_tier(st, tmp_path, "c", "complex")
     ml.grant_once(st, tmp_path, "c", 2)
@@ -126,6 +169,8 @@ def test_settings_round_trip_and_a_yes_is_used_once(tmp_path: Path) -> None:
     assert got.profile == "small" and got.caps["routine"] == 50_000 and got.always_tiers == ("complex",)
     assert got.grant_rung == 2 and ml.load_ladder(st, tmp_path, "c").grant_rung is None
     (tmp_path / "bad.ladder.json").write_text("{nope")
+    assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings(enabled=True, profile="small")
+    monkeypatch.setenv("RAT_LADDER", "0")
     assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings()
 
 
@@ -432,8 +477,8 @@ def test_real_turn_keeps_check_and_worktree_so_the_fix_retry_runs(tmp_path: Path
     assert out2.check is not None and not out2.check.passed and len(calls) == 1
 
 
-def test_unpinned_claude_lane_runs_sonnet_not_cli_default_opus() -> None:
+def test_unpinned_claude_lane_runs_haiku_not_cli_default_opus() -> None:
     from rat.adapters import get_adapter  # noqa: PLC0415
-    assert get_adapter("claude", None).model == "sonnet"
-    assert get_adapter("claude", "default").model == "sonnet"
+    assert get_adapter("claude", None).model == "haiku"
+    assert get_adapter("claude", "default").model == "haiku"
     assert get_adapter("claude", "opus").model == "opus"

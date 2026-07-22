@@ -33,9 +33,59 @@ def _router(tmp_path: Path, seed: int = 7) -> LearnedRouter:
 
 
 def test_token_cost_is_linear_and_clipped() -> None:
-    assert token_cost(None) == 0.0 and token_cost(0) == 0.0
+    assert token_cost(None) is None and token_cost(0) is None and token_cost(-5) is None
+    assert token_cost(True) is None and token_cost(False) is None
     assert token_cost(50_000) == pytest.approx(0.25) and token_cost(200_000) == 1.0
     assert token_cost(5_000_000) == 1.0
+
+
+def test_metered_unmetered_and_mixed_cost_observations(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RAT_BANDIT_DECAY", "1.0")
+    r = _router(tmp_path)
+    # Unmetered only: updates success stats, leaves mean_cost at neutral prior 0.5
+    r.observe("routine", "unmetered", True, None, save=False)
+    r.observe("routine", "unmetered", False, 0, save=False)
+    u = r.arms["routine|unmetered"]
+    assert u.n == pytest.approx(2.0)
+    assert u.cost_n == pytest.approx(0.0)
+    assert (u.alpha, u.beta) == pytest.approx((2.0, 2.0))
+    assert u.mean_cost == pytest.approx(0.5)
+
+    # Metered only: mean_cost matches observed costs
+    r.observe("routine", "metered", True, 100_000, save=False)  # 0.5
+    r.observe("routine", "metered", True, 200_000, save=False)  # 1.0
+    m = r.arms["routine|metered"]
+    assert m.n == pytest.approx(2.0)
+    assert m.cost_n == pytest.approx(2.0)
+    assert m.mean_cost == pytest.approx(0.75)
+
+    # Mixed: adding unmetered turns updates n/success without lowering mean_cost
+    r.observe("routine", "metered", True, None, save=False)
+    r.observe("routine", "metered", False, 0, save=False)
+    assert m.n == pytest.approx(4.0)
+    assert m.cost_n == pytest.approx(2.0)
+    assert m.mean_cost == pytest.approx(0.75)
+
+    # Round-trip preserves cost_n and legacy missing "cn" falls back safely
+    r.save()
+    reloaded = LearnedRouter(tmp_path / "router.json")
+    assert reloaded.arms["routine|unmetered"].cost_n == pytest.approx(0.0)
+    assert reloaded.arms["routine|unmetered"].mean_cost == pytest.approx(0.5)
+    assert reloaded.arms["routine|metered"].cost_n == pytest.approx(2.0)
+    assert reloaded.arms["routine|metered"].mean_cost == pytest.approx(0.75)
+
+    legacy_path = tmp_path / "legacy.json"
+    legacy_path.write_text(json.dumps({
+        "arms": {
+            "routine|legacy_unmetered": {"a": 3.0, "b": 1.0, "n": 2.0, "c": 0.0},
+            "routine|legacy_metered": {"a": 3.0, "b": 1.0, "n": 2.0, "c": 1.0},
+        }
+    }), encoding="utf-8")
+    legacy = LearnedRouter(legacy_path)
+    assert legacy.arms["routine|legacy_unmetered"].cost_n == 0.0
+    assert legacy.arms["routine|legacy_unmetered"].mean_cost == pytest.approx(0.5)
+    assert legacy.arms["routine|legacy_metered"].cost_n == pytest.approx(2.0)
+    assert legacy.arms["routine|legacy_metered"].mean_cost == pytest.approx(0.5)
 
 
 def test_bandit_prefers_the_lane_that_succeeds_more_cheaply(tmp_path: Path) -> None:

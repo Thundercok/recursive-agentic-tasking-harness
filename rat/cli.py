@@ -113,7 +113,7 @@ def cmd_status(engine: WakeupEngine) -> int:
             if r.d7_rem is not None and r.d7_rem <= 0.0:
                 glyph, state = _c("✕", C_ERROR), "credits"
             else:
-                glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "quota low")
+                glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "low")
         elif r.binary:  # on PATH, but rat cannot run it (the codex placeholder)
             glyph, state = _c("○", C_MUTED), "unsupported"
         else:
@@ -126,18 +126,18 @@ def cmd_status(engine: WakeupEngine) -> int:
             bc = C_ERROR if r.d7_rem < 15 else (C_WARN if r.d7_rem < 40 else C_OK)
             t = "~" if r.quota_source == "estimated" else ""
             d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
-            detail = f"7d {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
+            detail = f"7d left {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
             if r.h5_rem is not None:
                 h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
-                detail += _c(f"  5h {h5_col}", C_MUTED)
-            detail += _c(f"  ({r.quota_source})", C_MUTED)
+                detail += _c(f"  5h left {h5_col}", C_MUTED)
+            detail += _c(f"  ({r.quota_source}{', below floor' if not r.healthy else ''})", C_MUTED)
         elif (r.available or r.binary) and r.note != state:
             detail = _c(r.note, C_MUTED)
 
         picked = dec is not None and r.name == dec.agent
         mark = _c("▸", C_ACCENT) if picked else " "
         name_col = _c(f"{r.name:<11}", BOLD) if picked else f"{r.name:<11}"
-        st_col = _c(f"{state:<10}", C_WARN if state in ("quota low", "no key") else C_MUTED)
+        st_col = _c(f"{state:<10}", C_WARN if state in ("low", "no key") else C_MUTED)
         print(f"{mark} {glyph} {name_col} {st_col} {detail}".rstrip())
     if dec is None:
         print()

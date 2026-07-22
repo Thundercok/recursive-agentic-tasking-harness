@@ -45,6 +45,7 @@ class WakeupState:
     active_chats: dict[str, str] | None = None
     conversation_ids: dict[str, str] | None = None
     model_efforts: dict[str, str] | None = None
+    dismissed_topic_chats: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,7 @@ class WorkspaceStore(QuotaCache):
     def __init__(self, cfg: WakeupConfig | None = None) -> None:
         self.cfg = cfg or load_config()
         self._lock = threading.RLock()
+        self._chat_meta_cache: dict[str, tuple[int, int, str, ChatMeta]] = {}
 
     # ── Global workspace state ──────────────────────────────────────────────
 
@@ -204,6 +206,7 @@ class WorkspaceStore(QuotaCache):
                 active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
                 conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
                 model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
+                dismissed_topic_chats=[str(x) for x in data.get("dismissed_topic_chats")] if isinstance(data.get("dismissed_topic_chats"), list) else [],
             )
         except Exception:
             try:  # keep the unreadable file so the next save cannot destroy it
@@ -263,6 +266,7 @@ class WorkspaceStore(QuotaCache):
                     "active_chats": state.active_chats or {},
                     "conversation_ids": state.conversation_ids or {},
                     "model_efforts": state.model_efforts or {},
+                    "dismissed_topic_chats": (state.dismissed_topic_chats or [])[-500:],
                 },
             )
 
@@ -488,13 +492,46 @@ class WorkspaceStore(QuotaCache):
         self.set_active_chat(project_dir, chat_id, state)
         return chat_id
 
+    def _read_chat_meta(self, project_dir: Path, cid: str, fp: Path, titles: dict[str, str]) -> ChatMeta:
+        explicit = titles.get(cid, "")
+        key = str(fp)
+        try:
+            st = fp.stat()
+            sig = (st.st_mtime_ns, st.st_size, explicit)
+        except OSError:
+            return ChatMeta(cid, explicit or cid, "", 0, "")
+        hit = self._chat_meta_cache.get(key)
+        if hit is not None and hit[:3] == sig:
+            return hit[3]
+        last = self.load_turns(project_dir, chat_id=cid, limit=1)
+        title = explicit
+        if not title:
+            first = self.first_turn(project_dir, cid) if last else None
+            title = (collapse(first.prompt).strip().splitlines() or [cid])[0][:52] if first else cid
+        updated = (
+            last[-1].timestamp
+            if last
+            else datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
+        )
+        count = self.turn_count(project_dir, cid) if last else 0
+        meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "")
+        self._chat_meta_cache[key] = (*sig, meta)
+        return meta
+
     def list_archived_chats(self, project_dir: Path) -> list[ChatMeta]:
         """Return archived chats in `project_dir` (most recently archived first)."""
         arch = self._load_archived(project_dir)
         if not arch:
             return []
-        by_id = {c.chat_id: c for c in self.list_chats(project_dir, include_archived=True)}
-        return [by_id[cid] for cid in reversed(arch) if cid in by_id]
+        titles = self._load_titles(project_dir)
+        out: list[ChatMeta] = []
+        for cid in reversed(arch):
+            fp = self._chat_file(project_dir, cid)
+            if fp.is_file():
+                out.append(self._read_chat_meta(project_dir, cid, fp, titles))
+            elif cid in titles:
+                out.append(ChatMeta(cid, titles[cid], "", 0, ""))
+        return out
 
     def export_chat_context(self, project_dir: Path, chat_id: str, max_chars: int = 3200) -> str:
         """Build a compact context block from a chat's ledger + recent turns for cross-chat access."""
@@ -581,21 +618,12 @@ class WorkspaceStore(QuotaCache):
         titles = self._load_titles(project_dir)
         chats: list[ChatMeta] = []
         for fp in pdir.glob("*.jsonl"):
+            if fp.name.endswith(".inbox.jsonl"):
+                continue
             cid = fp.stem
             if cid in archived:
                 continue
-            last = self.load_turns(project_dir, chat_id=cid, limit=1)
-            title = titles.get(cid)
-            if not title:
-                first = self.first_turn(project_dir, cid) if last else None
-                title = (collapse(first.prompt).strip().splitlines() or [cid])[0][:52] if first else cid
-            updated = (
-                last[-1].timestamp
-                if last
-                else datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
-            )
-            count = self.turn_count(project_dir, cid) if last else 0
-            chats.append(ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else ""))
+            chats.append(self._read_chat_meta(project_dir, cid, fp, titles))
         seen = {c.chat_id for c in chats}
         for cid, title in titles.items():
             if cid not in seen and cid not in archived:

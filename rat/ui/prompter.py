@@ -203,16 +203,18 @@ class TerminalPrompter:
             p_col = MODE_STYLES.get(cfg.mode, C_OK)
             who = _short_model_name(cfg.model) or cfg.agent or "auto"
             eff = f"·{cfg.effort}" if cfg.effort and cfg.effort != "medium" else ""
+            title = dock._short_chat_title(self.engine, self._active_project, chat_id, max_len=20)
+            where = f"{self._active_project.name} · {title}" if title else f"{self._active_project.name} [{dock.chat_tag(chat_id)}]"
             run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \
                 if dock.live_steps_enabled() else ""
             jl = "".join(f"{C_MUTED}  {_job_line(r)}{RESET}\n" for r in self.runtime.running_jobs(self._active_project, chat_id))
-            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
+            return ANSI(f"\n{jl}{run + chr(10) if run else ''}{C_MUTED}[{where}]{RESET} {p_col}{cfg.mode}{eff}{RESET} {C_MUTED}· {who}{RESET} {C_ACCENT}{BOLD}❯{RESET} ")
 
         def _placeholder_ansi() -> ANSI:
             if self.runtime.is_running(skey):
-                keys = "^C stop" if dock.live_steps_enabled() else "^C stop · /steps toggles steps"
-                verb = "Steer live or queue" if self.runtime.has_live_steer(skey) else "Stop & steer, or queue"
-                return ANSI(f"{C_FAINT}{verb} while agent works… ({keys}){RESET}")
+                verb = "Enter steers live/queues" if self.runtime.has_live_steer(skey) else "Enter queues"
+                steps = "" if dock.live_steps_enabled() else " · /steps shows steps"
+                return ANSI(f"{C_FAINT}Working… {verb} · ^C stops{steps}{RESET}")
             ask = self.view.pending_ask.get(skey)
             if ask is not None and ask.options:
                 k = len(ask.options)
@@ -234,6 +236,7 @@ class TerminalPrompter:
                     project_dir=self._active_project,
                     runtime=self.runtime,
                     sessions=self.sessions,
+                    task_activity=getattr(self.view, "task_activity", {}).get(skey),
                 )
             )
 

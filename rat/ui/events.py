@@ -1,10 +1,13 @@
 """Drains runtime events into append-only scrollback for the active chat."""
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
@@ -14,11 +17,14 @@ from rat.route_control import format_switch_line
 from rat.engine import WakeupEngine, _plain_stdout_fallback
 
 from rat.runtime import (
+    AutoContinueEvent,
     ExecutionManager,
     JobEvent,
     ParagraphEvent,
+    RouteEvent,
     StepRecord,
     SwitchEvent,
+    TaskEvent,
     ToolEvent,
     TurnFinishedEvent,
     TurnStartedEvent,
@@ -27,9 +33,9 @@ from rat.ask import Ask, format_ask_box, hide_ask, parse_ask
 from rat.model_ladder import LadderOffer
 from rat.session import SessionManager, session_key
 from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_live_tool_line, format_turn_footer
-from rat.ui.blocks import _fit_plain
+from rat.ui.blocks import _fit_plain, where_label
 from rat.ui.dock import _invalidate_toolbar_cache, live_steps_enabled
-from rat.ui.text import _diff_changed_files, _is_narration, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
+from rat.ui.text import _diff_changed_files, _is_narration, file_link, render_markdown_ansi, render_reply_ansi, strip_internal_tags, diff_stats
 from rat.ui.theme import C_FAINT, C_MUTED, C_OK, C_RULE, C_TEXT, C_WARN, _format_duration
 from rat.style import C_ERROR, RESET
 
@@ -72,6 +78,118 @@ class ShellEventView:
         self.pending_ask: dict[str, Ask] = {}
         # Sessions whose streamed reply is inside an <ask> block right now (hidden until the box).
         self.in_ask: dict[str, bool] = {}
+        # Active lane/model for the current turn, so streamed replies get "◆ answered by" before the first block.
+        self.stream_route: dict[str, tuple[str, str]] = {}
+        self.label_emitted: set[str] = set()
+        self.task_activity: dict[str, dict[str, TaskEvent]] = self._load_task_activity()
+        self.task_history: dict[str, dict[str, dict]] = self._load_task_history()
+
+    def _task_history_path(self) -> Path | None:
+        cfg = getattr(self.engine, "cfg", None)
+        state_dir = getattr(cfg, "state_dir", None)
+        return Path(state_dir) / "task_history.json" if state_dir else None
+
+    def _load_task_history(self) -> dict[str, dict[str, dict]]:
+        path = self._task_history_path()
+        if path is None or not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _save_task_history(self) -> None:
+        path = self._task_history_path()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.task_history, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _record_task_attempt(self, ev: TaskEvent) -> None:
+        history = self.__dict__.setdefault("task_history", {})
+        bucket = history.setdefault(ev.session_key, {})
+        now = round(time.time(), 3)
+        entry = bucket.get(ev.goal)
+        if entry is None:
+            entry = {
+                "id": f"#{len(bucket) + 1:02d}",
+                "goal": ev.goal,
+                "depth": ev.depth,
+                "status": ev.status,
+                "updated_at": now,
+                "attempts": [],
+            }
+            bucket[ev.goal] = entry
+        else:
+            entry["depth"] = ev.depth
+            entry["status"] = ev.status
+            entry["updated_at"] = now
+        attempts = entry.setdefault("attempts", [])
+        attempts.append({
+            "attempt": len(attempts) + 1,
+            "event_kind": ev.event_kind,
+            "status": ev.status,
+            "detail": ev.detail,
+            "failure_kind": ev.failure_kind,
+            "plan_kind": ev.plan_kind,
+            "replaced": ev.replaced,
+            "ts": now,
+        })
+        self._save_task_history()
+
+    def _task_activity_path(self) -> Path | None:
+        cfg = getattr(self.engine, "cfg", None)
+        state_dir = getattr(cfg, "state_dir", None)
+        return Path(state_dir) / "task_activity.json" if state_dir else None
+
+    def _load_task_activity(self) -> dict[str, dict[str, TaskEvent]]:
+        path = self._task_activity_path()
+        if path is None or not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        loaded: dict[str, dict[str, TaskEvent]] = {}
+        for skey, entries in raw.items():
+            if not isinstance(entries, dict):
+                continue
+            bucket: dict[str, TaskEvent] = {}
+            for goal, ev_data in entries.items():
+                if not isinstance(ev_data, dict):
+                    continue
+                try:
+                    bucket[goal] = TaskEvent(**ev_data)
+                except TypeError:
+                    continue
+            if bucket:
+                loaded[skey] = bucket
+        return loaded
+
+    def _save_task_activity(self) -> None:
+        path = self._task_activity_path()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                skey: {goal: asdict(ev) for goal, ev in bucket.items()}
+                for skey, bucket in self.task_activity.items()
+                if bucket
+            }
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            pass
 
     def _live(self) -> bool:
         return live_steps_enabled() if self.live_steps is None else self.live_steps
@@ -95,6 +213,8 @@ class ShellEventView:
                 self.__dict__.setdefault("session_cwd", {})[ev.session_key] = ev.project_dir
                 self.pending_ask.pop(ev.session_key, None)
                 self.in_ask.pop(ev.session_key, None)
+                self.__dict__.setdefault("stream_route", {}).pop(ev.session_key, None)
+                self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
                 msg = "\n" + format_turn_marker(ev.prompt, queued=ev.from_queue)
                 self._record(ev.session_key, msg)
                 if is_active:
@@ -110,6 +230,21 @@ class ShellEventView:
                 if is_active:
                     write_fn(line)
 
+            elif isinstance(ev, TaskEvent):
+                tasks = self.__dict__.setdefault("task_activity", {}).setdefault(ev.session_key, {})
+                tasks[ev.goal] = ev
+                self._save_task_activity()
+                self._record_task_attempt(ev)
+                if not ev.quiet and ev.event_kind in ("split", "replan", "conflict", "done"):
+                    pad = "  " * ev.depth
+                    mark = {"done": "✓", "failed": "✗", "skipped": "⊘"}.get(ev.status, "▸")
+                    color = {"done": C_OK, "failed": C_ERROR, "skipped": C_WARN}.get(ev.status, C_MUTED)
+                    suffix = f" · {ev.detail}" if ev.detail else ""
+                    line = f"\n  {pad}{color}{mark} {ev.goal[:70]}{suffix}{RESET}"
+                    self._record(ev.session_key, line)
+                    if is_active:
+                        write_fn(line)
+
             elif isinstance(ev, ToolEvent):
                 held = self.held_para.pop(ev.session_key, None)
                 if self._live():
@@ -124,6 +259,22 @@ class ShellEventView:
             elif isinstance(ev, SwitchEvent):
                 self._flush_held(ev.session_key, is_active, write_fn)
                 line = "\n" + format_switch_line(ev.old, ev.new, ev.model, ev.reason)
+                self._record(ev.session_key, line)
+                if is_active:
+                    write_fn(line)
+
+            elif isinstance(ev, RouteEvent):
+                routes = self.__dict__.setdefault("stream_route", {})
+                new_route = (ev.agent, ev.model)
+                if routes.get(ev.session_key) != new_route:
+                    self._flush_held(ev.session_key, is_active, write_fn)
+                    routes[ev.session_key] = new_route
+                    self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
+
+            elif isinstance(ev, AutoContinueEvent):
+                self._flush_held(ev.session_key, is_active, write_fn)
+                self._emit_steps_summary(ev.session_key, is_active, write_fn)
+                line = f"\n  {C_MUTED}↻ hit turn cap · auto-continuing ({ev.round_num}/{ev.limit}){RESET}"
                 self._record(ev.session_key, line)
                 if is_active:
                     write_fn(line)
@@ -155,6 +306,8 @@ class ShellEventView:
                 self.in_flight_rendered.pop(ev.session_key, None)
                 self.live_run_open.discard(ev.session_key)
                 self.in_ask.pop(ev.session_key, None)
+                self.__dict__.setdefault("stream_route", {}).pop(ev.session_key, None)
+                self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
                 self._set_pending_ask(ev)
                 started = self.turn_started.pop(ev.session_key, None)
                 duration = time.time() - started if started is not None else None
@@ -194,10 +347,45 @@ class ShellEventView:
         except Exception:
             return False
 
+    def _topic_shift_ask(self, ev: TurnFinishedEvent) -> Ask | None:
+        is_dismissed = getattr(self.sessions, "is_topic_dismissed", None)
+        if callable(is_dismissed):
+            try:
+                if is_dismissed(ev.project_dir, ev.chat_id):
+                    return None
+            except Exception:
+                pass
+        store = getattr(self.engine, "store", None)
+        assess = getattr(self.engine, "assess_chat_health", None)
+        if store is None or assess is None:
+            return None
+        try:
+            turns = store.load_turns(ev.project_dir, chat_id=ev.chat_id)
+            if not turns:
+                return None
+            health = assess(turns)
+        except Exception:
+            return None
+        if getattr(health, "syndrome", "") != "topic_shift":
+            return None
+        prompted = self.__dict__.setdefault("topic_shift_prompted", {})
+        last_n = prompted.get(ev.session_key)
+        if last_n is not None and 0 <= len(turns) - last_n < 6:
+            return None
+        prompted[ev.session_key] = len(turns)
+        return Ask(
+            question="Topic shifted mid-chat — keep this context clean?",
+            options=["/sub", "/new", "stay here"],
+            recommended=0,
+            tagged=True,
+        )
+
     def _set_pending_ask(self, ev: TurnFinishedEvent) -> None:
         ask = None
         if ev.outcome is not None and not ev.cancelled and not ev.error:
             ask = parse_ask(ev.outcome.response_text or "")[1]
+            if ask is None:
+                ask = self._topic_shift_ask(ev)
         if ask is None:
             self.pending_ask.pop(ev.session_key, None)
         else:
@@ -229,8 +417,16 @@ class ShellEventView:
         self.live_run_open.discard(skey)
         rendered = render_markdown_ansi(markdown_text, cwd=self.__dict__.get("session_cwd", {}).get(skey))
         if rendered:
+            route = self.__dict__.setdefault("stream_route", {}).get(skey)
+            emitted = self.__dict__.setdefault("label_emitted", set())
+            label = ""
+            if route and skey not in emitted:
+                who = " · ".join(x for x in route if x)
+                if who:
+                    label = f"\n{C_MUTED}◆ answered by {who}{RESET}"
+                    emitted.add(skey)
             prefix = f"  {C_RULE}╰─{RESET}\n" if was_live else ""
-            block = f"{prefix}\n{rendered}"
+            block = f"{prefix}{label}\n{rendered}"
             self._record(skey, block)
             if is_active:
                 write_fn(block)
@@ -271,11 +467,15 @@ class ShellEventView:
             if ev.outcome is not None and ev.outcome.result.diff.strip():
                 c_files = _diff_changed_files(ev.outcome.result.diff)
                 nf, ins, dels = diff_stats(ev.outcome.result.diff)
-                f_str = ", ".join(c_files[:4]) + (f" +{len(c_files) - 4} more" if len(c_files) > 4 else "")
+                base = ev.outcome.worktree_path or Path(ev.project_dir)
+                f_str = ", ".join(file_link(p, base / p) for p in c_files[:4]) + (f" +{len(c_files) - 4} more" if len(c_files) > 4 else "")
                 write_fn(
                     f"  {C_WARN}! {nf} file(s) modified before stop:{RESET} {f_str} "
                     f"{C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}  {C_MUTED}(/undo to revert · /diff to inspect){RESET}"
                 )
+                cols = shutil.get_terminal_size((100, 24)).columns
+                loc = where_label(ev.outcome.worktree_path, min(cols, 110) - 6 - 50)
+                write_fn(f"  {C_MUTED}· {loc}{RESET}")
             qn = len(self.sessions.list_queue(ev.project_dir, ev.chat_id))
             if qn > 0:
                 write_fn(f"  {C_MUTED}· {qn} message(s) still queued (/queue · /queue run · /queue clear){RESET}")
@@ -300,6 +500,8 @@ class ShellEventView:
         elif out.result.exit_code != 0 and not is_cap_stop and out.result.stderr.strip():
             write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")
 
+        if ask is None:
+            ask = self.pending_ask.get(ev.session_key)
         if ask is not None:
             write_fn(f"\n{format_ask_box(ask)}")
         write_fn(f"\n{self._footer(ev.session_key, out)}")

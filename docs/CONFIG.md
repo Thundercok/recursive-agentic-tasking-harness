@@ -7,6 +7,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | Variable | What it does | Read in |
 |:---|:---|:---|
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts` |
+| `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` |  | `server/apiToken.ts` |
 | `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself when a turn stops at its cap, so you never type `continue`. Default `3`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/engine.py` |
@@ -19,8 +20,8 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CAP_RESET` | `0` keeps the conversation after a turn stopped on its token cap. | `rat/turn_budget.py` |
 | `RAT_CHAT_CAP` | Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says. | `rat/config.py` |
 | `RAT_CHEAP_LIGHT` | `0` stops sending light questions to `agy-cheap` when there is no local model. | `rat/routing.py` |
-| `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `medium`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
-| `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `sonnet`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
+| `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
+| `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_HELPERS` | `0` stops giving Claude its cheap helper subagents (`--agents`). | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `0` stops sending a message you type during a Claude turn into that running turn. | `rat/adapters/claude_code.py`, `rat/runtime.py` |
@@ -33,12 +34,15 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |
 | `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/engine.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
-| `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/shell.py`, `rat/ui/text.py` |
+| `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
+| `RAT_LINKS` |  | `rat/ui/text.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
+| `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
+| `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts` |

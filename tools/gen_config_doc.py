@@ -40,8 +40,9 @@ WHAT = {
     "RAT_RESOURCE_POLICY": "`0` stops passing over lanes whose quota reading is stale.",
     "RAT_STICKY_ROUTING": "`0` lets an unpinned turn leave the lane that holds the chat's conversation.",
     "RAT_CHEAP_LIGHT": "`0` stops sending light questions to `agy-cheap` when there is no local model.",
-    "RAT_CLAUDE_DEFAULT_MODEL": "Model for unpinned Claude turns. Default `sonnet`; `cli` leaves it to the CLI.",
-    "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `medium`; `cli` leaves it to the CLI.",
+    "RAT_CLAUDE_DEFAULT_MODEL": "Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI.",
+    "RAT_ALLOW_ROUTINE_OPUS": "`1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`.",
+    "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI.",
     "RAT_FAIL_STREAK": "Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off.",
     "RAT_CAP_RESET": "`0` keeps the conversation after a turn stopped on its token cap.",
     "RAT_EXPLORE_HINT": "`0` drops the hint that asks Claude to prefer Grep/Glob/Read over shell commands.",
@@ -75,6 +76,8 @@ WHAT = {
     "RAT_BRAINSTORM_ROTATE_TOKENS": "The same for a brainstorm chat. Default `40000`.",
     "RAT_BANDIT_COST": "Learned router: how much a lane's token cost counts against its success rate. Default `0.3`.",
     "RAT_BANDIT_DECAY": "Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`.",
+    "RAT_NO_SKILLS": "`1` disables injecting matched learned verified skills into turn prompts.",
+    "RAT_OLLAMA_TOOLS": "`0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop.",
     "RAT_ANTIGRAVITY_BRAIN_DIRS": "Folders with Antigravity transcripts for the quota estimate (`:`-separated), "
                                   "when they are not in the usual places.",
     "WAKEUP_REPLY_STYLE": "Text put before every agent prompt (answer-first, short replies by default); "

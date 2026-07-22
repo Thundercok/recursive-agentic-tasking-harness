@@ -9,6 +9,7 @@ import pytest
 
 from rat.adapters import AgyAdapter, ClaudeCodeAdapter, OllamaAdapter
 from rat.adapters.base import Budget
+from rat.adapters.ollama import NO_TOOLS_NOTICE
 
 
 def _fake(tmp_path: Path, name: str, body: str) -> str:
@@ -24,7 +25,8 @@ def test_ollama_takes_a_big_prompt_on_stdin(tmp_path: Path, streaming: bool):
     hooks = {"on_delta": lambda _d: None} if streaming else {}
     res = OllamaAdapter(binary=exe, model="m").run("x" * 300_000, tmp_path, Budget(max_seconds=20), **hooks)
     assert res.exit_code == 0
-    assert "got 300000 chars, args ['run', 'm']" in res.response_text
+    expected_len = 300_000 + len(NO_TOOLS_NOTICE) + 2
+    assert f"got {expected_len} chars, args ['run', 'm']" in res.response_text
 
 
 @pytest.mark.parametrize("cls", [ClaudeCodeAdapter, AgyAdapter])

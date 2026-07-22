@@ -541,29 +541,29 @@ async def inline_agent_palette_async(
         if not r:
             return ""
         if not r.available:
-            return f" {C_ERROR}[off]{RESET}"
+            return f" {C_ERROR}[not installed]{RESET}" if not r.binary else f" {C_ERROR}[unsupported]{RESET}"
+        if not r.healthy:
+            return f" {C_WARN}[low · {r.note.removeprefix('quota low ').strip('()') or r.note}]{RESET}"
         if r.d7_rem is not None:
-            return f" {C_MUTED}· {r.d7_rem:.0f}% 7d{RESET}"
+            return f" {C_MUTED}· {r.d7_rem:.0f}% 7d left{RESET}"
         return ""
 
     entries: list[tuple[tuple[str | None, str | None], str]] = [
         ((None, None), f"auto          {C_MUTED}smart triage (sticky coding chat + local Q&A){RESET}"),
-        (("agy-claude", None), f"agy-claude    {C_MUTED}default (Sonnet 5.5){RESET}{_status_tag('agy-claude')}"),
-        (("agy-claude", "claude-opus-5-5-high"), "agy-claude    Claude Opus 5.5 (High)"),
-        (("agy-claude", "claude-opus-5-5-medium"), "agy-claude    Claude Opus 5.5 (Medium)"),
-        (("agy-claude", "claude-sonnet-5-5-high"), "agy-claude    Claude Sonnet 5.5 (High)"),
-        (("agy-orch", "gemini-pro-orchestrator-neon"), f"agy-orch      Orchestrator (Neon){_status_tag('agy-orch')}"),
-        (("agy-orch", "gemini-pro-orchestrator"), "agy-orch      Orchestrator (Carbon)"),
-        (("agy-orch", "gemini-pro-orchestrator-argon"), "agy-orch      Orchestrator (Argon)"),
-        (("agy-gemini", None), f"agy-gemini    {C_MUTED}default (Carbon){RESET}{_status_tag('agy-gemini')}"),
-        (("agy-gemini", "gemini-4-neon-high"), "agy-gemini    Gemini 4 Neon (High)"),
-        (("agy-gemini", "gemini-4-neon-xhigh"), "agy-gemini    Gemini 4 Neon (XHigh)"),
-        (("agy-gemini", "gemini-4-hydrogen-low"), "agy-gemini    Gemini 4 Hydrogen (Low)"),
-        (("claude", None), f"claude        {C_MUTED}default{RESET}{_status_tag('claude')}"),
-        (("claude", "opus"), "claude        Claude Opus (latest)"),
-        (("claude", "sonnet"), "claude        Claude Sonnet (latest)"),
-        (("claude", "haiku"), "claude        Claude Haiku (fast)"),
     ]
+    from rat.models import models_for_agent
+
+    _defaults = {
+        "agy-claude": "default (Sonnet 5.5)",
+        "agy-orch": "default (Orchestrator)",
+        "agy-gemini": "default (Carbon)",
+        "claude": "default",
+    }
+    for lane, desc in _defaults.items():
+        entries.append(((lane, None), f"{lane:<13} {C_MUTED}{desc}{RESET}"))
+        for slug, lbl in models_for_agent(lane):
+            if slug != "default":
+                entries.append(((lane, slug), f"{lane:<13} {lbl}"))
     for om in list_ollama_models() or ["qwen3:4b-instruct"]:
         entries.append((("ollama", om), f"ollama        {om} {C_MUTED}(local · ∞){RESET}"))
 
@@ -573,6 +573,10 @@ async def inline_agent_palette_async(
             if (ag_k, rm) not in seen_pairs:
                 seen_pairs.add((ag_k, rm))
                 entries.append(((ag_k, rm), f"{ag_k:<13} {rm} {C_MUTED}(recent){RESET}"))
+
+    entries = [(pair, lbl + (_status_tag(pair[0]) if pair[0] in probed else "")) for pair, lbl in entries]
+    _off = lambda pair: pair[0] in probed and not probed[pair[0]].available  # noqa: E731
+    entries.sort(key=lambda e: _off(e[0]))  # stable: usable lanes first, uninstalled last
 
     entries.append((("__CUSTOM__", "__CUSTOM__"), f"custom...     {C_MUTED}type model id for active lane{RESET}"))
 

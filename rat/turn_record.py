@@ -9,6 +9,7 @@ from rat import subchat
 from rat.ledger import extract_diff_events, extract_ollama_events
 from rat.outcomes import TurnOutcome, denied_dicts
 from rat.rolling_summary import fold_turns
+from rat.skills import extract_stream_tool_trace, record_verified_skill
 from rat.store import SessionTurn, WorkspaceStore
 
 
@@ -98,6 +99,18 @@ def record_turn(
     if diff_evs:
         store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
 
+    if outcome.verdict.status == "verified":
+        trace = getattr(outcome.result, "tool_trace", None) or extract_stream_tool_trace(
+            getattr(outcome.result, "stdout", "") or ""
+        )
+        if trace:
+            record_verified_skill(
+                workdir,
+                prompt,
+                trace,
+                verdict=outcome.verdict.status,
+                agent=outcome.result.agent_version or outcome.result.agent_name,
+            )
     if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
         def _bg_extract() -> None:
             evs = extract_ollama_events(prompt, outcome.response_text, turn=turn_num, local_model=local_model)

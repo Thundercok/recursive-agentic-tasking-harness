@@ -25,7 +25,8 @@ from rat.store import SessionTurn
 from rat.verifier import verify_result
 
 LIGHT = "what is a closure?"
-ROUTINE = "fix the typo in README.md"
+ROUTINE = "add retry handling to the HTTP client"
+TINY_REPO = "fix the typo in README.md"
 COMPLEX = "refactor the auth module across the codebase"
 
 
@@ -284,6 +285,8 @@ def test_existing_default_order_still_drives_routing_when_quota_is_fresh(tmp_pat
 
 def test_classification_tiers() -> None:
     assert classify_task(LIGHT).tier == "light"
+    assert classify_task(TINY_REPO).tier == "light"
+    assert classify_task("read rat/routing.py").tier == "light"
     assert classify_task(ROUTINE).tier == "routine"
     assert classify_task(COMPLEX).tier == "complex"
     assert classify_task("").tier == "light"

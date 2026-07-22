@@ -34,7 +34,7 @@ BUILTIN_AGY_MODELS: tuple[tuple[str, str], ...] = (
 )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_MODEL_LINE_RE = re.compile(r"^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$")
+_MODEL_LINE_RE = re.compile(r"^([a-z0-9][a-z0-9._-]+)[ \t]+(.+)$")
 _TIER_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 _TIER_SUFFIXES: tuple[str, ...] = ("-low", "-medium", "-high", "-xhigh", "-max")
 
@@ -162,7 +162,7 @@ def models_for_agent(
                 _add(s, lbl)
     elif agent == "agy-gemini":
         for s, lbl in cat:
-            if s.startswith("gemini-4-"):
+            if s.startswith("gemini-") and not s.startswith("gemini-pro-orchestrator"):
                 _add(s, lbl)
     elif agent == "agy-orch":
         for s, lbl in cat:
@@ -198,7 +198,7 @@ def resolve_agy_model_and_effort(
     if model is None:
         return None, effort
 
-    slugs = catalog_slugs if catalog_slugs is not None else {s for s, _ in BUILTIN_AGY_MODELS}
+    slugs = catalog_slugs if catalog_slugs is not None else {s for s, _ in get_agy_catalog()}
     eff = (effort or "").strip().lower() or None
 
     stem = model

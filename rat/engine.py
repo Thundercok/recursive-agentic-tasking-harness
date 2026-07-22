@@ -38,9 +38,10 @@ from rat.prompting import (
     check_fix_prompt,
     edit_prompt_from_plan,
 )
+from rat.optimal_stopping import rung0_bypass_tiers
 from rat.resource_policy import classify_task
 from rat import subchat
-from rat.runlog import RunLogEntry, append_entry
+from rat.runlog import RunLogEntry, append_entry, read_entries
 from rat.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat.token_diet import is_diet_bypassed
 from rat.verifier import verify_result
@@ -64,6 +65,7 @@ from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells impo
     claude_default_effort,
     claude_default_model,
     loop_token_budget as _loop_token_budget,
+    turn_failed as _turn_failed,
 )
 
 
@@ -167,11 +169,12 @@ class WakeupEngine:
         call_meta: dict | None = None,
         require_worktree: bool = False,
         snapshot_hint: str | None = None,
+        on_route=None,
     ) -> TurnOutcome:
         if budget is not None:
             b = budget
         else:
-            meta_tier = str((call_meta or {}).get("task_tier") or "routine")
+            meta_tier = str((call_meta or {}).get("logged_tier") or (call_meta or {}).get("task_tier") or "routine")
             cap_tok, cap_calls = default_turn_caps(mode, meta_tier)
             b = Budget(
                 max_steps=10,
@@ -196,7 +199,12 @@ class WakeupEngine:
         preserved_wt = False
 
         try:
-            eff_model, effort = turn_adapter.resolve_model_effort(self.cfg, agent, model, effort, self._cheap_agy_model)
+            eff_tier = str((call_meta or {}).get("logged_tier") or (call_meta or {}).get("task_tier") or "") or None
+            eff_model, effort = turn_adapter.resolve_model_effort(
+                self.cfg, agent, model, effort, self._cheap_agy_model, task_tier=eff_tier,
+            )
+            if on_route is not None:
+                on_route(agent, eff_model or "")
             adp, eff_conv_id = turn_adapter.build_adapter(agent, eff_model, effort, conversation_id, mode, lean_mode, get_adapter)
             # Outside a fresh worktree the tree may hold the user's own uncommitted edits: the adapter's diff is
             # against HEAD and would carry them into the verifier, the run record and the undo web reads from it.
@@ -276,6 +284,7 @@ class WakeupEngine:
         # `rat job run` inside this turn reports back to this chat (RAT_JOB_* in every spawn's environment).
         with envfile.use_project(workdir), jobs.for_chat(self.cfg.state_dir, workdir, chat_id):
             out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
+            out = self._escalate_claude_model(prompt, out, workdir, args, kwargs)
             cancel = kwargs.get("cancel_event")
             out = self._auto_continue(out, workdir, args, kwargs)
             bypass_diet = bool(kwargs.get("bypass_diet", False))
@@ -293,6 +302,35 @@ class WakeupEngine:
                 out = self._escalate_failed_check(prompt, first, out, workdir, args, kwargs)
             return out
 
+    def _escalate_claude_model(self, prompt: str, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
+        """Retry a failed unpinned haiku Claude turn once on sonnet, within the loop token budget."""
+        cancel = kwargs.get("cancel_event")
+        pinned_model = kwargs.get("model") or (args[3] if len(args) >= 4 else None)
+        if (
+            kwargs.get("role", "primary") != "primary"
+            or pinned_model
+            or out.result.agent_name not in ("claude", "claude_code")
+            or claude_default_model() != "haiku"
+            or (cancel is not None and cancel.is_set())
+            or (out.result.tokens or 0) >= _loop_token_budget()
+            or not _turn_failed(out.result.exit_code, out.verdict.status, getattr(out.result, "stopped_reason", ""))
+        ):
+            return out
+        notify = kwargs.get("on_switch")
+        if notify is not None:
+            notify(out.result.agent_name, out.result.agent_name, "sonnet", "haiku failed")
+        esc_args = list(args)
+        esc_kwargs = {**kwargs, "role": "escalation"}
+        if len(esc_args) >= 3:
+            esc_args[2] = out.result.agent_name
+        else:
+            esc_kwargs["pinned_agent"] = out.result.agent_name
+        if len(esc_args) >= 4:
+            esc_args[3] = "sonnet"
+        else:
+            esc_kwargs["model"] = "sonnet"
+        return self._execute_chat_turn(prompt, workdir, *esc_args, **esc_kwargs)
+
     def _auto_continue(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
         """A turn cut off at its cap resumes itself, so the user never has to type "continue".
 
@@ -303,10 +341,13 @@ class WakeupEngine:
         except ValueError:
             limit = 3
         cancel = kwargs.get("cancel_event")
+        on_continue = kwargs.get("on_continue")
         seen = getattr(out, "response_text", "")
-        for _ in range(limit):
+        for rnd in range(1, limit + 1):
             if getattr(out.result, "stopped_reason", "") != "turn_cap" or (cancel is not None and cancel.is_set()):
                 break
+            if on_continue is not None:
+                on_continue(rnd, limit)
             nxt = self._execute_chat_turn(model_ladder.CONTINUE_PROMPT, workdir, *args, **kwargs)
             stalled = nxt.response_text.strip() == seen.strip()
             out, seen = nxt, nxt.response_text
@@ -340,7 +381,19 @@ class WakeupEngine:
             settings = model_ladder.take_grant(self.store, workdir, chat_id)
         except OSError:
             settings = model_ladder.LadderSettings()
-        plan = model_ladder.plan_turn(settings, classify_task(prompt).tier if prompt else "routine", pinned_agent, model)
+        bypass_tiers: set[str] = set()
+        if settings.enabled and settings.profile == "small":
+            try:
+                bypass_tiers = rung0_bypass_tiers(read_entries(self.cfg.runlog_file, last=500))
+            except OSError:
+                bypass_tiers = set()
+        plan = model_ladder.plan_turn(
+            settings,
+            classify_task(prompt).tier if prompt else "routine",
+            pinned_agent,
+            model,
+            bypass_tiers=bypass_tiers,
+        )
         if plan is not None and not any(r.name == plan.lane and r.available for r in self.probe_runtimes()):
             # Every rung is an agy model: without agy the ladder pinned a lane that is not there and every turn
             # failed with "not found on PATH". The turn routes as if the ladder were off.
@@ -411,6 +464,8 @@ class WakeupEngine:
         on_tool=None,
         on_step=None,
         on_switch=None,
+        on_route=None,
+        on_continue=None,
         cancel_event=None,
         steer_queue=None,
         bypass_diet: bool = False,
@@ -448,7 +503,7 @@ class WakeupEngine:
             conv_id=conv_id, decision=decision, tc=tc, ladder_plan=ladder_plan, ctx_decision=ctx_decision,
             turn_id=turn_id, role=role, mode=mode, effort=effort, state=state,
             warm_key=chat_key, default_timeout=self.cfg.default_timeout, on_delta=on_delta,
-            on_progress=on_progress, on_tool=on_tool, on_step=on_step, cancel_event=cancel_event,
+            on_progress=on_progress, on_tool=on_tool, on_step=on_step, on_route=on_route, cancel_event=cancel_event,
             steer_queue=steer_queue, user_prompt=prompt,
         )
         if not use_worktree:
@@ -521,7 +576,12 @@ class WakeupEngine:
 
         if ladder_plan is not None and not cancelled:
             original = self._ladder_turns().get(chat_key, (ladder_plan, prompt))[1]
-            offer = ladder_offer(ladder_plan, original, outcome)
+            offer = ladder_offer(
+                ladder_plan,
+                original,
+                outcome,
+                cache_warm=outcome.result.cache_read_tokens > 0,
+            )
             if offer is not None:
                 outcome = replace(outcome, ladder_offer=offer)
 

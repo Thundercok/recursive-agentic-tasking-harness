@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -22,6 +23,13 @@ from rat.adapters.base import (
     wall_time_stop,
 )
 from rat.worktree import capture_diff
+
+NO_TOOLS_NOTICE = (
+    "[SYSTEM: You are running through Ollama with NO tools. You cannot read or edit files, "
+    "run commands or tests, use git, check CI/CD, deploy, or release anything. "
+    "Never claim you performed or verified those actions; provide advice or snippets only "
+    "and tell the user what to run.]"
+)
 
 
 def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
@@ -74,9 +82,11 @@ def prewarm_ollama_async(model: str = "qwen3:4b-instruct", *, keep_alive: str = 
 class OllamaAdapter(AgentAdapter):
     name = "ollama"
 
-    def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct") -> None:
+    def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct", *, endpoint: str | None = None) -> None:
         self.binary = binary
         self.model = model
+        self._explicit_endpoint = endpoint is not None
+        self.endpoint = endpoint or "http://127.0.0.1:11434/api/chat"
 
     def _resolve_bin(self) -> str:
         resolved = shutil.which(self.binary)
@@ -92,6 +102,50 @@ class OllamaAdapter(AgentAdapter):
         ver = cli_version(exe)
         return f"{ver} ({self.model})"
 
+    def _run_with_tools(
+        self,
+        task: str,
+        workdir: Path,
+        budget: Budget,
+        *,
+        on_delta=None,
+        on_tool=None,
+        cancel_event: threading.Event | None = None,
+    ) -> AgentResult:
+        from rat.tool_loop import ollama_chat_caller, run_tool_loop
+
+        t0 = time.perf_counter()
+        loop_res = run_tool_loop(
+            task,
+            workdir,
+            budget,
+            ollama_chat_caller(self.model, endpoint=self.endpoint, timeout=max(5.0, float(budget.max_seconds))),
+            on_delta=on_delta,
+            on_tool=on_tool,
+            cancel_event=cancel_event,
+        )
+        wall = round(time.perf_counter() - t0, 3)
+        reported_claims = [ln.strip() for ln in loop_res.response_text.splitlines() if ln.strip()]
+        ver = f"ollama-api ({self.model})"
+        return AgentResult(
+            stdout=loop_res.evidence_text(),
+            stderr=loop_res.stderr,
+            exit_code=loop_res.exit_code,
+            diff=capture_diff(workdir),
+            reported_claims=reported_claims,
+            tokens=loop_res.tokens,
+            wall_seconds=wall,
+            agent_name=self.name,
+            agent_version=ver,
+            response_text=loop_res.response_text,
+            stopped_reason=loop_res.stopped_reason,
+            stopped_detail=loop_res.stopped_detail,
+            tool_trace=[
+                {"step": e.step, "name": e.name, "arguments": e.arguments, "ok": e.ok, "elapsed": e.elapsed}
+                for e in loop_res.trace
+            ],
+        )
+
     def run(
         self,
         task: str,
@@ -104,10 +158,21 @@ class OllamaAdapter(AgentAdapter):
         on_step=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
+        raw_tools_flag = os.environ.get("RAT_OLLAMA_TOOLS")
+        use_tools = (
+            raw_tools_flag.strip().lower() not in {"0", "false", "no", "off"}
+            if raw_tools_flag is not None
+            else (Path(self.binary).name == "ollama" or self._explicit_endpoint)
+        )
+        if use_tools:
+            return self._run_with_tools(
+                task, workdir, budget, on_delta=on_delta, on_tool=on_tool, cancel_event=cancel_event
+            )
         exe = self._resolve_bin()
         # The prompt goes in on stdin (`ollama run` reads it when stdin is not a terminal): as an argument, one over
         # 128 KiB failed to start with "Argument list too long".
         cmd = [exe, "run", self.model]
+        prompt = f"{NO_TOOLS_NOTICE}\n\n{task}" if task else NO_TOOLS_NOTICE
 
         t0 = time.perf_counter()
         if on_delta is not None:
@@ -123,7 +188,7 @@ class OllamaAdapter(AgentAdapter):
                 start_new_session=True,
             )
             stderr_so_far = drain_stderr(proc)
-            _feed_stdin(proc, task)
+            _feed_stdin(proc, prompt)
             stop_watch = start_cancel_watcher(proc, cancel_event, budget.max_seconds)
             try:
                 assert proc.stdout is not None
@@ -162,7 +227,7 @@ class OllamaAdapter(AgentAdapter):
             )
             stop_watch = start_cancel_watcher(proc_r, cancel_event)
             try:
-                stdout_text, stderr_text = proc_r.communicate(input=task, timeout=budget.max_seconds)
+                stdout_text, stderr_text = proc_r.communicate(input=prompt, timeout=budget.max_seconds)
             except subprocess.TimeoutExpired:
                 terminate_process_group(proc_r)
                 stdout_text, stderr_text = proc_r.communicate()

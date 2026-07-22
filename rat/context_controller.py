@@ -5,8 +5,12 @@ uncached-equivalent tokens, using KV-cache warmth, expected tool-call fanout, an
 """
 from __future__ import annotations
 
+import ast
+import math
 import os
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,18 +26,246 @@ from rat.vitals import estimate_tokens
 Action = Literal["keep", "cold_reset", "surgical_reset", "isolate_subchat"]
 
 _KW_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_./-]{3,}\b")
+_BM25_WORD_RE = re.compile(r"\w{2,}")
+_CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def _bm25_tokens(text: str) -> list[str]:
+    """Tokenize text for BM25, splitting camelCase and snake_case identifiers."""
+    split = _CAMEL_RE.sub(r"\1 \2", unicodedata.normalize("NFC", text or "")).replace("_", " ")
+    return [m.group(0).lower() for m in _BM25_WORD_RE.finditer(split)]
+
+
+def rank_spans_bm25(
+    query: str,
+    spans: list[tuple[str, str]],
+    *,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> list[tuple[int, float]]:
+    """Rank `(label, text)` spans against `query` with Okapi BM25. Returns `(index, score)` for positive hits."""
+    q_terms = _bm25_tokens(query)
+    if not q_terms or not spans:
+        return []
+    docs = [_bm25_tokens(f"{lbl} {txt}") for lbl, txt in spans]
+    n_docs = len(docs)
+    avgdl = sum(len(d) for d in docs) / max(1, n_docs)
+    df: Counter[str] = Counter()
+    for d in docs:
+        for tok in set(d):
+            df[tok] += 1
+    scored: list[tuple[int, float]] = []
+    for idx, toks in enumerate(docs):
+        tf = Counter(toks)
+        dl = len(toks) or 1
+        score = 0.0
+        for term in q_terms:
+            freq = tf.get(term, 0)
+            if freq == 0:
+                continue
+            n_q = df.get(term, 0)
+            idf = math.log(1.0 + (n_docs - n_q + 0.5) / (n_q + 0.5))
+            denom = freq + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
+            score += idf * ((freq * (k1 + 1.0)) / denom)
+        if score > 0.0:
+            scored.append((idx, score))
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return scored
+
+
+def _python_bm25_spans(text: str, prompt: str, *, max_spans: int = 2) -> list[str]:
+    """Return top BM25-ranked Python function/method spans from `text`."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    lines = text.splitlines()
+    candidates: list[tuple[str, str]] = []
+    ranges: list[tuple[int, int]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            e_ln = min(len(lines), int(getattr(node, "end_lineno", node.lineno) or node.lineno))
+            seg = "\n".join(f"L{i}: {lines[i - 1]}" for i in range(node.lineno, e_ln + 1))
+            candidates.append((node.name, seg))
+            ranges.append((node.lineno, e_ln))
+        elif isinstance(node, ast.ClassDef):
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    se = min(len(lines), int(getattr(sub, "end_lineno", sub.lineno) or sub.lineno))
+                    seg = "\n".join(f"L{i}: {lines[i - 1]}" for i in range(sub.lineno, se + 1))
+                    candidates.append((f"{node.name}.{sub.name}", seg))
+                    ranges.append((sub.lineno, se))
+    hits = rank_spans_bm25(prompt, candidates)
+    out: list[str] = []
+    for idx, _ in hits[:max_spans]:
+        out.append(candidates[idx][1])
+    return out
+
+
+def _text_bm25_spans(
+    text: str,
+    prompt: str,
+    *,
+    window: int = 20,
+    step: int = 10,
+    max_spans: int = 2,
+) -> list[str]:
+    """Return top BM25-ranked overlapping line windows from a non-Python file."""
+    lines = text.splitlines()
+    if not lines:
+        return []
+    candidates: list[tuple[str, str]] = []
+    for start in range(0, len(lines), step):
+        end = min(len(lines), start + window)
+        seg = "\n".join(f"L{i + 1}: {lines[i]}" for i in range(start, end))
+        candidates.append((f"L{start + 1}-{end}", seg))
+        if end >= len(lines):
+            break
+    hits = rank_spans_bm25(prompt, candidates)
+    return [candidates[idx][1] for idx, _ in hits[:max_spans]]
 
 CACHE_READ_ALPHA = 0.10
 DEFAULT_TTL_SECONDS = 300.0
 CLAUDE_TTL_SECONDS = 3600.0  # measured: Claude resumes up to 60 min idle stay cheap (write share 3%)
 MIN_CONTEXT_TOKENS = 20_000
+TOPIC_GATE_MIN_CTX = 50_000
+IDLE_GATE_MIN_CTX = 40_000
+SHORT_FOLLOWUP_IDLE_GRACE_SECONDS = 900.0  # 15m grace so brief pauses don't interrupt short follow-ups
 COLD_RESET_MIN_CTX = 25_000
 COLD_RESET_MIN_SAVING = 15_000
 SURGICAL_RESET_MIN_SAVING = 25_000
 SURGICAL_RESET_MIN_RATIO = 0.40
 ISOLATE_MIN_CTX = 40_000
 TOPIC_SHIFT_JACCARD = 0.08
+TOPIC_CONTAINMENT_MIN = 0.15
 SURGICAL_SYNDROMES = frozenset({"sludge", "thrashing", "bloat"})
+
+_PATH_STEM_RE = re.compile(r"(?:^|[\s`'\"(\[,])([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+|[a-zA-Z0-9_-]+\.[a-zA-Z0-9]{1,8})\b")
+_DIFF_HEADER_RE = re.compile(r"^(?:diff --git a/\S+ b/(\S+)|\+\+\+ b/(\S+))", re.MULTILINE)
+_CONTINUATION_HEAD_RE = re.compile(
+    r"^\s*(?:now|also|next|then|and|but|instead|wait|actually|ok|okay|yes|yeah|no|nope|sure|"
+    r"great|good|nice|thanks|thx|cool|looks|still|same|try|revert|undo|redo|rerun|re-run|"
+    r"run|check|fix|add|remove|keep|make|do|go|continue|proceed|why|how|explain|what about|"
+    r"can you also|one more|btw|oh)\b",
+    re.IGNORECASE,
+)
+_ANAPHORA_RE = re.compile(r"\b(?:it|its|that|this|those|these|above|previous|earlier|same)\b", re.IGNORECASE)
+_STOP_WORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "those", "these", "what", "when", "where",
+    "which", "while", "who", "whom", "whose", "why", "how", "can", "could", "should", "would",
+    "will", "shall", "may", "might", "must", "have", "has", "had", "does", "did", "done", "doing",
+    "been", "being", "are", "was", "were", "not", "now", "then", "than", "also", "just", "only",
+    "very", "too", "more", "most", "some", "any", "all", "each", "every", "both", "few", "many",
+    "much", "other", "another", "such", "same", "here", "there", "into", "onto", "upon", "about",
+    "above", "below", "after", "before", "between", "through", "during", "without", "within",
+    "under", "over", "again", "once", "still", "already", "really", "actually", "please", "thanks",
+    "okay", "yeah", "sure", "good", "great", "nice", "cool", "look", "looks", "make", "made",
+    "need", "needs", "want", "wants", "like", "know", "think", "feel", "seem", "seems", "help",
+    "show", "tell", "give", "keep", "take", "turn", "use", "using", "used", "get", "got", "let",
+    "put", "set", "run", "try", "fix", "add", "update", "check", "change", "edit", "read", "see",
+    "find", "move", "open", "work", "works", "working", "code", "file", "files", "line", "lines",
+    "part", "way", "thing", "stuff", "shit", "issue", "problem", "error", "bug", "test", "tests",
+    "dont", "don", "didn", "cant", "won", "isn", "aren", "wasn", "weren", "wouldn", "shouldn",
+    "couldn", "your", "you", "our", "out", "off", "one", "two", "new", "old", "way", "bit",
+})
+
+
+@dataclass(frozen=True)
+class TopicShiftSignal:
+    shifted: bool
+    score: float
+    file_overlap: int
+    reason: str
+
+
+def _extract_file_stems(text: str) -> set[str]:
+    """Lowercase basenames (without extension if >=3 chars) referenced in prose or paths."""
+    stems: set[str] = set()
+    for m in _PATH_STEM_RE.finditer(text or ""):
+        raw = m.group(1).strip(".,:;()'\"`")
+        base = raw.rsplit("/", 1)[-1].lower()
+        if len(base) >= 3:
+            stems.add(base)
+            stem = base.rsplit(".", 1)[0]
+            if len(stem) >= 3:
+                stems.add(stem)
+    return stems
+
+
+def _diff_paths(diff: str) -> set[str]:
+    """File basenames and stems touched in a unified diff."""
+    stems: set[str] = set()
+    if not diff:
+        return stems
+    for m in _DIFF_HEADER_RE.finditer(diff):
+        fp = (m.group(1) or m.group(2) or "").strip()
+        if not fp or fp == "/dev/null":
+            continue
+        base = fp.rsplit("/", 1)[-1].lower()
+        if len(base) >= 3:
+            stems.add(base)
+            stem = base.rsplit(".", 1)[0]
+            if len(stem) >= 3:
+                stems.add(stem)
+    return stems
+
+
+def _topic_terms(text: str) -> set[str]:
+    """Meaningful topic terms: camelCase/snake_case split, stop-word filtered, len >= 3."""
+    return {tok for tok in _bm25_tokens(text) if len(tok) >= 3 and tok not in _STOP_WORDS}
+
+
+def assess_topic_shift(
+    prompt: str,
+    recent_turns: list[SessionTurn],
+    *,
+    window: int = 3,
+    min_prompt_terms: int = 4,
+    threshold: float = TOPIC_CONTAINMENT_MIN,
+) -> TopicShiftSignal:
+    """Multi-signal topic continuity check comparing `prompt` to recent prompts, responses, and diffs."""
+    if len(recent_turns) < 2:
+        return TopicShiftSignal(False, 1.0, 0, "short chat")
+    p_text = (prompt or "").strip()
+    p_terms = _topic_terms(p_text)
+    if len(p_terms) < min_prompt_terms:
+        return TopicShiftSignal(False, 1.0, 0, "short follow-up")
+
+    win = recent_turns[-window:]
+    corpus_parts: list[str] = []
+    r_files: set[str] = set()
+    for t in win:
+        corpus_parts.append(t.prompt or "")
+        if t.response:
+            corpus_parts.append(t.response[:2000])
+        if t.diff:
+            r_files.update(_diff_paths(t.diff))
+    corpus = "\n".join(corpus_parts)
+    r_terms = _topic_terms(corpus)
+    r_files.update(_extract_file_stems(corpus))
+    for rf in r_files:
+        r_terms.update(_topic_terms(rf))
+
+    if len(r_terms) < 2 and not r_files:
+        return TopicShiftSignal(False, 1.0, 0, "thin history")
+
+    p_files = _extract_file_stems(p_text)
+    file_overlap = len(p_files & r_files)
+    if file_overlap > 0:
+        return TopicShiftSignal(False, 1.0, file_overlap, "shared file")
+
+    shared = p_terms & r_terms
+    containment = len(shared) / max(1, len(p_terms))
+    if containment >= threshold:
+        return TopicShiftSignal(False, containment, 0, "shared terms")
+
+    is_cont = bool(_CONTINUATION_HEAD_RE.match(p_text)) or (
+        bool(_ANAPHORA_RE.search(p_text)) and len(p_terms) < 6
+    )
+    if is_cont and (len(p_terms) < 6 or len(shared) > 0):
+        return TopicShiftSignal(False, containment, 0, "continuation cue")
+
+    return TopicShiftSignal(True, containment, 0, f"{len(shared)}/{len(p_terms)} terms matched")
 
 
 @dataclass(frozen=True)
@@ -81,8 +313,8 @@ def expected_calls(mode: str, task_tier: str) -> int:
     return {"light": 3, "routine": 6, "complex": 10}.get((task_tier or "routine").strip().lower(), 6)
 
 
-_DEFAULT_TURN_TOKEN_CAPS: dict[str, int] = {"light": 200_000, "routine": 500_000, "complex": 1_000_000}
-_DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 20, "routine": 40, "complex": 60}
+_DEFAULT_TURN_TOKEN_CAPS: dict[str, int] = {"light": 100_000, "routine": 180_000, "complex": 400_000}
+_DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 10, "routine": 16, "complex": 28}
 
 
 def _env_opt_int(name: str, default: int) -> int | None:
@@ -106,10 +338,10 @@ def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None
     m = (mode or "build").strip().lower()
     t = (task_tier or "routine").strip().lower()
     if m in ("ask", "plan", "architect"):
-        tok_default, calls_default = 250_000, 12
+        tok_default, calls_default = 120_000, 8
     else:
-        tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, 500_000)
-        calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, 40)
+        tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, 180_000)
+        calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, 16)
     return _env_opt_int("RAT_TURN_TOKEN_CAP", tok_default), _env_opt_int("RAT_MAX_MODEL_CALLS", calls_default)
 
 
@@ -268,12 +500,20 @@ def build_working_set_seed(
             continue
         lang = detect_language(cand)
         if lang == "python":
-            body = _python_ast_outline(text, prompt_words, max_bodies=1)
+            ranked = _python_bm25_spans(text, prompt, max_spans=1) if prompt.strip() else []
+            outline = _python_ast_outline(text, prompt_words, max_bodies=0 if ranked else 1)
+            body = f"{outline}\n\n[Relevant Symbol Bodies]\n" + "\n\n".join(ranked) if ranked else outline
         elif lang != "text":
-            body = multilang_code_outline(text, lang, prompt_words, max_bodies=1)
+            ranked = _text_bm25_spans(text, prompt, max_spans=1) if prompt.strip() else []
+            outline = multilang_code_outline(text, lang, prompt_words, max_bodies=0 if ranked else 1)
+            body = f"{outline}\n\n[Relevant Spans]\n" + "\n\n".join(ranked) if ranked else outline
         else:
-            lines = text.splitlines()
-            body = "\n".join(f"L{i + 1}: {ln}" for i, ln in enumerate(lines[:40]))
+            ranked = _text_bm25_spans(text, prompt, max_spans=2) if prompt.strip() else []
+            if ranked:
+                body = "\n\n".join(ranked)
+            else:
+                lines = text.splitlines()
+                body = "\n".join(f"L{i + 1}: {ln}" for i, ln in enumerate(lines[:40]))
         block = f"--- Working File: {norm} ---\n{body}"
         if used + len(block) > max_chars:
             rem = max_chars - used

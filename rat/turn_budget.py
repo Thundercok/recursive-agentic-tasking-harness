@@ -26,13 +26,18 @@ def env_int(name: str, default: int) -> int:
 
 def claude_default_model() -> str | None:
     """Model for a Claude turn nobody pinned. RAT_CLAUDE_DEFAULT_MODEL overrides; "" or "cli" leaves it to the CLI (Opus)."""
-    v = os.environ.get("RAT_CLAUDE_DEFAULT_MODEL", "sonnet").strip()
+    v = os.environ.get("RAT_CLAUDE_DEFAULT_MODEL", "haiku").strip()
     return None if v.lower() in ("", "cli", "default") else v
 
 
-def claude_default_effort() -> str | None:
-    """Effort for a Claude turn nobody set (output + thinking are ~20% of spend). RAT_CLAUDE_DEFAULT_EFFORT overrides; "cli" leaves it to the CLI."""
-    v = os.environ.get("RAT_CLAUDE_DEFAULT_EFFORT", "medium").strip()
+def claude_default_effort(task_tier: str | None = None) -> str | None:
+    """Effort for a Claude turn nobody set. RAT_CLAUDE_DEFAULT_EFFORT overrides; "cli" leaves it to the CLI.
+    Unset defaults to "low" on light/routine turns (saves output + thinking tokens) and "medium" otherwise."""
+    raw = os.environ.get("RAT_CLAUDE_DEFAULT_EFFORT")
+    if raw is None:
+        t = (task_tier or "").strip().lower()
+        return "low" if t in ("light", "routine") else "medium"
+    v = raw.strip()
     return None if v.lower() in ("", "cli", "default") else v
 
 

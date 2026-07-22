@@ -57,7 +57,7 @@ def test_engine_callbacks_charges_plan_and_exec_tokens(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
             calls.append(mode)
             tokens = 40 if mode == "plan" else 75
             return SimpleNamespace(
@@ -82,7 +82,7 @@ def test_engine_callbacks_without_budget_or_token_field_still_runs(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
             return SimpleNamespace(
                 response_text="ok",
                 check=None,
@@ -118,7 +118,7 @@ def test_engine_callbacks_prefers_total_tokens_and_flags_unmetered(tmp_path):
         def choose_agent(self, prompt="", runtimes=None, preferred=None):
             return SimpleNamespace(agent="claude")
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
+        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build"):
             if mode == "plan":  # run total 500, last call 200: the total is charged
                 result = SimpleNamespace(exit_code=0, tokens=200, total_tokens=500, unmetered_calls=0)
             else:  # no usage reported at all
@@ -137,43 +137,124 @@ def test_engine_callbacks_prefers_total_tokens_and_flags_unmetered(tmp_path):
     assert budget.unmetered_calls == 1
 
 
+def test_planning_exhausting_budget_skips_execution():
+    budget = TaskBudget(cap_tokens=10)
+    decides, runs = [], []
 
-def test_task_budget_counts_calls_even_when_usage_is_unknown():
-    budget = TaskBudget()
-    budget.charge_plan(None)
-    budget.charge_exec(120)
-    assert budget.planned_runs == 1
-    assert budget.executed_runs == 1
-    assert budget.unmetered_calls == 1
+    def decide(prompt):
+        decides.append(prompt)
+        budget.charge_plan(10)
+        return '{"action": "do"}'
+
+    def run(goal, context):
+        runs.append(goal)
+        return True, "should not run"
+
+    root = RecursiveSolver(decide, run, Limits(max_replans=1), budget=budget).solve("root")
+    assert len(decides) == 1
+    assert runs == []
+    assert root.status == "skipped"
+    assert root.result == "token budget used up"
 
 
-def test_engine_callbacks_tag_planner_and_leaf_calls(tmp_path):
+def test_replan_not_called_after_failed_child_exhausts_budget():
+    budget = TaskBudget(cap_tokens=10)
+    decides, runs = [], []
+
+    def decide(prompt):
+        decides.append(prompt)
+        if "Task: root" in prompt:
+            return '{"action": "split", "subtasks": ["a", "b"]}'
+        if "A sub-task of this task failed" in prompt:
+            return '{"action": "split", "subtasks": ["fix"]}'
+        return '{"action": "do"}'
+
+    def run(goal, context):
+        runs.append(goal)
+        budget.charge_exec(10)
+        return False, "boom"
+
+    root = RecursiveSolver(decide, run, Limits(max_replans=1), budget=budget).solve("root")
+    assert runs == ["a"]
+    assert not any("A sub-task of this task failed" in p for p in decides)
+    assert root.replans == 0
+    assert root.status == "failed"
+    assert "token budget used up" in root.result
+
+
+def test_unknown_usage_stops_further_calls_when_capped():
+    budget = TaskBudget(cap_tokens=100)
+    decides, runs = [], []
+
+    def decide(prompt):
+        decides.append(prompt)
+        budget.charge_plan(None)
+        return '{"action": "do"}'
+
+    def run(goal, context):
+        runs.append(goal)
+        return True, "should not run"
+
+    root = RecursiveSolver(decide, run, Limits(max_replans=1), budget=budget).solve("root")
+    assert len(decides) == 1
+    assert runs == []
+    assert root.status == "skipped"
+    assert root.result == "token budget unknown"
+    assert budget.stop_reason == "token budget unknown"
+    assert not budget.can_continue
+
+
+def test_nested_planning_execution_and_recovery_cannot_bypass_budget():
+    budget = TaskBudget(cap_tokens=10)
     calls = []
 
-    class _FakeEngine:
-        def choose_agent(self, prompt="", runtimes=None, preferred=None):
-            return SimpleNamespace(agent="claude")
+    def decide(prompt):
+        calls.append(("decide", prompt.splitlines()[0]))
+        if "Task: root" in prompt:
+            return '{"action": "split", "subtasks": ["branch", "sibling"]}'
+        if "Task: branch" in prompt:
+            return '{"action": "split", "subtasks": ["leaf1", "leaf2"]}'
+        if "Task: leaf1" in prompt:
+            budget.charge_plan(10)
+            return '{"action": "do"}'
+        return '{"action": "do"}'
 
-        def execute_once(self, lane, prompt, workdir, use_worktree=False, mode="build", call_meta=None):
-            calls.append((mode, call_meta))
-            return SimpleNamespace(
-                response_text='{"action": "do"}',
-                check=None,
-                result=SimpleNamespace(exit_code=0, tokens=10),
-                verdict=SimpleNamespace(status="verified"),
-            )
+    def run(goal, context):
+        calls.append(("run", goal))
+        return True, "should not run"
 
-    budget = TaskBudget()
-    decide, run = engine_callbacks(
-        _FakeEngine(), tmp_path, planner="claude", budget=budget,
-        turn_id="tree-test", chat_key="project:chat",
+    root = RecursiveSolver(decide, run, Limits(max_depth=3, max_replans=2), budget=budget).solve("root")
+    assert [c for c in calls if c[0] == "run"] == []
+    assert not any("A sub-task of this task failed" in p for k, p in calls if k == "decide")
+    assert root.status == "failed"
+    assert [c.goal for c in root.children] == ["branch", "sibling"]
+    assert root.children[0].status == "failed"
+    assert root.children[1].status == "skipped"
+    assert "token budget used up" in root.children[1].result
+    assert [c.goal for c in root.children[0].children] == ["leaf1", "leaf2"]
+    assert root.children[0].children[0].status == "skipped"
+    assert root.children[0].children[0].result == "token budget used up"
+    assert root.children[0].children[1].status == "skipped"
+    assert "token budget used up" in root.children[0].children[1].result
+
+
+def test_direct_boundary_calls_respect_exhausted_budget():
+    budget = TaskBudget(cap_tokens=10)
+    budget.charge_plan(10)
+    decides, runs = [], []
+    solver = RecursiveSolver(
+        lambda p: (decides.append(p) or '{"action": "split", "subtasks": ["x"]}'),
+        lambda g, c: (runs.append(g) or True, "ok"),
+        budget=budget,
     )
-    decide("plan task")
-    run("leaf", "")
-    assert calls == [
-        ("plan", {"turn_id": "tree-test", "chat_key": "project:chat", "role": "tree_plan",
-                  "route_reason": "recursive task planner"}),
-        ("build", {"turn_id": "tree-test", "chat_key": "project:chat", "role": "tree_exec",
-                   "route_reason": "recursive leaf execution"}),
-    ]
-    assert budget.planned_runs == budget.executed_runs == 1
+    from rat.recursive import TaskNode
+
+    node = TaskNode(goal="g")
+    assert solver._plan(node, "") == []
+    solver._do(node, "")
+    assert node.status == "skipped"
+    assert node.result == "token budget used up"
+    assert solver._replan(node, TaskNode(goal="f"), ["q"]) == []
+    assert decides == []
+    assert runs == []
+

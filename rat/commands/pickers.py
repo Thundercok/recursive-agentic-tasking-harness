@@ -183,30 +183,50 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         by_key.clear()
         summaries = ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses())
         items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
+
+        needs_input: list[object] = []
+        working: list[object] = []
+        done: list[object] = []
         for s in summaries:
-            by_key[s.session_key] = s
-            mark = "▸" if s.session_key == cur_skey else " "
+            if s.status in ("unread", "error") or s.queued_count > 0:
+                needs_input.append(s)
+            elif s.status == "working":
+                working.append(s)
+            else:
+                done.append(s)
+
+        def _format_session_row(s: object) -> tuple[str, str]:
+            by_key[s.session_key] = s  # type: ignore[attr-defined]
+            mark = "▸" if s.session_key == cur_skey else " "  # type: ignore[attr-defined]
             badge = {
                 "working": f"{C_ACCENT}● working{RESET}",
                 "unread": f"{C_OK}◆ unread {RESET}",
                 "error": f"{C_ERROR}✕ error  {RESET}",
                 "ready": f"{C_MUTED}○ ready  {RESET}",
-            }[s.status]
-            ag = s.config.agent or "auto"
-            ms = _short_model_name(s.config.model)
+            }[s.status]  # type: ignore[attr-defined]
+            ag = s.config.agent or "auto"  # type: ignore[attr-defined]
+            ms = _short_model_name(s.config.model)  # type: ignore[attr-defined]
             ag_lbl = f"{ag}·{ms}" if ms else ag
-            q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""
-            if s.last_agent:
-                lm = _short_model_name(s.last_model)
-                ran = f"{s.last_agent}·{lm}" if lm else s.last_agent
-                drift = bool(s.config.agent and s.config.agent != s.last_agent)
+            q_lbl = f" · {C_WARN}q:{s.queued_count}{RESET}" if s.queued_count else ""  # type: ignore[attr-defined]
+            if s.last_agent:  # type: ignore[attr-defined]
+                lm = _short_model_name(s.last_model)  # type: ignore[attr-defined]
+                ran = f"{s.last_agent}·{lm}" if lm else s.last_agent  # type: ignore[attr-defined]
+                drift = bool(s.config.agent and s.config.agent != s.last_agent)  # type: ignore[attr-defined]
                 ag_lbl += f" {C_WARN}⇄ ran {ran}{RESET}{C_MUTED}" if drift else f" ran {ran}"
-            items.append(
-                (
-                    s.session_key,
-                    f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",
-                )
+            return (
+                s.session_key,  # type: ignore[attr-defined]
+                f"{mark} {badge}  {s.project_dir.name}/{_pad(s.title, 26)}  {C_MUTED}{ag_lbl} [{s.config.mode}] · {s.turns}t{RESET}{q_lbl}",  # type: ignore[attr-defined]
             )
+
+        for hdr_key, hdr_label, group in (
+            ("__HDR_NEEDS__", "Needs input", needs_input),
+            ("__HDR_WORKING__", "Working", working),
+            ("__HDR_DONE__", "Done", done),
+        ):
+            if group:
+                items.append((hdr_key, f"  {C_MUTED}── {hdr_label} ({len(group)}) ──{RESET}"))
+                for s in group:
+                    items.append(_format_session_row(s))
 
         arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)
         if arch_list:
@@ -224,19 +244,20 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         ctx.engine.store.set_chat_order([], ctx.sessions.state)
         return _build_items()
 
+    _header_keys = frozenset({"__HDR_NEEDS__", "__HDR_WORKING__", "__HDR_DONE__"})
     picked, pressed = await inline_select_async(
         "chats (^X archive · ^P projects)",
         _build_items(),
         expect_keys=("ctrl-x", "ctrl-p"),
         number_shortcuts=True,
-        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}),
+        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}) | _header_keys,
         on_reorder=lambda order: ctx.engine.store.set_chat_order(order, ctx.sessions.state),
         on_reset=_reset_order,
     )
     if pressed == "ctrl-p":  # ^O ^P: projects, without taking ^P from readline at the prompt
         await pick_project_async(ctx)
         return
-    if not picked:
+    if not picked or picked in _header_keys:
         return
     if picked == "__ARCHIVED__":
         await pick_archived_chat_async(ctx)

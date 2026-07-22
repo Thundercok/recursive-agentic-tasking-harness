@@ -255,6 +255,7 @@ def _format_toolbar(
     project_dir: Path | None = None,
     runtime: ExecutionManager | None = None,
     sessions: SessionManager | None = None,
+    task_activity: dict | None = None,
 ) -> str:
     cwd = (project_dir or Path.cwd()).resolve()
     now = time.monotonic()
@@ -268,11 +269,13 @@ def _format_toolbar(
     ):
         repo_row, ctx_row, last_run, health, last_alert, budget_alert = _TOOLBAR_CACHE["base"]  # type: ignore[misc]
         health_score = int(_TOOLBAR_CACHE.get("score") or 100)  # type: ignore[arg-type]
+        chat_title = str(_TOOLBAR_CACHE.get("chat_title") or "")
     else:
         turns = engine.store.load_turns(cwd, chat_id=chat_id)
         health = engine.assess_chat_health(turns, lane=pinned_agent)
         health_score = health.score
-        repo_row = _dock_repo_row(cwd, compact=compact_dock)
+        chat_title = _short_chat_title(engine, cwd, chat_id, turns=turns)
+        repo_row = _dock_repo_row(cwd, compact=compact_dock, chat_id=chat_id, chat_title=chat_title)
         ctx_row = _dock_context_row(health, compact=(cols < COMPACT_COLS) or compact_dock)
         last = _read_last_run(engine.cfg, session_key(cwd, chat_id))  # one tail read: the run slot and the alert
         last_run = _dock_last_run(engine.cfg, last)
@@ -282,13 +285,15 @@ def _format_toolbar(
         _TOOLBAR_CACHE["ts"] = now
         _TOOLBAR_CACHE["base"] = (repo_row, ctx_row, last_run, health, last_alert, budget_alert)
         _TOOLBAR_CACHE["score"] = health_score
+        _TOOLBAR_CACHE["chat_title"] = chat_title
 
     skey = session_key(cwd, chat_id)
     wc = runtime.working_count() if runtime is not None else 0
     unread_items = sessions.unread_items(current_project=cwd, exclude_chat=skey) if sessions is not None else []  # the chat on screen is not 'new'
     uc = len(unread_items)
     qc = len(sessions.list_queue(cwd, chat_id)) if sessions is not None else 0
-    where = f"{cwd.name} [{chat_tag(chat_id)}]"
+    tag = chat_tag(chat_id)
+    where = f"{cwd.name} · {chat_title} [{tag}]" if chat_title else f"{cwd.name} [{tag}]"
     if wc > 0:
         set_terminal_title(f"RAT · {where} · ● {wc} working")
     elif uc > 0:
@@ -313,13 +318,19 @@ def _format_toolbar(
         and _TOOLBAR_CACHE.get("quota_row") is not None
     ):
         quota_row = str(_TOOLBAR_CACHE["quota_row"])
+        quota_text = str(_TOOLBAR_CACHE.get("quota_text") or "")
+        quota_vals = _TOOLBAR_CACHE.get("quota_vals") or (None, None)
         quota_alert = str(_TOOLBAR_CACHE.get("quota_alert") or "")
     else:
         quota_row = _dock_quota_row(engine, active=active_pool, is_local=is_local)
+        quota_text = _dock_quota_row(engine, active=active_pool, is_local=is_local, bars=False)
+        quota_vals = (None, None) if (is_local or not active_pool) else _pool_quota(engine, active_pool)[:2]
         quota_alert = _quota_alert(engine, active_pool) if not is_local else ""
         _TOOLBAR_CACHE["quota_key"] = quota_key
         _TOOLBAR_CACHE["quota_ts"] = now
         _TOOLBAR_CACHE["quota_row"] = quota_row
+        _TOOLBAR_CACHE["quota_text"] = quota_text
+        _TOOLBAR_CACHE["quota_vals"] = quota_vals
         _TOOLBAR_CACHE["quota_alert"] = quota_alert
 
     if sessions is not None:
@@ -330,12 +341,15 @@ def _format_toolbar(
     marks = _settled_items(unread_items, runtime, sessions, _chat_proc_counts(), job_chats)
     sess_row = _dock_sessions_row(bool(getattr(getattr(sessions, "state", None), "turbo", False)), jc, procs,
                                   working=wc, unread_items=marks, queued=qc)
+    task_row = _dock_tasks_row(task_activity) if task_activity else ""
     route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
     watch_alert = _watch_alert(engine, cwd)
     alerts = [a for a in (_dock_notices(health), watch_alert, budget_alert, quota_alert, last_alert) if a]
     rows: list[str] = []
     if sess_row:  # working / unread / queued sit at the top of the dock, above the status line
         rows.append(_fit(" " + sess_row, cols - 1))
+    if task_row:  # active-first recursive task summary
+        rows.append(_fit(" " + task_row, cols - 1))
     if alerts:  # attention items sit at the top too, and the line goes away once they clear
         rows.append(_fit(" " + _SEP.join(alerts), cols - 1))
 
@@ -346,8 +360,17 @@ def _format_toolbar(
         rows.append(status)
     else:
         top_status = _fit(" " + _SEP.join([s for s in (repo_row.strip(), route_row.strip()) if s]), cols - 1)
-        bot_status = _fit(" " + _SEP.join([s for s in (ctx_row.strip(), quota_row.strip(), last_run.strip()) if s]), cols - 1)
+        meters: list[tuple[float, str]] = []  # vertical bars: chat context, then 7d and 5h quota
+        if health.tokens_exact and health.turns > 0:
+            ctx_col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
+            meters.append((health.last_tokens / max(1, health.token_cap), ctx_col))
+        for left in quota_vals:
+            if left is not None:
+                meters.append((left / 100, _pct_col(left)))
+        ctx_text = _dock_context_row(health, compact=True)
+        bot_status = _fit(" " + _SEP.join([s for s in (ctx_text.strip(), quota_text.strip(), last_run.strip()) if s]), cols - 1)
         rows.append(top_status)
+        rows.extend(_vmeter_rows(meters, cols))
         if bot_status.strip():
             rows.append(bot_status)
 
@@ -434,9 +457,34 @@ def _cached_git_changes(cwd: Path) -> tuple[int, int, int] | None:
     return val
 
 
-def _dock_repo_row(cwd: Path, *, compact: bool = False) -> str:
+def _short_chat_title(engine: WakeupEngine, cwd: Path, chat_id: str, *, turns: list | None = None, max_len: int = 24) -> str:
+    """Compact single-line chat title for the dock, prompt, and terminal title."""
+    getter = getattr(getattr(engine, "store", None), "get_chat_title", None)
+    if not callable(getter):
+        return ""
+    try:
+        raw = getter(cwd, chat_id, turns=turns) or ""
+    except Exception:
+        return ""
+    clean = " ".join(str(raw).split())
+    if not clean or clean == chat_id or clean == chat_id[:8]:
+        return ""
+    return clean if len(clean) <= max_len else clean[: max_len - 1].rstrip() + "…"
+
+
+def _dock_repo_row(
+    cwd: Path,
+    *,
+    compact: bool = False,
+    chat_id: str = "",
+    chat_title: str = "",
+) -> str:
     branch = _read_git_branch(cwd)
     loc = f" {C_BRIGHT}{BOLD}{cwd.name}{RESET}"
+    if chat_title and chat_id:
+        loc += f" {C_MUTED}·{RESET} {C_TEXT}{chat_title}{RESET} {C_MUTED}[{chat_tag(chat_id)}]{RESET}"
+    elif chat_id:
+        loc += f" {C_MUTED}[{chat_tag(chat_id)}]{RESET}"
     if not branch:
         return loc
     row = f"{loc} {C_MUTED}⎇ {branch}{RESET}"
@@ -469,10 +517,10 @@ def _dock_context_row(health, compact: bool = False) -> str:
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
     if health.tokens_exact:
         bar = "" if compact else _bar(health.last_tokens / max(1, health.token_cap), col)
-        used = f"{_k(health.last_tokens)}/{cap_k}"
+        used = f"{C_MUTED}ctx{RESET} {C_TEXT}{_k(health.last_tokens)}/{cap_k}{RESET}"
     else:  # this agent does not report its context size; a guess would mislead
         bar = ""
-        used = f"{C_MUTED}context size not reported{RESET}"
+        used = f"{C_MUTED}ctx size not reported{RESET}"
     tail = ""
     if health.level == "ok":
         # Say something only when it helps: a runway guess means nothing while the chat is tiny.
@@ -480,9 +528,9 @@ def _dock_context_row(health, compact: bool = False) -> str:
             tail = f"  {C_WARN}~{health.est_turns_left} turns left{RESET}"
     elif health.level == "drifting":  # rot gets its own alert line, so it is not repeated here
         label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
-        tail = f"  {col}♥ {health.score}% {label}{RESET}"
+        tail = f"  {C_MUTED}·{RESET} {col}health {health.score}% {label}{RESET}"
     cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if getattr(health, "cache_hit_pct", 0) >= 20 else ""
-    return f"{bar + ' ' if bar else ''}{C_TEXT}{used}{RESET}{tail}{cache}"
+    return f"{bar + ' ' if bar else ''}{used}{tail}{cache}"
 
 
 def _dock_notices(health) -> str:
@@ -540,7 +588,7 @@ def _pct_pair(d7: float | None, h5: float | None, exact: bool) -> tuple[str, str
     return f"{d7_s}/{h5_s}", _pct_col(min(vals)) if vals else C_MUTED
 
 
-def _dock_quota_row(engine: WakeupEngine, active: str | None = None, *, is_local: bool = False) -> str:
+def _dock_quota_row(engine: WakeupEngine, active: str | None = None, *, is_local: bool = False, bars: bool = True) -> str:
     """Compact live 7d/5h remaining quota row for the selected or currently routed pool."""
     if is_local:
         return f"{C_MUTED}local · no quota{RESET}"
@@ -556,9 +604,11 @@ def _dock_quota_row(engine: WakeupEngine, active: str | None = None, *, is_local
         return f"{head} {C_DANGER}{BOLD}✕ blocked{RESET} {C_MUTED}·{RESET} {C_DANGER}{back}{RESET}"
     parts = []
     if d7 is not None:
-        parts.append(f"{C_MUTED}7d{RESET} {_meter(d7)} {BOLD}{_pct_col(d7)}{tilde}{d7:.0f}%{RESET}")
+        bar7 = f" {_meter(d7)}" if bars else ""
+        parts.append(f"{C_MUTED}7d{RESET}{bar7} {BOLD}{_pct_col(d7)}{tilde}{d7:.0f}%{RESET}")
     if h5 is not None:
-        parts.append(f"{C_MUTED}5h{RESET} {_meter(h5)} {BOLD}{_pct_col(h5)}{tilde}{h5:.0f}%{RESET}")
+        bar5 = f" {_meter(h5)}" if bars else ""
+        parts.append(f"{C_MUTED}5h{RESET}{bar5} {BOLD}{_pct_col(h5)}{tilde}{h5:.0f}%{RESET}")
     sync_hint = "" if exact else f" {C_MUTED}· /quota sync{RESET}"
     return f"{head}  " + "  ".join(parts) + _eta_text(engine, active, d7, h5) + sync_hint
 
@@ -573,8 +623,31 @@ def _bar(fraction: float, col: str) -> str:
 
 
 def _meter(v: float) -> str:
-    """A remaining % as a bar, in the color of its level."""
-    return _bar(v / 100, _pct_col(v))
+    """A remaining % as one vertical glyph (1/8 steps), in the color of its level. Compact status line."""
+    level = round(max(0.0, min(100.0, v)) / 100 * 8)
+    return f"{_pct_col(v)}{_VBLOCKS[level]}{RESET}" if level else f"{C_MUTED}▁{RESET}"
+
+
+_VBAR_ROWS = 3  # a vertical meter is this many rows tall (3 x 8 eighth-steps)
+_VBLOCKS = " ▁▂▃▄▅▆▇█"
+
+
+def _vmeter_cells(fraction: float, col: str) -> list[str]:
+    """One vertical meter column, filled from the bottom in 1/8 steps. Top row first."""
+    levels = round(max(0.0, min(1.0, fraction)) * _VBAR_ROWS * 8)
+    cells = []
+    for r in range(_VBAR_ROWS):
+        level = max(0, min(8, levels - (_VBAR_ROWS - 1 - r) * 8))
+        cells.append(f"{col}{_VBLOCKS[level]}{RESET}" if level else f"{C_MUTED}░{RESET}")
+    return cells
+
+
+def _vmeter_rows(meters: list[tuple[float, str]], cols: int) -> list[str]:
+    """The vertical meters as `_VBAR_ROWS` lines, one column per (fraction 0..1, color) pair; none when empty."""
+    if not meters:
+        return []
+    grid = [_vmeter_cells(frac, col) for frac, col in meters]
+    return [_fit(" " + " ".join(g[r] for g in grid), cols - 1) for r in range(_VBAR_ROWS)]
 
 
 def _recover_text(engine: WakeupEngine, pool: str) -> str:
@@ -743,3 +816,23 @@ def _dock_sessions_row(turbo: bool = False, jobs: int = 0, procs: int = 0, *, wo
     if procs:
         parts.append(f"{C_MUTED}{procs} proc  (/ps){RESET}")
     return (" " + f"  {C_MUTED}·{RESET}  ".join(parts)) if parts else ""
+
+
+def _dock_tasks_row(tasks: dict) -> str:
+    """Compact active-first summary of TaskEvents for one session."""
+    if not tasks:
+        return ""
+    active = sum(1 for ev in tasks.values() if ev.status == "pending")
+    done = sum(1 for ev in tasks.values() if ev.status == "done")
+    failed = sum(1 for ev in tasks.values() if ev.status == "failed")
+    skipped = sum(1 for ev in tasks.values() if ev.status == "skipped")
+    parts: list[str] = []
+    if active:
+        parts.append(f"{C_ACCENT}● {active} active{RESET}")
+    if done:
+        parts.append(f"{C_OK}✓ {done} done{RESET}")
+    if failed:
+        parts.append(f"{C_DANGER}✗ {failed} failed{RESET}")
+    if skipped:
+        parts.append(f"{C_WARN}⊘ {skipped} skipped{RESET}")
+    return (" tasks: " + f" {C_MUTED}·{RESET} ".join(parts)) if parts else ""

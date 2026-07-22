@@ -58,8 +58,79 @@ def test_one_object_json_reply_is_not_evidence() -> None:
 
 
 def test_plain_text_lanes_are_checked_as_before() -> None:
-    # Ollama and codex print plain text; there is no tool output to separate out, so stdout stays the evidence.
+    # Non-Ollama plain-text lanes (e.g. codex) have no tool output to separate out, so stdout stays the evidence.
     assert verify_result(_result(CLAIM, CLAIM)).status == "verified"
+
+
+def test_ollama_stdout_cannot_prove_its_own_claims() -> None:
+    assert evidence_log(CLAIM, agent_name="ollama") == ""
+    res = AgentResult(stdout=CLAIM, stderr="", exit_code=0, diff="", reported_claims=[CLAIM], agent_name="ollama")
+    rep = verify_result(res)
+    assert rep.status == "low"
+    assert rep.unsupported_claims == [f"test_claim_no_evidence: {CLAIM}", f"number_not_in_raw_log(12): {CLAIM}"]
+
+
+def test_ollama_api_tool_trace_proves_backed_claim() -> None:
+    trace = "[tool:run_command step=1 status=ok]\nexit=0\n12 passed in 0.2s"
+    ver = "ollama-api (qwen3:4b-instruct)"
+    assert evidence_log(trace, agent_name="ollama", agent_version=ver) == trace
+    assert evidence_log(trace, agent_name="ollama", agent_version="0.6.0 (qwen3:4b-instruct)") == ""
+    res = AgentResult(
+        stdout=trace,
+        stderr="",
+        exit_code=0,
+        diff="",
+        reported_claims=[CLAIM],
+        agent_name="ollama",
+        agent_version=ver,
+    )
+    rep = verify_result(res)
+    assert rep.status == "verified", rep.unsupported_claims
+
+
+def test_unbacked_git_ci_and_deploy_claims_are_flagged() -> None:
+    claims = [
+        "I committed and pushed the fix to main.",
+        "CI checks passed on GitHub Actions.",
+        "Deployed to production successfully.",
+    ]
+    res = AgentResult(stdout="\n".join(claims), stderr="", exit_code=0, diff="", reported_claims=claims, agent_name="ollama")
+    rep = verify_result(res)
+    assert rep.status == "low"
+    assert rep.checks["external_actions_in_raw"] is False
+    assert any(c.startswith("git_action_no_evidence:") for c in rep.unsupported_claims)
+    assert any(c.startswith("ci_claim_no_evidence:") for c in rep.unsupported_claims)
+    assert any(c.startswith("deploy_claim_no_evidence:") for c in rep.unsupported_claims)
+
+
+def test_external_action_claims_pass_with_raw_evidence() -> None:
+    tool_out = "[main abc1234] fix bug\nAll checks have passed\nSuccessfully deployed to staging"
+    claims = [
+        "I committed the fix.",
+        "All checks passed.",
+        "Deployed to staging.",
+    ]
+    rep = verify_result(_result(_agy_stream(tool_out, "\n".join(claims)), "\n".join(claims)))
+    assert rep.status == "verified", rep.unsupported_claims
+    assert rep.checks["external_actions_in_raw"] is True
+
+
+def test_negated_and_advisory_external_actions_are_not_flagged() -> None:
+    claims = [
+        "I did not push or commit anything.",
+        "You should commit and deploy after review.",
+    ]
+    res = AgentResult(stdout="", stderr="", exit_code=0, diff="", reported_claims=claims, agent_name="ollama")
+    rep = verify_result(res)
+    assert rep.status == "verified", rep.unsupported_claims
+
+
+def test_mixed_negation_still_flags_claimed_action() -> None:
+    claims = ["I committed the fix, not pushed it."]
+    res = AgentResult(stdout="", stderr="", exit_code=0, diff="", reported_claims=claims, agent_name="ollama")
+    rep = verify_result(res)
+    assert rep.status == "low"
+    assert rep.unsupported_claims == ["git_action_no_evidence: I committed the fix, not pushed it."]
 
 
 def test_agy_reply_cannot_back_its_own_numbers() -> None:

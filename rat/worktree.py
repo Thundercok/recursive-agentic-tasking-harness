@@ -4,12 +4,15 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 GIT_TIMEOUT_S = 120  # a git that waits on a lock, a prompt or a slow disk must not freeze the turn
+MAX_DIFF_BYTES = 2 * 1024 * 1024  # cap stored diffs so huge archives can't OOM or bloat raw/
 
 
 def _run_git(cwd: Path, *args: str, env: dict[str, str] | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -93,7 +96,7 @@ def capture_diff(workdir: Path) -> str:
     if snap is not None:
         base = "HEAD" if _git(workdir, "rev-parse", "--verify", "HEAD").returncode == 0 else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
         return diff_between(workdir, base, snap)
-    return _git(workdir, *_DIFF_ARGS, "HEAD").stdout
+    return _git(workdir, *_DIFF_ARGS, "HEAD", max_bytes=MAX_DIFF_BYTES).stdout
 
 
 def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
@@ -106,8 +109,90 @@ def cleanup_worktree(wt: TaskWorktree, delete_branch: bool = True) -> None:
         _run_git(wt.repo_root, "branch", "-D", wt.branch)
 
 
-def _git(workdir: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def _kill_proc(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate a process and its children on POSIX so pipes cannot stay open."""
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _git(
+    workdir: Path, *args: str, stdin: str | None = None, max_bytes: int | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run git with byte-exact I/O. text=True would turn CRLF into LF in diffs, so they could never be re-applied."""
+    if max_bytes is not None and stdin is None:
+        timed_out = threading.Event()
+        try:
+            proc = subprocess.Popen(
+                ["git", *args],
+                cwd=str(workdir),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=(os.name == "posix"),
+            )
+            timer = threading.Timer(GIT_TIMEOUT_S, lambda: (timed_out.set(), _kill_proc(proc)))
+            timer.start()
+            try:
+                assert proc.stdout is not None and proc.stderr is not None
+                chunks: list[bytes] = []
+                read_so_far = 0
+                truncated = False
+                while read_so_far <= max_bytes:
+                    chunk = proc.stdout.read(min(65536, max_bytes + 1 - read_so_far))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    read_so_far += len(chunk)
+                if timed_out.is_set():
+                    proc.wait(timeout=5)
+                    return subprocess.CompletedProcess(
+                        ["git", *args], 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s"
+                    )
+                if read_so_far > max_bytes:
+                    truncated = True
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        _kill_proc(proc)
+                        proc.wait(timeout=5)
+                    stderr_b = b""
+                    rc = 0
+                else:
+                    _, stderr_b = proc.communicate(timeout=GIT_TIMEOUT_S)
+                    rc = proc.returncode
+            finally:
+                timer.cancel()
+            if timed_out.is_set():
+                return subprocess.CompletedProcess(
+                    ["git", *args], 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s"
+                )
+            out_b = b"".join(chunks)
+            if truncated:
+                out_b = out_b[:max_bytes]
+                nl = out_b.rfind(b"\n")
+                if nl > 0:
+                    out_b = out_b[:nl + 1]
+                out_s = out_b.decode("utf-8", "surrogateescape") + f"... (diff truncated at {max_bytes} bytes)\n"
+            else:
+                out_s = out_b.decode("utf-8", "surrogateescape")
+            return subprocess.CompletedProcess(["git", *args], rc, out_s, stderr_b.decode("utf-8", "replace"))
+        except subprocess.TimeoutExpired:
+            _kill_proc(proc)
+            proc.wait(timeout=5)
+            return subprocess.CompletedProcess(
+                ["git", *args], 124, "", f"git {' '.join(args[:2])} timed out after {GIT_TIMEOUT_S}s"
+            )
+        except OSError as exc:
+            return subprocess.CompletedProcess(["git", *args], 127, "", str(exc))
     try:
         proc = subprocess.run(
             ["git", *args],
@@ -181,8 +266,9 @@ def diff_between(workdir: Path, before: str, after: str) -> str:
     """Unified diff of what changed between two snapshots (excludes changes that predate `before`).
 
     Binary files appear as one `Binary files ... differ` line, not base85 blobs, so the diff stays small.
+    Output is capped at MAX_DIFF_BYTES so huge archives cannot exhaust memory or bloat raw run logs.
     """
-    return _git(workdir, *_DIFF_ARGS, before, after).stdout
+    return _git(workdir, *_DIFF_ARGS, before, after, max_bytes=MAX_DIFF_BYTES).stdout
 
 
 def _drop_binary_stanzas(patch: str) -> str:

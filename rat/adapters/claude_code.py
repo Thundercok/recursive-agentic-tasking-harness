@@ -25,6 +25,7 @@ from rat.adapters.base import (
     normalize_tool_verb,
     start_cancel_watcher,
     terminate_process_group,
+    turn_cap_hit,
 )
 from rat.worktree import capture_diff
 
@@ -139,6 +140,10 @@ class _ModelCalls:
     @property
     def unmetered(self) -> int:
         return len(self._unmetered)
+
+    @property
+    def count(self) -> int:
+        return len(set(self._usage) | self._unmetered)
 
 
 def _context_size(usage: object) -> tuple[int | None, int]:
@@ -439,6 +444,11 @@ class ClaudeCodeAdapter(AgentAdapter):
                             if c_tok:
                                 tokens, cache_read = c_tok, c_read
                                 context = c_tok
+                        cap_note = turn_cap_hit(budget, calls.total or tokens or 0, calls.count)
+                        if cap_note:
+                            stopped_reason, stopped_detail = "turn_cap", cap_note
+                            terminate_process_group(proc)
+                            break
                         content = msg.get("content") if isinstance(msg, dict) else None
                         if isinstance(content, list):
                             for blk in content:

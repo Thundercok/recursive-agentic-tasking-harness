@@ -117,6 +117,52 @@ _ADVICE_RE = re.compile(
 )
 
 
+_NEGATION_LEAD_RE = re.compile(
+    r"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b|\bno\b)[^,.;]{0,30}$",
+    re.IGNORECASE,
+)
+_EXTERNAL_ACTION_CHECKS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        "git_action_no_evidence",
+        re.compile(
+            r"\b(?:committed|pushed|force-pushed|merged|rebased|tagged|cherry-picked|"
+            r"opened\s+(?:a|the)\s+(?:pr|pull\s+request)|"
+            r"created\s+(?:a|the)\s+(?:pr|pull\s+request|commit|tag|branch|release))\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\[[A-Za-z0-9_./-]+\s+[0-9a-f]{7,}\]|^\s*[0-9a-f]{7,}\.\.[0-9a-f]{7,}\s+\S+\s*->\s*\S+|"
+            r"Merge made by|Successfully rebased|https://github\.com/\S+/pull/\d+|"
+            r"\* \[new (?:branch|tag)\]",
+            re.MULTILINE,
+        ),
+    ),
+    (
+        "ci_claim_no_evidence",
+        re.compile(
+            r"\b(?:ci|pipeline|workflow|github\s+actions?|checks?)\s+(?:(?:is|are|now|all|has|have)\s+){0,3}"
+            r"(?:pass(?:ed|ing)?|green|succeed(?:ed|s)?|completed)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:completed|conclusion)\W{1,6}success\b|\bAll checks have passed\b|\bworkflow.*passed\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "deploy_claim_no_evidence",
+        re.compile(
+            r"\b(?:deployed|released|published|shipped|rolled\s+out)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:Successfully\s+(?:deployed|published|released)|Deployed\s+to|Published\s+\S+@|Released\s+v?\d)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
 def _claim_lines(claims: list[str]) -> list[str]:
     """The reply's lines that can be claims: code shown in a fenced block is an example, not a statement."""
     out: list[str] = []
@@ -225,12 +271,16 @@ def _is_agent_text(ev: dict) -> bool:
     return isinstance(su, dict) and su.get("step_type") == "agent_response"
 
 
-def evidence_log(stdout: str) -> str:
+def evidence_log(stdout: str, agent_name: str = "", agent_version: str = "") -> str:
     """stdout without the agent's own reply, so a claim cannot back itself up.
 
-    Plain-text lines are kept: lanes that print plain text (ollama, codex) have nothing else to check against.
+    Ollama CLI (`ollama run`) has no tool-calling loop, so all of its stdout is model-generated text and is dropped.
+    `ollama-api` runs emit real tool-trace output from `rat/tool_loop.py` (separate from model prose) and are kept.
+    Other plain-text lanes (e.g. codex) keep plain-text lines.
     A one-object JSON reply (agy or Claude without streaming) is all agent text and is dropped.
     """
+    if agent_name == "ollama" and not agent_version.startswith("ollama-api"):
+        return ""
     kept: list[str] = []
     for ln in jsonl_lines(stdout):
         s = ln.strip()
@@ -251,7 +301,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     `prompt` is what the agent was sent. Numbers in it count as evidence (the user or RAT supplied them), but it never
     proves a test claim. So do the lines the diff adds or removes: git wrote them, not the agent's reply.
     """
-    evidence = f"{evidence_log(result.stdout)}\n{result.stderr}"
+    evidence = f"{evidence_log(result.stdout, agent_name=result.agent_name, agent_version=result.agent_version)}\n{result.stderr}"
+    action_ev = evidence.replace("\\n", "\n")
     number_log = f"{evidence}\n{prompt}\n{_diff_body(result.diff)}"
     diff_files = _extract_diff_files(result.diff)
     unsupported: list[str] = []
@@ -259,6 +310,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     tests_checked = True
     files_checked = True
     numbers_checked = True
+    actions_checked = True
 
     last_run = last_test_outcome(evidence)
     has_raw_test_pass = last_run == "pass"
@@ -290,6 +342,18 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 numbers_checked = False
                 unsupported.append(f"number_not_in_raw_log({num}): {claim}")
 
+        # (d) Git, CI/CD, deploy, and release claims must match tool output in raw logs
+        if not _ADVICE_RE.search(claim):
+            for kind, claim_re, ev_re in _EXTERNAL_ACTION_CHECKS:
+                if ev_re.search(action_ev):
+                    continue
+                if any(
+                    not _NEGATION_LEAD_RE.search(claim[max(0, m.start() - 40):m.start()])
+                    for m in claim_re.finditer(claim)
+                ):
+                    actions_checked = False
+                    unsupported.append(f"{kind}: {claim}")
+
     if unsupported:
         status: VerdictStatus = "rejected" if (not tests_checked or result.exit_code != 0) else "low"
     elif result.exit_code != 0:
@@ -306,6 +370,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
             "tests_passed_in_raw": tests_checked,
             "files_in_diff": files_checked,
             "numbers_in_raw": numbers_checked,
+            "external_actions_in_raw": actions_checked,
         },
     )
 

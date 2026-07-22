@@ -6,7 +6,7 @@ Context is the task tier (light | routine | complex, from resource_policy). Each
 
 Reward for one turn: success = exit 0, not rejected by verification, project check not failed. If the user's next
 prompt in the same chat is a correction (vitals.is_correction), that turn is counted again as a failure.
-Cost = tokens / COST_REF_TOKENS, clipped to [0, 1] (provider-reported tokens; unknown counts cost 0).
+Cost = tokens / COST_REF_TOKENS, clipped to [0, 1] (provider-reported tokens; unknown counts are excluded from mean cost).
 
 Old evidence is discounted on every update in its tier (`decay`), because quotas, models and CLIs change. Outcomes
 are learned from every turn, pinned ones included (off-policy: the counts are biased toward lanes the user pins).
@@ -54,10 +54,10 @@ def _env_float(name: str, default: float, lo: float, hi: float) -> float:
     return min(hi, max(lo, val)) if math.isfinite(val) else default
 
 
-def token_cost(tokens: int | None) -> float:
-    """Token count to a cost in [0, 1], linear up to COST_REF_TOKENS; None or <= 0 costs nothing known (0.0)."""
-    if not isinstance(tokens, int) or tokens <= 0:
-        return 0.0
+def token_cost(tokens: int | None) -> float | None:
+    """Token count to a cost in [0, 1], linear up to COST_REF_TOKENS; None, bool, or <= 0 is unknown (None)."""
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:
+        return None
     return min(1.0, tokens / COST_REF_TOKENS)
 
 
@@ -65,8 +65,9 @@ def token_cost(tokens: int | None) -> float:
 class Arm:
     alpha: float = _PRIOR
     beta: float = _PRIOR
-    n: float = 0.0          # discounted observation count
-    cost_sum: float = 0.0   # discounted sum of costs
+    n: float = 0.0          # discounted success/outcome observation count
+    cost_n: float = 0.0     # discounted metered (known-cost) observation count
+    cost_sum: float = 0.0   # discounted sum of known costs
 
     @property
     def mean_success(self) -> float:
@@ -74,17 +75,26 @@ class Arm:
 
     @property
     def mean_cost(self) -> float:
-        return self.cost_sum / self.n if self.n > 0 else 0.5  # unknown cost: middle of the scale
+        return self.cost_sum / self.cost_n if self.cost_n > 0 else 0.5  # unknown cost: middle of the scale
 
     def to_dict(self) -> dict:
-        return {"a": round(self.alpha, 4), "b": round(self.beta, 4), "n": round(self.n, 4), "c": round(self.cost_sum, 4)}
+        return {
+            "a": round(self.alpha, 4),
+            "b": round(self.beta, 4),
+            "n": round(self.n, 4),
+            "cn": round(self.cost_n, 4),
+            "c": round(self.cost_sum, 4),
+        }
 
     @staticmethod
     def from_dict(d: dict) -> "Arm":
         def num(key: str, default: float, lo: float) -> float:
             v = d.get(key, default)
             return float(v) if isinstance(v, (int, float)) and math.isfinite(v) and v >= lo else default
-        return Arm(num("a", _PRIOR, _PRIOR * 0.5), num("b", _PRIOR, _PRIOR * 0.5), num("n", 0.0, 0.0), num("c", 0.0, 0.0))
+        n = num("n", 0.0, 0.0)
+        cost_sum = num("c", 0.0, 0.0)
+        cost_n = num("cn", n if cost_sum > 0 else 0.0, 0.0)
+        return Arm(num("a", _PRIOR, _PRIOR * 0.5), num("b", _PRIOR, _PRIOR * 0.5), n, cost_n, cost_sum)
 
 
 @dataclass(frozen=True)
@@ -160,6 +170,7 @@ class LearnedRouter:
                 a.alpha = _PRIOR + (a.alpha - _PRIOR) * decay
                 a.beta = _PRIOR + (a.beta - _PRIOR) * decay
                 a.n *= decay
+                a.cost_n *= decay
                 a.cost_sum *= decay
 
     def observe(self, tier: str, lane: str, success: bool, tokens: int | None, *, chat_key: str = "", save: bool = True) -> None:
@@ -167,6 +178,7 @@ class LearnedRouter:
         if not lane:
             return
         decay = _env_float("RAT_BANDIT_DECAY", DEFAULT_DECAY, 0.5, 1.0)
+        cost = token_cost(tokens)
         with _LOCK:
             self._decay_tier(tier, decay)
             k = _key(tier, lane)
@@ -176,7 +188,9 @@ class LearnedRouter:
             else:
                 a.beta += 1.0
             a.n += 1.0
-            a.cost_sum += token_cost(tokens)
+            if cost is not None:
+                a.cost_n += 1.0
+                a.cost_sum += cost
             if chat_key:
                 self.pending.pop(chat_key, None)
                 self.pending[chat_key] = {"key": k, "success": bool(success)}

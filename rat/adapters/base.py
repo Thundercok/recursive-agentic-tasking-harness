@@ -10,7 +10,7 @@ import signal
 import subprocess
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 
 def terminate_process_group(proc: subprocess.Popen) -> None:
@@ -317,6 +317,7 @@ class AgentResult:
     cost_usd: float | None = None  # what the provider billed for the run, when the CLI says (Claude does)
     stopped_reason: str = ""  # "turn_cap" when a Budget cap stopped the run; "" otherwise
     stopped_detail: str = ""  # human-readable detail for stopped_reason (e.g. from turn_cap_hit)
+    tool_trace: list[dict[str, Any]] = field(default_factory=list)
 
 
 _VERSION_CACHE: dict[tuple[str, float], str] = {}

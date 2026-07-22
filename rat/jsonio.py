@@ -72,12 +72,18 @@ def tail_lines(fp: Path, n: int, chunk: int = 65536) -> tuple[list[str], bool]:
     with fp.open("rb") as fh:
         fh.seek(0, os.SEEK_END)
         pos = fh.tell()
-        buf = b""
-        while pos > 0 and buf.count(b"\n") <= n + 1:
-            step = min(chunk, pos)
+        parts: list[bytes] = []
+        newlines = 0
+        step_size = max(1, chunk)
+        while pos > 0 and newlines <= n + 1:
+            step = min(step_size, pos)
             pos -= step
             fh.seek(pos)
-            buf = fh.read(step) + buf
+            data = fh.read(step)
+            parts.append(data)
+            newlines += data.count(b"\n")
+            step_size = min(step_size * 2, 4 * 1024 * 1024)
+    buf = b"".join(reversed(parts)) if parts else b""
     lines = [ln for ln in jsonl_lines(buf.decode("utf-8", errors="ignore")) if ln.strip()]
     if pos > 0:
         lines = lines[1:]  # the first piece may start mid-line

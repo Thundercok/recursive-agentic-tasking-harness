@@ -273,15 +273,15 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     # turn added, or the user is correcting / turns are failing.
     thrash_file, thrash_count = _thrash(turns[-4:], recent_corrections >= 1 or recent_failures >= 1)
 
-    # Topic shift check
+    # Topic shift check: compare the latest turn against the immediately preceding window
+    # (instead of turns[:2] vs turns[-2:], which false-positives on natural task progression).
     topic_shifted = False
     if n >= 6 and last_tokens >= 85_000:
-        early_kw = set(_KW_RE.findall(" ".join(t.prompt for t in turns[:2]).lower()))
-        late_kw = set(_KW_RE.findall(" ".join(t.prompt for t in turns[-2:]).lower()))
-        if early_kw and late_kw:
-            jaccard = len(early_kw & late_kw) / max(1, len(early_kw | late_kw))
-            if jaccard < 0.05:
-                topic_shifted = True
+        from rat.context_controller import assess_topic_shift
+
+        prev_win = turns[-5:-1]
+        if len(prev_win) >= 2:
+            topic_shifted = assess_topic_shift(turns[-1].prompt or "", prev_win, window=4).shifted
 
     # Score (0..100)
     penalty = min(65, int(used_ratio * 65))
@@ -358,8 +358,8 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     if topic_shifted:
         warn.append("topic shifted")
         if syndrome == "healthy":
-            syndrome, rec_cmd = "topic_shift", "/new"
-            prescription = "New topic detected — /new keeps context sharp"
+            syndrome, rec_cmd = "topic_shift", "/sub"
+            prescription = "New topic detected — /sub for a tangent, or /new to reset"
     if corrections >= 2 or n >= 12 or verifier_flags >= 1:
         if corrections >= 2:
             warn.append(f"{corrections} corrections")

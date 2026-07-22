@@ -54,8 +54,8 @@ def test_card_numbers_files_with_their_own_counts() -> None:
 
 def test_long_file_lists_are_cut_with_a_pointer_to_diff() -> None:
     card = _card(_outcome(_diff(*[(f"f{i}.py", 1, 0) for i in range(9)])))
-    assert "f5.py" in card and "f6.py" not in card
-    assert "+3 more (/diff)" in card
+    assert "f3.py" in card and "f4.py" not in card
+    assert "+5 more (/diff)" in card
 
 
 def test_hints_follow_what_happened() -> None:

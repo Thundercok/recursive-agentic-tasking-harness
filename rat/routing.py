@@ -75,27 +75,44 @@ def choose_agent(
                 continue
             eligible.append(name)
     if eligible:
+        # The local model only competes for light work; repo tasks stay on tool-capable cloud lanes.
+        arms = [n for n in eligible if n != "ollama" or tier == "light"]
+        auto_pick = arms[0] if arms else eligible[0]
         sticky = canonical(sticky_lane) if sticky_lane else ""
-        if sticky and sticky != eligible[0] and sticky in eligible and env_on("RAT_STICKY_ROUTING"):
+        if (
+            sticky
+            and (sticky != "ollama" or tier == "light")
+            and sticky != auto_pick
+            and sticky in eligible
+            and env_on("RAT_STICKY_ROUTING")
+        ):
             # Resuming sends only the missed turns; moving lanes resends the history (up to history_chars).
             return RouteDecision(sticky, f"sticky: keeps the {sticky} conversation (no history resend)", probed,
                                  task_tier=tier, policy_notes=tuple(notes))
         mode = router.mode()
-        # The local model only competes for light work; repo tasks stay on cloud lanes.
-        arms = [n for n in eligible if n != "ollama" or tier == "light"]
         if mode != "order" and len(arms) > 1:
             pick = router.pick(tier, arms)
             if pick is not None and mode == "learned" and router.observations(tier) >= WARMUP:
                 return RouteDecision(pick.lane, pick.reason, probed, task_tier=tier, policy_notes=tuple(notes))
             if pick is not None:
                 notes.append(f"learned router ({mode}) would pick {pick.lane}")
-        st = by_name[eligible[0]]
-        return RouteDecision(agent=eligible[0], reason=f"auto ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
+        if not arms and eligible[0] == "ollama":
+            notes.append("ollama auto: no tool-capable lane available; text-only advice")
+        st = by_name[auto_pick]
+        return RouteDecision(agent=auto_pick, reason=f"auto ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
 
-    for name in cfg.default_order:
-        st = by_name.get(name)
-        if st and st.available:
-            return RouteDecision(agent=name, reason=f"fallback ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
+    fallback_candidates = [
+        name for name in cfg.default_order
+        if by_name.get(name) and by_name[name].available and (name != "ollama" or tier == "light")
+    ]
+    if not fallback_candidates:
+        fallback_candidates = [name for name in cfg.default_order if by_name.get(name) and by_name[name].available]
+    if fallback_candidates:
+        name = fallback_candidates[0]
+        if name == "ollama" and tier != "light":
+            notes.append("ollama fallback: no tool-capable lane available; text-only advice")
+        st = by_name[name]
+        return RouteDecision(agent=name, reason=f"fallback ({st.note})", runtimes=probed, task_tier=tier, policy_notes=tuple(notes))
 
     install = ("Install one of `claude` (Claude Code), `agy` (Antigravity) or `ollama` (local models), or add its "
                "folder to PATH, then restart rat.")

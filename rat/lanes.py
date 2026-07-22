@@ -23,10 +23,10 @@ LANES: tuple[Lane, ...] = (
     Lane("agy-claude", "agy", "claude-sonnet-5-5-medium", ("claude-sonnet-5-5-low",)),
     Lane("agy-gemini", "agy", "gemini-4-neon-medium", ("gemini-4-neon-low",)),
     Lane("agy-orch", "agy", "gemini-pro-orchestrator-neon"),
-    Lane("claude", "claude", "sonnet", ("opus", "haiku")),
+    Lane("claude", "claude", "haiku", ("sonnet", "opus")),
     Lane("codex", "codex"),
     Lane("ollama", "ollama", None, ("qwen3:4b-instruct", "gemma4:e4b", "qwen3:4b", "qwen2.5:1.5b")),
-    Lane("gemini", "gemini", pickable=False),
+    Lane("gemini", "gemini"),
 )
 
 _BY_NAME = {ln.name: ln for ln in LANES}

@@ -108,7 +108,7 @@ def run_bench(
 
     best_outcome = max(scored, key=lambda item: item[0])[1] if scored else winner
     for _sc, o, chk_ok in scored:
-        ev = f"{evidence_log(o.result.stdout)}\n{o.result.stderr}"
+        ev = f"{evidence_log(o.result.stdout, agent_name=o.result.agent_name, agent_version=o.result.agent_version)}\n{o.result.stderr}"
         test_lbl, pass_rate = _score_test_output(ev, o.result.exit_code, chk_ok)
         nf, ins, dels = diff_stats(o.result.diff) if o.result.diff.strip() else (0, 0, 0)
         rl = runlog_by_task.get(o.task_id)

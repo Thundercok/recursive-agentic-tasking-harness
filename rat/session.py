@@ -172,6 +172,27 @@ class SessionManager:
 
     # ── Independent per-session composer drafts ─────────────────────────────
 
+    def is_topic_dismissed(self, project_dir: Path, chat_id: str) -> bool:
+        with self._lock:
+            return session_key(project_dir, chat_id) in (self.state.dismissed_topic_chats or [])
+
+    def dismiss_topic(self, project_dir: Path, chat_id: str) -> None:
+        with self._lock:
+            skey = session_key(project_dir, chat_id)
+            cur = list(self.state.dismissed_topic_chats or [])
+            if skey not in cur:
+                cur.append(skey)
+                self.state.dismissed_topic_chats = cur[-500:]
+                self.store.save_state(self.state)
+
+    def clear_topic_dismissal(self, project_dir: Path, chat_id: str) -> None:
+        with self._lock:
+            skey = session_key(project_dir, chat_id)
+            cur = list(self.state.dismissed_topic_chats or [])
+            if skey in cur:
+                self.state.dismissed_topic_chats = [x for x in cur if x != skey]
+                self.store.save_state(self.state)
+
     def get_draft(self, project_dir: Path, chat_id: str) -> str:
         with self._lock:
             return self._drafts.get(session_key(project_dir, chat_id), "")

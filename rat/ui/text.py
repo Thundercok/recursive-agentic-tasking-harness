@@ -5,6 +5,7 @@ import io
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -133,6 +134,29 @@ def diff_file_stats(diff_text: str) -> list[tuple[str, int, int]]:
         elif cur is not None and not in_header and ln.startswith("-"):
             cur[1] += 1
     return [(p, a, d) for p, (a, d) in stats.items()]
+
+
+_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", ".bmp", ".ico"})
+_DOC_EXTS = frozenset({".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".odt", ".ods", ".odp", ".pages",
+                       ".numbers", ".key", ".rtf"})
+
+
+def file_kind(path: str) -> str:
+    """'image' or 'document' for files a text editor should never open; '' for everything else."""
+    ext = Path(path).suffix.lower()
+    return "image" if ext in _IMAGE_EXTS else "document" if ext in _DOC_EXTS else ""
+
+
+def diff_binary_paths(diff_text: str) -> set[str]:
+    """Paths git reports as binary (no line-level diff: 'Binary files ... differ' or 'GIT binary patch')."""
+    out: set[str] = set()
+    cur: str | None = None
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            cur = diff_git_path(ln)
+        elif cur and (ln.startswith("Binary files ") or ln.startswith("GIT binary patch")):
+            out.add(cur)
+    return out
 
 
 def _is_inside_project(cur: Path, saved: list[Path]) -> bool:
@@ -280,6 +304,45 @@ def _render_md_chunk(chunk: str, cols: int) -> str:
     return buf.getvalue().rstrip()
 
 
+def file_link(label: str, path: Path) -> str:
+    """OSC 8 hyperlink: clicking `label` opens `path`. Terminals without OSC 8 show the plain label.
+    Off when RAT_LINKS=0 or stdout is not a terminal."""
+    if os.environ.get("RAT_LINKS", "1").strip() == "0" or not sys.stdout.isatty():
+        return label
+    return f"\x1b]8;;{path.resolve().as_uri()}\x1b\\{label}\x1b]8;;\x1b\\"
+
+
+_IMG_SPAN_RE = re.compile(r"`([^`\n]+\.(?:png|jpe?g|gif|webp))`", re.IGNORECASE)
+
+
+def _image_spans_to_previews(text: str, cwd: Path | None) -> str:
+    """A reply's `path/to/shot.png` (a code span naming an existing image) becomes an inline preview."""
+    out: list[str] = []
+    fence = ""
+    for line in text.split("\n"):
+        fm = _FENCE_RE.match(line)
+        if fm:
+            marker = fm.group(1)
+            if not fence:
+                fence = marker[0] * 3
+            elif marker.startswith(fence[0]) and not line[fm.end():].strip():
+                fence = ""
+            out.append(line)
+            continue
+        if fence:
+            out.append(line)
+            continue
+
+        def _to_image(m: re.Match[str]) -> str:
+            ref = m.group(1)
+            if _resolve_local_image(ref, cwd) is None:
+                return m.group(0)
+            return f"![{ref}]({ref})"
+
+        out.append(_IMG_SPAN_RE.sub(_to_image, line))
+    return "\n".join(out)
+
+
 def render_markdown_ansi(text: str, width: int | None = None, cwd: Path | None = None) -> str:
     """Render Markdown to ANSI string once for append-only scrollback."""
     cols = width or shutil.get_terminal_size((100, 24)).columns
@@ -287,6 +350,7 @@ def render_markdown_ansi(text: str, width: int | None = None, cwd: Path | None =
     cleaned = visible_controls(strip_internal_tags(text))
     if not cleaned:
         return ""
+    cleaned = _image_spans_to_previews(cleaned, cwd)
     blocks: list[str] = []
     for kind, content in _split_markdown_images(cleaned, cols, cwd):
         rendered = content if kind == "img" else _render_md_chunk(content, cols)

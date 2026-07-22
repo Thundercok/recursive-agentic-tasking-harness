@@ -42,6 +42,7 @@ from rat.prompting import (
     frame_prompt,
     missed_turns_prompt,
 )
+from rat.skills import format_skills_block, match_skills, skills_path_for
 from rat.store import SessionTurn, WakeupState, WorkspaceStore
 from rat.token_diet import build_repo_radar
 from rat.turn_budget import FailStreaks, cap_reset_due, turn_failed
@@ -265,6 +266,14 @@ def prepare_turn_context(
         if gh_block:
             radar_block = f"{radar_block.strip()}\n\n{gh_block}".strip()
 
+    if not eff_bypass and os.environ.get("RAT_NO_SKILLS") != "1":
+        try:
+            skills_block = format_skills_block(match_skills(prompt, skills_path_for(workdir)))
+        except Exception:  # learned skills are a bonus; never fail a turn over them
+            skills_block = ""
+        if skills_block:
+            radar_block = f"{radar_block.strip()}\n\n{skills_block}".strip()
+
     context_prompt = full_prompt
     full_prompt = frame_prompt(
         full_prompt,
@@ -274,7 +283,8 @@ def prepare_turn_context(
         include_reply_style=not resumed_thread,
     )
     if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
-        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction()}"
+        has_packed = bool(radar_block.strip() or "[WORKING SET DIGEST]" in full_prompt)
+        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction(packed_evidence=has_packed)}"
     return TurnContext(
         agent=agent, is_stateful=is_stateful, conv_id=conv_id, base_ctx=base_ctx, rotated_from=rotated_from,
         ctx_decision=ctx_decision, ledger_state_block=ledger_state_block, state_block=state_block,

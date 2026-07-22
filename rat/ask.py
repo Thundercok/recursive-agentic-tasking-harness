@@ -105,10 +105,16 @@ def parse_ask(text: str) -> tuple[str, Ask | None]:
 def format_ask_box(ask: Ask, width: int | None = None) -> str:
     cols = width or shutil.get_terminal_size((100, 24)).columns
     room = max(30, min(cols, 100) - 6)
+    rule = f"{C_MUTED}{'─' * min(room + 2, 48)}{RESET}"
     bar = f"{C_ACCENT}┃{RESET}"
-    lines = [f"  {bar} {C_WARN}{BOLD}▶ YOU DECIDE{RESET}"]
+    lines = [
+        f"  {rule}",
+        f"  {bar} {C_WARN}{BOLD}▶ YOU DECIDE{RESET}",
+    ]
     for ln in textwrap.wrap(ask.question, room):
         lines.append(f"  {bar} {C_BRIGHT}{ln}{RESET}")
+    if ask.options:
+        lines.append(f"  {bar}")
     for n, opt in enumerate(ask.options, start=1):
         wrapped = textwrap.wrap(opt, room - 4) or [""]
         rec = f"  {C_OK}← recommended{RESET}" if ask.recommended == n - 1 else ""
@@ -117,6 +123,7 @@ def format_ask_box(ask: Ask, width: int | None = None) -> str:
     k = len(ask.options)
     hint = (f"press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply" if k else "type a reply")
     lines.append(f"  {bar} {C_MUTED}{hint}{RESET}")
+    lines.append(f"  {rule}")
     return "\n".join(lines)
 
 

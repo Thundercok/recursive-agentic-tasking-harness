@@ -38,6 +38,13 @@ _COMPLEX_RE = re.compile(
     re.IGNORECASE,
 )
 _LONG_TASK_CHARS = 600
+_LIGHT_REPO_CHARS = 120
+_LIGHT_REPO_RE = re.compile(
+    r"\b(?:typos?|one[- ]lin(?:e|er)|1[- ]line|docstrings?|comments?|whitespace|trailing spaces?|"
+    r"format(?:ting)?|lint(?:ing)?|unused import|dead import)\b"
+    r"|^(?:read|show|cat|view|list|ls|count|grep|find|check)\s+\S+(?:\s+\S+){0,4}$",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,8 @@ def classify_task(prompt: str) -> TaskProfile:
         return TaskProfile("light", "standalone question")
     if len(text) >= _LONG_TASK_CHARS or _COMPLEX_RE.search(text):
         return TaskProfile("complex", "planning, debugging or long task")
+    if "\n" not in text and len(text) <= _LIGHT_REPO_CHARS and _LIGHT_REPO_RE.search(text):
+        return TaskProfile("light", "small repo edit or lookup")
     return TaskProfile("routine", "repo task")
 
 

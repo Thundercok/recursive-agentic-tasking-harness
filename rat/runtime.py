@@ -191,6 +191,22 @@ class SwitchEvent:
 
 
 @dataclass(frozen=True)
+class RouteEvent:
+    """The lane and effective model chosen for a turn, emitted before the first token."""
+    session_key: str
+    agent: str
+    model: str = ""
+
+
+@dataclass(frozen=True)
+class AutoContinueEvent:
+    """A turn hit its cap and automatically resumed for another round."""
+    session_key: str
+    round_num: int
+    limit: int
+
+
+@dataclass(frozen=True)
 class TurnFinishedEvent:
     session_key: str
     project_dir: Path
@@ -212,7 +228,33 @@ class JobEvent:
     detail: str = ""
 
 
-RuntimeEvent = Union[TurnStartedEvent, ToolEvent, ParagraphEvent, SwitchEvent, TurnFinishedEvent, JobEvent]
+@dataclass(frozen=True)
+class TaskEvent:
+    """Progress update from a recursive task node, pushed to the session's event stream."""
+    session_key: str
+    event_kind: str  # "task", "split", "replan", "conflict", "done"
+    goal: str
+    depth: int
+    status: str  # "pending", "done", "failed", "skipped"
+    detail: str = ""
+    planned: int = 0
+    replaced: bool = False
+    failure_kind: str = ""
+    plan_kind: str = ""
+    quiet: bool = False  # True when caller already rendered output inline (update activity state only)
+
+
+RuntimeEvent = Union[
+    TurnStartedEvent,
+    ToolEvent,
+    ParagraphEvent,
+    SwitchEvent,
+    RouteEvent,
+    AutoContinueEvent,
+    TurnFinishedEvent,
+    JobEvent,
+    TaskEvent,
+]
 
 
 @dataclass(frozen=True)
@@ -296,6 +338,7 @@ class ExecutionManager:
         self._last_errors: dict[str, str] = {}
         self._jobs_poller: threading.Thread | None = None
         self._announced_jobs: set[str] = set()
+        self._inbox_targets: set[tuple[Path, str]] = set()
 
     JOB_POLL_SECONDS = 5.0
 
@@ -376,6 +419,32 @@ class ExecutionManager:
                 warn("runtime: finished job %s not delivered", record.get("id"))
         return sent
 
+    def register_inbox_target(self, project_dir: Path, chat_id: str) -> None:
+        """Mark `(project_dir, chat_id)` as owned by this process so its `/send` inbox drains here."""
+        with self._lock:
+            self._inbox_targets.add((project_dir.resolve(), chat_id))
+
+    def deliver_inbox_messages(self) -> int:
+        """Pop and submit at most one pending `/send` inbox message per idle chat owned by this process."""
+        from rat import inbox
+
+        with self._lock:
+            targets = list(self._inbox_targets)
+        sent = 0
+        for proj, cid in targets:
+            skey = session_key(proj, cid)
+            if self.is_running(skey):
+                continue
+            msg = inbox.pop_next(self.engine.store, proj, cid)
+            if msg is None:
+                continue
+            try:
+                self.submit(proj, cid, inbox.format_incoming(msg))
+                sent += 1
+            except Exception:
+                warn("runtime: inbox message %s not delivered", msg.get("id"))
+        return sent
+
     def start_job_delivery(self) -> None:
         """Poll for finished jobs in the background while this process runs (the shell calls this once)."""
         if self._jobs_poller is not None:
@@ -387,6 +456,7 @@ class ExecutionManager:
                 try:
                     self.announce_started_jobs()
                     self.deliver_finished_jobs()
+                    self.deliver_inbox_messages()
                 except Exception:
                     warn("runtime: job delivery failed")
 
@@ -460,6 +530,7 @@ class ExecutionManager:
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
         self.engine.store.ensure_chat(proj, chat_id, prompt)
+        self.register_inbox_target(proj, chat_id)
         self.start_job_delivery()  # a turn may start `rat job run`: its result comes back while this process runs
 
         # Auto mode is resolved for real in _start_turn; resolve it here too so two auto chats that both build in one
@@ -768,6 +839,21 @@ class ExecutionManager:
                     elif event.type == "switch" and not cancel_ev.is_set():
                         self.event_queue.put(SwitchEvent(skey, str(data.get("old") or ""), str(data.get("new") or ""),
                                                          data.get("model"), str(data.get("reason") or "")))
+                    elif event.type == "route" and not cancel_ev.is_set():
+                        r_agent = str(data.get("agent") or "")
+                        r_model = str(data.get("model") or "")
+                        if r_agent:
+                            with self._lock:
+                                run.agent = r_agent
+                            self.event_queue.put(RouteEvent(skey, r_agent, r_model))
+                    elif event.type == "auto_continue" and not cancel_ev.is_set():
+                        flushed = pbuf.flush()
+                        if flushed:
+                            had_streamed = True
+                            self.event_queue.put(ParagraphEvent(skey, flushed))
+                        self.event_queue.put(
+                            AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1))
+                        )
                     elif event.type == "step":
                         _on_step(int(data.get("step_id") or 0), str(data.get("verb") or ""),
                                  str(data.get("summary") or ""), str(data.get("detail") or ""),

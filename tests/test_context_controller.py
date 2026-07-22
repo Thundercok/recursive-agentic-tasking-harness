@@ -280,10 +280,10 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
 
     monkeypatch.delenv("RAT_TURN_TOKEN_CAP", raising=False)
     monkeypatch.delenv("RAT_MAX_MODEL_CALLS", raising=False)
-    assert default_turn_caps("ask", "routine") == (250_000, 12)
-    assert default_turn_caps("build", "light") == (200_000, 20)
-    assert default_turn_caps("build", "routine") == (500_000, 40)
-    assert default_turn_caps("build", "complex") == (1_000_000, 60)
+    assert default_turn_caps("ask", "routine") == (120_000, 8)
+    assert default_turn_caps("build", "light") == (100_000, 10)
+    assert default_turn_caps("build", "routine") == (180_000, 16)
+    assert default_turn_caps("build", "complex") == (400_000, 28)
 
     monkeypatch.setenv("RAT_TURN_TOKEN_CAP", "0")
     monkeypatch.setenv("RAT_MAX_MODEL_CALLS", "8")

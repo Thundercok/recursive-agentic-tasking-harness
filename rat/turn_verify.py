@@ -26,7 +26,7 @@ def verify_outcome(
     # Task-scoped diff: only what this turn changed, so /undo never touches earlier edits.
     # In worktree mode the agent edits the worktree and the main tree doesn't change, so a main-tree diff came
     # back empty and replaced the agent's diff: /apply then had nothing to apply and the worktree was orphaned.
-    snapshot_after = snapshot_tree(workdir) if outcome.worktree_path is None else None
+    snapshot_after = snapshot_tree(workdir) if (snapshot_before is not None and outcome.worktree_path is None) else None
     if snapshot_before and snapshot_after:
         turn_diff = diff_between(workdir, snapshot_before, snapshot_after)
         outcome = replace(outcome, result=replace(outcome.result, diff=turn_diff))

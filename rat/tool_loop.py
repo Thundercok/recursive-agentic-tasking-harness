@@ -1,0 +1,520 @@
+"""Provider-agnostic tool-calling loop for local/API lanes (Ollama now, Codex later)."""
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from rat import lifeline
+from rat.adapters.base import (
+    Budget,
+    emit_tool_hook,
+    line_diff_counts,
+    normalize_tool_verb,
+    start_cancel_watcher,
+    terminate_process_group,
+    turn_cap_hit,
+)
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are a coding assistant with real tools scoped to the workspace. "
+    "Use read_file, edit_file, write_file, run_command, and search to inspect and modify files. "
+    "Only claim actions you actually performed with tool results."
+)
+
+TOOL_OUTPUT_CAP = 8_000
+MAX_READ_LINES = 400
+DEFAULT_CMD_TIMEOUT = 30.0
+
+TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a text file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path inside the workspace."},
+                    "start_line": {"type": "integer", "description": "1-based start line (optional)."},
+                    "end_line": {"type": "integer", "description": "1-based inclusive end line (optional)."},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace an exact substring in a workspace file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path inside the workspace."},
+                    "old_text": {"type": "string", "description": "Exact existing text to replace."},
+                    "new_text": {"type": "string", "description": "Replacement text."},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a text file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path inside the workspace."},
+                    "content": {"type": "string", "description": "Full file contents."},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Run a shell command in the workspace and return exit code, stdout, and stderr.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cmd": {"type": "string", "description": "Shell command to run."},
+                    "timeout": {"type": "number", "description": "Timeout in seconds (optional, capped by budget)."},
+                },
+                "required": ["cmd"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search",
+            "description": "Search for a text or regex pattern inside workspace files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Pattern to search for."},
+                    "path": {"type": "string", "description": "Optional relative file or directory to scope the search."},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    call_id: str = ""
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tokens: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ToolTraceEntry:
+    step: int
+    name: str
+    arguments: dict[str, Any]
+    ok: bool
+    output: str
+    elapsed: float
+
+
+@dataclass
+class ToolLoopResult:
+    response_text: str
+    exit_code: int
+    tokens: int | None
+    steps: int
+    trace: list[ToolTraceEntry] = field(default_factory=list)
+    stopped_reason: str = ""
+    stopped_detail: str = ""
+    stderr: str = ""
+
+    def evidence_text(self) -> str:
+        """Structured trace text containing real tool outputs (separate from model prose)."""
+        parts: list[str] = []
+        for entry in self.trace:
+            status = "ok" if entry.ok else "error"
+            parts.append(f"[tool:{entry.name} step={entry.step} status={status}]\n{entry.output}")
+        return "\n\n".join(parts)
+
+
+ModelCaller = Callable[[list[dict[str, Any]], list[dict[str, Any]]], ModelReply]
+
+
+def _clip(text: str, cap: int = TOOL_OUTPUT_CAP) -> str:
+    if len(text) <= cap:
+        return text
+    return text[:cap] + f"\n... [truncated {len(text) - cap} chars]"
+
+
+def _resolve_in_workdir(workdir: Path, rel_path: str) -> Path:
+    root = workdir.resolve()
+    raw = (rel_path or "").strip()
+    if not raw:
+        raise ValueError("path is required")
+    cand = Path(raw)
+    target = (cand if cand.is_absolute() else (root / cand)).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"path escapes workspace: {rel_path}")
+    return target
+
+
+def _tool_detail(call: ToolCall) -> str:
+    args = call.arguments
+    if call.name in ("read_file", "edit_file", "write_file"):
+        return str(args.get("path") or "")[:64]
+    if call.name == "run_command":
+        cmd = " ".join(str(args.get("cmd") or "").split())
+        return cmd if len(cmd) <= 58 else cmd[:55] + "…"
+    if call.name == "search":
+        pat = " ".join(str(args.get("pattern") or "").split())
+        return f'"{pat[:48]}"'
+    return ""
+
+
+def _exec_read_file(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
+    target = _resolve_in_workdir(workdir, str(args.get("path") or ""))
+    if not target.is_file():
+        return f"error: file not found: {args.get('path')}", False, 0, 0
+    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = args.get("start_line")
+    end = args.get("end_line")
+    s_idx = max(1, int(start)) - 1 if isinstance(start, int) else 0
+    e_idx = min(len(lines), int(end)) if isinstance(end, int) else min(len(lines), s_idx + MAX_READ_LINES)
+    slice_lines = lines[s_idx:e_idx]
+    body = "\n".join(f"{s_idx + i + 1}: {ln}" for i, ln in enumerate(slice_lines))
+    return _clip(body or "(empty file)"), True, 0, 0
+
+
+def _exec_edit_file(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
+    target = _resolve_in_workdir(workdir, str(args.get("path") or ""))
+    if not target.is_file():
+        return f"error: file not found: {args.get('path')}", False, 0, 0
+    old_text = str(args.get("old_text") or "")
+    new_text = str(args.get("new_text") or "")
+    if not old_text:
+        return "error: old_text is required", False, 0, 0
+    content = target.read_text(encoding="utf-8", errors="replace")
+    count = content.count(old_text)
+    if count == 0:
+        return f"error: old_text not found in {args.get('path')}", False, 0, 0
+    updated = content.replace(old_text, new_text, 1)
+    target.write_text(updated, encoding="utf-8")
+    ins, dels = line_diff_counts(old_text, new_text)
+    note = f" (replaced 1 of {count} matches)" if count > 1 else ""
+    return f"ok: edited {args.get('path')} (+{ins}/-{dels}){note}", True, ins, dels
+
+
+def _exec_write_file(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
+    target = _resolve_in_workdir(workdir, str(args.get("path") or ""))
+    new_text = str(args.get("content") or "")
+    old_text = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(new_text, encoding="utf-8")
+    ins, dels = line_diff_counts(old_text, new_text)
+    return f"ok: wrote {args.get('path')} ({len(new_text)} chars, +{ins}/-{dels})", True, ins, dels
+
+
+def _exec_run_command(
+    workdir: Path,
+    args: dict[str, Any],
+    *,
+    cancel_event: threading.Event | None = None,
+    max_seconds: float = DEFAULT_CMD_TIMEOUT,
+) -> tuple[str, bool, int, int]:
+    cmd = str(args.get("cmd") or "").strip()
+    if not cmd:
+        return "error: cmd is required", False, 0, 0
+    req_timeout = args.get("timeout")
+    timeout = min(float(req_timeout), max_seconds) if isinstance(req_timeout, (int, float)) and req_timeout > 0 else min(DEFAULT_CMD_TIMEOUT, max_seconds)
+    proc = lifeline.popen(
+        cmd,
+        cwd=str(workdir),
+        shell=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    stop_watch = start_cancel_watcher(proc, cancel_event)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        rc = proc.returncode or 0
+    except subprocess.TimeoutExpired:
+        terminate_process_group(proc)
+        out, err = proc.communicate()
+        return _clip(f"error: command timed out after {timeout:.1f}s\nstdout:\n{out}\nstderr:\n{err}"), False, 0, 0
+    finally:
+        stop_watch.set()
+        lifeline.release(proc)
+    parts = [f"exit_code={rc}"]
+    if out:
+        parts.append(f"stdout:\n{out.rstrip()}")
+    if err:
+        parts.append(f"stderr:\n{err.rstrip()}")
+    return _clip("\n".join(parts)), rc == 0, 0, 0
+
+
+def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
+    pattern = str(args.get("pattern") or "")
+    if not pattern:
+        return "error: pattern is required", False, 0, 0
+    rel = str(args.get("path") or "").strip()
+    scope_args: list[str] = []
+    if rel:
+        target = _resolve_in_workdir(workdir, rel)
+        scope_args = ["--", str(target.relative_to(workdir.resolve()))]
+    try:
+        proc = subprocess.run(
+            ["git", "grep", "-n", "--no-color", "-I", pattern, *scope_args],
+            cwd=str(workdir),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10.0,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return _clip(proc.stdout.rstrip()), True, 0, 0
+        if proc.returncode == 1:
+            return "(no matches)", True, 0, 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    # Fallback outside git repos or when git grep is unavailable.
+    root = _resolve_in_workdir(workdir, rel) if rel else workdir.resolve()
+    hits: list[str] = []
+    files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+    for fp in files[:500]:
+        if ".git" in fp.parts:
+            continue
+        try:
+            text = fp.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        rel_fp = fp.relative_to(workdir.resolve())
+        for idx, ln in enumerate(text.splitlines(), 1):
+            if pattern in ln:
+                hits.append(f"{rel_fp}:{idx}: {ln}")
+                if len(hits) >= 200:
+                    return _clip("\n".join(hits)), True, 0, 0
+    return _clip("\n".join(hits) or "(no matches)"), True, 0, 0
+
+
+def execute_tool(
+    call: ToolCall,
+    workdir: Path,
+    *,
+    cancel_event: threading.Event | None = None,
+    max_seconds: float = DEFAULT_CMD_TIMEOUT,
+) -> tuple[str, bool, int, int]:
+    """Execute one workspace-scoped tool call. Returns `(output, ok, ins_lines, del_lines)`."""
+    try:
+        if call.name == "read_file":
+            return _exec_read_file(workdir, call.arguments)
+        if call.name == "edit_file":
+            return _exec_edit_file(workdir, call.arguments)
+        if call.name == "write_file":
+            return _exec_write_file(workdir, call.arguments)
+        if call.name == "run_command":
+            return _exec_run_command(workdir, call.arguments, cancel_event=cancel_event, max_seconds=max_seconds)
+        if call.name == "search":
+            return _exec_search(workdir, call.arguments)
+        return f"error: unknown tool: {call.name}", False, 0, 0
+    except Exception as exc:
+        return f"error: {exc}", False, 0, 0
+
+
+def _parse_tool_calls(raw_calls: Any) -> list[ToolCall]:
+    if not isinstance(raw_calls, list):
+        return []
+    out: list[ToolCall] = []
+    for tc in raw_calls:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") or {}
+        if not isinstance(fn, dict):
+            continue
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        raw_args = fn.get("arguments")
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args)
+            except ValueError:
+                args = {}
+        elif isinstance(raw_args, dict):
+            args = raw_args
+        else:
+            args = {}
+        out.append(ToolCall(name=name, arguments=args if isinstance(args, dict) else {}, call_id=str(tc.get("id") or "")))
+    return out
+
+
+def ollama_chat_caller(
+    model: str,
+    *,
+    endpoint: str = "http://127.0.0.1:11434/api/chat",
+    timeout: float = 120.0,
+) -> ModelCaller:
+    """Create a `ModelCaller` backed by Ollama's native `/api/chat` JSON tool-calling API."""
+    def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelReply:
+        payload = json.dumps({
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "stream": False,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        msg = data.get("message") or {}
+        text = str(msg.get("content") or "")
+        calls = _parse_tool_calls(msg.get("tool_calls"))
+        p_tok = data.get("prompt_eval_count")
+        e_tok = data.get("eval_count")
+        tokens = (int(p_tok or 0) + int(e_tok or 0)) if (p_tok is not None or e_tok is not None) else None
+        return ModelReply(text=text, tool_calls=calls, tokens=tokens, raw=data)
+
+    return _call
+
+
+def run_tool_loop(
+    task: str,
+    workdir: Path,
+    budget: Budget,
+    call_model: ModelCaller,
+    *,
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+    tools: list[dict[str, Any]] | None = None,
+    on_delta=None,
+    on_tool=None,
+    cancel_event: threading.Event | None = None,
+) -> ToolLoopResult:
+    """Run a bounded multi-step tool loop using any `ModelCaller`."""
+    tool_defs = TOOL_SCHEMAS if tools is None else tools
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": task},
+    ]
+    trace: list[ToolTraceEntry] = []
+    t0 = time.perf_counter()
+    total_tokens = 0
+    saw_tokens = False
+    steps = 0
+    max_steps = max(1, int(budget.max_steps))
+
+    for step in range(1, max_steps + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            return ToolLoopResult(
+                response_text="", exit_code=130, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="cancelled", stopped_detail="cancelled by user",
+            )
+        remaining = budget.max_seconds - (time.perf_counter() - t0)
+        if remaining <= 0:
+            return ToolLoopResult(
+                response_text="", exit_code=124, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="timeout",
+                stopped_detail=f"wall time limit ({budget.max_seconds:.0f}s) reached",
+            )
+        try:
+            reply = call_model(messages, tool_defs)
+        except Exception as exc:
+            return ToolLoopResult(
+                response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="error", stopped_detail=str(exc), stderr=str(exc),
+            )
+        steps = step
+        if reply.tokens is not None:
+            saw_tokens = True
+            total_tokens += reply.tokens
+        if not reply.tool_calls:
+            if on_delta is not None and reply.text:
+                on_delta(reply.text)
+            return ToolLoopResult(
+                response_text=reply.text.strip(),
+                exit_code=0,
+                tokens=total_tokens if saw_tokens else None,
+                steps=steps,
+                trace=trace,
+            )
+
+        cap_note = turn_cap_hit(budget, total_tokens if saw_tokens else 0, steps)
+        if cap_note:
+            return ToolLoopResult(
+                response_text=reply.text.strip(),
+                exit_code=1,
+                tokens=total_tokens if saw_tokens else None,
+                steps=steps,
+                trace=trace,
+                stopped_reason="turn_cap",
+                stopped_detail=cap_note,
+            )
+
+        messages.append({
+            "role": "assistant",
+            "content": reply.text,
+            "tool_calls": [
+                {"function": {"name": c.name, "arguments": c.arguments}}
+                for c in reply.tool_calls
+            ],
+        })
+        for call in reply.tool_calls:
+            if cancel_event is not None and cancel_event.is_set():
+                return ToolLoopResult(
+                    response_text="", exit_code=130, tokens=total_tokens if saw_tokens else None,
+                    steps=steps, trace=trace, stopped_reason="cancelled", stopped_detail="cancelled by user",
+                )
+            ct0 = time.perf_counter()
+            rem_cmd = max(1.0, budget.max_seconds - (time.perf_counter() - t0))
+            out, ok, ins, dels = execute_tool(call, workdir, cancel_event=cancel_event, max_seconds=rem_cmd)
+            elapsed = round(time.perf_counter() - ct0, 3)
+            trace.append(ToolTraceEntry(step=step, name=call.name, arguments=call.arguments, ok=ok, output=out, elapsed=elapsed))
+            emit_tool_hook(
+                on_tool,
+                step,
+                normalize_tool_verb(call.name),
+                _tool_detail(call),
+                total_tokens if saw_tokens else 0,
+                saw_tokens,
+                elapsed,
+                ins=ins,
+                dels=dels,
+            )
+            messages.append({"role": "tool", "name": call.name, "content": out})
+
+    return ToolLoopResult(
+        response_text="",
+        exit_code=0,
+        tokens=total_tokens if saw_tokens else None,
+        steps=steps,
+        trace=trace,
+        stopped_reason="max_steps",
+        stopped_detail=f"reached max_steps ({max_steps})",
+    )

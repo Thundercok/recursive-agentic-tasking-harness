@@ -108,3 +108,11 @@ def test_stall_ignores_surrounding_whitespace(monkeypatch):
     fake = _Fake([_out("  same\n")])
     _run(fake, _out("same"))
     assert len(fake.calls) == 1
+
+
+def test_on_continue_callback_reports_round_and_limit(monkeypatch):
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "3")
+    seen: list[tuple[int, int]] = []
+    fake = _Fake([_out("b"), _out("c", reason="end_turn")])
+    _run(fake, _out("a"), on_continue=lambda r, lim: seen.append((r, lim)))
+    assert seen == [(1, 3), (2, 3)]
