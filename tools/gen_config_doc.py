@@ -55,6 +55,8 @@ WHAT = {
     "RAT_PREWARM": "`1` loads the local Ollama model and the radar index in the background when the shell starts.",
     "RAT_SELF_VERIFY_MIN": "Model ladder: a self-verify score (0-100) below this offers the turn to a bigger model. "
                            "Default `70`.",
+    "RAT_API_TOKEN": "Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the "
+                     "desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback.",
     "RAT_STUB_MODE": "Web Desk: `1` answers with simulated replies, no agent CLI or API key needed.",
     "RAT_PYTHON_BIN": "Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`.",
     "RAT_CLI_ENTRY": "Web Desk: a different rat entry point to run instead of `-m rat`.",

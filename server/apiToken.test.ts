@@ -22,3 +22,13 @@ test('match is exact and refuses empty or different-length tokens', () => {
   assert.equal(tokenMatches(undefined, 'abc'), false);
   assert.equal(tokenMatches('', 'abc'), false);
 });
+
+test('start-up notice warns off loopback without a token, and says how to open the desk with one', async () => {
+  const { exposureNotice } = await import('./apiToken.ts');
+  assert.equal(exposureNotice('127.0.0.1', '', 'http://127.0.0.1:3000'), '');
+  assert.equal(exposureNotice('::1', '', 'http://[::1]:3000'), '');
+  assert.match(exposureNotice('0.0.0.0', '', 'http://0.0.0.0:3000'), /^warning: HOST=0\.0\.0\.0 with no RAT_API_TOKEN/);
+  const on = exposureNotice('0.0.0.0', 's3cret', 'http://0.0.0.0:3000');
+  assert.match(on, /#token=<RAT_API_TOKEN>/);
+  assert.ok(!on.includes('s3cret'));
+});

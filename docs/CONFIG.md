@@ -9,7 +9,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts` |
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
-| `RAT_API_TOKEN` |  | `server/apiToken.ts` |
+| `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts` |
 | `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself when a turn stops at its cap, so you never type `continue`. Default `3`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/engine.py` |
 | `RAT_AUTO_TRIAGE` | `0` stops sending short general questions to the local model. Default on. | `rat/config.py` |
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
