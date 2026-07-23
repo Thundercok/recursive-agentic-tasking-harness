@@ -50,6 +50,11 @@ WHAT = {
     "RAT_IMG_PREVIEW": "Inline image preview in the terminal; `0` turns it off.",
     "RAT_LADDER": "`big` or `small` turns on the model ladder without `/ladder`.",
     "RAT_MAX_RUN_COST_USD": "Cost of one run above which a backfilled cost is treated as wrong; `0` disables.",
+    "RAT_CLAUDE_LOOP_LIMIT": "Claude turn stops after this many identical tool calls in a row (a stuck loop). "
+                             "Default `4`; `0` never stops it.",
+    "RAT_PREWARM": "`1` loads the local Ollama model and the radar index in the background when the shell starts.",
+    "RAT_SELF_VERIFY_MIN": "Model ladder: a self-verify score (0-100) below this offers the turn to a bigger model. "
+                           "Default `70`.",
     "RAT_STUB_MODE": "Web Desk: `1` answers with simulated replies, no agent CLI or API key needed.",
     "RAT_PYTHON_BIN": "Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`.",
     "RAT_CLI_ENTRY": "Web Desk: a different rat entry point to run instead of `-m rat`.",
