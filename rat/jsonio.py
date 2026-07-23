@@ -58,6 +58,45 @@ def atomic_write_json(path: Path, payload: object) -> None:
         os.replace(tmp, path)
 
 
+_MISSING = object()
+
+
+def merge3(base: dict, ours: dict, theirs: dict, depth: int = 2) -> dict:
+    """`theirs` with the keys `ours` changed since `base` put in (a delete too). Down to `depth` levels of dicts, so
+    two processes that each changed one entry of the same map both keep theirs."""
+    out = dict(theirs)
+    for k in base.keys() | ours.keys():
+        b, o = base.get(k, _MISSING), ours.get(k, _MISSING)
+        if b == o:
+            continue  # we did not change it: whatever is on disk stands
+        t = theirs.get(k, _MISSING)
+        if depth > 1 and isinstance(o, dict) and isinstance(t, dict) and isinstance(b, (dict, type(_MISSING))):
+            out[k] = merge3(b if isinstance(b, dict) else {}, o, t, depth - 1)
+        elif o is _MISSING:
+            out.pop(k, None)
+        else:
+            out[k] = o
+    return out
+
+
+def read_json_dict(path: Path) -> dict:
+    """The JSON object in `path`; {} when it is missing, unreadable or not an object."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def merge_write_json(path: Path, base: dict, ours: dict, depth: int = 2) -> dict:
+    """Write our changes since `base` into `path` without undoing what another process wrote there since. Returns
+    what was written."""
+    with file_lock(path):
+        merged = merge3(base, ours, read_json_dict(path), depth)
+        atomic_write_json(path, merged)
+    return merged
+
+
 def jsonl_lines(text: str) -> list[str]:
     """The lines of a JSONL file. str.splitlines() also breaks on U+2028, U+2029, U+0085 and other
     separators that json.dumps(ensure_ascii=False) leaves inside a row, which cut such a row in two."""

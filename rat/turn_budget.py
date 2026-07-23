@@ -63,11 +63,15 @@ class FailStreaks:
         self._path = path
         self._counts: dict[str, int] = {}
         if path is not None:
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                self._counts = {str(k): int(v) for k, v in raw.items() if int(v) > 0}
-            except (OSError, ValueError, AttributeError):
-                pass  # missing or damaged file: start from zero
+            self._counts = self._read(path)
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, int]:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return {str(k): int(v) for k, v in raw.items() if int(v) > 0}
+        except (OSError, ValueError, AttributeError):
+            return {}  # missing or damaged file: start from zero
 
     def _save(self) -> None:
         if self._path is None:
@@ -82,7 +86,17 @@ class FailStreaks:
         return self._counts.get(key, 0)
 
     def note(self, key: str, failed: bool) -> bool:
-        """Record one turn; True when the streak hit the limit (the counter then restarts)."""
+        """Record one turn; True when the streak hit the limit (the counter then restarts). With a file, the counts
+        are reloaded under its lock first: another process (a turn host) may have counted turns since."""
+        if self._path is None:
+            return self._note(key, failed)
+        from rat.jsonio import file_lock  # noqa: PLC0415
+        with file_lock(self._path):
+            if self._path.exists():
+                self._counts = self._read(self._path)
+            return self._note(key, failed)
+
+    def _note(self, key: str, failed: bool) -> bool:
         n = self._counts.get(key, 0) + 1 if failed else 0
         limit = env_int("RAT_FAIL_STREAK", 3)
         hit = limit > 0 and n >= limit

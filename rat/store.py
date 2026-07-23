@@ -8,13 +8,13 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
-from rat.jsonio import atomic_write_json, file_lock, jsonl_lines, tail_lines
+from rat.jsonio import atomic_write_json, file_lock, jsonl_lines, merge3, read_json_dict, tail_lines
 from rat.log import warn
 from rat.quota_store import QuotaCache
 
@@ -169,10 +169,16 @@ class WorkspaceStore(QuotaCache):
         self.cfg = cfg or load_config()
         self._lock = threading.RLock()
         self._chat_meta_cache: dict[str, tuple[int, int, str, ChatMeta]] = {}
+        self._state_base: dict = {}  # wakeup_state.json as this process last read or wrote it
 
     # ── Global workspace state ──────────────────────────────────────────────
 
     def load_state(self) -> WakeupState:
+        st = self._read_state()
+        self._state_base = self._state_payload(st)  # the merge base: what this process saw, in the form it saves
+        return st
+
+    def _read_state(self) -> WakeupState:
         p = self.cfg.state_file
         if not p.is_file():
             return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
@@ -180,43 +186,47 @@ class WorkspaceStore(QuotaCache):
             data = json.loads(p.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
-            recent = data.get("recent_projects")
-            ac = data.get("active_chats")
-            cids = data.get("conversation_ids")
-            me = data.get("model_efforts")
-            return WakeupState(
-                last_project=data.get("last_project"),
-                pinned_agent=data.get("pinned_agent"),
-                pinned_model=data.get("pinned_model"),
-                effort=str(data.get("effort") or "medium"),
-                mode=str(data.get("mode") or "build"),
-                recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
-                queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
-                session_configs=data.get("session_configs") if isinstance(data.get("session_configs"), dict) else {},
-                unread_sessions=[str(x) for x in data.get("unread_sessions")] if isinstance(data.get("unread_sessions"), list) else [],
-                notify=data.get("notify") if isinstance(data.get("notify"), dict) else None,
-                conversation_turn_counts=_int_map(data.get("conversation_turn_counts")),
-                lean_mode=bool(data.get("lean_mode", True)),
-                assist_mode=bool(data.get("assist_mode", True)),
-                turbo=bool(data.get("turbo", False)),
-                compact_dock=bool(data.get("compact_dock", True)),
-                diet_paused=bool(data.get("diet_paused", False)),
-                diet_stats=_int_map(data.get("diet_stats")),
-                diet_events=[x for x in data.get("diet_events") if isinstance(x, dict)][-20:] if isinstance(data.get("diet_events"), list) else [],
-                recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
-                project_order=[str(x) for x in data.get("project_order")] if isinstance(data.get("project_order"), list) else [],
-                chat_order=[str(x) for x in data.get("chat_order")] if isinstance(data.get("chat_order"), list) else [],
-                active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
-                conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
-                model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
-                dismissed_topic_chats=[str(x) for x in data.get("dismissed_topic_chats")] if isinstance(data.get("dismissed_topic_chats"), list) else [],
-            )
+            return self._parse_state(data)
         except Exception:
             try:  # keep the unreadable file so the next save cannot destroy it
                 p.replace(p.with_name(f"{p.name}.corrupt-{int(time.time())}"))
             except OSError:
                 pass
             return WakeupState(recent_projects=[], active_chats={}, conversation_ids={}, model_efforts={})
+
+    @staticmethod
+    def _parse_state(data: dict) -> WakeupState:
+        recent = data.get("recent_projects")
+        ac = data.get("active_chats")
+        cids = data.get("conversation_ids")
+        me = data.get("model_efforts")
+        return WakeupState(
+            last_project=data.get("last_project"),
+            pinned_agent=data.get("pinned_agent"),
+            pinned_model=data.get("pinned_model"),
+            effort=str(data.get("effort") or "medium"),
+            mode=str(data.get("mode") or "build"),
+            recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
+            queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
+            session_configs=data.get("session_configs") if isinstance(data.get("session_configs"), dict) else {},
+            unread_sessions=[str(x) for x in data.get("unread_sessions")] if isinstance(data.get("unread_sessions"), list) else [],
+            notify=data.get("notify") if isinstance(data.get("notify"), dict) else None,
+            conversation_turn_counts=_int_map(data.get("conversation_turn_counts")),
+            lean_mode=bool(data.get("lean_mode", True)),
+            assist_mode=bool(data.get("assist_mode", True)),
+            turbo=bool(data.get("turbo", False)),
+            compact_dock=bool(data.get("compact_dock", True)),
+            diet_paused=bool(data.get("diet_paused", False)),
+            diet_stats=_int_map(data.get("diet_stats")),
+            diet_events=[x for x in data.get("diet_events") if isinstance(x, dict)][-20:] if isinstance(data.get("diet_events"), list) else [],
+            recent_projects=[str(x) for x in recent] if isinstance(recent, list) else [],
+            project_order=[str(x) for x in data.get("project_order")] if isinstance(data.get("project_order"), list) else [],
+            chat_order=[str(x) for x in data.get("chat_order")] if isinstance(data.get("chat_order"), list) else [],
+            active_chats={str(k): str(v) for k, v in ac.items()} if isinstance(ac, dict) else {},
+            conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
+            model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
+            dismissed_topic_chats=[str(x) for x in data.get("dismissed_topic_chats")] if isinstance(data.get("dismissed_topic_chats"), list) else [],
+        )
 
     def get_chat_config(self, state: WakeupState, chat_id: str) -> dict[str, str | None]:
         cfgs = state.session_configs or {}
@@ -240,38 +250,60 @@ class WorkspaceStore(QuotaCache):
         cfgs[chat_id] = {"agent": agent, "model": model, "effort": effort, "mode": mode}
         state.session_configs = cfgs
 
+    @staticmethod
+    def _state_payload(state: WakeupState) -> dict:
+        """What save_state writes, as a deep copy: the merge base must not change when `state` is edited in place."""
+        return json.loads(json.dumps(WorkspaceStore._state_fields(state)))
+
+    @staticmethod
+    def _state_fields(state: WakeupState) -> dict:
+        return {
+            "last_project": state.last_project,
+            "pinned_agent": state.pinned_agent,
+            "pinned_model": state.pinned_model,
+            "effort": state.effort,
+            "mode": state.mode,
+            "recent_models": state.recent_models or {},
+            "queued_messages": state.queued_messages or [],
+            "session_configs": state.session_configs or {},
+            "unread_sessions": state.unread_sessions or [],
+            "notify": state.notify or {},
+            "conversation_turn_counts": state.conversation_turn_counts or {},
+            "lean_mode": state.lean_mode,
+            "assist_mode": state.assist_mode,
+            "turbo": state.turbo,
+            "compact_dock": state.compact_dock,
+            "diet_paused": state.diet_paused,
+            "diet_stats": state.diet_stats or {},
+            "diet_events": (state.diet_events or [])[-20:],
+            "recent_projects": (state.recent_projects or [])[:MAX_RECENT_PROJECTS],
+            "project_order": state.project_order or [],
+            "chat_order": state.chat_order or [],
+            "active_chats": state.active_chats or {},
+            "conversation_ids": state.conversation_ids or {},
+            "model_efforts": state.model_efforts or {},
+            "dismissed_topic_chats": (state.dismissed_topic_chats or [])[-500:],
+        }
+
     def save_state(self, state: WakeupState) -> None:
-        with self._lock:
-            atomic_write_json(
-                self.cfg.state_file,
-                {
-                    "last_project": state.last_project,
-                    "pinned_agent": state.pinned_agent,
-                    "pinned_model": state.pinned_model,
-                    "effort": state.effort,
-                    "mode": state.mode,
-                    "recent_models": state.recent_models or {},
-                    "queued_messages": state.queued_messages or [],
-                    "session_configs": state.session_configs or {},
-                    "unread_sessions": state.unread_sessions or [],
-                    "notify": state.notify or {},
-                    "conversation_turn_counts": state.conversation_turn_counts or {},
-                    "lean_mode": state.lean_mode,
-                    "assist_mode": state.assist_mode,
-                    "turbo": state.turbo,
-                    "compact_dock": state.compact_dock,
-                    "diet_paused": state.diet_paused,
-                    "diet_stats": state.diet_stats or {},
-                    "diet_events": (state.diet_events or [])[-20:],
-                    "recent_projects": (state.recent_projects or [])[:MAX_RECENT_PROJECTS],
-                    "project_order": state.project_order or [],
-                    "chat_order": state.chat_order or [],
-                    "active_chats": state.active_chats or {},
-                    "conversation_ids": state.conversation_ids or {},
-                    "model_efforts": state.model_efforts or {},
-                    "dismissed_topic_chats": (state.dismissed_topic_chats or [])[-500:],
-                },
-            )
+        """Write this process's changes since it last read or wrote the file, keeping what another process (a turn
+        host, a second shell) wrote meanwhile; `state` then holds the merged result."""
+        with self._lock, file_lock(self.cfg.state_file):
+            ours = self._state_payload(state)
+            merged = merge3(self._state_base, ours, read_json_dict(self.cfg.state_file))
+            atomic_write_json(self.cfg.state_file, merged)
+            self._adopt(state, merged)
+
+    def _pull(self, state: WakeupState) -> None:
+        """Bring what other processes wrote into `state` before a read-modify-write; unsaved changes stay changes."""
+        disk = self._state_payload(self._parse_state(read_json_dict(self.cfg.state_file)))
+        self._adopt(state, merge3(self._state_base, self._state_payload(state), disk), base=disk)
+
+    def _adopt(self, state: WakeupState, data: dict, base: dict | None = None) -> None:
+        fresh = self._parse_state(data)
+        for f in fields(WakeupState):
+            setattr(state, f.name, getattr(fresh, f.name))
+        self._state_base = self._state_payload(state) if base is None else base
 
     def record_project_visit(self, project_dir: Path, state: WakeupState) -> WakeupState:
         resolved = str(project_dir.resolve())
@@ -896,7 +928,8 @@ class WorkspaceStore(QuotaCache):
 
     def clear_conversation_ids_for_chat(self, project_dir: Path, state: WakeupState, chat_id: str = "default") -> None:
         pfx = f"{project_slug(project_dir)}:{chat_id}:"
-        with self._lock:
+        with self._lock, file_lock(self.cfg.state_file):
+            self._pull(state)  # a turn host may have stored an id this process has not seen
             if state.conversation_ids:
                 state.conversation_ids = {k: v for k, v in state.conversation_ids.items() if not k.startswith(pfx)}
             if state.conversation_turn_counts:
@@ -908,7 +941,8 @@ class WorkspaceStore(QuotaCache):
     def clear_conversation_id(self, project_dir: Path, agent: str, state: WakeupState, chat_id: str = "default") -> None:
         """Forget one agent's resumed conversation for this chat (others keep theirs)."""
         key = f"{project_slug(project_dir)}:{chat_id}:{agent}"
-        with self._lock:
+        with self._lock, file_lock(self.cfg.state_file):
+            self._pull(state)
             (state.conversation_ids or {}).pop(key, None)
             (state.conversation_turn_counts or {}).pop(key, None)
             self.save_state(state)
@@ -952,7 +986,8 @@ class WorkspaceStore(QuotaCache):
     def record_diet_savings(self, state: WakeupState, category: str, tokens: int) -> None:
         if tokens <= 0:
             return
-        with self._lock:
+        with self._lock, file_lock(self.cfg.state_file):
+            self._pull(state)  # counters: add to what other processes counted
             ds = dict(state.diet_stats or {})
             ds[category] = int(ds.get(category) or 0) + int(tokens)
             state.diet_stats = ds
@@ -973,7 +1008,8 @@ class WorkspaceStore(QuotaCache):
     ) -> None:
         if saved_tokens <= 0:
             return
-        with self._lock:
+        with self._lock, file_lock(self.cfg.state_file):
+            self._pull(state)
             ds = dict(state.diet_stats or {})
             ds[category] = int(ds.get(category) or 0) + int(saved_tokens)
             ds["baseline_input_tokens"] = int(ds.get("baseline_input_tokens") or 0) + max(

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Literal
 
-from rat.jsonio import atomic_write_json
+from rat.jsonio import atomic_write_json, file_lock
 
 Mode = Literal["order", "shadow", "learned"]
 MODES: tuple[str, ...] = ("order", "shadow", "learned")
@@ -109,7 +109,8 @@ def _key(tier: str, lane: str) -> str:
 
 
 class LearnedRouter:
-    """Bandit state in one JSON file. Thread-safe within a process; last writer wins across processes."""
+    """Bandit state in one JSON file. Each change reloads the file under its lock first, so a turn host and the
+    shell (or two hosts) never undo each other's observations."""
 
     def __init__(self, path: Path, *, rng: random.Random | None = None) -> None:
         self.path = path
@@ -130,7 +131,12 @@ class LearnedRouter:
             return
         arms = data.get("arms")
         if isinstance(arms, dict):
-            self.arms = {k: Arm.from_dict(v) for k, v in arms.items() if isinstance(k, str) and "|" in k and isinstance(v, dict)}
+            fresh = {k: Arm.from_dict(v) for k, v in arms.items() if isinstance(k, str) and "|" in k and isinstance(v, dict)}
+            for k, a in fresh.items():  # a reload keeps each Arm object: callers may hold one
+                if k in self.arms:
+                    vars(self.arms[k]).update(vars(a))
+                    fresh[k] = self.arms[k]
+            self.arms = fresh
         pend = data.get("pending")
         if isinstance(pend, dict):
             self.pending = {k: v for k, v in pend.items() if isinstance(v, dict) and isinstance(v.get("key"), str)}
@@ -157,7 +163,8 @@ class LearnedRouter:
     def set_mode(self, mode: str) -> None:
         if mode not in MODES:
             raise ValueError(f"unknown router mode `{mode}` (use {', '.join(MODES)})")
-        with _LOCK:
+        with _LOCK, file_lock(self.path):
+            self._load()
             self.stored_mode = mode
             self.save()
 
@@ -179,7 +186,9 @@ class LearnedRouter:
             return
         decay = _env_float("RAT_BANDIT_DECAY", DEFAULT_DECAY, 0.5, 1.0)
         cost = token_cost(tokens)
-        with _LOCK:
+        with _LOCK, file_lock(self.path):
+            if save:
+                self._load()
             self._decay_tier(tier, decay)
             k = _key(tier, lane)
             a = self.arms.setdefault(k, Arm())
@@ -201,7 +210,8 @@ class LearnedRouter:
 
     def penalize_last(self, chat_key: str) -> bool:
         """The user corrected the last answer in this chat: turn its success into a failure. True if it changed."""
-        with _LOCK:
+        with _LOCK, file_lock(self.path):
+            self._load()
             last = self.pending.pop(chat_key, None)
             if not last:
                 return False
@@ -217,10 +227,12 @@ class LearnedRouter:
 
     def fit(self, rows: Iterable[tuple[str, str, bool, int | None]], *, reset: bool = True) -> int:
         """Warm start from history: rows of (tier, lane, success, tokens), oldest first. Returns rows used."""
-        with _LOCK:
+        with _LOCK, file_lock(self.path):
             if reset:
                 self.arms = {}
                 self.pending = {}
+            else:
+                self._load()
             used = 0
             for tier, lane, ok, tok in rows:
                 if not lane:
