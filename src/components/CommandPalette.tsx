@@ -1,18 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
-  Check,
-  Cpu,
-  FlaskConical,
-  Folder,
-  MessageSquare,
-  Puzzle,
-  Search,
-  Swords,
-  Terminal,
-  X,
-} from 'lucide-react';
-import {
   buildPaletteItems,
   filterPaletteItems,
   paletteKeyIntent,
@@ -22,6 +9,7 @@ import {
   type PaletteScope,
 } from '../engine/commandPalette';
 import { formatShortcutLabel, onApplePlatform } from '../engine/keyboardShortcuts';
+
 const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 
 interface CommandPaletteProps extends BuildPaletteInput {
@@ -31,31 +19,27 @@ interface CommandPaletteProps extends BuildPaletteInput {
   onExecute: (item: PaletteItem) => void;
 }
 
-const SCOPE_TABS: Array<{ id: PaletteScope; label: string; hint?: string }> = [
+const SCOPE_TABS: Array<{ id: PaletteScope; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'projects', label: 'Projects', hint: '⌘P' },
-  { id: 'threads', label: 'Threads', hint: '⌘O' },
-  { id: 'lanes', label: 'Lanes' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'threads', label: 'Runs' },
+  { id: 'lanes', label: 'Models' },
   { id: 'actions', label: 'Actions' },
 ];
 
 const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads', 'Projects', 'Drawers'];
 
-/** DOM id for a result row, so the search box can point at the highlighted one. */
+const GROUP_LABEL: Record<PaletteGroup, string> = {
+  Actions: 'Actions',
+  Tools: 'Tools',
+  'Agent Lanes': 'Models',
+  Threads: 'Runs',
+  Projects: 'Projects',
+  Drawers: 'Panels',
+};
+
 function paletteOptionId(itemId: string): string {
   return `palette-option-${itemId.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-}
-
-function GroupIcon({ group, id }: { group: PaletteGroup; id: string }) {
-  if (id === 'act-toggle-race') return <Swords className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (id === 'act-toggle-stub-mode') return <FlaskConical className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (id === 'drawer-debug-terminal') return <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (group === 'Tools') return <Puzzle className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (group === 'Agent Lanes') return <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (group === 'Projects') return <Folder className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  if (group === 'Threads') return <MessageSquare className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />;
-  if (group === 'Drawers') return <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />;
-  return <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />;
 }
 
 export function CommandPalette({
@@ -108,7 +92,6 @@ export function CommandPalette({
     [allItems, query, scope]
   );
 
-  // Preserve visual grouping order when query is empty; keep ranked order when searching
   const orderedItems = useMemo(() => {
     if (query.trim()) return filtered;
     const byGroup = new Map<PaletteGroup, PaletteItem[]>();
@@ -180,110 +163,76 @@ export function CommandPalette({
       aria-label="Command palette"
       data-testid="command-palette"
       onKeyDown={handleKeyDown}
-      className="rat-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[rgba(11,18,21,0.42)] px-3 pt-[10vh] backdrop-blur-[2px] sm:px-6"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="rat-sheet rat-palette-pop relative flex w-full max-w-[608px] flex-col overflow-hidden">
-        <div className="owca-brushed-bar flex items-center gap-2.5 px-5 py-3">
-          <div className="owca-recessed-slot flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5">
-            <Search className="h-4 w-4 shrink-0 text-[#5eead4]" aria-hidden="true" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Jump to project, thread, agent lane, or action…"
-              aria-label="Search commands, projects, threads, and lanes"
-              role="combobox"
-              aria-expanded="true"
-              aria-autocomplete="list"
-              aria-controls="command-palette-results"
-              aria-activedescendant={
-                clampedIdx >= 0 && orderedItems[clampedIdx]
-                  ? paletteOptionId(orderedItems[clampedIdx].id)
-                  : undefined
-              }
-              data-testid="command-palette-input"
-              className="w-full bg-transparent text-[14px] text-[#e6fffc] placeholder:text-[#96d8d4] outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  inputRef.current?.focus();
-                }}
-                aria-label="Clear search"
-                className="rounded-md p-0.5 text-[#96d8d4] hover:bg-white/10 hover:text-white cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+      <div className="flex w-full max-w-[540px] flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg)] shadow-lg">
+        <div className="flex items-center gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search projects, runs, models, or actions…"
+            aria-label="Search commands, projects, runs, and models"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="command-palette-results"
+            aria-activedescendant={
+              clampedIdx >= 0 && orderedItems[clampedIdx]
+                ? paletteOptionId(orderedItems[clampedIdx].id)
+                : undefined
+            }
+            data-testid="command-palette-input"
+            className="w-full bg-transparent text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+          />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="rat-sticker-btn h-7 px-2.5 font-mono-tabular text-[10.5px]"
+            className="h-7 rounded-[6px] px-2 text-[12px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
           >
-            esc
+            Close
           </button>
         </div>
 
-        {/* Scope filter rocker strip */}
-        <div className="owca-seam-b flex items-center gap-1 overflow-x-auto bg-[var(--bg-elevated)]/65 px-4 py-2 sm:px-5">
-          <div className="owca-rocker-track inline-flex items-center gap-0.5">
-            {SCOPE_TABS.map((tab) => {
-              const active = scope === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`palette-scope-${tab.id}`}
-                  onClick={() => {
-                    setScope(tab.id);
-                    inputRef.current?.focus();
-                  }}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11.5px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'owca-rocker-thumb text-[var(--ink)]'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {tab.hint && (
-                    <span
-                      className={`font-mono-tabular text-[10px] ${
-                        active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      {keyLabel(tab.hint)}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border)] px-3 py-1.5">
+          {SCOPE_TABS.map((tab) => {
+            const active = scope === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`palette-scope-${tab.id}`}
+                onClick={() => {
+                  setScope(tab.id);
+                  inputRef.current?.focus();
+                }}
+                className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Fuzzy results */}
         <div
           ref={listRef}
           id="command-palette-results"
           role="listbox"
           aria-label="Command palette results"
-          className="max-h-[52vh] overflow-y-auto px-2.5 py-2 sm:px-3"
+          className="max-h-[50vh] overflow-y-auto p-2"
         >
           {orderedItems.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
-                No matching commands or threads
-              </p>
-              <p className="mt-1 text-[12.5px] text-[var(--muted)]">
-                Try another keyword or switch scope above.
-              </p>
+            <div className="px-4 py-8 text-center text-[13px] text-[var(--muted)]">
+              No matching commands or runs.
             </div>
           ) : (
             orderedItems.map((item, idx) => {
@@ -294,8 +243,8 @@ export function CommandPalette({
               return (
                 <div key={item.id}>
                   {showHeader && (
-                    <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)] first:pt-1">
-                      {item.group}
+                    <div className="px-2.5 pt-2.5 pb-1 text-[12px] font-medium text-[var(--muted)] first:pt-1">
+                      {GROUP_LABEL[item.group]}
                     </div>
                   )}
                   <button
@@ -310,57 +259,34 @@ export function CommandPalette({
                       onExecute(item);
                       onClose();
                     }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                    className={`flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left cursor-pointer ${
                       selected
                         ? 'bg-[var(--accent-subtle)] text-[var(--ink)]'
-                        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-elevated)]/70'
+                        : 'text-[var(--ink)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--sticker)]">
-                        <GroupIcon group={item.group} id={item.id} />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13.5px] font-medium text-[var(--ink)]">
-                            {item.title}
-                          </span>
-                          {item.active && (
-                            <Check
-                              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                              aria-label="Active"
-                            />
-                          )}
-                        </div>
-                        {item.subtitle && (
-                          <p className="truncate text-[11.5px] text-[var(--muted)]">
-                            {item.subtitle}
-                          </p>
-                        )}
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium text-[var(--ink)]">
+                        {item.title}
+                        {item.active ? ' (active)' : ''}
                       </div>
+                      {item.subtitle && (
+                        <div className="truncate text-[12px] text-[var(--muted)]">
+                          {item.subtitle}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2 font-mono-tabular text-[11px]">
-                      {item.badge && (
-                        <span className="text-[var(--ink-secondary)]">{item.badge}</span>
-                      )}
-                      {item.shortcut && (
-                        <kbd className="rat-shortcut-keycap font-mono-tabular">
-                          {keyLabel(item.shortcut)}
-                        </kbd>
-                      )}
-                    </div>
+                    {item.shortcut && (
+                      <span className="shrink-0 text-[12px] text-[var(--muted)]">
+                        {keyLabel(item.shortcut)}
+                      </span>
+                    )}
                   </button>
                 </div>
               );
             })
           )}
-        </div>
-
-        {/* Machined keyboard footer */}
-        <div className="owca-seam-t flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-elevated)]/60 px-4 py-2 font-mono-tabular text-[10.5px] text-[var(--muted)] sm:px-5">
-          <span>↑↓ navigate · ↵ run · esc close</span>
-          <span>{keyLabel('⌘K palette · ⌘P projects · ⌘O threads · ⌘/ shortcuts')}</span>
         </div>
       </div>
     </div>

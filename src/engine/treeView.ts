@@ -18,6 +18,7 @@ export interface TreeNode {
   error_lines?: string[];
   changed_files?: string[];
   diff_stat?: string;
+  diff?: string;
   cost_usd?: number;
   tokens?: number;
   calls?: number;

@@ -2,199 +2,200 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createConversation,
   createProject,
-  deleteConversation,
-  renameConversation,
-  setConversationArchived,
   switchProject,
-  toggleMessageSigned,
+  type WorkspaceConversation,
 } from './engine/workspaceStore';
-import {
-  DEFAULT_DESK_POSTURE,
-  normalizeDeskPosture,
-  type DeskPostureMode,
-  type DeskPostureState,
-} from './engine/deskPosture';
-import {
-  formatQuotaCompact,
-  resolveActiveRuntime,
-  type RatCoreAgentName,
-} from './engine/ratCoreBridge';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
-import { computeWorkspaceContextHealth } from './engine/contextHealth';
-import type { ShortcutActionId } from './engine/keyboardShortcuts';
-import { isApplePlatform, isPrimaryModifier } from './engine/keyboardShortcuts';
-import { parseYouDecide } from './engine/youDecide';
+import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
+import {
+  conversationHasMultiStepGraph,
+  formatStepsSummary,
+  formatStatusWord,
+  formatTreeDataSpend,
+  resolveTreeRunStatus,
+  shouldRenderTreeAsGraph,
+} from './engine/runsModel';
+import { leafCount, treeRoute, type TreeData } from './engine/treeView';
 import { useRatCore } from './hooks/useRatCore';
+import { useRuns } from './hooks/useRuns';
+import { useTurnExecution, type RightDrawerState } from './hooks/useTurnExecution';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
-import {
-  computeRouteHint,
-  useTurnExecution,
-  type RightDrawerState,
-} from './hooks/useTurnExecution';
-import {
-  DEFAULT_EXTERNAL_TOOLS,
-  getEnabledToolManifests,
-  getEnabledToolSlashHints,
-  type ExternalToolId,
-  type ToolHostBridge,
-} from './tools/registry';
-import { WorkspaceSidebar } from './components/WorkspaceSidebar';
-import { ConversationView } from './components/ConversationView';
-import { MessageComposer } from './components/MessageComposer';
-import type { ServerHealthInfo } from './components/DiagnosticsView';
-import { QuietStatusBar } from './components/QuietStatusBar';
-import { CompanionCardSurface } from './components/CompanionCardSurface';
-import { DeskDrawerStack } from './components/DeskDrawerStack';
+import { DEFAULT_EXTERNAL_TOOLS, getEnabledToolManifests } from './tools/registry';
+import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { TreeViewer } from './components/TreeViewer';
-import { treeRoute } from './engine/treeView';
+import { GraphCanvas } from './components/GraphCanvas';
+import { GraphNodeInspector } from './components/GraphNodeInspector';
+import { PromptInput } from './components/PromptInput';
+import { RunTextView } from './components/RunTextView';
+import { SettingsView } from './components/SettingsView';
+import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 
-const STORAGE_THEME_KEY = 'rat_theme_v3';
-const STORAGE_POSTURE_KEY = 'rat_desk_posture_v1';
+function conversationToMultiStepTree(conv: WorkspaceConversation): TreeData | null {
+  const msg = [...conv.messages]
+    .reverse()
+    .find((m) => Array.isArray(m.coreRun?.candidates) && m.coreRun.candidates.length >= 2);
+  const candidates = msg?.coreRun?.candidates;
+  if (!candidates || candidates.length < 2) return null;
 
-function loadStoredJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function RatDeskApp() {
-  // Theme (Warm Linen default / Evening Parchment dark)
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_THEME_KEY) === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
+  const nodes = candidates.map((c, idx) => {
+    const failed = c.exit_code !== 0 || c.verdict === 'rejected';
+    return {
+      id: `step-${idx + 1}`,
+      goal: c.version ? `${c.agent} (${c.version})` : c.agent,
+      status: failed ? 'failed' : 'done',
+      lane: c.agent,
+      model: c.version || undefined,
+      seconds: c.seconds,
+      tokens: c.tokens ?? undefined,
+      result: c.response || '',
+      error_lines: failed && c.unsupported_claims.length > 0 ? c.unsupported_claims : undefined,
+      check: c.verdict === 'verified' ? 'verified' : undefined,
+    };
   });
 
-  // Three-state single-surface posture:
-  // 'companion' (Ask-only card) <-> 'sheet' (Floating Desk Sheet) <-> 'workbench' (Full-Screen)
-  const [posture, setPosture] = useState<DeskPostureState>(() =>
-    normalizeDeskPosture(loadStoredJson(STORAGE_POSTURE_KEY, DEFAULT_DESK_POSTURE))
-  );
-  const postureMode = posture.mode;
-  const expanded = postureMode !== 'companion';
-  const sidebarOpen = posture.sidebarOpen;
-  const setPostureMode = useCallback(
-    (next: DeskPostureMode | ((m: DeskPostureMode) => DeskPostureMode)) => {
-      setPosture((prev) => ({
-        ...prev,
-        mode: typeof next === 'function' ? next(prev.mode) : next,
-      }));
+  const anyFailed = nodes.some((n) => n.status === 'failed');
+  const anyVerified = candidates.some((c) => c.verdict === 'verified');
+  const status = anyFailed ? 'failed' : anyVerified ? 'done' : 'unverified';
+  const totalTokens = candidates.reduce((sum, c) => sum + (c.tokens || 0), 0);
+
+  return {
+    id: conv.id,
+    goal: conv.title || 'Multi-step run',
+    status,
+    root: {
+      id: 'root',
+      goal: conv.title || 'Multi-step run',
+      status: anyFailed ? 'failed' : 'done',
+      result: msg?.coreRun?.winner?.response || '',
     },
-    []
-  );
+    nodes,
+    budget: {
+      max_usd: 0,
+      max_tokens: 0,
+      spent_usd: 0,
+      spent_tokens: totalTokens,
+      calls: candidates.length,
+    },
+  };
+}
 
-  // Backwards-compatible expansion helper: unfolds from Ask-only into the Floating Desk Sheet,
-  // preserving Full-Screen Workbench if already active.
-  const setExpanded = useCallback((next: boolean | ((v: boolean) => boolean)) => {
-    setPosture((prev) => {
-      const currentlyExpanded = prev.mode !== 'companion';
-      const targetExpanded = typeof next === 'function' ? next(currentlyExpanded) : next;
-      if (!targetExpanded) {
-        return { ...prev, mode: 'companion' };
-      }
-      return {
-        ...prev,
-        mode: prev.mode === 'companion' ? 'sheet' : prev.mode,
-      };
-    });
-  }, []);
+function headerStatusColor(status: string): string {
+  if (status === 'needs_you') return 'text-[var(--warning)]';
+  if (status === 'failed') return 'text-[var(--danger)]';
+  return 'text-[var(--muted)]';
+}
 
-  const setSidebarOpen = useCallback((next: boolean | ((v: boolean) => boolean)) => {
-    setPosture((prev) => ({
-      ...prev,
-      sidebarOpen: typeof next === 'function' ? next(prev.sidebarOpen) : next,
-    }));
-  }, []);
-
-  // Toast notifications
+function RatApp() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [offlineDetailsOpen, setOfflineDetailsOpen] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
+  const [stubMode, setStubMode] = useState(false);
+  const [serverModel, setServerModel] = useState('gemini-2.5-flash');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
   const toastTimerRef = useRef<number | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+
   const notify = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2600);
   }, []);
 
-  // Right slide-over drawer, Command Palette & Keyboard Shortcuts modal
-  const [drawer, setDrawer] = useState<RightDrawerState>({ kind: 'none' });
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [selectedTraceMessageId, setSelectedTraceMessageId] = useState<string | null>(null);
-
-  // Server-backed workspace persistence (projects, threads, notes, enabled tools)
   const persistence = useWorkspacePersistence(notify);
   const { workspace, setWorkspace, notes, enabledToolIds, syncState } = persistence;
+  const ratCore = useRatCore(true);
 
-  const enabledTools = useMemo(
-    () => getEnabledToolManifests(DEFAULT_EXTERNAL_TOOLS, enabledToolIds),
-    [enabledToolIds]
-  );
-  const toolSlashHints = useMemo(
-    () => getEnabledToolSlashHints(DEFAULT_EXTERNAL_TOOLS, enabledToolIds),
-    [enabledToolIds]
+  const activeProject = useMemo(
+    () => workspace.projects.find((p) => p.id === workspace.activeProjectId) ?? workspace.projects[0],
+    [workspace.activeProjectId, workspace.projects]
   );
 
-  const [docCount, setDocCount] = useState<number>(() => {
-    const stored = loadStoredJson<unknown[]>('rat_desk_custom_docs_v1', []);
-    return Array.isArray(stored) ? stored.length : 0;
+  const activeConversation = useMemo(
+    () =>
+      workspace.conversations.find((c) => c.id === workspace.activeConversationId) ??
+      workspace.conversations.find((c) => c.projectId === activeProject?.id && !c.archived) ??
+      workspace.conversations[0],
+    [activeProject?.id, workspace.activeConversationId, workspace.conversations]
+  );
+
+  const noopSetDrawer = useCallback((_next: RightDrawerState | ((p: RightDrawerState) => RightDrawerState)) => {}, []);
+  const noopSetExpanded = useCallback((_next: boolean | ((v: boolean) => boolean)) => {}, []);
+
+  const turn = useTurnExecution({
+    workspace,
+    setWorkspace,
+    activeProject,
+    activeConversation,
+    notes,
+    enabledToolIds,
+    syncState,
+    ratCore,
+    raceMode: false,
+    raceLanes: ['agy-claude', 'ollama'],
+    serverModel,
+    setExpanded: noopSetExpanded,
+    setDrawer: noopSetDrawer,
+    handleCreateNote: persistence.handleCreateNote,
+    notify,
   });
 
-  // Multi-agent race & one-turn token diet bypass state
-  const [raceMode, setRaceMode] = useState(false);
-  const [raceLanes, setRaceLanes] = useState<RatCoreAgentName[]>(['agy-claude', 'ollama']);
-  const [bypassDietNextTurn, setBypassDietNextTurn] = useState(false);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const runs = useRuns({
+    conversations: workspace.conversations,
+    activeProjectId: activeProject?.id ?? '',
+    activeConversationId: activeConversation?.id ?? '',
+    hasActiveTask: ratCore.runningTask || turn.isBusy || turn.isStreaming,
+  });
 
-  // Server health & Stubs Mode (zero paid API testing)
-  const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null);
-  const [loadingHealth, setLoadingHealth] = useState(false);
-  const [stubMode, setStubMode] = useState(false);
-  const debugTerminalAvailable = import.meta.env.DEV && Boolean(serverHealth?.debugTerminalEnabled);
-
-  // rat runtime hook
-  const ratCore = useRatCore(expanded);
-
-  // Persist theme & posture locally
+  // Load initial health & stub mode flag
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    try {
-      window.localStorage.setItem(STORAGE_THEME_KEY, theme);
-    } catch {
-      // ignore
-    }
-  }, [theme]);
+    let cancelled = false;
+    void fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { stubMode?: boolean; model?: string } | null) => {
+        if (cancelled || !data) return;
+        if (typeof data.stubMode === 'boolean') setStubMode(data.stubMode);
+        if (typeof data.model === 'string' && data.model) setServerModel(data.model);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
+  // Support deep link #/trees/<id>
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_POSTURE_KEY, JSON.stringify(posture));
-    } catch {
-      // ignore
-    }
-  }, [posture]);
-
-  const fetchServerHealth = useCallback(async () => {
-    setLoadingHealth(true);
-    try {
-      const resp = await fetch('/api/health');
-      if (resp.ok) {
-        const data = (await resp.json()) as ServerHealthInfo;
-        setServerHealth(data);
-        if (typeof data.stubMode === 'boolean') {
-          setStubMode(data.stubMode);
-        }
+    const applyHash = () => {
+      const id = treeRoute(window.location.hash);
+      if (id) {
+        setSettingsOpen(false);
+        runs.selectRun(`tree:${id}`);
       }
-    } catch {
-      setServerHealth(null);
-    } finally {
-      setLoadingHealth(false);
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, [runs.selectRun]);
+
+  // Right panel is closed by default whenever switching runs
+  useEffect(() => {
+    setSelectedNodeId(null);
+  }, [runs.selectedRunId]);
+
+  // Global ⌘K shortcut
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (isPrimaryModifier(e, onApplePlatform()) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteScope('all');
+        setPaletteOpen((prev) => !prev);
+      }
     }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const handleToggleStubMode = useCallback(async () => {
@@ -207,730 +208,453 @@ function RatDeskApp() {
       });
       const data = (await resp.json()) as { ok?: boolean; enabled?: boolean; error?: string };
       if (!resp.ok || !data.ok) {
-        notify(data.error || 'Could not update Stubs Mode.');
+        notify(data.error || 'Could not update stubs setting.');
         return;
       }
-      const enabled = Boolean(data.enabled);
-      setStubMode(enabled);
-      setServerHealth((prev) => (prev ? { ...prev, stubMode: enabled } : prev));
-      void ratCore.refreshStatusAndVitals();
-      notify(
-        enabled
-          ? 'Stubs Mode ON — all chat, race, Q&A & terminal calls use local stubs (0 paid API).'
-          : 'Stubs Mode OFF — switched back to live runtimes.'
-      );
+      setStubMode(Boolean(data.enabled));
+      notify(data.enabled ? 'Stubs turned on.' : 'Stubs turned off.');
     } catch {
-      notify('Could not reach server to toggle Stubs Mode.');
+      notify('Could not reach server.');
     }
-  }, [ratCore, notify, stubMode]);
+  }, [notify, stubMode]);
 
-  useEffect(() => {
-    void fetchServerHealth();
-  }, [fetchServerHealth]);
+  const handleSelectProject = useCallback(
+    (projectId: string) => {
+      setWorkspace((prev) => switchProject(prev, projectId));
+      setSettingsOpen(false);
+      setMobileMenuOpen(false);
+    },
+    [setWorkspace]
+  );
 
-  // Global keyboard shortcuts (⌘K palette, ⌘P projects, ⌘O threads, ⌘B sidebar, ⌘I inspector, ⌘/ shortcuts)
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (debugTerminalAvailable && e.ctrlKey && e.key === '`') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        setPaletteOpen(false);
-        setDrawer((prev) =>
-          prev.kind === 'debug-terminal' ? { kind: 'none' } : { kind: 'debug-terminal' }
-        );
-        return;
-      }
-      // When the real interactive Debug Terminal is open, let all terminal control keys
-      // (Ctrl+P, Ctrl+O, Ctrl+K, Ctrl+B, Ctrl+I, Ctrl+/, Ctrl+A, Ctrl+C, Esc, etc.) pass straight to xterm.
-      if (drawer.kind === 'debug-terminal') {
-        return;
-      }
-      const mod = isPrimaryModifier(e, isApplePlatform(navigator.platform));
-      if (mod && e.key === '/') {
-        e.preventDefault();
-        setPaletteOpen(false);
-        setShortcutsOpen((v) => !v);
-        return;
-      }
-      if (shortcutsOpen) {
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        setPaletteScope('all');
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        setPaletteScope('projects');
-        setPaletteOpen(true);
-        return;
-      }
-      if (mod && !e.shiftKey && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        setPaletteScope('threads');
-        setPaletteOpen(true);
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        if (postureMode !== 'workbench') {
-          setPostureMode('workbench');
-          setSidebarOpen(true);
-        } else {
-          setSidebarOpen((v) => !v);
-        }
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        setShortcutsOpen(false);
-        setExpanded(true);
-        setDrawer((prev) => (prev.kind === 'inspector' ? { kind: 'none' } : { kind: 'inspector' }));
-        return;
-      }
-      if (e.key === 'Escape' && drawer.kind !== 'none' && !paletteOpen && !shortcutsOpen) {
-        setDrawer({ kind: 'none' });
-      }
+  const handleNewRun = useCallback(() => {
+    const projectId = activeProject?.id;
+    if (projectId) {
+      setWorkspace((prev) => createConversation(prev, projectId));
     }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    debugTerminalAvailable,
-    drawer.kind,
-    paletteOpen,
-    postureMode,
-    setExpanded,
-    setPostureMode,
-    setSidebarOpen,
-    shortcutsOpen,
-  ]);
+    runs.selectRun(null);
+    setSelectedNodeId(null);
+    setSettingsOpen(false);
+    setMobileMenuOpen(false);
+    window.setTimeout(() => promptRef.current?.focus(), 20);
+  }, [activeProject?.id, runs, setWorkspace]);
 
-  // Derived active project, thread & inspected message
-  const activeProject = useMemo(
-    () => workspace.projects.find((p) => p.id === workspace.activeProjectId) ?? workspace.projects[0],
-    [workspace.activeProjectId, workspace.projects]
-  );
-
-  const activeConversation = useMemo(
-    () =>
-      workspace.conversations.find((c) => c.id === workspace.activeConversationId) ??
-      workspace.conversations[0],
-    [workspace.activeConversationId, workspace.conversations]
-  );
-
-  const inspectedMessage = useMemo(() => {
-    if (!activeConversation) return null;
-    if (selectedTraceMessageId) {
-      const found = activeConversation.messages.find((m) => m.id === selectedTraceMessageId);
-      if (found) return found;
-    }
-    const assistants = activeConversation.messages.filter((m) => m.role === 'assistant');
-    return assistants[assistants.length - 1] ?? null;
-  }, [activeConversation, selectedTraceMessageId]);
-
-  const activeThreadCount = useMemo(
-    () => workspace.conversations.filter((c) => !c.archived && c.messages.length > 0).length,
-    [workspace.conversations]
-  );
-
-  const resetBypassDietNextTurn = useCallback(() => {
-    setBypassDietNextTurn(false);
-  }, []);
-
-  // Unified turn execution pipeline
-  const execution = useTurnExecution({
-    workspace,
-    setWorkspace,
-    activeProject,
-    activeConversation,
-    notes,
-    enabledToolIds,
-    syncState,
-    ratCore,
-    raceMode,
-    raceLanes,
-    serverModel: serverHealth?.model ?? 'gemini-4-hydrogen',
-    bypassDietNextTurn,
-    onResetBypassDiet: resetBypassDietNextTurn,
-    setExpanded,
-    setDrawer,
-    handleCreateNote: persistence.handleCreateNote,
-    notify,
-  });
-
-  const contextHealth = useMemo(
-    () =>
-      computeWorkspaceContextHealth({
-        messages: activeConversation?.messages ?? [],
-        attachments: execution.attachments,
-        hostSession: null,
-      }),
-    [activeConversation?.messages, execution.attachments]
-  );
-
-  const handleToggleRaceLane = useCallback((lane: RatCoreAgentName) => {
-    setRaceLanes((prev) => {
-      if (prev.includes(lane)) {
-        return prev.length <= 2 ? prev : prev.filter((l) => l !== lane);
+  const handleSelectRun = useCallback(
+    (id: string) => {
+      const target = runs.runs.find((r) => r.id === id);
+      if (target?.kind === 'chat' && target.conversationId) {
+        setWorkspace((prev) => ({ ...prev, activeConversationId: target.conversationId! }));
       }
-      return [...prev, lane].slice(0, 4);
-    });
-  }, []);
-
-  // Typed External Tool Host Bridge
-  const toolHostBridge: ToolHostBridge = useMemo(
-    () => ({
-      sendToThread: (prompt: string) => {
-        setExpanded(true);
-        execution.setComposerText((prev) => (prev.trim() ? `${prev}\n\n${prompt}` : prompt));
-        window.setTimeout(() => composerRef.current?.focus(), 60);
-      },
-      saveQuickNote: (title: string, content: string, tags?: string[]) => {
-        persistence.handleCreateNote(title, content, tags ?? []);
-      },
-      openTool: (toolId: ExternalToolId, initialQuery?: string) => {
-        setExpanded(true);
-        setDrawer({ kind: 'tool', toolId, initialQuery });
-      },
-      closeTool: () => setDrawer({ kind: 'none' }),
-      notify,
-    }),
-    [execution, notify, persistence, setExpanded]
+      runs.selectRun(id);
+      setSelectedNodeId(null);
+      setSettingsOpen(false);
+      setMobileMenuOpen(false);
+    },
+    [runs, setWorkspace]
   );
 
-  // Command Palette execution handler
-  const handleExecutePaletteItem = useCallback(
+  const handleSubmitPrompt = useCallback(() => {
+    const trimmed = turn.composerText.trim();
+    if (!trimmed || turn.isBusy) return;
+
+    // If viewing a sample or read-only tree, start a fresh conversation run so the reply appears cleanly
+    if (runs.selectedRun && runs.selectedRun.kind !== 'chat' && activeProject?.id) {
+      const nextSnap = createConversation(workspace, activeProject.id);
+      setWorkspace(nextSnap);
+      runs.selectRun(`chat:${nextSnap.activeConversationId}`);
+    } else if (!runs.selectedRun && activeConversation?.id) {
+      runs.selectRun(`chat:${activeConversation.id}`);
+    }
+
+    setSettingsOpen(false);
+    void turn.handleSendMessage(trimmed);
+  }, [activeConversation?.id, activeProject?.id, runs, setWorkspace, turn, workspace]);
+
+  const selectedConversation = useMemo(() => {
+    if (!runs.selectedRun || runs.selectedRun.kind !== 'chat' || !runs.selectedRun.conversationId) {
+      return null;
+    }
+    return (
+      workspace.conversations.find((c) => c.id === runs.selectedRun?.conversationId) ?? null
+    );
+  }, [runs.selectedRun, workspace.conversations]);
+
+  // Determine active multi-step graph (2+ steps ONLY)
+  const graphTree: TreeData | null = useMemo(() => {
+    if (runs.selectedTree && shouldRenderTreeAsGraph(runs.selectedTree)) {
+      return runs.selectedTree;
+    }
+    if (selectedConversation && conversationHasMultiStepGraph(selectedConversation)) {
+      return conversationToMultiStepTree(selectedConversation);
+    }
+    return null;
+  }, [runs.selectedTree, selectedConversation]);
+
+  const selectedNode = useMemo(() => {
+    if (!graphTree || !selectedNodeId) return null;
+    if (graphTree.root.id === selectedNodeId) return graphTree.root;
+    return graphTree.nodes.find((n) => n.id === selectedNodeId) ?? null;
+  }, [graphTree, selectedNodeId]);
+
+  // Single canonical header metadata derived from the selected run / loaded tree
+  const headerMeta = useMemo(() => {
+    if (!runs.selectedRun) return null;
+    const status = runs.selectedTree
+      ? resolveTreeRunStatus(runs.selectedTree)
+      : runs.selectedRun.status;
+    const statusLabel = formatStatusWord(status);
+    const counts = runs.selectedTree
+      ? leafCount(runs.selectedTree)
+      : { done: runs.selectedRun.stepsDone, total: runs.selectedRun.stepsTotal };
+    const stepsText = formatStepsSummary(counts.done, counts.total);
+    const spendText = runs.selectedTree
+      ? formatTreeDataSpend(runs.selectedTree)
+      : runs.selectedRun.spendText;
+
+    return {
+      title: runs.selectedTree?.goal || runs.selectedRun.title,
+      status,
+      statusLabel,
+      stepsText,
+      spendText,
+      isSample: runs.selectedRun.isSample,
+    };
+  }, [runs.selectedRun, runs.selectedTree]);
+
+  const enabledTools = useMemo(
+    () => getEnabledToolManifests(DEFAULT_EXTERNAL_TOOLS, enabledToolIds),
+    [enabledToolIds]
+  );
+
+  const handlePaletteExecute = useCallback(
     (item: PaletteItem) => {
-      const action = item.action;
-      switch (action.type) {
+      switch (item.action.type) {
         case 'select-project':
-          setWorkspace((prev) => switchProject(prev, action.projectId));
-          setExpanded(true);
+          handleSelectProject(item.action.projectId);
           break;
         case 'create-project':
-          setPostureMode('workbench');
-          setSidebarOpen(true);
+          setWorkspace((prev) => createProject(prev, `Project ${prev.projects.length + 1}`));
           break;
-        case 'select-thread': {
-          const target = workspace.conversations.find((c) => c.id === action.conversationId);
-          if (target) {
-            setWorkspace((prev) => ({
-              ...prev,
-              activeProjectId: target.projectId,
-              activeConversationId: target.id,
-            }));
-            setExpanded(true);
-          }
+        case 'select-thread':
+          handleSelectRun(`chat:${item.action.conversationId}`);
           break;
-        }
         case 'create-thread':
-          setWorkspace((prev) => createConversation(prev, prev.activeProjectId));
-          setExpanded(true);
+          handleNewRun();
           break;
         case 'select-lane':
-          ratCore.setPinnedLane(action.lane);
-          notify(`Lane set to ${action.lane}.`);
-          break;
-        case 'toggle-race':
-          setRaceMode((v) => !v);
+          ratCore.setPinnedLane(item.action.lane);
           break;
         case 'toggle-stub-mode':
           void handleToggleStubMode();
           break;
         case 'run-handoff':
-          void execution.handleRunHandoff();
+          void turn.handleRunHandoff();
           break;
         case 'run-trim':
-          void execution.handleRunTrim();
-          break;
-        case 'set-posture':
-          setPostureMode(action.mode);
-          break;
-        case 'toggle-sheet':
-          setPostureMode((m) => (m === 'workbench' ? 'companion' : 'workbench'));
-          break;
-        case 'toggle-theme':
-          setTheme((t) => (t === 'light' ? 'dark' : 'light'));
-          break;
-        case 'open-shortcuts':
-          setShortcutsOpen(true);
-          break;
-        case 'open-tool':
-          setExpanded(true);
-          setDrawer({ kind: 'tool', toolId: action.toolId });
+          void turn.handleRunTrim();
           break;
         case 'manage-tools':
-          setExpanded(true);
-          setDrawer({ kind: 'manage-tools' });
+          setSettingsOpen(true);
           break;
-        case 'open-drawer':
-          if (action.drawer === 'notebooks') {
-            setPostureMode('workbench');
-            setSidebarOpen((v) => !v);
-          } else if (action.drawer === 'inspector') {
-            setExpanded(true);
-            setDrawer({ kind: 'inspector' });
-          } else if (action.drawer === 'vitals') {
-            setExpanded(true);
-            if (action.subTab === 'history') {
-              setDrawer({ kind: 'activity', tab: 'history' });
-              void ratCore.refreshHistory();
-            } else {
-              setDrawer({ kind: 'activity', tab: 'health' });
-              void ratCore.refreshStatusAndVitals();
-            }
-          } else if (action.drawer === 'debug-terminal' && debugTerminalAvailable) {
-            setDrawer({ kind: 'debug-terminal' });
-          }
+        default:
           break;
       }
     },
-    [
-      debugTerminalAvailable,
-      execution,
-      handleToggleStubMode,
-      notify,
-      ratCore,
-      setExpanded,
-      setPostureMode,
-      setSidebarOpen,
-      setWorkspace,
-      workspace.conversations,
-    ]
+    [handleNewRun, handleSelectProject, handleSelectRun, handleToggleStubMode, ratCore, setWorkspace, turn]
   );
 
-  const handleToggleSignMessage = useCallback(
-    (messageId: string, signer?: string) => {
-      if (!activeConversation) return;
-      const existing = activeConversation.messages.find((m) => m.id === messageId);
-      const willSign = existing?.reviewStatus !== 'signed';
-      setWorkspace((prev) =>
-        toggleMessageSigned(prev, activeConversation.id, messageId, signer)
-      );
-      notify(willSign ? 'Marked as officially signed.' : 'Removed official signed stamp.');
+  const sidebarProps = {
+    projects: workspace.projects,
+    activeProjectId: activeProject?.id ?? '',
+    runs: runs.runs,
+    selectedRunId: settingsOpen ? null : runs.selectedRunId,
+    settingsOpen,
+    onSelectProject: handleSelectProject,
+    onNewRun: handleNewRun,
+    onSelectRun: handleSelectRun,
+    onOpenSettings: () => {
+      setSettingsOpen((prev) => !prev);
+      setMobileMenuOpen(false);
     },
-    [activeConversation, notify, setWorkspace]
-  );
-
-  const handleTriggerShortcutAction = useCallback(
-    (actionId: ShortcutActionId) => {
-      switch (actionId) {
-        case 'open-palette':
-          setPaletteScope('all');
-          setPaletteOpen(true);
-          break;
-        case 'open-projects':
-          setPaletteScope('projects');
-          setPaletteOpen(true);
-          break;
-        case 'open-threads':
-          setPaletteScope('threads');
-          setPaletteOpen(true);
-          break;
-        case 'toggle-sidebar':
-          if (postureMode !== 'workbench') {
-            setPostureMode('workbench');
-            setSidebarOpen(true);
-          } else {
-            setSidebarOpen((v) => !v);
-          }
-          break;
-        case 'toggle-inspector':
-          setExpanded(true);
-          setDrawer((prev) => (prev.kind === 'inspector' ? { kind: 'none' } : { kind: 'inspector' }));
-          break;
-        case 'cycle-mode': {
-          const next = ratCore.cycleSessionMode();
-          notify(`Mode: ${next}`);
-          break;
-        }
-        case 'toggle-race':
-          setRaceMode((v) => {
-            const next = !v;
-            notify(next ? 'Parallel race mode armed.' : 'Parallel race mode disarmed.');
-            return next;
-          });
-          break;
-        case 'open-vitals':
-          setExpanded(true);
-          setDrawer({ kind: 'activity', tab: 'health' });
-          void ratCore.refreshStatusAndVitals();
-          break;
-        case 'toggle-theme':
-          setTheme((t) => (t === 'light' ? 'dark' : 'light'));
-          break;
-        case 'focus-composer':
-          window.setTimeout(() => composerRef.current?.focus(), 40);
-          break;
-      }
-    },
-    [notify, postureMode, ratCore, setExpanded, setPostureMode, setSidebarOpen]
-  );
-
-  const routeHint = useMemo(
-    () =>
-      computeRouteHint(
-        execution.composerText,
-        ratCore.sessionMode,
-        raceMode,
-        raceLanes.length,
-        enabledToolIds
-      ),
-    [enabledToolIds, execution.composerText, raceLanes.length, raceMode, ratCore.sessionMode]
-  );
-
-  const activeRuntime = resolveActiveRuntime(ratCore.status, ratCore.pinnedLane);
-  const companionRuntimeName = activeRuntime
-    ? activeRuntime.name
-    : ratCore.pinnedLane === 'auto'
-      ? ratCore.status?.route?.agent || 'auto'
-      : ratCore.pinnedLane;
-  const companionRuntimeQuota = activeRuntime
-    ? formatQuotaCompact(activeRuntime) === 'off'
-      ? 'offline'
-      : formatQuotaCompact(activeRuntime)
-    : null;
-
-  const pendingAsk = useMemo(() => {
-    if (execution.isBusy || execution.isStreaming || ratCore.activeTask) return null;
-    const msgs = activeConversation?.messages;
-    if (!msgs || msgs.length === 0) return null;
-    const last = msgs[msgs.length - 1];
-    if (last.role !== 'assistant' || last.streaming || !last.content) return null;
-    return parseYouDecide(last.content).ask;
-  }, [activeConversation?.messages, execution.isBusy, execution.isStreaming, ratCore.activeTask]);
-
-  const sharedComposer = (variant: 'companion' | 'docked') => (
-    <MessageComposer
-      value={execution.composerText}
-      onChange={execution.setComposerText}
-      onSubmit={() => void execution.handleSendMessage()}
-      onStopStreaming={execution.handleStopStreaming}
-      isBusy={execution.isBusy}
-      isStreaming={execution.isStreaming}
-      attachments={execution.attachments}
-      onAttachFiles={(files) => void execution.handleAttachFiles(files)}
-      onRemoveAttachment={(id) =>
-        execution.setAttachments((prev) => prev.filter((a) => a.id !== id))
-      }
-      routeHint={routeHint}
-      sessionMode={ratCore.sessionMode}
-      onChangeMode={ratCore.setSessionMode}
-      onCycleMode={() => {
-        const next = ratCore.cycleSessionMode();
-        notify(`Mode: ${next}`);
-      }}
-      pinnedLane={ratCore.pinnedLane}
-      onSelectLane={ratCore.setPinnedLane}
-      selectedModel={ratCore.selectedModel}
-      availableModels={ratCore.availableModels}
-      onSelectModel={ratCore.setSelectedModel}
-      effort={ratCore.effort}
-      onSelectEffort={ratCore.setEffort}
-      raceMode={raceMode}
-      raceLanes={raceLanes}
-      runtimes={ratCore.status?.runtimes ?? []}
-      onToggleRaceMode={() => setRaceMode((v) => !v)}
-      onToggleRaceLane={handleToggleRaceLane}
-      toolSlashHints={toolSlashHints}
-      onOpenPalette={() => {
-        setPaletteScope('all');
-        setPaletteOpen(true);
-      }}
-      textareaRef={composerRef}
-      variant={variant}
-      pendingAsk={variant === 'docked' ? pendingAsk : null}
-      onPickAskOption={(text) => void execution.handleSendMessage(text)}
-      bypassDietNextTurn={bypassDietNextTurn}
-      onToggleBypassDiet={() => setBypassDietNextTurn((v) => !v)}
-    />
-  );
-
-  const sharedStatusBar = (
-    <QuietStatusBar
-      projectName={activeProject?.name ?? 'Local Workspace'}
-      postureMode={postureMode}
-      onChangePosture={setPostureMode}
-      sidebarOpen={sidebarOpen}
-      onToggleSidebar={() => setSidebarOpen((v) => !v)}
-      status={ratCore.status}
-      pinnedLane={ratCore.pinnedLane}
-      contextHealth={contextHealth}
-      activeTask={ratCore.activeTask}
-      lastRun={ratCore.lastRun}
-      runningHandoff={ratCore.runningHandoff}
-      runningTrim={ratCore.runningTrim}
-      refreshing={ratCore.loadingStatus || loadingHealth}
-      theme={theme}
-      onSetTheme={setTheme}
-      onOpenPalette={() => {
-        setPaletteScope('all');
-        setPaletteOpen(true);
-      }}
-      onOpenShortcuts={() => setShortcutsOpen(true)}
-      onOpenDebugTerminal={
-        debugTerminalAvailable ? () => setDrawer({ kind: 'debug-terminal' }) : undefined
-      }
-      onOpenVitals={() => {
-        setDrawer({ kind: 'activity', tab: 'health' });
-        void ratCore.refreshStatusAndVitals();
-      }}
-      onOpenAgentRun={() => {
-        setDrawer({ kind: 'activity', tab: 'history' });
-        void ratCore.refreshHistory();
-      }}
-      onRunHandoff={() => void execution.handleRunHandoff()}
-      onRunTrim={() => void execution.handleRunTrim()}
-      onRefresh={() => {
-        void ratCore.refreshStatusAndVitals();
-        void ratCore.refreshHistory();
-        void fetchServerHealth();
-      }}
-      onNewConversation={() =>
-        setWorkspace((prev) => createConversation(prev, prev.activeProjectId))
-      }
-      stubMode={stubMode}
-      onToggleStubMode={() => void handleToggleStubMode()}
-    />
-  );
-
-  const sharedConversationMain = (
-    <main className="rat-notebook-paper flex min-h-0 flex-1 flex-col overflow-hidden">
-      <ConversationView
-        key={activeConversation?.id ?? 'none'}
-        projectName={activeProject?.name ?? 'Local Workspace'}
-        messages={activeConversation?.messages ?? []}
-        activeTask={ratCore.activeTask}
-        raceMode={raceMode}
-        selectedTraceMessageId={selectedTraceMessageId}
-        onInspectMessage={(messageId) => {
-          setSelectedTraceMessageId(messageId);
-          setDrawer({ kind: 'inspector' });
-        }}
-        onSaveToNote={(title, content, tags) => {
-          persistence.handleCreateNote(title, content, tags);
-          notify('Saved to Notes tool.');
-        }}
-        onOpenPage={() => {
-          if (enabledToolIds.includes('documents')) {
-            setDrawer({ kind: 'tool', toolId: 'documents' });
-          }
-        }}
-        onRunQuickPrompt={(prompt) => void execution.handleSendMessage(prompt)}
-        onOpenPalette={() => {
-          setPaletteScope('all');
-          setPaletteOpen(true);
-        }}
-        onToggleRaceMode={() => setRaceMode((v) => !v)}
-        onOpenVitals={() => setDrawer({ kind: 'activity', tab: 'health' })}
-        onOpenKnowledge={(tab) => {
-          const targetTool: ExternalToolId = tab ?? 'documents';
-          if (enabledToolIds.includes(targetTool)) {
-            setDrawer({ kind: 'tool', toolId: targetTool });
-          } else {
-            setDrawer({ kind: 'manage-tools' });
-          }
-        }}
-        onCheckUndoPatch={(id, patch) => void execution.handleCheckUndoPatch(id, patch)}
-        onApplyUndoPatch={(id, patch) => void execution.handleApplyUndoPatch(id, patch)}
-        onToggleSignMessage={handleToggleSignMessage}
-        hasGeminiKey={Boolean(serverHealth?.hasGeminiKey)}
-        stubMode={stubMode}
-        docCount={docCount}
-      />
-    </main>
-  );
+  };
 
   return (
-    <div
-      data-posture={postureMode}
-      className="rat-desk-backdrop relative flex h-dvh w-full overflow-hidden text-[var(--ink)]"
-    >
-      {/* STATE 1: Ask-Only Centered Handcrafted Companion Card */}
-      {postureMode === 'companion' ? (
-        <CompanionCardSurface
-          runtimeName={companionRuntimeName}
-          runtimeQuota={companionRuntimeQuota}
-          activeThreadCount={activeThreadCount}
-          theme={theme}
-          onChangeTheme={setTheme}
-          onOpenShortcuts={() => setShortcutsOpen(true)}
-          onOpenDebugTerminal={
-            debugTerminalAvailable ? () => setDrawer({ kind: 'debug-terminal' }) : undefined
-          }
-          onOpenSheet={() => setPostureMode('sheet')}
-          onExpand={() => setPostureMode('workbench')}
-          stubMode={stubMode}
-          onToggleStubMode={() => void handleToggleStubMode()}
-        >
-          {sharedComposer('companion')}
-        </CompanionCardSurface>
-      ) : postureMode === 'sheet' ? (
-        /* STATE 2: Restored Middle Mode — Centered Floating Desk Sheet over Warm Linen Desk */
-        <div className="flex h-full w-full items-center justify-center overflow-hidden p-2.5 sm:p-5 md:p-7">
-          <div
-            data-testid="floating-sheet"
-            className="rat-floating-sheet rat-surface-expand flex h-full max-h-[840px] w-full max-w-[940px] flex-col overflow-hidden"
-          >
-            {sharedStatusBar}
-            {sharedConversationMain}
-            {sharedComposer('docked')}
-          </div>
-        </div>
-      ) : (
-        /* STATE 3: Unified Full-Height Workbench (100dvh + Sidebar) */
-        <div
-          data-testid="expanded-workbench"
-          className="rat-workbench-unfold flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
-        >
-          <WorkspaceSidebar
-            open={sidebarOpen}
-            onCollapse={() => setSidebarOpen(false)}
-            projects={workspace.projects}
-            activeProject={activeProject}
-            onSelectProject={(projectId) => setWorkspace((prev) => switchProject(prev, projectId))}
-            onCreateProject={(name) => setWorkspace((prev) => createProject(prev, name))}
-            conversations={workspace.conversations}
-            activeConversationId={activeConversation?.id ?? ''}
-            onSelectConversation={(conversationId) =>
-              setWorkspace((prev) => ({ ...prev, activeConversationId: conversationId }))
-            }
-            onCreateConversation={() =>
-              setWorkspace((prev) => createConversation(prev, prev.activeProjectId))
-            }
-            onRenameConversation={(conversationId, title) =>
-              setWorkspace((prev) => renameConversation(prev, conversationId, title))
-            }
-            onArchiveConversation={(conversationId, archived) =>
-              setWorkspace((prev) => setConversationArchived(prev, conversationId, archived))
-            }
-            onDeleteConversation={(conversationId) =>
-              setWorkspace((prev) => deleteConversation(prev, conversationId))
-            }
-            recentRuns={ratCore.history?.entries ?? []}
-            onInspectRun={(taskId) => {
-              setDrawer({ kind: 'activity', tab: 'history' });
-              void ratCore.inspectRawLog(taskId);
-            }}
-            enabledTools={enabledTools}
-            activeToolId={
-              drawer.kind === 'tool'
-                ? drawer.toolId
-                : drawer.kind === 'manage-tools'
-                  ? 'manage'
-                  : null
-            }
-            onOpenTool={(toolId) => setDrawer({ kind: 'tool', toolId })}
-            onManageTools={() => setDrawer({ kind: 'manage-tools' })}
-            docCount={docCount}
-            noteCount={notes.length}
-            syncState={syncState}
-            onExportWorkspace={persistence.exportWorkspace}
-            onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
-          />
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      {/* Desktop sidebar: fixed 240px */}
+      <div className="hidden h-full md:block">
+        <WorkspaceSidebar {...sidebarProps} />
+      </div>
 
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {sharedStatusBar}
-            {sharedConversationMain}
-            {sharedComposer('docked')}
+      {/* Mobile sidebar drawer (< 768px) */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 flex bg-black/30 md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
+          <div className="h-full shadow-lg">
+            <WorkspaceSidebar {...sidebarProps} />
           </div>
         </div>
       )}
 
-      {/* Consolidated Slide-Over Drawers, Lazy Tool Panels, Inspector & Palette */}
-      <DeskDrawerStack
-        drawer={drawer}
-        setDrawer={setDrawer}
-        ratCore={ratCore}
-        serverHealth={serverHealth}
-        loadingHealth={loadingHealth}
-        onRefreshAll={() => {
-          void ratCore.refreshStatusAndVitals();
-          void ratCore.refreshHistory();
-          void fetchServerHealth();
-        }}
-        notes={notes}
-        onCreateNote={persistence.handleCreateNote}
-        onUpdateNote={persistence.handleUpdateNote}
-        onDeleteNote={persistence.handleDeleteNote}
-        enabledToolIds={enabledToolIds}
-        enabledTools={enabledTools}
-        onToggleTool={persistence.handleToggleTool}
-        toolHostBridge={toolHostBridge}
-        onDocCountChange={setDocCount}
-        onLoadPromptIntoComposer={(prompt) => {
-          setExpanded(true);
-          setDrawer({ kind: 'none' });
-          execution.setComposerText(prompt);
-          window.setTimeout(() => composerRef.current?.focus(), 60);
-          notify('Loaded task prompt into composer.');
-        }}
-        notify={notify}
-        inspectedMessage={inspectedMessage}
-        paletteOpen={paletteOpen}
-        paletteScope={paletteScope}
-        onClosePalette={() => setPaletteOpen(false)}
-        onExecutePaletteItem={handleExecutePaletteItem}
-        shortcutsOpen={shortcutsOpen}
-        onCloseShortcuts={() => setShortcutsOpen(false)}
-        onTriggerShortcutAction={handleTriggerShortcutAction}
-        projects={workspace.projects}
-        activeProjectId={workspace.activeProjectId}
-        conversations={workspace.conversations}
-        activeConversationId={workspace.activeConversationId}
-        raceMode={raceMode}
-        raceLanes={raceLanes}
-        postureMode={postureMode}
-        theme={theme}
-        docCount={docCount}
-        debugTerminalAvailable={debugTerminalAvailable}
-        stubMode={stubMode}
-      />
+      {/* Main area */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Mobile header bar (< 768px) */}
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3 md:hidden">
+          <button
+            type="button"
+            data-testid="mobile-runs-btn"
+            onClick={() => setMobileMenuOpen(true)}
+            className="h-7 rounded-[6px] px-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            Runs
+          </button>
+          <span className="text-[13px] font-medium text-[var(--muted)]">RAT</span>
+        </div>
 
-      {/* Subtle completion toast */}
+        {/* RAT core offline notice: one line with raw error behind Details */}
+        {runs.coreOffline && (
+          <div
+            role="status"
+            data-testid="core-offline-banner"
+            className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[13px] text-[var(--ink-secondary)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>RAT core is offline. Run uv sync, then reload.</span>
+              {runs.coreErrorDetail && (
+                <button
+                  type="button"
+                  onClick={() => setOfflineDetailsOpen((prev) => !prev)}
+                  aria-expanded={offlineDetailsOpen}
+                  data-testid="core-offline-details-toggle"
+                  className="text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {offlineDetailsOpen ? 'Hide details' : 'Details'}
+                </button>
+              )}
+            </div>
+            {offlineDetailsOpen && runs.coreErrorDetail && (
+              <pre
+                data-testid="core-offline-error"
+                className="mt-2 overflow-x-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-[12px] text-[var(--ink-secondary)]"
+              >
+                {runs.coreErrorDetail}
+              </pre>
+            )}
+          </div>
+        )}
+
+        {/* Settings view */}
+        {settingsOpen ? (
+          <main className="min-h-0 flex-1 overflow-hidden">
+            <SettingsView
+              onBack={() => setSettingsOpen(false)}
+              stubMode={stubMode}
+              onToggleStubMode={() => void handleToggleStubMode()}
+              onExportWorkspace={persistence.exportWorkspace}
+              onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
+              tools={DEFAULT_EXTERNAL_TOOLS}
+              enabledToolIds={enabledToolIds}
+              onToggleTool={persistence.handleToggleTool}
+              onOpenTool={() => setSettingsOpen(false)}
+            />
+          </main>
+        ) : !runs.selectedRun ? (
+          /* Empty state / New run: centered input + one "View a sample run" link */
+          <main
+            data-testid="empty-run-view"
+            className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8"
+          >
+            <div className="w-full max-w-[560px] space-y-4">
+              <h1 className="text-[20px] font-semibold text-[var(--ink)]">
+                What should RAT do?
+              </h1>
+
+              <PromptInput
+                centered
+                textareaRef={promptRef}
+                value={turn.composerText}
+                onChange={turn.setComposerText}
+                onSubmit={handleSubmitPrompt}
+                onStop={turn.handleStopStreaming}
+                isBusy={turn.isBusy}
+                isStreaming={turn.isStreaming}
+                sessionMode={ratCore.sessionMode}
+                onChangeMode={ratCore.setSessionMode}
+                pinnedLane={ratCore.pinnedLane}
+                onSelectLane={ratCore.setPinnedLane}
+                availableModels={ratCore.availableModels}
+                selectedModel={ratCore.selectedModel}
+                onSelectModel={ratCore.setSelectedModel}
+              />
+
+              {!runs.showSample && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={runs.openSample}
+                    data-testid="view-sample-run-link"
+                    className="text-[13px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    View a sample run
+                  </button>
+                </div>
+              )}
+            </div>
+          </main>
+        ) : (
+          /* Selected run view */
+          <>
+            {headerMeta && (
+              <header
+                data-testid="run-header"
+                className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-5"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <h1 className="truncate text-[14px] font-semibold text-[var(--ink)]">
+                    {headerMeta.title}
+                  </h1>
+                  {headerMeta.isSample && (
+                    <span className="shrink-0 text-[12px] text-[var(--muted)]">Sample</span>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-3 text-[12px]">
+                  <span
+                    data-testid="run-header-status"
+                    className={`font-medium ${headerStatusColor(headerMeta.status)}`}
+                  >
+                    {headerMeta.statusLabel}
+                  </span>
+                  {headerMeta.stepsText && (
+                    <span className="text-[var(--muted)]">{headerMeta.stepsText}</span>
+                  )}
+                  {headerMeta.spendText && (
+                    <span className="text-[var(--muted)]">{headerMeta.spendText}</span>
+                  )}
+                </div>
+              </header>
+            )}
+
+            <main className="relative flex min-h-0 flex-1 overflow-hidden">
+              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                {graphTree ? (
+                  <GraphCanvas
+                    tree={graphTree}
+                    selectedNodeId={selectedNodeId}
+                    onSelectNode={setSelectedNodeId}
+                  />
+                ) : runs.loadingTree && runs.selectedRun.kind === 'tree' ? (
+                  <div className="flex h-full items-center justify-center text-[13px] text-[var(--muted)]">
+                    Loading run…
+                  </div>
+                ) : (
+                  <RunTextView
+                    conversation={selectedConversation}
+                    tree={runs.selectedTree}
+                    onUndoDiff={(messageId, diff) => {
+                      void turn.handleApplyUndoPatch(messageId, diff);
+                    }}
+                  />
+                )}
+              </div>
+
+              {/* Right panel: closed by default, opens when clicking a graph node, Esc closes */}
+              {graphTree && selectedNode && (
+                <>
+                  <div className="hidden h-full w-[340px] shrink-0 lg:block">
+                    <GraphNodeInspector
+                      node={selectedNode}
+                      tree={graphTree}
+                      onClose={() => setSelectedNodeId(null)}
+                    />
+                  </div>
+                  <div
+                    className="fixed inset-0 z-40 flex justify-end bg-black/30 lg:hidden"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) setSelectedNodeId(null);
+                    }}
+                  >
+                    <div className="h-full max-w-[90vw] shadow-lg">
+                      <GraphNodeInspector
+                        node={selectedNode}
+                        tree={graphTree}
+                        onClose={() => setSelectedNodeId(null)}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+            </main>
+
+            {/* Bottom input: always present */}
+            <footer className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3">
+              <PromptInput
+                textareaRef={promptRef}
+                value={turn.composerText}
+                onChange={turn.setComposerText}
+                onSubmit={handleSubmitPrompt}
+                onStop={turn.handleStopStreaming}
+                isBusy={turn.isBusy}
+                isStreaming={turn.isStreaming}
+                sessionMode={ratCore.sessionMode}
+                onChangeMode={ratCore.setSessionMode}
+                pinnedLane={ratCore.pinnedLane}
+                onSelectLane={ratCore.setPinnedLane}
+                availableModels={ratCore.availableModels}
+                selectedModel={ratCore.selectedModel}
+                onSelectModel={ratCore.setSelectedModel}
+              />
+            </footer>
+          </>
+        )}
+      </div>
+
+      {/* Transient toast message */}
       {toastMessage && (
         <div
           role="status"
-          aria-live="polite"
-          data-testid="desk-toast"
-          className="rat-paper-sheet rat-popover-in fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-[10px] px-3.5 py-2 text-[12px] font-medium text-[var(--ink)]"
+          className="fixed bottom-4 right-4 z-50 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
         >
-          <span
-            aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent-glow)]"
-          />
-          <span>{toastMessage}</span>
+          {toastMessage}
         </div>
       )}
 
+      {/* ⌘K Command Palette */}
+      <CommandPalette
+        open={paletteOpen}
+        initialScope={paletteScope}
+        onClose={() => setPaletteOpen(false)}
+        onExecute={handlePaletteExecute}
+        projects={workspace.projects}
+        activeProjectId={activeProject?.id ?? ''}
+        conversations={workspace.conversations}
+        activeConversationId={activeConversation?.id ?? ''}
+        pinnedLane={ratCore.pinnedLane}
+        status={ratCore.status}
+        raceMode={false}
+        raceLanes={['agy-claude', 'ollama']}
+        sheetOpen={false}
+        postureMode="workbench"
+        theme="light"
+        docCount={0}
+        noteCount={notes.length}
+        enabledTools={enabledTools}
+        debugTerminalEnabled={false}
+        stubMode={stubMode}
+      />
     </div>
   );
 }
 
-export default function App() {
-  const [hash, setHash] = useState(() => window.location.hash);
-  useEffect(() => {
-    const onHash = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-  const treeId = treeRoute(hash);
-  if (treeId !== null) {
-    return (
-      <ErrorBoundary scopeLabel="Trees">
-        <TreeViewer treeId={treeId} onClose={() => (window.location.hash = '')} />
-      </ErrorBoundary>
-    );
-  }
+export function App() {
   return (
-    <ErrorBoundary scopeLabel="RAT Desk">
-      <RatDeskApp />
+    <ErrorBoundary scopeLabel="RAT">
+      <RatApp />
     </ErrorBoundary>
   );
 }
+
+export default App;
