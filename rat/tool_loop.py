@@ -287,7 +287,8 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
         scope_args = ["--", str(target.relative_to(workdir.resolve()))]
     try:
         proc = subprocess.run(
-            ["git", "grep", "-n", "--no-color", "-I", pattern, *scope_args],
+            # --untracked: files the model just wrote are not tracked yet; -e: a pattern like "-x" is not an option
+            ["git", "grep", "-n", "--no-color", "-I", "--untracked", "-e", pattern, *scope_args],
             cwd=str(workdir),
             capture_output=True,
             text=True,
@@ -439,8 +440,8 @@ def run_tool_loop(
         remaining = budget.max_seconds - (time.perf_counter() - t0)
         if remaining <= 0:
             return ToolLoopResult(
-                response_text="", exit_code=124, tokens=total_tokens if saw_tokens else None,
-                steps=steps, trace=trace, stopped_reason="timeout",
+                response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="turn_cap",
                 stopped_detail=f"wall time limit ({budget.max_seconds:.0f}s) reached",
             )
         try:
@@ -509,12 +510,14 @@ def run_tool_loop(
             )
             messages.append({"role": "tool", "name": call.name, "content": out})
 
+    # Out of steps with no final answer: a cap stop like the other lanes' (paused, auto-continue picks it up),
+    # never exit 0 with an empty reply, which the verifier passed as "verified".
     return ToolLoopResult(
         response_text="",
-        exit_code=0,
+        exit_code=1,
         tokens=total_tokens if saw_tokens else None,
         steps=steps,
         trace=trace,
-        stopped_reason="max_steps",
-        stopped_detail=f"reached max_steps ({max_steps})",
+        stopped_reason="turn_cap",
+        stopped_detail=f"tool step cap {max_steps} reached before a final answer",
     )
