@@ -533,8 +533,12 @@ def _cmd_branch(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_MUTED}  not a git repository{RESET}")
         return CommandResult()
     if target:
+        if target.startswith("-"):
+            print(f"{C_ERROR}  /branch takes a branch name, not an option: {target}{RESET}")
+            return CommandResult()
+        # `git switch`, not `git checkout`: checkout of a path such as `.` restores files and drops uncommitted edits.
         proc = subprocess.run(
-            ["git", "checkout", target],
+            ["git", "switch", target],
             cwd=str(root),
             stdin=subprocess.DEVNULL,
             capture_output=True,

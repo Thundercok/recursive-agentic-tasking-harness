@@ -78,3 +78,14 @@ def test_dock_repo_row_flags_non_main_branch(tmp_path: Path) -> None:
     _git(repo, "checkout", "-b", "side-branch")
     side_row = _dock_repo_row(repo)
     assert "⎇ side-branch !" in side_row
+
+
+def test_branch_with_a_path_never_discards_uncommitted_edits(tmp_path: Path, capsys) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "a.txt").write_text("my unsaved work\n", encoding="utf-8")
+    ctx = SimpleNamespace(cwd=repo)
+    for target in (".", "a.txt", "--force"):
+        _cmd_branch(f"/branch {target}", ctx)
+        out = capsys.readouterr().out
+        assert "switched to branch" not in out
+        assert (repo / "a.txt").read_text(encoding="utf-8") == "my unsaved work\n"
