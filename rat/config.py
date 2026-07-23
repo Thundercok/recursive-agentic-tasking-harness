@@ -135,13 +135,19 @@ def check_state_dir(state_dir: Path) -> str | None:
                 "Fix its permissions, or point RAT_STATE_DIR at a folder you can write.")
 
 
+def default_state_dir() -> Path:
+    """rat's state folder from RAT_STATE_DIR (or the old WAKEUP_STATE_DIR), else ~/.local/state/rat."""
+    state_env, _ = _setting("RAT_STATE_DIR", "WAKEUP_STATE_DIR")
+    return Path(state_env).expanduser() if state_env else Path.home() / ".local" / "state" / "rat"
+
+
 def load_config() -> WakeupConfig:
     """Build WakeupConfig from environment variables; values rat can't use fall back to the default, with a warning."""
     warnings: list[str] = []
     known = {ln.name for ln in LANES}
 
     state_env, state_var = _setting("RAT_STATE_DIR", "WAKEUP_STATE_DIR")
-    state_dir = Path(state_env).expanduser() if state_env else Path.home() / ".local" / "state" / "rat"
+    state_dir = default_state_dir()
     if not state_dir.is_absolute():
         state_dir = Path.cwd() / state_dir
         warnings.append(f"{state_var}={state_env!r} is a relative path, so it is read from the current folder "
