@@ -165,6 +165,69 @@ def _cmd_skills(line: str, ctx: CommandContext) -> CommandResult:
     return CommandResult()
 
 
+def _raw_output_tail(path, n: int = 8) -> list[str]:
+    """The agent's last `n` lines of output from a raw log: stderr, else stdout (a raw log is a JSON record)."""
+    import json
+
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return []
+    try:
+        rec = json.loads(text)
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict):
+        text = str(rec.get("stderr") or "").strip() or str(rec.get("stdout") or "")
+    return [ln for ln in text.splitlines() if ln.strip()][-n:]
+
+
+def _why_without_claims(turn, ctx: CommandContext) -> None:
+    """One screen for a turn with no listed claim: the reason, the evidence, one fix."""
+    from pathlib import Path
+
+    from rat.runlog import read_entries
+
+    verdict = turn.verdict if turn else ""
+    if "rejected" in verdict:
+        row = None
+        if turn.raw_path and ctx.engine.cfg.runlog_file.exists():
+            row = next((e for e in reversed(read_entries(ctx.engine.cfg.runlog_file))
+                        if turn.raw_path in e.raw_log_paths), None)
+        reason = (row.reject_reason if row else "") or ""
+        cap = float((row.budget or {}).get("max_seconds") or 0) if row else 0.0
+        fix = "/replay"
+        if "SIGKILL" in reason and cap and row.seconds >= cap:
+            what, fix = f"stopped at the time cap ({cap:g} s)", "/retry"
+        elif "SIGKILL" in reason:
+            what = f"killed (SIGKILL) after {row.seconds:g} s"
+        elif "exited with code" in reason:
+            what = "exit code " + reason.rsplit(" ", 1)[-1]
+        elif turn.check_passed is False:
+            what, fix = "check failed", "/check last"
+        elif reason:
+            what = reason
+        else:
+            what = "no run log row for this turn"
+        print(f"{C_WARN}  rejected: {what[:60]}{RESET}")
+        if "exited with code" in reason and turn.raw_path:
+            for ln in _raw_output_tail(Path(turn.raw_path)):
+                print(f"{C_MUTED}  | {ln[:74]}{RESET}")
+        print(f"{C_MUTED}  → {fix}{RESET}")
+    elif verdict == "verified":
+        if turn.check_passed:
+            evidence = "project check passed"
+        elif turn.diff:
+            evidence = f"no unsupported claims · {turn.diff.count('diff --git ')} file(s) changed"
+        else:
+            evidence = "no unsupported claims"
+        print(f"{C_OK}  verified: {evidence}{RESET}")
+    elif turn and verdict not in ("", "cancelled"):
+        print(f"{C_MUTED}  verdict is '{verdict}' with no listed claim; /replay shows the run{RESET}")
+    else:
+        print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
+
+
 @command("/why")
 def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
@@ -175,14 +238,7 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     last = [t for t in store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=8) if t.agent not in skip][-1:]
     claims = last[-1].unsupported_claims if last else []
     if not claims:
-        verdict = last[-1].verdict if last else ""
-        if "rejected" in verdict:
-            print(f"{C_WARN}  rejected, but not for a claim:{RESET} {C_MUTED}non-zero exit (crash, timeout or cap stop), "
-                  f"or a failed project check. /check last or /replay shows the run.{RESET}")
-        elif last and verdict not in ("", "verified", "cancelled"):
-            print(f"{C_MUTED}  verdict is '{verdict}' with no listed claim; /replay shows the run{RESET}")
-        else:
-            print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
+        _why_without_claims(last[-1] if last else None, ctx)
         return CommandResult()
     for n, u in enumerate(claims, start=1):
         reason, sep, claim = u.partition(": ")
