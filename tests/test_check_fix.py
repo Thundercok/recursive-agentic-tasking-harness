@@ -17,7 +17,11 @@ PASS = CheckResult("pytest -q", 0, 2.0, "1 passed")
 
 
 def _out(check, worktree=None, diff="", tokens=1000, agent="claude"):
-    return SimpleNamespace(check=check, worktree_path=worktree, result=SimpleNamespace(diff=diff, tokens=tokens, agent_name=agent))
+    # exit 0 + verified: the turn itself went fine, only the project check failed (no haiku->sonnet escalation)
+    return SimpleNamespace(
+        check=check, worktree_path=worktree, response_text="", verdict=SimpleNamespace(status="verified"),
+        result=SimpleNamespace(diff=diff, tokens=tokens, agent_name=agent, exit_code=0, stopped_reason=""),
+    )
 
 
 @pytest.fixture(autouse=True)
