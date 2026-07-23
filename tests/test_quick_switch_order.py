@@ -289,3 +289,17 @@ def test_list_can_open_on_a_given_row() -> None:
     assert _drive_select(["\r"], title="t", items=items, initial_key="c2") == ("c2", "")
     assert _drive_select(["\t"], title="t", items=items, expect_keys=("tab",), initial_key="c1") == ("c1", "tab")
     assert _drive_select(["\r"], title="t", items=items, initial_key="gone") == ("__NEW__", "")
+
+
+def test_list_header_fits_80_columns(monkeypatch) -> None:
+    import shutil
+    from os import terminal_size
+
+    from rat.picker import _render_select_lines
+    from rat.ui.theme import _vis_len
+
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a, **k: terminal_size((80, 24)))
+    hint = "↑↓ · ⇧↑↓/^K^J move · ^R auto · Esc"
+    head = _render_select_lines("chats (Tab reply · ^X archive · ^P projects)", "", [("a", "x")], 0, 10, hint=hint)[1]
+    assert _vis_len(head) <= 79
+    assert "chats (Tab reply" in _plain([head])

@@ -143,10 +143,18 @@ def _render_select_lines(
     number_map: dict[str, int] | None = None,
     hint: str | None = None,
 ) -> list[str]:
+    import shutil
+
+    from rat.ui.blocks import _fit_plain
+    from rat.ui.theme import _vis_len
+
     hint_txt = hint if hint is not None else "↑↓ · Enter · Esc"
+    # the key hint gives way to the title and what you type, so the line never runs past the screen's edge
+    room = shutil.get_terminal_size((80, 24)).columns - 1 - _vis_len(f"  {title} ▸ {query}   ()")
+    hint_part = f"  {C_MUTED}({_fit_plain(hint_txt, room)}){RESET}" if room >= 6 else ""
     lines: list[str] = [
         f"  {C_RULE}{'─' * 68}{RESET}",
-        f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {query}{REVERSE} {RESET}  {C_MUTED}({hint_txt}){RESET}",
+        f"  {C_ACCENT}{title}{RESET} {C_MUTED}▸{RESET} {query}{REVERSE} {RESET}{hint_part}",
     ]
     if not vis:
         lines.append(f"  {C_MUTED}  no matches{RESET}")
