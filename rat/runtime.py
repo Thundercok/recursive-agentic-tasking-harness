@@ -1,6 +1,7 @@
 """Concurrent per-session execution manager and Option A paragraph stream buffer."""
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -352,6 +353,7 @@ class _ActiveRun:
     live_steer: bool = False  # the agent reads steer messages while it runs
     steer_path: Path | None = None  # steer messages for the turn, one JSON line each
     host_pid: int = 0  # the turn's host process; 0 when it runs on a thread here
+    host_gone: bool = False  # adopted after its host had already ended
     thread: threading.Thread | None = None  # tails the turn's event file
     reserved: bool = False  # placeholder held by submit while the turn is being prepared
 
@@ -360,6 +362,17 @@ HOST_GONE = "turn process ended without a result"
 
 
 def _pid_alive(pid: int) -> bool:
+    try:
+        # A host this process started and nobody reaped (a /reload's execv drops the reaper thread) is a zombie that
+        # still answers kill(pid, 0): reap it here.
+        ended, _ = os.waitpid(pid, os.WNOHANG)
+        if ended:
+            return False
+        return True
+    except ChildProcessError:
+        pass  # not our child: ask the system
+    except OSError:
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -813,26 +826,87 @@ class ExecutionManager:
 
     TAIL_POLL_S = 0.05
 
-    def _tail(self, run: _ActiveRun, reader, spec) -> None:
+    def _tail(self, run: _ActiveRun, reader, spec, *, catch_up: bool = False) -> None:
         """Feed the turn's events to the dock and the UI until TurnFinished; then settle the chat. A host that ends
-        without writing TurnFinished (killed, crashed) is reported as a failed turn."""
+        without writing TurnFinished (killed, crashed) is reported as a failed turn.
+
+        `catch_up`: the turn was adopted, so the events already written were shown (or not) by an earlier shell. They
+        update the dock only; if they held reply text, the rest of it is held too and the reply is shown whole at the
+        end, so the screen gets neither a gap nor a repeat."""
         fin: TurnFinishedEvent | None = None
+        hold_text, first = False, True
         while fin is None:
             evs = reader.read_new()
             for ev in evs:
                 if isinstance(ev, TurnFinishedEvent):
                     fin = ev
                     break
-                self._apply(run, ev)
+                old = catch_up and first
+                hold_text = hold_text or (old and isinstance(ev, ParagraphEvent))
+                self._apply(run, ev, forward=not old and not (hold_text and isinstance(ev, ParagraphEvent)))
+            first = False
             if fin is not None or evs:
                 continue
-            if run.host_pid and not _pid_alive(run.host_pid):
+            if run.host_gone or (run.host_pid and not _pid_alive(run.host_pid)):
                 fin = next((e for e in reader.read_new() if isinstance(e, TurnFinishedEvent)), None) or TurnFinishedEvent(
                     session_key=run.session_key, project_dir=run.project_dir, chat_id=run.chat_id, title=run.title,
                     outcome=None, cancelled=run.cancel_event.is_set(), error=HOST_GONE, had_streamed_output=False)
                 break
             time.sleep(self.TAIL_POLL_S)
+        if hold_text and fin.had_streamed_output:
+            fin = replace(fin, had_streamed_output=False)  # print the whole reply now
         self._settle(run, fin, spec)
+
+    def adopt(self) -> int:
+        """Take over the turns an earlier RAT left here (a /reload, a crash): show them as working and report each
+        once it ends; one that ended meanwhile is reported now. A turn another open RAT window started stays with
+        that window. Returns how many turns were taken over."""
+        from rat.jsonio import file_lock
+        from rat.lifeline import start_token
+        from rat.turn_events import EventReader
+        from rat.turn_host import TurnSpec
+
+        if not self.turns_dir.is_dir():
+            return 0
+        me, taken = os.getpid(), 0
+        with self._lock:
+            tailed = {str(r.steer_path) for r in self._runs.values() if r.steer_path is not None}
+        for sp in sorted(self.turns_dir.glob("*.spec.json")):
+            try:
+                with file_lock(sp, lock_file=self.turns_dir.parent / "turns.lock"):
+                    spec = TurnSpec.load(sp)
+                    if spec.steer_path in tailed:
+                        continue  # this shell tails it already
+                    owner = spec.owner_pid
+                    if owner and owner != me and _pid_alive(owner):
+                        continue  # another open RAT window's turn
+                    spec.owner_pid = me  # claimed: no other shell reports it too
+                    spec.save(sp)
+            except (OSError, ValueError, TypeError):
+                continue
+            pid, token = 0, ""
+            try:
+                info = json.loads(Path(spec.pid_path).read_text(encoding="utf-8"))
+                pid, token = int(info.get("pid") or 0), str(info.get("token") or "")
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+            alive = bool(pid and token) and start_token(pid) == token
+            proj = Path(spec.project_dir)
+            skey = session_key(proj, spec.chat_id)
+            run = _ActiveRun(session_key=skey, project_dir=proj, chat_id=spec.chat_id, title=spec.chat_id[:8],
+                             agent=str(spec.config.get("agent") or ""), mode=str(spec.config.get("mode") or ""),
+                             cancel_event=threading.Event(), steer_path=Path(spec.steer_path),
+                             host_pid=pid if alive else 0, host_gone=not alive)
+            with self._lock:
+                if skey in self._runs:
+                    continue
+                self._runs[skey] = run
+            t = threading.Thread(target=self._tail, args=(run, EventReader(Path(spec.events_path)), spec),
+                                 kwargs={"catch_up": True}, name=f"rat-turn-{spec.chat_id[:8]}", daemon=True)
+            run.thread = t
+            t.start()
+            taken += 1
+        return taken
 
     def _settle(self, run: _ActiveRun, fin: TurnFinishedEvent, spec) -> None:
         skey = run.session_key
@@ -841,8 +915,9 @@ class ExecutionManager:
                 del self._runs[skey]
             if fin.error:
                 self._last_errors[skey] = fin.error[:80]
-        for p in (spec.events_path, spec.steer_path, str(spec_path_for(spec))):
-            Path(p).unlink(missing_ok=True)
+        for p in (spec.events_path, spec.steer_path, spec.pid_path, str(spec_path_for(spec))):
+            if p:
+                Path(p).unlink(missing_ok=True)
         err = Path(spec.events_path).with_suffix(".err")
         if err.is_file() and err.stat().st_size == 0:
             err.unlink(missing_ok=True)
@@ -852,8 +927,9 @@ class ExecutionManager:
         if not fin.cancelled and fin.error is None and fin.outcome is not None and fin.outcome.result.exit_code == 0:
             self.drain_next_queued(run.project_dir, run.chat_id)
 
-    def _apply(self, run: _ActiveRun, ev: RuntimeEvent) -> None:
-        """Keep `run` (what the dock shows) current from one event of its turn; pass the rest to the UI."""
+    def _apply(self, run: _ActiveRun, ev: RuntimeEvent, *, forward: bool = True) -> None:
+        """Keep `run` (what the dock shows) current from one event of its turn; pass the rest to the UI unless
+        `forward` is off."""
         with self._lock:
             run.last_activity_at = time.monotonic()
             if isinstance(ev, TurnStartedEvent):
@@ -878,7 +954,8 @@ class ExecutionManager:
                 return
             elif isinstance(ev, TurnFinishedEvent):
                 return  # the caller settles the run, then hands this to the UI
-        self.event_queue.put(ev)
+        if forward:
+            self.event_queue.put(ev)
 
 
     def cancel_session(self, skey: str, join_timeout: float = 1.5) -> bool:

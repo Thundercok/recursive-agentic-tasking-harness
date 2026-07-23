@@ -73,16 +73,19 @@ def start_host(spec: TurnSpec) -> int:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
             env=env, close_fds=True, start_new_session=True, cwd=spec.project_dir,
         )
+    if spec.pid_path:  # from the start, so a restart right now still finds the turn
+        write_pid_file(Path(spec.pid_path), proc.pid)
     # Reap it when it ends, or it stays a zombie whose pid still answers kill(pid, 0) until the shell exits.
     threading.Thread(target=proc.wait, name=f"rat-host-{proc.pid}", daemon=True).start()
     return proc.pid
 
 
-def write_pid_file(path: Path) -> None:
+def write_pid_file(path: Path, pid: int | None = None) -> None:
     from rat.jsonio import atomic_write_json
     from rat.lifeline import start_token
 
-    atomic_write_json(path, {"pid": os.getpid(), "token": start_token(os.getpid()), "started": time.time()})
+    pid = pid or os.getpid()
+    atomic_write_json(path, {"pid": pid, "token": start_token(pid), "started": time.time()})
 
 
 def _tail_steer(path: Path, steer: queue.Queue[str], done: threading.Event) -> None:
@@ -116,7 +119,7 @@ def send_steer(path: Path, text: str) -> None:
 def main(argv: list[str]) -> int:
     spec = TurnSpec.load(Path(argv[0]))
     pid_path = Path(spec.pid_path) if spec.pid_path else None
-    if pid_path is not None:
+    if pid_path is not None and not pid_path.exists():  # start_host wrote it already
         write_pid_file(pid_path)
     cancel = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

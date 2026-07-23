@@ -633,22 +633,19 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/reload", "/restart", args=("/reload",))
 def _cmd_reload(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Restart RAT in the same project and chat. Refuses while work is running unless `/reload force`."""
-    force = line.split()[-1:] == ["force"]
-    working = ctx.runtime.working_count()
-    jobs = ctx.runtime.running_job_count()
-    if (working or jobs) and not force:
-        print(f"{C_WARN}  not reloading: {working} turn(s) and {jobs} job(s) still running{RESET}")
-        print(f"{C_MUTED}  wait for them, or /reload force (cancels the turns; jobs keep running){RESET}")
+    """Restart RAT in the same project and chat. Running turns live in their own processes: they carry on, and the
+    restarted RAT shows them as working and reports each to its chat."""
+    if line.split()[1:]:
+        print(f"{C_MUTED}  usage: /reload   (restarts RAT; running turns keep going){RESET}")
         return CommandResult()
-    if working:
-        ctx.runtime.cancel_all()
+    working = ctx.runtime.working_count()
     try:
         ctx.engine.store.save_state(ctx.sessions.state)
     except Exception:
         print(f"{C_WARN}  state save failed; not reloading{RESET}")
         return CommandResult()
-    print(f"{C_ACCENT}  reloading RAT…{RESET}")
+    keep = f" · {working} turn(s) keep running" if working else ""
+    print(f"{C_ACCENT}  reloading RAT…{keep}{RESET}")
     if sys.stdout.isatty():
         sys.stdout.write(f"\r\033[K{RESET}\033[?25h")
     sys.stdout.flush()

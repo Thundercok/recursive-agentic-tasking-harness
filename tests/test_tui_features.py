@@ -448,7 +448,9 @@ def test_brainstorm_isolated_subchat_back_and_promote(env_ctx: CommandContext, c
     capsys.readouterr()
 
 
-def test_reload_refuses_while_busy_and_restarts_with_original_argv(env_ctx: CommandContext, monkeypatch, capsys) -> None:
+def test_reload_restarts_while_busy_without_cancelling_and_keeps_original_argv(
+    env_ctx: CommandContext, monkeypatch, capsys
+) -> None:
     import os
     import sys
 
@@ -456,17 +458,15 @@ def test_reload_refuses_while_busy_and_restarts_with_original_argv(env_ctx: Comm
     monkeypatch.setattr(os, "execv", lambda exe, argv: execs.append((exe, argv)))
     cancelled: list[bool] = []
     monkeypatch.setattr(env_ctx.runtime, "cancel_all", lambda *a, **k: cancelled.append(True))
+    monkeypatch.setattr(env_ctx.runtime, "cancel_session", lambda *a, **k: cancelled.append(True))
     monkeypatch.setattr(env_ctx.runtime, "working_count", lambda: 1)
 
-    dispatch_command("/reload", env_ctx)
-    assert "not reloading" in capsys.readouterr().out
-    assert not execs and not cancelled
-
-    dispatch_command("/reload force", env_ctx)
-    assert cancelled and len(execs) == 1
+    dispatch_command("/reload", env_ctx)  # turns run in their own processes and carry on
+    assert len(execs) == 1 and not cancelled
     assert execs[0][1][0] == sys.executable
+    assert "1 turn(s) keep running" in capsys.readouterr().out
 
     execs.clear()
-    monkeypatch.setattr(env_ctx.runtime, "working_count", lambda: 0)
-    dispatch_command("/reload", env_ctx)
-    assert len(execs) == 1
+    dispatch_command("/reload force", env_ctx)  # nothing to force any more
+    assert not execs
+    assert "usage: /reload" in capsys.readouterr().out

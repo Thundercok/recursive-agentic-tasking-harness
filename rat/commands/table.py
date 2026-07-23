@@ -90,7 +90,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/log", "read earlier turns in full (/log N, default 10)"),
     ("/history", "the last 10 runs in every project: verdict, agent, time"),
     ("/clear", "clear the screen"),
-    ("/reload", "restart RAT in this chat (force: cancel running turns)"),
+    ("/reload", "restart RAT in this chat; running turns keep going"),
     ("/settings", "this chat's settings, and the command that changes each"),
     ("/help", "keys, quota details and commands"),
     ("/sleep", "drain active turns, park all chats & exit (/sleep [seconds], alias /park)"),

@@ -782,5 +782,6 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
     )
 
     if sys.stdin.isatty() and sys.stdout.isatty():
+        runtime.adopt()  # turns a /reload or a crash left running carry on here
         return asyncio.run(_run_interactive(ctx))
     return _run_noninteractive(ctx)
