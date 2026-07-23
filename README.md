@@ -116,7 +116,7 @@ bun run dev                 # http://127.0.0.1:3000
 | Remove the `rat` command | `tools/install_rat.sh --uninstall` (it removes only its own launcher). |
 | Start over with no chats, run log, quota readings or router stats | Delete the state folder, `~/.local/state/rat` (or your `RAT_STATE_DIR`). |
 | Forget one project's chats | Delete its folder under `<state dir>/sessions/` (the shell's `/chats` archives one chat at a time). |
-| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ... && git ... branch -D ...` line it printed. For all of them: delete `.rat_worktrees/`, run `git worktree prune`, then `git branch -D` each `rat-task/...` branch. |
+| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ...` line it printed. For all of them: delete `.rat_worktrees/` and run `git worktree prune` (worktrees from older rat versions also left a `rat-task/...` branch: `git branch -D` it). |
 | Remove everything | The above, then delete this checkout. |
 
 ## Develop
@@ -125,6 +125,7 @@ bun run dev                 # http://127.0.0.1:3000
 uv sync                      # rich, prompt-toolkit, jsonschema, pillow, pytest
 uv run python -m pytest -q        # whole suite, one process (same as CI)
 uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
+uvx ruff@0.17.7 check --select E9,F63,F7,F82 rat tests   # the lint CI runs
 bun run lint && bun run test && bun run build
 ```
 
