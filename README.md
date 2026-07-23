@@ -125,7 +125,7 @@ bun run dev                 # http://127.0.0.1:3000
 uv sync                      # rich, prompt-toolkit, jsonschema, pillow, pytest
 uv run python -m pytest -q        # whole suite, one process (same as CI)
 uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
-uvx ruff@0.17.7 check --select E9,F63,F7,F82 rat tests   # the lint CI runs
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811 rat tests   # the lint CI runs
 bun run lint && bun run test && bun run build
 ```
 
