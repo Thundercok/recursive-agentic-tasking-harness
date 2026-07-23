@@ -81,21 +81,19 @@ def test_sub_prefers_cheap_lane_when_agy_installed(tmp_path, monkeypatch):
 
 
 def test_result_delivered_to_parent(tmp_path):
-    from rat.runtime import ExecutionManager
+    from rat.runtime import deliver_subchat_result
 
     store, proj = _store(tmp_path), _proj(tmp_path)
     sub = subchat.create_subchat(store, proj, "c-main", "summarize the log")
-    mgr = ExecutionManager.__new__(ExecutionManager)
-    mgr.engine = SimpleNamespace(store=store)
     outcome = SimpleNamespace(response_text="3 errors in foo.py", result=SimpleNamespace(exit_code=0))
-    mgr._deliver_subchat_result(proj, sub, "↳ summarize the log", outcome, None)
+    deliver_subchat_result(store, proj, sub, "↳ summarize the log", outcome, None)
     turns = store.load_turns(proj, chat_id="c-main")
     assert len(turns) == 1 and turns[0].agent == subchat.SUBCHAT_AGENT
     assert "3 errors in foo.py" in turns[0].response
     assert subchat.load_links(store, proj)[sub]["status"] == "done"
 
     # A normal chat's turn sends nothing anywhere.
-    mgr._deliver_subchat_result(proj, "c-main", "main", outcome, None)
+    deliver_subchat_result(store, proj, "c-main", "main", outcome, None)
     assert len(store.load_turns(proj, chat_id="c-main")) == 1
 
 

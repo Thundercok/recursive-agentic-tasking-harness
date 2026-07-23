@@ -43,6 +43,9 @@ def for_chat(state_dir: Path, project: Path, chat_id: str) -> Iterator[None]:
         _chat.reset(token)
 
 
+OWNER_PID = 0  # a turn host sets this to the shell that started it; 0 means this process
+
+
 def env_vars() -> dict[str, str]:
     ctx = _chat.get()
     if ctx is None:
@@ -51,7 +54,7 @@ def env_vars() -> dict[str, str]:
         "RAT_JOBS_DIR": ctx[0],
         "RAT_JOB_PROJECT": ctx[1],
         "RAT_JOB_CHAT": ctx[2],
-        "RAT_JOB_OWNER": str(os.getpid()),
+        "RAT_JOB_OWNER": str(OWNER_PID or os.getpid()),
     }
 
 

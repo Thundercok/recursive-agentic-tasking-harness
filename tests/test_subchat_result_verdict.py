@@ -11,15 +11,13 @@ from rat.verifier import CheckResult, VerificationReport
 
 
 def _deliver(tmp_path: Path, outcome) -> tuple[str, str]:
-    from rat.runtime import ExecutionManager
+    from rat.runtime import deliver_subchat_result
 
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
     proj = (tmp_path / "p").resolve()
     proj.mkdir()
     sub = subchat.create_subchat(store, proj, "c-main", "fix the parser")
-    mgr = ExecutionManager.__new__(ExecutionManager)
-    mgr.engine = SimpleNamespace(store=store)
-    mgr._deliver_subchat_result(proj, sub, "↳ fix the parser", outcome, None)
+    deliver_subchat_result(store, proj, sub, "↳ fix the parser", outcome, None)
     (turn,) = store.load_turns(proj, chat_id="c-main")
     return turn.response, subchat.load_links(store, proj)[sub]["status"]
 

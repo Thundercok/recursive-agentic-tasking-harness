@@ -6,9 +6,9 @@ import queue
 import re
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal, Union
+from typing import TYPE_CHECKING, Callable, Literal, Union
 
 from rat.automode import AUTO, resolve_mode
 from rat import lifeline
@@ -24,6 +24,9 @@ from rat.intent import expand_file_attachments
 from rat.session import QueuedMessage, SessionConfig, SessionManager, session_key
 from rat.token_diet import expand_surgical_attachments
 from rat.worktree import has_commit
+
+if TYPE_CHECKING:
+    from rat.turn_host import TurnSpec
 
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -160,6 +163,7 @@ class TurnStartedEvent:
     agent: str
     mode: str
     from_queue: bool = False
+    live_steer: bool = False  # the agent reads steer messages while it runs (claude stream-json input)
 
 
 @dataclass(frozen=True)
@@ -244,8 +248,29 @@ class TaskEvent:
     quiet: bool = False  # True when caller already rendered output inline (update activity state only)
 
 
+@dataclass(frozen=True)
+class ProgressEvent:
+    """Live numbers of a running turn for the dock: tokens, step, the line being written, the focus. Never shown in
+    the transcript; empty preview or focus keeps the last one."""
+    session_key: str
+    tokens: int
+    exact: bool
+    step: int
+    preview: str = ""
+    focus: str = ""
+
+
+@dataclass(frozen=True)
+class StepEvent:
+    """A step of the turn's plan started or finished (the dock's step list)."""
+    session_key: str
+    record: "StepRecord"
+
+
 RuntimeEvent = Union[
     TurnStartedEvent,
+    ProgressEvent,
+    StepEvent,
     ToolEvent,
     ParagraphEvent,
     SwitchEvent,
@@ -693,282 +718,77 @@ class ExecutionManager:
         bypass_diet: bool = False,
         bypass_budget: bool = False,
     ) -> None:
+        from rat.turn_host import TurnSpec
+
         skey = session_key(project_dir, chat_id)
-        if cfg.mode == AUTO:  # resolve once so every layer below sees a concrete mode
-            cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
-        recent_t = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=5)
-        has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
-        title = self.engine.store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
-        try:
-            dec = self.engine.choose_agent(
-                prompt=expanded_prompt,
-                preferred=cfg.agent,
-                allow_local_triage=not has_cloud_t,
-            )
-        except (RuntimeError, ValueError) as exc:
-            # No agent CLI, or a pinned lane that is gone: a turn error the UI shows, not a crash of the shell.
-            err = describe_error(exc)
-            with self._lock:
-                held = self._runs.get(skey)
-                if held is not None and held.reserved:
-                    del self._runs[skey]
-                self._last_errors[skey] = err[:80]
-            self.event_queue.put(TurnFinishedEvent(
-                session_key=skey, project_dir=project_dir, chat_id=chat_id, title=title, outcome=None,
-                cancelled=False, error=err, had_streamed_output=False,
-            ))
-            return
+        spec = TurnSpec(
+            project_dir=str(project_dir), chat_id=chat_id, prompt=raw_prompt, expanded_prompt=expanded_prompt,
+            config=asdict(cfg), use_worktree=use_worktree, split=list(split) if split else None,
+            bypass_diet=bypass_diet, bypass_budget=bypass_budget, from_queue=from_queue,
+        )
         with self._lock:
             prev = self._runs.get(skey)
         # A cancel that arrived while the slot was only reserved must reach the real run.
         cancel_ev = prev.cancel_event if prev is not None and prev.reserved else threading.Event()
-        use_live_steer = (
-            dec.agent in ("claude", "claude_code")
-            and os.environ.get("RAT_CLAUDE_STREAM_INPUT", "1") != "0"
-        )
-        steer_q: queue.Queue[str] | None = queue.Queue() if use_live_steer else None
-        run = _ActiveRun(
-            session_key=skey,
-            project_dir=project_dir,
-            chat_id=chat_id,
-            title=title,
-            agent=dec.agent,
-            mode=cfg.mode,
-            cancel_event=cancel_ev,
-            steer_queue=steer_q,
-        )
-        with self._lock:
-            self._last_errors.pop(skey, None)
-            self._runs[skey] = run
+        steer_q: queue.Queue[str] = queue.Queue()
+        run = _ActiveRun(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=chat_id[:8],
+                         agent=cfg.agent or "", mode=cfg.mode, cancel_event=cancel_ev)
 
-        self.event_queue.put(
-            TurnStartedEvent(
-                session_key=skey,
-                project_dir=project_dir,
-                chat_id=chat_id,
-                title=title,
-                prompt=raw_prompt,
-                agent=dec.agent,
-                mode=cfg.mode,
-                from_queue=from_queue,
-            )
-        )
+        def _emit(ev: RuntimeEvent) -> None:
+            if isinstance(ev, TurnStartedEvent):
+                with self._lock:
+                    self._last_errors.pop(skey, None)
+                    run.steer_queue = steer_q if ev.live_steer else None
+                    self._runs[skey] = run
+            self._apply(run, ev)
 
         def _worker() -> None:
-            pbuf = ParagraphBuffer()
-            had_streamed = False
-            outcome: TurnOutcome | None = None
-            err_msg: str | None = None
-
-            def _on_progress(tok_n: int, exact: bool, step_i: int) -> None:
-                with self._lock:
-                    run.last_activity_at = time.monotonic()
-                    run.tokens = tok_n
-                    run.tokens_exact = exact
-                    run.step = step_i
-
-            def _on_tool(
-                step_i: int, verb: str, detail: str, tok_n: int, exact: bool, el: float,
-                ins: int = 0, dels: int = 0,
-            ) -> None:
-                nonlocal had_streamed
-                if cancel_ev.is_set():
-                    return
-                verb = normalize_tool_verb(verb)
-                flushed = pbuf.flush()
-                if flushed:
-                    had_streamed = True
-                    self.event_queue.put(ParagraphEvent(skey, flushed))
-                with self._lock:
-                    run.last_activity_at = time.monotonic()
-                    run.tokens = tok_n
-                    run.tokens_exact = exact
-                    run.step = step_i
-                    run.preview = f"{verb} {detail}".strip() or verb
-                self.event_queue.put(ToolEvent(skey, step_i, verb, detail, tok_n, exact, el, ins=ins, dels=dels))
-
-            def _on_delta(chunk: str) -> None:
-                nonlocal had_streamed
-                if cancel_ev.is_set() or not chunk:
-                    return
-                completed = pbuf.feed(chunk)
-                prev = pbuf.preview_line()
-                with self._lock:
-                    run.last_activity_at = time.monotonic()
-                    if prev:
-                        run.preview = prev
-                for para in completed:
-                    had_streamed = True
-                    self.event_queue.put(ParagraphEvent(skey, para))
-
-            def _on_step(step_id: int, verb: str, h_sum: str, r_det: str, st_state: str, tok_n: int, exact: bool, el: float) -> None:
-                if cancel_ev.is_set():
-                    return
-                norm_v = normalize_tool_verb(verb) if verb and verb != "focus" else verb
-                with self._lock:
-                    run.last_activity_at = time.monotonic()
-                    run.tokens = tok_n
-                    run.tokens_exact = exact
-                    run.step = step_id
-                    if verb == "focus" and h_sum:
-                        run.focus = h_sum
-                        return
-                    status: Literal["running", "done"] = "done" if st_state == "DONE" else "running"
-                    for idx_s, existing in enumerate(run.steps):
-                        if existing.step_id == step_id:
-                            run.steps[idx_s] = StepRecord(
-                                step_id=step_id,
-                                verb=norm_v or existing.verb,
-                                summary=h_sum or existing.summary,
-                                raw_detail=r_det or existing.raw_detail,
-                                status=status,
-                                elapsed=el,
-                            )
-                            break
-                    else:
-                        if verb:
-                            run.steps.append(StepRecord(step_id, norm_v, h_sum, r_det, status, el))
-
-            try:
-                def _on_application_event(event) -> None:
-                    nonlocal had_streamed  # an auto-continue flush streams text too; without this it set a local
-                    data = event.data
-                    if event.type == "delta":
-                        _on_delta(str(data.get("text") or ""))
-                    elif event.type == "progress":
-                        _on_progress(int(data.get("tokens") or 0), bool(data.get("exact")), int(data.get("step") or 0))
-                    elif event.type == "tool":
-                        _on_tool(int(data.get("step") or 0), str(data.get("verb") or ""),
-                                 str(data.get("detail") or ""), int(data.get("tokens") or 0),
-                                 bool(data.get("exact")), float(data.get("elapsed") or 0),
-                                 ins=int(data.get("ins") or 0), dels=int(data.get("dels") or 0))
-                    elif event.type == "switch" and not cancel_ev.is_set():
-                        self.event_queue.put(SwitchEvent(skey, str(data.get("old") or ""), str(data.get("new") or ""),
-                                                         data.get("model"), str(data.get("reason") or "")))
-                    elif event.type == "route" and not cancel_ev.is_set():
-                        r_agent = str(data.get("agent") or "")
-                        r_model = str(data.get("model") or "")
-                        if r_agent:
-                            with self._lock:
-                                run.agent = r_agent
-                            self.event_queue.put(RouteEvent(skey, r_agent, r_model))
-                    elif event.type == "auto_continue" and not cancel_ev.is_set():
-                        flushed = pbuf.flush()
-                        if flushed:
-                            self.event_queue.put(ParagraphEvent(skey, flushed))
-                        self.event_queue.put(
-                            AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1))
-                        )
-                    elif event.type == "step":
-                        _on_step(int(data.get("step_id") or 0), str(data.get("verb") or ""),
-                                 str(data.get("summary") or ""), str(data.get("detail") or ""),
-                                 str(data.get("status") or ""), int(data.get("tokens") or 0),
-                                 bool(data.get("exact")), float(data.get("elapsed") or 0))
-                response = self.application.execute(
-                    ExecutionRequest(
-                        operation="chat_turn", prompt=expanded_prompt, workdir=project_dir,
-                        chat_id=chat_id, state=self.sessions.state, pinned_agent=cfg.agent,
-                        model=cfg.model, effort=cfg.effort, mode=cfg.mode,
-                        bypass_diet=bypass_diet, bypass_budget=bypass_budget, use_worktree=use_worktree,
-                        cancel_event=cancel_ev, steer_queue=steer_q, split=split,
-                    ),
-                    on_event=_on_application_event,
-                )
-                outcome = response.native_result
-                if outcome.worktree_path is not None and outcome.result.diff.strip():
-                    self.sessions.set_last_worktree(
-                        project_dir, chat_id, outcome.worktree_path, outcome.worktree_branch or "", outcome.result.diff
-                    )
-            except Exception as exc:
-                err_msg = describe_error(exc)
-                warn("runtime: turn %s failed", skey)
-            finally:
-                tail = pbuf.flush()
-                if tail and not cancel_ev.is_set():
-                    had_streamed = True
-                    self.event_queue.put(ParagraphEvent(skey, tail))
-
-                cancelled = cancel_ev.is_set()
-                with self._lock:
-                    if self._runs.get(skey) is run:
-                        del self._runs[skey]
-                    if err_msg:
-                        self._last_errors[skey] = err_msg[:80]
-
-                try:  # a failure here must not keep TurnFinishedEvent from the UI
-                    self._deliver_subchat_result(project_dir, chat_id, title, outcome, err_msg, cancelled=cancelled)
-                except Exception:
-                    warn("runtime: subchat result for %s not delivered", skey)
-
-                self.event_queue.put(
-                    TurnFinishedEvent(
-                        session_key=skey,
-                        project_dir=project_dir,
-                        chat_id=chat_id,
-                        title=title,
-                        outcome=outcome,
-                        cancelled=cancelled,
-                        error=err_msg,
-                        had_streamed_output=had_streamed,
-                    )
-                )
-
-                # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
-                # in their own worktree, and a message queued behind it otherwise never started.
-                if (
-                    not cancelled
-                    and err_msg is None
-                    and outcome is not None
-                    and outcome.result.exit_code == 0
-                ):
-                    self.drain_next_queued(project_dir, chat_id)
+            fin = run_turn(spec, _emit, cancel_ev, steer_q, engine=self.engine, sessions=self.sessions,
+                           application=self.application)
+            with self._lock:
+                cur = self._runs.get(skey)
+                if cur is not None and (cur is run or cur is prev):
+                    del self._runs[skey]
+                if fin.error:
+                    self._last_errors[skey] = fin.error[:80]
+            self.event_queue.put(fin)
+            # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
+            # in their own worktree, and a message queued behind it otherwise never started.
+            if not fin.cancelled and fin.error is None and fin.outcome is not None and fin.outcome.result.exit_code == 0:
+                self.drain_next_queued(project_dir, chat_id)
 
         t = threading.Thread(target=lifeline.run_owned(skey, _worker), daemon=True)
         run.thread = t
         t.start()
 
-    def _deliver_subchat_result(
-        self,
-        project_dir: Path,
-        chat_id: str,
-        title: str,
-        outcome: TurnOutcome | None,
-        err_msg: str | None,
-        cancelled: bool = False,
-    ) -> None:
-        """When a subchat's turn ends, add its short result card to the parent as a turn.
+    def _apply(self, run: _ActiveRun, ev: RuntimeEvent) -> None:
+        """Keep `run` (what the dock shows) current from one event of its turn; pass the rest to the UI."""
+        with self._lock:
+            run.last_activity_at = time.monotonic()
+            if isinstance(ev, TurnStartedEvent):
+                run.title, run.agent, run.mode = ev.title, ev.agent, ev.mode
+            elif isinstance(ev, RouteEvent):
+                run.agent = ev.agent
+            elif isinstance(ev, ToolEvent):
+                run.tokens, run.tokens_exact, run.step = ev.tokens, ev.exact, ev.step
+                run.preview = f"{ev.verb} {ev.detail}".strip() or ev.verb
+            elif isinstance(ev, ProgressEvent):
+                run.tokens, run.tokens_exact, run.step = ev.tokens, ev.exact, ev.step
+                run.preview = ev.preview or run.preview
+                run.focus = ev.focus or run.focus
+                return
+            elif isinstance(ev, StepEvent):
+                for i, existing in enumerate(run.steps):
+                    if existing.step_id == ev.record.step_id:
+                        run.steps[i] = ev.record
+                        break
+                else:
+                    run.steps.append(ev.record)
+                return
+            elif isinstance(ev, TurnFinishedEvent):
+                return  # the caller settles the run, then hands this to the UI
+        self.event_queue.put(ev)
 
-        A cancelled subchat gets a card too, or the parent waits for a result that never comes."""
-        from rat import subchat
-        from rat.store import SessionTurn
-
-        store = self.engine.store
-        parent_id = subchat.parent_of(store, project_dir, chat_id)
-        if not parent_id:
-            return
-        ok = not cancelled and err_msg is None and outcome is not None and outcome.result.exit_code == 0
-        text = outcome.response_text if outcome is not None else ""
-        head: str | None = None
-        # The parent's agent trusts this card: a run the verifier rejected or the project check failed is not "done".
-        verdict = getattr(outcome, "verdict", None) if outcome is not None else None
-        chk = getattr(outcome, "check", None) if outcome is not None else None
-        why = ""
-        if verdict is not None and (verdict.status == "rejected" or (chk is not None and not chk.passed)):
-            ok, why = False, verdict.summary
-        if outcome is not None and getattr(outcome.result, "stopped_reason", "") == "turn_cap":
-            ok, head = False, "stopped at its cap"
-        if cancelled:
-            card = subchat.result_card(chat_id, title, "cancelled before it finished", False, head="cancelled")
-        else:
-            body = text or (err_msg or "")
-            card = subchat.result_card(chat_id, title, f"{why}\n\n{body}" if why else body, ok, head=head)
-        task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
-        store.append_turn(
-            project_dir,
-            SessionTurn.make(subchat.SUBCHAT_AGENT, f"/sub {task}".strip(), card, "ok" if ok else "failed"),
-            chat_id=parent_id,
-        )
-        subchat.set_status(store, project_dir, chat_id, "cancelled" if cancelled else ("done" if ok else "failed"))
 
     def cancel_session(self, skey: str, join_timeout: float = 1.5) -> bool:
         with self._lock:
@@ -1099,3 +919,209 @@ class ExecutionManager:
             get_watch_manager().stop_all()
         except Exception:
             warn("runtime: watcher stop_all failed")
+
+
+PROGRESS_EVERY_S = 0.3  # a live preview line at most this often: in a host each event is a line in a file
+
+
+def run_turn(
+    spec: "TurnSpec",
+    emit: Callable[[RuntimeEvent], None],
+    cancel: threading.Event,
+    steer: queue.Queue[str] | None,
+    *,
+    engine: WakeupEngine,
+    sessions: SessionManager,
+    application: RatApplication | None = None,
+) -> TurnFinishedEvent:
+    """One chat turn, start to end, told as events: TurnStarted (unless no agent could be chosen), the live ones,
+    and TurnFinished, which is also returned. The shell runs this on a thread; a turn host runs it in its own
+    process with `emit` writing the event file."""
+    project_dir = Path(spec.project_dir)
+    chat_id = spec.chat_id
+    skey = session_key(project_dir, chat_id)
+    cfg = SessionConfig(**spec.config)
+    split = (spec.split[0], spec.split[1]) if spec.split else None
+    expanded_prompt = spec.expanded_prompt or spec.prompt
+    if cfg.mode == AUTO:  # resolve once so every layer below sees a concrete mode
+        cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
+    store = engine.store
+    recent_t = store.load_turns(project_dir, chat_id=chat_id, limit=5)
+    has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
+    title = store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
+
+    def _finished(outcome: TurnOutcome | None, cancelled: bool, err: str | None, streamed: bool) -> TurnFinishedEvent:
+        fin = TurnFinishedEvent(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=title,
+                                outcome=outcome, cancelled=cancelled, error=err, had_streamed_output=streamed)
+        emit(fin)
+        return fin
+
+    try:
+        dec = engine.choose_agent(prompt=expanded_prompt, preferred=cfg.agent, allow_local_triage=not has_cloud_t)
+    except (RuntimeError, ValueError) as exc:
+        # No agent CLI, or a pinned lane that is gone: a turn error the UI shows, not a crash of the shell.
+        return _finished(None, False, describe_error(exc), False)
+    live_steer = (
+        steer is not None
+        and dec.agent in ("claude", "claude_code")
+        and os.environ.get("RAT_CLAUDE_STREAM_INPUT", "1") != "0"
+    )
+    emit(TurnStartedEvent(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=title,
+                          prompt=spec.prompt, agent=dec.agent, mode=cfg.mode, from_queue=spec.from_queue,
+                          live_steer=live_steer))
+
+    pbuf = ParagraphBuffer()
+    had_streamed = False
+    outcome: TurnOutcome | None = None
+    err_msg: str | None = None
+    live = {"tokens": 0, "exact": False, "step": 0, "at": 0.0}
+
+    def _progress(tokens: int, exact: bool, step: int, preview: str = "", focus: str = "", force: bool = False) -> None:
+        now = time.monotonic()
+        moved = (tokens, exact, step) != (live["tokens"], live["exact"], live["step"])
+        if not (force or focus or now - live["at"] >= PROGRESS_EVERY_S or (moved and not preview)):
+            return
+        live.update(tokens=tokens, exact=exact, step=step, at=now)
+        emit(ProgressEvent(skey, tokens, exact, step, preview=preview, focus=focus))
+
+    def _on_tool(step_i: int, verb: str, detail: str, tok_n: int, exact: bool, el: float,
+                 ins: int = 0, dels: int = 0) -> None:
+        nonlocal had_streamed
+        if cancel.is_set():
+            return
+        verb = normalize_tool_verb(verb)
+        flushed = pbuf.flush()
+        if flushed:
+            had_streamed = True
+            emit(ParagraphEvent(skey, flushed))
+        live.update(tokens=tok_n, exact=exact, step=step_i)
+        emit(ToolEvent(skey, step_i, verb, detail, tok_n, exact, el, ins=ins, dels=dels))
+
+    def _on_delta(chunk: str) -> None:
+        nonlocal had_streamed
+        if cancel.is_set() or not chunk:
+            return
+        completed = pbuf.feed(chunk)
+        prev = pbuf.preview_line()
+        if prev:
+            _progress(int(live["tokens"]), bool(live["exact"]), int(live["step"]), preview=prev)
+        for para in completed:
+            had_streamed = True
+            emit(ParagraphEvent(skey, para))
+
+    def _on_step(step_id: int, verb: str, h_sum: str, r_det: str, st_state: str, tok_n: int, exact: bool,
+                 el: float) -> None:
+        if cancel.is_set():
+            return
+        if verb == "focus":
+            if h_sum:
+                _progress(tok_n, exact, step_id, focus=h_sum)
+            return
+        _progress(tok_n, exact, step_id, force=True)
+        if verb:
+            status: Literal["running", "done"] = "done" if st_state == "DONE" else "running"
+            emit(StepEvent(skey, StepRecord(step_id, normalize_tool_verb(verb), h_sum, r_det, status, el)))
+
+    def _on_application_event(event) -> None:
+        nonlocal had_streamed
+        data = event.data
+        if event.type == "delta":
+            _on_delta(str(data.get("text") or ""))
+        elif event.type == "progress":
+            _progress(int(data.get("tokens") or 0), bool(data.get("exact")), int(data.get("step") or 0))
+        elif event.type == "tool":
+            _on_tool(int(data.get("step") or 0), str(data.get("verb") or ""),
+                     str(data.get("detail") or ""), int(data.get("tokens") or 0),
+                     bool(data.get("exact")), float(data.get("elapsed") or 0),
+                     ins=int(data.get("ins") or 0), dels=int(data.get("dels") or 0))
+        elif event.type == "switch" and not cancel.is_set():
+            emit(SwitchEvent(skey, str(data.get("old") or ""), str(data.get("new") or ""),
+                             data.get("model"), str(data.get("reason") or "")))
+        elif event.type == "route" and not cancel.is_set():
+            r_agent = str(data.get("agent") or "")
+            if r_agent:
+                emit(RouteEvent(skey, r_agent, str(data.get("model") or "")))
+        elif event.type == "auto_continue" and not cancel.is_set():
+            flushed = pbuf.flush()
+            if flushed:
+                had_streamed = True
+                emit(ParagraphEvent(skey, flushed))
+            emit(AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1)))
+        elif event.type == "step":
+            _on_step(int(data.get("step_id") or 0), str(data.get("verb") or ""),
+                     str(data.get("summary") or ""), str(data.get("detail") or ""),
+                     str(data.get("status") or ""), int(data.get("tokens") or 0),
+                     bool(data.get("exact")), float(data.get("elapsed") or 0))
+
+    try:
+        response = (application or RatApplication(engine)).execute(
+            ExecutionRequest(
+                operation="chat_turn", prompt=expanded_prompt, workdir=project_dir,
+                chat_id=chat_id, state=sessions.state, pinned_agent=cfg.agent,
+                model=cfg.model, effort=cfg.effort, mode=cfg.mode,
+                bypass_diet=spec.bypass_diet, bypass_budget=spec.bypass_budget, use_worktree=spec.use_worktree,
+                cancel_event=cancel, steer_queue=steer if live_steer else None, split=split,
+            ),
+            on_event=_on_application_event,
+        )
+        outcome = response.native_result
+        if outcome.worktree_path is not None and outcome.result.diff.strip():
+            sessions.set_last_worktree(
+                project_dir, chat_id, outcome.worktree_path, outcome.worktree_branch or "", outcome.result.diff
+            )
+    except Exception as exc:
+        err_msg = describe_error(exc)
+        warn("runtime: turn %s failed", skey)
+    tail = pbuf.flush()
+    if tail and not cancel.is_set():
+        had_streamed = True
+        emit(ParagraphEvent(skey, tail))
+    cancelled = cancel.is_set()
+    try:  # a failure here must not keep TurnFinishedEvent from the UI
+        deliver_subchat_result(store, project_dir, chat_id, title, outcome, err_msg, cancelled=cancelled)
+    except Exception:
+        warn("runtime: subchat result for %s not delivered", skey)
+    return _finished(outcome, cancelled, err_msg, had_streamed)
+
+
+def deliver_subchat_result(
+    store,
+    project_dir: Path,
+    chat_id: str,
+    title: str,
+    outcome: TurnOutcome | None,
+    err_msg: str | None,
+    cancelled: bool = False,
+) -> None:
+    """When a subchat's turn ends, add its short result card to the parent as a turn.
+
+    A cancelled subchat gets a card too, or the parent waits for a result that never comes."""
+    from rat import subchat
+    from rat.store import SessionTurn
+
+    parent_id = subchat.parent_of(store, project_dir, chat_id)
+    if not parent_id:
+        return
+    ok = not cancelled and err_msg is None and outcome is not None and outcome.result.exit_code == 0
+    text = outcome.response_text if outcome is not None else ""
+    head: str | None = None
+    # The parent's agent trusts this card: a run the verifier rejected or the project check failed is not "done".
+    verdict = getattr(outcome, "verdict", None) if outcome is not None else None
+    chk = getattr(outcome, "check", None) if outcome is not None else None
+    why = ""
+    if verdict is not None and (verdict.status == "rejected" or (chk is not None and not chk.passed)):
+        ok, why = False, verdict.summary
+    if outcome is not None and getattr(outcome.result, "stopped_reason", "") == "turn_cap":
+        ok, head = False, "stopped at its cap"
+    if cancelled:
+        card = subchat.result_card(chat_id, title, "cancelled before it finished", False, head="cancelled")
+    else:
+        body = text or (err_msg or "")
+        card = subchat.result_card(chat_id, title, f"{why}\n\n{body}" if why else body, ok, head=head)
+    task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
+    store.append_turn(
+        project_dir,
+        SessionTurn.make(subchat.SUBCHAT_AGENT, f"/sub {task}".strip(), card, "ok" if ok else "failed"),
+        chat_id=parent_id,
+    )
+    subchat.set_status(store, project_dir, chat_id, "cancelled" if cancelled else ("done" if ok else "failed"))

@@ -26,6 +26,36 @@ def agent_bins(tmp_path, monkeypatch):
 
 
 import pytest  # noqa: E402
+import sys  # noqa: E402
+
+FAKE_CLAUDE = """#!{py}
+import sys, json, os
+if "--version" in sys.argv:
+    print("2.0.0 (Claude Code)"); sys.exit(0)
+a = sys.argv[1:]
+sid = a[a.index("--session-id") + 1] if "--session-id" in a else "unsaved-123"  # claude reports an id either way
+text = "ok"
+if "--input-format" in a:  # live steering: the prompt, then any steer message, arrive as JSON lines on stdin
+    json.loads(sys.stdin.readline())
+    if os.environ.get("FAKE_CLAUDE_WAIT_STEER"):
+        text = "steered: " + json.loads(sys.stdin.readline())["message"]["content"]
+print(json.dumps({{"type": "result", "subtype": "success", "session_id": sid, "result": text,
+                  "usage": {{"input_tokens": 5, "output_tokens": 3}}}}), flush=True)
+"""
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """A `claude` script on PATH that answers "ok" at once (or "steered: <msg>" with FAKE_CLAUDE_WAIT_STEER=1, after
+    one steer message); returns its path."""
+    monkeypatch.setenv("RAT_CLAUDE_HELPERS", "0")
+    bindir = tmp_path / "_fake_claude"
+    bindir.mkdir()
+    exe = bindir / "claude"
+    exe.write_text(FAKE_CLAUDE.format(py=sys.executable))
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return str(exe)
 
 
 @pytest.fixture(autouse=True)
