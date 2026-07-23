@@ -1,6 +1,6 @@
 # RAT overhaul: design
 
-Date: 2026-12-24. Status: **draft, awaits the user's approval.** Plan: [2026-12-24-overhaul.md](../plans/2026-12-24-overhaul.md).
+Date: 2026-12-24. Status: **approved on 2026-12-24.** Plan: [2026-12-24-overhaul.md](../plans/2026-12-24-overhaul.md).
 
 ## In one line
 
