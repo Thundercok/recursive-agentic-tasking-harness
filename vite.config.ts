@@ -9,6 +9,16 @@ export default defineConfig({
     port: 3000,
     allowedHosts: true,
     hmr: false,
+    fs: {
+      // The dev server's root is this checkout. Beyond Vite's defaults (first four), keep the Python code, server
+      // code, tests, tooling and the Web Desk's own state files (.rat_workspace.json holds every thread and note)
+      // from being served: RAT_API_TOKEN guards /api only, not these.
+      deny: [
+        '.env', '.env.*', '*.{crt,pem}', '**/.git/**',
+        '.rat_*', '**/.rat_*/**', '.venv/**', 'rat/**', 'server/**', 'server.ts', 'tests/**', 'tools/**',
+        'docs/**', '*.py', '*.lock', 'pyproject.toml', 'uv.lock', 'package-lock.json',
+      ],
+    },
   },
   build: {
     outDir: 'dist-web',
@@ -17,9 +27,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (id.includes('/pdfjs-dist/') || id.includes('\\pdfjs-dist\\')) {
-            return 'vendor-pdf';
-          }
           if (id.includes('/lucide-react/') || id.includes('\\lucide-react\\')) {
             return 'vendor-icons';
           }
