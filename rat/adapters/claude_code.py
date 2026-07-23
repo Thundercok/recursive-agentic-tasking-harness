@@ -232,8 +232,8 @@ def _mcp_args(workdir: Path) -> list[str]:
     return args
 
 EXPLORE_HINT = (
-    "To explore code, prefer the Grep, Glob and Read tools over Bash grep/sed/cat/ls/find: "
-    "their output is smaller. Read a file with offset/limit when you only need part of it."
+    "Send every look-up you can already name in one message: several Read/Grep/Glob calls at once, "
+    "or one Bash command. Read only the lines you need."
 )
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from rat.bench import default_bench_agents, format_bench_report, run_bench
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
+from rat.lanes import lane_name
 from rat.pastes import collapse
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 from rat.ui import _print_color_diff
@@ -127,7 +128,7 @@ def _cmd_replay(line: str, ctx: CommandContext) -> CommandResult | None:
     raw = _load_raw_payload(turn.raw_path)
     v_col = C_OK if turn.verdict == "verified" else (C_WARN if turn.verdict == "low" else C_ERROR)
     tok_s = f"{turn.tokens:,} tok" if turn.tokens else "tokens n/a"
-    print(f"\n{BOLD}Replay · Turn {idx}/{len(turns)}{RESET}  {C_ACCENT}{turn.agent}{RESET} · {v_col}{turn.verdict}{RESET} · {C_MUTED}{tok_s} · {turn.timestamp}{RESET}")
+    print(f"\n{BOLD}Replay · Turn {idx}/{len(turns)}{RESET}  {C_ACCENT}{lane_name(turn.agent)}{RESET} · {v_col}{turn.verdict}{RESET} · {C_MUTED}{tok_s} · {turn.timestamp}{RESET}")
     print(f"{C_MUTED}" + ("─" * 78) + f"{RESET}")
 
     injected = str((raw or {}).get("task") or turn.prompt)

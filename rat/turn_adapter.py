@@ -8,6 +8,7 @@ from typing import Callable
 from rat.adapters import AgyAdapter, get_adapter
 from rat.adapters.base import AgentResult, Budget
 from rat.config import WakeupConfig
+from rat.models import default_effort_for_model
 from rat.turn_budget import claude_default_effort, claude_default_model
 
 _CLAUDE = ("claude", "claude_code")
@@ -30,6 +31,8 @@ def resolve_model_effort(
         and os.environ.get("RAT_ALLOW_ROUTINE_OPUS", "0").strip().lower() in ("0", "false", "no", "off", "")
     ):
         eff_model = "sonnet"
+    if effort == "auto":  # nobody picked one: Claude goes by the task's tier, other lanes by the model's own
+        effort = None if agent in _CLAUDE else default_effort_for_model(agent, eff_model)
     if not effort and agent in _CLAUDE:
         effort = claude_default_effort(tier or None)
     return eff_model, effort

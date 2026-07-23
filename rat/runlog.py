@@ -47,6 +47,7 @@ class RunLogEntry:
     tree_id: str = ""  # the /tree run the call belongs to; "" for a chat turn
     node_id: str = ""  # its node in that tree
     parent_id: str = ""  # that node's parent; "" for the root
+    effort: str = ""  # effort level the lane ran at; "" when none was sent, or the row predates this field
 
     def with_timestamp(self) -> RunLogEntry:
         if self.timestamp:

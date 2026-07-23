@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from rat.lanes import lane_name
 from rat.log import warn
 from rat.pastes import collapse
 from rat.commands import (
@@ -376,8 +377,8 @@ async def _lane_drift_gate(ctx: CommandContext) -> bool:
     if not turns:
         return True
     last = turns[-1]
-    last_agent = str(getattr(last, "agent", "") or "")
-    if not last_agent or last_agent in ("handoff", "subchat") or last_agent == cfg.agent:
+    last_agent = lane_name(str(getattr(last, "agent", "") or ""))
+    if not last_agent or last_agent in ("handoff", "subchat") or last_agent == lane_name(cfg.agent):
         return True
     last_model = str(getattr(last, "model", "") or "")
     last_label = f"{last_agent} · {last_model}" if last_model else last_agent

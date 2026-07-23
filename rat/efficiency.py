@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from rat.lanes import lane_name
 from rat.runlog import RunLogEntry
 
 
@@ -91,7 +92,7 @@ def format_report(rep: EfficiencyReport) -> str:
     for name, s in sorted(rep.by_lane.items(), key=lambda kv: -kv[1].calls):
         done = f"{100.0 * s.completed / s.completion_known:>5.0f}%" if s.completion_known else f"{'-':>6}"
         avg = s.seconds / s.calls if s.calls else 0.0
-        lines.append(f"{name:<12} {s.calls:>5} {done} {s.actual_tokens:>11,} {s.est_tokens:>9,} {avg:>7.1f}")
+        lines.append(f"{lane_name(name):<12} {s.calls:>5} {done} {s.actual_tokens:>11,} {s.est_tokens:>9,} {avg:>7.1f}")
     if rep.recent:
         lines.append("")
         lines.append("recent calls (why this lane):")
@@ -100,5 +101,5 @@ def format_report(rep: EfficiencyReport) -> str:
             role = "" if e.role in ("", "primary") else f" [{e.role}]"
             why = e.route_reason or "no reason recorded"
             done = "ok" if e.completed else ("-" if e.completed is None else "failed")
-            lines.append(f"  {e.agent}{role} · tier {tier} · {done} · {why}")
+            lines.append(f"  {lane_name(e.agent)}{role} · tier {tier} · {done} · {why}")
     return "\n".join(lines)

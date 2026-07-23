@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from rat import notify
+from rat.lanes import lane_name
 from rat.route_control import format_switch_line
 from rat.engine import WakeupEngine, _plain_stdout_fallback
 
@@ -511,7 +512,7 @@ class ShellEventView:
         """The lane that answered this chat's last turn ("" for a new chat)."""
         if turns is None:
             turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
-        return str(turns[-1].agent) if turns else ""
+        return lane_name(str(turns[-1].agent or "")) if turns else ""
 
     def enter_session(
         self,
@@ -563,7 +564,7 @@ class ShellEventView:
                         write_fn(f"\n{render_reply_ansi(clean_resp, cwd=project_dir)}")
                     v = turns[-1].verdict  # a failed turn was shown with a green tick too
                     icon = f"{C_OK}✓" if v == "verified" else (f"{C_WARN}◐" if v == "low" else f"{C_ERROR}✕")
-                    write_fn(f"\n  {icon}{RESET} {C_TEXT}{turns[-1].agent}{RESET}  {C_MUTED}{v}{RESET}")
+                    write_fn(f"\n  {icon}{RESET} {C_TEXT}{lane_name(turns[-1].agent)}{RESET}  {C_MUTED}{v}{RESET}")
         elif show_recap:
             last_turns = self.engine.store.load_turns(project_dir, chat_id=chat_id, limit=1)
             if cleared and last_turns and last_turns[-1].response.strip():
@@ -574,15 +575,16 @@ class ShellEventView:
                 write_fn(f"\n{C_MUTED}  ▸ {_fit_plain(ask_line, cols - 5)}{RESET}")
                 body = strip_internal_tags(parse_ask(last.response)[0]) or last.response
                 write_fn(f"\n{_tail_for_screen(render_reply_ansi(body, cwd=project_dir))}")
-                write_fn(f"  {C_MUTED}{last.agent} · {last.verdict} · (/log history){RESET}")
+                write_fn(f"  {C_MUTED}{lane_name(last.agent)} · {last.verdict} · (/log history){RESET}")
             elif last_turns and last_turns[-1].response.strip():
                 cols = shutil.get_terminal_size((100, 24)).columns
                 first_ln = reply_preview(last_turns[-1].response)[0]
                 if first_ln:
-                    head, tail = f"  ↳ last ({last_turns[-1].agent}): ", "  (/log history)"
+                    who = lane_name(last_turns[-1].agent)
+                    head, tail = f"  ↳ last ({who}): ", "  (/log history)"
                     # the reply gives way, never the hint: the line is one row at any width (it wrapped at 80)
                     recap = _fit_plain(first_ln, max(8, min(86, cols - 1 - _vis_len(head) - _vis_len(tail))))
-                    write_fn(f"  {C_MUTED}↳ last ({last_turns[-1].agent}):{RESET} {C_TEXT}{recap}{RESET}  {C_MUTED}(/log history){RESET}")
+                    write_fn(f"  {C_MUTED}↳ last ({who}):{RESET} {C_TEXT}{recap}{RESET}  {C_MUTED}(/log history){RESET}")
 
         last_lane = self._last_lane(project_dir, chat_id, last_turns)
         if last_lane and cfg.agent and cfg.agent != last_lane and not self.runtime.is_running(skey):

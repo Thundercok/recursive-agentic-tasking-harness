@@ -8,6 +8,7 @@ from rat.pastes import collapse
 from rat.commands.helpers import _browse_folders, _browse_items, _browse_step, _fzf_pick, _short_cwd_for, _pick_effort, _pick_mode, _pick_model
 from rat.commands.registry import interactive
 from rat.commands.types import CommandContext, CommandResult
+from rat.lanes import lane_name
 from rat.ledger import StateEvent
 from rat.picker import inline_agent_palette_async, inline_multiselect_async, inline_select_async
 from rat.session import SessionConfig, session_key
@@ -321,7 +322,7 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
         print(f"{C_MUTED}  no archived chats in this project{RESET}")
         return
     items = [
-        (c.chat_id, f"  {_pad(c.title, 36)}  {C_MUTED}{c.turns}t · {c.last_agent or '—'} · {c.chat_id}{RESET}")
+        (c.chat_id, f"  {_pad(c.title, 36)}  {C_MUTED}{c.turns}t · {lane_name(c.last_agent) or '—'} · {c.chat_id}{RESET}")
         for c in arch
     ]
     cid, _ = await inline_select_async(f"archived chats ({len(arch)})", items)
@@ -358,7 +359,7 @@ async def pick_archived_chat_async(ctx: CommandContext) -> None:
     if act == "log":
         turns = store.load_turns(ctx.cwd, chat_id=cid, limit=5)
         for n, t in enumerate(turns, 1):
-            print(f"\n{C_MUTED}── archived {title[:24]} · turn {n}/{len(turns)} · {t.agent} ──{RESET}")
+            print(f"\n{C_MUTED}── archived {title[:24]} · turn {n}/{len(turns)} · {lane_name(t.agent)} ──{RESET}")
             print(f"{C_ACCENT}❯{RESET} {BOLD}{collapse(t.prompt).strip()}{RESET}")
             print(render_markdown_ansi(t.response.strip() or "_(no response)_"))
 
@@ -426,7 +427,7 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
     items.extend([
         ("__MODE__", f"  ⚙ mode       [{cfg.mode}]  — build vs read-only plan/architect/ask"),
         ("__MODEL__", f"  ⚙ model      [{cur_model}]  — pin model override"),
-        ("__EFFORT__", f"  ⚙ effort     [{cfg.effort}]  — low / medium / high / xhigh / max"),
+        ("__EFFORT__", f"  ⚙ effort     [{cfg.effort}]  — auto / low / medium / high / xhigh / max"),
     ])
 
     picked, _ = _fzf_pick("switch agent or setting", items, hint="/route claude sonnet high")
@@ -459,6 +460,7 @@ def pick_agent_or_setting(ctx: CommandContext) -> None:
         if not peff:
             return
         set_model_effort(ctx.sessions.state, cfg.agent, cfg.model, peff)
+        ctx.sessions.state.effort = peff
         new_cfg = SessionConfig(cfg.agent, cfg.model, cfg.mode, peff)
     else:
         return

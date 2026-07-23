@@ -123,7 +123,7 @@ def _dock_route_row(agent: str | None, model: str | None, mode: str, effort: str
     if model:
         bits.append(f"{C_TEXT}{model}{RESET}")
     bits.append(f"{C_ACCENT}{mode}{RESET}")
-    bits.append(f"{C_TEXT}{effort}{RESET}")
+    bits.append(f"{C_TEXT}{'auto effort' if effort == 'auto' else effort}{RESET}")
     row = f" {C_MUTED}·{RESET} ".join(bits)
     if not pinned and reason:
         row += f"  {C_MUTED}({reason}){RESET}"

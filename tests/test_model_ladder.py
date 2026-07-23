@@ -66,10 +66,14 @@ def test_big_profile_runs_each_tier_on_its_rung_up_to_the_ceiling() -> None:
     assert ml.plan_turn(replace(ON, ceiling=2), "complex").model == "gemini-4-neon-high"
 
 
-def test_pinned_model_is_the_ceiling_not_the_floor() -> None:
+def test_a_turn_starts_on_the_pinned_model_and_never_climbs_past_it() -> None:
     p = ml.plan_turn(replace(ON, ceiling=2), "complex", "agy-gemini", "gemini-4-neon-medium")
     assert p.model == "gemini-4-neon-medium" and p.ceiling == 1
-    assert ml.plan_turn(ON, "light", "agy-gemini", "gemini-4-neon-high").model == "gemini-4-neon-low"
+    assert ml.plan_turn(ON, "light", "agy-gemini", "gemini-4-neon-high").model == "gemini-4-neon-high"
+    for tier in ml.TIERS:  # the pin wins over the cheap first rung and over a lower ceiling
+        for model in ("haiku", "sonnet", "opus"):
+            p = ml.plan_turn(SMALL, tier, "claude", model)
+            assert (p.model, p.rung) == (model, p.ceiling) and "pinned" in p.reason
     assert ml.plan_turn(replace(ON, kept_rung=2, ceiling=2), "complex", None, "neon-medium").model == "gemini-4-neon-medium"
     # a pinned ladder lane with no model leaves the ceiling to the settings
     assert ml.plan_turn(replace(ON, ceiling=1), "complex", "agy-gemini", None).ceiling == 1
@@ -320,15 +324,31 @@ def test_engine_routes_by_rung_and_caps_the_turn(tmp_path: Path, monkeypatch) ->
     work = _work(tmp_path)
     st = eng.store.load_state()
     ml.save_ladder(eng.store, work, "c", ON)
-    eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini", model="gemini-4-neon-high")
+    eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini")
     first = calls[-1]
     assert (first["agent"], first["model"]) == ("agy-gemini", "gemini-4-neon-medium")  # the default ceiling
     assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 15
     assert first["call_meta"]["route_reason"].startswith("ladder neon-medium")
     assert ml.escalate_instruction() not in first["prompt"]  # at the ceiling there is nowhere to climb
     ml.save_ladder(eng.store, work, "c", replace(ON, ceiling=2))
-    eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini", model="gemini-4-neon-high")
+    eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini")
     assert calls[-1]["model"] == "gemini-4-neon-high"
+
+
+def test_a_pinned_model_runs_first_and_is_not_told_to_escalate(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    eng = _engine(tmp_path, monkeypatch, [{}, {"exit": 1, "text": "boom"}], calls)
+    work = _work(tmp_path)
+    st = eng.store.load_state()
+    ml.save_ladder(eng.store, work, "c", SMALL)
+    eng.execute_chat_turn("add a --dry-run flag to cli.py", work, "c", st, pinned_agent="claude", model="sonnet")
+    assert [c["model"] for c in calls] == ["sonnet"]
+    assert ml.escalate_instruction() not in calls[0]["prompt"]
+    notes: list[tuple] = []
+    eng.execute_chat_turn("now rename it", work, "c", st, pinned_agent="claude", model="sonnet",
+                          on_switch=lambda *a: notes.append(a))
+    assert [c["model"] for c in calls] == ["sonnet", "sonnet"]  # a failed run does not climb past the pin
+    assert "sonnet is the model you pinned (/model)" in notes[-1][3]  # /ladder top cannot lift a pin
 
 
 def test_escalate_climbs_one_rung_in_the_same_turn_and_keeps_it(tmp_path: Path, monkeypatch) -> None:
@@ -430,6 +450,8 @@ def test_ladder_command_and_table(tmp_path: Path, capsys) -> None:
     assert any(name == "/ladder" for name, _ in SLASH_COMMANDS)
     text = ml.format_settings(replace(SMALL, ceiling=2, kept_rung=1), "claude")
     assert text.startswith("ladder small") and "opus*" in text and "kept on sonnet" in text
+    pinned = ml.format_settings(replace(SMALL, kept_rung=1), "claude", "opus")
+    assert "opus (pinned)" in pinned and "haiku" not in pinned and "climbs" not in pinned and "kept" not in pinned
     assert "asks" not in text
     assert json.dumps(ml.LadderSettings().__dict__["caps"])  # caps stay JSON-able
     ctx = _ctx(tmp_path, "claude", None)

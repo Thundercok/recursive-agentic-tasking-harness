@@ -7,6 +7,7 @@ from pathlib import Path
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone, tzinfo
 
+from rat.lanes import lane_name
 from rat.runlog import RunLogEntry
 
 # Lanes whose logged `tokens` is the last call's context window, not the run's burn.
@@ -41,7 +42,7 @@ def summarize(entries: list[RunLogEntry], days: int = 7, now: datetime | None = 
             unpriced += 1
             continue
         runs += 1
-        by_day[day][e.model or f"{e.agent} (default)"] += e.cost_usd
+        by_day[day][e.model or f"{lane_name(e.agent)} (default)"] += e.cost_usd
     total = sum(v for m in by_day.values() for v in m.values())
     return {"by_day": {d: dict(m) for d, m in sorted(by_day.items())}, "total": total, "runs": runs, "unpriced": unpriced}
 
@@ -175,15 +176,15 @@ def format_lane_tier(s: dict, days: int, tokens_per_pct: dict[str, int] | None =
         else:
             pct = f"{d['billable'] / tpp[lane]:.1f}%" + ("+" if d["billable_runs"] < d["runs"] else "")
         tok = "-" if lane in _CONTEXT_LANES else f"{d['tokens']:,}"  # a Claude run's `tokens` is its context size
-        lines.append(f"  {lane:12} {tier:8} {d['runs']:>5} {tok:>11} {pct:>9}")
+        lines.append(f"  {lane_name(lane):12} {tier:8} {d['runs']:>5} {tok:>11} {pct:>9}")
     lines.append("  ~% of wk = billable tokens (cache reads at 0.1x) / tokens-per-1%; RAT turns only, not IDE or CLI sessions;"
                  " + = some older rows lack billable tokens; - = context size, not burn (see below)")
     if claude_share:
         parts = " | ".join(f"{m} {v['share']:.0%} ({v['runs']} runs)" for m, v in claude_share.items())
-        lines.append(f"  claude_code burn by model: {parts}  (weighted by CLI-reported cost)")
+        lines.append(f"  claude burn by model: {parts}  (weighted by CLI-reported cost)")
     now = time.time() if now is None else now
     for lane, w in (windows or {}).items():
-        lines.append(f"  {lane:12} {_window(w['h5_used'], w['h5_reset'], now, '5h', '%H:%M')} | "
+        lines.append(f"  {lane_name(lane):12} {_window(w['h5_used'], w['h5_reset'], now, '5h', '%H:%M')} | "
                      f"{_window(w['d7_used'], w['d7_reset'], now, '7d', '%a %H:%M')}")
     return "\n".join(lines)
 

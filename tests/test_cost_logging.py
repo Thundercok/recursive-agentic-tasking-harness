@@ -218,7 +218,7 @@ def test_claude_share_and_window_in_lane_report(tmp_path: Path) -> None:
 
     s = summarize_lane_tier(rows, 7, now=now_dt, tz=timezone.utc)
     out = format_lane_tier(s, 7, windows=cw, now=now_ts, claude_share=share)
-    assert "claude_code" in out and "$" not in out
+    assert "  claude       ?" in out and "claude burn by model" in out and "claude_code" not in out and "$" not in out
     assert "opus 75% (1 runs) | sonnet 25% (1 runs)" in out
     assert "5h 79% used, resets" in out and "7d 40% used" in out
 

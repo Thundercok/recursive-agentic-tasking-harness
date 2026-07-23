@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+from rat.lanes import lane_name
+
 BUILTIN_AGY_MODELS: tuple[tuple[str, str], ...] = (
     ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
     ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
@@ -241,17 +243,17 @@ def resolve_agy_model_and_effort(
 
 def model_effort_key(agent: str | None, model: str | None) -> str:
     """Stable key for per-model reasoning effort preferences."""
-    return f"{agent or 'auto'}:{model or 'default'}"
+    return f"{lane_name(agent) or 'auto'}:{model or 'default'}"
 
 
 def default_effort_for_model(agent: str | None, model: str | None, fallback: str = "medium") -> str:
-    """Infer a sensible default effort from a model slug's tier suffix, else `fallback`."""
+    """The effort in a model slug's tier suffix, else `fallback` (which may be "auto": nobody picked one)."""
     if model:
         low = model.strip().lower()
         for sfx in _TIER_SUFFIXES:
             if low.endswith(sfx):
                 return sfx[1:]
-    return fallback if fallback in _TIER_ORDER else "medium"
+    return fallback if fallback in ("auto", *_TIER_ORDER) else "medium"
 
 
 def get_model_effort(state, agent: str | None, model: str | None, fallback: str = "medium") -> str:
@@ -265,10 +267,13 @@ def get_model_effort(state, agent: str | None, model: str | None, fallback: str 
 
 
 def set_model_effort(state, agent: str | None, model: str | None, effort: str) -> None:
-    """Save `effort` for `(agent, model)` on `state` (caller persists via `store.save_state`)."""
+    """Save `effort` for `(agent, model)` on `state`; "auto" forgets it (caller persists via `store.save_state`)."""
     eff = effort.strip().lower()
-    if eff not in _TIER_ORDER:
+    if eff != "auto" and eff not in _TIER_ORDER:
         return
     me = dict(getattr(state, "model_efforts", None) or {})
-    me[model_effort_key(agent, model)] = eff
+    if eff == "auto":
+        me.pop(model_effort_key(agent, model), None)
+    else:
+        me[model_effort_key(agent, model)] = eff
     state.model_efforts = me

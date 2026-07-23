@@ -8,6 +8,8 @@ sonnet-low, sonnet-medium. Two profiles:
   that, a failed run or a failed project check reruns the task one rung up inside the same turn, with a one-line
   notice. One climb per task. The rung it reached is kept for the chat until the topic changes.
 
+A pinned model overrides both: every turn runs on it, and nothing climbs. The cheap rung is for unpinned chats.
+
 The ceiling (default: rung 1, sonnet) is the only limit; a signal at the ceiling becomes a notice, not a question.
 Every rung gets a per-turn token cap and a model-call cap that the adapters enforce live.
 
@@ -126,11 +128,11 @@ def rung_by_name(name: str, lane: str | None = None) -> int | None:
     return None
 
 
-def pinned_ceiling(lane: str | None, model: str | None) -> tuple[bool, int | None]:
-    """Whether a session pin leaves the ladder in charge, and the ceiling the pin sets.
+def pinned_rung(lane: str | None, model: str | None) -> tuple[bool, int | None]:
+    """Whether a session pin leaves the ladder in charge, and the rung it pins.
 
     No pin: ladder on (`agy-gemini`), settings decide. A pinned lane with its own ladder (`agy-gemini`, `agy-claude`,
-    `claude`) uses that lane's ladder. A pinned model on that ladder is the ceiling. Any other pin turns the ladder off."""
+    `claude`) uses that lane's ladder. A pinned model on that ladder is the rung. Any other pin turns the ladder off."""
     ln = canonical(lane) if lane else ""
     md = (model or "").strip().lower()
     if ln and ln not in LANE_LADDERS:
@@ -154,18 +156,21 @@ def plan_turn(
     """The rung for one turn, or None when the ladder is off or the pin is outside it. Never asks.
 
     big: the tier's rung. small: rung 0, except complex tasks and learned bypass tiers, which start on their rung.
-    A rung kept from an earlier climb in this chat is the floor. Everything stops at the ceiling."""
+    A rung kept from an earlier climb in this chat is the floor. Everything stops at the ceiling.
+    A pinned model is the rung and the ceiling: the user chose it, so neither the profile nor the ceiling moves it."""
     if not settings.enabled:
         return None
-    applies, pin_ceiling = pinned_ceiling(lane, model)
+    applies, pin = pinned_rung(lane, model)
     if not applies:
         return None
     rungs = ladder_for_lane(lane)
     top = len(rungs) - 1
     tier = tier if tier in TIER_RUNG else "routine"
-    ceiling = max(0, min(top, min(settings.ceiling, pin_ceiling) if pin_ceiling is not None else settings.ceiling))
+    ceiling = max(0, min(top, settings.ceiling if pin is None else pin))
     target = min(TIER_RUNG[tier], ceiling)
-    if settings.profile == "small" and tier != "complex" and tier not in bypass_tiers:
+    if pin is not None:
+        rung, reason = ceiling, "pinned model"
+    elif settings.profile == "small" and tier != "complex" and tier not in bypass_tiers:
         rung, reason = 0, "small profile: start on the cheap rung"
     elif settings.profile == "small" and tier != "complex":
         rung, reason = target, f"{tier}: learned bypass of rung 0"
@@ -344,11 +349,13 @@ def forget_rung(store, project_dir: Path, chat_id: str) -> None:
         save_ladder(store, project_dir, chat_id, replace(cur, kept_rung=None))
 
 
-def format_settings(s: LadderSettings, lane: str | None = None) -> str:
+def format_settings(s: LadderSettings, lane: str | None = None, model: str | None = None) -> str:
     if not s.enabled:
         return "ladder off · /ladder big (each task on its tier's rung) · /ladder small (cheap first, climbs on its own)"
     rungs = ladder_for_lane(lane)
+    pin = pinned_rung(lane, model)[1]
     shown = " → ".join(f"{r.label}{'*' if i == s.ceiling else ''}" for i, r in enumerate(rungs) if i <= s.ceiling)
     caps = " · ".join(f"{t} {s.caps.get(t, 0) // 1000}k" for t in TIERS)
-    kept = f" · kept on {rung_label(lane, s.kept_rung)}" if s.kept_rung is not None else ""
-    return f"ladder {s.profile}: {shown} · climbs without asking · turn caps {caps} · ≤{s.max_model_calls} model calls{kept}"
+    kept = f" · kept on {rung_label(lane, s.kept_rung)}" if s.kept_rung is not None and pin is None else ""
+    shown = f"{shown} · climbs without asking" if pin is None else f"{rungs[pin].label} (pinned)"
+    return f"ladder {s.profile}: {shown} · turn caps {caps} · ≤{s.max_model_calls} model calls{kept}"

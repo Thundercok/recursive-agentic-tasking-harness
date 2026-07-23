@@ -30,7 +30,7 @@ def prompt_label(title: str, mode: str, effort: str | None, *, key: str) -> str:
     Mode and effort come first only when they are not the defaults ('plan · …', 'auto·high · …')."""
     title = _fit_plain(" ".join(title.split()) or "new chat", PROMPT_NAME_COLS)
     head = ""
-    if effort and effort != _DEFAULT.effort:
+    if effort and effort not in ("auto", _DEFAULT.effort):
         head = f"{MODE_STYLES.get(mode, C_OK)}{mode}·{effort}{RESET}{C_MUTED} · {RESET}"
     elif mode != _DEFAULT.mode:
         head = f"{MODE_STYLES.get(mode, C_OK)}{mode}{RESET}{C_MUTED} · {RESET}"

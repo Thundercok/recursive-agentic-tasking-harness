@@ -44,7 +44,7 @@ WHAT = {
     "RAT_ALLOW_ROUTINE_OPUS": "`1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`.",
     "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI.",
     "RAT_FAIL_STREAK": "Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off.",
-    "RAT_EXPLORE_HINT": "`0` drops the hint that asks Claude to prefer Grep/Glob/Read over shell commands.",
+    "RAT_EXPLORE_HINT": "`0` drops the hint that asks Claude to send its look-ups together.",
     "RAT_GITHUB": "`0` stops adding GitHub context (via `gh`) to prompts.",
     "RAT_IMG_PREVIEW": "Inline image preview in the terminal; `0` turns it off.",
     "RAT_LADDER": "`big` or `small` turns on the model ladder without `/ladder`.",

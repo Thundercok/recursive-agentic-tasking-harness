@@ -30,7 +30,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/engine.py` |
-| `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to prefer Grep/Glob/Read over shell commands. | `rat/adapters/claude_code.py` |
+| `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to send its look-ups together. | `rat/adapters/claude_code.py` |
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |
 | `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/engine.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |

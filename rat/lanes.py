@@ -54,6 +54,12 @@ def canonical(name: str) -> str:
     return ALIASES.get(key, key)
 
 
+def lane_name(agent: str | None) -> str | None:
+    """The one name an agent is saved, compared and shown under (runs log the adapter's own, `claude_code`).
+    None or "" (auto) stays as it is."""
+    return canonical(agent) if agent else agent
+
+
 def quota_pool(agent: str | None, model: str | None = None) -> str | None:
     """Which usage limit a turn draws from: "claude" (Claude Code), "agy-claude" or "agy-gemini" (Antigravity counts
     Claude and Gemini models apart, so the model decides), or None for lanes without one (ollama, codex)."""

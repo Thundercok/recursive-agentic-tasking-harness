@@ -11,6 +11,7 @@ from rat.commands.helpers import _short_cwd_for, typed_path
 from rat.ui.theme import _pad
 from rat.commands.pickers import chat_items, pick_project
 from rat.commands.types import CommandContext, CommandResult
+from rat.lanes import lane_name
 from rat.ledger import StateEvent, replay_ledger
 from rat.runlog import read_entries
 from rat.session import session_key
@@ -416,7 +417,7 @@ def _cmd_observe(line: str, ctx: CommandContext) -> CommandResult | None:
         for offset, t in enumerate(turns):
             p_txt = visible_controls(" ".join(collapse(t.prompt).split()))[:100]
             r_txt = visible_controls(" ".join(collapse(t.response).split()))[:140]
-            agent_tag = f" ({t.agent})" if t.agent else ""
+            agent_tag = f" ({lane_name(t.agent)})" if t.agent else ""
             print(f"  {C_ACCENT}#{start_idx + offset}{RESET}{C_MUTED}{agent_tag}{RESET} > {p_txt}")
             if r_txt:
                 print(f"    {r_txt}")
@@ -1101,7 +1102,7 @@ def _cmd_log(line: str, ctx: CommandContext) -> CommandResult | None:
     count = len(all_turns) if arg == "all" else (int(arg) if arg else 10)
     first = max(0, len(all_turns) - count) + 1
     for n, t in enumerate(all_turns[first - 1 :], start=first):
-        print(f"\n{C_MUTED}── turn {n}/{len(all_turns)} · {t.agent} · {t.verdict} ──{RESET}")
+        print(f"\n{C_MUTED}── turn {n}/{len(all_turns)} · {lane_name(t.agent)} · {t.verdict} ──{RESET}")
         print(f"{BOLD}{C_ACCENT}>{RESET} {BOLD}{collapse(t.prompt).strip()}{RESET}")
         print(render_reply_ansi(t.response.strip() or "_(no response)_", cwd=ctx.cwd))
     return CommandResult()
@@ -1114,5 +1115,5 @@ def _cmd_h(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_MUTED}  no runs logged yet{RESET}")
     for e in entries:
         ic = f"{C_OK}✓{RESET}" if e.verdict == "verified" else (f"{C_WARN}◐{RESET}" if e.verdict == "low" else f"{C_ERROR}✕{RESET}")
-        print(f"  {ic} {e.task_id:<24} {e.agent:<11} {e.seconds:>5.1f}s  {C_MUTED}{e.timestamp}{RESET}")
+        print(f"  {ic} {e.task_id:<24} {lane_name(e.agent) or '':<11} {e.seconds:>5.1f}s  {C_MUTED}{e.timestamp}{RESET}")
     return CommandResult()

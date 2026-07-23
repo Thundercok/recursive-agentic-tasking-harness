@@ -65,10 +65,11 @@ def _cmd_ladder(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line[len("/ladder"):].strip().lower().split()
     store, cwd, chat = ctx.engine.store, ctx.cwd, ctx.chat_id
     cur = model_ladder.load_ladder(store, cwd, chat)
-    lane = ctx.sessions.get_config(cwd, chat).agent
+    pinned = ctx.sessions.get_config(cwd, chat)
+    lane = pinned.agent
     new = None
     if not parts:
-        print(f"{C_ACCENT}  {model_ladder.format_settings(cur, lane)}{RESET}")
+        print(f"{C_ACCENT}  {model_ladder.format_settings(cur, lane, pinned.model)}{RESET}")
         print(f"{C_MUTED}  {_LADDER_USAGE}{RESET}")
         return CommandResult()
     head, rest = parts[0], parts[1:]
@@ -92,7 +93,7 @@ def _cmd_ladder(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_ERROR}  usage: {_LADDER_USAGE}{RESET}")
         return CommandResult()
     model_ladder.save_ladder(store, cwd, chat, new)
-    print(f"{C_ACCENT}  {model_ladder.format_settings(new, lane)}{RESET}")
+    print(f"{C_ACCENT}  {model_ladder.format_settings(new, lane, pinned.model)}{RESET}")
     return CommandResult()
 
 
@@ -212,7 +213,8 @@ def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     args = line[len("/route"):].split()
     if not args:
-        ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id), cfg.agent)
+        ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id),
+                                              cfg.agent, cfg.model)
         print(route_control.format_route_status(cfg.agent, cfg.model, cfg.mode, cfg.effort, ladder))
         return CommandResult()
     change = route_control.parse_route_args(args, tuple(EFFORT_LEVELS))
@@ -235,6 +237,7 @@ def _cmd_route(line: str, ctx: CommandContext) -> CommandResult | None:
     model = change.model if change.set_model else cfg.model
     if change.effort:
         set_model_effort(ctx.sessions.state, lane, model, change.effort)
+        ctx.sessions.state.effort = change.effort
         effort = change.effort
     else:
         effort = get_model_effort(ctx.sessions.state, lane, model, cfg.effort)

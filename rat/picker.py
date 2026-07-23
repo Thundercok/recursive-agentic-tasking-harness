@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -15,12 +16,13 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from rat.engine import WakeupEngine
+from rat.lanes import lane_name
 from rat.models import get_model_effort, list_ollama_models, set_model_effort
 from rat.session import SessionConfig, SessionManager
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_RULE, C_WARN, RESET, REVERSE
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+_EFFORTS: tuple[str, ...] = ("auto", "low", "medium", "high", "xhigh", "max")
 _MODES: tuple[str, ...] = ("auto", "build", "plan", "architect", "ask")
 
 
@@ -555,12 +557,19 @@ async def inline_agent_palette_async(
     cwd: Path,
     chat_id: str,
 ) -> SessionConfig | None:
-    """Unified 1-screen inline palette: Runtime/Model + Mode (Tab) + Effort (←/→)."""
+    """Unified 1-screen inline palette: Runtime/Model + Mode (Tab) + Effort (←/→). Opens on the chat's own model."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
 
+    from rat.ui.theme import _fit, _vis_len
+
     cur = sessions.get_config(cwd, chat_id)
     probed = {r.name: r for r in engine.probe_runtimes()}
+
+    def _empty(name: str | None) -> bool:
+        """No quota left in one of the lane's windows (under half a percent shows as 0%)."""
+        r = probed.get(name)
+        return r is not None and any(v is not None and v < 0.5 for v in (r.d7_rem, r.h5_rem))
 
     def _status_tag(name: str) -> str:
         r = probed.get(name)
@@ -568,11 +577,11 @@ async def inline_agent_palette_async(
             return ""
         if not r.available:
             return f" {C_ERROR}[not installed]{RESET}" if not r.binary else f" {C_ERROR}[unsupported]{RESET}"
-        if not r.healthy:
-            return f" {C_WARN}[low · {r.note.removeprefix('quota low ').strip('()') or r.note}]{RESET}"
-        if r.d7_rem is not None:
-            return f" {C_MUTED}· {r.d7_rem:.0f}% 7d left{RESET}"
-        return ""
+        windows = [(v, w) for v, w in ((r.d7_rem, "7d"), (r.h5_rem, "5h")) if v is not None]
+        if not windows:
+            return "" if r.healthy else f" {C_WARN}· {r.note}{RESET}"
+        left, win = windows[0] if r.healthy else min(windows, key=lambda x: x[0])  # low: the window that stops you
+        return f" {C_MUTED if r.healthy else C_WARN}· {left:.0f}% {win} left{RESET}"
 
     entries: list[tuple[tuple[str | None, str | None], str]] = [
         ((None, None), f"auto          {C_MUTED}smart triage (sticky coding chat + local Q&A){RESET}"),
@@ -595,14 +604,19 @@ async def inline_agent_palette_async(
 
     seen_pairs = {pair for pair, _ in entries}
     for ag_k, rec_list in (sessions.state.recent_models or {}).items():
+        ag_k = lane_name(ag_k)
         for rm in rec_list:
             if (ag_k, rm) not in seen_pairs:
                 seen_pairs.add((ag_k, rm))
                 entries.append(((ag_k, rm), f"{ag_k:<13} {rm} {C_MUTED}(recent){RESET}"))
 
+    here = (cur.agent, cur.model)
+    if here not in seen_pairs:  # a typed model id: without its own row, Enter switched the chat to auto
+        entries.insert(1, (here, f"{cur.agent or 'auto':<13} {cur.model}"))
+
     entries = [(pair, lbl + (_status_tag(pair[0]) if pair[0] in probed else "")) for pair, lbl in entries]
     _off = lambda pair: pair[0] in probed and not probed[pair[0]].available  # noqa: E731
-    entries.sort(key=lambda e: _off(e[0]))  # stable: usable lanes first, uninstalled last
+    entries.sort(key=lambda e: (_off(e[0]), _empty(e[0][0])))  # stable: usable lanes, empty ones, uninstalled last
 
     entries.append((("__CUSTOM__", "__CUSTOM__"), f"custom...     {C_MUTED}type model id for active lane{RESET}"))
 
@@ -612,22 +626,20 @@ async def inline_agent_palette_async(
         pair: get_model_effort(sessions.state, pair[0], pair[1], fallback_eff)
         for pair, _ in entries
     }
-    efforts_map[(cur.agent, cur.model)] = fallback_eff
+    efforts_map[here] = fallback_eff
     dirty_efforts: set[tuple[str | None, str | None]] = set()
     state: dict[str, object] = {
         "query": "",
         "idx": 0,
         "mode": cur.mode if cur.mode in _MODES else "build",
     }
-    for i, (pair, _lbl) in enumerate(entries):
-        if pair == (cur.agent, cur.model):
-            state["idx"] = i
-            break
+    home = next(i for i, (pair, _lbl) in enumerate(entries) if pair == here)
+    state["idx"] = home
 
     def _current_pair() -> tuple[str | None, str | None]:
         vis = _filtered()
         if not vis:
-            return (cur.agent, cur.model)
+            return here
         idx = max(0, min(int(state["idx"]), len(vis) - 1))
         return vis[idx][0]
 
@@ -661,31 +673,31 @@ async def inline_agent_palette_async(
             idx = 0
         ef = efforts_map.get(vis[idx][0], fallback_eff) if vis else fallback_eff
 
-        header = (
-            f"  {C_RULE}{'─' * 68}{RESET}\n"
+        room = shutil.get_terminal_size((80, 24)).columns - 1  # a row that reaches the edge wraps and breaks the redraw
+        header = f"  {C_RULE}{'─' * min(68, room - 2)}{RESET}\n" + _fit(
             f"  {C_ACCENT}switch{RESET} {C_MUTED}▸{RESET}  "
             f"mode: {C_WARN}[{m}]{RESET} {C_MUTED}(Tab){RESET}  ·  "
             f"effort: {C_ARCH}[{ef}]{RESET} {C_MUTED}(←/→){RESET}  ·  "
-            f"filter: {q}{REVERSE} {RESET}"
-        )
+            f"filter: {q}{REVERSE} {RESET}", room)
         lines = [header]
         if not vis:
             lines.append(f"  {C_MUTED}  no matches{RESET}")
         else:
             max_vis = 11
-            start = max(0, idx - max_vis + 1) if idx >= max_vis else 0
+            start = max(0, min(idx - max_vis // 2, len(vis) - max_vis))  # centred: the lane's other models show too
             for offset, (pair, lbl) in enumerate(vis[start : start + max_vis]):
                 real_i = start + offset
-                cur_mark = "*" if pair == (cur.agent, cur.model) else " "
+                cur_mark = "*" if pair == here else " "
                 row_ef = efforts_map.get(pair)
                 ef_tag = f" {C_MUTED}[{row_ef}]{RESET}" if row_ef and pair[0] != "__CUSTOM__" else ""
+                lbl = _fit(lbl, room - 4 - _vis_len(ef_tag))
                 if real_i == idx:
                     lines.append(f"  {BOLD}{C_ACCENT}▸{RESET}{cur_mark}{BOLD}{lbl}{RESET}{ef_tag}")
                 else:
                     lines.append(f"   {cur_mark}{lbl}{ef_tag}")
             q_line = _quota_line_for(vis[idx][0])
             if q_line:
-                lines.append(f"  {C_RULE}└{RESET} {q_line}")
+                lines.append(_fit(f"  {C_RULE}└{RESET} {q_line}", room))
         return ANSI("\n".join(lines))
 
     kb = KeyBindings()
@@ -751,7 +763,7 @@ async def inline_agent_palette_async(
         q = str(state["query"])
         if q:
             state["query"] = q[:-1]
-            state["idx"] = 0
+            state["idx"] = 0 if state["query"] else home
             ev.app.invalidate()
 
     @kb.add("<any>")

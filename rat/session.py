@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat.jsonio import atomic_write_json, file_lock
+from rat.lanes import lane_name
 from rat.log import warn
 from rat.store import WakeupState, WorkspaceStore, project_slug
 
@@ -156,7 +157,7 @@ class SessionManager:
                 c = cfgs.get(chat_id)
             if isinstance(c, dict):
                 return SessionConfig(
-                    agent=c.get("agent"),
+                    agent=lane_name(c.get("agent")),
                     model=c.get("model"),
                     mode=str(c.get("mode") or "build"),
                     effort=str(c.get("effort") or "medium"),
@@ -165,26 +166,29 @@ class SessionManager:
                 agent=self.state.pinned_agent,
                 model=self.state.pinned_model,
                 mode=str(self.state.mode or "auto"),
-                effort=str(self.state.effort or "medium"),
+                effort=str(self.state.effort or "auto"),
             )
 
     def set_config(self, project_dir: Path, chat_id: str, config: SessionConfig, *, as_default: bool = True) -> None:
-        """Set one chat's config; as_default also makes it what new chats start on (off for /sub, /brainstorm)."""
+        """Set one chat's config; as_default also makes it what new chats start on (off for /sub, /brainstorm).
+        The effort becomes the default only when this call changes it: a mode switch in an old chat must not."""
         with self._lock:
+            old_effort = self.get_config(project_dir, chat_id).effort
             skey = session_key(project_dir, chat_id)
             cfgs = dict(self.state.session_configs or {})
             cfgs[skey] = {
-                "agent": config.agent,
+                "agent": lane_name(config.agent),
                 "model": config.model,
                 "mode": config.mode,
                 "effort": config.effort,
             }
             self.state.session_configs = cfgs
             if as_default:
-                self.state.pinned_agent = config.agent
+                self.state.pinned_agent = lane_name(config.agent)
                 self.state.pinned_model = config.model
                 self.state.mode = config.mode
-                self.state.effort = config.effort
+                if config.effort != old_effort:
+                    self.state.effort = config.effort
             self.store.save_state(self.state)
 
     # ── Independent per-session composer drafts ─────────────────────────────
@@ -252,7 +256,7 @@ class SessionManager:
                 project=resolved,
                 chat_id=chat_id,
                 prompt=prompt,
-                agent=cfg.agent,
+                agent=lane_name(cfg.agent),
                 model=cfg.model,
                 mode=cfg.mode,
                 effort=cfg.effort,

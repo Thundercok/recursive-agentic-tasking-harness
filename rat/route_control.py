@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from rat.lanes import lane_name
 from rat.style import BOLD, C_ACCENT, C_MUTED, C_TEXT, RESET
 
 USAGE = "/route [auto | <lane> [model|default] [effort] | <effort> | history [N]]"
@@ -67,6 +68,7 @@ def parse_history_count(args: list[str], default: int = 10) -> int:
 
 def format_switch_line(old: str, new: str, model: str | None = None, reason: str = "") -> str:
     """One dim line printed live when a turn moves to another lane."""
+    old, new = lane_name(old), lane_name(new)
     target = f"{new} · {model}" if model else new
     why = f" {C_MUTED}({reason}){RESET}" if reason else ""
     return f"  {C_MUTED}⇄ switching {old} →{RESET} {BOLD}{C_ACCENT}{target}{RESET}{why}"
@@ -82,5 +84,5 @@ def format_route_history(rows, n: int) -> str:
         when = (r.timestamp or "")[5:16].replace("T", " ")
         role = "" if r.role == "primary" else f" {C_ACCENT}[{r.role}]{RESET}"
         why = f" {C_MUTED}{r.route_reason}{RESET}" if r.route_reason else ""
-        out.append(f"  {C_MUTED}{when}{RESET} {C_TEXT}{r.agent:<12}{RESET} {r.model or 'lane default'}{role}{why}")
+        out.append(f"  {C_MUTED}{when}{RESET} {C_TEXT}{lane_name(r.agent) or '':<12}{RESET} {r.model or 'lane default'}{role}{why}")
     return "\n".join(out)

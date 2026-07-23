@@ -231,6 +231,7 @@ class WakeupEngine:
             raw_out = turn_log.log_agent_call(
                 self.cfg, self.store, task_id=task_id, agent=agent, prompt=prompt, workdir=workdir, res=res,
                 verdict=verdict, resp_text=resp_text, budget=b, eff_model=eff_model, meta=dict(call_meta or {}),
+                effort=effort,
             )
 
             # Never silently discard generated changes in an isolated worktree.
@@ -319,7 +320,9 @@ class WakeupEngine:
         lane = out.result.agent_name
         if offer.kind == "at_ceiling":
             if notify is not None:
-                notify(lane, lane, None, f"{offer.reason} · {offer.from_label} is this chat's ceiling (/ladder top)")
+                pinned_model = kwargs.get("model") or (args[3] if len(args) >= 4 else None)
+                limit = "the model you pinned (/model)" if pinned_model else "this chat's ceiling (/ladder top)"
+                notify(lane, lane, None, f"{offer.reason} · {offer.from_label} is {limit}")
             return replace(out, ladder_offer=None)
         chat_id = str(args[0] if args else kwargs.get("chat_id") or "default")
         try:

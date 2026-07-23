@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from rat.engine import WakeupEngine
+from rat.lanes import lane_name
 from rat.outcomes import TurnOutcome
 from rat.runtime import ToolEvent
 from rat.worktree import git_toplevel
@@ -289,7 +290,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
     else:
         icon = f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}"
     effort = out.effort if out.effort != _DEFAULT_EFFORT else ""
-    head = " · ".join(x for x in (res.agent_name, out.model, effort, _took(res.wall_seconds)) if x)
+    head = " · ".join(x for x in (lane_name(res.agent_name), out.model, effort, _took(res.wall_seconds)) if x)
     line = f"{icon} {C_TEXT}{head}{RESET}"
     if chk is not None and chk.passed:
         line += f"{C_TEXT} · {C_OK}check passed{RESET}"
@@ -298,7 +299,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
     elif out.triaged_local:
         line += f" {C_MUTED}(local){RESET}"
     if prev and any(prev) and prev != (res.agent_name, out.model, out.effort):
-        line += f" {C_WARN}⇄ was {' · '.join(x for x in prev if x)}{RESET}"
+        line += f" {C_WARN}⇄ was {' · '.join(x for x in (lane_name(prev[0]), *prev[1:]) if x)}{RESET}"
     lines = [_fit(line, cols)]
     files = diff_file_stats(res.diff) if res.diff.strip() else []
     if files:

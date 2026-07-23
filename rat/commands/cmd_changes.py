@@ -7,6 +7,7 @@ import subprocess
 from rich.markdown import Markdown
 
 from rat.commands.types import CommandContext, CommandResult
+from rat.lanes import lane_name
 from rat.ui.text import diff_stats
 from rat.runtime import format_step_phrase
 from rat.session import session_key
@@ -242,7 +243,7 @@ def _why_details(turn, ctx: CommandContext) -> None:
     for d in turn.denied:
         target = " ".join(str(d.get("target") or f"{d.get('action', 'tool')} (target not reported)").split())
         print(f"{C_ERROR}  × blocked: {target}{RESET} {C_MUTED}→ /allow{RESET}")
-    ran = " · ".join(x for x in (turn.agent, turn.model, f"{row.seconds:.0f}s" if row else "") if x)
+    ran = " · ".join(x for x in (lane_name(turn.agent), turn.model, f"{row.seconds:.0f}s" if row else "") if x)
     print(f"{C_MUTED}  ran on   {ran}{RESET}")
     if turn.tokens:
         cached = f" · {min(100, 100 * (turn.cache_read_tokens or 0) // turn.tokens)}% cached" if turn.cache_read_tokens else ""

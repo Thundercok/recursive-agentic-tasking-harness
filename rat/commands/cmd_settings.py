@@ -409,28 +409,73 @@ def _cmd_mode_shortcut(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult(inline_prompt=rest.strip() or None)
 
 
+_NO_EFFORT_LANES = ("codex", "gemini", "ollama")  # their CLI takes no effort level
+
+
+def _effort_view(ctx: CommandContext) -> str:
+    """What this chat's effort means: a bar per task size, from the same rule a turn uses, and what the ladder does."""
+    from rat import model_ladder
+    from rat.lanes import canonical, lane
+    from rat.models import resolve_agy_model_and_effort
+    from rat.turn_adapter import resolve_model_effort
+    from rat.ui.dock import _bar
+    from rat.ui.layout import screen
+
+    cfg, store = ctx.sessions.get_config(ctx.cwd, ctx.chat_id), ctx.engine.store
+    auto = cfg.effort == "auto"
+    ln = canonical(cfg.agent or "claude")
+
+    def level(tier: str) -> str:
+        """The bar for the level a `tier` turn is sent, "" when its lane or model has none."""
+        model, eff = resolve_model_effort(store.cfg, cfg.agent or "claude", cfg.model, cfg.effort,
+                                          lambda: ctx.engine._cheap_agy_model(), task_tier=tier)
+        asked = eff
+        if ln.startswith("agy"):  # the level is part of the model's name, and a model may lack the one asked for
+            slug = resolve_agy_model_and_effort(model or lane(ln).default_model, eff)[0] or ""
+            eff = next((e for e in EFFORT_LEVELS if slug.endswith(f"-{e}")), "")
+        if ln in _NO_EFFORT_LANES or eff == "":
+            return ""
+        if eff not in EFFORT_LEVELS:
+            return eff or "left to the claude CLI"
+        bar = _bar((EFFORT_LEVELS.index(eff) + 1) / len(EFFORT_LEVELS), C_ACCENT)
+        return f"{bar}  {eff}" + (f" · this model's closest to {asked}" if eff != asked else "")
+
+    routine, complex_ = level("routine"), level("complex")
+    if not routine:
+        rows = [("", f"{cfg.model or cfg.agent} has no effort levels")]
+    elif routine == complex_:
+        rows = [("every task", routine)]
+    else:
+        rows = [("routine", routine), ("complex", complex_)]
+    if model_ladder.plan_turn(model_ladder.load_ladder(store, ctx.cwd, ctx.chat_id), "routine", cfg.agent, cfg.model):
+        rows.append(("ladder", "goes by the task too" if auto else "ignores your pick, goes by the task"))
+    return screen("Effort", rows, note=f"{cfg.effort} · {cfg.model}" if cfg.model else cfg.effort,
+                  hint="on Claude; other lanes use their model's own level" if auto and not cfg.agent else "")
+
+
 @command("/effort", args=("/effort",))
 def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
     parts = line.split(maxsplit=1)
     if len(parts) < 2:
+        print(_effort_view(ctx))
         picked_ef = _pick_effort(cfg.effort)
         if not picked_ef:
             return CommandResult()
         new_ef = picked_ef
     else:
         val = parts[1].strip().lower()
-        if val not in EFFORT_LEVELS:
-            print(f"{C_WARN}  unknown effort `{val}` (choose: {', '.join(EFFORT_LEVELS)}){RESET}")
+        if val not in ("auto", *EFFORT_LEVELS):
+            print(f"{C_WARN}  unknown effort `{val}` (choose: auto, {', '.join(EFFORT_LEVELS)}){RESET}")
             return CommandResult()
         new_ef = val
     from rat.models import set_model_effort
 
     set_model_effort(ctx.sessions.state, cfg.agent, cfg.model, new_ef)
+    ctx.sessions.state.effort = new_ef  # a pick is what new chats start on, even when this chat already had it
     ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, cfg.mode, new_ef))
     _invalidate_toolbar_cache()
-    m_lbl = f" ({cfg.model})" if cfg.model else ""
-    print(f"{C_ACCENT}  effort ▸ {new_ef}{m_lbl}{RESET}")
+    print(_effort_view(ctx))
     return CommandResult()
 
 
@@ -573,7 +618,8 @@ def _cmd_settings(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat import model_ladder
 
     cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
-    ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id), cfg.agent)
+    ladder = model_ladder.format_settings(model_ladder.load_ladder(ctx.engine.store, ctx.cwd, ctx.chat_id),
+                                          cfg.agent, cfg.model)
     rounds = auto_continue_rounds()
     rows = [
         ("agent", cfg.agent or "auto (triage on)", "/agent"),

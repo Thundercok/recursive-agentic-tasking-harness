@@ -232,7 +232,7 @@ def _arg_choices(cmd: str) -> tuple[str, ...]:
 
     lanes = ("auto", *(ln.name for ln in LANES if ln.pickable))
     return {
-        "/mode": tuple(m for m, _ in AGENT_MODES), "/effort": EFFORT_LEVELS, "/agent": lanes, "/a": lanes,
+        "/mode": tuple(m for m, _ in AGENT_MODES), "/effort": ("auto", *EFFORT_LEVELS), "/agent": lanes, "/a": lanes,
         "/route": lanes, "/race": (), "/dock": ("compact", "full"), "/turbo": _ON_OFF, "/assist": _ON_OFF,
         "/lean": _ON_OFF, "/diet": ("on", "off", "reset"), "/check": ("run", "last", "off"),
         "/budget": ("off", "mode", "lane"), "/queue": ("add", "steer", "run", "rm", "clear"),
@@ -411,7 +411,7 @@ def _pick_mode(cur_mode: str) -> str | None:
 
 
 def _pick_effort(cur_effort: str) -> str | None:
-    eff_items = [(e, f"{'▸ ' if cur_effort == e else '  '}{e}") for e in EFFORT_LEVELS]
+    eff_items = [(e, f"{'▸ ' if cur_effort == e else '  '}{e}") for e in ("auto", *EFFORT_LEVELS)]
     picked, _ = _fzf_pick("reasoning effort", eff_items, hint="/effort high")
     return picked
 

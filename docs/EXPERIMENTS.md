@@ -13,6 +13,8 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 | 12-15 | Model ladder on Hydrogen low / Carbon medium / Carbon high | Replaced | Carbon is never worth its cost; Hydrogen only wins at the cheap, low-score end | Neon low / medium / high on `agy-gemini` |
 | 12-15 | Hard stop at about 30 model calls, then ask | **Not built** | The long runs are not stuck, an ask gets answered "go on", and people start a new chat when something is really wrong or the work is done. Turn limits never helped much | Needs an automatic action, not a question |
 | 12-18 | Web Desk as a full workbench: debug terminal, Ask/Translate (Agent-P), Notes, Documents/PDF reader, prepaid meter, web token-diet ledger, vitals and evolve drawers | Cut | Too much upkeep for a front end friends only need for chat, run output and settings | Desk keeps chat, runs, history, status and settings; removed code is in `~/github/_archive/rat-desk-cut-20261218` |
+| 12-25 | Start new `agy` chats without the warm process, to hit the prompt cache | Dropped | 4 live chats on Gemini Helium, 2 warm and 2 normal: no cache hit in any. In the logs Helium never reused it for a new chat (78 of 78). Normal runs that log only a run total look cached but may not be | Launch mode unchanged. Untested on Neon, Carbon and Hydrogen; ceiling about 4% of the `agy-gemini` lane |
+| 12-25 | Attach the code around a search hit automatically, to save Claude's follow-up read | **Not built** | Replayed on 2,005 logged searches: the attached code covered the next read in 2-8% of cases, and the net was a loss in all 18 settings (-0.6% to -10% of the Claude lane) | Look-ups that could have been sent together are 2.7% of the lane |
 | earlier | `/tree` real task: "Extend `common` with `http.server` JSON helpers" | Root failed | `max_replans=1` was used up by one leaf failure; the tree never went deeper than one level; the replan split 4 ways | Nested-split tests added (`tests/test_recursive.py`); the real task is **not re-run yet** |
 
 ## Long turns: what the data says
@@ -46,9 +48,9 @@ Per-token rates fitted from the logs: Sonnet 5.5 is about $4/M cache write, $0.1
 
 - ~~Handle the over-1-hour resume~~: already done by `cold_reset` in `context_controller.py`; the $15 was pre-feature runs.
 - **Fix the cache TTL assumption** for the Claude lane (300 s in `context_controller.py`; the data says at least 1 hour).
-- **Check output and thinking tokens** (18–23% of spend): is `--effort` set, and could a lower default cut them?
+- **Check output and thinking tokens** (18–23% of spend). Checked 2026-12-25: hidden thinking is 6.7% of Claude spend at list prices (Dec 8-23, exact `thinking_tokens`), more than half of it on Opus. Ladder turns (83% of Claude spend, Dec 19-23) already ran light/routine work at `low`; other shell turns sent the chat's own effort (`medium` unless changed). Fixed 2026-12-25, see Default effort. What a lower effort saves is still unknown.
 - **Mask old tool output:** weak here. It targets re-reads, which are cheap, and only the 22% that comes from in-run growth. Rewriting earlier context also forces cache writes at 40x the read price. The research that reports large savings ([paper](https://arxiv.org/abs/2508.21433)) is not measured on Anthropic's cached pricing.
-- **Steer the shell exploration:** nudge Bash `grep`/`sed`/`cat` toward the Read and Grep tools, whose output is smaller.
+- ~~Steer the shell exploration~~ toward the Read and Grep tools: tried, mostly ignored, replaced 2026-12-25 (see Explore hint below).
 - **Find out why `tempotec-v1-multitool` loops so much.**
 - **Subagent cost:** no source we found measures whether helpers lower or raise cache cost. Measure from the usage block.
 
@@ -67,8 +69,8 @@ Not a bug. A `/trim` sat between the two Claude turns (`trim_chat` clears the co
 ## Cost controls (untested in real runs)
 
 - **Turn-cap reset (removed 2026-12-22):** a cap stop used to clear the conversation id, so the automatic `continue` landed in a fresh thread that had forgotten the task (31 tasks looped 6+ times, Dec 15-22). A cap stop now keeps the thread and continues once (`RAT_AUTO_CONTINUE`, default 1).
-- **Explore hint:** Claude turns get a system-prompt line preferring Grep/Glob/Read over Bash `grep`/`sed`/`cat`. `RAT_EXPLORE_HINT=0` turns it off.
-- **Default effort:** unset Claude turns run at `medium` (`RAT_CLAUDE_DEFAULT_EFFORT`; `cli` restores the CLI default). Check `/cost` after a few days.
+- **Explore hint (reworded 2026-12-25):** Claude turns get a system-prompt line asking for all look-ups in one message. `RAT_EXPLORE_HINT=0` turns it off. The old line, prefer Grep/Glob/Read over Bash, was mostly ignored: 81-89% of look-ups on Dec 17-19 still used the shell. Before: about 5% of steps sent more than one call. If that has not risen after 200 Claude runs, remove the hint.
+- **Default effort:** a chat where nobody picked an effort is on `auto`: Claude runs light/routine turns at `low` and the rest at `medium` (`RAT_CLAUDE_DEFAULT_EFFORT`; `cli` restores the CLI default). A picked effort wins; `/effort auto` undoes it. From 2026-12-25 the run log has each call's `effort`. After 200 routine Claude runs outside the ladder, compare `low` with `medium` on cost and verified rate; go back to `medium` if the verified rate drops.
 - **Failure streak (tempotec loop):** 3 failed turns in a row (non-zero exit or a rejected verdict; a "low" verdict is not a failure) on one stateful lane clear its conversation id, so retries stop re-reading a long failing thread. `RAT_FAIL_STREAK=N` sets the count, `0` turns it off. The streak is kept in `fail_streaks.json` in the state dir, so it survives a restart.
 - **Reset log:** every cap or streak reset appends a row to `~/.local/state/rat/resets.jsonl` (`task_id` matches the `runlog.jsonl` row, `reason` is `fail_streak` or `lost_session`; rows before 2026-12-22 may say `turn_cap`). Compare the cost of the turns after a reset with the ones before.
 

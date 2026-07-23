@@ -15,6 +15,7 @@ from pathlib import Path
 from rat.pastes import collapse
 from rat.config import WakeupConfig, load_config
 from rat.jsonio import atomic_write_json, file_lock, jsonl_lines, merge3, read_json_dict, tail_lines
+from rat.lanes import lane_name
 from rat.log import warn
 from rat.quota_store import QuotaCache
 
@@ -24,7 +25,7 @@ class WakeupState:
     last_project: str | None = None
     pinned_agent: str | None = None
     pinned_model: str | None = None
-    effort: str = "medium"
+    effort: str = "auto"  # what new chats start on; "auto" until the user picks a level
     mode: str = "auto"
     recent_models: dict[str, list[str]] | None = None
     queued_messages: list[dict[str, str | None]] | None = None
@@ -153,6 +154,22 @@ def _int_map(raw: object) -> dict[str, int]:
     return out
 
 
+def _with_lane_names(data: dict) -> dict:
+    """State data with every saved agent under its lane name: an older RAT saved the adapter's own name
+    (`claude_code`), which /agent and /model do not know. Returns a copy; `data` is left alone."""
+    def fix(entry):
+        return {**entry, "agent": lane_name(entry["agent"])} if isinstance(entry, dict) and isinstance(entry.get("agent"), str) else entry
+
+    out = dict(data)
+    if isinstance(out.get("pinned_agent"), str):
+        out["pinned_agent"] = lane_name(out["pinned_agent"])
+    if isinstance(out.get("session_configs"), dict):
+        out["session_configs"] = {k: fix(v) for k, v in out["session_configs"].items()}
+    if isinstance(out.get("queued_messages"), list):
+        out["queued_messages"] = [fix(m) for m in out["queued_messages"]]
+    return out
+
+
 def project_slug(project_dir: Path) -> str:
     digest = hashlib.sha1(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:8]
     raw = f"{project_dir.name}_{digest}"
@@ -196,6 +213,7 @@ class WorkspaceStore(QuotaCache):
 
     @staticmethod
     def _parse_state(data: dict) -> WakeupState:
+        data = _with_lane_names(data)
         recent = data.get("recent_projects")
         ac = data.get("active_chats")
         cids = data.get("conversation_ids")
@@ -204,7 +222,7 @@ class WorkspaceStore(QuotaCache):
             last_project=data.get("last_project"),
             pinned_agent=data.get("pinned_agent"),
             pinned_model=data.get("pinned_model"),
-            effort=str(data.get("effort") or "medium"),
+            effort=str(data.get("effort") or "auto"),
             mode=str(data.get("mode") or "build"),
             recent_models=data.get("recent_models") if isinstance(data.get("recent_models"), dict) else {},
             queued_messages=data.get("queued_messages") if isinstance(data.get("queued_messages"), list) else [],
@@ -241,7 +259,7 @@ class WorkspaceStore(QuotaCache):
         return {
             "agent": state.pinned_agent,
             "model": state.pinned_model,
-            "effort": state.effort or "medium",
+            "effort": state.effort or "auto",
             "mode": state.mode or "auto",
         }
 
@@ -290,7 +308,8 @@ class WorkspaceStore(QuotaCache):
         host, a second shell) wrote meanwhile; `state` then holds the merged result."""
         with self._lock, file_lock(self.cfg.state_file):
             ours = self._state_payload(state)
-            merged = merge3(self._state_base, ours, read_json_dict(self.cfg.state_file))
+            # the file's names are fixed too, or the old one there would win the merge as someone else's change
+            merged = merge3(self._state_base, ours, _with_lane_names(read_json_dict(self.cfg.state_file)))
             atomic_write_json(self.cfg.state_file, merged)
             self._adopt(state, merged)
 

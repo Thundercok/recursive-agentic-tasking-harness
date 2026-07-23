@@ -38,7 +38,7 @@ def plain_stdout_fallback(stdout: str) -> str:
 def log_agent_call(
     cfg: WakeupConfig, store: WorkspaceStore, *, task_id: str, agent: str, prompt: str, workdir: Path,
     res: AgentResult, verdict: VerificationReport, resp_text: str, budget: Budget,
-    eff_model: str | None, meta: dict,
+    eff_model: str | None, meta: dict, effort: str | None = None,
 ) -> Path:
     """Write the raw file and the run-log row, meter AGY usage; return the raw file's path."""
     raw_out = cfg.raw_dir / f"{task_id}.json"
@@ -91,6 +91,7 @@ def log_agent_call(
             turn_id=str(meta.get("turn_id", "")),
             role=str(meta.get("role", "primary")),
             model=eff_model or "",
+            effort=effort or "",
             route_reason=str(meta.get("route_reason", "")),
             task_tier=str(meta.get("task_tier") or meta.get("logged_tier") or ""),
             quota_trust=str(meta.get("quota_trust", "")),
