@@ -181,33 +181,41 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
     };
   }, [effectiveModelAgent]);
 
+  // The task whose raw log was asked for last: a slower answer for an earlier click must not show under it.
+  const rawRequestRef = useRef<string | null>(null);
   const inspectRawLog = useCallback(
     async (taskId: string) => {
       if (selectedRawTaskId === taskId && rawPreview?.ok) {
+        rawRequestRef.current = null;
         setSelectedRawTaskId(null);
         setRawPreview(null);
         return;
       }
+      rawRequestRef.current = taskId;
       setSelectedRawTaskId(taskId);
       setLoadingRaw(true);
       setRawPreview(null);
       try {
         const resp = await fetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
         const data = (await resp.json()) as RawLogPreview;
-        setRawPreview(data);
+        if (rawRequestRef.current === taskId) setRawPreview(data);
       } catch (err) {
-        setRawPreview({
-          ok: false,
-          error: err instanceof Error ? err.message : 'Could not read raw log.',
-        });
+        if (rawRequestRef.current === taskId) {
+          setRawPreview({
+            ok: false,
+            error: err instanceof Error ? err.message : 'Could not read raw log.',
+          });
+        }
       } finally {
-        setLoadingRaw(false);
+        if (rawRequestRef.current === taskId) setLoadingRaw(false);
       }
     },
     [rawPreview?.ok, selectedRawTaskId]
   );
 
   const clearRawLog = useCallback(() => {
+    rawRequestRef.current = null;
+    setLoadingRaw(false);
     setSelectedRawTaskId(null);
     setRawPreview(null);
   }, []);
