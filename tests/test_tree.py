@@ -19,6 +19,8 @@ def plan(*leaves, why="split it") -> str:
 
 def leaf(i, goal=None, deps=(), check="", files=(), children=None):
     d = {"id": i, "goal": goal or f"do {i}", "depends_on": list(deps), "check": check, "files": list(files)}
+    if not check:
+        d["no_check"] = "test"
     if children:
         d["children"] = children
     return d
@@ -179,6 +181,7 @@ def test_failed_leaf_is_replanned_alone_and_its_sibling_is_kept(tmp_path):
     assert (a.goal, a.replans, a.status) == ("do A another way", 1, "done")
     replan_prompt = fake.calls[2][2]
     assert "Error: A broke on attempt 1" in replan_prompt
+    assert 'give "no_check"\nwith the reason instead' in replan_prompt
 
 
 def test_leaf_that_still_fails_skips_its_dependents_but_not_independent_leaves(tmp_path):
@@ -197,6 +200,67 @@ def test_leaf_check_decides_whether_a_leaf_passed(tmp_path):
     t, _ = run(fake, tmp_path, split=True)
     assert t.nodes[0].status == "failed"
     assert t.nodes[0].error_lines == ["FAILED tests/x.py::t - AssertionError: pytest tests/a.py"]
+
+
+# ── order edges ──────────────────────────────────────────────────────────────
+
+def test_steps_sharing_a_file_are_ordered_and_the_order_is_reported(tmp_path):
+    fake = Fake(planner=[plan(leaf("a", files=["x.py"]), leaf("b", files=["x.py"]))])
+    t, events = run(fake, tmp_path, split=True)
+    assert t.nodes[1].after == ["a"]
+    notes = [e for e in events if e["kind"] == "plan_note"]
+    assert [T.format_event(e) for e in notes] == ["  order: b waits for a: both may change x.py"]
+    assert T.load_tree(tmp_path / "state", t.id).nodes[1].after == ["a"]
+
+
+def test_the_serial_loop_runs_a_step_after_the_one_it_waits_for(tmp_path):
+    """a needs c, and b waits for a (same file): b is ready first by dependencies alone, but must not run first."""
+    p = plan(leaf("a", deps=["c"], files=["x.py"]), leaf("b", files=["x.py"]), leaf("c", files=["y.py"]))
+    fake = Fake(planner=[p])
+    t, _ = run(fake, tmp_path, split=True)
+    assert [nid for r, nid, _ in fake.calls if r == "leaf"] == ["c", "a", "b"]
+
+
+def test_a_replacement_needing_a_step_that_already_ran_after_it_can_still_resume(tmp_path):
+    """a is skipped (c failed), so b, which only waits for a, runs; a's later replan may then depend on b."""
+    p = plan(leaf("a", deps=["c"], files=["x"]), leaf("b", files=["x"]), leaf("c", files=["y"]))
+    fake = Fake(planner=[p, '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "c")
+    t, _ = run(fake, tmp_path, split=True)
+    assert [n.status for n in t.nodes] == ["skipped", "done", "failed"]
+    replacement = json.dumps({"id": "a", "goal": "again", "depends_on": ["b"], "no_check": "test"})
+    fake2 = Fake(planner=[replacement], leaf_ok=lambda nid, n: nid != "a")
+    second = TreeRun(T.load_tree(tmp_path / "state", t.id), fake2.hooks(), tmp_path / "state").run()
+    assert second.nodes[0].depends_on == ["b"]
+    third = TreeRun(T.load_tree(tmp_path / "state", t.id), Fake().hooks(), tmp_path / "state").run()
+    assert third.status == "done", third.reason
+
+
+def test_a_replacement_without_a_check_or_a_reason_is_refused(tmp_path):
+    fake = Fake(planner=[plan(leaf("a")), json.dumps({"id": "a", "goal": "again"})], leaf_ok=lambda nid, n: False)
+    t, events = run(fake, tmp_path, split=True)
+    assert (t.nodes[0].goal, fake.attempts["a"]) == ("do a", 1)
+    assert "give a check" in next(e["detail"] for e in events if e["kind"] == "replan_end")
+
+
+def test_a_replacements_reason_for_no_check_replaces_the_old_check(tmp_path):
+    new = json.dumps({"id": "a", "goal": "again", "no_check": "docs only"})
+    fake = Fake(planner=[plan(leaf("a", check="true")), new], leaf_ok=lambda nid, n: n == 2)
+    t, _ = run(fake, tmp_path, split=True)
+    assert (t.nodes[0].check, t.nodes[0].no_check, t.nodes[0].status) == ("", "docs only", "done")
+
+
+def test_a_tree_saved_without_after_or_no_check_still_loads_and_resumes(tmp_path):
+    fake = Fake(planner=[plan(leaf("a"), leaf("b"))], leaf_ok=lambda nid, n: nid != "b")
+    fake.planner.append('{"give_up": true}')
+    t, _ = run(fake, tmp_path, split=True)
+    fp = T.tree_file(tmp_path / "state", t.id)
+    d = json.loads(fp.read_text())
+    for n in [d["root"], *d["nodes"]]:
+        del n["after"], n["no_check"]
+    fp.write_text(json.dumps(d))
+    old = T.load_tree(tmp_path / "state", t.id)
+    assert [(n.after, n.no_check) for n in old.nodes] == [([], ""), ([], "")]
+    assert TreeRun(old, Fake().hooks(), tmp_path / "state").run().status == "done"  # not validated again
 
 
 # ── small handoffs ───────────────────────────────────────────────────────────
@@ -406,7 +470,8 @@ def test_task_event_bridge_publishes_node_events_for_the_roster(tmp_path):
 
 def test_two_failed_leaves_are_each_replanned_alone(tmp_path):
     fake = Fake(planner=[plan(leaf("A"), leaf("B"), leaf("C", deps=["A", "B"])),
-                         json.dumps({"id": "A", "goal": "A again"}), json.dumps({"id": "B", "goal": "B again"})],
+                         json.dumps({"id": "A", "goal": "A again", "no_check": "test"}),
+                         json.dumps({"id": "B", "goal": "B again", "no_check": "test"})],
                 leaf_ok=lambda nid, n: nid == "C" or n == 2)
     t, _ = run(fake, tmp_path, split=True)
     assert t.status == "done", t.reason
@@ -473,6 +538,7 @@ class _AgyEngine(_Engine):
     def __init__(self, tmp_path, healthy=True):
         super().__init__(tmp_path)
         self.healthy = healthy
+        self.cfg.default_order = ("claude", "agy-gemini")
 
     def probe_runtimes(self):
         return (SimpleNamespace(name="agy-gemini", available=True, healthy=self.healthy),
@@ -501,6 +567,14 @@ def test_planner_falls_back_when_agy_is_missing_unhealthy_or_a_planner_is_named(
     named = _AgyEngine(tmp_path)
     T.engine_hooks(named, tmp_path, planner="codex").call("p", "planner", "plan", {})
     assert [e.seen[0][0] for e in (eng, sick, named)] == ["claude", "claude", "codex"]
+
+
+def test_the_planner_is_never_agy_when_it_is_not_among_the_users_lanes(tmp_path, monkeypatch):
+    monkeypatch.setattr(T.shutil, "which", lambda name: "/usr/local/bin/agy")
+    for order, lane in ((("ollama",), "claude"), (("ollama", "agy"), "agy-cheap")):
+        eng = _AgyEngine(tmp_path)
+        eng.cfg.default_order = order
+        assert T.default_planner(eng, "p") == lane
 
 
 # ── needs you: the cap and the quota floor ──────────────────────────────────
@@ -604,6 +678,201 @@ def test_quota_floor_reason_names_the_pool_what_is_left_and_when_it_reopens(monk
     assert T.quota_floor_reason(eng, "claude") == ""
 
 
+# ── the local lane: never by itself while a cloud lane is installed ──────────
+
+def _runtimes(**healthy):
+    """Installed lanes by name (`agy_claude=False`: installed, but out of quota); ollama is always ready."""
+    from rat.outcomes import RuntimeStatus
+
+    lanes = {k.replace("_", "-"): v for k, v in healthy.items()}
+    return tuple(RuntimeStatus(n, True, f"/bin/{n}", ok, "ready" if ok else "quota low (7d 3%)")
+                 for n, ok in lanes.items()) + (RuntimeStatus("ollama", True, "/bin/ollama", True, "local"),)
+
+
+def _routed(tmp_path, monkeypatch, runtimes, order=None, cost=None, also_low=()):
+    """A real engine (real routing) whose lanes are `runtimes`; no lane runs, the calls land in `eng.ran`. The pools
+    of unhealthy lanes, and `also_low`, are under the floor."""
+    from rat import quota_screen
+    from rat.config import WakeupConfig
+    from rat.engine import WakeupEngine
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state", **({"default_order": order} if order else {}))
+    eng = WakeupEngine(cfg)
+    eng.ran = []
+    low = [quota_screen.PoolQuota(pool=pool, d7_rem=3.0, h5_rem=80.0, source="exact", age_s=10, spent_tokens=0,
+                                  d7_reset_in=2 * 86400.0, h5_reset_in=3600.0, h5_reset_exact=True, eta_s=None,
+                                  lanes=(pool,), floor=15)
+           for pool in quota_screen.POOLS
+           if pool in also_low or any(r.name == pool and not r.healthy for r in runtimes)]
+    monkeypatch.setattr(quota_screen, "build_quota_report", lambda store, cfg: low)
+    monkeypatch.setattr(eng, "probe_runtimes", lambda: runtimes)
+    has_agy = any(r.name.startswith("agy-") for r in runtimes)
+    monkeypatch.setattr(T.shutil, "which", lambda name: "/bin/agy" if name == "agy" and has_agy else None)
+
+    def execute_once(lane, prompt, workdir, **kw):
+        eng.ran.append(lane)
+        r = SimpleNamespace(exit_code=0, cost_usd=cost, total_tokens=1234, diff="", stderr="", cancelled=False)
+        return SimpleNamespace(result=r, response_text="done")
+
+    monkeypatch.setattr(eng, "execute_once", execute_once)
+    return eng
+
+
+TASK = "Refactor the slug and money modules, then debug the failing tests in both of them"
+
+
+@pytest.mark.parametrize("role,mode,lanes,lane,pool", [
+    ("planner", "plan", {"agy_claude": False, "agy_gemini": False, "claude": False}, "agy-cheap", "agy-gemini"),
+    ("planner", "plan", {"claude": False}, "claude", "claude"),
+    ("leaf", "build", {"agy_claude": False, "agy_gemini": False, "claude": False}, "agy-claude", "agy-claude"),
+    ("leaf", "build", {"claude": False}, "claude", "claude"),
+])
+def test_with_every_cloud_lane_out_the_call_is_blocked_and_a_yes_runs_the_cloud_lane(
+        tmp_path, monkeypatch, role, mode, lanes, lane, pool):
+    eng = _routed(tmp_path, monkeypatch, _runtimes(**lanes))
+    hooks = T.engine_hooks(eng, tmp_path)
+    res = hooks.call(TASK, role, mode, {})
+    assert eng.ran == [] and not res.ok and res.lane == lane
+    assert res.blocked.startswith(f"{pool} quota is under the 15% floor") and "reopens in 2d" in res.blocked
+    res = hooks.call(TASK, role, mode, {"over_floor": True})
+    assert eng.ran == [lane] and res.ok and res.lane == lane
+
+
+def test_an_unhealthy_lane_without_a_quota_says_what_is_wrong_with_it(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    gemini, ollama = _runtimes(gemini=False)
+    eng = _routed(tmp_path, monkeypatch, (replace(gemini, note="needs a sign-in"), ollama), order=("gemini", "ollama"))
+    res = T.engine_hooks(eng, tmp_path).call(TASK, "leaf", "build", {})
+    assert eng.ran == [] and res.lane == "gemini" and res.blocked == "gemini is not ready: needs a sign-in"
+
+
+@pytest.mark.parametrize("meta", [{}, {"over_floor": True}])
+def test_a_healthy_lane_with_an_old_reading_runs_instead_of_the_local_model(tmp_path, monkeypatch, meta):
+    from dataclasses import replace
+
+    agy, claude, gemini, ollama = _runtimes(agy_claude=False, claude=True, gemini=True)
+    old = (agy, replace(gemini, quota_trust="stale"), replace(claude, quota_trust="stale"), ollama)
+    eng = _routed(tmp_path, monkeypatch, old, order=("agy-claude", "claude", "gemini", "ollama"))
+    routine = "Rename the helper in slug.py\nand update its callers"
+    assert eng.choose_agent(prompt=routine).agent == "ollama"  # routing passes over the old readings
+    res = T.engine_hooks(eng, tmp_path).call(routine, "leaf", "build", dict(meta))
+    assert res.ok and eng.ran == ["claude"]  # healthy, and before gemini in the order
+
+
+@pytest.mark.parametrize("goal,order", [("What is a monad?", None), ("fix typo in README.md", ("ollama", "claude"))])
+def test_a_small_goal_does_not_send_a_tree_to_the_local_model_either(tmp_path, monkeypatch, goal, order):
+    for healthy in (True, False):
+        eng = _routed(tmp_path, monkeypatch, _runtimes(claude=healthy), order=order)
+        assert eng.choose_agent(prompt=goal).agent == "ollama"
+        res = T.engine_hooks(eng, tmp_path).call(goal, "leaf", "build", {})
+        assert (eng.ran, bool(res.blocked), res.lane) == (["claude"] if healthy else [], not healthy, "claude")
+
+
+def test_the_local_lane_runs_when_named_alone_or_without_the_floor(tmp_path, monkeypatch):
+    out = _runtimes(agy_claude=False, claude=False)
+    named = _routed(tmp_path, monkeypatch, out)
+    hooks = T.engine_hooks(named, tmp_path, planner="ollama", builder="local")
+    assert hooks.call(TASK, "planner", "plan", {}).ok and hooks.call(TASK, "leaf", "build", {}).ok
+    assert named.ran == ["ollama", "local"]
+
+    alone = _routed(tmp_path, monkeypatch, _runtimes())  # the only lane installed
+    hooks = T.engine_hooks(alone, tmp_path)
+    assert hooks.call(TASK, "planner", "plan", {}).ok and hooks.call(TASK, "leaf", "build", {}).ok
+    assert alone.ran == ["ollama", "ollama"]
+
+    no_floor = _routed(tmp_path, monkeypatch, out)
+    hooks = T.engine_hooks(no_floor, tmp_path, quota_floor=False)
+    assert hooks.call(TASK, "planner", "plan", {}).ok and hooks.call(TASK, "leaf", "build", {}).ok
+    assert no_floor.ran == ["ollama", "ollama"]
+
+
+def test_a_tree_with_every_cloud_lane_out_pauses_before_any_call(tmp_path, monkeypatch):
+    eng = _routed(tmp_path, monkeypatch, _runtimes(claude=False))
+    t = T.run_tree(eng, tmp_path, TASK, force_split=True)
+    assert t.status == "paused" and "claude quota is under" in t.reason
+    assert eng.ran == [] and t.budget.calls == 0
+
+
+@pytest.mark.parametrize("reopened", [True, False])  # the quota came back, or the user says yes
+def test_a_tree_paused_with_every_cloud_lane_out_resumes_on_the_cloud_lane(tmp_path, monkeypatch, reopened):
+    paused = T.run_tree(_routed(tmp_path, monkeypatch, _runtimes(claude=False)), tmp_path, TASK)
+    assert paused.status == "paused"
+    eng = _routed(tmp_path, monkeypatch, _runtimes(claude=reopened))
+    ask, asked = _asker(*([] if reopened else [True]))
+    t = T.run_tree(eng, tmp_path, resume_id=paused.id, ask=ask)
+    assert (t.status, t.root.status, t.root.lane) == ("unverified", "done", "claude")  # no project check here
+    assert eng.ran == ["claude"] and len(asked) == (0 if reopened else 1)
+
+
+@pytest.mark.parametrize("role,mode,lanes,also_low,lane", [
+    # agy-cheap draws from the low agy-gemini pool
+    ("planner", "plan", {"agy_claude": True, "agy_gemini": False, "claude": True}, (), "agy-claude"),
+    # a lane under the floor itself is not the way out
+    ("planner", "plan", {"agy_claude": True, "agy_gemini": False, "claude": True}, ("agy-claude",), "claude"),
+    ("leaf", "build", {"agy_claude": True, "claude": True}, ("agy-claude",), "claude"),
+])
+def test_a_routed_lane_under_the_floor_gives_way_to_a_healthy_one_without_a_question(
+        tmp_path, monkeypatch, role, mode, lanes, also_low, lane):
+    eng = _routed(tmp_path, monkeypatch, _runtimes(**lanes), also_low=also_low)
+    res = T.engine_hooks(eng, tmp_path).call(TASK, role, mode, {})
+    assert not res.blocked and eng.ran == [lane] and res.lane == lane
+
+
+def test_a_named_lane_under_the_floor_is_blocked_though_another_is_healthy(tmp_path, monkeypatch):
+    eng = _routed(tmp_path, monkeypatch, _runtimes(agy_claude=True, agy_gemini=False, claude=True))
+    hooks = T.engine_hooks(eng, tmp_path, planner="agy-cheap", builder="agy-gemini")
+    plan_call, build_call = hooks.call(TASK, "planner", "plan", {}), hooks.call(TASK, "leaf", "build", {})
+    assert eng.ran == [] and plan_call.blocked and build_call.blocked
+    assert (plan_call.lane, build_call.lane) == ("agy-cheap", "agy-gemini")
+
+
+def test_the_plan_prompt_speaks_of_a_direct_attempt_only_when_there_was_one(tmp_path):
+    fake = Fake(planner=[plan(leaf("a"))])
+    run(fake, tmp_path, split=True)
+    prompt = next(p for r, _, p in fake.calls if r == "planner")
+    assert "direct attempt" not in prompt and prompt.startswith("Plan this task as a small tree of steps.")
+    assert "fix the bug" in prompt
+
+    # cancelled during the plan call and resumed: the attempt was still made, and its errors still reach the planner
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False, True]})
+    real, held = fake.call, []
+
+    def call(prompt, role, mode, meta):
+        if role == "planner" and not held:
+            held.append(prompt)
+            return CallResult(text="", ok=False, cancelled=True)
+        return real(prompt, role, mode, meta)
+
+    t = new_tree("fix the bug", tmp_path, "pytest -q")
+    TreeRun(t, Hooks(call=call, check=fake.check), tmp_path / "state").run()
+    assert (t.status, t.root.status) == ("cancelled", "waiting")
+    TreeRun(T.load_tree(tmp_path / "state", t.id), Hooks(call=call, check=fake.check), tmp_path / "state").run()
+    resumed = next(p for r, _, p in fake.calls if r == "planner")
+    assert resumed == held[0] and "FAILED tests/x.py::t" in resumed
+    assert resumed.startswith("A direct attempt at this task did not pass its check. Plan the rest")
+    assert resumed.endswith("- Do not redo what the direct attempt already got right.")
+
+
+def test_the_planner_waits_for_agy_only_when_the_order_has_it(tmp_path, monkeypatch):
+    out = _runtimes(agy_claude=False, agy_gemini=False, claude=False)
+    only_local = _routed(tmp_path, monkeypatch, out, order=("ollama",))
+    assert not T.engine_hooks(only_local, tmp_path).call(TASK, "planner", "plan", {}).blocked
+    assert only_local.ran == ["ollama"]
+    no_agy = _routed(tmp_path, monkeypatch, out, order=("claude", "ollama"))
+    res = T.engine_hooks(no_agy, tmp_path).call(TASK, "planner", "plan", {})
+    assert no_agy.ran == [] and res.lane == "claude" and res.blocked.startswith("claude quota")
+
+
+def test_a_local_call_is_free_and_its_tokens_count_but_an_unpriced_cloud_call_is_not_free(tmp_path, monkeypatch):
+    for lane, usd, unpriced in (("ollama", 0.0, 0), ("local", 0.0, 0), ("claude", T.UNPRICED_CALL_USD, 1)):
+        eng = _routed(tmp_path, monkeypatch, _runtimes(claude=True))
+        t = T.run_tree(eng, tmp_path, TASK, builder=lane)
+        assert eng.ran == [lane]
+        b = t.budget
+        assert (b.spent_usd, b.unpriced_calls, b.spent_tokens, b.calls) == (usd, unpriced, 1234, 1), lane
+
+
 # ── shared-cache experiment (phase 3) ───────────────────────────────────────
 
 def test_fork_saves_the_planner_session_and_every_leaf_forks_it(tmp_path):
@@ -661,3 +930,374 @@ def test_engine_hooks_pass_the_session_and_return_its_id(tmp_path):
     got.clear()
     res = hooks.call("plan it", "planner", "plan", {"node_id": "root"})
     assert "conversation_id" not in got and res.session_id == ""
+
+
+# ── repair: the project check fails after the steps ──────────────────────────
+
+def _fixes(t):
+    return [(n.id, n.status) for n in t.nodes if n.repair]
+
+
+def _resume(t, fake, tmp_path, **kw):
+    return TreeRun(T.load_tree(tmp_path / "state", t.id), fake.hooks(), tmp_path / "state", **kw).run()
+
+
+class Numbered(Fake):
+    """Each failed check reports its own number, so a prompt shows which failure it was given."""
+
+    def check(self, cmd):
+        out = super().check(cmd)
+        out.output = out.output and f"noise\nFAILED tests/x.py::t{len(self.check_runs)}"
+        return out
+
+
+def test_a_failed_project_check_is_repaired_and_checked_again(tmp_path):
+    goal = "fix the bug\n" + "and keep every word of a long goal " * 30 + "to the end"
+    fake = Numbered(planner=[plan(leaf("a"), leaf("b"))], checks={"pytest -q": [False, False, True]})
+    t, events = run(fake, tmp_path, goal=goal)
+    assert t.status == "done", t.reason
+    assert [(r, nid) for r, nid, _ in fake.calls] == [("leaf", "root"), ("planner", "root"), ("leaf", "a"),
+                                                      ("leaf", "b"), ("leaf", "fix1")]
+    prompt = fake.calls[-1][2]
+    assert goal in prompt and "pytest -q" in prompt
+    assert "FAILED tests/x.py::t2" in prompt and "::t1" not in prompt and "noise" not in prompt
+    assert "Do not weaken, skip or delete tests, and do not change the check." in prompt
+    fix = t.nodes[-1]
+    assert (fix.id, fix.status, fix.depth, fix.files, fix.depends_on, fix.check) == ("fix1", "done", 1, [], [], "")
+    assert fix.no_check and fake.check_runs == ["pytest -q"] * 3
+    assert [n.id for n in t.leaves()] == ["a", "b"]
+    shown = [T.format_event(e) for e in events if e["node"] == "fix1"]
+    assert shown == ["  ▸ fix1: make the project check pass (fix1): pytest -q (attempt 1)",
+                     "  ✓ fix1 done · worked on fix1"]
+
+
+def test_repair_stops_after_two_rounds(tmp_path):
+    fake = Numbered(planner=[plan(leaf("a"))], checks={"pytest -q": [False]})
+    t, _ = run(fake, tmp_path, split=True)
+    assert (t.status, _fixes(t)) == ("failed", [("fix1", "done"), ("fix2", "done")])
+    assert "::t1" in fake.calls[-2][2] and "::t2" in fake.calls[-1][2]  # each round gets the newest failure
+    assert t.root.error_lines == ["FAILED tests/x.py::t3"] and t.reason.endswith("::t3")
+    # a resume checks first, may add two more, and counts on from the last one
+    again = Numbered(checks={"pytest -q": [False]})
+    t2 = _resume(t, again, tmp_path)
+    assert (t2.status, [nid for _, nid, _ in again.calls], len(again.check_runs)) == ("failed", ["fix3", "fix4"], 3)
+    done = Fake()
+    assert _resume(t, done, tmp_path).status == "done" and done.calls == []
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_repair_that_fails_uses_its_round_and_the_check_still_runs(tmp_path, raises):
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False, True]}, leaf_ok=lambda nid, n: nid == "a")
+    real = fake.call
+
+    def call(prompt, role, mode, meta):
+        if raises and meta["node_id"] == "fix1":
+            raise OSError("Error: fix1 broke on attempt 1")
+        return real(prompt, role, mode, meta)
+
+    fake.call = call
+    t, _ = run(fake, tmp_path, split=True)
+    assert (t.status, _fixes(t)) == ("done", [("fix1", "failed")])
+    assert t.nodes[-1].error_lines == ["Error: fix1 broke on attempt 1"]
+
+
+def test_a_resume_does_not_run_failed_repairs_as_steps(tmp_path):
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False]}, leaf_ok=lambda nid, n: nid == "a")
+    t, _ = run(fake, tmp_path, split=True)
+    assert (t.status, _fixes(t)) == ("failed", [("fix1", "failed"), ("fix2", "failed")])
+    again = Fake()
+    t2 = _resume(t, again, tmp_path)
+    assert (t2.status, again.calls, _fixes(t2)) == ("done", [], [("fix1", "failed"), ("fix2", "failed")])
+
+
+@pytest.mark.parametrize("how", ["cancelled", "stopped", "paused"])
+def test_a_repair_that_is_stopped_ends_and_the_resume_starts_with_the_check(tmp_path, how):
+    cancel = threading.Event()
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False]}, cost=0.1)
+    real = fake.call
+
+    def call(prompt, role, mode, meta):
+        if meta["node_id"] == "fix1" and how == "cancelled":
+            cancel.set()
+        if meta["node_id"] == "fix1" and how == "paused":
+            return CallResult(text="", ok=False, blocked="quota is under the floor", lane="claude")
+        return real(prompt, role, mode, meta)
+
+    fake.call = call
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True, max_usd=0.2 if how == "stopped" else 5.0)
+    TreeRun(t, fake.hooks(), tmp_path / "state", cancel_event=cancel).run()
+    assert (t.status, t.phase, _fixes(t)) == (how, "root_check", [("fix1", "failed")])
+    assert "FAILED" in t.nodes[-1].error_lines[0]
+    order: list[str] = []
+    again = Fake(checks={"pytest -q": [False, True]}, cost=0.0)
+    check, call2 = again.check, again.call
+    again.check = lambda cmd: (order.append("check"), check(cmd))[1]
+    again.call = lambda p, r, m, meta: (order.append(meta["node_id"]), call2(p, r, m, meta))[1]
+    saved = T.load_tree(tmp_path / "state", t.id)
+    saved.budget.max_usd = 5.0
+    t2 = TreeRun(saved, again.hooks(), tmp_path / "state").run()
+    assert (t2.status, order) == ("done", ["check", "fix2", "check"])
+    assert _fixes(t2) == [("fix1", "failed"), ("fix2", "done")]
+
+
+def test_a_repair_running_when_rat_was_killed_is_not_started_again(tmp_path):
+    fake = Fake(planner=[plan(leaf("a"))], checks={"pytest -q": [False]})
+    real = fake.call
+
+    def call(prompt, role, mode, meta):
+        if meta["node_id"] == "fix1":
+            raise KeyboardInterrupt("power cut")
+        return real(prompt, role, mode, meta)
+
+    fake.call = call
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    with pytest.raises(KeyboardInterrupt):
+        TreeRun(t, fake.hooks(), tmp_path / "state").run()
+    saved = T.load_tree(tmp_path / "state", t.id)
+    assert (saved.phase, _fixes(saved)) == ("root_check", [("fix1", "running")])
+    again = Fake()
+    t2 = _resume(t, again, tmp_path)
+    assert (t2.status, again.calls, _fixes(t2)) == ("done", [], [("fix1", "failed")])
+
+
+def test_a_planned_step_called_fix1_in_an_old_tree_still_runs_and_repairs_count_on_from_it(tmp_path):
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    d = t.to_dict()
+    node = T.asdict(T.Node(id="fix1", goal="planned"))
+    del node["repair"]
+    d.update(phase="leaves", nodes=[node])
+    fake = Fake(checks={"pytest -q": [False, True]})
+    t2 = TreeRun(T.Tree.from_dict(d), fake.hooks(), tmp_path / "state").run()
+    assert (t2.status, [nid for _, nid, _ in fake.calls]) == ("done", ["fix1", "fix2"])
+
+
+def test_a_direct_attempt_whose_check_fails_is_planned_not_repaired(tmp_path):
+    fake = Fake(planner=["no", "no"], checks={"pytest -q": [False]})
+    t, _ = run(fake, tmp_path)
+    assert (t.status, t.nodes, fake.roles()) == ("failed", [], ["leaf", "planner", "planner"])
+
+
+# ── stuck: steps failed and nothing is ready ─────────────────────────────────
+
+def _run_asking(fake, tmp_path, ask, **kw):
+    hooks = fake.hooks()
+    hooks.ask = ask
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    events: list[dict] = []
+    TreeRun(t, hooks, tmp_path / "state", on_event=events.append, **kw).run()
+    return t, events
+
+
+def _stuck_plan():
+    return plan(leaf("c"), leaf("g", children=[leaf("a"), leaf("k")]), leaf("b", deps=["g"]))
+
+
+def test_stuck_steps_ask_once_and_a_yes_reruns_only_them(tmp_path):
+    fake = Fake(planner=[_stuck_plan(), '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "a" or n > 1)
+    ask, asked = _asker(True)
+    t, events = _run_asking(fake, tmp_path, ask)
+    assert t.status == "done", t.reason
+    assert asked == [("stuck", "a, b could not be finished: Error: a broke on attempt 1. Try them again?")]
+    assert fake.attempts == {"c": 1, "a": 2, "k": 1, "b": 1}
+    assert {n.id: n.status for n in t.nodes} == dict.fromkeys(["c", "g", "a", "k", "b"], "done")
+    assert "Error: a broke on attempt 1" in [p for _, nid, p in fake.calls if nid == "a"][-1]
+    assert next(e["node"] for e in events if e["kind"] == "needs_you") == "a"
+
+
+def test_a_retry_that_fails_again_is_replanned_but_not_asked_about_again(tmp_path):
+    fake = Fake(planner=[_stuck_plan(), '{"give_up": true}', '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "a")
+    ask, asked = _asker(True)  # a second question would raise StopIteration
+    t, _ = _run_asking(fake, tmp_path, ask)
+    assert (t.status, len(asked), fake.attempts["a"], fake.planner) == ("failed", 1, 2, [])
+    assert t.reason == "leaves not done: a, b"
+    hooks = Fake(leaf_ok=lambda nid, n: nid != "a").hooks()
+    hooks.ask, asked = _asker(False)
+    t2 = TreeRun(T.load_tree(tmp_path / "state", t.id), hooks, tmp_path / "state").run()
+    assert (t2.status, [k for k, _ in asked]) == ("failed", ["stuck"])  # a resume may ask again
+
+
+def test_stuck_without_an_asker_fails_and_stays_resumable(tmp_path):
+    for ask in (None, lambda k, q: False):
+        fake = Fake(planner=[_stuck_plan(), '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "a")
+        t, _ = _run_asking(fake, tmp_path, ask)
+        assert (t.status, t.reason, fake.attempts["a"]) == ("failed", "leaves not done: a, b", 1)
+        assert next(n for n in t.nodes if n.id == "a").status == "failed"
+        again = Fake()
+        assert _resume(t, again, tmp_path).status == "done"
+        assert [nid for _, nid, _ in again.calls] == ["a", "b"]
+
+
+@pytest.mark.parametrize("how", ["cancel", "kill at the question", "kill after a yes"])
+def test_ending_the_run_at_the_stuck_question_leaves_the_steps_to_the_resume(tmp_path, how):
+    cancel = threading.Event()
+
+    def ask(kind, question):
+        if how == "kill at the question":
+            saved.append(T.list_trees(tmp_path / "state")[0])
+        if how != "kill after a yes":
+            cancel.set()
+        return True
+
+    def on_event(ev):
+        if ev["kind"] == "answered":
+            saved.append(T.list_trees(tmp_path / "state")[0])
+
+    saved: list[T.Tree] = []
+    fake = Fake(planner=[_stuck_plan(), '{"give_up": true}', '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "a")
+    hooks = fake.hooks()
+    hooks.ask = ask
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    TreeRun(t, hooks, tmp_path / "state", on_event=on_event, cancel_event=cancel).run()
+    assert how == "kill after a yes" or (t.status, fake.attempts["a"]) == ("cancelled", 1)
+    again = Fake()
+    t2 = TreeRun(saved[0] if saved else t, again.hooks(), tmp_path / "state").run()
+    assert (t2.status, [nid for _, nid, _ in again.calls]) == ("done", ["a", "b"])
+
+
+def test_no_stuck_question_when_the_tree_was_stopped(tmp_path):
+    fake = Fake(planner=[plan(leaf("a"), leaf("b")), '{"give_up": true}'], leaf_ok=lambda nid, n: nid != "a", cost=1.0)
+    ask, asked = _asker(True, False)  # before a's replan, then before b, with a already failed
+    hooks = fake.hooks()
+    hooks.ask = ask
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True, max_usd=1.5)
+    TreeRun(t, hooks, tmp_path / "state").run()
+    assert (t.status, [k for k, _ in asked]) == ("stopped", ["budget", "budget"])
+
+
+# ── proof: does a test fail without the change ───────────────────────────────
+
+class Proof(Fake):
+    """`answers` are what the proof says, popped in order; an exception is raised, a function is called."""
+
+    def __init__(self, *answers, **kw):
+        super().__init__(**kw)
+        self.answers, self.asked, self.snapshots = list(answers), [], 0
+
+    def snapshot(self):
+        self.snapshots += 1
+        return f"tree{self.snapshots}"
+
+    def prove(self, start, cmd):
+        self.asked.append((start, cmd))
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer() if callable(answer) else answer
+
+    def hooks(self):
+        return Hooks(call=self.call, check=self.check, snapshot=self.snapshot, prove=self.prove)
+
+
+LONG_CHECK = "pytest -q " + "tests/test_a_long_name.py " * 5
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("answer, status, phrase", [
+    ("proven", "done", "a test fails without this change"),
+    ("not_proven", "unverified", "no test fails without this change"),
+    ("tests_only", "done", ""),
+    ("no_change", "unverified", "nothing changed"),
+    ("unknown", "done", "could not be tested on the old code"),
+    (ValueError("a bug"), "done", "could not be tested on the old code"),
+])
+def test_the_proof_decides_how_a_passed_check_ends_the_tree(tmp_path, split, answer, status, phrase):
+    fake = Proof(answer, planner=[plan(leaf("a"))])
+    t, events = run(fake, tmp_path, split=split, root_check=LONG_CHECK)
+    assert (t.status, t.phase) == (status, "end")
+    assert phrase in t.reason[:79] and t.reason.startswith("root check passed")  # in sight on an 80 column row
+    assert phrase or t.reason == f"root check passed: {T._clip(LONG_CHECK, 120)}"
+    assert fake.asked == [("tree1", LONG_CHECK)]  # the folder before anything was done
+    assert t.proof == (answer if isinstance(answer, str) else "unknown")
+    saved = T.load_tree(tmp_path / "state", t.id)
+    assert (saved.start_tree, saved.proof, saved.reason) == ("tree1", t.proof, t.reason)
+    shown = [T.format_event(e) for e in events if e["kind"] == "proof_start"]
+    assert len(shown) == 1 and len(shown[0]) < 78
+
+
+def test_no_proof_for_a_failed_check_and_without_a_hook_or_a_start(tmp_path):
+    failing = Proof(planner=[plan(leaf("a"))], checks={"pytest -q": [False]})
+    assert run(failing, tmp_path)[0].status == "failed" and failing.asked == []
+    assert run(Proof(), tmp_path, root_check="")[0].status == "unverified"  # nothing to prove with
+
+    no_git = Proof()
+    no_git.snapshot = lambda: None
+    t, events = run(no_git, tmp_path)
+    assert (t.status, t.reason, t.proof, no_git.asked) == ("done", "root check passed: pytest -q", "", [])
+    assert "proof_start" not in [e["kind"] for e in events]
+
+    def broken():
+        raise OSError("disk full")
+
+    no_disk = Proof(planner=[plan(leaf("a"))])
+    hooks, real = no_disk.hooks(), no_disk.call
+
+    def call(*args):  # the disk has room again once the work begins
+        hooks.snapshot = no_disk.snapshot
+        return real(*args)
+
+    hooks.snapshot, hooks.call = broken, call
+    t = new_tree("goal", tmp_path, "pytest -q", force_split=True)
+    assert TreeRun(t, hooks, tmp_path / "state").run().status == "done"
+    assert (t.start_tree, no_disk.asked) == ("", [])
+
+
+def test_a_cancel_during_the_proof_resumes_at_the_project_check_with_the_same_start(tmp_path):
+    cancel = threading.Event()
+    fake = Proof(lambda: (cancel.set(), "unknown")[1])
+    t = new_tree("goal", tmp_path, "pytest -q")
+    TreeRun(t, fake.hooks(), tmp_path / "state", cancel_event=cancel).run()
+    assert (t.status, t.phase, t.reason, t.root.status) == ("cancelled", "root_check", "cancelled", "done")
+    again = Proof("proven")
+    again.snapshots = 50
+    t2 = _resume(t, again, tmp_path)
+    assert (t2.status, again.calls, again.check_runs) == ("done", [], ["pytest -q"])
+    assert again.asked == [("tree1", "pytest -q")]
+
+
+def test_ctrl_c_that_ends_the_proofs_git_command_first_is_a_cancel(tmp_path):
+    cancel = threading.Event()
+    fake = Proof(lambda: (threading.Timer(0.1, cancel.set).start(), "unknown")[1])
+    t = new_tree("goal", tmp_path, "pytest -q")
+    TreeRun(t, fake.hooks(), tmp_path / "state", cancel_event=cancel).run()
+    assert (t.status, t.phase) == ("cancelled", "root_check")
+
+
+def test_a_tree_saved_before_proofs_ends_as_it_did(tmp_path):
+    cancel = threading.Event()
+    first = Fake(leaf_ok=lambda node, n: cancel.set())
+    t = new_tree("goal", tmp_path, "pytest -q")
+    TreeRun(t, first.hooks(), tmp_path / "state", cancel_event=cancel).run()
+    d = json.loads(T.tree_file(tmp_path / "state", t.id).read_text())
+    del d["start_tree"], d["proof"]
+    T.tree_file(tmp_path / "state", t.id).write_text(json.dumps(d))
+    fake = Proof()  # the direct attempt had begun: a snapshot now would not be the start
+    t2 = _resume(t, fake, tmp_path)
+    assert (t2.status, t2.reason, t2.start_tree, fake.asked) == ("done", "root check passed: pytest -q", "", [])
+
+
+def test_each_repair_has_its_own_entry_in_the_roster(tmp_path):
+    q: queue.Queue = queue.Queue()
+    fake = Fake(planner=[plan(leaf("a"))], checks={LONG_CHECK: [False]})
+    t = new_tree("goal", tmp_path, LONG_CHECK, force_split=True)
+    TreeRun(t, fake.hooks(), tmp_path / "state", on_event=T.task_event_bridge(q, "p::c")).run()
+    goals = {e.goal for e in (q.get_nowait() for _ in range(q.qsize())) if "project check" in e.goal}
+    assert len(goals) == 2 and all(any(i in g for g in goals) for i in ("fix1", "fix2"))
+
+
+@pytest.mark.parametrize("setting, planned_on", [(None, "claude-haiku-5-5"), ("sonnet", None), ("cli", None)])
+def test_a_planner_on_haiku_is_named_in_full_so_that_plan_mode_does_not_swap_it(tmp_path, monkeypatch, setting, planned_on):
+    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    if setting:
+        monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", setting)
+    seen = []
+
+    class Engine:
+        def execute_once(self, lane, prompt, run_dir, **kw):
+            seen.append((lane, kw["mode"], kw.get("model")))
+            raise RuntimeError("stop here")
+
+    for lane, mode in (("claude", "plan"), ("claude", "build"), ("agy-cheap", "plan")):
+        hooks = T.engine_hooks(Engine(), tmp_path, planner=lane, builder=lane, quota_floor=0)
+        with pytest.raises(RuntimeError, match="stop here"):
+            hooks.call("p", "planner" if mode == "plan" else "leaf", mode, {})
+    assert seen == [("claude", "plan", planned_on), ("claude", "build", None), ("agy-cheap", "plan", None)]

@@ -74,6 +74,24 @@ def test_enter_opens_result_changes_check_and_error_lines_under_the_row(tmp_path
     assert "check: pytest -q tests/test_tree.py" in text
 
 
+def test_a_step_without_a_check_shows_the_reason(tmp_path):
+    t = sample(tmp_path)
+    t.nodes[3].no_check = "only text changes"
+    text = "\n".join(V.render(t, V.ViewState(selected="b2", expanded={"b2", "c"}), width=100, ascii=True))
+    assert "check: (none: only text changes)" in text and "check: (none: the result is unverified)" in text
+
+
+def test_the_after_row_lists_dependencies_then_order_edges_once_each(tmp_path):
+    t = sample(tmp_path)
+    b1 = next(n for n in t.nodes if n.id == "b1")
+    b1.after = ["c", "a"]  # "a" is already a dependency
+    lines = V.render(t, V.ViewState(selected="b1", expanded={"b1"}), width=80, ascii=True)
+    assert [x.strip() for x in lines if "after:" in x] == ["after: a, c"]
+    b1.depends_on, b1.after = [], [f"a-long-step-id-number-{i}" for i in range(6)]
+    lines = V.render(t, V.ViewState(selected="b1", expanded={"b1"}), width=80, ascii=True)
+    assert any("after: a-long-step-id-number-0" in x for x in lines) and all(_vis_len(x) < 80 for x in lines)
+
+
 def test_long_trees_scroll_to_keep_the_selected_row_in_sight(tmp_path):
     t = sample(tmp_path)
     t.nodes = [Node(id=f"n{i}", goal=f"step {i}") for i in range(40)]
@@ -100,12 +118,45 @@ def test_footer_says_what_the_keys_do_in_each_state(tmp_path):
     assert "x cancel" in V.footer(t, vs, None) and "q hide" in V.footer(t, vs, None)
     assert V.footer(t, vs, ("budget", "q")).startswith("a double the cap · x stop")
     assert V.footer(t, vs, ("quota", "q")).startswith("a run past the quota floor · x pause")
+    assert V.footer(t, vs, ("stuck", "q")).startswith("a try again · x stop ·")
     t.status = "paused"
     assert V.footer(t, vs, None).startswith("r retry")
     vs.armed_cancel = True
     assert V.footer(t, vs, None).startswith("x again cancels")
-    for ask in (None, ("budget", "q")):
+    for ask in (None, ("budget", "q"), ("stuck", "q")):
         assert len(V.footer(t, V.ViewState(), ask)) < 78
+
+
+def test_the_stuck_question_and_a_repair_row_fit_80_columns(tmp_path):
+    t = sample(tmp_path, status="needs_you", phase="end")
+    ask = ("stuck", "c, d could not be finished: " + "Error: a long line " * 9 + ". Try them again?")
+    lines = V.render(t, width=80, ascii=True, ask=ask)
+    assert all(_vis_len(x) < 80 for x in lines)
+    c = next(i for i, x in enumerate(lines) if "needs you c" in x)
+    assert lines[c + 1].strip().startswith("? c, d could not be finished: Error:")
+    shown = " ".join(x.strip() for x in lines[c + 1:])
+    assert " ".join(ask[1].split()) in shown  # whole, over as many rows as it takes
+    assert lines[-1].strip() == "a try again - x stop - up/down move - enter details"
+
+    t = sample(tmp_path, phase="root_check")
+    t.nodes.append(Node(id="fix1", goal="make the project check pass: pytest -q", status="running", repair=True,
+                        no_check="the project check runs again after it", error_lines=["FAILED tests/x.py::t"]))
+    lines = V.render(t, V.ViewState(selected="fix1", expanded={"fix1"}), width=80, ascii=True)
+    assert all(_vis_len(x) < 80 for x in lines) and "final check" in lines[0]
+    row = next(i for i, x in enumerate(lines) if "fix1" in x)
+    assert "running   fix1 make the project check pass" in lines[row]
+    assert lines[row + 1].strip() == "check: (none: the project check runs again after it)"
+    assert V.title(t).split(" · ")[0].endswith("1/5")  # a repair is not one of the planned steps
+
+
+@pytest.mark.parametrize("width", [40, 80, 120])
+def test_a_question_of_wide_characters_is_whole_and_fits(tmp_path, width):
+    t = sample(tmp_path, status="needs_you", phase="end")
+    error = "錯誤" * 30
+    lines = V.render(t, width=width, ask=("stuck", f"c could not be finished: {error}. Try them again?"))
+    assert all(_vis_len(x) < width for x in lines)
+    joined = "".join("".join(lines).split())
+    assert f"finished:{error}.Trythemagain?" in joined
 
 
 def test_ended_trees_show_their_reason_and_title(tmp_path):

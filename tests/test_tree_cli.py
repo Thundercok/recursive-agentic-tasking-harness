@@ -11,7 +11,8 @@ from rat import cli
 from rat import tree as T
 from rat.engine import WakeupEngine
 
-PLAN = json.dumps({"leaves": [{"id": "a", "goal": "do a"}, {"id": "b", "goal": "do b", "depends_on": ["a"]}]})
+PLAN = json.dumps({"leaves": [{"id": "a", "goal": "do a", "no_check": "test"},
+                              {"id": "b", "goal": "do b", "depends_on": ["a"], "no_check": "test"}]})
 
 
 @pytest.fixture
@@ -65,7 +66,7 @@ def test_rat_tree_misuse_and_unknown_resume(tmp_path, fake_engine, capsys):
 
 def test_parse_tree_args():
     assert T.parse_tree_args(["--split", "fix", "it", "--max-usd", "1.5"]) == {
-        "split": True, "json": False, "max_usd": 1.5, "max_tokens": None, "resume": None, "list": False,
+        "split": True, "json": False, "max_usd": 1.5, "max_tokens": None, "parallel": None, "resume": None, "list": False,
         "goal": "fix it"}
     assert T.parse_tree_args(["resume", "abc"])["resume"] == "abc"
     with pytest.raises(ValueError):
@@ -85,3 +86,35 @@ def test_shell_tree_command_runs_the_same_path_and_prints_the_tree(tmp_path, fak
     assert t.goal == "do the thing" and [n.status for n in t.nodes] == ["done", "done"]
     _cmd_tree("/tree", ctx)
     assert "usage" in capsys.readouterr().out
+
+
+def test_resuming_a_tree_that_runs_is_refused_and_changes_nothing(tmp_path, fake_engine, capsys):
+    import asyncio
+
+    from rat.commands.cmd_session import _cmd_tree, _cmd_tree_live
+    from rat.config import load_config
+
+    assert cli.main(["tree", "--split", "--max-usd", "1", "--json", "--workdir", str(tmp_path), "big job"]) == 1
+    tree = json.loads(capsys.readouterr().out)
+    state = tmp_path / "state"
+    before, calls = T.tree_file(state, tree["id"]).read_bytes(), len(fake_engine)
+    line = f"tree {tree['id']} is still running"
+    with T.running_lock(state, tree["id"]):
+        assert cli.main(["tree", "resume", tree["id"]]) == 2
+        out, err = capsys.readouterr()
+        assert out == "" and err.splitlines() == [f"rat tree: {line}"]
+        ctx = SimpleNamespace(engine=WakeupEngine(load_config()), cwd=tmp_path, runtime=None, chat_id="c-running")
+        _cmd_tree(f"/tree resume {tree['id']}", ctx)
+        assert capsys.readouterr().out.count(line) == 1
+        asyncio.run(_cmd_tree_live(f"/tree resume {tree['id'][:6]}", ctx))
+        assert [ln for ln in capsys.readouterr().out.splitlines() if ln.strip()][-1].count(line) == 1
+    assert T.tree_file(state, tree["id"]).read_bytes() == before and len(fake_engine) == calls
+
+
+def test_the_variant_help_names_every_variant(capsys):
+    from rat import evals
+
+    with pytest.raises(SystemExit):
+        cli.main(["eval", "--help"])
+    text = capsys.readouterr().out
+    assert all(name in text for name in evals.VARIANTS), text

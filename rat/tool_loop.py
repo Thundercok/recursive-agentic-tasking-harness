@@ -29,6 +29,12 @@ DEFAULT_SYSTEM_PROMPT = (
     "Only claim actions you actually performed with tool results."
 )
 
+READ_ONLY_SYSTEM_PROMPT = (
+    "You are a coding assistant with read-only tools scoped to the workspace. "
+    "Use read_file and search to inspect files. You cannot change files or run commands. "
+    "Only claim actions you actually performed with tool results."
+)
+
 TOOL_OUTPUT_CAP = 8_000
 MAX_READ_LINES = 400
 DEFAULT_CMD_TIMEOUT = 30.0
@@ -112,6 +118,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         },
     },
 ]
+
+READ_ONLY_TOOLS = [t for t in TOOL_SCHEMAS if t["function"]["name"] in ("read_file", "search")]
 
 
 @dataclass(frozen=True)
@@ -285,10 +293,14 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
     scope_args: list[str] = []
     if rel:
         target = _resolve_in_workdir(workdir, rel)
+        if not target.exists():
+            return f"error: path not found: {rel}", False, 0, 0
         scope_args = ["--", str(target.relative_to(workdir.resolve()))]
     try:
         proc = subprocess.run(
-            ["git", "grep", "-n", "--no-color", "-I", pattern, *scope_args],
+            # -e: a pattern like `--open-files-in-pager=<cmd>` is text to find, never an option that runs <cmd>;
+            # literal: a path like `:(top)x` is a file name, never a file outside the workspace
+            ["git", "--literal-pathspecs", "grep", "-n", "--no-color", "-I", "-e", pattern, *scope_args],
             cwd=str(workdir),
             capture_output=True,
             text=True,
@@ -305,7 +317,9 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
     # Fallback outside git repos or when git grep is unavailable.
     root = _resolve_in_workdir(workdir, rel) if rel else workdir.resolve()
     hits: list[str] = []
-    files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+    top = workdir.resolve()  # a link that leads out of the workspace is not followed
+    files = [root] if root.is_file() else sorted(
+        p for p in root.rglob("*") if p.is_file() and p.resolve().is_relative_to(top))
     for fp in files[:500]:
         if ".git" in fp.parts:
             continue
@@ -313,7 +327,7 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
             text = fp.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        rel_fp = fp.relative_to(workdir.resolve())
+        rel_fp = fp.relative_to(top)
         for idx, ln in enumerate(text.splitlines(), 1):
             if pattern in ln:
                 hits.append(f"{rel_fp}:{idx}: {ln}")
@@ -420,6 +434,7 @@ def run_tool_loop(
 ) -> ToolLoopResult:
     """Run a bounded multi-step tool loop using any `ModelCaller`."""
     tool_defs = TOOL_SCHEMAS if tools is None else tools
+    offered = [t["function"]["name"] for t in tool_defs]
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": task},
@@ -501,7 +516,10 @@ def run_tool_loop(
                 )
             ct0 = time.perf_counter()
             rem_cmd = max(1.0, budget.max_seconds - (time.perf_counter() - t0))
-            out, ok, ins, dels = execute_tool(call, workdir, cancel_event=cancel_event, max_seconds=rem_cmd)
+            if call.name in offered:
+                out, ok, ins, dels = execute_tool(call, workdir, cancel_event=cancel_event, max_seconds=rem_cmd)
+            else:  # a model can call a tool nobody offered it
+                out, ok, ins, dels = f"error: no tool {call.name} here (tools: {', '.join(offered)})", False, 0, 0
             elapsed = round(time.perf_counter() - ct0, 3)
             trace.append(ToolTraceEntry(step=step, name=call.name, arguments=call.arguments, ok=ok, output=out, elapsed=elapsed))
             emit_tool_hook(

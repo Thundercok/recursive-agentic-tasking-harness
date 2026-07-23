@@ -24,6 +24,23 @@ The Python package is named `rat`. The earlier `rat_core` name and the native Ag
 Adapters depend on the corresponding agent CLI being installed and configured. RAT does not bundle those external agents.
 Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the order of `RAT_ORDER`. The `gemini` lane runs only when pinned, and `codex` is a placeholder adapter.
 
+## `/tree`: large tasks
+
+`/tree <goal>` (or `rat tree "<goal>"`) tries the goal directly. When the project check fails, one planner call splits the rest into steps (`rat/graph.py`), and `rat/tree.py` runs them:
+
+- **Order:** a step starts when the steps in its `depends_on` are done. Steps that share a file run one after the other; the others run at the same time, up to `--parallel` (default 3).
+- **Isolation:** in a Git repo each step works in its own worktree (`rat/leaf_space.py`) that starts from the folder as it is, uncommitted work included. Only the files a step declared are merged back, all or nothing. Outside a repo, or when a step touches a submodule, steps run in the folder one at a time.
+- **End:** only the project check makes a tree `done`. A failed check gets up to two repairs. A passed check runs again on the old code with the changed tests (`rat/proof.py`): when it passes there too, no test covers the change and the tree ends `unverified`.
+- **Limits:** a dollar cap and a token cap, checked before each call. A lane under the quota floor is replaced by the first healthy cloud lane of `RAT_ORDER`; when there is none, the tree waits or pauses. It never falls back to the local model by itself.
+- **Resume:** the tree is saved after every change. `/tree resume <id>` goes on without repeating finished steps, and is refused while that tree still runs.
+
+Known limits:
+
+- `.venv`, `node_modules` and an untracked `.env` are links to the real ones. `uv run` in a step does not sync, but an explicit `uv sync` or `npm ci` changes the real folder, and a step that adds a Python dependency cannot install it with `uv run`.
+- A linked npm package that Git ignores as a whole stays the project's copy, also after a step rebuilds it.
+- A change to tests only ends `done`: the proof cannot tell a better test from a weaker one.
+- An `on_turn_complete` hook that formats the whole repo makes steps fail, because it changes files they did not declare.
+
 ## State
 
 Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).

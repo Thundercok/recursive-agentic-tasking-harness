@@ -1,9 +1,13 @@
 """Unit tests for the provider-agnostic tool loop and RAT_OLLAMA_TOOLS=1 wiring."""
 from __future__ import annotations
 
+import subprocess
 import threading
 from pathlib import Path
 
+import pytest
+
+from rat.adapters import get_adapter
 from rat.adapters.base import Budget
 from rat.adapters.ollama import OllamaAdapter
 from rat.tool_loop import ModelReply, ToolCall, execute_tool, run_tool_loop
@@ -145,3 +149,100 @@ def test_ollama_adapter_falls_back_to_cli_when_env_disabled(tmp_path: Path, monk
     assert res.exit_code == 0
     assert "ollama-api" not in res.agent_version
     assert "hello" in res.stdout
+
+
+def _scripted(monkeypatch, *calls: ToolCall) -> list[list[str]]:
+    """The model makes `calls` one by one, then answers; returns the tool names it was offered on each step."""
+    offered: list[list[str]] = []
+    replies = iter([*(ModelReply(tool_calls=[c]) for c in calls), ModelReply(text="Done.")])
+
+    def caller(messages, tools):
+        offered.append([t["function"]["name"] for t in tools])
+        return next(replies)
+
+    monkeypatch.setattr("rat.tool_loop.ollama_chat_caller", lambda model, endpoint, timeout: caller)
+    return offered
+
+
+WRITES = (
+    ToolCall("write_file", {"path": "new.txt", "content": "x"}),
+    ToolCall("edit_file", {"path": "a.txt", "old_text": "one", "new_text": "two"}),
+    ToolCall("run_command", {"cmd": "touch ran.txt"}),
+)
+
+
+@pytest.mark.parametrize("model", [None, "m"])  # get_adapter builds the adapter in two ways
+@pytest.mark.parametrize("mode", ["plan", "ask", "architect"])
+def test_read_only_modes_offer_and_run_only_tools_that_change_nothing(tmp_path: Path, monkeypatch, mode, model) -> None:
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "1")
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    reads = (ToolCall("read_file", {"path": "a.txt"}), ToolCall("search", {"pattern": "one"}))
+    offered = _scripted(monkeypatch, *WRITES, *reads)
+    res = get_adapter("ollama", model=model, mode=mode).run("plan it", tmp_path, Budget(max_steps=8, max_seconds=10))
+    assert res.response_text == "Done."
+    assert offered == [["read_file", "search"]] * 6
+    assert [(t["name"], t["ok"]) for t in res.tool_trace] == [
+        ("write_file", False), ("edit_file", False), ("run_command", False), ("read_file", True), ("search", True)]
+    assert [p.name for p in tmp_path.iterdir()] == ["a.txt"]
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "one\n"
+
+
+def test_build_mode_still_offers_and_runs_every_tool(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "1")
+    offered = _scripted(monkeypatch, WRITES[0])
+    get_adapter("ollama", model="m", mode="build").run("do it", tmp_path, Budget(max_steps=8, max_seconds=10))
+    assert "write_file" in offered[0] and "run_command" in offered[0]
+    assert (tmp_path / "new.txt").is_file()
+
+
+def test_the_read_only_prompt_names_no_tool_that_is_not_offered(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "1")
+    seen: list[str] = []
+
+    def caller(messages, tools):
+        seen.append(messages[0]["content"])
+        return ModelReply(text="ok")
+
+    monkeypatch.setattr("rat.tool_loop.ollama_chat_caller", lambda model, endpoint, timeout: caller)
+    get_adapter("ollama", mode="plan").run("plan it", tmp_path, Budget(max_seconds=10))
+    assert "read_file" in seen[0] and not any(c.name in seen[0] for c in WRITES)
+
+
+def test_search_never_reads_its_pattern_as_a_git_option(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "a.txt").write_text("this is a.txt\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "a.txt"], check=True)
+    pager = tmp_path / "pager.sh"  # `--open-files-in-pager=<cmd>` makes git run <cmd>
+    pager.write_text(f"#!/bin/sh\ntouch {tmp_path / 'ran.txt'}\n", encoding="utf-8")
+    pager.chmod(0o755)
+    # without -e the pattern is an option, git looks for "a.txt" instead and opens the match in the "pager"
+    execute_tool(ToolCall("search", {"pattern": f"--open-files-in-pager={pager}", "path": "a.txt"}), tmp_path)
+    assert not (tmp_path / "ran.txt").exists()
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "--one"}), tmp_path)
+    assert ok and out == "(no matches)"
+
+
+def test_search_stays_inside_the_workspace(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / "top.txt").write_text("secret\n", encoding="utf-8")
+    (ws / "in.txt").write_text("secret inside\n", encoding="utf-8")
+    (ws / "link.txt").symlink_to(tmp_path / "top.txt")
+    (ws / "ok.txt").symlink_to(ws / "in.txt")
+    # no git repo here: the files are read directly
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "secret"}), ws)
+    assert ok and out.splitlines() == ["in.txt:1: secret inside", "ok.txt:1: secret inside"]
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "secret", "path": ":(top)top.txt"}), ws)
+    assert not ok and out == "error: path not found: :(top)top.txt"  # a file name, not git's "from the top of the repo"
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "secret", "path": "in.txt"}), ws)
+    assert ok and out == "in.txt:1:secret inside"
+
+
+def test_search_in_a_path_that_does_not_exist_says_so(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("one\n")
+    for path in ("nope", "*.py"):
+        out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "one", "path": path}), tmp_path)
+        assert (out, ok) == (f"error: path not found: {path}", False)

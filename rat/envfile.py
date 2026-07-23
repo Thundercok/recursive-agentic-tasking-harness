@@ -4,7 +4,8 @@ Values set here go only to <project>/.env (mode 600, added to .gitignore) and to
 spawns for that project: agent CLIs, the project check and `!` commands. They never enter a prompt or a log.
 
 `use_project(dir)` marks the project a turn runs for; `lifeline.popen` reads it, so every agent spawn inside the
-turn gets the project's keys without each adapter passing them along.
+turn gets the project's keys without each adapter passing them along. `use_space(dir, space)` marks that the turn runs
+in a worktree of that project (a /tree step, the proof), so Python finds the worktree's code there.
 """
 from __future__ import annotations
 
@@ -20,6 +21,16 @@ ENV_NAME = ".env"
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 _current: ContextVar[Path | None] = ContextVar("rat_env_project", default=None)
+_space: ContextVar[tuple[Path, Path] | None] = ContextVar("rat_env_space", default=None)
+# where a path begins and ends in a shell command or a text; `-I/x` and `file:///x` begin one too
+_PATH_START = re.compile(r"(?:(?<![\w.~@%+*?/\\\]})-])|(?<=\s-\w)|(?<=://))(?:/(?!/)|~/|\$HOME/|\$\{HOME\}/)")
+_PATH_END = r"(?![\w.~@%+*?\\\[{$-])"
+_TEXT_PATH_END = rf"(?:{_PATH_END}|(?=\.(?:\s|$)))"  # a full stop ends a sentence, not a path
+_HOME = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+# the longest text that can be one path, by the quote it is in; no path is longer than 1024
+_TOKENS = {"": re.compile(r"""(?:\\.|[^\s'"`;|&<>()\\])+"""), '"': re.compile(r'(?:\\.|[^"\\\n]){1,1024}'),
+           "'": re.compile(r"[^'\n]{1,1024}"), "text": re.compile(r"[^\n]{1,1024}")}
+_PYTHON_PROJECT = ("pyproject.toml", "setup.py", "setup.cfg")
 
 
 def env_path(project: Path) -> Path:
@@ -145,7 +156,143 @@ def ensure_ignored(project: Path) -> bool:
 
 def child_env(project: Path) -> dict[str, str]:
     """RAT's environment with the project's .env on top (the file wins: it is the setting made for this project)."""
-    return {**os.environ, **read(project)}
+    return _for_space({**os.environ, **read(project)})
+
+
+def _named_by_pth(project: Path, space: Path) -> list[str]:
+    """Folders that .pth files (editable installs) in the user's .venv, linked into the space, add to sys.path."""
+    found: list[str] = []
+    for venv in (space / name for name in (".venv", "venv")):
+        if not venv.is_symlink() or os.path.realpath(venv) != os.path.realpath(project / venv.name):
+            continue
+        for pattern in ("lib/python*/site-packages/*.pth", "Lib/site-packages/*.pth"):
+            for file in sorted(venv.glob(pattern)):
+                try:
+                    lines = file.read_text(encoding="utf-8").splitlines()
+                except (OSError, ValueError):
+                    continue
+                found += [ln.strip() for ln in lines if os.path.isabs(ln.strip())]  # so no comment, no import line
+    return found
+
+
+def _for_space(env: dict[str, str]) -> dict[str, str]:
+    """Inside `use_space`: `env` changed so that the space's code is imported. The .venv linked into it is the user's,
+    and an editable install in there names the user's folder."""
+    if (now := _space.get()) is None:
+        return env
+    project, space = now
+    if "UV_NO_SYNC" not in env and (space / ".venv").is_symlink() and \
+            os.path.realpath(space / ".venv") == os.path.realpath(project / ".venv"):
+        env["UV_NO_SYNC"] = "1"  # `uv run` would point that install at the space, which is deleted later
+
+    def mapped(entry: str) -> str:  # the same string when it is not in the project folder
+        for root in (project.absolute(), project.resolve()):
+            if Path(entry).is_relative_to(root):
+                return str(space / Path(entry).relative_to(root))
+        return entry
+
+    paths = [mapped(entry) for entry in env["PYTHONPATH"].split(os.pathsep)] if env.get("PYTHONPATH") else []
+    own = [mapped(entry) for entry in _named_by_pth(project, space) if mapped(entry) != entry]
+    if not own and any((project / name).is_file() for name in _PYTHON_PROJECT):
+        own = [str(space / "src" if (space / "src").is_dir() else space)]
+    paths = own + paths
+    if paths:
+        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
+    return env
+
+
+def command_in_space(cmd: str, project: Path, space: Path) -> str:
+    """`cmd` with the project's own path replaced by that of `space`, a worktree of it: `cd /x/proj && pytest` would
+    judge the user's folder. Whole paths only: not /x/proj2, not /y/x/proj."""
+    return _move_paths(cmd, project, space.absolute(), shell=True)
+
+
+def text_in_space(text: str, project: Path, space: Path) -> str:
+    """The same for text that no shell reads, like a goal."""
+    return _move_paths(text, project, space.absolute(), shell=False)
+
+
+def command_from_space(cmd: str, project: Path, space: Path) -> str:
+    """`cmd`, written for `space`, with the project's path in place of the space's, which is deleted later."""
+    return _move_paths(cmd, space, project.absolute(), shell=True)
+
+
+def text_from_space(text: str, project: Path, space: Path) -> str:
+    return _move_paths(text, space, project.absolute(), shell=False)
+
+
+def _move_paths(text: str, old: Path, new: Path, shell: bool) -> str:
+    """`text` with `new` for every path that leads to `old`, however it is spelled: through a link, or from the home
+    folder. A path that leads into `new` already stays."""
+    real, real_new = Path(os.path.realpath(old)), Path(os.path.realpath(new))
+    moves = {real: new}
+    while real.name and real.name == real_new.name:  # both are the same subfolder of a repo: the repo's root moves too
+        real, new, real_new = real.parent, new.parent, real_new.parent
+        moves[real] = new
+    moves.pop(Path("/"), None)
+    out, done = [], 0
+    for start in _PATH_START.finditer(text):
+        if start.start() < done:
+            continue
+        quote = _open_quote(text[:start.start()]) if shell else "text"
+        token = _TOKENS[quote].match(text, start.start())
+        if token is None or (found := _leading_to(token[0], len(start[0]), moves, quote)) is None:
+            continue
+        end, root = found
+        rest = _plain(token[0][end:], quote)
+        if real_new.is_relative_to(root) and re.match(re.escape(f"/{real_new.relative_to(root)}") + _PATH_END, rest):
+            continue
+        out += [text[done:start.start()], _quoted(str(moves[root]), quote)]
+        done = start.start() + end
+    return "".join(out) + text[done:]
+
+
+def _leading_to(token: str, at: int, roots: dict[Path, Path], quote: str) -> tuple[int, Path] | None:
+    """Where the first part of `token` ends that leads to one of `roots`, and to which. Its first `at` characters are
+    how it starts: "/", "~/" or "$HOME/"."""
+    ends = [m.start() for m in re.finditer(_TEXT_PATH_END if quote == "text" else _PATH_END, token)]
+    for end in ends:
+        if end < at - (at > 1) or token.startswith("/..", end):  # `~` itself may be it, a bare "/" never
+            continue
+        path = _HOME.sub(lambda _: os.path.expanduser("~"), _plain(token[:end], quote), count=1)
+        try:
+            root = Path(os.path.realpath(path))
+        except ValueError:  # a NUL byte: no path
+            return None
+        if root in roots:
+            return end, root
+    return None
+
+
+def _open_quote(before: str) -> str:
+    """The quote that a shell has open after reading `before`, or ""."""
+    quote, i = "", 0
+    while i < len(before):
+        ch = before[i]
+        if ch == "\\" and quote != "'":
+            i += 1
+        elif ch == quote:
+            quote = ""
+        elif not quote and ch in "'\"":
+            quote = ch
+        i += 1
+    return quote
+
+
+def _plain(path: str, quote: str) -> str:
+    """`path` as the shell reads it."""
+    if quote == "":
+        return re.sub(r"\\(.)", r"\1", path)
+    return re.sub(r'\\(["$`\\])', r"\1", path) if quote == '"' else path
+
+
+def _quoted(path: str, quote: str) -> str:
+    """`path` written so that the shell reads it back."""
+    if quote == "":
+        return re.sub(r"([^\w@%+=:,./-])", r"\\\1", path)
+    if quote == '"':
+        return re.sub(r'(["$`\\])', r"\\\1", path)
+    return path.replace("'", "'\\''") if quote == "'" else path
 
 
 @contextmanager
@@ -158,7 +305,20 @@ def use_project(project: Path) -> Iterator[None]:
         _current.reset(token)
 
 
+@contextmanager
+def use_space(project: Path, space: Path | None) -> Iterator[None]:
+    """Processes started inside this block run in `space`, a worktree of `project`; None: in the project itself.
+    It holds for the current thread, and also inside a `use_project`."""
+    token = _space.set((project, space.absolute()) if space is not None else None)
+    try:
+        yield
+    finally:
+        _space.reset(token)
+
+
 def current_env() -> dict[str, str] | None:
-    """The environment for a spawn in the current project, or None outside `use_project`."""
+    """The environment for a spawn in the current project or space, or None outside both."""
     project = _current.get()
-    return child_env(project) if project is not None else None
+    if project is not None:
+        return child_env(project)
+    return _for_space(dict(os.environ)) if _space.get() is not None else None

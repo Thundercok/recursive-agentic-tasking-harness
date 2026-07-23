@@ -82,9 +82,11 @@ def prewarm_ollama_async(model: str = "qwen3:4b-instruct", *, keep_alive: str = 
 class OllamaAdapter(AgentAdapter):
     name = "ollama"
 
-    def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct", *, endpoint: str | None = None) -> None:
+    def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct", *, endpoint: str | None = None,
+                 mode: str = "build") -> None:
         self.binary = binary
         self.model = model
+        self.mode = mode
         self._explicit_endpoint = endpoint is not None
         self.endpoint = endpoint or "http://127.0.0.1:11434/api/chat"
 
@@ -112,8 +114,11 @@ class OllamaAdapter(AgentAdapter):
         on_tool=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
-        from rat.tool_loop import ollama_chat_caller, run_tool_loop
+        from rat.tool_loop import READ_ONLY_SYSTEM_PROMPT, READ_ONLY_TOOLS, ollama_chat_caller, run_tool_loop
 
+        read_only: dict = {}
+        if (self.mode or "").strip().lower() in ("plan", "ask", "architect"):
+            read_only = {"tools": READ_ONLY_TOOLS, "system_prompt": READ_ONLY_SYSTEM_PROMPT}
         t0 = time.perf_counter()
         loop_res = run_tool_loop(
             task,
@@ -123,6 +128,7 @@ class OllamaAdapter(AgentAdapter):
             on_delta=on_delta,
             on_tool=on_tool,
             cancel_event=cancel_event,
+            **read_only,
         )
         wall = round(time.perf_counter() - t0, 3)
         reported_claims = [ln.strip() for ln in loop_res.response_text.splitlines() if ln.strip()]

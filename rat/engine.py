@@ -171,6 +171,7 @@ class WakeupEngine:
         require_worktree: bool = False,
         snapshot_hint: str | None = None,
         on_route=None,
+        record_workdir: Path | None = None,
     ) -> TurnOutcome:
         if budget is not None:
             b = budget
@@ -231,7 +232,9 @@ class WakeupEngine:
             )
 
             raw_out = turn_log.log_agent_call(
-                self.cfg, self.store, task_id=task_id, agent=agent, prompt=prompt, workdir=workdir, res=res,
+                self.cfg, self.store, task_id=task_id, agent=agent, prompt=prompt,
+                workdir=record_workdir or workdir,  # a /tree step runs in its own worktree: record it by its project
+                res=res,
                 verdict=verdict, resp_text=resp_text, budget=b, eff_model=eff_model, meta=dict(call_meta or {}),
             )
 

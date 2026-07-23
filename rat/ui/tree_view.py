@@ -174,22 +174,39 @@ def node_row(tree: T.Tree, n: T.Node, width: int, *, selected: bool = False, fra
     return f"{left}{text} {p.muted}{right}{p.reset}"
 
 
+def _wrap(text: str, width: int) -> list[str]:
+    """`text` as rows of at most `width` columns, broken between words where it can be."""
+    rows, row = [], ""
+    for word in text.split():
+        if row and _vis_len(f"{row} {word}") > width:
+            rows.append(row)
+            row = ""
+        row = f"{row} {word}" if row else word
+        while _vis_len(row) > width and len(row) > 1:  # one word longer than a row
+            cut = next(n for n in range(len(row) - 1, 0, -1) if n == 1 or _vis_len(row[:n]) <= width)
+            rows.append(row[:cut])
+            row = row[cut:]
+    return [*rows, row] if row else rows
+
+
 def details(tree: T.Tree, n: T.Node, width: int, *, ask: tuple[str, str] | None = None,
             pal: Palette | None = None) -> list[str]:
     p = pal or Palette()
     pad = "        "
     out: list[str] = []
     if ask is not None:
-        out.append(f"{pad}{p.warn}? {ask[1]}{p.reset}")
+        rows = _wrap(ask[1], width - 1 - len(pad) - 2)  # whole: what is asked stands at its end
+        out.extend(f"{pad}{p.warn}{'?' if i == 0 else ' '} {row}{p.reset}" for i, row in enumerate(rows))
     if n.result:
         out.append(f"{pad}{p.muted}result:{p.reset} {n.result}")
     if n.changed_files or n.diff_stat:
         files = ", ".join(n.changed_files[:6]) + (f" +{len(n.changed_files) - 6} more" if len(n.changed_files) > 6 else "")
         out.append(f"{pad}{p.muted}changed:{p.reset} {files}" + (f"  {p.muted}({n.diff_stat}){p.reset}" if n.diff_stat else ""))
     check = tree.root_check if n.id == "root" else n.check
-    out.append(f"{pad}{p.muted}check:{p.reset} {check or '(none: the result is unverified)'}")
-    if n.depends_on:
-        out.append(f"{pad}{p.muted}after:{p.reset} {', '.join(n.depends_on)}")
+    none = n.no_check or "the result is unverified"
+    out.append(f"{pad}{p.muted}check:{p.reset} {check or f'(none: {none})'}")
+    if waits := list(dict.fromkeys(n.depends_on + n.after)):  # what it needs, then what it only waits for
+        out.append(f"{pad}{p.muted}after:{p.reset} {', '.join(waits)}")
     if n.calls:
         out.append(f"{pad}{p.muted}calls:{p.reset} {n.calls} · attempts {n.attempts} · replans {n.replans}"
                    + (f" · {n.lane}" if n.lane else "") + (f" · {fmt_tokens(n.tokens)} tokens" if n.tokens else "")
@@ -204,8 +221,8 @@ def footer(tree: T.Tree, vs: ViewState, ask: tuple[str, str] | None, *, ascii: b
     if vs.armed_cancel:
         return "x again cancels the tree (it stays resumable) · any other key keeps it running"
     if ask is not None:
-        what = "double the cap" if ask[0] == "budget" else "run past the quota floor"
-        stop = "stop" if ask[0] == "budget" else "pause"
+        what, stop = {"budget": ("double the cap", "stop"), "stuck": ("try again", "stop")}.get(
+            ask[0], ("run past the quota floor", "pause"))
         return f"a {what} · x {stop} · {move} move · {enter} details"
     if tree.status in RETRYABLE:
         return f"r retry what did not finish · {move} move · {enter} details · q close"
