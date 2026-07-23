@@ -85,7 +85,6 @@ class OllamaAdapter(AgentAdapter):
     def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct", *, endpoint: str | None = None) -> None:
         self.binary = binary
         self.model = model
-        self._explicit_endpoint = endpoint is not None
         self.endpoint = endpoint or "http://127.0.0.1:11434/api/chat"
 
     def _resolve_bin(self) -> str:
@@ -158,12 +157,10 @@ class OllamaAdapter(AgentAdapter):
         on_step=None,
         cancel_event: threading.Event | None = None,
     ) -> AgentResult:
+        # The /api/chat tool loop is the default for every binary name (`ollama.exe` on Windows included);
+        # RAT_OLLAMA_TOOLS=0 runs the plain `ollama run` CLI, which can't edit files.
         raw_tools_flag = os.environ.get("RAT_OLLAMA_TOOLS")
-        use_tools = (
-            raw_tools_flag.strip().lower() not in {"0", "false", "no", "off"}
-            if raw_tools_flag is not None
-            else (Path(self.binary).name == "ollama" or self._explicit_endpoint)
-        )
+        use_tools = raw_tools_flag is None or raw_tools_flag.strip().lower() not in {"0", "false", "no", "off"}
         if use_tools:
             return self._run_with_tools(
                 task, workdir, budget, on_delta=on_delta, on_tool=on_tool, cancel_event=cancel_event
