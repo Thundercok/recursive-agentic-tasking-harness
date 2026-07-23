@@ -810,7 +810,7 @@ async def _watch_tree(ctx: CommandContext, sess, skey: str) -> CommandResult:
     from rat.ui.dock import set_terminal_title
 
     while True:
-        outcome = await V.live_view(sess, quota=lambda: V.quota_text(ctx.engine, sess.tree))
+        outcome = await V.live_view(sess, quota=lambda s=sess: V.quota_text(ctx.engine, s.tree))
         set_terminal_title("")
         _invalidate_toolbar_cache()
         tree = sess.tree
