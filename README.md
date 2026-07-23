@@ -56,7 +56,7 @@ rat --help                   # every command; rat run --help for its options
 
 Where a task runs:
 
-- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree and its `rat-task/...` branch afterwards. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
+- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree afterwards (the worktree has a detached HEAD, so no branch is left behind). Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
 - `rat run` does not run the project check or hooks; shell turns do.
 - `rat run` stops a task after `--timeout`; the message says so and how to give it longer.
 - In the shell, `/ps` lists working chats and the processes rat started.

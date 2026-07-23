@@ -122,7 +122,7 @@ class SessionManager:
             return got
 
     def clear_last_worktree(self, project_dir: Path, chat_id: str, *, remove: bool = True) -> None:
-        """Forget the pending worktree (after /apply) and, by default, delete its directory and rat-task branch."""
+        """Forget the pending worktree (after /apply) and, by default, delete its directory (and its branch, if it has one)."""
         key = session_key(project_dir, chat_id)
         with self._lock:
             prev = self._last_worktrees.pop(key, None) or self._pending_from_disk(key)
