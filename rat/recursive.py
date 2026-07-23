@@ -746,66 +746,70 @@ class RecursiveSolver:
                         self._emit("conflict", node)
                 if child.status == "done":
                     done_goals.add(child.goal.strip().lower())
-                    continue
-                if self._cancelled():
-                    node.status = "skipped"
-                    node.result = "cancelled"
-                    self._skip_remaining(node, queue, "skipped: cancelled")
-                    return
-                # a failed or skipped child: replan the rest once or twice, else the parent fails
+            # Every child of the wave is recorded first: a parallel sibling that finished must not be dropped
+            # (and leave its dependents "unknown") because an earlier one in the same wave failed.
+            child = next((c for c in children if c.status != "done"), None)
+            if child is None:
+                continue
+            if self._cancelled():
+                node.status = "skipped"
+                node.result = "cancelled"
+                self._skip_remaining(node, queue, "skipped: cancelled")
+                return
+            # a failed or skipped child: replan the rest once or twice, else the parent fails
+            stop = self._budget_stop()
+            if node.replans >= self.limits.max_replans or child.status == "skipped" or stop is not None:
+                node.status = "failed"
+                detail = child.result[:300]
+                if stop is not None and stop not in detail:
+                    detail = f"{detail}; {stop}" if detail else stop
+                node.result = f"sub-task failed: {child.goal[:80]}: {detail}"
+                if stop is not None:
+                    skip_reason = f"skipped: {stop}"
+                elif child.status == "skipped":
+                    if child.result:
+                        skip_reason = child.result if child.result.startswith("skipped: ") else f"skipped: {child.result}"
+                    else:
+                        skip_reason = "skipped: earlier sibling skipped"
+                else:
+                    skip_reason = f"skipped: replan allowance exhausted after failure of '{child.goal[:80]}'"
+                self._skip_remaining(node, queue, skip_reason)
+                return
+            node.replans += 1
+            child.replaced = True  # provisional: undone below if the replan gives nothing
+            self._emit("replan", node)
+            fix = self._replan(node, child, queue)
+            if self._cancelled():
+                child.replaced = False
+                node.status = "skipped"
+                node.result = "cancelled"
+                self._skip_remaining(node, queue, "skipped: cancelled")
+                return
+            if not fix:
+                child.replaced = False
+                node.status = "failed"
                 stop = self._budget_stop()
-                if node.replans >= self.limits.max_replans or child.status == "skipped" or stop is not None:
-                    node.status = "failed"
-                    detail = child.result[:300]
-                    if stop is not None and stop not in detail:
-                        detail = f"{detail}; {stop}" if detail else stop
-                    node.result = f"sub-task failed: {child.goal[:80]}: {detail}"
-                    if stop is not None:
-                        skip_reason = f"skipped: {stop}"
-                    elif child.status == "skipped":
-                        if child.result:
-                            skip_reason = child.result if child.result.startswith("skipped: ") else f"skipped: {child.result}"
-                        else:
-                            skip_reason = "skipped: earlier sibling skipped"
-                    else:
-                        skip_reason = f"skipped: replan allowance exhausted after failure of '{child.goal[:80]}'"
-                    self._skip_remaining(node, queue, skip_reason)
-                    return
-                node.replans += 1
-                child.replaced = True  # provisional: undone below if the replan gives nothing
-                self._emit("replan", node)
-                fix = self._replan(node, child, queue)
-                if self._cancelled():
-                    child.replaced = False
-                    node.status = "skipped"
-                    node.result = "cancelled"
-                    self._skip_remaining(node, queue, "skipped: cancelled")
-                    return
-                if not fix:
-                    child.replaced = False
-                    node.status = "failed"
-                    stop = self._budget_stop()
-                    if stop is not None:
-                        node.result = f"sub-task failed, no recovery: {child.goal[:80]} ({stop})"
-                        skip_reason = f"skipped: {stop}"
-                    else:
-                        node.result = f"sub-task failed, no recovery: {child.goal[:80]}"
-                        skip_reason = f"skipped: no recovery after failure of '{child.goal[:80]}'"
-                    self._skip_remaining(node, queue, skip_reason)
-                    return
-                queue = fix + _rebind_deps(queue, child.goal, fix)  # replace failed step and rebind dependents
-                dag_err = validate_subtask_dag(queue, done_goals)
-                if dag_err is not None:
-                    node.status = "failed"
-                    node.failure_kind = "invalid_planner_output"
-                    node.result = dag_err
-                    self._skip_remaining(node, queue, f"skipped: {dag_err}")
-                    return
-                new_conflicts = detect_sibling_conflicts(queue)
-                if new_conflicts:
-                    node.conflicts.extend(c for c in new_conflicts if c not in node.conflicts)
-                    self._emit("conflict", node)
-                break  # re-evaluate the updated queue from the next wave
+                if stop is not None:
+                    node.result = f"sub-task failed, no recovery: {child.goal[:80]} ({stop})"
+                    skip_reason = f"skipped: {stop}"
+                else:
+                    node.result = f"sub-task failed, no recovery: {child.goal[:80]}"
+                    skip_reason = f"skipped: no recovery after failure of '{child.goal[:80]}'"
+                self._skip_remaining(node, queue, skip_reason)
+                return
+            queue = fix + _rebind_deps(queue, child.goal, fix)  # replace failed step and rebind dependents
+            dag_err = validate_subtask_dag(queue, done_goals)
+            if dag_err is not None:
+                node.status = "failed"
+                node.failure_kind = "invalid_planner_output"
+                node.result = dag_err
+                self._skip_remaining(node, queue, f"skipped: {dag_err}")
+                return
+            new_conflicts = detect_sibling_conflicts(queue)
+            if new_conflicts:
+                node.conflicts.extend(c for c in new_conflicts if c not in node.conflicts)
+                self._emit("conflict", node)
+            continue  # re-evaluate the updated queue from the next wave
         node.status = "done"
         node.result = "\n".join(f"- {c.goal[:80]}: {c.result[:300]}" for c in node.children if c.status == "done")
 

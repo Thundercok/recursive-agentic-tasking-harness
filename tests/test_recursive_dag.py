@@ -154,3 +154,21 @@ def test_pick_ready_wave_gates_overlapping_and_undeclared_files_on_workdir():
     q_undeclared = [Subtask(goal="a"), Subtask(goal="b")]
     assert _pick_ready_wave(q_undeclared, set(), max_parallel=2, has_workdir=True) == [0]
     assert _pick_ready_wave(q_undeclared, set(), max_parallel=2, has_workdir=False) == [0, 1]
+
+
+def test_parallel_wave_keeps_a_finished_sibling_when_an_earlier_one_fails() -> None:
+    import json as _json
+
+    from rat.recursive import Limits, RecursiveSolver
+
+    def decide(prompt: str) -> str:
+        if "A sub-task of this task failed" in prompt:
+            return _json.dumps({"action": "split", "subtasks": [{"goal": "A retry"}]})
+        if "Task: ROOT" in prompt:
+            return _json.dumps({"action": "split", "subtasks": [
+                {"goal": "A"}, {"goal": "B"}, {"goal": "C", "depends_on": ["B"]}]})
+        return _json.dumps({"action": "do"})
+
+    root = RecursiveSolver(decide, lambda goal, ctx: (goal != "A", f"ran {goal}"), Limits(max_parallel=2)).solve("ROOT")
+    assert root.status == "done", root.result
+    assert [c.goal for c in root.children if c.status == "done"] == ["B", "A retry", "C"]
