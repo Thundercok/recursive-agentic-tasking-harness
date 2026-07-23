@@ -58,6 +58,11 @@ def test_project_check_runs_through_the_lifeline(tmp_path: Path, spawned: list[l
     assert spawned == [["echo ok"]]
 
 
+@pytest.fixture(autouse=True)
+def _ollama_cli_path(monkeypatch):
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "0")  # these fakes are CLIs; the default ollama path is the HTTP tool loop
+
+
 _NOISY = "sys.stderr.write('x' * 300_000); sys.stderr.flush()\nprint({result!r}, flush=True)\n"
 
 

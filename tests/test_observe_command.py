@@ -73,7 +73,7 @@ def test_observe_snapshot_is_read_only(env, capsys) -> None:
     assert res.handled is True
     assert ctx.cwd == proj_here
     assert ctx.chat_id == "local-1"
-    assert f"tiny-lm/Train loop" in out
+    assert "tiny-lm/Train loop" in out
     assert "tokenizer" in out
     assert "val loss 1.2" in out
     assert "other chat(s)" in out

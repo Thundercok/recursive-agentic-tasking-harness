@@ -85,7 +85,8 @@ def test_run_tool_loop_respects_max_steps_and_cancel(tmp_path: Path) -> None:
         Budget(max_steps=2, max_seconds=10),
         lambda messages, tools: ModelReply(tool_calls=[ToolCall("run_command", {"cmd": "echo tick"})], tokens=10),
     )
-    assert res.steps == 2 and res.stopped_reason == "max_steps"
+    assert res.steps == 2 and res.stopped_reason == "turn_cap" and res.exit_code == 1  # never a silent "verified"
+    assert "tool step cap 2" in res.stopped_detail
 
     res_tok = run_tool_loop(
         "burn tokens",
@@ -145,3 +146,33 @@ def test_ollama_adapter_falls_back_to_cli_when_env_disabled(tmp_path: Path, monk
     assert res.exit_code == 0
     assert "ollama-api" not in res.agent_version
     assert "hello" in res.stdout
+
+
+def test_search_finds_untracked_files_and_dash_patterns(tmp_path: Path) -> None:
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "new.py").write_text("def helper_fn():\n    return '-v flag'\n", encoding="utf-8")
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "helper_fn"}), tmp_path)
+    assert ok and "new.py:1" in out
+    out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "-v flag"}), tmp_path)
+    assert ok and "new.py:2" in out
+
+
+def test_cancel_and_wall_cap_do_not_wait_for_a_slow_model_call(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    def slow(messages, tools):
+        time.sleep(5)
+        return ModelReply(text="late")
+
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t0 = time.monotonic()
+    res = run_tool_loop("x", tmp_path, Budget(max_steps=3, max_seconds=30), slow, cancel_event=cancel)
+    assert res.stopped_reason == "cancelled" and res.exit_code == 130 and time.monotonic() - t0 < 2
+
+    t0 = time.monotonic()
+    res = run_tool_loop("x", tmp_path, Budget(max_steps=3, max_seconds=0.5), slow)
+    assert res.stopped_reason == "turn_cap" and res.exit_code == 1 and time.monotonic() - t0 < 2

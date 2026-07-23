@@ -8,7 +8,6 @@ import threading
 import time
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from rich.console import Console
@@ -26,7 +25,7 @@ from rat.outcomes import RouteDecision, TurnOutcome
 from rat.picker import fuzzy_match_score, rank_filtered_items
 from rat.prompt_cache import load_project_instructions
 from rat.runtime import ExecutionManager, ToolEvent, TurnStartedEvent
-from rat.session import SessionConfig, SessionManager
+from rat.session import SessionManager
 from rat.store import SessionTurn
 from rat.style import C_FAINT, C_MUTED, C_RULE
 from rat.ui import ShellEventView, dock

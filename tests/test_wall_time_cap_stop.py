@@ -13,6 +13,11 @@ from rat.adapters.ollama import OllamaAdapter
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake CLI is a POSIX script")
 
+@pytest.fixture(autouse=True)
+def _ollama_cli_path(monkeypatch):
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "0")  # these fakes are CLIs; the default ollama path is the HTTP tool loop
+
+
 SLOW = """#!{py}
 import sys, time
 if "--version" in sys.argv:

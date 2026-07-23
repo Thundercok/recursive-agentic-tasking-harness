@@ -22,7 +22,6 @@ from rat.ui.theme import (
     C_TEXT,
     C_WARN,
     _fit,
-    _pad,
     _vis_len,
 )
 from rat.style import BOLD, RESET
@@ -258,6 +257,9 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
     if capped:  # one row: a second "stopped at turn safety cap — send continue" row said the same thing again
         why_cap = f" ({res.stopped_detail})" if res.stopped_detail else ""
         rows.append(f"{C_MUTED}⏸ paused at safety cap{why_cap} · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
+    elif res.stopped_reason == "loop_guard":  # rat stopped it: say why, the bare ✕ looked like the agent failed
+        rows.append(f"{C_WARN}■ stopped by rat:{RESET} {C_MUTED}{res.stopped_detail or 'the agent repeated the same call'}"
+                    f" (RAT_CLAUDE_LOOP_LIMIT){RESET}")
     claims = out.verdict.unsupported_claims
     if len(claims) == 1:
         rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_fit_plain(_short_unverified(claims[0]), room - 14)}{RESET}")

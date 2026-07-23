@@ -607,6 +607,10 @@ async def _run_interactive(ctx: CommandContext) -> int:
             if ctx.sessions.state.turbo and ctx.turbo_streak >= TURBO_MAX_STEPS:
                 print(f"{C_MUTED}  ⚡ turbo paused after {TURBO_MAX_STEPS} steps in a row; your call{RESET}")
             note_session(ctx)
+            # This terminal owns the chat it shows: `/send` messages to it drain while it idles, even before its
+            # first turn (submit() registered it only once a turn started).
+            ctx.runtime.register_inbox_target(ctx.cwd, ctx.chat_id)
+            ctx.runtime.start_job_delivery()
             action = await prompter.prompt_once(ctx.cwd, ctx.chat_id)
             ctx.turbo_streak = 0  # a human prompt resets the hands-off budget
         ctx.view.drain_events(session_key(ctx.cwd, ctx.chat_id), print)

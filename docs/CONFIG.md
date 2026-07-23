@@ -9,7 +9,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts` |
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
-| `RAT_API_TOKEN` |  | `server/apiToken.ts` |
+| `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts` |
 | `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/engine.py` |
 | `RAT_AUTO_TRIAGE` | `0` stops sending short general questions to the local model. Default on. | `rat/config.py` |
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
@@ -22,7 +22,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_HELPERS` | `0` stops giving Claude its cheap helper subagents (`--agents`). | `rat/adapters/claude_code.py` |
-| `RAT_CLAUDE_LOOP_LIMIT` |  | `rat/adapters/claude_code.py` |
+| `RAT_CLAUDE_LOOP_LIMIT` | Claude turn stops after this many identical tool calls in a row (a stuck loop). Default `4`; `0` never stops it. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `0` stops sending a message you type during a Claude turn into that running turn. | `rat/adapters/claude_code.py`, `rat/runtime.py` |
 | `RAT_CLAUDE_USER` | `1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept). | `rat/adapters/claude_code.py` |
@@ -45,7 +45,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py` |
-| `RAT_PREWARM` |  | `rat/shell.py` |
+| `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |

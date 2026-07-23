@@ -18,7 +18,7 @@ import {
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
-import { apiTokenFromEnv, apiTokenGuard } from './server/apiToken.ts';
+import { apiTokenFromEnv, apiTokenGuard, exposureNotice } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -304,9 +304,10 @@ async function startServer() {
   const server = await listenOrExplain(app, port, HOST);
   const bound = server.address();
   const shownPort = bound && typeof bound === 'object' ? bound.port : port;
-  console.log(
-    `RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${shownPort}`
-  );
+  const url = `http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${shownPort}`;
+  console.log(`RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on ${url}`);
+  const exposure = exposureNotice(HOST, apiTokenFromEnv(), url);
+  if (exposure) (exposure.startsWith('warning') ? console.warn : console.log)(exposure);
 
 
   const shutdown = () => {

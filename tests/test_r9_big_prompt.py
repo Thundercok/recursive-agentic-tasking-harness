@@ -20,7 +20,8 @@ def _fake(tmp_path: Path, name: str, body: str) -> str:
 
 
 @pytest.mark.parametrize("streaming", [True, False])
-def test_ollama_takes_a_big_prompt_on_stdin(tmp_path: Path, streaming: bool):
+def test_ollama_takes_a_big_prompt_on_stdin(tmp_path: Path, streaming: bool, monkeypatch):
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "0")  # the `ollama run` CLI path; a binary named ollama defaults to /api/chat
     exe = _fake(tmp_path, "ollama", "data = sys.stdin.read()\nprint(f'got {len(data)} chars, args {sys.argv[1:]}')\n")
     hooks = {"on_delta": lambda _d: None} if streaming else {}
     res = OllamaAdapter(binary=exe, model="m").run("x" * 300_000, tmp_path, Budget(max_seconds=20), **hooks)

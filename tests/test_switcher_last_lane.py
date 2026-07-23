@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from rat.config import WakeupConfig
-from rat.session import SessionManager, session_key
+from rat.session import SessionManager
 from rat.store import SessionTurn, WorkspaceStore
 
 

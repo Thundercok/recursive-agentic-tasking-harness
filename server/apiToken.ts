@@ -35,9 +35,30 @@ export function apiTokenGuard(expected: string) {
     }
     if (!tokenMatches(presentedToken(req.headers), expected)) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="rat"');
-      res.status(401).json({ ok: false, error: 'API token missing or wrong. Send Authorization: Bearer <RAT_API_TOKEN>.' });
+      res.status(401).json({
+        ok: false,
+        error:
+          'API token missing or wrong. In the browser, open the Web Desk once as /#token=<RAT_API_TOKEN> ' +
+          '(each new tab needs it); from scripts, send Authorization: Bearer <RAT_API_TOKEN>.',
+      });
       return;
     }
     next();
   };
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/**
+ * The start-up line about who can reach the API. Off loopback with no RAT_API_TOKEN, anyone who can
+ * reach the port can run agents and edit files; with a token, the browser needs it once in the URL hash.
+ */
+export function exposureNotice(host: string, token: string, url: string): string {
+  const h = host.trim().toLowerCase();
+  if (token) return `API token on: open the Web Desk once as ${url}/#token=<RAT_API_TOKEN>.`;
+  if (LOOPBACK.has(h) || h.startsWith('127.')) return '';
+  return (
+    `warning: HOST=${host} with no RAT_API_TOKEN: anyone who can reach this port can run agents and edit files. ` +
+    'Set RAT_API_TOKEN to a long random value, or unset HOST to stay on 127.0.0.1.'
+  );
 }

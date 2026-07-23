@@ -13,10 +13,6 @@ from rat.multilang_slicer import (
     extract_multilang_symbol,
     multilang_code_outline,
 )
-from rat.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESET
-
-
-from rat.style import BOLD, C_ACCENT, C_ARCH, C_ASK, C_MUTED, C_OK, C_WARN, RESET
 
 _AT_FILE_RE = re.compile(r"(?:^|[\s(\[{<\"'`])@([^\s]+)")
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")

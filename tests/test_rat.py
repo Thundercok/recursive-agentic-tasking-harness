@@ -12,7 +12,7 @@ from rat.adapters.base import AgentResult, Budget
 from rat.adapters.codex import CodexAdapter
 from rat.runlog import RunLogEntry, append_entry, read_entries
 from rat.verifier import verify_result
-from rat.vitals import estimate_tokens, inspect_antigravity_session, inspect_claude_session, inspect_session, is_correction
+from rat.vitals import estimate_tokens, inspect_claude_session, inspect_session, is_correction
 from rat.worktree import capture_diff, cleanup_worktree, create_worktree
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -893,7 +893,6 @@ def test_cancel_watcher_kills_subprocess_and_records_undoable_diff(tmp_path: Pat
 
 
 def test_agy_stream_separates_tools_from_markdown_and_preserves_indentation(tmp_path: Path) -> None:
-    import sys
     from rat.adapters.agy import AgyAdapter
 
     fake_agy = tmp_path / "fake_agy.py"

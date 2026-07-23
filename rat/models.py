@@ -94,7 +94,11 @@ def _refresh_agy_cache_bg(cache_file: Path) -> None:
 def get_agy_catalog(state_dir: Path | None = None) -> list[tuple[str, str]]:
     """Return cached or built-in `agy` models immediately; refresh stale cache in background."""
     global _REFRESHING
-    sdir = state_dir or (Path.home() / ".local" / "state" / "rat")
+    if state_dir is None:
+        from rat.config import default_state_dir  # honours RAT_STATE_DIR like the rest of rat's state
+
+        state_dir = default_state_dir()
+    sdir = state_dir
     cache_file = sdir / "agy_models_cache.json"
     now = time.time()
     cached: list[tuple[str, str]] = []

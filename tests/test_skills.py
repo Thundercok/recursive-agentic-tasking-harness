@@ -12,7 +12,6 @@ from rat.skills import (
     format_skills_block,
     load_skills,
     match_skills,
-    record_verified_skill,
     save_skill,
     skills_path_for,
 )
@@ -311,3 +310,38 @@ def test_junk_skills_already_stored_are_not_matched(tmp_path: Path) -> None:
                 steps=[SkillStep(tool="Bash", args_hint={"cmd": "pytest -q"}, ok=True)], verified_count=15)
     atomic_write_json(path, {"skills": [bad.to_dict()]})
     assert match_skills("run pytest tests", path) == []
+
+
+def test_claude_turn_with_untracked_audit_still_learns_from_its_stream(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from rat.adapters.base import AgentResult
+    from rat.adapters.claude_code import _format_untracked_audit
+    from rat.turn_record import record_turn
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    monkeypatch.setattr("rat.skills.load_config", lambda: cfg)
+    stdout = json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "src/new_mod.py", "content": "x=1\n"}},
+    ]}})
+    _, audit = _format_untracked_audit(["src/new_mod.py"], [])
+    res = AgentResult(stdout=stdout, stderr="", exit_code=0, diff="", agent_name="claude", tool_trace=audit)
+
+    class _FakeStore:
+        def _project_dir(self, *args, **kwargs): return tmp_path / "proj"
+        def append_turn(self, *args, **kwargs): pass
+        def load_turns(self, *args, **kwargs): return []
+        def get_rolling_summary(self, *args, **kwargs): return (0, "")
+        def set_rolling_summary(self, *args, **kwargs): pass
+        def append_ledger_events(self, *args, **kwargs): pass
+
+    outcome = SimpleNamespace(
+        result=res, response_text="added", verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
+        check=None, raw_path=tmp_path / "raw.log", model="sonnet", denied=[],
+    )
+    record_turn(_FakeStore(), None, workdir, "default", "add new module", outcome, {},
+                cancelled=False, extract_state=False)
+    saved = load_skills(skills_path_for(workdir, cfg=cfg))
+    assert len(saved) == 1 and [st.tool for st in saved[0].steps] == ["Write"]

@@ -42,7 +42,8 @@ def test_warm_turn_keeps_lane_default_model(tmp_path: Path, monkeypatch):
                              conversation_id=None, effort="medium", warm_key=wk)
     finally:
         eng.warm_pool.close_all()
-    cold, warm = log.read_text().splitlines()[:2]
+    # a background `agy models` catalog refresh may log its own line; only the two turns matter here
+    cold, warm = [ln for ln in log.read_text().splitlines() if ln.split()[:1] != ["models"]][:2]
     assert "--model" in cold
     want = cold.split("--model ")[1].split()[0]
     assert want.startswith(DEFAULT_AGY_GEMINI_MODEL)

@@ -7,6 +7,7 @@ import re
 import shlex
 import stat
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -430,6 +431,42 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
 
 
+def _print_quota_readings(engine: WakeupEngine) -> None:
+    """`rat quota` with no lane: the readings rat routes by, and how to record a new one."""
+    def _age(at: object) -> str:
+        if not isinstance(at, (int, float)) or at <= 0:
+            return ""
+        mins = max(0, int(time.time() - at) // 60)
+        return f" · read {mins // 60}h {mins % 60}m ago" if mins >= 60 else f" · read {mins}m ago"
+
+    def _pct(v: object) -> str:
+        return f"{v:g}%" if isinstance(v, (int, float)) else "?"
+
+    st = engine.store
+    lines: list[str] = []
+    h5, d7 = st.read_claude_limits()
+    if h5 is not None or d7 is not None:
+        age = st.claude_limits_age()
+        lines.append(f"  claude      7d {_pct(d7)} · 5h {_pct(h5)} left"
+                     + (_age(time.time() - age) if age is not None else ""))
+    agy = st.read_agy_limits()
+    for lane in ("agy-claude", "agy-gemini"):
+        e = agy.get(lane)
+        if isinstance(e, dict):
+            five = f" · 5h {_pct(e.get('five_hour_rem'))}" if "five_hour_rem" in e else ""
+            lines.append(f"  {lane:<11} 7d {_pct(e.get('seven_day_rem'))}{five} left (as recorded){_age(e.get('updated_at'))}")
+    credits = st.read_credits()
+    if credits is not None:
+        lines.append(f"  credits     about {credits} AI credits left")
+    if lines:
+        print("quota readings (what rat routes by):")
+        print("\n".join(lines))
+    else:
+        print("no quota readings yet.")
+    print(_c("record one from the agent's own usage screen: rat quota <lane> <weekly % left> [5-hour % left], "
+             "e.g. rat quota claude 80 45", C_MUTED))
+
+
 def _positive_int(raw: str) -> int:
     try:
         n = int(raw)
@@ -667,8 +704,10 @@ def _main(argv: list[str] | None = None) -> int:
         description="Record how much quota a lane has LEFT, as shown by the agent's own usage screen. "
                     "Example: `rat quota claude 80 45` = 80% of the weekly and 45% of the 5-hour limit left; "
                     "`rat quota credits 1200` = 1200 AI credits left.")
-    p_quota.add_argument("lane", choices=("agy-claude", "agy-gemini", "claude", "credits"))
-    p_quota.add_argument("seven_day", type=_whole_number, help="weekly (7-day) %% left, 0-100; for credits: credits left")
+    p_quota.add_argument("lane", nargs="?", choices=("agy-claude", "agy-gemini", "claude", "credits"),
+                         help="lane to record; leave out to show the readings rat has now")
+    p_quota.add_argument("seven_day", type=_whole_number, nargs="?",
+                         help="weekly (7-day) %% left, 0-100; for credits: credits left")
     p_quota.add_argument("five_hour", type=_percent, nargs="?", default=None, help="5-hour %% left, 0-100 (optional)")
 
     p_evo = sub.add_parser("evolve", help="Analyze runlog + corrections and propose 1 regression-gated improvement")
@@ -746,7 +785,10 @@ def _main(argv: list[str] | None = None) -> int:
     if problem:
         print(f"rat: {problem}", file=sys.stderr)
         return 2
-    if args.cmd == "quota":
+    if args.cmd == "quota" and args.lane is not None:
+        if args.seven_day is None:
+            p_quota.error(f"give what {args.lane} has left, e.g. `rat quota {args.lane} 80`"
+                          + ("" if args.lane == "credits" else " (80% of the week left)"))
         if args.lane == "credits" and args.seven_day < 0:
             p_quota.error(f"credits left can't be negative (got {args.seven_day}); use 0 or more")
         if args.lane == "credits" and args.five_hour is not None:
@@ -797,6 +839,9 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "history":
         return cmd_history(engine, args.limit)
     if args.cmd == "quota":
+        if args.lane is None:
+            _print_quota_readings(engine)
+            return 0
         if args.lane == "credits":
             engine.store.write_credits(args.seven_day)
             print(f"saved AI credits: {args.seven_day} (rat status shows them on an Antigravity lane that has used up "

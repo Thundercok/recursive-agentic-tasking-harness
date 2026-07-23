@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from rat.prompting import build_contextual_prompt
 from rat.rolling_summary import SUMMARY_CAP, fold_turns

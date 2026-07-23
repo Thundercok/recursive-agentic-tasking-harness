@@ -64,6 +64,7 @@ def test_normal_turn_keeps_conversation(tmp_path, monkeypatch):
 
 
 def _fail_run(eng, tmp_path, monkeypatch, n):
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "cli")  # one run per turn: no haiku->sonnet retry in the streak
     def fake_once(agent, prompt, conversation_id=None, **_kw):
         res = AgentResult(stdout="x", stderr="boom", exit_code=1, diff="", agent_name=agent, context_tokens=1000,
                           conversation_id=conversation_id or "conv-new")

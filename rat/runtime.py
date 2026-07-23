@@ -831,6 +831,7 @@ class ExecutionManager:
 
             try:
                 def _on_application_event(event) -> None:
+                    nonlocal had_streamed  # an auto-continue flush streams text too; without this it set a local
                     data = event.data
                     if event.type == "delta":
                         _on_delta(str(data.get("text") or ""))

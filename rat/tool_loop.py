@@ -288,7 +288,8 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
         scope_args = ["--", str(target.relative_to(workdir.resolve()))]
     try:
         proc = subprocess.run(
-            ["git", "grep", "-n", "--no-color", "-I", pattern, *scope_args],
+            # --untracked: files the model just wrote are not tracked yet; -e: a pattern like "-x" is not an option
+            ["git", "grep", "-n", "--no-color", "-I", "--untracked", "-e", pattern, *scope_args],
             cwd=str(workdir),
             capture_output=True,
             text=True,
@@ -373,6 +374,44 @@ def _parse_tool_calls(raw_calls: Any) -> list[ToolCall]:
     return out
 
 
+class _CallStopped(Exception):
+    """A model call abandoned because the turn was cancelled or ran out of wall time."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _call_model_interruptibly(call_model: ModelCaller, messages, tools, cancel_event, remaining: float) -> ModelReply:
+    """Run one model call, but stop waiting on cancel or at the turn's remaining wall time.
+
+    The HTTP call itself blocks (urlopen) for its full timeout, so a cancel or the wall cap used to wait for a
+    whole slow local-model reply. The abandoned call finishes in a daemon thread and its answer is dropped."""
+    if cancel_event is None and remaining == float("inf"):
+        return call_model(messages, tools)
+    box: dict[str, Any] = {}
+
+    def _run() -> None:
+        try:
+            box["reply"] = call_model(messages, tools)
+        except BaseException as exc:  # handed back to the loop below
+            box["error"] = exc
+
+    t = threading.Thread(target=_run, name="rat-ollama-call", daemon=True)
+    t.start()
+    deadline = time.perf_counter() + max(0.0, remaining)
+    while t.is_alive():
+        if cancel_event is not None and cancel_event.is_set():
+            raise _CallStopped("cancelled")
+        left = deadline - time.perf_counter()
+        if left <= 0:
+            raise _CallStopped("timeout")
+        t.join(min(0.1, left))
+    if "error" in box:
+        raise box["error"]
+    return box["reply"]
+
+
 def ollama_chat_caller(
     model: str,
     *,
@@ -441,12 +480,23 @@ def run_tool_loop(
         remaining = budget.max_seconds - (time.perf_counter() - t0)
         if remaining <= 0:
             return ToolLoopResult(
-                response_text="", exit_code=124, tokens=total_tokens if saw_tokens else None,
-                steps=steps, trace=trace, stopped_reason="timeout",
+                response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="turn_cap",
                 stopped_detail=f"wall time limit ({budget.max_seconds:.0f}s) reached",
             )
         try:
-            reply = call_model(messages, tool_defs)
+            reply = _call_model_interruptibly(call_model, messages, tool_defs, cancel_event, remaining)
+        except _CallStopped as stop:
+            if stop.reason == "cancelled":
+                return ToolLoopResult(
+                    response_text="", exit_code=130, tokens=total_tokens if saw_tokens else None,
+                    steps=steps, trace=trace, stopped_reason="cancelled", stopped_detail="cancelled by user",
+                )
+            return ToolLoopResult(
+                response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
+                steps=steps, trace=trace, stopped_reason="turn_cap",
+                stopped_detail=f"wall time limit ({budget.max_seconds:.0f}s) reached",
+            )
         except Exception as exc:
             return ToolLoopResult(
                 response_text="", exit_code=1, tokens=total_tokens if saw_tokens else None,
@@ -517,12 +567,14 @@ def run_tool_loop(
             )
             messages.append({"role": "tool", "name": call.name, "content": out})
 
+    # Out of steps with no final answer: a cap stop like the other lanes' (paused, auto-continue picks it up),
+    # never exit 0 with an empty reply, which the verifier passed as "verified".
     return ToolLoopResult(
         response_text="",
-        exit_code=0,
+        exit_code=1,
         tokens=total_tokens if saw_tokens else None,
         steps=steps,
         trace=trace,
-        stopped_reason="max_steps",
-        stopped_detail=f"reached max_steps ({max_steps})",
+        stopped_reason="turn_cap",
+        stopped_detail=f"tool step cap {max_steps} reached before a final answer",
     )

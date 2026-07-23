@@ -56,7 +56,7 @@ rat --help                   # every command; rat run --help for its options
 
 Where a task runs:
 
-- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree and its `rat-task/...` branch afterwards. Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
+- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree afterwards (the worktree has a detached HEAD, so no branch is left behind). Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
 - `rat run` does not run the project check or hooks; shell turns do.
 - `rat run` stops a task after `--timeout`; the message says so and how to give it longer.
 - In the shell, `/ps` lists working chats and the processes rat started.
@@ -91,7 +91,8 @@ bun install
 bun run dev                 # http://127.0.0.1:3000
 ```
 
-- `PORT` and `HOST` change the address. It binds to loopback only, because the API can run agents and edit files and has no login.
+- `PORT` and `HOST` change the address. It binds to loopback by default, because the API can run agents and edit files.
+- Reaching it from another machine or a tunnel: set `RAT_API_TOKEN` to a long random value first, then open the desk once as `http://<host>:<port>/#token=<that value>` (the page keeps it for the tab). Without a token, a `HOST` off loopback prints a warning at start.
 - No agent CLI or API key yet? `RAT_STUB_MODE=1 bun run dev` answers with simulated replies, so you can try the interface.
 - With `GEMINI_API_KEY` set (in the environment or `.env`), chat streams from Gemini; without it, chat runs your local agent through rat.
 - For a built bundle: `bun run build`, then `NODE_ENV=production bun run start`.
@@ -116,7 +117,7 @@ bun run dev                 # http://127.0.0.1:3000
 | Remove the `rat` command | `tools/install_rat.sh --uninstall` (it removes only its own launcher). |
 | Start over with no chats, run log, quota readings or router stats | Delete the state folder, `~/.local/state/rat` (or your `RAT_STATE_DIR`). |
 | Forget one project's chats | Delete its folder under `<state dir>/sessions/` (the shell's `/chats` archives one chat at a time). |
-| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ... && git ... branch -D ...` line it printed. For all of them: delete `.rat_worktrees/`, run `git worktree prune`, then `git branch -D` each `rat-task/...` branch. |
+| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ...` line it printed. For all of them: delete `.rat_worktrees/` and run `git worktree prune` (worktrees from older rat versions also left a `rat-task/...` branch: `git branch -D` it). |
 | Remove everything | The above, then delete this checkout. |
 
 ## Develop
@@ -125,6 +126,7 @@ bun run dev                 # http://127.0.0.1:3000
 uv sync                      # rich, prompt-toolkit, jsonschema, pillow, pytest
 uv run python -m pytest -q        # whole suite, one process (same as CI)
 uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811 rat tests   # the lint CI runs
 bun run lint && bun run test && bun run build
 ```
 

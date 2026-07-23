@@ -100,6 +100,9 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
 
 
 _tool_call_sig = tool_call_sig
+# Tools that are meant to be called again with the same input while something runs (a background shell or task):
+# repeating them is waiting, not looping.
+_POLLING_TOOLS = frozenset({"BashOutput", "TaskOutput", "AgentOutputTool"})
 
 
 def _claude_loop_limit() -> int:
@@ -518,6 +521,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                                     tname = str(blk.get("name") or "tool")
                                     tin = blk.get("input") if isinstance(blk.get("input"), dict) else {}
                                     loop_detail = loop_guard.observe(tname, tin)
+                                    if tname in _POLLING_TOOLS:
+                                        loop_detail = ""
                                     if loop_detail:
                                         stopped_reason = "loop_guard"
                                         stopped_detail = loop_detail

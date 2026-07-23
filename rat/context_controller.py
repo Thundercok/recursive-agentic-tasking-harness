@@ -22,7 +22,6 @@ from rat.pricing import cache_multipliers
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
 from rat.token_diet_surgical import _python_ast_outline
-from rat.vitals import estimate_tokens
 
 Action = Literal["keep", "cold_reset", "surgical_reset", "isolate_subchat"]
 

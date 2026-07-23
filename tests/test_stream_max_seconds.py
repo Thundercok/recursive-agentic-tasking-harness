@@ -23,7 +23,8 @@ def test_watcher_kills_after_max_seconds() -> None:
     assert time.monotonic() - t < 5
 
 
-def test_streaming_run_stops_at_max_seconds(tmp_path: Path) -> None:
+def test_streaming_run_stops_at_max_seconds(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RAT_OLLAMA_TOOLS", "0")  # the `ollama run` CLI path
     adapter = OllamaAdapter(binary=str(_fake_cli(tmp_path)))
     t = time.monotonic()
     res = adapter.run("task", tmp_path, Budget(max_seconds=1.0), on_delta=lambda _d: None)

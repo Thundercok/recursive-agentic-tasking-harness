@@ -6,7 +6,6 @@ intent.py (local vs repo), prompting.py (what a turn sends), probe.py (installed
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import uuid
@@ -27,11 +26,10 @@ from rat.health import ChatHealth, evaluate_chat_health
 from rat.intent import assess_local_confidence, classify_intent
 from rat.learned_router import LearnedRouter
 from rat.routing_log import append_routing
-from rat.lanes import canonical, quota_pool
+from rat.lanes import canonical
 from rat import model_ladder
 from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, score_candidate
 from rat.log import warn
-from rat.log_compressor import estimate_tokens
 from rat.prompt_cache import (
     clear_session_fingerprints,
 )
@@ -42,7 +40,7 @@ from rat.prompting import (
 from rat.optimal_stopping import rung0_bypass_tiers
 from rat.resource_policy import classify_task
 from rat import subchat
-from rat.runlog import RunLogEntry, append_entry, read_entries
+from rat.runlog import read_entries
 from rat.store import SessionTurn, WakeupState, WorkspaceStore, project_slug
 from rat.token_diet import is_diet_bypassed
 from rat.verifier import verify_result
@@ -63,7 +61,7 @@ from rat.turn_context import prepare_turn_context, record_diet_events, settle_co
 from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells import these from here)
     FIX_DIFF_CAP as _FIX_DIFF_CAP,
     FailStreaks,
-    claude_default_effort,
+    claude_default_effort,  # noqa: F401  (re-exported: rat.engine.claude_default_effort)
     claude_default_model,
     loop_token_budget as _loop_token_budget,
     turn_failed as _turn_failed,
