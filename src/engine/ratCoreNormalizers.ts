@@ -24,6 +24,16 @@ import {
 } from './ratCoreTypes';
 import type { DietStrategyId, TokenDietEvent } from './tokenDiet';
 
+/**
+ * Why a call failed. rat's own replies say `reason`; the server's guards (API token 401, host 403, 413, 415) and its
+ * JSON error handler say `error`. Reading only `reason` showed "No output returned from rat." for those.
+ */
+function reasonOf(obj: Record<string, unknown>): string | undefined {
+  if (typeof obj.reason === 'string' && obj.reason) return obj.reason;
+  if (typeof obj.error === 'string' && obj.error) return obj.error;
+  return undefined;
+}
+
 const VALID_LANES_SET = new Set<string>(RAT_CORE_LANES);
 
 export function computeDiffStats(diffText: string | null | undefined): DiffStats {
@@ -216,7 +226,7 @@ function normalizeRatCoreChatHealth(raw: unknown): RatCoreChatHealth | null {
     level,
     score: pctOr100(obj.score),
     syndrome,
-    reason: typeof obj.reason === 'string' ? obj.reason : '',
+    reason: reasonOf(obj) ?? '',
     prescription: typeof obj.prescription === 'string' ? obj.prescription : '',
     recommended_cmd: typeof obj.recommended_cmd === 'string' ? obj.recommended_cmd : '',
     burn_per_turn: Math.max(0, Math.round(Number(obj.burn_per_turn) || 0)),
@@ -335,7 +345,7 @@ export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
 
   return {
     available: Boolean(obj.available),
-    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    reason: reasonOf(obj) ?? undefined,
     auto_triage: obj.auto_triage !== false,
     local_model: typeof obj.local_model === 'string' ? obj.local_model : 'qwen3:4b-instruct',
     credits: asNumberOrNull(obj.credits),
@@ -387,7 +397,7 @@ export function normalizeRatCoreVitals(raw: unknown): RatCoreVitals {
 
   return {
     available: Boolean(obj.available),
-    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    reason: reasonOf(obj) ?? undefined,
     sessions,
     claude_limits: limitsRaw
       ? {
@@ -422,7 +432,7 @@ export function normalizeRatCoreHistory(raw: unknown): RatCoreHistoryResponse {
 
   return {
     available: Boolean(obj.available),
-    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    reason: reasonOf(obj) ?? undefined,
     entries,
   };
 }
@@ -456,7 +466,7 @@ export function normalizeRatCoreEvolve(raw: unknown): RatCoreEvolveReport {
 
   return {
     available: Boolean(obj.available),
-    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    reason: reasonOf(obj) ?? undefined,
     total_runs: Number(obj.total_runs) || 0,
     by_agent,
     corrected_count: Number(obj.corrected_count) || 0,
@@ -517,7 +527,7 @@ export function normalizeRatCoreRunResponse(
     ok: Boolean(obj.ok),
     available: Boolean(obj.available),
     mode,
-    reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+    reason: reasonOf(obj) ?? undefined,
     winner,
     candidates,
     case_report:
