@@ -93,6 +93,11 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
         return raw_p
 
 
+# Tools that are meant to be called again with the same input while something runs (a background shell or task):
+# repeating them is waiting, not looping.
+_POLLING_TOOLS = frozenset({"BashOutput", "TaskOutput", "AgentOutputTool"})
+
+
 def _tool_call_sig(tool_name: str, tool_input: dict) -> str:
     """Canonical signature for detecting repeated identical tool calls."""
     try:
@@ -506,7 +511,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                                     else:
                                         last_tool_sig = sig
                                         same_tool_streak = 1
-                                    if loop_limit > 0 and same_tool_streak >= loop_limit:
+                                    if loop_limit > 0 and same_tool_streak >= loop_limit and tname not in _POLLING_TOOLS:
                                         stopped_reason = "loop_guard"
                                         stopped_detail = f"repeated identical {tname} call {same_tool_streak}×"
                                         terminate_process_group(proc)
