@@ -317,32 +317,41 @@ def _is_constraint_line(line: str) -> bool:
 
 
 def _git_snapshot(workdir: Path | None) -> dict[str, str]:
-    """Return {rel_path: content_sha1} for dirty and untracked files in a git repo."""
+    """Return {repo-relative path: content_sha1} for dirty and untracked files in a git repo.
+
+    -z keeps names with spaces or non-ASCII letters as they are (without it git quotes them, and every such file
+    looked deleted); porcelain paths are relative to the repo root, so files are read from there, not `workdir`."""
     if workdir is None:
         return {}
     try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=str(workdir),
+                             capture_output=True, text=True, timeout=5)
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-uall"],
+            ["git", "status", "--porcelain", "-z", "-uall"],
             cwd=str(workdir),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         return {}
-    if proc.returncode != 0:
+    if proc.returncode != 0 or top.returncode != 0:
         return {}
+    root = Path(top.stdout.strip())
     snap: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if len(line) < 4:
+    entries = proc.stdout.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
             continue
-        rel = line[3:].strip()
-        if " -> " in rel:
-            rel = rel.split(" -> ", 1)[1].strip()
-        rel = rel.replace("\\", "/")
-        if rel.startswith("./"):
-            rel = rel[2:]
-        full = workdir / rel
+        status, rel = entry[:2], entry[3:]
+        if "R" in status or "C" in status:
+            i += 1  # -z puts a rename's or copy's source path in the next entry
+        full = root / rel
         if full.is_file():
             try:
                 snap[rel] = hashlib.sha1(full.read_bytes()).hexdigest()
