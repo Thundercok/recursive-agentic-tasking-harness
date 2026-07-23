@@ -11,7 +11,6 @@ from rat.context_controller import (
     build_working_set_seed,
     decide_context,
     idle_seconds_for_lane,
-    prompt_overlap_score,
 )
 from rat.engine import WakeupEngine
 from rat.health import ChatHealth
@@ -58,7 +57,7 @@ def test_warm_healthy_ask_keeps_thread(monkeypatch) -> None:
             seed_tokens=4_000,
             idle_seconds=30.0,
             health=_health(last_tokens=100_000, syndrome="healthy", cache_hit_pct=92),
-            prompt_overlap=0.5,
+            topic_shift=False,
             active_files=("a.py", "b.py"),
             hard_cap=180_000,
             cache_known=True,
@@ -79,7 +78,7 @@ def test_cold_cache_after_idle_resets_cheaply(monkeypatch) -> None:
             seed_tokens=4_000,
             idle_seconds=480.0,  # 8 minutes > 5 min TTL
             health=_health(last_tokens=45_000, syndrome="healthy", cache_hit_pct=90),
-            prompt_overlap=0.5,
+            topic_shift=False,
             active_files=("engine.py",),
             hard_cap=180_000,
             has_working_set=True,
@@ -102,7 +101,7 @@ def test_warm_sludge_build_triggers_surgical_reset(monkeypatch) -> None:
             seed_tokens=4_000,
             idle_seconds=20.0,
             health=_health(last_tokens=110_000, syndrome="sludge", cache_hit_pct=90, signal_pct=9),
-            prompt_overlap=0.4,
+            topic_shift=False,
             active_files=("engine.py", "health.py"),
             hard_cap=180_000,
             cache_known=True,
@@ -126,7 +125,7 @@ def test_warm_topic_shift_advises_subchat(monkeypatch) -> None:
             seed_tokens=4_000,
             idle_seconds=45.0,
             health=_health(last_tokens=55_000, syndrome="healthy", cache_hit_pct=90),
-            prompt_overlap=0.0,
+            topic_shift=True,
             active_files=("engine.py",),
             hard_cap=180_000,
             cache_known=True,
@@ -147,7 +146,7 @@ def test_context_policy_env_switch_disables(monkeypatch) -> None:
             seed_tokens=4_000,
             idle_seconds=900.0,
             health=_health(last_tokens=200_000, syndrome="sludge"),
-            prompt_overlap=0.0,
+            topic_shift=True,
             active_files=(),
             hard_cap=120_000,
         )
@@ -155,15 +154,13 @@ def test_context_policy_env_switch_disables(monkeypatch) -> None:
     assert dec.action == "keep"
 
 
-def test_overlap_and_idle_helpers() -> None:
+def test_idle_seconds_for_lane() -> None:
     now = datetime(2026, 12, 13, 16, 0, 0, tzinfo=timezone.utc)
     older = (now - timedelta(minutes=7)).isoformat(timespec="seconds")
     turns = [
         SessionTurn(timestamp=older, agent="agy-claude", prompt="refactor authentication middleware tokens", response="ok", verdict="verified"),
         SessionTurn(timestamp=older, agent="agy-claude", prompt="add unit tests for authentication middleware", response="ok", verdict="verified"),
     ]
-    assert prompt_overlap_score("go, 1", turns) == 1.0  # short follow-up never falsely shifts
-    assert prompt_overlap_score("deploy kubernetes ingress controller yaml", turns) < 0.08
     idle = idle_seconds_for_lane(turns, "agy-claude", now=now)
     assert idle is not None and 419.0 <= idle <= 421.0
 
@@ -481,7 +478,7 @@ def test_claude_cache_ttl_is_an_hour_others_five_minutes(monkeypatch) -> None:
     h = ChatHealth("ok", 5, 0, 0, 0, 130000, 130000, 200000, 70000, True, "")
 
     def act(lane: str, idle: float) -> str:
-        return decide_context(ContextInputs(lane, "build", "routine", 130000, 3000, idle, h, 0.3, (), 0)).action
+        return decide_context(ContextInputs(lane, "build", "routine", 130000, 3000, idle, h, False, (), 0)).action
 
     assert act("claude_code", 1800) == "keep"
     assert act("claude_code", 7200) == "cold_reset"
@@ -497,7 +494,7 @@ def _warm_inputs(model: str) -> ContextInputs:
         seed_tokens=4_000,
         idle_seconds=30.0,
         health=_health(last_tokens=100_000, cache_hit_pct=92),
-        prompt_overlap=0.5,
+        topic_shift=False,
         active_files=(),
         hard_cap=0,
         cache_known=True,

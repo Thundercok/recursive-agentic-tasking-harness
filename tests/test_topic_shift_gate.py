@@ -205,6 +205,28 @@ def test_assess_topic_shift_multi_signal() -> None:
     assert res.file_overlap == 0
 
 
+def test_an_option_the_last_reply_offered_is_never_a_topic_shift() -> None:
+    from rat.context_controller import assess_topic_shift
+
+    # The options sit past the part of the reply the word check reads, as in a long answer.
+    long_reply = (
+        "Router retries now back off. " * 100
+        + "<ask>\nWhat next?\n1. Draft `kubernetes` helm chart for **prometheus** alerting *\n2. Stop here\n</ask>"
+    )
+    history = [
+        SessionTurn.make("claude", "fix router bug", "updated dispatch logic", "verified"),
+        SessionTurn.make("claude", "run tests now", long_reply, "verified"),
+    ]
+    pick = "Draft kubernetes helm chart for prometheus alerting"
+    res = assess_topic_shift(pick, history)
+    assert res.shifted is False
+    assert res.reason == "offered option"
+    # Only the last reply's options count, and other new subjects still shift.
+    later = [*history, SessionTurn.make("claude", "run tests again", "all router assertions pass", "verified")]
+    assert assess_topic_shift(pick, later, window=1).shifted is True
+    assert assess_topic_shift("write terraform module for postgres backups", history).shifted is True
+
+
 def test_topic_shift_gate_short_followup_idle_grace(tmp_path: Path, monkeypatch) -> None:
     def _make_gemini_ctx(name: str, ctx_tok: int, age_s: float) -> CommandContext:
         ctx = _make_ctx(tmp_path / name, [])

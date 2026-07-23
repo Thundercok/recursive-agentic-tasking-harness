@@ -17,10 +17,10 @@ from rat.adapters import adapter_class
 from rat.context_controller import (
     ContextDecision,
     ContextInputs,
+    assess_topic_shift,
     build_working_set_seed,
     decide_context,
     idle_seconds_for_lane,
-    prompt_overlap_score,
 )
 from rat.health import ChatHealth
 from rat.lanes import canonical
@@ -174,7 +174,7 @@ def prepare_turn_context(
                 seed_tokens=seed_est,
                 idle_seconds=idle_seconds_for_lane(all_turns, agent),
                 health=chat_health,
-                prompt_overlap=prompt_overlap_score(prompt, recent_turns),
+                topic_shift=assess_topic_shift(prompt, recent_turns).shifted,
                 active_files=active_files,
                 hard_cap=profile.rotate_tokens,
                 cache_known=any(t.cache_read_tokens is not None for t in recent_turns[-2:]),

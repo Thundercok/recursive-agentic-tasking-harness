@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+from rat.ask import parse_ask
 from rat.health import ChatHealth
 from rat.lanes import canonical
 from rat.pricing import cache_multipliers
@@ -138,7 +139,6 @@ COLD_RESET_MIN_SAVING = 15_000
 SURGICAL_RESET_MIN_SAVING = 25_000
 SURGICAL_RESET_MIN_RATIO = 0.40
 ISOLATE_MIN_CTX = 40_000
-TOPIC_SHIFT_JACCARD = 0.08
 TOPIC_CONTAINMENT_MIN = 0.15
 SURGICAL_SYNDROMES = frozenset({"sludge", "thrashing", "bloat"})
 
@@ -217,6 +217,19 @@ def _topic_terms(text: str) -> set[str]:
     return {tok for tok in _bm25_tokens(text) if len(tok) >= 3 and tok not in _STOP_WORDS}
 
 
+def _was_offered(prompt: str, last_reply: str) -> bool:
+    """Is `prompt` one of the options in the last reply's <ask> block, ignoring case, spacing and markup?"""
+    if "ask" not in (last_reply or "").lower():
+        return False
+    _, ask = parse_ask(last_reply)
+
+    def norm(text: str) -> str:
+        return " ".join(re.sub(r"[*`]|__", "", text).split()).casefold()
+
+    want = norm(prompt)
+    return bool(want and ask is not None and any(norm(opt) == want for opt in ask.options))
+
+
 def assess_topic_shift(
     prompt: str,
     recent_turns: list[SessionTurn],
@@ -229,6 +242,8 @@ def assess_topic_shift(
     if len(recent_turns) < 2:
         return TopicShiftSignal(False, 1.0, 0, "short chat")
     p_text = (prompt or "").strip()
+    if _was_offered(p_text, recent_turns[-1].response):
+        return TopicShiftSignal(False, 1.0, 0, "offered option")
     p_terms = _topic_terms(p_text)
     if len(p_terms) < min_prompt_terms:
         return TopicShiftSignal(False, 1.0, 0, "short follow-up")
@@ -279,7 +294,7 @@ class ContextInputs:
     seed_tokens: int          # estimated tokens of clean reset seed + working set
     idle_seconds: float | None
     health: ChatHealth
-    prompt_overlap: float     # Jaccard(prompt, last 2 turns), 0..1
+    topic_shift: bool         # assess_topic_shift(prompt, recent turns).shifted
     active_files: tuple[str, ...]
     hard_cap: int             # profile.rotate_tokens (0 = disabled)
     cache_known: bool = False
@@ -348,17 +363,6 @@ def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None
     return _env_opt_int("RAT_TURN_TOKEN_CAP", tok_default), _env_opt_int("RAT_MAX_MODEL_CALLS", calls_default)
 
 
-def prompt_overlap_score(prompt: str, recent_turns: list[SessionTurn]) -> float:
-    """Jaccard keyword overlap between the incoming prompt and the last 2 turns (1.0 when too short to tell)."""
-    if len(recent_turns) < 2:
-        return 1.0
-    p_kw = set(_KW_RE.findall((prompt or "").lower()))
-    r_kw = set(_KW_RE.findall(" ".join((t.prompt or "") for t in recent_turns[-2:]).lower()))
-    if len(p_kw) < 3 or len(r_kw) < 3:
-        return 1.0
-    return len(p_kw & r_kw) / max(1, len(p_kw | r_kw))
-
-
 def idle_seconds_for_lane(
     turns: list[SessionTurn],
     lane: str,
@@ -415,7 +419,7 @@ def decide_context(inp: ContextInputs) -> ContextDecision:
         (inp.idle_seconds is not None and inp.idle_seconds > ttl)
         or (inp.cache_known and inp.health.cache_hit_pct < 20 and ctx >= MIN_CONTEXT_TOKENS)
     )
-    topic_shift = inp.prompt_overlap < TOPIC_SHIFT_JACCARD or inp.health.syndrome == "topic_shift"
+    topic_shift = inp.topic_shift or inp.health.syndrome == "topic_shift"
     reread = 0 if topic_shift else min(12_000, 2_500 * len(inp.active_files))
     if inp.has_working_set and reread > 0:
         reread = int(round(reread * 0.3))
@@ -445,7 +449,7 @@ def decide_context(inp: ContextInputs) -> ContextDecision:
             f"cache cold ({_fmt_idle(inp.idle_seconds)}) · est -{net_saving // 1000}k tok",
         )
 
-    if not is_cold and ctx >= ISOLATE_MIN_CTX and inp.prompt_overlap < TOPIC_SHIFT_JACCARD:
+    if not is_cold and ctx >= ISOLATE_MIN_CTX and inp.topic_shift:
         return ContextDecision(
             "isolate_subchat", keep_cost, reset_cost, net_saving, False,
             f"topic shift at {ctx // 1000}k warm ctx · consider /sub",
