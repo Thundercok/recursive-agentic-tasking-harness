@@ -98,10 +98,14 @@ def _shell_that_dies(proj: Path, chat: str, *, after: str) -> None:
 def test_a_new_shell_adopts_a_running_turn_and_reports_it_once(proj, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_WAIT_STEER", "1")  # the turn waits for us
     _shell_that_dies(proj, "c1", after="started")
+    time.sleep(2.0)  # RAT is down for a while
     m = _manager()
     assert m.adopt() == 1
     skey = session_key(proj, "c1")
     assert m.is_running(skey) and m.working_count() == 1
+    started = json.loads(next(m.turns_dir.glob("*.pid")).read_text())["started"]
+    shown = time.monotonic() - m._runs[skey].started_at
+    assert abs(shown - (time.time() - started)) < 0.5  # the timer goes on from the turn's start, not from 0
     assert m.has_live_steer(skey)
     assert m.steer(proj, "c1", "carry on") == "steered_live"
     fins = _finished(_events(m, lambda evs: bool(_finished(evs))))

@@ -884,10 +884,11 @@ class ExecutionManager:
                     spec.save(sp)
             except (OSError, ValueError, TypeError):
                 continue
-            pid, token = 0, ""
+            pid, token, age = 0, "", 0.0
             try:
                 info = json.loads(Path(spec.pid_path).read_text(encoding="utf-8"))
                 pid, token = int(info.get("pid") or 0), str(info.get("token") or "")
+                age = max(0.0, time.time() - float(info.get("started") or time.time()))
             except (OSError, ValueError, TypeError, AttributeError):
                 pass
             alive = bool(pid and token) and start_token(pid) == token
@@ -896,7 +897,8 @@ class ExecutionManager:
             run = _ActiveRun(session_key=skey, project_dir=proj, chat_id=spec.chat_id, title=spec.chat_id[:8],
                              agent=str(spec.config.get("agent") or ""), mode=str(spec.config.get("mode") or ""),
                              cancel_event=threading.Event(), steer_path=Path(spec.steer_path),
-                             host_pid=pid if alive else 0, host_gone=not alive)
+                             host_pid=pid if alive else 0, host_gone=not alive,
+                             started_at=time.monotonic() - age)  # the dock's timer goes on from the turn's start
             with self._lock:
                 if skey in self._runs:
                     continue
