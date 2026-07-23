@@ -14,6 +14,12 @@ from rat.token_diet_radar import (
     build_repo_radar,
 )
 
+# A facade: callers import the surgical and radar helpers from here.
+__all__ = [
+    "SurgicalAttachmentResult", "is_diet_bypassed", "CandidateTarget", "expand_surgical_attachments",
+    "scout_candidate_targets", "build_repo_radar", "detect_local_action",
+]
+
 
 def detect_local_action(prompt: str) -> tuple[str, str] | None:
     """Detect direct git/test chores that can run locally for 0 cloud tokens."""

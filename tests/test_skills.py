@@ -12,7 +12,6 @@ from rat.skills import (
     format_skills_block,
     load_skills,
     match_skills,
-    record_verified_skill,
     save_skill,
     skills_path_for,
 )

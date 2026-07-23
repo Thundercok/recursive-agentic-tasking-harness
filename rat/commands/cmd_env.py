@@ -21,7 +21,7 @@ from rat.commands.open_file import run_open
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
 from rat.quick_actions import Action, extract_actions
-from rat.secret_guard import Found, find_secrets, redact, replace_secret
+from rat.secret_guard import Found, find_secrets, replace_secret
 from rat.store import project_slug
 from rat.style import C_ACCENT, C_DANGER, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
 

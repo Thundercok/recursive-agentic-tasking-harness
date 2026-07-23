@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from rat import shell
 from rat.config import WakeupConfig
 from rat.runtime import AutoContinueEvent, ParagraphEvent, RouteEvent, ToolEvent, TurnStartedEvent
-from rat.session import SessionConfig, SessionManager, session_key
+from rat.session import SessionConfig, SessionManager
 from rat.store import SessionTurn, WorkspaceStore
 from rat.ui.events import ShellEventView
 

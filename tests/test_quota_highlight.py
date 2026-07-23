@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from rat.lanes import quota_pool
-from rat.style import BOLD, C_BRIGHT
 from rat.ui.dock import _dock_quota_row
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")

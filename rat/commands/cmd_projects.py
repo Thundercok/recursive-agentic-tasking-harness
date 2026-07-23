@@ -1,7 +1,6 @@
 """/projects: read-only cross-repo file browser with path confinement and .env/secret file blocking."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from rat.commands.find_file import SKIP_DIRS, project_files

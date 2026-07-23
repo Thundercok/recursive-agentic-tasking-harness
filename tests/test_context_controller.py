@@ -239,7 +239,6 @@ def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: P
 
 
 def test_agy_extracts_cache_read_and_uncached_tokens_streaming_and_sync(tmp_path: Path, monkeypatch) -> None:
-    import json
     from rat.adapters.agy import AgyAdapter
     from rat.adapters.base import Budget
 

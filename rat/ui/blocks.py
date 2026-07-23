@@ -22,7 +22,6 @@ from rat.ui.theme import (
     C_TEXT,
     C_WARN,
     _fit,
-    _pad,
     _vis_len,
 )
 from rat.style import BOLD, RESET

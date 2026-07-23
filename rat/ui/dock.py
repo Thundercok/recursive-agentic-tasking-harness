@@ -540,7 +540,6 @@ def _dock_notices(health) -> str:
     parts = []
     if health.turns and health.level == "rot":  # only rot is urgent enough for the alerts line
         col = C_DANGER if health.level == "rot" else C_WARN
-        label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
         cmd = health.recommended_cmd or ("/handoff" if health.level == "rot" else "")
         state = health.syndrome if health.syndrome != "healthy" else health.level
         said = VERDICTS.get(state, "Chat needs attention.").rstrip(".")

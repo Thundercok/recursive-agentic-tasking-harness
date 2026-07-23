@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Callable
 
 from rat import notify
-from rat.pastes import collapse
 from rat.route_control import format_switch_line
 from rat.engine import WakeupEngine, _plain_stdout_fallback
 
