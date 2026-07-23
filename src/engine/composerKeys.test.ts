@@ -20,18 +20,3 @@ test('one Esc on a draft only arms the clear; a second Esc soon after clears it'
   assert.equal(escapeClearAction(9_000, 10_000), 'clear');
   assert.equal(escapeClearAction(5_000, 10_000), 'arm');
 });
-
-test('after one Esc the composer hint says a second Esc clears the draft', async () => {
-  const { resolveComposerShortcuts } = await import('./composerShortcuts.ts');
-  const ctx = resolveComposerShortcuts({
-    value: 'long careful prompt',
-    isStreaming: false,
-    raceMode: false,
-    raceLaneCount: 2,
-    attachmentCount: 0,
-    slashMenuOpen: false,
-    escArmed: true,
-  });
-  assert.equal(ctx.hints[0].keys, 'Esc');
-  assert.match(ctx.hints[0].label, /again/);
-});

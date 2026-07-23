@@ -1,10 +1,14 @@
 import { useEffect } from 'react';
 import { formatStepCheckResult, formatStepStatusWord } from '../engine/runsModel';
 import { fmtSecs, shortModel, spendLabel, type TreeData, type TreeNode } from '../engine/treeView';
+import type { AnswerNeedsYouResult } from '../hooks/useRuns';
+import { NeedsYouReplyForm } from './NeedsYouReplyForm';
 
 interface GraphNodeInspectorProps {
   tree: TreeData;
   node: TreeNode;
+  openQuestion?: string | null;
+  onAnswerQuestion?: (nodeId: string, answer: string) => Promise<AnswerNeedsYouResult>;
   onClose: () => void;
 }
 
@@ -14,7 +18,13 @@ function statusClass(status: string): string {
   return 'text-[var(--muted)]';
 }
 
-export function GraphNodeInspector({ tree, node, onClose }: GraphNodeInspectorProps) {
+export function GraphNodeInspector({
+  tree,
+  node,
+  openQuestion,
+  onAnswerQuestion,
+  onClose,
+}: GraphNodeInspectorProps) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -27,6 +37,7 @@ export function GraphNodeInspector({ tree, node, onClose }: GraphNodeInspectorPr
   }, [onClose]);
 
   const isRoot = node.id === tree.root.id;
+  const heading = (isRoot ? node.goal?.trim() || tree.goal : node.goal).split('\n')[0];
   const checkCmd = isRoot ? tree.root_check : node.check;
   const statusWord = formatStepStatusWord(node.status);
   const checkResult = formatStepCheckResult(node, isRoot ? tree.root_check : undefined);
@@ -57,14 +68,35 @@ export function GraphNodeInspector({ tree, node, onClose }: GraphNodeInspectorPr
       </div>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-        <h2 className="text-[15px] font-semibold leading-[1.4] text-[var(--ink)]">
-          {isRoot ? tree.goal.split('\n')[0] : node.goal}
-        </h2>
+        <h2 className="text-[15px] font-semibold leading-[1.4] text-[var(--ink)]">{heading}</h2>
+
+        {openQuestion && (
+          <section
+            data-testid="inspector-needs-you-question"
+            className="space-y-1.5 rounded-[8px] border border-[var(--warning)]/50 bg-[var(--bg-subtle)] px-3.5 py-3"
+          >
+            <h3 className="text-[12px] font-medium text-[var(--warning)]">Needs you</h3>
+            <p className="whitespace-pre-wrap text-[14px] leading-[1.55] text-[var(--ink)]">
+              {openQuestion}
+            </p>
+            {onAnswerQuestion ? (
+              <NeedsYouReplyForm
+                nodeId={node.id}
+                onSubmitAnswer={onAnswerQuestion}
+                testIdPrefix="inspector-needs-you-reply"
+              />
+            ) : (
+              <p className="text-[12px] text-[var(--muted)]">Answer this in the RAT terminal.</p>
+            )}
+          </section>
+        )}
 
         {node.result && (
           <section className="space-y-1">
             <h3 className="text-[12px] font-medium text-[var(--muted)]">Result</h3>
-            <p className="text-[14px] leading-[1.55] text-[var(--ink)]">{node.result}</p>
+            <p className="whitespace-pre-wrap text-[14px] leading-[1.55] text-[var(--ink)]">
+              {node.result}
+            </p>
           </section>
         )}
 

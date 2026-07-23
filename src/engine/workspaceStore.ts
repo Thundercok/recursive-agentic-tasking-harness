@@ -185,6 +185,24 @@ export function createProject(
   };
 }
 
+export function renameProject(
+  snapshot: WorkspaceSnapshot,
+  projectId: string,
+  nextName: string
+): WorkspaceSnapshot {
+  const cleaned = clipChars(nextName.trim(), 64).trim();
+  if (!cleaned) return snapshot;
+  const existing = snapshot.projects.find((p) => p.id === projectId);
+  if (!existing || existing.name === cleaned) return snapshot;
+  const now = new Date().toISOString();
+  return {
+    ...snapshot,
+    projects: snapshot.projects.map((p) =>
+      p.id === projectId ? { ...p, name: cleaned, updatedAt: now } : p
+    ),
+  };
+}
+
 export function switchProject(snapshot: WorkspaceSnapshot, projectId: string): WorkspaceSnapshot {
   if (!snapshot.projects.some((p) => p.id === projectId)) return snapshot;
   const existing = snapshot.conversations.find((c) => c.projectId === projectId && !c.archived);

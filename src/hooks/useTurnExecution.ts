@@ -12,6 +12,7 @@ import {
 } from '../engine/workspaceStore';
 import { requestUndoPatch, type RatCoreAgentName } from '../engine/ratCoreBridge';
 import type { WorkspaceSyncState } from '../engine/workspaceSync';
+import { checkSendCommandGuard } from '../engine/runsModel';
 import { RAT_CORE_MODES, type RatCoreSessionMode, type UseRatCoreReturn } from './useRatCore';
 import {
   DEFAULT_EXTERNAL_TOOLS,
@@ -22,8 +23,6 @@ import {
   buildChatStreamPayload,
   buildCoreRunExecutionTrace,
   buildCoreRunPrompt,
-  coreRunPromptProblem,
-  checkSlashCommand,
   cliVerification,
   computeRouteHint,
   consumeChatSseStream,
@@ -42,11 +41,6 @@ import {
 
 export { computeRouteHint };
 
-const CORE_COMMANDS = [
-  '/build', '/plan', '/architect', '/ask', '/raw', '/race', '/trim', '/handoff', '/vitals', '/history',
-  '/rat', '/p',
-];
-
 const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 export type ActivityTab = 'health' | 'history';
@@ -63,7 +57,8 @@ export interface UseTurnExecutionOptions {
   workspace: WorkspaceSnapshot;
   setWorkspace: Dispatch<SetStateAction<WorkspaceSnapshot>>;
   activeProject: WorkspaceProject | undefined;
-  activeConversation: WorkspaceConversation | undefined;
+  /** Draft scope key derived from the single selectedRunId source of truth (null/undefined on empty screen). */
+  draftScopeId: string | undefined;
   notes: SmartNote[];
   enabledToolIds: ExternalToolId[];
   syncState: WorkspaceSyncState;
@@ -79,12 +74,25 @@ export interface UseTurnExecutionOptions {
   notify: (msg: string) => void;
 }
 
+export interface SendMessageOptions {
+  /** Explicit target conversation id (never read from a stale closure). */
+  targetConversationId: string;
+  /** Optional explicit history snapshot (e.g. [] for a newly created chat before React commits). */
+  conversationMessages?: ConversationMessage[];
+  /** Override text to send (if omitted, reads current composerText). */
+  overrideInput?: string;
+  /** Whether to clear the composer draft once accepted (defaults to true when sending from input). */
+  clearDraftOnAccept?: boolean;
+  mode?: RatCoreSessionMode;
+  attachments?: MessageAttachment[];
+}
+
 export function useTurnExecution(opts: UseTurnExecutionOptions) {
   const {
     workspace,
     setWorkspace,
     activeProject,
-    activeConversation,
+    draftScopeId,
     notes,
     enabledToolIds,
     syncState,
@@ -100,24 +108,27 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     notify,
   } = opts;
 
-  const draftConvId = activeConversation?.id;
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+
   const draftStorage = () => (typeof window !== 'undefined' ? window.localStorage : null);
-  const [composerText, setComposerText] = useState(() => loadComposerDraft(draftStorage(), draftConvId));
-  // The draft belongs to one thread: keep it across reloads and give each thread its own.
-  const draftOwnerRef = useRef(draftConvId);
+  const [composerText, setComposerText] = useState(() => loadComposerDraft(draftStorage(), draftScopeId));
+  // Each chat / view keeps its own draft across switches and reloads.
+  const draftOwnerRef = useRef(draftScopeId);
   useEffect(() => {
-    // Runs before the load below, so on a switch the old thread's text is not saved under the new id.
-    if (draftOwnerRef.current !== draftConvId) return;
-    saveComposerDraft(draftStorage(), draftConvId, composerText);
-  }, [composerText, draftConvId]);
+    if (draftOwnerRef.current !== draftScopeId) return;
+    saveComposerDraft(draftStorage(), draftScopeId, composerText);
+  }, [composerText, draftScopeId]);
   useEffect(() => {
-    if (draftOwnerRef.current === draftConvId) return;
-    draftOwnerRef.current = draftConvId;
-    setComposerText(loadComposerDraft(draftStorage(), draftConvId));
-  }, [draftConvId]);
+    if (draftOwnerRef.current === draftScopeId) return;
+    draftOwnerRef.current = draftScopeId;
+    setComposerText(loadComposerDraft(draftStorage(), draftScopeId));
+  }, [draftScopeId]);
+
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [runningConversationId, setRunningConversationId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const typoWarnedRef = useRef<string | null>(null);
 
@@ -218,7 +229,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             continue;
           }
           if (prepared.truncated) {
-            notify(`${file.name} is long: only the first ${ATTACH_TEXT_LIMIT.toLocaleString('en-US')} characters are attached.`);
+            notify(
+              `${file.name} is long: only the first ${ATTACH_TEXT_LIMIT.toLocaleString('en-US')} characters are attached.`
+            );
           }
           setAttachments((prev) => [
             ...prev,
@@ -240,192 +253,216 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
   );
 
   const handleCheckUndoPatch = useCallback(
-    async (messageId: string, patch: string) => {
-      if (!activeConversation) return;
-      const convId = activeConversation.id;
-      updateMessageInConversation(convId, messageId, (m) => ({
+    async (conversationId: string, messageId: string, patch: string) => {
+      const targetConv = workspaceRef.current.conversations.find((c) => c.id === conversationId);
+      const targetMsg = targetConv?.messages.find((m) => m.id === messageId);
+      const taskId = targetMsg?.execution?.taskId ?? targetMsg?.coreRun?.winner?.task_id;
+      updateMessageInConversation(conversationId, messageId, (m) => ({
         ...m,
-        undoState: { status: 'checking', message: 'Dry-running git apply --reverse…' },
+        undoState: { status: 'checking', message: 'Checking if undo can apply cleanly…' },
       }));
-      const taskId = activeConversation.messages.find((m) => m.id === messageId)?.execution?.taskId;
       const res = await requestUndoPatch(patch, false, taskId);
-      updateMessageInConversation(convId, messageId, (m) => ({
+      updateMessageInConversation(conversationId, messageId, (m) => ({
         ...m,
         undoState: {
           status: res.ok ? 'confirm' : 'conflict',
-          message: res.message || 'Dry-run complete.',
+          message: res.message || (res.ok ? 'Ready to undo.' : 'Undo cannot apply cleanly.'),
         },
       }));
     },
-    [activeConversation, updateMessageInConversation]
+    [updateMessageInConversation]
   );
 
   const handleApplyUndoPatch = useCallback(
-    async (messageId: string, patch: string) => {
-      if (!activeConversation) return;
-      const convId = activeConversation.id;
-      updateMessageInConversation(convId, messageId, (m) => ({
+    async (conversationId: string, messageId: string, patch: string) => {
+      const targetConv = workspaceRef.current.conversations.find((c) => c.id === conversationId);
+      const targetMsg = targetConv?.messages.find((m) => m.id === messageId);
+      const taskId = targetMsg?.execution?.taskId ?? targetMsg?.coreRun?.winner?.task_id;
+      updateMessageInConversation(conversationId, messageId, (m) => ({
         ...m,
-        undoState: { status: 'checking', message: 'Reverting patch…' },
+        undoState: { status: 'checking', message: 'Reverting change…' },
       }));
-      const taskId = activeConversation.messages.find((m) => m.id === messageId)?.execution?.taskId;
       const res = await requestUndoPatch(patch, true, taskId);
-      updateMessageInConversation(convId, messageId, (m) => ({
+      updateMessageInConversation(conversationId, messageId, (m) => ({
         ...m,
         undoState: {
           status: res.ok ? 'reverted' : 'conflict',
-          message: res.message || 'Patch revert finished.',
+          message: res.message || (res.ok ? 'Change reverted.' : 'Could not revert change.'),
         },
       }));
-      if (res.ok) notify('Patch reverted cleanly.');
+      if (res.ok) notify('Change reverted.');
     },
-    [activeConversation, notify, updateMessageInConversation]
+    [notify, updateMessageInConversation]
   );
 
-  const handleRunHandoff = useCallback(async () => {
-    if (!activeConversation) return;
-    setExpanded(true);
-    const convId = activeConversation.id;
-    const res = await ratCore.runHandoff();
-    const content = res.ok
-      ? `### Context handoff complete\n\n- Tokens: **${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}**\n- Engine: \`${res.used_ollama ? 'local Ollama (0 cloud quota)' : 'deterministic ledger'}\`\n\n${res.summary || ''}`
-      : `Context handoff could not run: ${res.reason ?? 'rat unavailable'}.`;
-    appendMessageToConversation(convId, {
-      id: makeId('msg'),
-      role: 'assistant',
-      content,
-      createdAt: new Date().toISOString(),
-      execution: {
-        stage: res.ok ? 'completed' : 'failed',
-        routeKind: 'agent',
-        agent: res.used_ollama ? 'ollama' : 'rat',
-        routeReason: '/handoff context compression',
-        escalated: false,
-        processStatus: res.ok ? 'ok' : 'error',
-        exitCode: res.ok ? 0 : 1,
-        verification: {
-          status: res.ok ? 'verified' : 'unverified',
-          label: res.ok ? 'handoff complete' : 'handoff failed',
-        },
-        steps: [
-          {
-            id: 'handoff',
-            label: 'Compress session context',
-            status: res.ok ? 'done' : 'missed',
-          },
-        ],
-      },
-    });
-  }, [activeConversation, appendMessageToConversation, ratCore, setExpanded]);
+  const handleCancelUndoPatch = useCallback(
+    (conversationId: string, messageId: string) => {
+      updateMessageInConversation(conversationId, messageId, (m) => ({
+        ...m,
+        undoState: undefined,
+      }));
+    },
+    [updateMessageInConversation]
+  );
 
-  const handleRunTrim = useCallback(async () => {
-    if (!activeConversation) return;
-    setExpanded(true);
-    const convId = activeConversation.id;
-    const res = await ratCore.runTrim();
-    const content = res.ok
-      ? res.saved > 0
-        ? `### Session trimmed (0 quota)\n\nDropped **${res.saved.toLocaleString()}** hidden sludge tokens (${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}).`
-        : `Session already clean — no removable tool sludge found (${res.tokens_after.toLocaleString()} tokens).`
-      : `Could not trim session: ${res.reason ?? 'rat unavailable'}.`;
-    appendMessageToConversation(convId, {
-      id: makeId('msg'),
-      role: 'assistant',
-      content,
-      createdAt: new Date().toISOString(),
-      execution: {
-        stage: res.ok ? 'completed' : 'failed',
-        routeKind: 'agent',
-        agent: 'rat',
-        routeReason: '/trim in-place token diet',
-        escalated: false,
-        processStatus: res.ok ? 'ok' : 'error',
-        exitCode: res.ok ? 0 : 1,
-        verification: {
-          status: res.ok ? 'verified' : 'unverified',
-          label: res.ok ? 'trimmed' : 'trim failed',
-        },
-        steps: [
-          {
-            id: 'trim',
-            label: 'Trim tool sludge in-place',
-            status: res.ok ? 'done' : 'missed',
+  const handleRunHandoff = useCallback(
+    async (targetConversationId: string) => {
+      setExpanded(true);
+      const res = await ratCore.runHandoff();
+      const content = res.ok
+        ? `### Context handoff complete\n\n- Tokens: **${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}**\n- Engine: \`${res.used_ollama ? 'local Ollama (0 cloud quota)' : 'deterministic ledger'}\`\n\n${res.summary || ''}`
+        : `Context handoff could not run: ${res.reason ?? 'rat unavailable'}.`;
+      appendMessageToConversation(targetConversationId, {
+        id: makeId('msg'),
+        role: 'assistant',
+        content,
+        createdAt: new Date().toISOString(),
+        execution: {
+          stage: res.ok ? 'completed' : 'failed',
+          routeKind: 'agent',
+          agent: res.used_ollama ? 'ollama' : 'rat',
+          routeReason: '/handoff context compression',
+          escalated: false,
+          processStatus: res.ok ? 'ok' : 'error',
+          exitCode: res.ok ? 0 : 1,
+          verification: {
+            status: res.ok ? 'verified' : 'unverified',
+            label: res.ok ? 'handoff complete' : 'handoff failed',
           },
-        ],
-      },
-    });
-  }, [activeConversation, appendMessageToConversation, ratCore, setExpanded]);
+          steps: [
+            {
+              id: 'handoff',
+              label: 'Compress session context',
+              status: res.ok ? 'done' : 'missed',
+            },
+          ],
+        },
+      });
+    },
+    [appendMessageToConversation, ratCore, setExpanded]
+  );
+
+  const handleRunTrim = useCallback(
+    async (targetConversationId: string) => {
+      setExpanded(true);
+      const res = await ratCore.runTrim();
+      const content = res.ok
+        ? res.saved > 0
+          ? `### Session trimmed (0 quota)\n\nDropped **${res.saved.toLocaleString()}** tokens (${res.tokens_before.toLocaleString()} → ${res.tokens_after.toLocaleString()}).`
+          : `Session already clean (${res.tokens_after.toLocaleString()} tokens).`
+        : `Could not trim session: ${res.reason ?? 'rat unavailable'}.`;
+      appendMessageToConversation(targetConversationId, {
+        id: makeId('msg'),
+        role: 'assistant',
+        content,
+        createdAt: new Date().toISOString(),
+        execution: {
+          stage: res.ok ? 'completed' : 'failed',
+          routeKind: 'agent',
+          agent: 'rat',
+          routeReason: '/trim session cleanup',
+          escalated: false,
+          processStatus: res.ok ? 'ok' : 'error',
+          exitCode: res.ok ? 0 : 1,
+          verification: {
+            status: res.ok ? 'verified' : 'unverified',
+            label: res.ok ? 'trimmed' : 'trim failed',
+          },
+          steps: [
+            {
+              id: 'trim',
+              label: 'Trim session history',
+              status: res.ok ? 'done' : 'missed',
+            },
+          ],
+        },
+      });
+    },
+    [appendMessageToConversation, ratCore, setExpanded]
+  );
 
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setIsStreaming(false);
     setIsBusy(false);
+    setRunningConversationId(null);
   }, []);
 
-  const handleSendMessage = useCallback(
-    async (
-      overrideInput?: string,
-      overrides?: { mode?: RatCoreSessionMode; attachments?: MessageAttachment[] }
-    ): Promise<void> => {
+  /**
+   * Pre-validates input before creating a conversation or clearing the input.
+   * Returns true if valid to proceed, false if refused (keeping input text).
+   */
+  const validateInputBeforeSend = useCallback(
+    (overrideInput?: string, overrideAttachments?: MessageAttachment[]): boolean => {
       const rawInput = rewriteComposerPrefix((overrideInput ?? composerText).trim());
-      const pendingAttachments = overrides?.attachments ?? (overrideInput ? [] : attachments);
-      // `/plan <prompt>` switches mode and runs the prompt in the same call, before the new mode reaches state.
-      const turnMode = overrides?.mode ?? ratCore.sessionMode;
-      if (!rawInput && pendingAttachments.length === 0) return;
-      if (!activeConversation || isBusy) return;
+      const pendingAttachments = overrideAttachments ?? (overrideInput !== undefined ? [] : attachments);
+      if (!rawInput && pendingAttachments.length === 0) return false;
+      if (isBusy) return false;
 
-      // A mistyped or disabled command keeps the draft instead of being sent to the agent as a prompt.
-      const toolCommands = DEFAULT_EXTERNAL_TOOLS.flatMap((t) => t.slashCommands.map((c) => c.cmd.trim()));
-      const enabledCommands = DEFAULT_EXTERNAL_TOOLS.filter((t) => enabledToolIds.includes(t.id)).flatMap((t) =>
-        t.slashCommands.map((c) => c.cmd.trim())
-      );
-      const slashCheck = checkSlashCommand(
-        rawInput,
-        [...CORE_COMMANDS, ...enabledCommands],
-        toolCommands.filter((c) => !enabledCommands.includes(c)),
-        typoWarnedRef.current
-      );
-      if (slashCheck?.kind === 'typo') {
-        typoWarnedRef.current = rawInput;
-        notify(
-          `Unknown command ${rawInput.split(/\s/)[0]}. Did you mean ${slashCheck.suggestion}? Press Enter again to send it as a message.`
-        );
-        return;
-      }
-      typoWarnedRef.current = null;
-      if (slashCheck?.kind === 'disabled') {
-        notify(`${slashCheck.command} belongs to a tool that is turned off. Enable it in Manage tools.`);
-        return;
-      }
-      if (/^\/race\s*$/i.test(rawInput)) {
-        notify('Add a prompt after /race.');
-        return;
-      }
-
-      // Files with no prompt for a pinned lane or a race: say so while the draft and the files are still there.
-      const coreProblem = coreRunPromptProblem({
+      const guard = checkSendCommandGuard({
         rawInput,
         attachments: pendingAttachments,
+        enabledToolIds,
         raceMode,
         pinnedLane: ratCore.pinnedLane,
+        typoWarned: typoWarnedRef.current,
       });
-      if (coreProblem) {
-        notify(coreProblem);
-        return;
+      if (guard.kind === 'refused') {
+        typoWarnedRef.current = guard.nextTypoWarned;
+        notify(guard.message);
+        return false;
       }
+      typoWarnedRef.current = null;
+      return true;
+    },
+    [attachments, composerText, enabledToolIds, isBusy, notify, raceMode, ratCore.pinnedLane]
+  );
+
+  const handleSendMessage = useCallback(
+    async (sendOpts: SendMessageOptions): Promise<boolean> => {
+      const rawInput = rewriteComposerPrefix((sendOpts.overrideInput ?? composerText).trim());
+      const pendingAttachments =
+        sendOpts.attachments ?? (sendOpts.overrideInput !== undefined ? [] : attachments);
+      const turnMode = sendOpts.mode ?? ratCore.sessionMode;
+      const shouldClearDraft = sendOpts.clearDraftOnAccept !== false;
+
+      if (!rawInput && pendingAttachments.length === 0) return false;
+      if (!sendOpts.targetConversationId || isBusy) return false;
+
+      const guard = checkSendCommandGuard({
+        rawInput,
+        attachments: pendingAttachments,
+        enabledToolIds,
+        raceMode,
+        pinnedLane: ratCore.pinnedLane,
+        typoWarned: typoWarnedRef.current,
+      });
+      if (guard.kind === 'refused') {
+        typoWarnedRef.current = guard.nextTypoWarned;
+        notify(guard.message);
+        return false;
+      }
+      typoWarnedRef.current = null;
 
       setExpanded(true);
 
-      const convId = activeConversation.id;
-      if (!overrideInput) {
+      const convId = sendOpts.targetConversationId;
+      if (shouldClearDraft) {
+        // Clear current composer state and saved draft keys for both the previous scope and target chat.
+        saveComposerDraft(draftStorage(), draftOwnerRef.current, '');
+        saveComposerDraft(draftStorage(), convId, '');
+        saveComposerDraft(draftStorage(), `chat:${convId}`, '');
         setComposerText('');
         setAttachments([]);
       }
-      // Commands that do not send a prompt hand the staged files back to the composer.
+
       const keepStagedFiles = () => {
         if (pendingAttachments.length > 0) {
-          setAttachments((prev) => [...pendingAttachments, ...prev.filter((a) => !pendingAttachments.includes(a))]);
+          setAttachments((prev) => [
+            ...pendingAttachments,
+            ...prev.filter((a) => !pendingAttachments.includes(a)),
+          ]);
         }
       };
 
@@ -439,32 +476,28 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           if (!remainder) {
             keepStagedFiles();
             notify(`Switched mode to ${nextMode}.`);
-            return;
+            return true;
           }
-          void handleSendMessage(remainder, { mode: nextMode, attachments: pendingAttachments });
-          return;
+          return handleSendMessage({
+            targetConversationId: convId,
+            conversationMessages: sendOpts.conversationMessages,
+            overrideInput: remainder,
+            clearDraftOnAccept: false,
+            mode: nextMode,
+            attachments: pendingAttachments,
+          });
         }
       }
 
-      // 2. Quick core drawer & recovery commands
-      if (/^\/(?:handoff|trim|vitals|history)\b/i.test(rawInput)) keepStagedFiles();
+      // 2. Quick core commands (/handoff, /trim)
+      if (/^\/(?:handoff|trim)\b/i.test(rawInput)) keepStagedFiles();
       if (/^\/handoff\b/i.test(rawInput)) {
-        void handleRunHandoff();
-        return;
+        void handleRunHandoff(convId);
+        return true;
       }
       if (/^\/trim\b/i.test(rawInput)) {
-        void handleRunTrim();
-        return;
-      }
-      if (/^\/vitals\b/i.test(rawInput)) {
-        setDrawer({ kind: 'activity', tab: 'health' });
-        void ratCore.refreshStatusAndVitals();
-        return;
-      }
-      if (/^\/history\b/i.test(rawInput)) {
-        setDrawer({ kind: 'activity', tab: 'history' });
-        void ratCore.refreshHistory();
-        return;
+        void handleRunTrim(convId);
+        return true;
       }
 
       // 3. Enabled External Tool slash commands
@@ -479,14 +512,14 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           handleCreateNote(deriveConversationTitle(toolMatch.arg), toolMatch.arg, ['Quick note']);
           notify('Saved note to Notes tool.');
           setDrawer({ kind: 'tool', toolId: 'notes' });
-          return;
+          return true;
         }
         setDrawer({
           kind: 'tool',
           toolId: toolMatch.toolId,
           initialQuery: toolMatch.arg || undefined,
         });
-        return;
+        return true;
       }
 
       // 3b. Single-turn /raw <prompt> bypass
@@ -494,12 +527,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       let effectiveInput = rawInput;
       let isSlashRaw = false;
       if (rawPrefixMatch) {
-        const remainder = (rawPrefixMatch[1] ?? '').trim();
-        if (!remainder && pendingAttachments.length === 0) {
-          notify('Add a prompt after /raw or click Raw in the composer to bypass token diet.');
-          return;
-        }
-        effectiveInput = remainder;
+        effectiveInput = (rawPrefixMatch[1] ?? '').trim();
         isSlashRaw = true;
       }
       const effBypassDiet = Boolean(bypassDietNextTurn) || isSlashRaw;
@@ -507,7 +535,12 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
         onResetBypassDiet?.();
       }
 
-      // 4. Append user message to active thread
+      // Read conversation history explicitly for convId (never from a stale closure)
+      const latestConv: WorkspaceConversation | undefined =
+        workspaceRef.current.conversations.find((c) => c.id === convId);
+      const previousMessages = sendOpts.conversationMessages ?? latestConv?.messages ?? [];
+
+      // 4. Append user message to target conversation
       const userMsg: ConversationMessage = {
         id: makeId('msg'),
         role: 'user',
@@ -520,16 +553,18 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       // 5. /rat (or /p) local CLI bridge commands
       if (/^\/(?:rat|p)\b/i.test(effectiveInput)) {
         setIsBusy(true);
+        setRunningConversationId(convId);
         try {
           const indexedDocs = readIndexedDocuments();
+          const latestSnap = workspaceRef.current;
           const cliResult = await executeSlashCommandWithBridge(
             effectiveInput,
             indexedDocs,
             notes,
             globalThis.fetch,
             {
-              projectCount: workspace.projects.length,
-              threadCount: workspace.conversations.filter((c) => !c.archived).length,
+              projectCount: latestSnap.projects.length,
+              threadCount: latestSnap.conversations.filter((c) => !c.archived).length,
               activeRoute:
                 ratCore.pinnedLane !== 'auto'
                   ? ratCore.pinnedLane
@@ -572,8 +607,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           });
         } finally {
           setIsBusy(false);
+          setRunningConversationId(null);
         }
-        return;
+        return true;
       }
 
       // 6. Parallel multi-agent --race OR rat execution
@@ -587,17 +623,19 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       if (shouldRunRace || (!hasImages && ratCore.pinnedLane !== 'auto')) {
         if (!effectivePrompt) {
           notify('Add a prompt after /race.');
-          return;
+          return false;
         }
-        if (shouldRunRace && hasImages) notify('Race lanes get text only: the attached images were not sent.');
+        if (shouldRunRace && hasImages) {
+          notify('Races accept text only: the attached images were not sent.');
+        }
         setIsBusy(true);
         setIsStreaming(true);
+        setRunningConversationId(convId);
         const controller = new AbortController();
         abortControllerRef.current = controller;
 
         try {
           const runRes = await ratCore.runCoreTask({
-            // The attached files go with the prompt, as they do on a chat turn.
             prompt: buildCoreRunPrompt(effectivePrompt, pendingAttachments),
             agent: shouldRunRace ? undefined : ratCore.pinnedLane,
             raceAgents: shouldRunRace ? raceLanes : undefined,
@@ -617,7 +655,6 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           });
 
           if (controller.signal.aborted && !runRes.ok) {
-            // Stop is not a failure: mark the run stopped instead of a red "exit 1" error card.
             appendMessageToConversation(
               convId,
               markReplyStopped({
@@ -625,10 +662,14 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
                 role: 'assistant',
                 content: 'Run stopped.',
                 createdAt: new Date().toISOString(),
-                execution: { ...trace, exitCode: undefined, steps: trace.steps.map((st) => ({ ...st, status: 'running' as const })) },
+                execution: {
+                  ...trace,
+                  exitCode: undefined,
+                  steps: trace.steps.map((st) => ({ ...st, status: 'running' as const })),
+                },
               })
             );
-            return;
+            return true;
           }
           appendMessageToConversation(convId, {
             id: makeId('msg'),
@@ -643,8 +684,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           abortControllerRef.current = null;
           setIsStreaming(false);
           setIsBusy(false);
+          setRunningConversationId(null);
         }
-        return;
+        return true;
       }
 
       // 7. Standard streaming chat turn via /api/chat/stream
@@ -655,6 +697,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
 
       setIsBusy(true);
       setIsStreaming(true);
+      setRunningConversationId(convId);
 
       appendMessageToConversation(convId, {
         id: assistantId,
@@ -675,7 +718,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       });
 
       const { messages: historyMessages, images: imagePayload } = buildChatStreamPayload({
-        previousMessages: activeConversation.messages ?? [],
+        previousMessages,
         rawInput: effectiveInput,
         attachments: pendingAttachments,
       });
@@ -704,9 +747,9 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
             content: errMsg,
             error: errMsg,
             streaming: false,
-            execution: m.execution ? { ...m.execution, stage: 'failed' } : undefined,
+            execution: m.execution ? { ...m.execution, stage: 'failed', processStatus: 'error' } : undefined,
           }));
-          return;
+          return true;
         }
 
         const streamResult = await consumeChatSseStream(resp.body, serverModel, {
@@ -722,7 +765,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
               content: accumulated || errMsg,
               error: errMsg,
               streaming: false,
-              execution: m.execution ? { ...m.execution, stage: 'failed' } : undefined,
+              execution: m.execution ? { ...m.execution, stage: 'failed', processStatus: 'error' } : undefined,
             }));
           },
         });
@@ -732,30 +775,30 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
           const emptyError = emptyReplyError(streamResult.accumulated || msg.content, msg.error);
           const m = emptyError ? { ...msg, error: emptyError } : msg;
           return {
-          ...m,
-          content: streamResult.accumulated || m.content || emptyError || '',
-          streaming: false,
-          execution: {
-            stage: m.error ? 'failed' : 'completed',
-            routeKind: 'chat',
-            agent: streamResult.finalModel,
-            routeReason: effBypassDiet ? `${turnMode} mode · raw` : `${turnMode} mode`,
-            escalated: false,
-            processStatus: m.error ? 'error' : 'ok',
-            seconds,
-            tokens: streamResult.finalTokens,
-            verification: {
-              status: m.error ? 'unverified' : 'low',
-              label: m.error ? 'error' : 'streamed',
-            },
-            steps: [
-              {
-                id: 'stream',
-                label: 'Streamed reply',
-                status: m.error ? 'missed' : 'done',
+            ...m,
+            content: streamResult.accumulated || m.content || emptyError || '',
+            streaming: false,
+            execution: {
+              stage: m.error ? 'failed' : 'completed',
+              routeKind: 'chat',
+              agent: streamResult.finalModel,
+              routeReason: effBypassDiet ? `${turnMode} mode · raw` : `${turnMode} mode`,
+              escalated: false,
+              processStatus: m.error ? 'error' : 'ok',
+              seconds,
+              tokens: streamResult.finalTokens,
+              verification: {
+                status: m.error ? 'unverified' : 'low',
+                label: m.error ? 'error' : 'streamed',
               },
-            ],
-          },
+              steps: [
+                {
+                  id: 'stream',
+                  label: 'Streamed reply',
+                  status: m.error ? 'missed' : 'done',
+                },
+              ],
+            },
           };
         });
       } catch (err) {
@@ -768,17 +811,20 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
                 content: m.content || errMsg,
                 error: errMsg,
                 streaming: false,
-                execution: m.execution ? { ...m.execution, stage: 'failed', processStatus: 'error' } : undefined,
+                execution: m.execution
+                  ? { ...m.execution, stage: 'failed', processStatus: 'error' }
+                  : undefined,
               }
         );
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
         setIsBusy(false);
+        setRunningConversationId(null);
       }
+      return true;
     },
     [
-      activeConversation,
       activeProject?.name,
       appendMessageToConversation,
       attachments,
@@ -800,8 +846,6 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       setExpanded,
       syncState,
       updateMessageInConversation,
-      workspace.conversations,
-      workspace.projects.length,
     ]
   );
 
@@ -812,9 +856,12 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
     setAttachments,
     isBusy,
     isStreaming,
+    runningConversationId,
+    validateInputBeforeSend,
     handleAttachFiles,
     handleCheckUndoPatch,
     handleApplyUndoPatch,
+    handleCancelUndoPatch,
     handleRunHandoff,
     handleRunTrim,
     handleStopStreaming,

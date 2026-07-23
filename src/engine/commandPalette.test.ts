@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
+  HANDLED_PALETTE_ACTIONS,
   buildPaletteItems,
   filterPaletteItems,
   scoreFuzzyMatch,
@@ -67,6 +69,42 @@ test('buildPaletteItems and filterPaletteItems respect scopes and live lane quot
 
   const handoffMatch = filterPaletteItems(items, 'handoff', 'all');
   assert.equal(handoffMatch[0].id, 'act-handoff');
+});
+
+test('every palette entry has a real handler in App.tsx and uses plain words', () => {
+  const snap = createDefaultSnapshot('2026-12-05T00:00:00Z');
+  const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  const handledSet = new Set<string>(HANDLED_PALETTE_ACTIONS);
+
+  for (const stubMode of [false, true]) {
+    const items = buildPaletteItems({
+      projects: snap.projects,
+      activeProjectId: snap.activeProjectId,
+      conversations: snap.conversations,
+      activeConversationId: snap.activeConversationId,
+      pinnedLane: 'auto',
+      status: null,
+      stubMode,
+    });
+
+    assert.ok(items.length > 0);
+    for (const item of items) {
+      assert.ok(
+        handledSet.has(item.action.type),
+        `Unhandled palette action: ${item.action.type} (${item.id})`
+      );
+      assert.ok(
+        appSource.includes(`case '${item.action.type}':`),
+        `App.tsx is missing handler case for '${item.action.type}'`
+      );
+      const visible = `${item.title} ${item.subtitle ?? ''}`;
+      assert.doesNotMatch(
+        visible,
+        /\b(lane|sludge|thread|desk)\b/i,
+        `Palette item ${item.id} uses jargon in visible text: "${visible}"`
+      );
+    }
+  }
 });
 
 test('computeDiffStats counts changed files, additions, and deletions accurately', () => {

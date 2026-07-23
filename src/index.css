@@ -11,6 +11,7 @@
   --ink-secondary: #3f444c;
   --muted: #59606b;
   --accent: #0066cc;
+  --btn-primary: #0066cc;
   --accent-subtle: #eaf3ff;
   --warning: #9a5b00;
   --danger: #c62828;
@@ -27,6 +28,7 @@
     --ink-secondary: #c7ccd4;
     --muted: #98a0ac;
     --accent: #3b82f6;
+    --btn-primary: #2563eb;
     --accent-subtle: rgba(59, 130, 246, 0.16);
     --warning: #f0a830;
     --danger: #f06060;

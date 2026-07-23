@@ -27,15 +27,14 @@ const SCOPE_TABS: Array<{ id: PaletteScope; label: string }> = [
   { id: 'actions', label: 'Actions' },
 ];
 
-const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads', 'Projects', 'Drawers'];
+const GROUP_ORDER: PaletteGroup[] = ['Actions', 'Tools', 'Agent Lanes', 'Threads', 'Projects'];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   Actions: 'Actions',
-  Tools: 'Tools',
+  Tools: 'Settings',
   'Agent Lanes': 'Models',
   Threads: 'Runs',
   Projects: 'Projects',
-  Drawers: 'Panels',
 };
 
 function paletteOptionId(itemId: string): string {

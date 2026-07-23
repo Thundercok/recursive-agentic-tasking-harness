@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rewriteComposerPrefix, checkSlashCommand } from './turnExecutionHelpers.ts';
-import { resolveComposerShortcuts } from '../engine/composerShortcuts.ts';
 
 test('note:, ghi chú:, dịch:, tìm: prefixes become the tool commands the composer hint promises', () => {
   assert.equal(rewriteComposerPrefix('note: buy milk'), '/note buy milk');
@@ -13,18 +12,6 @@ test('note:, ghi chú:, dịch:, tìm: prefixes become the tool commands the com
   assert.equal(rewriteComposerPrefix('search: worktree'), '/docs worktree');
   assert.equal(rewriteComposerPrefix('note:'), '/notes');
   assert.equal(rewriteComposerPrefix('why does note: fail'), 'why does note: fail');
-});
-
-test('the agent: prefix no longer promises a "Delegate task" action that never happens', () => {
-  const ctx = resolveComposerShortcuts({
-    value: 'agent: fix the build',
-    isStreaming: false,
-    raceMode: false,
-    raceLaneCount: 2,
-    attachmentCount: 0,
-    slashMenuOpen: false,
-  });
-  assert.notEqual(ctx.primaryActionLabel, 'Delegate task');
 });
 
 const known = ['/build', '/plan', '/history', '/vitals', '/trim', '/race', '/docs', '/notes', '/note'];

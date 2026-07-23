@@ -7,8 +7,10 @@ interface PromptInputProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onStop?: () => void;
-  isBusy: boolean;
-  isStreaming: boolean;
+  /** True only when the currently shown chat is the one actively running. */
+  isRunningThisChat: boolean;
+  /** True when any chat in the app currently has a run in progress. */
+  isAnyRunActive: boolean;
   sessionMode: RatCoreSessionMode;
   onChangeMode: (mode: RatCoreSessionMode) => void;
   pinnedLane: RatCoreLaneSelection;
@@ -49,8 +51,8 @@ export function PromptInput({
   onChange,
   onSubmit,
   onStop,
-  isBusy,
-  isStreaming,
+  isRunningThisChat,
+  isAnyRunActive,
   sessionMode,
   onChangeMode,
   pinnedLane,
@@ -97,7 +99,7 @@ export function PromptInput({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!isBusy && value.trim()) {
+      if (!isAnyRunActive && value.trim()) {
         onSubmit();
       }
     }
@@ -105,7 +107,7 @@ export function PromptInput({
 
   const modeLabel = MODE_OPTIONS.find((m) => m.value === sessionMode)?.label ?? 'Build';
   const modelLabel = shortModelLabel(pinnedLane, selectedModel);
-  const canSend = !isBusy && value.trim().length > 0;
+  const canSend = !isAnyRunActive && value.trim().length > 0;
 
   return (
     <div
@@ -119,11 +121,10 @@ export function PromptInput({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
         rows={centered ? 3 : 1}
-        disabled={isBusy}
         placeholder="Describe a task, bug fix, or question…"
         aria-label="What should RAT do?"
         data-testid="prompt-input"
-        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[14px] leading-[1.5] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none disabled:opacity-60"
+        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[14px] leading-[1.5] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none"
       />
 
       <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
@@ -220,7 +221,7 @@ export function PromptInput({
           )}
         </div>
 
-        {isStreaming && onStop ? (
+        {isRunningThisChat && onStop ? (
           <button
             type="button"
             onClick={onStop}
@@ -235,9 +236,9 @@ export function PromptInput({
             onClick={onSubmit}
             disabled={!canSend}
             data-testid="prompt-submit-button"
-            className="h-7 rounded-[6px] bg-[var(--accent)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+            className="h-7 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
           >
-            {isBusy ? 'Running…' : 'Run'}
+            Run
           </button>
         )}
       </div>

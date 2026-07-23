@@ -1,82 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  createConversation,
   createProject,
+  renameProject,
+  setConversationArchived,
   switchProject,
-  type WorkspaceConversation,
 } from './engine/workspaceStore';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
 import {
-  conversationHasMultiStepGraph,
+  deriveConversationIdFromRun,
+  findOpenNeedsYouQuestion,
+  formatDocumentTitle,
   formatStepsSummary,
   formatStatusWord,
   formatTreeDataSpend,
-  resolveTreeRunStatus,
+  resolveSendTarget,
   shouldRenderTreeAsGraph,
+  type UnseenRunOutcome,
 } from './engine/runsModel';
 import { leafCount, treeRoute, type TreeData } from './engine/treeView';
 import { useRatCore } from './hooks/useRatCore';
 import { useRuns } from './hooks/useRuns';
 import { useTurnExecution, type RightDrawerState } from './hooks/useTurnExecution';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
-import { DEFAULT_EXTERNAL_TOOLS, getEnabledToolManifests } from './tools/registry';
 import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
+import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
 import { PromptInput } from './components/PromptInput';
 import { RunTextView } from './components/RunTextView';
 import { SettingsView } from './components/SettingsView';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 
-function conversationToMultiStepTree(conv: WorkspaceConversation): TreeData | null {
-  const msg = [...conv.messages]
-    .reverse()
-    .find((m) => Array.isArray(m.coreRun?.candidates) && m.coreRun.candidates.length >= 2);
-  const candidates = msg?.coreRun?.candidates;
-  if (!candidates || candidates.length < 2) return null;
-
-  const nodes = candidates.map((c, idx) => {
-    const failed = c.exit_code !== 0 || c.verdict === 'rejected';
-    return {
-      id: `step-${idx + 1}`,
-      goal: c.version ? `${c.agent} (${c.version})` : c.agent,
-      status: failed ? 'failed' : 'done',
-      lane: c.agent,
-      model: c.version || undefined,
-      seconds: c.seconds,
-      tokens: c.tokens ?? undefined,
-      result: c.response || '',
-      error_lines: failed && c.unsupported_claims.length > 0 ? c.unsupported_claims : undefined,
-      check: c.verdict === 'verified' ? 'verified' : undefined,
-    };
-  });
-
-  const anyFailed = nodes.some((n) => n.status === 'failed');
-  const anyVerified = candidates.some((c) => c.verdict === 'verified');
-  const status = anyFailed ? 'failed' : anyVerified ? 'done' : 'unverified';
-  const totalTokens = candidates.reduce((sum, c) => sum + (c.tokens || 0), 0);
-
-  return {
-    id: conv.id,
-    goal: conv.title || 'Multi-step run',
-    status,
-    root: {
-      id: 'root',
-      goal: conv.title || 'Multi-step run',
-      status: anyFailed ? 'failed' : 'done',
-      result: msg?.coreRun?.winner?.response || '',
-    },
-    nodes,
-    budget: {
-      max_usd: 0,
-      max_tokens: 0,
-      spent_usd: 0,
-      spent_tokens: totalTokens,
-      calls: candidates.length,
-    },
-  };
+interface ToastState {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 function headerStatusColor(status: string): string {
@@ -87,6 +47,7 @@ function headerStatusColor(status: string): string {
 
 function RatApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [focusNewProject, setFocusNewProject] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [offlineDetailsOpen, setOfflineDetailsOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -94,16 +55,25 @@ function RatApp() {
   const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
   const [stubMode, setStubMode] = useState(false);
   const [serverModel, setServerModel] = useState('gemini-2.5-flash');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [unseenOutcome, setUnseenOutcome] = useState<UnseenRunOutcome>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const prevRunStatusesRef = useRef<Map<string, string>>(new Map());
 
-  const notify = useCallback((msg: string) => {
-    setToastMessage(msg);
+  const showToast = useCallback((next: ToastState, durationMs = 3000) => {
+    setToast(next);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), durationMs);
   }, []);
+
+  const notify = useCallback(
+    (msg: string) => {
+      showToast({ message: msg }, 2600);
+    },
+    [showToast]
+  );
 
   const persistence = useWorkspacePersistence(notify);
   const { workspace, setWorkspace, notes, enabledToolIds, syncState } = persistence;
@@ -114,12 +84,32 @@ function RatApp() {
     [workspace.activeProjectId, workspace.projects]
   );
 
-  const activeConversation = useMemo(
+  // Single source of truth for what is selected; runningConversationId comes from turn execution.
+  const [runningConversationIdState, setRunningConversationIdState] = useState<string | null>(null);
+
+  const runs = useRuns({
+    conversations: workspace.conversations,
+    activeProjectId: activeProject?.id ?? '',
+    runningConversationId: runningConversationIdState,
+  });
+
+  // Derive the active conversation strictly from the single selectedRunId source of truth
+  const selectedConversationId = useMemo(
+    () => deriveConversationIdFromRun(runs.selectedRunId),
+    [runs.selectedRunId]
+  );
+
+  const selectedConversation = useMemo(() => {
+    if (!selectedConversationId) return null;
+    return workspace.conversations.find((c) => c.id === selectedConversationId) ?? null;
+  }, [selectedConversationId, workspace.conversations]);
+
+  const archivedConversations = useMemo(
     () =>
-      workspace.conversations.find((c) => c.id === workspace.activeConversationId) ??
-      workspace.conversations.find((c) => c.projectId === activeProject?.id && !c.archived) ??
-      workspace.conversations[0],
-    [activeProject?.id, workspace.activeConversationId, workspace.conversations]
+      workspace.conversations
+        .filter((c) => c.archived && c.messages.length > 0)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [workspace.conversations]
   );
 
   const noopSetDrawer = useCallback((_next: RightDrawerState | ((p: RightDrawerState) => RightDrawerState)) => {}, []);
@@ -129,7 +119,7 @@ function RatApp() {
     workspace,
     setWorkspace,
     activeProject,
-    activeConversation,
+    draftScopeId: runs.selectedRunId ?? 'empty',
     notes,
     enabledToolIds,
     syncState,
@@ -143,12 +133,61 @@ function RatApp() {
     notify,
   });
 
-  const runs = useRuns({
-    conversations: workspace.conversations,
-    activeProjectId: activeProject?.id ?? '',
-    activeConversationId: activeConversation?.id ?? '',
-    hasActiveTask: ratCore.runningTask || turn.isBusy || turn.isStreaming,
-  });
+  useEffect(() => {
+    setRunningConversationIdState(turn.runningConversationId);
+  }, [turn.runningConversationId]);
+
+  // Keep workspace.activeConversationId synced from the single selectedRunId source of truth
+  useEffect(() => {
+    if (selectedConversationId && workspace.activeConversationId !== selectedConversationId) {
+      setWorkspace((prev) =>
+        prev.activeConversationId === selectedConversationId
+          ? prev
+          : { ...prev, activeConversationId: selectedConversationId }
+      );
+    }
+  }, [selectedConversationId, setWorkspace, workspace.activeConversationId]);
+
+  // Browser tab title badge (no sounds or popups): flag needs_you, running, or unseen completion while hidden
+  useEffect(() => {
+    const prev = prevRunStatusesRef.current;
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    for (const run of runs.runs) {
+      if (run.isSample) continue;
+      const before = prev.get(run.id);
+      if (isHidden && before === 'running' && run.status !== 'running') {
+        if (run.status === 'failed') {
+          setUnseenOutcome('failed');
+        } else if (run.status === 'done' || run.status === 'unverified') {
+          setUnseenOutcome((cur) => (cur === 'failed' ? 'failed' : 'done'));
+        }
+      }
+    }
+    const nextMap = new Map<string, string>();
+    for (const run of runs.runs) {
+      if (!run.isSample) nextMap.set(run.id, run.status);
+    }
+    prevRunStatusesRef.current = nextMap;
+  }, [runs.runs]);
+
+  useEffect(() => {
+    const clearIfVisible = () => {
+      if (!document.hidden) setUnseenOutcome(null);
+    };
+    document.addEventListener('visibilitychange', clearIfVisible);
+    window.addEventListener('focus', clearIfVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', clearIfVisible);
+      window.removeEventListener('focus', clearIfVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = formatDocumentTitle({
+      runs: runs.runs,
+      unseenOutcome,
+    });
+  }, [runs.runs, unseenOutcome]);
 
   // Load initial health & stub mode flag
   useEffect(() => {
@@ -221,74 +260,135 @@ function RatApp() {
   const handleSelectProject = useCallback(
     (projectId: string) => {
       setWorkspace((prev) => switchProject(prev, projectId));
-      setSettingsOpen(false);
-      setMobileMenuOpen(false);
-    },
-    [setWorkspace]
-  );
-
-  const handleNewRun = useCallback(() => {
-    const projectId = activeProject?.id;
-    if (projectId) {
-      setWorkspace((prev) => createConversation(prev, projectId));
-    }
-    runs.selectRun(null);
-    setSelectedNodeId(null);
-    setSettingsOpen(false);
-    setMobileMenuOpen(false);
-    window.setTimeout(() => promptRef.current?.focus(), 20);
-  }, [activeProject?.id, runs, setWorkspace]);
-
-  const handleSelectRun = useCallback(
-    (id: string) => {
-      const target = runs.runs.find((r) => r.id === id);
-      if (target?.kind === 'chat' && target.conversationId) {
-        setWorkspace((prev) => ({ ...prev, activeConversationId: target.conversationId! }));
-      }
-      runs.selectRun(id);
+      // Clear selection so sending after switching project always starts a fresh chat in the new project
+      runs.selectRun(null);
       setSelectedNodeId(null);
       setSettingsOpen(false);
+      setFocusNewProject(false);
       setMobileMenuOpen(false);
     },
     [runs, setWorkspace]
   );
 
-  const handleSubmitPrompt = useCallback(() => {
-    const trimmed = turn.composerText.trim();
-    if (!trimmed || turn.isBusy) return;
+  const handleCreateProject = useCallback(
+    (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      setWorkspace((prev) => createProject(prev, trimmed));
+      runs.selectRun(null);
+      notify(`Created project "${trimmed}".`);
+    },
+    [notify, runs, setWorkspace]
+  );
 
-    // If viewing a sample or read-only tree, start a fresh conversation run so the reply appears cleanly
-    if (runs.selectedRun && runs.selectedRun.kind !== 'chat' && activeProject?.id) {
-      const nextSnap = createConversation(workspace, activeProject.id);
-      setWorkspace(nextSnap);
-      runs.selectRun(`chat:${nextSnap.activeConversationId}`);
-    } else if (!runs.selectedRun && activeConversation?.id) {
-      runs.selectRun(`chat:${activeConversation.id}`);
-    }
+  const handleRenameProject = useCallback(
+    (projectId: string, nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      setWorkspace((prev) => renameProject(prev, projectId, trimmed));
+      notify(`Renamed project to "${trimmed}".`);
+    },
+    [notify, setWorkspace]
+  );
 
+  const handleArchiveConversation = useCallback(
+    (conversationId: string) => {
+      const target = workspace.conversations.find((c) => c.id === conversationId);
+      if (!target) return;
+      setWorkspace((prev) => setConversationArchived(prev, conversationId, true));
+      if (runs.selectedRunId === `chat:${conversationId}`) {
+        runs.selectRun(null);
+      }
+      showToast(
+        {
+          message: 'Run archived.',
+          actionLabel: 'Undo',
+          onAction: () => {
+            setWorkspace((prev) => setConversationArchived(prev, conversationId, false));
+            runs.selectRun(`chat:${conversationId}`);
+            setToast(null);
+          },
+        },
+        4500
+      );
+    },
+    [runs, setWorkspace, showToast, workspace.conversations]
+  );
+
+  const handleRestoreConversation = useCallback(
+    (conversationId: string) => {
+      setWorkspace((prev) => setConversationArchived(prev, conversationId, false));
+      runs.selectRun(`chat:${conversationId}`);
+      setSettingsOpen(false);
+      setFocusNewProject(false);
+      notify('Run restored.');
+    },
+    [notify, runs, setWorkspace]
+  );
+
+  const handleNewRun = useCallback(() => {
+    runs.selectRun(null);
+    setSelectedNodeId(null);
     setSettingsOpen(false);
-    void turn.handleSendMessage(trimmed);
-  }, [activeConversation?.id, activeProject?.id, runs, setWorkspace, turn, workspace]);
+    setFocusNewProject(false);
+    setMobileMenuOpen(false);
+    window.setTimeout(() => promptRef.current?.focus(), 20);
+  }, [runs]);
 
-  const selectedConversation = useMemo(() => {
-    if (!runs.selectedRun || runs.selectedRun.kind !== 'chat' || !runs.selectedRun.conversationId) {
-      return null;
+  const handleSelectRun = useCallback(
+    (id: string) => {
+      runs.selectRun(id);
+      setSelectedNodeId(null);
+      setSettingsOpen(false);
+      setFocusNewProject(false);
+      setMobileMenuOpen(false);
+    },
+    [runs]
+  );
+
+  const handleSubmitPrompt = useCallback(() => {
+    if (!turn.validateInputBeforeSend()) return;
+
+    const projectId = activeProject?.id ?? workspace.activeProjectId;
+    if (!projectId) return;
+
+    const target = resolveSendTarget({
+      workspace,
+      selectedRunId: runs.selectedRunId,
+      activeProjectId: projectId,
+    });
+
+    if (target.workspace !== workspace) {
+      setWorkspace(target.workspace);
     }
-    return (
-      workspace.conversations.find((c) => c.id === runs.selectedRun?.conversationId) ?? null
-    );
-  }, [runs.selectedRun, workspace.conversations]);
+    runs.selectRun(target.runId);
+    setSettingsOpen(false);
+    setFocusNewProject(false);
 
-  // Determine active multi-step graph (2+ steps ONLY)
+    void turn.handleSendMessage({
+      targetConversationId: target.conversationId,
+      conversationMessages: target.createdNew ? [] : undefined,
+    });
+  }, [activeProject?.id, runs, setWorkspace, turn, workspace]);
+
+  const handleAnswerNeedsYou = useCallback(
+    async (nodeId: string, answer: string) => {
+      const res = await runs.answerNeedsYou(nodeId, answer);
+      if (res.ok) {
+        notify('Answer sent.');
+      }
+      return res;
+    },
+    [notify, runs]
+  );
+
+  // Graphs are ONLY for task trees with 2+ steps; chats always render as readable text.
   const graphTree: TreeData | null = useMemo(() => {
     if (runs.selectedTree && shouldRenderTreeAsGraph(runs.selectedTree)) {
       return runs.selectedTree;
     }
-    if (selectedConversation && conversationHasMultiStepGraph(selectedConversation)) {
-      return conversationToMultiStepTree(selectedConversation);
-    }
     return null;
-  }, [runs.selectedTree, selectedConversation]);
+  }, [runs.selectedTree]);
 
   const selectedNode = useMemo(() => {
     if (!graphTree || !selectedNodeId) return null;
@@ -296,12 +396,21 @@ function RatApp() {
     return graphTree.nodes.find((n) => n.id === selectedNodeId) ?? null;
   }, [graphTree, selectedNodeId]);
 
-  // Single canonical header metadata derived from the selected run / loaded tree
+  const openTreeQuestion = useMemo(
+    () => (runs.selectedTree ? findOpenNeedsYouQuestion(runs.selectedEvents) : null),
+    [runs.selectedEvents, runs.selectedTree]
+  );
+
+  const selectedNodeQuestion = useMemo(
+    () =>
+      selectedNode ? findOpenNeedsYouQuestion(runs.selectedEvents, selectedNode.id) : null,
+    [runs.selectedEvents, selectedNode]
+  );
+
+  // Single canonical header metadata: tree status matches the server value shown in the sidebar
   const headerMeta = useMemo(() => {
     if (!runs.selectedRun) return null;
-    const status = runs.selectedTree
-      ? resolveTreeRunStatus(runs.selectedTree)
-      : runs.selectedRun.status;
+    const status = runs.selectedTree ? runs.selectedTree.status : runs.selectedRun.status;
     const statusLabel = formatStatusWord(status);
     const counts = runs.selectedTree
       ? leafCount(runs.selectedTree)
@@ -318,49 +427,85 @@ function RatApp() {
       stepsText,
       spendText,
       isSample: runs.selectedRun.isSample,
+      canArchive: runs.selectedRun.kind === 'chat' && Boolean(selectedConversation),
     };
-  }, [runs.selectedRun, runs.selectedTree]);
+  }, [runs.selectedRun, runs.selectedTree, selectedConversation]);
 
-  const enabledTools = useMemo(
-    () => getEnabledToolManifests(DEFAULT_EXTERNAL_TOOLS, enabledToolIds),
-    [enabledToolIds]
+  const isRunningThisChat = Boolean(
+    selectedConversationId && turn.runningConversationId === selectedConversationId
   );
+  const isAnyRunActive = turn.isBusy || turn.isStreaming || Boolean(turn.runningConversationId);
 
   const handlePaletteExecute = useCallback(
     (item: PaletteItem) => {
       switch (item.action.type) {
         case 'select-project':
           handleSelectProject(item.action.projectId);
-          break;
+          return;
         case 'create-project':
-          setWorkspace((prev) => createProject(prev, `Project ${prev.projects.length + 1}`));
-          break;
+          setSettingsOpen(true);
+          setFocusNewProject(true);
+          return;
         case 'select-thread':
           handleSelectRun(`chat:${item.action.conversationId}`);
-          break;
+          return;
         case 'create-thread':
           handleNewRun();
-          break;
+          return;
         case 'select-lane':
           ratCore.setPinnedLane(item.action.lane);
-          break;
+          return;
         case 'toggle-stub-mode':
           void handleToggleStubMode();
-          break;
-        case 'run-handoff':
-          void turn.handleRunHandoff();
-          break;
-        case 'run-trim':
-          void turn.handleRunTrim();
-          break;
+          return;
+        case 'run-handoff': {
+          const target = resolveSendTarget({
+            workspace,
+            selectedRunId: runs.selectedRunId,
+            activeProjectId: activeProject?.id ?? workspace.activeProjectId,
+          });
+          if (target.workspace !== workspace) setWorkspace(target.workspace);
+          runs.selectRun(target.runId);
+          setSettingsOpen(false);
+          setFocusNewProject(false);
+          void turn.handleRunHandoff(target.conversationId);
+          return;
+        }
+        case 'run-trim': {
+          const target = resolveSendTarget({
+            workspace,
+            selectedRunId: runs.selectedRunId,
+            activeProjectId: activeProject?.id ?? workspace.activeProjectId,
+          });
+          if (target.workspace !== workspace) setWorkspace(target.workspace);
+          runs.selectRun(target.runId);
+          setSettingsOpen(false);
+          setFocusNewProject(false);
+          void turn.handleRunTrim(target.conversationId);
+          return;
+        }
         case 'manage-tools':
+          setFocusNewProject(false);
           setSettingsOpen(true);
-          break;
-        default:
-          break;
+          return;
+        default: {
+          const _exhaustive: never = item.action;
+          return _exhaustive;
+        }
       }
     },
-    [handleNewRun, handleSelectProject, handleSelectRun, handleToggleStubMode, ratCore, setWorkspace, turn]
+    [
+      activeProject?.id,
+      handleNewRun,
+      handleSelectProject,
+      handleSelectRun,
+      handleToggleStubMode,
+      ratCore,
+      runs,
+      setWorkspace,
+      turn,
+      workspace,
+    ]
   );
 
   const sidebarProps = {
@@ -373,6 +518,7 @@ function RatApp() {
     onNewRun: handleNewRun,
     onSelectRun: handleSelectRun,
     onOpenSettings: () => {
+      setFocusNewProject(false);
       setSettingsOpen((prev) => !prev);
       setMobileMenuOpen(false);
     },
@@ -450,15 +596,21 @@ function RatApp() {
         {settingsOpen ? (
           <main className="min-h-0 flex-1 overflow-hidden">
             <SettingsView
-              onBack={() => setSettingsOpen(false)}
+              onBack={() => {
+                setSettingsOpen(false);
+                setFocusNewProject(false);
+              }}
+              projects={workspace.projects}
+              activeProjectId={activeProject?.id ?? ''}
+              onCreateProject={handleCreateProject}
+              onRenameProject={handleRenameProject}
+              archivedConversations={archivedConversations}
+              onRestoreConversation={handleRestoreConversation}
+              focusNewProject={focusNewProject}
               stubMode={stubMode}
               onToggleStubMode={() => void handleToggleStubMode()}
               onExportWorkspace={persistence.exportWorkspace}
               onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
-              tools={DEFAULT_EXTERNAL_TOOLS}
-              enabledToolIds={enabledToolIds}
-              onToggleTool={persistence.handleToggleTool}
-              onOpenTool={() => setSettingsOpen(false)}
             />
           </main>
         ) : !runs.selectedRun ? (
@@ -479,8 +631,8 @@ function RatApp() {
                 onChange={turn.setComposerText}
                 onSubmit={handleSubmitPrompt}
                 onStop={turn.handleStopStreaming}
-                isBusy={turn.isBusy}
-                isStreaming={turn.isStreaming}
+                isRunningThisChat={false}
+                isAnyRunActive={isAnyRunActive}
                 sessionMode={ratCore.sessionMode}
                 onChangeMode={ratCore.setSessionMode}
                 pinnedLane={ratCore.pinnedLane}
@@ -534,8 +686,39 @@ function RatApp() {
                   {headerMeta.spendText && (
                     <span className="text-[var(--muted)]">{headerMeta.spendText}</span>
                   )}
+                  {headerMeta.canArchive && selectedConversation && !isRunningThisChat && (
+                    <button
+                      type="button"
+                      data-testid="archive-run-btn"
+                      onClick={() => handleArchiveConversation(selectedConversation.id)}
+                      className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Archive
+                    </button>
+                  )}
                 </div>
               </header>
+            )}
+
+            {/* Open needs_you question banner shown in full above the graph with inline reply */}
+            {openTreeQuestion && (
+              <div
+                role="status"
+                data-testid="needs-you-banner"
+                className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-5 py-3"
+              >
+                <div className="mx-auto max-w-[760px] space-y-1">
+                  <div className="text-[12px] font-medium text-[var(--warning)]">Needs you</div>
+                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[var(--ink)]">
+                    {openTreeQuestion.question}
+                  </p>
+                  <NeedsYouReplyForm
+                    nodeId={openTreeQuestion.nodeId}
+                    onSubmitAnswer={handleAnswerNeedsYou}
+                    testIdPrefix="banner-needs-you-reply"
+                  />
+                </div>
+              </div>
             )}
 
             <main className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -554,38 +737,35 @@ function RatApp() {
                   <RunTextView
                     conversation={selectedConversation}
                     tree={runs.selectedTree}
-                    onUndoDiff={(messageId, diff) => {
-                      void turn.handleApplyUndoPatch(messageId, diff);
+                    onCheckUndo={(conversationId, messageId, diff) => {
+                      void turn.handleCheckUndoPatch(conversationId, messageId, diff);
                     }}
+                    onConfirmUndo={(conversationId, messageId, diff) => {
+                      void turn.handleApplyUndoPatch(conversationId, messageId, diff);
+                    }}
+                    onCancelUndo={turn.handleCancelUndoPatch}
                   />
                 )}
               </div>
 
               {/* Right panel: closed by default, opens when clicking a graph node, Esc closes */}
               {graphTree && selectedNode && (
-                <>
-                  <div className="hidden h-full w-[340px] shrink-0 lg:block">
+                <div
+                  className="fixed inset-0 z-40 flex justify-end bg-black/30 lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:bg-transparent"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setSelectedNodeId(null);
+                  }}
+                >
+                  <div className="h-full w-[340px] max-w-[90vw] shadow-lg lg:max-w-none lg:shadow-none">
                     <GraphNodeInspector
                       node={selectedNode}
                       tree={graphTree}
+                      openQuestion={selectedNodeQuestion?.question ?? null}
+                      onAnswerQuestion={handleAnswerNeedsYou}
                       onClose={() => setSelectedNodeId(null)}
                     />
                   </div>
-                  <div
-                    className="fixed inset-0 z-40 flex justify-end bg-black/30 lg:hidden"
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget) setSelectedNodeId(null);
-                    }}
-                  >
-                    <div className="h-full max-w-[90vw] shadow-lg">
-                      <GraphNodeInspector
-                        node={selectedNode}
-                        tree={graphTree}
-                        onClose={() => setSelectedNodeId(null)}
-                      />
-                    </div>
-                  </div>
-                </>
+                </div>
               )}
             </main>
 
@@ -597,8 +777,8 @@ function RatApp() {
                 onChange={turn.setComposerText}
                 onSubmit={handleSubmitPrompt}
                 onStop={turn.handleStopStreaming}
-                isBusy={turn.isBusy}
-                isStreaming={turn.isStreaming}
+                isRunningThisChat={isRunningThisChat}
+                isAnyRunActive={isAnyRunActive}
                 sessionMode={ratCore.sessionMode}
                 onChangeMode={ratCore.setSessionMode}
                 pinnedLane={ratCore.pinnedLane}
@@ -612,13 +792,24 @@ function RatApp() {
         )}
       </div>
 
-      {/* Transient toast message */}
-      {toastMessage && (
+      {/* Transient toast message (with optional Undo action) */}
+      {toast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
+          data-testid="toast-message"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
         >
-          {toastMessage}
+          <span>{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              data-testid="toast-undo-btn"
+              onClick={toast.onAction}
+              className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 
@@ -631,18 +822,9 @@ function RatApp() {
         projects={workspace.projects}
         activeProjectId={activeProject?.id ?? ''}
         conversations={workspace.conversations}
-        activeConversationId={activeConversation?.id ?? ''}
+        activeConversationId={selectedConversationId ?? ''}
         pinnedLane={ratCore.pinnedLane}
         status={ratCore.status}
-        raceMode={false}
-        raceLanes={['agy-claude', 'ollama']}
-        sheetOpen={false}
-        postureMode="workbench"
-        theme="light"
-        docCount={0}
-        noteCount={notes.length}
-        enabledTools={enabledTools}
-        debugTerminalEnabled={false}
         stubMode={stubMode}
       />
     </div>

@@ -402,4 +402,78 @@ export function registerRatCoreDiagnosticsRoutes(
     const data = result.data as { ok: boolean; missing?: boolean };
     res.status(data.missing ? 404 : 200).json(data);
   });
+
+  // 6. Answer a blocked needs_you question on a saved /tree run
+  app.post('/api/rat-core/trees/:id/answer', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[a-f0-9]{4,32}$/.test(id)) {
+      res.status(400).json({ ok: false, error: 'Invalid tree id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { answer?: unknown; nodeId?: unknown };
+    const answer = typeof body.answer === 'string' ? body.answer.trim() : '';
+    const nodeId = typeof body.nodeId === 'string' ? body.nodeId.trim().slice(0, 64) : '';
+    if (!answer) {
+      res.status(400).json({ ok: false, error: 'Answer cannot be empty.' });
+      return;
+    }
+    if (answer.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Answer exceeds 4,000 characters.' });
+      return;
+    }
+
+    const script = [
+      'import json, os, sys, time',
+      'from rat.config import load_config',
+      'from rat.tree import events_file, load_tree, read_events, tree_file',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'cfg = load_config()',
+      'try:',
+      '    t = load_tree(cfg.state_dir, payload["id"])',
+      'except FileNotFoundError as exc:',
+      '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
+      '    raise SystemExit(0)',
+      'events = read_events(cfg.state_dir, t.id)',
+      'target_node = str(payload.get("nodeId") or "").strip()',
+      'if not target_node:',
+      '    open_by_node = {}',
+      '    for ev in events:',
+      '        k = str(ev.get("node") or "root")',
+      '        if ev.get("kind") == "needs_you":',
+      '            open_by_node[k] = ev',
+      '        elif ev.get("kind") == "answered":',
+      '            open_by_node.pop(k, None)',
+      '    if open_by_node:',
+      '        target_node = sorted(open_by_node.items(), key=lambda item: int(item[1].get("seq", 0)))[-1][0]',
+      '    else:',
+      '        target_node = "root"',
+      'now = time.time()',
+      't.seq = max(int(t.seq or 0), max((int(ev.get("seq", 0)) for ev in events), default=0)) + 1',
+      't.updated = now',
+      'new_event = {"seq": t.seq, "ts": now, "kind": "answered", "node": target_node, "detail": payload["answer"]}',
+      'for n in [t.root, *t.nodes]:',
+      '    if n.id == target_node and n.status == "needs_you":',
+      '        n.status = "waiting"',
+      'if t.status == "needs_you" and not any(n.status == "needs_you" for n in [t.root, *t.nodes]):',
+      '    t.status = "paused"',
+      'ef = events_file(cfg.state_dir, t.id)',
+      'ef.parent.mkdir(parents=True, exist_ok=True)',
+      'with ef.open("a", encoding="utf-8") as fh:',
+      '    fh.write(json.dumps(new_event, ensure_ascii=False) + "\\n")',
+      'tf = tree_file(cfg.state_dir, t.id)',
+      'tmp = tf.with_suffix(".json.tmp")',
+      'tmp.write_text(json.dumps(t.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")',
+      'os.replace(tmp, tf)',
+      'updated_events = read_events(cfg.state_dir, t.id)[-500:]',
+      'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": updated_events}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, { id, nodeId, answer }, 8000);
+    if (!result.ok) {
+      res.status(503).json({ ok: false, error: result.reason });
+      return;
+    }
+    const data = result.data as { ok: boolean; missing?: boolean };
+    res.status(data.missing ? 404 : 200).json(data);
+  });
 }
