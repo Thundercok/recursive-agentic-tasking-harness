@@ -19,10 +19,27 @@ The Python package is named `rat`. The earlier `rat_core` name and the native Ag
 2. The router selects an agent lane using task and resource information.
 3. The selected adapter invokes an installed agent CLI.
 4. Where it runs: `rat run` and races use an isolated Git worktree when the folder is in a Git repo (changes stay there until applied); outside a repo, or with `--no-worktree`, the agent edits the folder directly. Shell turns edit the project folder directly, and move to a worktree only while another build turn runs in the same repo.
-5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded.
+5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded. A chat turn goes through the turn graph below.
 
 Adapters depend on the corresponding agent CLI being installed and configured. RAT does not bundle those external agents.
 Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the order of `RAT_ORDER`. The `gemini` lane runs only when pinned, and `codex` is a placeholder adapter.
+
+## The turn graph
+
+A chat turn is a walk through a table of edges (`EDGES` in `rat/flow.py`). After each node, code turns its outcome into facts, and the first row that applies names the next node or the ending. The model never picks the next step. `rat/turn_flow.py` runs the nodes; `/graph map` prints the table.
+
+- **Nodes that call a model:** `do`, `continue` (at most `RAT_AUTO_CONTINUE` times, default 1), `stronger` (once), `fix` (twice, the second on another rung or lane) and `add_test` (once, for a bug fix that no test covers). `stronger`, the second `fix` and `add_test` are skipped once the turn has spent its token budget.
+- **`rules`:** `.rat/rules.json` holds patterns and imports that must not be added (`rat/rules.py`). They are matched against every line the whole turn added. `/correct <text>` asks a model once for such a rule and keeps it only when it matches the last change and you say yes.
+- **`check`:** the project check. With no `/check` set, RAT looks for one (`rat/check_finder.py`) and offers it; `/check yes` accepts it. A check that took over 120 s is not run after every turn.
+- **`prove`:** the same check on the old code with the changed tests (`rat/proof.py`). Skipped when the check takes over 30 s, when only docs changed, and in a worktree turn.
+- **Endings:** `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, and `answered` when no file changed. The turn card shows the path and the ending, and `/graph` shows each step with its reason.
+- **Record:** one line per turn in the project's `flows.log`. `uv run python tools/flow_report.py` sums them up.
+
+Known limits:
+
+- `prove` only shows that some test fails without the change, not that the change is right.
+- Rules see single added lines, so a pattern across lines or a deleted line is not caught. Lines over 500 characters are skipped, and so is what a diff over 2 MB cuts off.
+- The rules live in the project folder, where an agent could edit them.
 
 ## `/tree`: large tasks
 

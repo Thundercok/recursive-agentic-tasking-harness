@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import re
 import shutil
+import textwrap
 from pathlib import Path
 
+from rat.check_finder import find_check
 from rat.engine import WakeupEngine
+from rat.flow import path_text
 from rat.outcomes import TurnOutcome
 from rat.runtime import ToolEvent
 from rat.worktree import git_toplevel
@@ -173,6 +176,37 @@ def where_label(worktree_path: Path | None, limit_cols: int) -> str:
     return f"worktree {shown} · not applied"
 
 
+def _not_checked(note: str) -> str:
+    """What the card says when files changed and no check ran (`TurnOutcome.check_note`)."""
+    if not note:
+        return ""
+    if note == "none":
+        found = find_check(Path.cwd())
+        return f"not checked: this project has no check · /check yes runs {found}" if found else \
+            "not checked: this project has no check · /check <cmd>"
+    if note.startswith("slow "):
+        return f"not checked: the check takes {note[5:]}s · /check <a narrower command>"
+    return "not checked" if note == "off" else f"not checked: {note}"
+
+
+_END_COLOR = {"proven": C_OK, "passed": C_TEXT, "not checked": C_WARN, "failed": C_DANGER}
+
+
+def _flow_rows(out: TurnOutcome, room: int) -> list[str]:
+    """The turn's way through the graph and how it ended: one row when it fits."""
+    flow = out.flow
+    if flow.end == "not checked":
+        end = _not_checked(out.check_note) or f"not checked: {flow.reason}"
+    else:
+        end = flow.end if flow.end in ("proven", "stopped") else f"{flow.end}: {flow.reason}"
+    color = _END_COLOR.get(flow.end, C_MUTED)
+    path = path_text(flow.path)
+    if _vis_len(path) + 2 + _vis_len(end) <= room:
+        return [f"{C_MUTED}{path}{RESET}  {color}{end}{RESET}"]
+    rows = textwrap.wrap(path.replace(" → ", " →\0").replace(" ", "\1").replace("\0", " "), room, break_long_words=False)
+    return [*(f"{C_MUTED}{r.replace(chr(1), ' ')}{RESET}" for r in rows), f"{color}{_fit_plain(end, room)}{RESET}"]
+
+
 def format_turn_footer(out: TurnOutcome, width: int | None = None,
                        prev: tuple[str, str, str] | None = None) -> str:
     """End-of-turn card: verdict and cost, numbered changed files, evidence, and the hints that apply.
@@ -245,15 +279,27 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         if out.worktree_path is not None:
             hints.append("/apply")
 
+    in_flow = out.flow is not None and out.flow.changed  # its row says what came of the check
+    if in_flow:
+        rows += _flow_rows(out, room)
+    if out.rule_hits:
+        more = f" · {len(out.rule_hits) - 1} more" if len(out.rule_hits) > 1 else ""
+        rows.append(f"{C_DANGER}✕ rule{RESET} {C_TEXT}{_fit_plain(out.rule_hits[0], room - 7 - len(more))}{RESET}{C_MUTED}{more}{RESET}")
     chk = out.verdict.check
     if chk is not None:
-        if chk.passed:
+        if chk.passed and in_flow:
+            pass
+        elif chk.passed:
             rows.append(f"{C_OK}✓ check{RESET} {C_MUTED}{_fit_plain(chk.cmd, room - 20)} · {chk.seconds:.1f}s{RESET}")
         else:
             how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
             tail = f" — {chk.last_line}" if chk.last_line else ""
             rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
             hints.append("/check last")
+
+    not_checked = "" if in_flow else _not_checked(out.check_note)
+    if not_checked:
+        rows.append(f"{C_WARN}! {_fit_plain(not_checked, room - 4)}{RESET}")
 
     if capped:  # one row: a second "stopped at turn safety cap — send continue" row said the same thing again
         why_cap = f" ({res.stopped_detail})" if res.stopped_detail else ""
@@ -265,7 +311,7 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         rows.append(f"{C_WARN}! {len(claims)} unverified claims{RESET}")
     if out.verdict.unsupported_claims:
         hints.append("/why")
-    elif out.verdict.status != "verified" and (chk is None or chk.passed) and res.stopped_reason != "turn_cap":
+    elif not in_flow and not not_checked and out.verdict.status != "verified" and (chk is None or chk.passed) and res.stopped_reason != "turn_cap":
         rows.append(f"{C_WARN}! {_fit_plain(out.verdict.summary, room - 4)}{RESET}")
 
     from rat.permissions import parse_denials

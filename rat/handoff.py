@@ -132,7 +132,9 @@ def run_handoff(
 
     if not summary:
         goal = _goal(turns)
-        verified = [t for t in turns if t.verdict == "verified" and t.response.strip()]
+        # "low" without a claim to doubt is a change that no check looked at
+        verified = [t for t in turns if t.response.strip() and
+                    (t.verdict == "verified" or t.verdict == "low" and not t.unsupported_claims)]
         last_good = plain_reply(verified[-1].response).splitlines()[0][:180] if verified else "(none)"
         summary = (
             f"Project: {project_dir.name}\n"

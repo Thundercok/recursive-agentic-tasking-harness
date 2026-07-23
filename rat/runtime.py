@@ -300,6 +300,7 @@ class ActiveRunSnapshot:
     focus: str = ""
     steps: tuple[StepRecord, ...] = ()
     last_activity_at: float = 0.0
+    node: str = ""  # where the turn is in the turn graph
 
 
 @dataclass
@@ -316,6 +317,7 @@ class _ActiveRun:
     tokens_exact: bool = False
     step: int = 0
     preview: str = "thinking…"
+    node: str = ""
     focus: str = ""
     steps: list[StepRecord] = field(default_factory=list)
     # monotonic time of the last sign of life from the agent (token count, tool, text, step)
@@ -505,6 +507,7 @@ class ExecutionManager:
                 focus=r.focus,
                 steps=tuple(r.steps),
                 last_activity_at=r.last_activity_at,
+                node=r.node,
             )
 
     def active_statuses(self) -> dict[str, tuple[str, str]]:
@@ -851,6 +854,9 @@ class ExecutionManager:
                             with self._lock:
                                 run.agent = r_agent
                             self.event_queue.put(RouteEvent(skey, r_agent, r_model))
+                    elif event.type == "node":
+                        with self._lock:
+                            run.node, run.last_activity_at = str(data.get("node") or ""), time.monotonic()
                     elif event.type == "auto_continue" and not cancel_ev.is_set():
                         flushed = pbuf.flush()
                         if flushed:

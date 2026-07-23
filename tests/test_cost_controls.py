@@ -133,7 +133,8 @@ def test_one_user_turn_counts_as_at_most_one_failure(tmp_path, monkeypatch):
         roles.append((kw.get("call_meta") or {}).get("role", "?"))
         n = len(roles)
         (tmp_path / "edited.py").write_text(f"x = {n}\n")
-        res = AgentResult(stdout="x", stderr="", exit_code=0, diff=f"+x = {n}", agent_name=agent, context_tokens=1000,
+        code = 1 if roles[-1] == "primary" else 0  # a crash goes to sonnet, a red check to the fix
+        res = AgentResult(stdout="x", stderr="", exit_code=code, diff=f"+x = {n}", agent_name=agent, context_tokens=1000,
                           conversation_id=conversation_id or "conv-new")
         return TurnOutcome("t", res, VerificationReport(status="rejected"), tmp_path / "raw", "no")
 

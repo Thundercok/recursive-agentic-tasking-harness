@@ -36,7 +36,6 @@ from rat.prompt_cache import (
     clear_session_fingerprints,
 )
 from rat.prompting import (
-    check_fix_prompt,
     edit_prompt_from_plan,
 )
 from rat.optimal_stopping import rung0_bypass_tiers
@@ -53,6 +52,7 @@ from rat.worktree import (
 )
 
 from rat import turn_adapter, turn_log
+from rat.turn_flow import run_flow
 from rat.reset_log import append_reset
 from rat.turn_log import plain_stdout_fallback as _plain_stdout_fallback
 from rat.escalation import escalate_local
@@ -61,12 +61,9 @@ from rat.turn_verify import verify_outcome
 from rat.turn_plan import apply_ladder, build_exec_kwargs, check_budget, ladder_offer
 from rat.turn_context import prepare_turn_context, record_diet_events, settle_conversation, sticky_lane  # noqa: E402
 from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells import these from here)
-    FIX_DIFF_CAP as _FIX_DIFF_CAP,
     FailStreaks,
     claude_default_effort,
     claude_default_model,
-    loop_token_budget as _loop_token_budget,
-    turn_failed as _turn_failed,
 )
 
 
@@ -282,115 +279,11 @@ class WakeupEngine:
         )
 
     def execute_chat_turn(self, prompt: str, workdir: Path, *args, **kwargs) -> TurnOutcome:
-        """A chat turn, its escalation and the project check; every process started gets the project's .env.
-        When the check fails, the agent gets its output and one more turn to fix it (RAT_FIX_CHECK=0: never)."""
+        """A whole chat turn along the turn graph (turn_flow); every process started gets the project's .env."""
         chat_id = str(args[0] if args else kwargs.get("chat_id") or "default")
         # `rat job run` inside this turn reports back to this chat (RAT_JOB_* in every spawn's environment).
         with envfile.use_project(workdir), jobs.for_chat(self.cfg.state_dir, workdir, chat_id):
-            out = self._execute_chat_turn(prompt, workdir, *args, **kwargs)
-            out = self._climb_ladder(out, workdir, args, kwargs)
-            out = self._escalate_claude_model(prompt, out, workdir, args, kwargs)
-            cancel = kwargs.get("cancel_event")
-            out = self._auto_continue(out, workdir, args, kwargs)
-            bypass_diet = bool(kwargs.get("bypass_diet", False))
-            if (
-                out.check is not None and not out.check.passed and out.worktree_path is None
-                and not (cancel is not None and cancel.is_set())
-                and os.environ.get("RAT_FIX_CHECK", "1") != "0"
-            ):
-                fix = check_fix_prompt(out.check, bypass_diet=bypass_diet)
-                diff = out.result.diff.strip()
-                if diff:
-                    fix += f"\n\nYour edits this turn:\n```diff\n{diff[:_FIX_DIFF_CAP]}\n```"
-                first = out
-                out = self._execute_chat_turn(fix, workdir, *args, lean=True, role="check_fix", **kwargs)
-                out = self._escalate_failed_check(prompt, first, out, workdir, args, kwargs)
-            return out
-
-    def _ladder_chat_key(self, workdir: Path, args, kwargs) -> str | None:
-        chat_id = args[0] if args else kwargs.get("chat_id")
-        return f"{project_slug(workdir.resolve())}:{chat_id}" if chat_id else None
-
-    def _climb_ladder(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
-        """The ladder saw a hard signal: rerun the task one rung up, now, without asking, and keep that rung.
-
-        At the ceiling it only says so. The rerun is an `escalation` turn: it plans from the kept rung, carries the
-        escalation mark (so it cannot climb again) and shares the primary turn's failure count."""
-        offer = getattr(out, "ladder_offer", None)
-        cancel = kwargs.get("cancel_event")
-        if offer is None or kwargs.get("role", "primary") != "primary" or (cancel is not None and cancel.is_set()):
-            return out
-        notify = kwargs.get("on_switch")
-        lane = out.result.agent_name
-        if offer.kind == "at_ceiling":
-            if notify is not None:
-                notify(lane, lane, None, f"{offer.reason} · {offer.from_label} is this chat's ceiling (/ladder top)")
-            return replace(out, ladder_offer=None)
-        chat_id = str(args[0] if args else kwargs.get("chat_id") or "default")
-        try:
-            model_ladder.keep_rung(self.store, workdir, chat_id, offer.rung)
-        except OSError:
-            return out
-        if notify is not None:
-            notify(lane, lane, offer.label, f"{offer.from_label} → {offer.label}: {offer.reason}")
-        nxt = self._execute_chat_turn(offer.prompt, workdir, *args, **{**kwargs, "role": "escalation"})
-        return replace(nxt, ladder_offer=None)
-
-    def _escalate_claude_model(self, prompt: str, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
-        """Retry a failed unpinned haiku Claude turn once on sonnet, within the loop token budget.
-        Not when the ladder planned the turn: the ladder already climbs on a failed run."""
-        cancel = kwargs.get("cancel_event")
-        pinned_model = kwargs.get("model") or (args[3] if len(args) >= 4 else None)
-        if (
-            kwargs.get("role", "primary") != "primary"
-            or self._ladder_chat_key(workdir, args, kwargs) in self._ladder_turns()
-            or pinned_model
-            or out.result.agent_name not in ("claude", "claude_code")
-            or claude_default_model() != "haiku"
-            or (cancel is not None and cancel.is_set())
-            or (out.result.tokens or 0) >= _loop_token_budget()
-            or not _turn_failed(out.result.exit_code, out.verdict.status, getattr(out.result, "stopped_reason", ""))
-        ):
-            return out
-        notify = kwargs.get("on_switch")
-        if notify is not None:
-            notify(out.result.agent_name, out.result.agent_name, "sonnet", "haiku failed")
-        esc_args = list(args)
-        esc_kwargs = {**kwargs, "role": "escalation"}
-        if len(esc_args) >= 3:
-            esc_args[2] = out.result.agent_name
-        else:
-            esc_kwargs["pinned_agent"] = out.result.agent_name
-        if len(esc_args) >= 4:
-            esc_args[3] = "sonnet"
-        else:
-            esc_kwargs["model"] = "sonnet"
-        return self._execute_chat_turn(prompt, workdir, *esc_args, **esc_kwargs)
-
-    def _auto_continue(self, out: TurnOutcome, workdir: Path, args, kwargs) -> TurnOutcome:
-        """A turn cut off at its cap resumes itself, so the user never has to type "continue".
-
-        Up to RAT_AUTO_CONTINUE extra rounds (default 1; 0 = off), on the same thread: a cap stop keeps the
-        conversation, so the round picks up where the run stopped. Stops when cancelled, when a round ends
-        without the cap, or when a round makes no progress (same answer text twice)."""
-        try:
-            limit = max(0, int(os.environ.get("RAT_AUTO_CONTINUE", "1") or 0))
-        except ValueError:
-            limit = 1
-        cancel = kwargs.get("cancel_event")
-        on_continue = kwargs.get("on_continue")
-        seen = getattr(out, "response_text", "")
-        for rnd in range(1, limit + 1):
-            if getattr(out.result, "stopped_reason", "") != "turn_cap" or (cancel is not None and cancel.is_set()):
-                break
-            if on_continue is not None:
-                on_continue(rnd, limit)
-            nxt = self._execute_chat_turn(model_ladder.CONTINUE_PROMPT, workdir, *args, **kwargs)
-            stalled = nxt.response_text.strip() == seen.strip()
-            out, seen = nxt, nxt.response_text
-            if stalled:
-                break
-        return out
+            return run_flow(self, prompt, workdir, args, kwargs)
 
     def _ladder_turns(self) -> dict[str, tuple[model_ladder.LadderPlan, str]]:
         """Per chat: the ladder plan of its last primary turn and that turn's prompt (check-fix retries reuse them)."""
@@ -455,40 +348,6 @@ class WakeupEngine:
                 return st.name
         return None
 
-    def _escalate_failed_check(self, prompt, first, second, workdir, args, kwargs):
-        """The retry failed the check too: one last attempt on a different lane, within the token budget.
-
-        Off with RAT_ESCALATE_CHECK=0. The new lane gets the original request plus the failing check output
-        (it has not seen the chat), and the outcome of this attempt stands whether it passes or not.
-        """
-        cancel = kwargs.get("cancel_event")
-        if (
-            second.check is None or second.check.passed or second.worktree_path is not None
-            or (cancel is not None and cancel.is_set())
-            or os.environ.get("RAT_ESCALATE_CHECK", "1") == "0"
-        ):
-            return second
-        spent = sum((o.result.tokens or 0) for o in (first, second))
-        if spent >= _loop_token_budget():
-            return second
-        chat_id = args[0] if args else kwargs.get("chat_id")
-        if chat_id and f"{project_slug(workdir.resolve())}:{chat_id}" in self._ladder_turns():
-            return second  # model ladder: it climbs rungs on its own lane; no switch to another lane
-        lane = self._escalation_lane(second.result.agent_name)
-        if lane is None:
-            return second
-        diff = second.result.diff.strip()
-        ask = (
-            f"{prompt}\n\nTwo earlier attempts by {second.result.agent_name} did not pass the project check.\n"
-            f"{check_fix_prompt(second.check, bypass_diet=bool(kwargs.get('bypass_diet', False)))}"
-        )
-        if diff:
-            ask += f"\n\nTheir edits so far:\n```diff\n{diff[:_FIX_DIFF_CAP]}\n```"
-        notify = kwargs.get("on_switch")
-        if notify is not None:
-            notify(second.result.agent_name, lane, None, "check still failing")
-        return self._execute_chat_turn(ask, workdir, *args, role="check_escalation", **{**kwargs, "pinned_agent": lane})
-
     def _execute_chat_turn(
         self,
         prompt: str,
@@ -515,6 +374,8 @@ class WakeupEngine:
         bypass_budget: bool = False,
         lean: bool = False,
         role: str = "primary",
+        turn_start: str | None = None,
+        on_node=None,
     ) -> TurnOutcome:
         # The "before" snapshot only has to exist before the agent starts, so it runs while the route and prompt
         # are prepared. Nothing in between touches the working tree.
@@ -568,6 +429,7 @@ class WakeupEngine:
             outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
             snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
             escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state, role=role,
+            turn_start=turn_start, cancel_event=cancel_event, on_node=on_node,
         )
 
     def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
@@ -612,12 +474,15 @@ class WakeupEngine:
     def _finish_turn(self, outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
                      snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
                      escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool,
-                     role: str = "primary") -> TurnOutcome:
+                     role: str = "primary", turn_start: str | None = None, cancel_event=None,
+                     on_node=None) -> TurnOutcome:
         """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
-            cancelled=cancelled, timeout=float(self.cfg.default_timeout),
+            cancelled=cancelled, timeout=float(self.cfg.default_timeout), turn_start=turn_start, cancel_event=cancel_event,
+            on_node=on_node,
         )
+        cancelled = cancelled or outcome.check_note == "cancelled"
 
         if ladder_plan is not None and not cancelled:
             original = self._ladder_turns().get(chat_key, (ladder_plan, prompt))[1]
@@ -668,6 +533,8 @@ class WakeupEngine:
         if router.mode() == "order":
             return
         if outcome.result.stopped_reason == "turn_cap":  # RAT's own budget stopped it: says nothing about the lane
+            return
+        if outcome.rules_error or outcome.check_note and outcome.result.exit_code == 0:  # files changed and nothing checked them
             return
         tier = getattr(decision, "task_tier", "") or (classify_task(prompt).tier if prompt else "routine")
         ok = (

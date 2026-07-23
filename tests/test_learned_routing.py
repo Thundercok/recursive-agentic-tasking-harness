@@ -439,3 +439,12 @@ def test_turn_cap_stop_teaches_the_router_nothing(tmp_path: Path) -> None:
     out = TurnOutcome("t", res, VerificationReport(status="rejected", exit_code=-9), tmp_path, "")
     eng._learn_from_turn(RouteDecision("claude", "t", (), task_tier="routine"), "claude", None, out, "p", "k")
     assert "routine|claude" not in eng.router.arms
+
+
+@pytest.mark.parametrize("exit_code, taught", [(0, False), (1, True)])
+def test_a_changed_turn_without_a_check_teaches_only_when_it_crashed(tmp_path: Path, exit_code, taught) -> None:
+    eng = _engine(tmp_path)
+    res = AgentResult(stdout="", stderr="", exit_code=exit_code, diff="+x", agent_name="claude", tokens=30_000)
+    out = TurnOutcome("t", res, VerificationReport(status="low"), tmp_path, "", changed=True, check_note="none")
+    eng._learn_from_turn(RouteDecision("claude", "t", (), task_tier="routine"), "claude", None, out, "p", "k")
+    assert ("routine|claude" in eng.router.arms) is taught

@@ -9,7 +9,7 @@ from rat.store import SessionTurn
 from rat.vitals import estimate_tokens, is_correction
 from rat.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
 from rat.ledger import DIFF_FILE_RE
-from rat.prompting import CHECK_FIX_HEAD
+from rat.prompting import FIX_HEADS
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
 Syndrome = Literal["healthy", "bloat", "sludge", "thrashing", "spinning", "topic_shift"]
@@ -202,7 +202,7 @@ def _advanced_vitals(turns: list[SessionTurn]) -> dict:
     if checks:
         out["check_n"] = len(checks)
         out["check_pass_pct"] = round(100 * sum(checks) / len(checks))
-    out["fix_retries"] = sum(1 for t in turns if t.prompt.startswith(CHECK_FIX_HEAD))
+    out["fix_retries"] = sum(1 for t in turns if t.prompt.startswith(FIX_HEADS))
     series = tuple(
         min(100, round(100 * t.cache_read_tokens / t.context_tokens))
         for t in _since_reset(turns) if t.cache_read_tokens and t.context_tokens
@@ -227,7 +227,7 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
 
     # A check-fix retry is RAT's own prompt quoting the test log, not the user pushing back.
     def _corrects(t: SessionTurn) -> bool:
-        return not t.prompt.startswith(CHECK_FIX_HEAD) and is_correction(t.prompt)
+        return not t.prompt.startswith(FIX_HEADS) and is_correction(t.prompt)
 
     corrections = sum(1 for t in turns[1:] if _corrects(t))
     recent_corrections = sum(1 for t in turns[-4:] if _corrects(t)) if n > 1 else 0
@@ -235,7 +235,7 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     # A check-fix retry follows its failed attempt, so the pair counts once (via the attempt).
     recent_failures = sum(
         1 for t in window
-        if t.verdict in ("cancelled", "rejected") and not t.prompt.startswith(CHECK_FIX_HEAD)
+        if t.verdict in ("cancelled", "rejected") and not t.prompt.startswith(FIX_HEADS)
     )
     verifier_flags = recent_failures  # unverified = rejected or cancelled; "low" no longer counts
 

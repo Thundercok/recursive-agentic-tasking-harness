@@ -1,22 +1,31 @@
 from __future__ import annotations
 
+import tempfile
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from rat import model_ladder
+from rat.adapters.base import AgentResult
 from rat.engine import WakeupEngine as Engine
+from rat.outcomes import TurnOutcome
+from rat.verifier import VerificationReport
 
 
 def _out(text: str, reason: str = "turn_cap"):
-    return SimpleNamespace(response_text=text, result=SimpleNamespace(stopped_reason=reason))
+    capped = reason == "turn_cap"
+    res = AgentResult(stdout="", stderr="", exit_code=1 if capped else 0, diff="", agent_name="agy-gemini", tokens=10,
+                      stopped_reason=reason)
+    return TurnOutcome("t", res, VerificationReport(status="low"), Path("raw"), text)
 
 
-class _Fake:
-    """Stands in for Engine: _auto_continue only calls _execute_chat_turn."""
+class _Fake(Engine):
+    """The engine with scripted attempts: the first reply is the user's own turn."""
 
     def __init__(self, replies):
+        self.cfg = SimpleNamespace(state_dir=Path(tempfile.gettempdir()))
         self.replies = list(replies)
         self.calls: list[tuple] = []
 
@@ -26,7 +35,11 @@ class _Fake:
 
 
 def _run(fake, out, **kwargs):
-    return Engine._auto_continue(fake, out, workdir="/tmp", args=("chat",), kwargs=kwargs)
+    """The whole turn, whose first attempt gives `out`; `fake.calls` keeps the calls after it."""
+    fake.replies.insert(0, out)
+    result = fake.execute_chat_turn("task", Path(tempfile.gettempdir()), "chat", **kwargs)
+    assert fake.calls.pop(0)[0] == "task"
+    return result
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +50,7 @@ def _default_limit(monkeypatch):
 def test_no_cap_means_no_continue():
     fake = _Fake([])
     out = _out("done", reason="end_turn")
-    assert _run(fake, out) is out
+    assert _run(fake, out).response_text == "done"
     assert fake.calls == []
 
 
@@ -87,7 +100,8 @@ def test_cancel_during_round_stops_next_round(monkeypatch):
     class _Cancelling(_Fake):
         def _execute_chat_turn(self, prompt, workdir, *args, **kwargs):
             reply = super()._execute_chat_turn(prompt, workdir, *args, **kwargs)
-            cancel.set()
+            if prompt == model_ladder.CONTINUE_PROMPT:
+                cancel.set()
             return reply
 
     fake = _Cancelling(replies)

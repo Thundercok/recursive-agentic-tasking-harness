@@ -50,6 +50,15 @@ def _changed(workdir: Path, start: str, now: str) -> list[str]:
     return [name for name in out.stdout.split("\0") if name and counts(name)]
 
 
+def changed_since(workdir: Path, start_tree: str) -> list[str]:
+    """Files changed since the snapshot `start_tree`, relative to the repo root; empty when git cannot say."""
+    try:
+        now = snapshot_tree(workdir)
+        return _changed(workdir, start_tree, now) if now else []
+    except (_CannotTell, OSError):
+        return []
+
+
 def _maybe_from_the_users_folder(workdir: Path, start: str, changed: list[str]) -> str:
     """An added file that the old code, which does not have it, may have found in the user's folder; or ""."""
     # The worktree of the old code is inside the user's folder, so tools that look for a config or a node package in the

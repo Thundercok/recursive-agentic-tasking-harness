@@ -92,3 +92,14 @@ The default stays at 3 parallel steps on that evidence.
 **Not measured:** whether `/tree` passes more large tasks than one direct attempt. `rat eval --tasks big --variant direct,tree,tree-serial --trials 3` would answer it (141 calls, estimated $1.86 at the median, $11.41 at p90). Not run, because of the price.
 
 A plain `rat eval` now also runs the three `big` tasks. Name the tiers with `--tasks` to leave them out.
+
+## The turn graph (2026-12-24)
+
+**One real turn**, Haiku, a throwaway repo with a wrong discount formula and a passing test that did not cover it; the prompt named the wrong result.
+
+- Path: `do ✓ → check ✓ → prove ✗ → add_test ✓ → check ✓ → prove ✓`, ending `proven`.
+- 30 s, 2 model calls, $0.018. The second call added the test that fails on the old code.
+- Without `prove` this turn would have ended on a green check that says nothing about the fix.
+- It showed a bug: `/undo` and the card only knew the last call's edits, so undoing left the fix in place. They now use the whole turn's change.
+
+**Not measured:** how often `fix` and `add_test` help on real work. `uv run python tools/flow_report.py` answers it after some days of use. One turn proves that the path works, not that results are better.

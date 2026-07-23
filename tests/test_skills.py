@@ -123,6 +123,7 @@ def test_ollama_adapter_trace_records_verified_skill(tmp_path: Path, monkeypatch
         response_text=res.response_text,
         verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
         check=None,
+        turn_diff=None,
         raw_path=tmp_path / "raw.log",
         model="qwen3:4b-instruct",
         denied=[],
