@@ -3,28 +3,23 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
+from rat.adapters.base import AgentResult
 from rat.config import WakeupConfig
 from rat.engine import WakeupEngine
+from rat.outcomes import TurnOutcome
 from rat.prompting import check_fix_prompt
-from rat.verifier import CheckResult
+from rat.verifier import CheckResult, VerificationReport
 
 FAIL = CheckResult("pytest -q", 1, 2.0, "E   assert 1 == 2\n1 failed")
 PASS = CheckResult("pytest -q", 0, 2.0, "1 passed")
 
 
 def _out(check, worktree=None, diff="", tokens=1000, agent="claude", exit_code=0, status="verified"):
-    return SimpleNamespace(
-        # exit 0 + verified: the turn itself went fine, only the project check failed (no haiku->sonnet escalation)
-        check=check,
-        response_text="",
-        worktree_path=worktree,
-        verdict=SimpleNamespace(status=status),
-        result=SimpleNamespace(diff=diff, tokens=tokens, agent_name=agent, exit_code=exit_code, stopped_reason=""),
-    )
+    res = AgentResult(stdout="", stderr="", exit_code=exit_code, diff=diff, agent_name=agent, tokens=tokens)
+    return TurnOutcome("t", res, VerificationReport(status=status), Path("raw"), "", check=check, worktree_path=worktree)
 
 
 @pytest.fixture(autouse=True)

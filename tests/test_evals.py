@@ -42,10 +42,10 @@ def _toy(tmp_path: Path) -> evals.EvalTask:
                           check_files=("test_calc.py",), project_check="")  # the toy has no test suite
 
 
-def test_the_twelve_tasks_load_with_four_per_tier_and_real_commits():
+def test_the_tasks_load_by_tier_with_real_commits():
     tasks = evals.load_tasks()
-    assert len(tasks) == 12
-    assert sorted(t.tier for t in tasks) == ["easy"] * 4 + ["medium"] * 4 + ["multi"] * 4
+    assert len(tasks) == 15
+    assert sorted(t.tier for t in tasks) == ["big"] * 3 + ["easy"] * 4 + ["medium"] * 4 + ["multi"] * 4
     for t in tasks:
         for ref in (t.base, t.fix):
             subprocess.run(["git", "cat-file", "-e", f"{ref}^{{commit}}"], cwd=REPO, check=True)
@@ -166,6 +166,21 @@ def test_tree_tries_directly_with_the_task_project_check_and_the_same_lane(tmp_p
     from rat.tree import list_trees
     (t,) = list_trees(tmp_path / "state")
     assert t.status == "done" and t.root_check == "true"
+
+
+def test_tree_serial_is_tree_with_one_step_at_a_time_and_is_priced_the_same(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from rat import tree
+
+    seen = []
+    monkeypatch.setattr(tree, "run_tree", lambda *a, **kw: seen.append(kw.get("parallel")))
+    eng = SimpleNamespace(store=SimpleNamespace(set_check_cmd=lambda wd, cmd: None))
+    task = replace(_toy(tmp_path), est_steps=4)
+    for v in ("tree", "tree-serial"):
+        evals.VARIANTS[v](eng, "claude", task, tmp_path)
+    assert seen == [None, 1]  # None is /tree's own default
+    assert evals.planned_calls("tree-serial", task) == evals.planned_calls("tree", task) == 6
 
 
 def _r(task, variant, passed, usd, trial=1):

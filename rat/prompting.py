@@ -1,6 +1,7 @@
 """The prompt a chat turn sends: earlier turns or missed turns, the session mode, and the reply style."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 import os
 
 from rat.log_compressor import compress_tool_output
@@ -19,6 +20,9 @@ DEFAULT_REPLY_STYLE = (
 )
 
 CHECK_FIX_HEAD = "The project check failed after your edits."  # opens every check-fix retry prompt
+RULE_FIX_HEAD = "Your edits break rules of this project."
+FIX_HEADS = (CHECK_FIX_HEAD, RULE_FIX_HEAD)
+_MAX_HITS = 20
 
 _MODE_PREFIX = {
     "plan": "[MODE: PLAN — Read-only planning mode. Analyze and propose a concrete step-by-step plan. Do NOT modify files.]",
@@ -156,6 +160,19 @@ def edit_prompt_from_plan(task: str, plan: str) -> str:
         "Carry out this plan. Follow it step by step; if a step is wrong, say so instead of improvising.\n\n"
         f"[TASK]\n{task.strip()}\n[/TASK]\n\n[PLAN]\n{plan.strip()}\n[/PLAN]"
     )
+
+
+def add_test_prompt() -> str:
+    """Sent once when a bug fix passes the check and the old code passes it too."""
+    return ("The change passes the project check, but the same check also passes on the old code. "
+            "Add one test that fails without your change. Change only test files.")
+
+
+def rule_fix_prompt(hits: Sequence[str]) -> str:
+    """Sent when lines the turn added break rules of the project."""
+    more = f"\n… and {len(hits) - _MAX_HITS} more" if len(hits) > _MAX_HITS else ""
+    return f"{RULE_FIX_HEAD} Change these lines so they no longer do; do not touch .rat/rules.json.\n\n" \
+        + "\n".join(hits[:_MAX_HITS]) + more
 
 
 def check_fix_prompt(check, *, bypass_diet: bool = False) -> str:

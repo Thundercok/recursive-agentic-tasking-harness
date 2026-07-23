@@ -10,7 +10,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts` |
-| `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/engine.py` |
+| `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/turn_flow.py` |
 | `RAT_AUTO_TRIAGE` | `0` stops sending short general questions to the local model. Default on. | `rat/config.py` |
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
 | `RAT_BANDIT_DECAY` | Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`. | `rat/learned_router.py` |
@@ -29,10 +29,10 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLI_ENTRY` | Web Desk: a different rat entry point to run instead of `-m rat`. | `server/ratCoreExecutors.ts` |
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
-| `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/engine.py` |
+| `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
 | `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to send its look-ups together. | `rat/adapters/claude_code.py` |
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |
-| `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/engine.py` |
+| `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/turn_flow.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |

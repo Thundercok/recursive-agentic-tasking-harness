@@ -32,7 +32,7 @@ def test_chat_turn_dispatches_through_engine_and_normalizes_callbacks(tmp_path):
         result=SimpleNamespace(agent_name="claude", agent_version="1", exit_code=0,
                                wall_seconds=1.2, tokens=10, diff=""),
         verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
-        response_text="done", worktree_path=None, worktree_branch=None,
+        response_text="done", worktree_path=None, worktree_branch=None, flow=None,
     )
     engine.execute_chat_turn.return_value = outcome
     app = RatApplication(engine)
@@ -60,7 +60,7 @@ def _outcome(task_id="task-1"):
         result=SimpleNamespace(agent_name="claude", agent_version="1", exit_code=0,
                                wall_seconds=1.0, tokens=12, diff=""),
         verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
-        response_text="completed", worktree_path=None, worktree_branch=None,
+        response_text="completed", worktree_path=None, worktree_branch=None, flow=None,
     )
 
 

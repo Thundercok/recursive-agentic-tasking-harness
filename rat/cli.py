@@ -275,6 +275,7 @@ def cmd_tree(engine: WakeupEngine, args: argparse.Namespace) -> int:
     words += ["--split"] * args.split + ["--json"] * args.json
     words += ["--max-usd", str(args.max_usd)] if args.max_usd is not None else []
     words += ["--max-tokens", str(args.max_tokens)] if args.max_tokens is not None else []
+    words += ["--parallel", str(args.parallel)] if args.parallel is not None else []
     try:
         opts = T.parse_tree_args(words)
     except ValueError as exc:
@@ -298,9 +299,9 @@ def cmd_tree(engine: WakeupEngine, args: argparse.Namespace) -> int:
     try:
         tree = T.run_tree_interruptible(
             engine, workdir, opts.get("goal"), resume_id=opts["resume"], force_split=opts["split"],
-            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], on_event=show,
+            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], parallel=opts["parallel"], on_event=show,
             on_cancel=lambda: print("cancelling… (rat tree resume <id> continues it)", file=progress, flush=True))
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, T.StillRunning) as exc:
         print(f"rat tree: {exc}", file=sys.stderr)
         return 2
     if opts["json"]:
@@ -736,7 +737,8 @@ def _main(argv: list[str] | None = None) -> int:
                     "and wall time per task, and the paired per-task difference between variants.")
     p_eval.add_argument("--variant", default="direct,tree",
                         help="comma list of variants, first is the baseline: direct, tree, tree-split (no direct "
-                             "attempt), tree-fork (tree-split, leaves fork the planner's session) (default direct,tree)")
+                             "attempt), tree-serial (one step at a time), tree-fork (tree-split, leaves fork the "
+                             "planner's session) (default direct,tree)")
     p_eval.add_argument("--trials", type=_positive_int, default=1, help="trials per task and variant (default 1)")
     p_eval.add_argument("--tasks", default="", help="comma list of task ids, tiers or tags (default: all)")
     p_eval.add_argument("--agent", default="claude", help="lane for every call, planner included (default claude)")
@@ -752,7 +754,8 @@ def _main(argv: list[str] | None = None) -> int:
 
     p_tree = sub.add_parser(
         "tree", help="Try a task directly; if its check fails, plan it once and run the plan's leaves",
-        description="The shell's /tree. The project check decides \"done\"; without one the result is unverified. "
+        description="The shell's /tree. The project check decides \"done\"; without one, without a change, or when no "
+                    "test fails without the change, the result is unverified. "
                     "Exit 0 done, 3 unverified, 1 failed, stopped or cancelled. `rat tree resume <id>` continues a "
                     "saved tree; `rat tree list` lists them.")
     p_tree.add_argument("words", nargs="*", metavar="goal", help='the goal, or "resume <id>", or "list"')
@@ -760,6 +763,8 @@ def _main(argv: list[str] | None = None) -> int:
     p_tree.add_argument("--json", action="store_true", help="print the final tree as JSON on stdout")
     p_tree.add_argument("--max-usd", type=float, default=None, help="dollar cap (default 2.00)")
     p_tree.add_argument("--max-tokens", type=_positive_int, default=None, help="token cap (default 4,000,000)")
+    p_tree.add_argument("--parallel", type=int, default=None, metavar="N",
+                        help="steps that may run at the same time, 1 to 8 (default 3)")
     p_tree.add_argument("--workdir", default=".", help="folder to run in (default: the current one)")
 
     p_slim = sub.add_parser(

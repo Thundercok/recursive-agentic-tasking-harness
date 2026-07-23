@@ -1,0 +1,98 @@
+id = "big-r9-all-eight"
+tier = "big"
+tags = ["bundle"]
+repo = "."
+base = "21fd3d6d^"
+fix = "54b9d4f7"
+check_files = [
+    "tests/test_r9_no_agent.py",
+    "tests/test_lanes.py",
+    "tests/test_r9_trim_handoff.py",
+    "tests/test_r9_verifier_advice.py",
+    "tests/test_r9_big_prompt.py",
+    "tests/test_r9_job_delivery.py",
+    "tests/test_r9_claude_calibrate_reset.py",
+    "tests/test_r9_queue_after_bg.py",
+    "tests/test_r9_apply_binary.py",
+]
+check = "{python} -m pytest -q -p no:cacheprovider tests/test_r9_no_agent.py tests/test_lanes.py tests/test_r9_trim_handoff.py tests/test_r9_verifier_advice.py tests/test_r9_big_prompt.py tests/test_r9_job_delivery.py tests/test_r9_claude_calibrate_reset.py tests/test_r9_queue_after_bg.py tests/test_r9_apply_binary.py"
+prompt = """
+Fix these eight independent problems. Add tests for each.
+
+Problem 1:
+First run with no usable agent CLI goes wrong in three ways:
+1. A shell turn (rat.runtime.ExecutionManager.submit) crashes when routing raises "No agent CLI found on PATH."
+   It should end the turn with that error in its TurnFinishedEvent and free the chat, so the next prompt starts
+   instead of being queued behind a dead slot.
+2. When no lane that rat routes to by itself is installed but another CLI is found (say gemini, on PATH but
+   needing GEMINI_API_KEY), rat.routing.choose_agent still says "No agent CLI found". It should name the CLI it
+   found and say it runs only when pinned.
+3. The codex lane is a placeholder adapter, yet with a codex binary on PATH, probing (engine.probe_runtimes) shows
+   it ready and pinning it (engine.choose_agent(preferred="codex")) succeeds. It must probe as not available with
+   a note saying it is not supported, pinning it must raise RuntimeError saying it is not supported, and
+   "rat status" must not show it as ready.
+Add tests.
+
+Problem 2:
+Bugs in /trim and /handoff (engine.trim_chat, engine.run_handoff):
+- /trim on an empty chat adds a turn and reports 0 -> about 400 tokens.
+- /trim right after a /trim adds another turn and counts the same savings again in
+  state.diet_stats["handoff_saved_tokens"].
+- /handoff of a chat with no turns opens an empty handoff chat.
+Expected: when nothing was said since the last /trim or /handoff (or ever), /trim changes nothing and returns
+(size, size) with the chat's current size, (0, 0) for an empty chat. /handoff of a chat with no turns raises
+ValueError saying there is nothing to hand off. Add tests.
+
+Problem 3:
+Bug: the verifier (rat.verifier.verify_result) marks read-only answers with "claim(s) not supported by evidence".
+It treats as claims: lines inside a fenced code block of the reply (``` or ~~~), advice to the user such as
+"To fix it, update settings.py", "You could edit config.py" or "- Change app.py to read the env var", and
+statements of what was left alone such as "I did not modify config.py", "I didn't touch or change utils.py" or
+"No changes were made to main.py". None of these is a claim. A real claim such as "I updated settings.py" must
+still be checked against the diff. Add tests.
+
+Problem 4:
+Bug: a prompt over 128 KB (big @file attachments) crashes the agent lanes with "Argument list too long", because the
+adapters in rat/adapters/ pass the prompt as a command-line argument.
+- Ollama (OllamaAdapter) must take the prompt on stdin instead, with and without streaming (on_delta), still
+  running "ollama run <model>".
+- Lanes that can only take the prompt as an argument (ClaudeCodeAdapter, AgyAdapter, and Gemini) must refuse such a
+  prompt before starting the CLI: raise RuntimeError with the prompt's size in KB and the advice to attach less with
+  @file.
+Add tests.
+
+Problem 5:
+Bug: "rat job run" started from inside a chat turn never reports back; the finished job says "No chat to notify".
+rat/jobs.py already has for_chat, env_vars, prompt_hint, claim_finished and result_message, but nothing wires them
+in:
+1. A chat turn (engine.execute_chat_turn) must run inside jobs.for_chat(state_dir, workdir, chat_id), so every
+   process it starts carries the RAT_JOB_* variables, and a build-mode turn's instructions must include
+   jobs.prompt_hint().
+2. rat.runtime.ExecutionManager needs deliver_finished_jobs() -> int: send each finished job back into the chat
+   that started it as a new turn (its message is jobs.result_message(record)), each job only once, and return how
+   many were delivered. Also a background poller that calls it every few seconds, started once by the shell.
+Add tests.
+
+Problem 6:
+Bug: setting Claude's remaining quota by hand ("rat quota claude 0", WorkspaceStore.write_claude_limit) rewrites the
+Claude limits file without the reset times Claude reported (five_hour_resets_at, seven_day_resets_at). After you
+calibrate a used-up week, Claude then reads as used up for seven days instead of becoming available again at the
+real reset. Calibrating must keep the reset times that are still in the future and drop the ones already past.
+Add tests.
+
+Problem 7:
+Bug: in the rat shell, while a chat has a /bg turn running (ExecutionManager.submit(..., use_worktree=True)), a
+second message sent to the same chat is queued, but it never starts after the /bg turn finishes cleanly. It waits
+forever. A queued message must start when the turn ahead of it finishes cleanly, /bg turns included. Add a test.
+
+Problem 8:
+Bug: /apply of a /bg worktree fails as a whole when the agent added or changed a binary file (an image, say). The
+diff from rat.worktree.capture_diff has no content for binary files, and rat.patch.apply_patch_subset can't apply it.
+Binary files added or changed in the worktree must come over byte for byte together with the text changes. If the
+user changed that binary file in their checkout meanwhile, apply must refuse, name the file in its error, and apply
+nothing at all. Add tests.
+"""
+
+[budget]
+timeout_s = 3600
+est_steps = 8

@@ -27,7 +27,7 @@ from typing import Callable
 from rat.runlog import read_entries
 from rat.verifier import CheckResult, run_check
 
-TIERS = ("easy", "medium", "multi")
+TIERS = ("easy", "medium", "multi", "big")
 TASKS_DIR = Path(__file__).resolve().parent.parent / "evals" / "tasks"
 # Appended to every task prompt: the trial folder is the whole project for this task.
 WORK_HERE = "\n\nWork only in the current folder; it is the whole project. Do not commit."
@@ -212,13 +212,19 @@ def _direct(engine, agent: str, task: EvalTask, ws: Path) -> None:
                         call_meta={"role": "primary"})
 
 
-def _tree(engine, agent: str, task: EvalTask, ws: Path) -> None:
+def _tree(engine, agent: str, task: EvalTask, ws: Path, parallel: int | None = None) -> None:
     """/tree as the shell runs it: direct first, then one plan if the project check fails. Planner and leaves use
     `agent`; the project check is the task's `project_check`."""
     from rat.tree import run_tree
 
     engine.store.set_check_cmd(ws, _cmd(task.project_check) if task.project_check else None)
-    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent, quota_floor=False)  # measure, never pause
+    run_tree(engine, ws, task.prompt + WORK_HERE, planner=agent, builder=agent, quota_floor=False,  # measure, never pause
+             parallel=parallel)
+
+
+def _tree_serial(engine, agent: str, task: EvalTask, ws: Path) -> None:
+    """/tree with one step at a time: what running steps side by side is measured against."""
+    _tree(engine, agent, task, ws, parallel=1)
 
 
 def _tree_split(engine, agent: str, task: EvalTask, ws: Path, fork: bool = False) -> None:
@@ -235,7 +241,8 @@ def _tree_fork(engine, agent: str, task: EvalTask, ws: Path) -> None:
     _tree_split(engine, agent, task, ws, fork=True)
 
 
-VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree, "tree-split": _tree_split, "tree-fork": _tree_fork}
+VARIANTS: dict[str, Callable] = {"direct": _direct, "tree": _tree, "tree-serial": _tree_serial,
+                                 "tree-split": _tree_split, "tree-fork": _tree_fork}
 
 
 def planned_calls(variant: str, task: EvalTask) -> int:

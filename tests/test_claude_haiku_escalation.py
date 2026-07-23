@@ -4,19 +4,17 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+from rat.adapters.base import AgentResult
 from rat.engine import WakeupEngine
+from rat.outcomes import TurnOutcome
+from rat.verifier import VerificationReport
 
 
 def _outcome(agent: str = "claude_code", exit_code: int = 1, status: str = "rejected", tokens: int = 1000,
              stopped_reason: str = ""):
-    return SimpleNamespace(
-        result=SimpleNamespace(agent_name=agent, exit_code=exit_code, tokens=tokens, stopped_reason=stopped_reason,
-                               diff=""),
-        verdict=SimpleNamespace(status=status),
-        check=None,
-        worktree_path=None,
-        response_text="",
-    )
+    res = AgentResult(stdout="", stderr="", exit_code=exit_code, diff="", agent_name=agent, tokens=tokens,
+                      stopped_reason=stopped_reason)
+    return TurnOutcome("t", res, VerificationReport(status=status), Path("raw"), "")
 
 
 def _engine(monkeypatch, tmp_path: Path):

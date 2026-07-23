@@ -26,6 +26,8 @@ MAX_OPTIONS = 9  # keys 1-9; the prompt asks for 2-4
 _TAG_RE = re.compile(r"<\s*(/?)\s*ask\s*>", re.IGNORECASE)
 _BLOCK_RE = re.compile(r"<\s*ask\s*>(.*?)(?:<\s*/\s*ask\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _OPTION_RE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(.+?)\s*$")
+_INTERNAL_TAG_LINE_RE = re.compile(r"^\s*\[/?(?:SESSION STATE LEDGER|PROJECT INSTRUCTIONS)[^\]]*\]\s*$", re.MULTILINE)
+_INLINE_LEDGER_TAG_RE = re.compile(r"\s*\[/?(?:SESSION STATE LEDGER|PROJECT INSTRUCTIONS)[^\]]*\]\s*")
 _RECOMMENDED_RE = re.compile(r"\s*(?:\(recommended\)|←\s*recommended|\*)\s*$", re.IGNORECASE)
 
 
@@ -105,14 +107,18 @@ def parse_ask(text: str) -> tuple[str, Ask | None]:
 _STATE_HEADINGS = ("Decisions", "Constraints", "Open Tasks", "Confirmed Facts", "Files Touched")
 
 
+def strip_internal_tags(text: str) -> str:
+    cleaned = _INTERNAL_TAG_LINE_RE.sub("", text)
+    cleaned = _INLINE_LEDGER_TAG_RE.sub(" ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def reply_preview(text: str) -> tuple[str, bool]:
     """(one plain line for a list, whether the reply waits on you): the ask's question when it asks, else the
     reply's first line of prose. Shared by ^O's rows and the shell's "↳ last" line."""
     body, ask = parse_ask(text or "")
     if ask is not None:
         return ask.question, True
-    from rat.ui.text import strip_internal_tags
-
     for ln in strip_internal_tags(body).splitlines():
         s = _plain(ln.strip().lstrip("#*-•> ").strip())
         if s and s.rstrip(":") not in _STATE_HEADINGS:

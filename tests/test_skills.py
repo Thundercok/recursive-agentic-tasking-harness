@@ -122,6 +122,7 @@ def test_ollama_adapter_trace_records_verified_skill(tmp_path: Path, monkeypatch
         response_text=res.response_text,
         verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
         check=None,
+        turn_diff=None,
         raw_path=tmp_path / "raw.log",
         model="qwen3:4b-instruct",
         denied=[],
@@ -339,7 +340,7 @@ def test_claude_turn_with_untracked_audit_still_learns_from_its_stream(tmp_path:
 
     outcome = SimpleNamespace(
         result=res, response_text="added", verdict=SimpleNamespace(status="verified", unsupported_claims=[]),
-        check=None, raw_path=tmp_path / "raw.log", model="sonnet", denied=[],
+        check=None, turn_diff=None, raw_path=tmp_path / "raw.log", model="sonnet", denied=[],
     )
     record_turn(_FakeStore(), None, workdir, "default", "add new module", outcome, {},
                 cancelled=False, extract_state=False)

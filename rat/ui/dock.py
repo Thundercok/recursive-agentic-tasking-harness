@@ -100,9 +100,11 @@ def _quiet_hint(quiet_s: float, elapsed_s: float) -> str:
 
 
 def _run_meter(snap: ActiveRunSnapshot, now: float) -> str:
-    """'3m 10s · ~42k tok · step 7 · quiet 50s' for the running headline."""
+    """'3m 10s · ~42k tok · step 7 · quiet 50s' for the running headline; first the graph's node, once past `do`."""
     elapsed = now - snap.started_at
     parts = [_format_duration(elapsed)]
+    if snap.node not in ("", "do"):
+        parts.insert(0, snap.node)
     if snap.tokens:
         tilde = "" if snap.tokens_exact else "~"
         parts.append(f"{tilde}{snap.tokens / 1000:.0f}k tok" if snap.tokens >= 1000 else f"{tilde}{snap.tokens} tok")

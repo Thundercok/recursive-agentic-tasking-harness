@@ -26,12 +26,12 @@ from rat.execution_contracts import ExecutionRequest
 from rat.intent import expand_file_attachments
 from rat.session import QueuedMessage, SessionConfig, SessionManager, session_key
 from rat.store import project_slug
-from rat.turn_host import spec_path_for
+from rat.turn_spec import spec_path_for
 from rat.token_diet import expand_surgical_attachments
 from rat.worktree import has_commit
 
 if TYPE_CHECKING:
-    from rat.turn_host import TurnSpec
+    from rat.turn_spec import TurnSpec
 
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -263,6 +263,7 @@ class ProgressEvent:
     step: int
     preview: str = ""
     focus: str = ""
+    node: str = ""  # where the turn is in the turn graph; a field, so a shell running older code skips it
 
 
 @dataclass(frozen=True)
@@ -330,6 +331,7 @@ class ActiveRunSnapshot:
     focus: str = ""
     steps: tuple[StepRecord, ...] = ()
     last_activity_at: float = 0.0
+    node: str = ""  # where the turn is in the turn graph
 
 
 @dataclass
@@ -346,6 +348,7 @@ class _ActiveRun:
     tokens_exact: bool = False
     step: int = 0
     preview: str = "thinking…"
+    node: str = ""
     focus: str = ""
     steps: list[StepRecord] = field(default_factory=list)
     # monotonic time of the last sign of life from the agent (token count, tool, text, step)
@@ -575,6 +578,7 @@ class ExecutionManager:
                 focus=r.focus,
                 steps=tuple(r.steps),
                 last_activity_at=r.last_activity_at,
+                node=r.node,
             )
 
     def active_statuses(self) -> dict[str, tuple[str, str]]:
@@ -718,7 +722,7 @@ class ExecutionManager:
                 and run.thread.is_alive()
                 and not run.cancel_event.is_set()
             ):
-                from rat.turn_host import send_steer
+                from rat.turn_spec import send_steer
 
                 send_steer(run.steer_path, prompt)
                 run.last_activity_at = time.monotonic()
@@ -768,7 +772,7 @@ class ExecutionManager:
     ) -> None:
         """Start the turn where it runs (a host process, or a thread when `hosts` is off) and tail its event file."""
         from rat.turn_events import EventReader
-        from rat.turn_host import TurnSpec
+        from rat.turn_spec import TurnSpec
 
         skey = session_key(project_dir, chat_id)
         if cfg.mode == AUTO:  # resolved here too, so the run's mode is right before its first event (worktree isolation)
@@ -792,7 +796,7 @@ class ExecutionManager:
             self._last_errors.pop(skey, None)
             self._runs[skey] = run
         if self.hosts:
-            from rat.turn_host import start_host
+            from rat.turn_spec import start_host
 
             run.host_pid = start_host(spec)
         else:
@@ -806,7 +810,7 @@ class ExecutionManager:
         """Run the turn on a thread of this process, writing the same event file a host writes. For callers that
         stand in for the agent inside this process (tests); the shell uses hosts."""
         from rat.turn_events import EventWriter
-        from rat.turn_host import _tail_steer
+        from rat.turn_spec import _tail_steer
 
         steer: queue.Queue[str] = queue.Queue()
         done = threading.Event()
@@ -864,7 +868,7 @@ class ExecutionManager:
         from rat.jsonio import file_lock
         from rat.lifeline import start_token
         from rat.turn_events import EventReader
-        from rat.turn_host import TurnSpec
+        from rat.turn_spec import TurnSpec
 
         if not self.turns_dir.is_dir():
             return 0
@@ -945,6 +949,7 @@ class ExecutionManager:
                 run.tokens, run.tokens_exact, run.step = ev.tokens, ev.exact, ev.step
                 run.preview = ev.preview or run.preview
                 run.focus = ev.focus or run.focus
+                run.node = ev.node or run.node
                 return
             elif isinstance(ev, StepEvent):
                 for i, existing in enumerate(run.steps):
@@ -1215,6 +1220,9 @@ def run_turn(
             r_agent = str(data.get("agent") or "")
             if r_agent:
                 emit(RouteEvent(skey, r_agent, str(data.get("model") or "")))
+        elif event.type == "node":
+            emit(ProgressEvent(skey, int(live["tokens"]), bool(live["exact"]), int(live["step"]),
+                               node=str(data.get("node") or "")))
         elif event.type == "auto_continue" and not cancel.is_set():
             flushed = pbuf.flush()
             if flushed:

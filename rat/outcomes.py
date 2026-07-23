@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat.adapters.base import AgentResult
+from rat.flow import FlowResult
 from rat.model_ladder import LadderOffer
 from rat.permissions import parse_denials
 from rat.verifier import CheckResult, VerificationReport
@@ -58,6 +59,14 @@ class TurnOutcome:
     model: str = ""  # the model the lane ran (empty: the lane's own default)
     effort: str = ""
     route_reason: str = ""  # why this lane was picked, from the router or the ladder
+    start_tree: str = ""  # git snapshot from before this attempt
+    turn_diff: str | None = None  # a retry's whole turn; None when result.diff already is that
+    changed: bool = False  # files changed since the turn started, by this attempt or an earlier one
+    check_note: str = ""  # changed but no check result: none | off | "slow <seconds>" | cancelled | "not a build turn"
+    hook_failed: bool = False  # an on_turn_complete hook failed
+    rule_hits: tuple[str, ...] = ()  # "path:line: message" for each added line that breaks a project rule
+    rules_error: str = ""  # why .rat/rules.json could not be used
+    flow: FlowResult | None = None  # how the whole user turn went through the graph (flow.py), set on its last attempt
 
 
 @dataclass(frozen=True)

@@ -40,8 +40,6 @@ MODE_COLORS = MODE_STYLES  # old name, kept for importers
 RUNTIME_MODELS: dict[str, list[str]] = {ln.name: model_choices(ln) for ln in LANES if ln.pickable}
 
 _ANSI_VIS_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07)")
-_INTERNAL_TAG_LINE_RE = re.compile(r"^\s*\[/?(?:SESSION STATE LEDGER|PROJECT INSTRUCTIONS)[^\]]*\]\s*$", re.MULTILINE)
-_INLINE_LEDGER_TAG_RE = re.compile(r"\s*\[/?(?:SESSION STATE LEDGER|PROJECT INSTRUCTIONS)[^\]]*\]\s*")
 _MD_THEME = Theme({
     "markdown.h1": "bold #87d7ff",
     "markdown.h2": "bold #87d7ff",

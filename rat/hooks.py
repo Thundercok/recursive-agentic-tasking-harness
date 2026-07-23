@@ -8,9 +8,8 @@ Supports three lifecycle events:
 from __future__ import annotations
 
 import json
-import os
-import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -219,6 +218,7 @@ def run_one_hook(
     extra_env: dict[str, str] | None = None,
     tail_lines: int = 25,
     cwd: Path | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> HookResult:
     t0 = time.perf_counter()
     env = envfile.child_env(workdir)
@@ -237,19 +237,8 @@ def run_one_hook(
         errors="replace",
         start_new_session=True,
     )
-    timed_out = False
-    try:
-        out, _ = proc.communicate(timeout=spec.timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            proc.kill()
-        out, _ = proc.communicate()
-    finally:
-        lifeline.release(proc)
-    tail = "\n".join((out or "").splitlines()[-tail_lines:])
+    out, timed_out = lifeline.finish(proc, spec.timeout, cancel_event)
+    tail = "\n".join(out.splitlines()[-tail_lines:])
     return HookResult(
         event=spec.event,
         name=spec.label,
@@ -270,6 +259,7 @@ def run_hooks(
     extra_env: dict[str, str] | None = None,
     stop_on_fail: bool = False,
     cwd: Path | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> list[HookResult]:
     """Run configured hooks for `event` matching `changed`/`mode` in `workdir`.
 
@@ -288,7 +278,7 @@ def run_hooks(
             continue
         if spec.when == "build" and mode != "build":
             continue
-        res = run_one_hook(spec, workdir, extra_env=extra_env, cwd=cwd)
+        res = run_one_hook(spec, workdir, extra_env=extra_env, cwd=cwd, cancel_event=cancel_event)
         results.append(res)
         if stop_on_fail and not res.passed:
             break

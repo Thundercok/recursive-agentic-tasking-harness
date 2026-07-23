@@ -8,6 +8,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -256,8 +257,9 @@ def audit_new_untracked(before: set[str], after: set[str]) -> tuple[list[str], l
     return new_files, suspect_trash
 
 
-def snapshot_tree(workdir: Path) -> str | None:
-    """Return a git tree SHA capturing tracked and untracked files as they are now.
+def snapshot_tree(workdir: Path, ignored: Sequence[str] = ()) -> str | None:
+    """Return a git tree SHA capturing tracked and untracked files as they are now, and the files `ignored` (relative
+    to `workdir`), which git would leave out.
 
     Uses a temporary index file so the user's working tree and `.git/index` are never modified.
     Returns None outside a git repository.
@@ -270,6 +272,7 @@ def snapshot_tree(workdir: Path) -> str | None:
     os.close(fd)
     # Remove empty file so git creates a valid index from scratch.
     Path(tmp_index).unlink(missing_ok=True)
+    names_file = f"{tmp_index}.names"
     env = dict(os.environ, GIT_INDEX_FILE=tmp_index)
     try:
         # Start from a copy of the repo's own index: its stat cache lets `add -A` skip unchanged files. An index
@@ -285,12 +288,18 @@ def snapshot_tree(workdir: Path) -> str | None:
         add_proc = _run_git(workdir, "add", "-A", env=env)
         if add_proc.returncode != 0:
             return None
+        if ignored:  # through a file: there may be more names than a command line holds
+            Path(names_file).write_bytes("\0".join(ignored).encode("utf-8", "surrogateescape"))
+            if _run_git(workdir, "--literal-pathspecs", "add", "-f", f"--pathspec-from-file={names_file}",
+                        "--pathspec-file-nul", env=env).returncode != 0:
+                return None
         tree_proc = _run_git(workdir, "write-tree", env=env)
         if tree_proc.returncode != 0:
             return None
         return tree_proc.stdout.strip() or None
     finally:
         Path(tmp_index).unlink(missing_ok=True)
+        Path(names_file).unlink(missing_ok=True)
 
 
 # A diff RAT stores must re-apply with `git apply` whatever the user's git config says: diff.noprefix,

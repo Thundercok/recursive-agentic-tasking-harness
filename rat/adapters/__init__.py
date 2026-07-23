@@ -95,8 +95,8 @@ def get_adapter(
         # Read-only modes must not auto-approve edits; headless Gemini then leaves out the tools that need a yes.
         approval = "default" if (mode or "").strip().lower() in ("plan", "ask", "architect") else "auto_edit"
         return GeminiAdapter(model=model, approval_mode=approval)
-    if model is not None and cls is OllamaAdapter:
-        return OllamaAdapter(model=model)
+    if cls is OllamaAdapter:
+        return OllamaAdapter(model=model, mode=mode) if model is not None else OllamaAdapter(mode=mode)
     return cls()
 
 

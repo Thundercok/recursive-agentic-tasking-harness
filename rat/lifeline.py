@@ -48,7 +48,8 @@ def popen(args, **kw) -> subprocess.Popen:
     """``subprocess.Popen(args, **kw)`` for a process that must not outlive us. Pass start_new_session=True so the
     watcher can end the child's whole group (the agent CLIs start helpers of their own).
 
-    Inside ``envfile.use_project`` the child also gets that project's .env, unless ``env`` is passed."""
+    Inside ``envfile.use_project`` the child also gets that project's .env, and inside ``envfile.use_space`` what makes
+    it use that worktree's code, unless ``env`` is passed."""
     if "env" not in kw:
         from rat.envfile import current_env  # here, not at the top: this file also runs as the bare watcher
         from rat.jobs import env_vars as job_env_vars
@@ -121,6 +122,32 @@ def release(child: subprocess.Popen | None) -> None:
         watcher.wait(timeout=2)
     except subprocess.TimeoutExpired:
         watcher.kill()
+
+
+def finish(proc: subprocess.Popen, timeout: float, cancel_event: threading.Event | None = None) -> tuple[str, bool]:
+    """Wait for `proc` and read its output: (output, timed out). At the time limit, or once `cancel_event` is set, its
+    process group is killed. Start it with start_new_session=True."""
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                out, _ = proc.communicate(timeout=max(0.0, left if cancel_event is None else min(left, 0.1)))
+                break
+            except subprocess.TimeoutExpired:
+                timed_out = time.monotonic() >= deadline
+                if not timed_out and not (cancel_event is not None and cancel_event.is_set()):
+                    continue
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    proc.kill()
+                out, _ = proc.communicate()
+                break
+    finally:
+        release(proc)
+    return out or "", timed_out
 
 
 def _signal_group(pid: int, sig: int) -> None:

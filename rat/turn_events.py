@@ -11,9 +11,10 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from rat.runtime import RuntimeEvent
+if TYPE_CHECKING:
+    from rat.runtime import RuntimeEvent
 
 _DC, _PATH, _TUPLE, _SET, _NS = "__dc__", "__path__", "__tuple__", "__set__", "__ns__"
 

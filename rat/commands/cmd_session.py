@@ -730,10 +730,10 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     try:
         tree = T.run_tree_interruptible(
             ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"], force_split=opts["split"],
-            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], on_event=on_event,
+            max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], parallel=opts["parallel"], on_event=on_event,
             on_cancel=lambda: print(f"\n{C_WARN}  ⊘ cancelling /tree… (resume with /tree resume <id>){RESET}",
                                     flush=True))
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, T.StillRunning) as exc:
         print(f"{C_WARN}  {exc}{RESET}")
         return CommandResult()
     print(f"\n{BOLD}  tree {tree.id}{RESET}")
@@ -776,12 +776,15 @@ async def _cmd_tree_live(line: str, ctx: CommandContext) -> CommandResult | None
         return CommandResult()
     if opts["resume"]:
         try:
-            T.load_tree(ctx.engine.cfg.state_dir, opts["resume"])
-        except FileNotFoundError as exc:
+            tree = T.load_tree(ctx.engine.cfg.state_dir, opts["resume"])
+            with T.running_lock(ctx.engine.cfg.state_dir, tree.id):
+                pass
+        except (FileNotFoundError, T.StillRunning) as exc:
             print(f"{C_WARN}  {exc}{RESET}")
             return CommandResult()
     start = partial(T.run_tree, ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"],
-                    force_split=opts["split"], max_usd=opts["max_usd"], max_tokens=opts["max_tokens"])
+                    force_split=opts["split"], max_usd=opts["max_usd"], max_tokens=opts["max_tokens"],
+                    parallel=opts["parallel"])
     return await _watch_tree(ctx, _start_tree(ctx, skey, start), skey)
 
 

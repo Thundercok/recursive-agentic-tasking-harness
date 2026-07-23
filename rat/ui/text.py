@@ -12,7 +12,8 @@ from urllib.parse import unquote, urlparse
 from rich.console import Console
 from rich.markdown import Markdown
 
-from rat.ui.theme import C_ACCENT, MODE_ORDER, MODE_STYLES, paint, _INLINE_LEDGER_TAG_RE, _INTERNAL_TAG_LINE_RE, _MD_THEME
+from rat.ask import format_ask_box, parse_ask, strip_internal_tags
+from rat.ui.theme import C_ACCENT, MODE_ORDER, MODE_STYLES, paint, _MD_THEME
 from rat.style import BOLD, C_ERROR, C_MUTED, C_OK, RESET
 
 _FILE_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(file://[^)]+\)")
@@ -50,12 +51,6 @@ def _read_git_branch(cwd: Path) -> str:
     except Exception:
         pass
     return ""
-
-
-def strip_internal_tags(text: str) -> str:
-    cleaned = _INTERNAL_TAG_LINE_RE.sub("", text)
-    cleaned = _INLINE_LEDGER_TAG_RE.sub(" ", cleaned)
-    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
 def _clean_markdown(text: str) -> str:
@@ -361,8 +356,6 @@ def render_markdown_ansi(text: str, width: int | None = None, cwd: Path | None =
 
 def render_reply_ansi(text: str, width: int | None = None, cwd: Path | None = None) -> str:
     """A stored agent reply: Markdown body, then the "you decide" box if it asked something."""
-    from rat.ask import format_ask_box, parse_ask
-
     body, ask = parse_ask(text)
     parts = [render_markdown_ansi(body, width, cwd=cwd)] if body else []
     if ask is not None:

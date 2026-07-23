@@ -55,6 +55,7 @@ def record_turn(
                     response=outcome.response_text or "(cancelled)",
                     verdict="cancelled",
                     diff=outcome.result.diff,
+                    turn_diff=outcome.turn_diff,
                     tokens=outcome.result.tokens,
                     context_tokens=outcome.result.context_tokens,
                     denied=denied_dicts(outcome),
@@ -74,6 +75,7 @@ def record_turn(
             response=outcome.response_text,
             verdict=outcome.verdict.status,
             diff=outcome.result.diff,
+            turn_diff=outcome.turn_diff,
             tokens=outcome.result.tokens,
             cache_read_tokens=(
                 outcome.result.cache_read_tokens

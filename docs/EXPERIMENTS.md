@@ -74,6 +74,38 @@ Not a bug. A `/trim` sat between the two Claude turns (`trim_chat` clears the co
 - **Failure streak (tempotec loop):** 3 failed turns in a row (non-zero exit or a rejected verdict; a "low" verdict is not a failure) on one stateful lane clear its conversation id, so retries stop re-reading a long failing thread. `RAT_FAIL_STREAK=N` sets the count, `0` turns it off. The streak is kept in `fail_streaks.json` in the state dir, so it survives a restart.
 - **Reset log:** every cap or streak reset appends a row to `~/.local/state/rat/resets.jsonl` (`task_id` matches the `runlog.jsonl` row, `reason` is `fail_streak` or `lost_session`; rows before 2026-12-22 may say `turn_cap`). Compare the cost of the turns after a reset with the ones before.
 
+## `/tree` with parallel steps (2026-12-24)
+
+**Real runs**, `rat tree --split --max-usd 1` on a throwaway repo with two small modules:
+
+| Run | Lane | Result | Time | Cost |
+|:---|:---|:---|---:|---:|
+| 1: two edits, every cloud lane out of quota | ollama (qwen3:4b) | failed: two invalid plans, and the planner wrote files | 136 s | $0 |
+| 2: the same two edits | claude | done, proven, both steps at the same time | 26 s | $0.17 |
+| 3: two edits and a step that needs both | claude | done, proven | 40 s | $0.17 |
+| 4: as run 3, planner really on haiku | claude | done, proven | 49 s | $0.02 |
+
+- Run 1 led to three fixes: a tree no longer falls back to the local model, plan mode is read-only on ollama, and a local call costs $0 in the budget.
+- In runs 2 and 3 the planner was $0.15 of $0.17: in plan mode Claude Code runs the alias `haiku` on Sonnet. `/tree` now names the full model there, and the plan costs $0.01 (run 4; its steps were also cheaper, from a warm cache).
+- **Time, estimated from runs 2 and 3:** one step after the other would add the shorter of the two overlapping steps: about 40 s instead of 26 s, and 55 s instead of 40 s. The number of model calls is the same. Two small runs, no serial run beside them.
+
+The default stays at 3 parallel steps on that evidence.
+
+**Not measured:** whether `/tree` passes more large tasks than one direct attempt. `rat eval --tasks big --variant direct,tree,tree-serial --trials 3` would answer it (141 calls, estimated $1.86 at the median, $11.41 at p90). Not run, because of the price.
+
+A plain `rat eval` now also runs the three `big` tasks. Name the tiers with `--tasks` to leave them out.
+
+## The turn graph (2026-12-24)
+
+**One real turn**, Haiku, a throwaway repo with a wrong discount formula and a passing test that did not cover it; the prompt named the wrong result.
+
+- Path: `do ✓ → check ✓ → prove ✗ → add_test ✓ → check ✓ → prove ✓`, ending `proven`.
+- 30 s, 2 model calls, $0.018. The second call added the test that fails on the old code.
+- Without `prove` this turn would have ended on a green check that says nothing about the fix.
+- It showed a bug: `/undo` and the card only knew the last call's edits, so undoing left the fix in place. They now use the whole turn's change.
+
+**Not measured:** how often `fix` and `add_test` help on real work. `uv run python tools/flow_report.py` answers it after some days of use. One turn proves that the path works, not that results are better.
+
 ## Overhaul baseline (2026-12-24)
 
 From `tools/scoreboard.py` on `main` before the overhaul; use numbers cover the last 14 days. Goals: [overhaul design](superpowers/specs/2026-12-24-overhaul-design.md).

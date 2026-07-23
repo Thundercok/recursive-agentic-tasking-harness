@@ -5,13 +5,15 @@ import re
 import shutil
 from pathlib import Path
 
+from rat.check_finder import find_check
 from rat.engine import WakeupEngine
+from rat.flow import path_text
 from rat.lanes import lane_name
 from rat.outcomes import TurnOutcome
 from rat.runtime import ToolEvent
 from rat.worktree import git_toplevel
 from rat.session import SessionConfig
-from rat.ui.text import file_link, _read_git_branch, _short_model_name, _short_unverified, diff_binary_paths, diff_file_stats, diff_stats, file_kind
+from rat.ui.text import file_link, _read_git_branch, _short_model_name, _short_unverified, diff_binary_paths, diff_file_stats, file_kind
 from rat.ui.theme import (
     C_ACCENT,
     C_BRIGHT,
@@ -174,8 +176,27 @@ def where_label(worktree_path: Path | None, limit_cols: int) -> str:
     return f"worktree {shown} · not applied"
 
 
+def _not_checked(note: str) -> tuple[str, str]:
+    """Why no check ran on a turn that changed files (`TurnOutcome.check_note`), and the command that helps."""
+    if note == "none":
+        found = find_check(Path.cwd())
+        return "this project has no check", f"/check yes runs {_fit_plain(found, 30)}" if found else "/check <cmd>"
+    if note.startswith("slow "):
+        return f"the check takes {note[5:]}s", "/check <a narrower command>"
+    return ("" if note == "off" else note), ""
+
+
+_END_COLOR = {"proven": C_OK, "passed": C_TEXT, "not checked": C_WARN, "failed": C_DANGER}
+
+
 def _took(secs: float) -> str:
     return f"{secs:.0f}s" if 10 <= secs < 60 else _format_duration(secs)
+
+
+def _who(out: TurnOutcome) -> str:
+    effort = out.effort if out.effort != _DEFAULT_EFFORT else ""
+    head = " · ".join(x for x in (lane_name(out.result.agent_name), out.model, effort, _took(out.result.wall_seconds)) if x)
+    return f"{C_TEXT}{head}{RESET}"
 
 
 def _files_line(out: TurnOutcome, files: list[tuple[str, int, int]], width: int) -> str:
@@ -215,6 +236,31 @@ def _files_line(out: TurnOutcome, files: list[tuple[str, int, int]], width: int)
     return _fit(line, width)
 
 
+def _in_flow(out: TurnOutcome) -> bool:
+    """The turn changed files and went through the graph: its path and ending are the verdict."""
+    return out.flow is not None and out.flow.changed
+
+
+def _flow_line(out: TurnOutcome, icon: str, moved: str, width: int) -> str:
+    """The verdict line of a turn that changed files: who, the way through the graph, how it ended. The ending always
+    shows; a path that does not fit is in /graph."""
+    res, flow = out.result, out.flow
+    end = flow.end
+    if end == "not checked":
+        why, cmd = _not_checked(out.check_note) if out.check_note else (flow.reason, "")
+        end += f": {why}" if why and not cmd else ""  # with a command it is on the notice line
+    elif end not in ("proven", "stopped"):
+        end += f": {flow.reason}"
+    end = f"{_END_COLOR.get(flow.end, C_MUTED)}{end}{RESET}"
+    path = f"{C_MUTED}{path_text(flow.path)}{RESET}  "
+    short = f"{icon} {C_TEXT}{lane_name(res.agent_name)} · {_took(res.wall_seconds)}{RESET}{moved} {C_MUTED}·{RESET} "
+    full = f"{icon} {_who(out)}{moved} {C_MUTED}·{RESET} "
+    for line in (full + path + end, short + path + end, full + end, short + end):
+        if _vis_len(line) <= width:
+            return line
+    return _fit(f"{icon} {end}", width)
+
+
 def _notices(out: TurnOutcome, listed: set[str]) -> list[tuple[str, str, str, str]]:
     """What failed, was blocked or needs you, most urgent first: (colour, head, detail, command)."""
     from rat.permissions import parse_denials
@@ -222,6 +268,9 @@ def _notices(out: TurnOutcome, listed: set[str]) -> list[tuple[str, str, str, st
     res, chk = out.result, out.verdict.check
     capped = res.stopped_reason == "turn_cap"
     rows: list[tuple[str, str, str, str]] = []
+    if out.rule_hits:
+        more = f" · {len(out.rule_hits) - 1} more" if len(out.rule_hits) > 1 else ""
+        rows.append((C_DANGER, "✕ rule:", out.rule_hits[0] + more, ""))
     if chk is not None and not chk.passed:
         how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
         rows.append((C_DANGER, f"✕ check failed ({how}):", chk.cmd + (f" — {chk.last_line}" if chk.last_line else ""), "/check last"))
@@ -233,12 +282,16 @@ def _notices(out: TurnOutcome, listed: set[str]) -> list[tuple[str, str, str, st
     if denials:
         more = f" (+{len(denials) - 1})" if len(denials) > 1 else ""
         rows.append((C_DANGER, "× blocked:", " ".join(denials[0].label().split()) + more, "/allow"))
+    unchecked, cmd = _not_checked(out.check_note)
+    if out.check_note and (cmd or not _in_flow(out)):
+        said = "" if _in_flow(out) else "not checked: " if unchecked else "not checked"
+        rows.append((C_WARN, "!", said + unchecked, cmd))
     claims = out.verdict.unsupported_claims
     if len(claims) == 1:
         rows.append((C_WARN, "! unverified:", _short_unverified(claims[0]), "/why"))
     elif claims:
         rows.append((C_WARN, "!", f"{len(claims)} unverified claims", "/why"))
-    elif out.verdict.status != "verified" and (chk is None or chk.passed) and not capped:
+    elif not _in_flow(out) and not out.check_note and out.verdict.status != "verified" and (chk is None or chk.passed) and not capped:
         rows.append((C_WARN, "!", out.verdict.summary, "/why"))
     asks = _reply_asks(out.response_text or "", listed)
     if asks:
@@ -289,18 +342,18 @@ def format_turn_footer(out: TurnOutcome, width: int | None = None,
         icon = f"{C_OK}✓{RESET}"
     else:
         icon = f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}"
-    effort = out.effort if out.effort != _DEFAULT_EFFORT else ""
-    head = " · ".join(x for x in (lane_name(res.agent_name), out.model, effort, _took(res.wall_seconds)) if x)
-    line = f"{icon} {C_TEXT}{head}{RESET}"
-    if chk is not None and chk.passed:
-        line += f"{C_TEXT} · {C_OK}check passed{RESET}"
+    moved = ""
     if out.escalated_from:
-        line += f" {C_WARN}(escalated from {out.escalated_from}){RESET}"
+        moved += f" {C_WARN}(escalated from {out.escalated_from}){RESET}"
     elif out.triaged_local:
-        line += f" {C_MUTED}(local){RESET}"
+        moved += f" {C_MUTED}(local){RESET}"
     if prev and any(prev) and prev != (res.agent_name, out.model, out.effort):
-        line += f" {C_WARN}⇄ was {' · '.join(x for x in (lane_name(prev[0]), *prev[1:]) if x)}{RESET}"
-    lines = [_fit(line, cols)]
+        moved += f" {C_WARN}⇄ was {' · '.join(x for x in (lane_name(prev[0]), *prev[1:]) if x)}{RESET}"
+    if _in_flow(out):
+        lines = [_flow_line(out, icon, moved, cols)]
+    else:
+        checked = f"{C_TEXT} · {C_OK}check passed{RESET}" if chk is not None and chk.passed else ""
+        lines = [_fit(f"{icon} {_who(out)}{checked}{moved}", cols)]
     files = diff_file_stats(res.diff) if res.diff.strip() else []
     if files:
         lines.append(_files_line(out, files, cols))

@@ -11,10 +11,10 @@ Never trusts an agent's self-report. Checks:
 from __future__ import annotations
 
 import json
-import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -389,8 +389,9 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     )
 
 
-def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int = 30) -> CheckResult:
-    """Run the project check `cmd` through the shell in `workdir`; kill its process group on timeout."""
+def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int = 30,
+              cancel_event: threading.Event | None = None) -> CheckResult:
+    """Run the project check `cmd` through the shell in `workdir`; kill its process group on timeout or cancel."""
     t0 = time.perf_counter()
     proc = lifeline.popen(
         cmd,
@@ -403,19 +404,8 @@ def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int =
         errors="replace",
         start_new_session=True,
     )
-    timed_out = False
-    try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            proc.kill()
-        out, _ = proc.communicate()
-    finally:
-        lifeline.release(proc)
-    tail = "\n".join((out or "").splitlines()[-tail_lines:])
+    out, timed_out = lifeline.finish(proc, timeout, cancel_event)
+    tail = "\n".join(out.splitlines()[-tail_lines:])
     return CheckResult(
         cmd=cmd,
         exit_code=proc.returncode if proc.returncode is not None else -1,

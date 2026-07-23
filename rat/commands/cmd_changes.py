@@ -56,7 +56,7 @@ def _cmd_verify(line: str, ctx: CommandContext) -> CommandResult | None:
 def _cmd_diff(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
-    diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
+    diff_txt = turns[-1].change if (turns and turns[-1].change.strip()) else ""
     root = git_toplevel(ctx.cwd) if not diff_txt else None
     if root is not None:
         # Staged changes and new files too: plain `git diff` said "no diff" for a tree with only those
@@ -77,7 +77,7 @@ def _cmd_open(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat.commands.helpers import typed_path
 
     target_arg = typed_path(line.partition(" ")[2])
-    run_open(target_arg, last[-1].diff if last else "", ctx.cwd)
+    run_open(target_arg, last[-1].change if last else "", ctx.cwd)
     return CommandResult()
 
 
@@ -500,7 +500,7 @@ def _cmd_undo(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_WARN}  /undo requires a git repository{RESET}")
         return CommandResult()
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
-    diff_txt = turns[-1].diff if (turns and turns[-1].diff.strip()) else ""
+    diff_txt = turns[-1].change if (turns and turns[-1].change.strip()) else ""
     ok, msg = undo_patch(root, diff_txt)
     if not ok:
         print(f"{C_WARN}  cannot undo: {msg}{RESET}")
@@ -706,6 +706,7 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/check", args=("/check",))
 def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat.check_finder import find_check
     from rat.verifier import run_check
 
     store = ctx.engine.store
@@ -715,12 +716,19 @@ def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
         if cur:
             print(f"  {C_ACCENT}check:{RESET} {cur}  {C_MUTED}(runs after build turns that change files){RESET}")
         else:
-            print(f"{C_MUTED}  no project check set · /check <cmd>, e.g. /check uv run pytest -q{RESET}")
+            found = find_check(ctx.cwd)
+            hint = f"found: {RESET}{found}{C_MUTED} · /check yes uses it" if found else "/check <cmd>, e.g. /check uv run pytest -q"
+            print(f"{C_MUTED}  no project check set · {hint}{RESET}")
         return CommandResult()
     if arg == "off":
-        store.set_check_cmd(ctx.cwd, None)
+        store.set_check_off(ctx.cwd)
         print(f"{C_MUTED}  project check off{RESET}")
         return CommandResult()
+    if arg == "yes":
+        arg = find_check(ctx.cwd) or ""
+        if not arg:
+            print(f"{C_WARN}  found no check in this project · /check <cmd> sets one{RESET}")
+            return CommandResult()
     if arg == "last":
         d = store.load_last_check(ctx.cwd)
         if not d:
@@ -745,4 +753,24 @@ def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     store.set_check_cmd(ctx.cwd, arg)
     print(f"  {C_OK}✓ check set:{RESET} {arg}  {C_MUTED}(runs after build turns that change files · /check run to try it){RESET}")
+    return CommandResult()
+
+
+@command("/graph", args=("/graph",))
+def _cmd_graph(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat.flow import draw_map, reason_for
+
+    if line[len("/graph"):].strip() == "map":
+        print("\n".join(f"  {row}" for row in draw_map()))
+        return CommandResult()
+    row = ctx.engine.store.last_flow(ctx.cwd, ctx.chat_id)
+    if not row:
+        print(f"{C_MUTED}  no turn in this chat has gone through the graph yet · /graph map shows it{RESET}")
+        return CommandResult()
+    for step in row.get("path") or []:
+        ok = step.get("ok")
+        mark = f"{C_OK}✓{RESET}" if ok else f"{C_ERROR}✗{RESET}"
+        note = " · ".join(x for x in (reason_for(step.get("node", ""), step.get("fact", "")), step.get("note")) if x)
+        print(f"  {step.get('node')} {mark}  {C_MUTED}{note}{RESET}")
+    print(f"  {C_ACCENT}{row.get('end')}{RESET}  {C_MUTED}{row.get('reason')}{RESET}")
     return CommandResult()

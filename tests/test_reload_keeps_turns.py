@@ -17,7 +17,7 @@ from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.runtime import HOST_GONE, ExecutionManager, TurnFinishedEvent, TurnStartedEvent
 from rat.session import SessionConfig, SessionManager, session_key
-from rat.turn_host import TurnSpec
+from rat.turn_spec import TurnSpec
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake claude is a POSIX script")
 

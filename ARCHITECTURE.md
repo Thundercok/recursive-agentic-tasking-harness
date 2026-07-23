@@ -19,10 +19,44 @@ The Python package is named `rat`. The earlier `rat_core` name and the native Ag
 2. The router selects an agent lane using task and resource information.
 3. The selected adapter invokes an installed agent CLI.
 4. Where it runs: `rat run` and races use an isolated Git worktree when the folder is in a Git repo (changes stay there until applied); outside a repo, or with `--no-worktree`, the agent edits the folder directly. Shell turns edit the project folder directly, and move to a worktree only while another build turn runs in the same repo.
-5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded.
+5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded. A chat turn goes through the turn graph below.
 
 Adapters depend on the corresponding agent CLI being installed and configured. RAT does not bundle those external agents.
 Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the order of `RAT_ORDER`. The `gemini` lane runs only when pinned, and `codex` is a placeholder adapter.
+
+## The turn graph
+
+A chat turn is a walk through a table of edges (`EDGES` in `rat/flow.py`). After each node, code turns its outcome into facts, and the first row that applies names the next node or the ending. The model never picks the next step. `rat/turn_flow.py` runs the nodes; `/graph map` prints the table.
+
+- **Nodes that call a model:** `do`, `continue` (at most `RAT_AUTO_CONTINUE` times, default 1), `stronger` (once), `fix` (twice, the second on another rung or lane) and `add_test` (once, for a bug fix that no test covers). `stronger`, the second `fix` and `add_test` are skipped once the turn has spent its token budget.
+- **`rules`:** `.rat/rules.json` holds patterns and imports that must not be added (`rat/rules.py`). They are matched against every line the whole turn added. `/correct <text>` asks a model once for such a rule and keeps it only when it matches the last change and you say yes.
+- **`check`:** the project check. With no `/check` set, RAT looks for one (`rat/check_finder.py`) and offers it; `/check yes` accepts it. A check that took over 120 s is not run after every turn.
+- **`prove`:** the same check on the old code with the changed tests (`rat/proof.py`). Skipped when the check takes over 30 s, when only docs changed, and in a worktree turn.
+- **Endings:** `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, and `answered` when no file changed. The turn card shows the path and the ending, and `/graph` shows each step with its reason.
+- **Record:** one line per turn in the project's `flows.log`. `uv run python tools/flow_report.py` sums them up.
+
+Known limits:
+
+- `prove` only shows that some test fails without the change, not that the change is right.
+- Rules see single added lines, so a pattern across lines or a deleted line is not caught. Lines over 500 characters are skipped, and so is what a diff over 2 MB cuts off.
+- The rules live in the project folder, where an agent could edit them.
+
+## `/tree`: large tasks
+
+`/tree <goal>` (or `rat tree "<goal>"`) tries the goal directly. When the project check fails, one planner call splits the rest into steps (`rat/graph.py`), and `rat/tree.py` runs them:
+
+- **Order:** a step starts when the steps in its `depends_on` are done. Steps that share a file run one after the other; the others run at the same time, up to `--parallel` (default 3).
+- **Isolation:** in a Git repo each step works in its own worktree (`rat/leaf_space.py`) that starts from the folder as it is, uncommitted work included. Only the files a step declared are merged back, all or nothing. Outside a repo, or when a step touches a submodule, steps run in the folder one at a time.
+- **End:** only the project check makes a tree `done`. A failed check gets up to two repairs. A passed check runs again on the old code with the changed tests (`rat/proof.py`): when it passes there too, no test covers the change and the tree ends `unverified`.
+- **Limits:** a dollar cap and a token cap, checked before each call. A lane under the quota floor is replaced by the first healthy cloud lane of `RAT_ORDER`; when there is none, the tree waits or pauses. It never falls back to the local model by itself.
+- **Resume:** the tree is saved after every change. `/tree resume <id>` goes on without repeating finished steps, and is refused while that tree still runs.
+
+Known limits:
+
+- `.venv`, `node_modules` and an untracked `.env` are links to the real ones. `uv run` in a step does not sync, but an explicit `uv sync` or `npm ci` changes the real folder, and a step that adds a Python dependency cannot install it with `uv run`.
+- A linked npm package that Git ignores as a whole stays the project's copy, also after a step rebuilds it.
+- A change to tests only ends `done`: the proof cannot tell a better test from a weaker one.
+- An `on_turn_complete` hook that formats the whole repo makes steps fail, because it changes files they did not declare.
 
 ## State
 

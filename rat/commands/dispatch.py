@@ -11,7 +11,8 @@ from pathlib import Path
 # Importing the cmd_* modules registers their handlers.
 from rat import envfile
 from rat.commands import (  # noqa: F401
-    cmd_changes, cmd_env, cmd_projects, cmd_replay, cmd_routing, cmd_session, cmd_settings, find_file, pickers,
+    cmd_changes, cmd_correct, cmd_env, cmd_projects, cmd_replay, cmd_routing, cmd_session, cmd_settings, find_file,
+    pickers,
 )
 from rat.commands.helpers import run_inline_shell, typed_path
 from rat.commands.registry import command_failed, find_async_handler, run_registered

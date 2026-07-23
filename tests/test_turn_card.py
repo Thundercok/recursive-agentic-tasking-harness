@@ -187,3 +187,21 @@ def test_why_skips_bookkeeping_turns(tmp_path, monkeypatch, capsys) -> None:
     dispatch_command("/why", ctx)
     out = capsys.readouterr().out
     assert "file_not_in_diff" in out and "did not change" in out
+
+
+def test_the_card_says_not_checked_and_offers_the_found_command(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Cargo.toml").write_text("")
+    out = replace(_outcome(_diff(("a.rs", 1, 0)), status="low"), changed=True)
+    card = _card(replace(out, check_note="none"))
+    assert "not checked" in card and "cargo test" in card and "/check yes" in card
+    card = _card(replace(out, check_note="off"))
+    assert "not checked" in card and "/check" not in card
+    card = _card(replace(out, check_note="slow 121"))
+    assert "not checked: the check takes 121s" in card and "/check <a narrower command>" in card
+
+
+def test_the_card_names_check_when_nothing_was_found(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    card = _card(replace(_outcome(_diff(("a.rs", 1, 0)), status="low"), changed=True, check_note="none"))
+    assert "not checked: this project has no check · /check <cmd>" in card

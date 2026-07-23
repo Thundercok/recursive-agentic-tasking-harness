@@ -87,6 +87,13 @@ class SessionTurn:
     raw_path: str = ""
     # Model that answered, "" for turns saved before this field existed or when the CLI chose it.
     model: str = ""
+    # A retry inside one user turn: everything the turn changed so far (`diff` is this attempt's part of it).
+    turn_diff: str | None = None
+
+    @property
+    def change(self) -> str:
+        """What the user's turn changed, up to and including this attempt."""
+        return self.diff if self.turn_diff is None else self.turn_diff
 
     @classmethod
     def make(
@@ -105,6 +112,7 @@ class SessionTurn:
         check_passed: bool | None = None,
         raw_path: str = "",
         model: str = "",
+        turn_diff: str | None = None,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -122,6 +130,7 @@ class SessionTurn:
             check_passed=check_passed,
             raw_path=raw_path,
             model=model or "",
+            turn_diff=turn_diff,
         )
 
 
@@ -464,14 +473,30 @@ class WorkspaceStore(QuotaCache):
         if cmd and cmd.strip():
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(cmd.strip() + "\n", encoding="utf-8")
+            f.with_name("check_off").unlink(missing_ok=True)
         else:
             f.unlink(missing_ok=True)
 
-    def save_last_check(self, project_dir: Path, check) -> None:
-        """Keep the latest project check result (a `verifier.CheckResult`) for `/check last`."""
+    def check_is_off(self, project_dir: Path) -> bool:
+        """The user said this project gets no check (`/check off`), so RAT does not offer one."""
+        return self._check_file(project_dir).with_name("check_off").exists()
+
+    def set_check_off(self, project_dir: Path) -> None:
+        self.set_check_cmd(project_dir, None)
+        f = self._check_file(project_dir).with_name("check_off")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+
+    def save_last_check(self, project_dir: Path, check) -> bool:
+        """Keep the latest project check result (a `verifier.CheckResult`) for `/check last`. True (kept as `hang`) when
+        it timed out although the same command used to finish: then its time does not say the check is slow."""
+        last = self.load_last_check(project_dir) or {}
+        used_to_finish = last.get("cmd") == check.cmd and (bool(last.get("hang")) or not last.get("timed_out"))
+        hang = bool(check.timed_out and used_to_finish)
         f = self._project_dir(project_dir) / "last_check.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(f, {**check.__dict__, "at": int(time.time())})
+        atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang})
+        return hang
 
     def load_last_check(self, project_dir: Path) -> dict | None:
         try:
@@ -902,6 +927,34 @@ class WorkspaceStore(QuotaCache):
                     raise
             return max(0, old_size - new_size)
 
+    def flow_file(self, project_dir: Path) -> Path:
+        """Not *.jsonl: every such file in this folder is a chat."""
+        return self._project_dir(project_dir) / "flows.log"
+
+    def append_flow(self, project_dir: Path, chat_id: str, flow, *, tokens: int, check_seconds: float | None) -> None:
+        """Keep how one turn went through the graph (a `flow.FlowResult`), one JSON line per turn."""
+        row = {"at": int(time.time()), "chat": chat_id, "end": flow.end, "reason": flow.reason, "changed": flow.changed,
+               "tokens": tokens, "check_seconds": check_seconds, "path": [asdict(s) for s in flow.path]}
+        with self._lock:
+            fp = self.flow_file(project_dir)
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            with fp.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")  # one short write: lines of two processes do not mix
+
+    def last_flow(self, project_dir: Path, chat_id: str) -> dict | None:
+        try:
+            lines = self.flow_file(project_dir).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("chat") == chat_id:
+                return row
+        return None
+
     def _summary_file(self, project_dir: Path, chat_id: str) -> Path:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"
         return self._project_dir(project_dir) / f"{safe}.summary.json"
@@ -1086,6 +1139,7 @@ def _parse_turns(lines: list[str]) -> list[SessionTurn]:
                     check_passed=d.get("check_passed") if isinstance(d.get("check_passed"), bool) else None,
                     raw_path=str(d.get("raw_path") or ""),
                     model=str(d.get("model") or ""),
+                    turn_diff=d["turn_diff"] if isinstance(d.get("turn_diff"), str) else None,
                 )
             )
         except Exception:
