@@ -23,6 +23,7 @@ def _ctx(tmp_path: Path, sent: list) -> CommandContext:
     runtime = SimpleNamespace(
         submit=lambda cwd, cid, p, **kw: (sent.append(p), ("queued", None, []))[1],
         working_count=lambda: 0, is_running=lambda k: False, cancel_all=lambda: None,
+        register_inbox_target=lambda proj, cid: sent.append(("inbox", proj, cid)), start_job_delivery=lambda: None,
     )
     view = SimpleNamespace(enter_session=lambda *a, **k: None, drain_events=lambda *a, **k: None,
                            pending_ask={}, pending_ladder={}, pending_allow=set())
@@ -60,5 +61,24 @@ def test_command_and_path_led_prompts_are_guarded(tmp_path, monkeypatch):
     monkeypatch.setattr(shell, "note_session", lambda c: None)
     monkeypatch.setattr(shell.sys, "stdin", io.StringIO("n\nn\n"))  # "drop" at each save-to-.env question
     asyncio.run(shell._run_interactive(ctx))
-    assert len(sent) == 2 and not any(KEY in p for p in sent)
-    assert "call the api" in sent[0] and "fails with key" in sent[1]
+    prompts = [p for p in sent if isinstance(p, str)]
+    assert len(prompts) == 2 and not any(KEY in p for p in prompts)
+    assert "call the api" in prompts[0] and "fails with key" in prompts[1]
+
+
+def test_idle_shell_owns_its_chat_inbox_before_any_turn(tmp_path, monkeypatch):
+    """`/send` to a chat whose terminal has not run a turn yet still drains there: the shell registers it."""
+    sent: list = []
+    ctx = _ctx(tmp_path, sent)
+
+    class FakePrompter:
+        def __init__(self, *a, **k):
+            pass
+
+        async def prompt_once(self, *a, **k):
+            return PromptAction(kind="eof")
+
+    monkeypatch.setattr(shell, "TerminalPrompter", FakePrompter)
+    monkeypatch.setattr(shell, "note_session", lambda c: None)
+    asyncio.run(shell._run_interactive(ctx))
+    assert ("inbox", ctx.cwd, "c-1") in sent
