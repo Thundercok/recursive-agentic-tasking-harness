@@ -508,17 +508,6 @@ def _submit_prompt(
     _invalidate_toolbar_cache()
 
 
-def _notice_once(ctx: CommandContext, name: str, text: str) -> None:
-    """Print a key-change notice the first time only."""
-    marker = ctx.engine.cfg.state_dir / f"notice_{name}"
-    if marker.exists():
-        return
-    cols = shutil.get_terminal_size((100, 24)).columns
-    print(f"{C_WARN}{_fit('  ' + text, cols - 1)}{RESET}")  # one line: a notice that wrapped read as two
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.touch()
-
-
 async def _stale_launch_check(ctx: CommandContext) -> None:
     """On interactive launch, offer a fresh /new chat when resuming a large idle chat."""
     if not ctx.sessions.state.assist_mode or os.environ.get("WAKEUP_NO_ASSIST") == "1":
@@ -583,10 +572,6 @@ async def _run_interactive(ctx: CommandContext) -> int:
 
     restore_parked_on_launch(ctx.engine.cfg.state_dir, ctx.sessions, emit=print)
     await _stale_launch_check(ctx)
-    _notice_once(ctx, "ctrl-t", "^T now swaps two letters, as in your shell · ⇧Tab changes mode")
-    _notice_once(ctx, "readline-keys",
-                 "^A ^E ^P ^N ^F ^G ^X now edit text as in your shell · use /agent /steps /p /new /pin /archive, "
-                 "@ for files · ^X^E opens the prompt in $EDITOR")
 
     while True:
         skey_now = session_key(ctx.cwd, ctx.chat_id)

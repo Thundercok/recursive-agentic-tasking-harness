@@ -21,20 +21,16 @@ def _plain(out) -> str:
     return ANSI.sub("", format_turn_footer(out, width=100))
 
 
-def test_footer_names_model_effort_and_reason():
+def test_footer_names_model_and_unusual_effort_but_not_the_reason():
     text = _plain(_out(model="sonnet-5-5", effort="high", route_reason="light task, cheapest lane"))
-    assert "claude" in text and "sonnet-5-5" in text and "high" in text and "light task, cheapest lane" in text
+    assert "claude · sonnet-5-5 · high" in text and "cheapest" not in text  # the reason is in /why
+    assert "medium" not in _plain(_out(model="sonnet-5-5", effort="medium"))
     assert text.count("\n") == 0  # still one quiet line
 
 
 def test_footer_unchanged_without_route_data():
     text = _plain(_out())
     assert "claude" in text and "·" in text and "()" not in text
-
-
-def test_long_reason_is_shortened():
-    text = _plain(_out(model="m", route_reason="x" * 200))
-    assert len(text) < 140
 
 
 def test_footer_shows_what_it_changed_from():

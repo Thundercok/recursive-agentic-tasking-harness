@@ -5,8 +5,9 @@ import json
 import re
 import time
 
+from rat.commands.cmd_settings import render_quota_screen
 from rat.config import WakeupConfig
-from rat.quota_screen import build_quota_report, fmt_duration, render_quota_screen
+from rat.quota_screen import build_quota_report, fmt_duration
 from rat.store import WorkspaceStore
 
 T0 = int(time.time())  # whole seconds, and near the real clock the quota readers compare against

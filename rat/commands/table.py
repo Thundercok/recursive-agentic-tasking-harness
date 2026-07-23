@@ -119,3 +119,4 @@ HELP_KEYS: tuple[tuple[str, str], ...] = (
     ("!cmd", "shell"),
     ("@file", "attach"),
 )
+EDIT_KEYS = "^A ^E ^P ^N ^F ^G ^X ^T edit as in your shell"

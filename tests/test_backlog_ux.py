@@ -36,8 +36,8 @@ def test_streamed_reply_shows_answered_by_once_above_first_answer_block():
     chunks: list[str] = []
     view.drain_events(skey, chunks.append)
     joined = "\n".join(chunks)
-    assert joined.count("answered by claude · sonnet") == 1
-    assert joined.index("answered by claude · sonnet") < joined.index("Here is the full explanation")
+    assert "answered by" not in joined  # the footer names the model, once
+    assert "Here is the full explanation" in joined
 
 
 def test_streamed_reply_relabels_after_route_change():
@@ -52,8 +52,8 @@ def test_streamed_reply_relabels_after_route_change():
     chunks: list[str] = []
     view.drain_events(skey, chunks.append)
     joined = "\n".join(chunks)
-    assert "answered by ollama · qwen" in joined
-    assert "answered by claude · opus" in joined
+    assert "answered by ollama" not in joined  # only the change is worth a line
+    assert joined.count("answered by claude · opus") == 1
 
 
 def test_auto_continue_event_renders_status_line():

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 
 from rich.panel import Panel
@@ -58,12 +59,21 @@ def _cmd_health(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+def render_quota_screen(pools, credits: int | None = None) -> str:
+    from rat.quota_screen import quota_lines
+    from rat.ui.layout import screen
+
+    note, lines = quota_lines(pools, credits)
+    return screen("Quota", [("", ln) for ln in lines], note=note,
+                  hint="/quota sync · /quota <lane> <7d%> [5h%] · /quota credits <n>")
+
+
 @command("/quota", args=("/quota",))
 def _cmd_quota(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     parts = line.split()
     if len(parts) == 1 or parts[1] == "show":
-        from rat.quota_screen import build_quota_report, render_quota_screen
+        from rat.quota_screen import build_quota_report
 
         report = build_quota_report(store, ctx.engine.cfg)
         print(render_quota_screen(report, credits=store.read_credits()))
@@ -137,7 +147,6 @@ def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
 @command("/ps")
 def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
     """Working chats, then the agent processes rat started for them. `/ps stop <pid>` ends one of them."""
-    import shutil
     import time
 
     from rat import lifeline
@@ -179,26 +188,24 @@ def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"  {C_OK}stopped {pid} ({name}){RESET}")
         return CommandResult()
 
+    from rat.ui.layout import screen
+    from rat.ui.theme import _pad
+
+    rows: list[tuple[str, str]] = []
     snaps = ctx.runtime.snapshots()
-    if not snaps:
-        print(f"  {C_MUTED}no chat is working{RESET}")
-    else:
-        print(f"  {BOLD}working chats ({len(snaps)}){RESET}")
-        for sn in snaps:
-            sm = titles.get(sn.session_key)
-            name = f"{sm.project_dir.name}/{sm.title[:28]}" if sm else sn.session_key
-            here = f" {C_ACCENT}◂ here{RESET}" if sn.session_key == session_key(ctx.cwd, ctx.chat_id) else ""
-            print(f"  {C_OK}●{RESET} {name:<40} {sn.agent:<12} {_format_duration(time.time() - sn.started_at):>6}{here}")
+    for sn in snaps:
+        sm = titles.get(sn.session_key)
+        name = f"{sm.project_dir.name}/{sm.title}" if sm else sn.session_key
+        here = f" {C_ACCENT}◂ here{RESET}" if sn.session_key == session_key(ctx.cwd, ctx.chat_id) else ""
+        ran = _format_duration(time.time() - sn.started_at)
+        rows.append(("chat", f"{C_OK}●{RESET} {ran:>9}  {_pad(name, 30)}  {sn.agent}{here}"))
     procs = descendants(table=table)
     probe = quota_probe_pids(procs)
-    if procs:
-        cols = shutil.get_terminal_size((80, 24)).columns
-        room = max(8, cols - 56)  # 2 + pid 7 + 2 + elapsed 9 + 2 + chat 30 + 2 = 54, one spare column
-        print(f"  {BOLD}processes ({len(procs)}){RESET}  {C_MUTED}pid · running for · chat · command{RESET}")
-        for p in procs:
-            chat = "quota probe" if p.pid in probe else chat_name(owner_of.get(p.pid))
-            cmd = p.command if len(p.command) <= room else p.command[:room - 1] + "…"
-            print(f"  {C_MUTED}{p.pid:>7}  {p.elapsed:>9}  {chat[:30]:<30}  {cmd}{RESET}")
+    for p in procs:
+        chat = "quota probe" if p.pid in probe else chat_name(owner_of.get(p.pid))
+        rows.append((str(p.pid), f"{C_MUTED}{p.elapsed:>11}  {_pad(chat, 30)}  {p.command}{RESET}"))
+    note = f"{len(snaps)} working · {len(procs)} running" if snaps else "no chat is working"
+    print(screen("Processes", rows, note=note, hint="/ps stop <pid> ends one" if procs else ""))
     return CommandResult()
 
 
@@ -429,17 +436,13 @@ def _cmd_effort(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/help", "/?")
 def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
-    from rat.commands.table import DEFAULT_HELP, HELP_KEYS
+    from rat.commands.table import DEFAULT_HELP, EDIT_KEYS, HELP_KEYS
+    from rat.ui.layout import screen
 
-    from rat.ui.theme import _pad, _vis_len
-
-    width = max(_vis_len(k) for k, _ in DEFAULT_HELP)
-    print()
-    for key, desc in DEFAULT_HELP:
-        print(f"  {C_ACCENT}{_pad(key, width)}{RESET} {C_MUTED}{desc}{RESET}")
     keys = " · ".join(f"{C_ACCENT}{k}{RESET}{C_MUTED} {d}" for k, d in HELP_KEYS)
-    print(f"\n  {C_MUTED}{keys}{RESET}")
-    print(f"  {C_MUTED}/help all lists all {len(SLASH_COMMANDS)} commands · /status for quotas{RESET}")
+    rows = [(k, f"{C_MUTED}{d}{RESET}") for k, d in DEFAULT_HELP]
+    rows += [("", ""), ("", f"{C_MUTED}{keys}{RESET}"), ("", f"{C_MUTED}{EDIT_KEYS}{RESET}")]
+    print(screen("Help", rows, hint=f"/help all lists all {len(SLASH_COMMANDS)} commands · /status for quotas"))
     return CommandResult()
 
 
@@ -465,7 +468,7 @@ def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"  {C_ACCENT}{cmd:<12}{RESET} {C_MUTED}{desc}{RESET}")
     print(f"{C_MUTED}  !<cmd>       run shell command inline (!git status, !pytest){RESET}")
     print(f"{C_MUTED}  @file        attach file contents (Tab completes repo files){RESET}")
-    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^X^E $EDITOR · ^J newline · ^A ^E ^P ^N ^F ^G as in your shell{RESET}")
+    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^X^E $EDITOR · ^J newline · ^A ^E ^P ^N ^F ^G ^X ^T as in your shell{RESET}")
     return CommandResult()
 
 
@@ -581,9 +584,13 @@ def _cmd_settings(line: str, ctx: CommandContext) -> CommandResult | None:
         ("auto-continue", f"{rounds} rounds" if rounds else "off", "RAT_AUTO_CONTINUE"),
         ("notify", _notify_summary(getattr(ctx.sessions, "state", None)), "/notify"),
     ]
-    print(f"{BOLD}  settings · this chat{RESET}")
-    for name, value, where in rows:
-        print(f"  {C_ACCENT}{name:<14}{RESET} {value}  {C_MUTED}← {where}{RESET}")
+    from rat.ui.blocks import _fit_plain
+    from rat.ui.layout import screen
+
+    # a long value is cut, never the command that changes it
+    room = shutil.get_terminal_size((100, 24)).columns - 1 - 4 - max(len(n) for n, _, _ in rows)
+    print(screen("Settings", [(name, f"{_fit_plain(value, max(8, room - len(where) - 4))}  {C_MUTED}← {where}{RESET}")
+                              for name, value, where in rows], note="this chat"))
     return CommandResult()
 
 

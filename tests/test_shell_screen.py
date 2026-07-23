@@ -50,23 +50,35 @@ def test_other_chats_are_counted_in_words_needs_you_first():
 
 
 def test_prompt_names_the_chat():
-    # Was mode·effort only; the user lost track of which chat they were typing into (control-room design, goal 1).
-    assert plain(prompt_label("tool-lm", "login fix", "auto", "medium", key="k")) == "tool-lm · login fix ❯ "
+    # The project moved to the dock (calm-turns design): "project · title" took 38 of 80 columns.
+    assert plain(prompt_label("login fix", "auto", "medium", key="k")) == "login fix ❯ "
 
 
 def test_prompt_shows_mode_and_effort_only_when_not_default():
-    assert plain(prompt_label("tool-lm", "login fix", "plan", "medium", key="k")) == "plan · tool-lm · login fix ❯ "
-    assert plain(prompt_label("tool-lm", "login fix", "auto", "high", key="k")) == "auto·high · tool-lm · login fix ❯ "
-    assert plain(prompt_label("tool-lm", "login fix", "build", "", key="k")) == "build · tool-lm · login fix ❯ "
+    assert plain(prompt_label("login fix", "plan", "medium", key="k")) == "plan · login fix ❯ "
+    assert plain(prompt_label("login fix", "auto", "high", key="k")) == "auto·high · login fix ❯ "
+    assert plain(prompt_label("login fix", "build", "", key="k")) == "build · login fix ❯ "
 
 
 def test_prompt_name_is_clipped_by_columns():
     long_vn = "sửa lỗi đăng nhập khi người dùng đổi mật khẩu rồi quay lại trang chủ ngay"
-    out = plain(prompt_label("recursive-agentic-tasking-harness", long_vn, "auto", "medium", key="k"))
-    assert dock._vis_len(out) <= 32 and out.endswith(" ❯ ")
-    assert "sửa lỗi" in out  # the chat title keeps room; the project name gives way first
-    wide = plain(prompt_label("p", "中文标题" * 10, "auto", "medium", key="k"))
-    assert dock._vis_len(wide) <= 32
+    out = plain(prompt_label(long_vn, "auto", "medium", key="k"))
+    assert dock._vis_len(out) <= 32 and out.endswith(" ❯ ") and "sửa lỗi" in out
+    assert dock._vis_len(plain(prompt_label("中文标题" * 10, "auto", "medium", key="k"))) <= 32
+
+
+def test_dock_starts_with_the_project_and_still_fits_with_an_alert():
+    parts = [("project", "tool-lm"), ("ctx", "62k of 180k"), ("quota", QUOTA)]
+    assert plain(dock.dock_line(parts, 80)).startswith(" tool-lm │ 62k of 180k │ claude")
+    line = plain(dock.dock_line([("project", "recursive-agentic…"), ("alert", ALERT), ("chats", CHATS),
+                                 ("ctx", CTX), ("quota", QUOTA)], 80))
+    assert dock._vis_len(line) <= 79 and "Chat is repeating" in line and "7d ~81%" in line
+
+
+def test_compact_context_says_used_of_cap_without_the_cache():
+    h = SimpleNamespace(token_cap=180_000, turns=3, level="ok", tokens_exact=True, last_tokens=62_000,
+                        est_turns_left=None, cache_hit_pct=97, syndrome="healthy", score=100)
+    assert plain(dock._dock_context_row(h, compact=True)) == "62k of 180k"
 
 
 def test_each_chat_keeps_its_colour():
@@ -74,7 +86,7 @@ def test_each_chat_keeps_its_colour():
 
     assert chat_colour("proj_1:c-a") == chat_colour("proj_1:c-a")
     assert len({chat_colour(f"p:c-{i}") for i in range(40)}) > 1
-    assert chat_colour("proj_1:c-a") in prompt_label("p", "t", "auto", "medium", key="proj_1:c-a")
+    assert chat_colour("proj_1:c-a") in prompt_label("t", "auto", "medium", key="proj_1:c-a")
 
 
 def test_terminal_title_starts_with_the_chat():
@@ -105,7 +117,7 @@ def test_input_takes_only_its_own_lines_until_a_menu_opens():
 def test_placeholder_never_wraps_after_a_long_prompt():
     from rat.ui.prompter import fit_placeholder
 
-    label = prompt_label("demo", "fix the login test", "build", "", key="k")
+    label = prompt_label("fix the login test", "build", "", key="k")
     tip = fit_placeholder("Ask anything · / commands · @ file · ⇧Tab mode", label, 80)
     assert dock._vis_len(label) + dock._vis_len(tip) <= 79
     assert plain(tip).startswith("Ask anything")

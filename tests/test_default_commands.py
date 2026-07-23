@@ -28,7 +28,7 @@ def test_plain_help_prints_the_ten_and_the_keys_and_fits_80_columns(capsys):
 
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
     rows = [x for x in plain.splitlines() if x.strip()]
-    assert [r.split()[0] for r in rows[:10]] == TEN
+    assert [r.split()[0] for r in rows[1:11]] == TEN  # row 0 is the title
     assert all(_vis_len(r) < 80 for r in rows), [r for r in rows if _vis_len(r) >= 80]
     assert all(k in plain for k, _ in HELP_KEYS)
     assert f"/help all lists all {len(SLASH_COMMANDS)} commands" in plain

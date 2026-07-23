@@ -1,6 +1,6 @@
 """The quota screen: per pool, what is left, when each window reopens, and how long a blocked pool takes to recover.
 
-Pure data in, text out. `build_quota_report` reads the caches through the store; `render_quota_screen` formats them.
+Pure data in, text out. `build_quota_report` reads the caches through the store; `quota_lines` formats them.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from rat.config import WakeupConfig
 from rat.lanes import LANES, quota_pool
 from rat.store import WorkspaceStore
-from rat.style import BOLD, C_BRIGHT, C_DANGER, C_ERROR, C_MUTED, C_OK, C_RULE, C_WARN, RESET
+from rat.style import BOLD, C_BRIGHT, C_DANGER, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
 POOLS: tuple[str, ...] = ("claude", "agy-claude", "agy-gemini")
 POOL_TITLES: dict[str, str] = {
@@ -214,15 +214,11 @@ def _pool_block(p: PoolQuota) -> list[str]:
     return lines
 
 
-def render_quota_screen(pools: list[PoolQuota], credits: int | None = None) -> str:
-    rule = f"{C_RULE}{'─' * 64}{RESET}"
-    lines = [f"{BOLD}{C_BRIGHT}Quota{RESET}", _summary(pools), rule]
-    for i, p in enumerate(pools):
-        if i:
-            lines.append("")
-        lines.extend(_pool_block(p))
-    lines.append(rule)
+def quota_lines(pools: list[PoolQuota], credits: int | None = None) -> tuple[str, list[str]]:
+    """(summary, lines) for /quota; rat.commands.cmd_settings puts them in the shared layout."""
+    lines: list[str] = []
+    for p in pools:
+        lines += ["", *_pool_block(p)]
     if credits is not None:
-        lines.append(f"{C_MUTED}AI credits left:{RESET} {BOLD}{credits:,}{RESET} {C_MUTED}(used once Antigravity is at 0%){RESET}")
-    lines.append(f"{C_MUTED}/quota sync · /quota <lane> <7d%> [5h%] · /quota credits <n>{RESET}")
-    return "\n".join(lines)
+        lines += ["", f"{C_MUTED}AI credits left:{RESET} {BOLD}{credits:,}{RESET} {C_MUTED}(used once Antigravity is at 0%){RESET}"]
+    return _summary(pools), [*lines, ""]

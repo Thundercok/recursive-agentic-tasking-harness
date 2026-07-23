@@ -117,7 +117,7 @@ def test_card_action_aliases_do_not_collide_with_agent(env_ctx: CommandContext) 
     res = AgentResult(stdout="ok", stderr="", exit_code=0, diff=diff, agent_name="claude", tokens=2000, wall_seconds=1.2)
     out = TurnOutcome("t1", res, VerificationReport(status="verified"), env_ctx.cwd / "raw.json", "ok", worktree_path=env_ctx.cwd / "wt")
     footer = format_turn_footer(out, width=100)
-    assert "/o" in footer and "/d" in footer and "/u" in footer and "/ap" in footer
+    assert "/diff" in footer and "/undo" in footer and "/apply" in footer
 
 
 # ── Step 3: Mid-turn stop & steer vs queue + Claude stream-json input ─────────

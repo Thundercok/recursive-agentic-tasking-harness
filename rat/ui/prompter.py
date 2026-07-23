@@ -21,24 +21,21 @@ from rat.ui.blocks import _fit_plain
 from rat.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES, _vis_len, chat_colour
 from rat.style import BOLD, C_FAINT, RESET
 
-PROMPT_NAME_COLS = 28  # "project · chat title" together; the typed line keeps the rest
+PROMPT_NAME_COLS = 28  # the chat title; the typed line keeps the rest
 _DEFAULT = SessionConfig()
 
 
-def prompt_label(project: str, title: str, mode: str, effort: str | None, *, key: str) -> str:
-    """'tool-lm · login fix ❯ ': the chat you are typing into, its title in the chat's own colour. Mode and effort
-    come first only when they are not the defaults ('plan · …', 'auto·high · …')."""
-    title = " ".join(title.split()) or "new chat"
-    title = _fit_plain(title, min(_vis_len(title), max(16, PROMPT_NAME_COLS - _vis_len(project) - 3)))
-    room = PROMPT_NAME_COLS - _vis_len(title) - 3
-    proj = f"{C_MUTED}{_fit_plain(project, room)} · {RESET}" if room >= 4 and project else ""
+def prompt_label(title: str, mode: str, effort: str | None, *, key: str) -> str:
+    """'login fix ❯ ': the chat you are typing into, in the chat's own colour. The project is first on the dock line.
+    Mode and effort come first only when they are not the defaults ('plan · …', 'auto·high · …')."""
+    title = _fit_plain(" ".join(title.split()) or "new chat", PROMPT_NAME_COLS)
     head = ""
     if effort and effort != _DEFAULT.effort:
         head = f"{MODE_STYLES.get(mode, C_OK)}{mode}·{effort}{RESET}{C_MUTED} · {RESET}"
     elif mode != _DEFAULT.mode:
         head = f"{MODE_STYLES.get(mode, C_OK)}{mode}{RESET}{C_MUTED} · {RESET}"
     col = chat_colour(key)
-    return f"{head}{proj}{col}{title}{RESET} {col}{BOLD}❯{RESET} "
+    return f"{head}{col}{title}{RESET} {col}{BOLD}❯{RESET} "
 
 
 def fit_placeholder(text: str, label: str, cols: int) -> str:
@@ -50,7 +47,8 @@ def hug_input(session) -> None:
     """Keep the dock right under the input line. prompt_toolkit lets the input window grow to the bottom of the
     screen and reserves 8 rows for the menu whenever completion is on, so a fresh shell drew the prompt at the top,
     a dozen blank rows, then the dock at the bottom. Now the input takes only its own lines, plus room for the menu
-    while a menu is open."""
+    while a menu is open. The last draw, after Enter, gives that room back: it stays in the scrollback, and left 8
+    blank rows above the output of a command picked from the menu."""
     from prompt_toolkit.filters import to_filter
     from prompt_toolkit.layout.controls import BufferControl
     from prompt_toolkit.layout.dimension import Dimension
@@ -59,7 +57,8 @@ def hug_input(session) -> None:
     for win in session.layout.find_all_windows():
         if isinstance(win.content, BufferControl) and win.content.buffer is buf:
             win.dont_extend_height = to_filter(True)
-            win.height = lambda: Dimension(min=session.reserve_space_for_menu) if buf.complete_state else Dimension()
+            win.height = lambda: (Dimension(min=session.reserve_space_for_menu)
+                                  if buf.complete_state and not session.app.is_done else Dimension())
 
 
 def _safe_history(path: str):
@@ -244,7 +243,7 @@ class TerminalPrompter:
 
         def _label() -> str:
             cfg = self.sessions.get_config(self._active_project, chat_id)
-            return prompt_label(self._active_project.name, chat_title, cfg.mode, cfg.effort, key=skey)
+            return prompt_label(chat_title, cfg.mode, cfg.effort, key=skey)
 
         def _prompt_ansi() -> ANSI:
             run = dock.running_line(self.runtime, skey, shutil.get_terminal_size((100, 24)).columns) \

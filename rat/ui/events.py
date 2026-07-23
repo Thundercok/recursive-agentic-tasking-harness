@@ -79,9 +79,9 @@ class ShellEventView:
         self.pending_ask: dict[str, Ask] = {}
         # Sessions whose streamed reply is inside an <ask> block right now (hidden until the box).
         self.in_ask: dict[str, bool] = {}
-        # Active lane/model for the current turn, so streamed replies get "◆ answered by" before the first block.
+        # Active lane/model for the current turn, and the one that wrote its last block: "◆ answered by" marks a change.
         self.stream_route: dict[str, tuple[str, str]] = {}
-        self.label_emitted: set[str] = set()
+        self.answered_by: dict[str, tuple[str, str]] = {}
         self.task_activity: dict[str, dict[str, TaskEvent]] = self._load_task_activity()
         self.task_history: dict[str, dict[str, dict]] = self._load_task_history()
 
@@ -215,7 +215,7 @@ class ShellEventView:
                 self.pending_ask.pop(ev.session_key, None)
                 self.in_ask.pop(ev.session_key, None)
                 self.__dict__.setdefault("stream_route", {}).pop(ev.session_key, None)
-                self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
+                self.__dict__.setdefault("answered_by", {}).pop(ev.session_key, None)
                 msg = "\n" + format_turn_marker(ev.prompt, queued=ev.from_queue)
                 self._record(ev.session_key, msg)
                 if is_active:
@@ -270,7 +270,6 @@ class ShellEventView:
                 if routes.get(ev.session_key) != new_route:
                     self._flush_held(ev.session_key, is_active, write_fn)
                     routes[ev.session_key] = new_route
-                    self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
 
             elif isinstance(ev, AutoContinueEvent):
                 self._flush_held(ev.session_key, is_active, write_fn)
@@ -308,7 +307,7 @@ class ShellEventView:
                 self.live_run_open.discard(ev.session_key)
                 self.in_ask.pop(ev.session_key, None)
                 self.__dict__.setdefault("stream_route", {}).pop(ev.session_key, None)
-                self.__dict__.setdefault("label_emitted", set()).discard(ev.session_key)
+                self.__dict__.setdefault("answered_by", {}).pop(ev.session_key, None)
                 self._set_pending_ask(ev)
                 started = self.turn_started.pop(ev.session_key, None)
                 duration = time.time() - started if started is not None else None
@@ -413,14 +412,14 @@ class ShellEventView:
         self.live_run_open.discard(skey)
         rendered = render_markdown_ansi(markdown_text, cwd=self.__dict__.get("session_cwd", {}).get(skey))
         if rendered:
+            # The footer names the model. Say it here only when another model already wrote part of this turn.
             route = self.__dict__.setdefault("stream_route", {}).get(skey)
-            emitted = self.__dict__.setdefault("label_emitted", set())
+            answered = self.__dict__.setdefault("answered_by", {})
             label = ""
-            if route and skey not in emitted:
-                who = " · ".join(x for x in route if x)
-                if who:
-                    label = f"\n{C_MUTED}◆ answered by {who}{RESET}"
-                    emitted.add(skey)
+            if route:
+                if answered.get(skey, route) != route:
+                    label = f"\n{C_MUTED}◆ answered by {' · '.join(x for x in route if x)}{RESET}"
+                answered[skey] = route
             prefix = f"  {C_RULE}╰─{RESET}\n" if was_live else ""
             block = f"{prefix}{label}\n{rendered}"
             self._record(skey, block)
@@ -488,8 +487,6 @@ class ShellEventView:
         is_cap_stop = out.result.stopped_reason == "turn_cap"
         if not ev.had_streamed_output:
             if body:
-                who = " · ".join(x for x in (out.result.agent_name, out.model) if x)
-                write_fn(f"\n{C_MUTED}◆ answered by {who}{RESET}")
                 write_fn(f"\n{render_markdown_ansi(body, cwd=ev.project_dir)}")
             elif not ask and not is_cap_stop and out.result.stderr.strip():
                 write_fn(f"{C_ERROR}{out.result.stderr.strip()}{RESET}")

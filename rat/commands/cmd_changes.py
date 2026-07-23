@@ -182,18 +182,22 @@ def _raw_output_tail(path, n: int = 8) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip()][-n:]
 
 
+def _run_row(turn, ctx: CommandContext):
+    """The run log row of this turn, or None."""
+    from rat.runlog import read_entries
+
+    if not turn.raw_path or not ctx.engine.cfg.runlog_file.exists():
+        return None
+    return next((e for e in reversed(read_entries(ctx.engine.cfg.runlog_file)) if turn.raw_path in e.raw_log_paths), None)
+
+
 def _why_without_claims(turn, ctx: CommandContext) -> None:
     """One screen for a turn with no listed claim: the reason, the evidence, one fix."""
     from pathlib import Path
 
-    from rat.runlog import read_entries
-
     verdict = turn.verdict if turn else ""
     if "rejected" in verdict:
-        row = None
-        if turn.raw_path and ctx.engine.cfg.runlog_file.exists():
-            row = next((e for e in reversed(read_entries(ctx.engine.cfg.runlog_file))
-                        if turn.raw_path in e.raw_log_paths), None)
+        row = _run_row(turn, ctx)
         reason = (row.reject_reason if row else "") or ""
         cap = float((row.budget or {}).get("max_seconds") or 0) if row else 0.0
         fix = "/replay"
@@ -228,6 +232,28 @@ def _why_without_claims(turn, ctx: CommandContext) -> None:
         print(f"{C_MUTED}  no unverified claims in the last turn{RESET}")
 
 
+def _why_details(turn, ctx: CommandContext) -> None:
+    """What the turn's footer leaves out: tokens, cache, the routing reason and every blocked action."""
+    if turn is None:
+        return
+    row = _run_row(turn, ctx)
+    if turn.check_passed is False:
+        print(f"{C_WARN}  project check failed{RESET} {C_MUTED}→ /check last{RESET}")
+    for d in turn.denied:
+        target = " ".join(str(d.get("target") or f"{d.get('action', 'tool')} (target not reported)").split())
+        print(f"{C_ERROR}  × blocked: {target}{RESET} {C_MUTED}→ /allow{RESET}")
+    ran = " · ".join(x for x in (turn.agent, turn.model, f"{row.seconds:.0f}s" if row else "") if x)
+    print(f"{C_MUTED}  ran on   {ran}{RESET}")
+    if turn.tokens:
+        cached = f" · {min(100, 100 * (turn.cache_read_tokens or 0) // turn.tokens)}% cached" if turn.cache_read_tokens else ""
+        used = f"{turn.tokens / 1000:.1f}k" if turn.tokens < 10_000 else f"{turn.tokens // 1000}k"
+        print(f"{C_MUTED}  tokens   {used}{cached}{RESET}")
+    if row and row.route_reason:
+        print(f"{C_MUTED}  routed   {row.route_reason}{RESET}")
+    if row and row.context_action:
+        print(f"{C_MUTED}  context  {row.context_action}{RESET}")
+
+
 @command("/why")
 def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
@@ -239,6 +265,7 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
     claims = last[-1].unsupported_claims if last else []
     if not claims:
         _why_without_claims(last[-1] if last else None, ctx)
+        _why_details(last[-1] if last else None, ctx)
         return CommandResult()
     for n, u in enumerate(claims, start=1):
         reason, sep, claim = u.partition(": ")
@@ -251,6 +278,8 @@ def _cmd_why(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"  {C_MUTED}{meaning}{RESET}")
         print(render_markdown_ansi(claim.strip()))
         print(f"  {C_MUTED}→ {fix}{RESET}")
+    print()
+    _why_details(last[-1], ctx)
     return CommandResult()
 
 

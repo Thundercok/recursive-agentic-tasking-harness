@@ -22,6 +22,7 @@ from rat.ui.theme import (
     C_TEXT,
     C_WARN,
     _fit,
+    _format_duration,
     _vis_len,
 )
 from rat.style import BOLD, RESET
@@ -128,7 +129,7 @@ def format_live_tool_line(ev: ToolEvent, width: int) -> str:
     return f"{_GUTTER}{head}{det}{stat_suffix}"
 
 
-_CARD_MAX_FILES = 4
+_DEFAULT_EFFORT = SessionConfig().effort
 
 
 def _fit_plain(text: str, room: int) -> str:
@@ -172,129 +173,137 @@ def where_label(worktree_path: Path | None, limit_cols: int) -> str:
     return f"worktree {shown} · not applied"
 
 
-def format_turn_footer(out: TurnOutcome, width: int | None = None,
-                       prev: tuple[str, str, str] | None = None) -> str:
-    """End-of-turn card: verdict and cost, numbered changed files, evidence, and the hints that apply.
+def _took(secs: float) -> str:
+    return f"{secs:.0f}s" if 10 <= secs < 60 else _format_duration(secs)
 
-    A turn that changed nothing and raised nothing stays one quiet line.
-    """
-    cols = width or shutil.get_terminal_size((100, 24)).columns
-    room = max(30, min(cols, 110) - 6)
-    res = out.result
-    capped = res.stopped_reason == "turn_cap"
-    ic = (
-        f"{C_MUTED}⏸{RESET}"  # paused at the cap: cut off, not wrong
-        if capped
-        else f"{C_OK}✓{RESET}"
-        if out.verdict.status == "verified"
-        else (f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}")
-    )
-    if out.escalated_from:
-        tag = f" {C_WARN}(escalated: {out.escalated_from} -> {res.agent_name}){RESET}"
-    elif out.triaged_local:
-        tag = f" {C_MUTED}(local){RESET}"
-    else:
-        tag = f" · {res.tokens // 1000}k tok" if res.tokens else ""
-    ca_tag = ""
-    if res.cache_read_tokens > 0 and res.tokens:
-        ca_pct = min(100, int((res.cache_read_tokens / max(1, res.tokens)) * 100))
-        if ca_pct >= 10:
-            ca_tag = f" · {C_OK}{ca_pct}% cached{RESET}"
-    who = " · ".join(x for x in (res.agent_name, out.model, out.effort) if x)
-    why = f" {C_MUTED}({_fit_plain(out.route_reason, 50)}){RESET}" if out.route_reason and not out.route_reason.startswith("pinned") else ""
-    now = (res.agent_name, out.model, out.effort)
-    moved = f" {C_WARN}⇄ was {' · '.join(x for x in prev if x)}{RESET}" if prev and prev != now and any(prev) else ""
-    head = f"{ic} {C_TEXT}{who} · {res.wall_seconds:.1f}s{tag}{RESET}{ca_tag}{moved}{why}"
 
-    rows: list[str] = []
-    hints: list[str] = []
+def _files_line(out: TurnOutcome, files: list[tuple[str, int, int]], width: int) -> str:
+    """`✎ 1 auth.py +12 -3 · 2 test_auth.py +8 · /diff /undo`: numbered for /open N, as many files as fit."""
+    binaries = diff_binary_paths(out.result.diff)
+    kinds = [file_kind(p) or ("binary" if p in binaries else "") for p, _, _ in files]
+    hints = "/diff /undo"
+    if any(kinds):  # no line diff to read: opening it is the way to look
+        hints = "/open " + hints
+    base = out.worktree_path if out.worktree_path is not None else (git_toplevel(Path.cwd()) or Path.cwd())
 
-    files = diff_file_stats(res.diff) if res.diff.strip() else []
-    if files:
-        _, ins, dels = diff_stats(res.diff)
-        loc = where_label(out.worktree_path, room - 50)
-        binaries = diff_binary_paths(res.diff)
-        count_txt = f"{len(files)} file{'s' if len(files) != 1 else ''}"
-        # no line counts at all (only binaries): leave +0 -0 out
-        stat_plain = f"+{ins} -{dels}  " if ins or dels else ""
-        stat_styled = f"{C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}  " if ins or dels else ""
-        plain_head = f"✎ {count_txt}  {stat_plain}· {loc}"
-        if _vis_len(plain_head) <= room:
-            rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{count_txt}{RESET}  "
-                        f"{stat_styled}{C_MUTED}· {loc}{RESET}")
-        else:  # location on its own row: the header row would overflow the card
-            rows.append(f"{C_WARN}✎{RESET} {C_TEXT}{count_txt}{RESET}"
-                        + (f"  {C_OK}+{ins}{RESET} {C_DANGER}-{dels}{RESET}" if ins or dels else ""))
-            rows.append(f"{C_MUTED}  {_fit_plain(loc, room - 2)}{RESET}")
-        base = out.worktree_path if out.worktree_path is not None else (git_toplevel(Path.cwd()) or Path.cwd())
-        name_w = min(max(_vis_len(p) for p, _, _ in files[:_CARD_MAX_FILES]), room - 16)
-        for n, (path, a, d) in enumerate(files[:_CARD_MAX_FILES], start=1):
-            kind = file_kind(path) or ("binary" if path in binaries else "")
-            if kind:  # no line diff to count: say what it is, not +0 -0
-                counts = f"{C_MUTED}{kind} · open to view{RESET}"
-            else:
-                counts = (f"{C_OK}+{a}{RESET}" if a else "") + (" " if a and d else "") + (f"{C_DANGER}-{d}{RESET}" if d else "")
-            shown_path = _fit_plain(path, name_w)  # long names truncate, so the +/- counts stay on the row
-            label = file_link(shown_path, base / path)  # click to open; pad by the visible width
-            pad = " " * max(0, name_w - _vis_len(shown_path))
-            rows.append(f"  {C_ACCENT}{n}{RESET} {C_TEXT}{label}{RESET}{pad}  {counts}")
-        if len(files) > _CARD_MAX_FILES:
-            rows.append(f"  {C_MUTED}+{len(files) - _CARD_MAX_FILES} more (/diff){RESET}")
-        hints += ["/open N" if len(files) > 1 else "/open", "/diff", "/undo"]
-        if out.worktree_path is not None:
-            hints.append("/apply")
+    def render(count: int, short: bool, name_cols: int | None = None, wt_cols: int = 24) -> str:
+        parts = []
+        for n, ((path, a, d), kind) in enumerate(list(zip(files, kinds))[:count], start=1):
+            name = Path(path).name if short else path
+            if name_cols is not None:
+                name = _fit_plain(name, name_cols)
+            stat = f"{C_MUTED}{kind}{RESET}" if kind else " ".join(
+                x for x in (f"{C_OK}+{a}{RESET}" if a else "", f"{C_DANGER}-{d}{RESET}" if d else "") if x)
+            parts.append(f"{C_ACCENT}{n}{RESET} {C_TEXT}{file_link(name, base / path)}{RESET}" + (f" {stat}" if stat else ""))
+        if count < len(files):
+            parts.append(f"{C_MUTED}+{len(files) - count} more{RESET}")
+        where = ""
+        if out.worktree_path is not None:  # not in the user's tree yet
+            where = (f"{_fit_plain(out.worktree_path.name, wt_cols)} " if wt_cols else "") + "not applied · /apply "
+        parts.append(f"{C_MUTED}{where}{hints}{RESET}")
+        return f"{C_WARN}✎{RESET} " + f" {C_MUTED}·{RESET} ".join(parts)
 
-    chk = out.verdict.check
-    if chk is not None:
-        if chk.passed:
-            rows.append(f"{C_OK}✓ check{RESET} {C_MUTED}{_fit_plain(chk.cmd, room - 20)} · {chk.seconds:.1f}s{RESET}")
-        else:
-            how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
-            tail = f" — {chk.last_line}" if chk.last_line else ""
-            rows.append(f"{C_DANGER}✕ check{RESET} {C_TEXT}{chk.cmd}{RESET} {C_MUTED}({how}){_fit_plain(tail, max(10, room - len(chk.cmd) - 20))}{RESET}")
-            hints.append("/check last")
+    for count, short in [(len(files), False)] + [(n, True) for n in range(len(files), 0, -1)]:
+        line = render(count, short)
+        if _vis_len(line) <= width:
+            return line
+    for wt_cols in (24, 12, 0):  # then the worktree's name gives way: /apply finds it without one
+        line = render(1, True, max(4, width - _vis_len(render(1, True, 1, wt_cols)) + 1), wt_cols)
+        if _vis_len(line) <= width:
+            return line
+    return _fit(line, width)
 
-    if capped:  # one row: a second "stopped at turn safety cap — send continue" row said the same thing again
-        why_cap = f" ({res.stopped_detail})" if res.stopped_detail else ""
-        rows.append(f"{C_MUTED}⏸ paused at safety cap{why_cap} · say{RESET} {C_TEXT}continue{RESET} {C_MUTED}to resume on a fresh thread{RESET}")
-    elif res.stopped_reason == "loop_guard":  # rat stopped it: say why, the bare ✕ looked like the agent failed
-        rows.append(f"{C_WARN}■ stopped by rat:{RESET} {C_MUTED}{res.stopped_detail or 'the agent repeated the same call'}"
-                    f" (RAT_CLAUDE_LOOP_LIMIT){RESET}")
-    claims = out.verdict.unsupported_claims
-    if len(claims) == 1:
-        rows.append(f"{C_WARN}! unverified:{RESET} {C_MUTED}{_fit_plain(_short_unverified(claims[0]), room - 14)}{RESET}")
-    elif claims:  # one line; /why lists them
-        rows.append(f"{C_WARN}! {len(claims)} unverified claims{RESET}")
-    if out.verdict.unsupported_claims:
-        hints.append("/why")
-    elif out.verdict.status != "verified" and (chk is None or chk.passed) and res.stopped_reason != "turn_cap":
-        rows.append(f"{C_WARN}! {_fit_plain(out.verdict.summary, room - 4)}{RESET}")
 
+def _notices(out: TurnOutcome, listed: set[str]) -> list[tuple[str, str, str, str]]:
+    """What failed, was blocked or needs you, most urgent first: (colour, head, detail, command)."""
     from rat.permissions import parse_denials
 
+    res, chk = out.result, out.verdict.check
+    capped = res.stopped_reason == "turn_cap"
+    rows: list[tuple[str, str, str, str]] = []
+    if chk is not None and not chk.passed:
+        how = "timed out" if chk.timed_out else f"exit {chk.exit_code}"
+        rows.append((C_DANGER, f"✕ check failed ({how}):", chk.cmd + (f" — {chk.last_line}" if chk.last_line else ""), "/check last"))
+    if res.stopped_reason == "loop_guard":  # rat stopped it: say why, a bare ✕ looked like the agent failed
+        rows.append((C_WARN, "■ stopped by rat:", f"{res.stopped_detail or 'the agent repeated the same call'} (RAT_CLAUDE_LOOP_LIMIT)", ""))
+    if capped:
+        rows.append((C_WARN, "⏸", "paused at safety cap" + (f" ({res.stopped_detail})" if res.stopped_detail else ""), "say continue"))
     denials = parse_denials(res.stdout or "")
-    for d in denials:
-        rows.append(f"{C_DANGER}× blocked:{RESET} {C_TEXT}{_fit_plain(' '.join(d.label().split()), room - 12)}{RESET}")
     if denials:
-        hints.append("/allow")
+        more = f" (+{len(denials) - 1})" if len(denials) > 1 else ""
+        rows.append((C_DANGER, "× blocked:", " ".join(denials[0].label().split()) + more, "/allow"))
+    claims = out.verdict.unsupported_claims
+    if len(claims) == 1:
+        rows.append((C_WARN, "! unverified:", _short_unverified(claims[0]), "/why"))
+    elif claims:
+        rows.append((C_WARN, "!", f"{len(claims)} unverified claims", "/why"))
+    elif out.verdict.status != "verified" and (chk is None or chk.passed) and not capped:
+        rows.append((C_WARN, "!", out.verdict.summary, "/why"))
+    asks = _reply_asks(out.response_text or "", listed)
+    if asks:
+        rows.append((C_ACCENT, "→ reply asks for:", asks, "/do"))
+    if "escalation" in out.epistemic_note and not out.escalated_from:
+        rows.append((C_WARN, "!", out.epistemic_note, ""))
     if out.rotated_from_tokens:
         why = out.context_reason or f"old one hit {out.rotated_from_tokens // 1000}k tokens (RAT_ROTATE_TOKENS)"
-        rows.append(f"{C_WARN}↻{RESET} {C_TEXT}fresh agent chat: {why}{RESET}")
+        rows.append((C_WARN, "↻ fresh agent chat:", why, ""))
     elif out.context_action == "isolate_subchat" and out.context_reason:
-        rows.append(f"{C_MUTED}↳ {out.context_reason}{RESET}")
-        hints.append("/sub")
-    if "escalation" in out.epistemic_note and not out.escalated_from:
-        rows.append(f"{C_WARN}! {out.epistemic_note}{RESET}")
+        rows.append((C_MUTED, "↳", out.context_reason, "/sub"))
+    return rows
 
-    asks = _reply_asks(out.response_text or "", {p for p, _, _ in files})
-    if asks:
-        rows.append(f"{C_ACCENT}→{RESET} {C_TEXT}reply asks for: {_fit_plain(asks, room - 20)}{RESET}")
-        hints.append("/do")
 
-    if not rows:
-        return f"  {head}"
-    bar = f"{C_RULE}│{RESET}"
-    lines = [f"  {C_RULE}╭─{RESET} {head}"] + [f"  {bar} {r}" for r in rows]
-    tail_hint = f" {C_MUTED}{' · '.join(hints)}{RESET}" if hints else ""
-    lines.append(f"  {C_RULE}╰─{RESET}{tail_hint}")
+def _notice_line(rows: list[tuple[str, str, str, str]], width: int) -> str:
+    """The first notice in full, the others whole while they fit, then `+N more` with their commands, so
+    nothing that needs you is hidden."""
+    def styled(row: tuple[str, str, str, str], detail: str) -> str:
+        col, head, _, cmd = row
+        return f"{col}{head}{RESET} {C_TEXT}{detail}{RESET}" + (f" {C_MUTED}· {cmd}{RESET}" if cmd else "")
+
+    def rest(shown: int) -> str:
+        cmds = " ".join(dict.fromkeys(r[3] for r in rows[shown:] if r[3])) or "/why"
+        return f" {C_MUTED}· +{len(rows) - shown} more {cmds}{RESET}" if shown < len(rows) else ""
+
+    details = [" ".join(d.split()) for _, _, d, _ in rows]
+    for count in range(len(rows), 0, -1):
+        line = f" {C_MUTED}·{RESET} ".join(styled(r, d) for r, d in zip(rows[:count], details)) + rest(count)
+        if _vis_len(line) <= width:
+            return line
+    tail = rest(1)
+    room = width - _vis_len(styled(rows[0], "")) - _vis_len(tail)
+    return _fit(styled(rows[0], _fit_plain(details[0], max(8, room))) + tail, width)
+
+
+def format_turn_footer(out: TurnOutcome, width: int | None = None,
+                       prev: tuple[str, str, str] | None = None) -> str:
+    """The end of a turn: a verdict line, a files line, and one notice line only when something needs you.
+
+    Tokens, cache and the routing reason are in /why.
+    """
+    cols = min(width or shutil.get_terminal_size((100, 24)).columns, 110) - 1
+    res = out.result
+    chk = out.verdict.check
+    if res.stopped_reason == "turn_cap":
+        icon = f"{C_MUTED}⏸{RESET}"  # paused at the cap: cut off, not wrong
+    elif out.verdict.status == "verified":
+        icon = f"{C_OK}✓{RESET}"
+    else:
+        icon = f"{C_WARN}◐{RESET}" if out.verdict.status == "low" else f"{C_DANGER}✕{RESET}"
+    effort = out.effort if out.effort != _DEFAULT_EFFORT else ""
+    head = " · ".join(x for x in (res.agent_name, out.model, effort, _took(res.wall_seconds)) if x)
+    line = f"{icon} {C_TEXT}{head}{RESET}"
+    if chk is not None and chk.passed:
+        line += f"{C_TEXT} · {C_OK}check passed{RESET}"
+    if out.escalated_from:
+        line += f" {C_WARN}(escalated from {out.escalated_from}){RESET}"
+    elif out.triaged_local:
+        line += f" {C_MUTED}(local){RESET}"
+    if prev and any(prev) and prev != (res.agent_name, out.model, out.effort):
+        line += f" {C_WARN}⇄ was {' · '.join(x for x in prev if x)}{RESET}"
+    lines = [_fit(line, cols)]
+    files = diff_file_stats(res.diff) if res.diff.strip() else []
+    if files:
+        lines.append(_files_line(out, files, cols))
+    notices = _notices(out, {p for p, _, _ in files})
+    if notices:
+        lines.append(_notice_line(notices, cols))
     return "\n".join(lines)

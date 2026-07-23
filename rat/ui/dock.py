@@ -234,12 +234,12 @@ def _budget_alert(engine: WakeupEngine, cwd: Path, chat_id: str) -> str:
 
 COMPACT_COLS = 120  # below this width the dock drops the context bar (text stays)
 _SEP1 = f" {C_RULE}│{RESET} "  # between the parts of the one-line dock
-_DROP_FIRST = ("route", "ctx", "chats")  # when the line is too long, these go, in this order; quota and alerts stay
+_DROP_FIRST = ("route", "ctx", "project", "chats")  # when the line is too long, these go, in this order; quota and alerts stay
 
 
 def dock_line(parts: list[tuple[str, str]], cols: int) -> str:
     """The whole compact dock: one line, at most `cols - 1` wide. `parts` are (kind, text) in display order; kinds
-    are alert, branch, chats, route, ctx, quota. Too long: drop route, then ctx, then chats; an alert is clipped so
+    are project, alert, branch, chats, route, ctx, quota. Too long: drop route, ctx, project, then chats; an alert is clipped so
     the quota still shows."""
     keep = [(k, v.strip()) for k, v in parts if v and v.strip()]
     width = cols - 2
@@ -251,7 +251,7 @@ def dock_line(parts: list[tuple[str, str]], cols: int) -> str:
         if total() <= width:
             break
         keep = [(k, v) for k, v in keep if k != kind]
-    if total() > width and keep and keep[0][0] == "alert":
+    if total() > width and keep and keep[0][0] == "alert":  # the project, the only part before it, is gone by now
         rest = _vis_len(_SEP1.join(v for _, v in keep[1:])) + 3 if len(keep) > 1 else 0
         keep[0] = ("alert", _fit(keep[0][1], max(16, width - rest)))
     return _fit(" " + _SEP1.join(v for _, v in keep), cols - 1)
@@ -430,7 +430,7 @@ def _format_toolbar(
         alert = alerts[0] + (f" {C_MUTED}+{len(alerts) - 1}{RESET}" if len(alerts) > 1 else "") if alerts else ""
         branch = _read_git_branch(cwd)  # only off main: the shell already warns there, and it must not scroll away
         off_main = f"{C_WARN}{BOLD}⎇ {branch} !{RESET}" if branch and branch not in ("main", "master") else ""
-        line = dock_line([("alert", alert), ("branch", off_main), ("chats", chats),
+        line = dock_line([("project", f"{C_MUTED}{_clip(cwd.name, 18)}{RESET}"), ("alert", alert), ("branch", off_main), ("chats", chats),
                           ("route", route_segment(eff_agent, model)),
                           ("ctx", ctx_row), ("quota", quota_text)], cols)
         if runtime is not None and not live_steps_enabled():
@@ -602,7 +602,8 @@ def _dock_context_row(health, compact: bool = False) -> str:
     col = C_DANGER if health.level == "rot" else (C_WARN if health.level == "drifting" else C_OK)
     if health.tokens_exact:
         bar = "" if compact else _bar(health.last_tokens / max(1, health.token_cap), col)
-        used = f"{C_MUTED}ctx{RESET} {C_TEXT}{_k(health.last_tokens)}/{cap_k}{RESET}"
+        used = (f"{C_TEXT}{_k(health.last_tokens)}{RESET} {C_MUTED}of {cap_k}{RESET}" if compact
+                else f"{C_MUTED}ctx{RESET} {C_TEXT}{_k(health.last_tokens)}/{cap_k}{RESET}")
     else:  # this agent does not report its context size; a guess would mislead
         bar = ""
         used = f"{C_MUTED}ctx size not reported{RESET}"
@@ -614,7 +615,7 @@ def _dock_context_row(health, compact: bool = False) -> str:
     elif health.level == "drifting":  # rot gets its own alert line, so it is not repeated here
         label = _HEALTH_WORDS.get(health.syndrome if health.syndrome != "healthy" else health.level, health.level)
         tail = f"  {C_MUTED}·{RESET} {col}health {health.score}% {label}{RESET}"
-    cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if getattr(health, "cache_hit_pct", 0) >= 20 else ""
+    cache = f"  {C_MUTED}· cache {health.cache_hit_pct}%{RESET}" if not compact and getattr(health, "cache_hit_pct", 0) >= 20 else ""
     return f"{bar + ' ' if bar else ''}{used}{tail}{cache}"
 
 

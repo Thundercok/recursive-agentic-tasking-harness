@@ -30,13 +30,13 @@ def test_diff_binary_paths_finds_git_binary_entries() -> None:
 
 def test_docx_card_row_shows_kind_not_zero_counts() -> None:
     card = _plain(_card(_outcome(_binary_diff("notes/spec.docx"))))
-    assert "document · open to view" in card
+    assert "document" in card and "/open" in card
     assert "+0" not in card
 
 
 def test_binary_card_row_when_git_reports_binary_without_known_extension() -> None:
     card = _plain(_card(_outcome(_binary_diff("data.blob"))))
-    assert "binary · open to view" in card
+    assert "binary" in card and "/open" in card
 
 
 def test_document_opens_in_system_viewer_even_with_editor_set(monkeypatch, tmp_path: Path) -> None:

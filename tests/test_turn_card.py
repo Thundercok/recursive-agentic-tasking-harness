@@ -1,16 +1,23 @@
-"""End-of-turn card: one framed block with numbered changed files and only the hints that apply."""
+"""End of a turn: a verdict line, a files line, and one notice line only when something needs you."""
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from rat.adapters.base import AgentResult
 from rat.outcomes import TurnOutcome
 from rat.ui.blocks import format_turn_footer
 from rat.ui.text import diff_file_stats
+from rat.ui.theme import _vis_len
 from rat.verifier import CheckResult, VerificationReport
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+BLOCKED = json.dumps({"step_update": {"step_type": "tool", "state": "ERROR", "tool_info": {
+    "parameters": {"CommandLine": "rm -rf build"}, "error": {"message": "permission check failed"}}}})
 
 
 def _diff(*files: tuple[str, int, int]) -> str:
@@ -38,33 +45,67 @@ def test_diff_file_stats_per_file_in_diff_order() -> None:
 
 def test_question_turn_is_a_single_quiet_line() -> None:
     card = _card(_outcome())
-    assert card.strip().splitlines() == ["✓ agy-gemini · 42.1s · 18k tok"]
+    assert card.strip().splitlines() == ["✓ agy-gemini · 42s"]  # tokens are in /why
 
 
-def test_card_numbers_files_with_their_own_counts() -> None:
-    card = _card(_outcome(_diff(("rat/engine.py", 30, 5), ("tests/test_x.py", 2, 0))))
-    rows = card.splitlines()
-    assert rows[0].lstrip().startswith("╭─ ✓ agy-gemini")
-    assert any(re.search(r"1\s+rat/engine\.py\s+\+30 -5", r) for r in rows)
-    assert any(re.search(r"2\s+tests/test_x\.py\s+\+2\b", r) for r in rows)
-    assert "2 files  +32 -5" in card
-    assert rows[-1].lstrip().startswith("╰─") and "/open N" in rows[-1] and "/undo" in rows[-1]
-    assert "/why" not in card and "/allow" not in card
+def test_a_checked_turn_is_exactly_two_lines() -> None:
+    out = _outcome(_diff(("auth.py", 12, 3), ("test_auth.py", 8, 0)), check=CheckResult("pytest -q", 0, 2.0, "ok"))
+    out = replace(out, result=replace(out.result, agent_name="claude"), model="sonnet", effort="medium")
+    assert _card(out).splitlines() == [
+        "✓ claude · sonnet · 42s · check passed",
+        "✎ 1 auth.py +12 -3 · 2 test_auth.py +8 · /diff /undo",
+    ]
 
 
-def test_long_file_lists_are_cut_with_a_pointer_to_diff() -> None:
-    card = _card(_outcome(_diff(*[(f"f{i}.py", 1, 0) for i in range(9)])))
-    assert "f3.py" in card and "f4.py" not in card
-    assert "+5 more (/diff)" in card
+def test_everything_wrong_at_once_is_one_notice_line_check_first() -> None:
+    out = _outcome(_diff(("a.py", 1, 0)), status="low", stdout=BLOCKED,
+                   unsupported_claims=["number_not_in_raw_log(12): 12 tests"] * 3,
+                   check=CheckResult("pytest -q tests/test_a_long_name_for_this.py", 1, 2.0, "1 failed, 3 passed " * 9))
+    lines = _ANSI.sub("", format_turn_footer(out, width=80)).splitlines()
+    assert len(lines) == 3 and all(_vis_len(ln) <= 79 for ln in lines)
+    assert lines[2].startswith("✕ check failed (exit 1): pytest") and "/check last" in lines[2]
+    assert lines[2].endswith("+2 more /allow /why")
+
+
+def test_the_notice_line_never_wraps_in_a_narrow_window() -> None:
+    out = _outcome(status="low", stdout=BLOCKED, unsupported_claims=["number_not_in_raw_log(12): 12 tests"],
+                   check=CheckResult("pytest -q tests/test_a_long_name_for_this.py", 1, 2.0, "1 failed"))
+    out = replace(out, result=replace(out.result, stopped_reason="turn_cap"), response_text="Run `pip install x` and set `API_KEY`.")
+    for cols in (40, 60, 80):
+        lines = _ANSI.sub("", format_turn_footer(out, width=cols)).splitlines()
+        assert all(_vis_len(ln) < cols for ln in lines)
+        assert lines[-1].startswith("✕ check failed")
+
+
+def test_long_file_lists_and_names_keep_the_line_and_its_hints() -> None:
+    many = _ANSI.sub("", format_turn_footer(_outcome(_diff(*[(f"src/f{i}.py", 1, 0) for i in range(9)])), width=80))
+    row = many.splitlines()[1]
+    assert re.search(r"\+\d more · /diff /undo$", row) and "1 f0.py" in row and _vis_len(row) <= 79
+    wide = _ANSI.sub("", format_turn_footer(_outcome(_diff(("中文" * 50 + ".py", 1, 0))), width=80)).splitlines()[1]
+    assert _vis_len(wide) <= 79 and wide.endswith("/diff /undo")
+
+
+def test_worktree_changes_say_they_are_not_applied() -> None:
+    out = replace(_outcome(_diff(("a.py", 1, 0))), worktree_path=Path("/tmp/wt-7"))
+    assert "wt-7 not applied · /apply /diff" in _card(out).splitlines()[1]
+
+
+def test_a_worktree_name_gives_way_before_the_files_line_wraps() -> None:
+    files = [("img/figure_4_qualitative_result.png", 3, 1), *[(f"src/module_{i}.py", 1, 0) for i in range(29)]]
+    out = replace(_outcome(_diff(*files)), worktree_path=Path("/x/.rat_worktrees/rat-agy-claude-240f06"))
+    row = _ANSI.sub("", format_turn_footer(out, width=80)).splitlines()[1]
+    assert _vis_len(row) <= 79
+    assert "+29 more" in row and row.endswith("not applied · /apply /open /diff /undo")
+    for cols in (40, 60):  # a very narrow window cuts the line, it never wraps
+        assert all(_vis_len(ln) < cols for ln in format_turn_footer(out, width=cols).splitlines())
 
 
 def test_hints_follow_what_happened() -> None:
-    blocked = "Permission denied: run_command `rm -rf build`"
-    out = _outcome(status="low", stdout=blocked, unsupported_claims=["number_not_in_raw_log(12): 12 tests"],
+    out = _outcome(status="low", stdout=BLOCKED, unsupported_claims=["number_not_in_raw_log(12): 12 tests"],
                    check=CheckResult("pytest -q", 1, 2.0, "1 failed"))
     card = _card(out)
-    assert "/why" in card and "/check last" in card
-    assert "/open" not in card  # nothing changed, nothing to open
+    assert "/allow" in card and "/why" in card and "/check last" in card
+    assert "✎" not in card  # nothing changed, nothing to open
 
 
 def test_open_by_number_uses_card_order(tmp_path: Path) -> None:
