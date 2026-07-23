@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 _SPEC = importlib.util.spec_from_file_location("flow_report", Path(__file__).parent.parent / "tools/flow_report.py")
@@ -50,3 +53,11 @@ def test_the_table_names_every_number(tmp_path, capsys):
 def test_no_flows_yet(tmp_path, capsys):
     report.main([str(tmp_path)])
     assert "no turns" in capsys.readouterr().out
+
+
+def test_the_documented_command_runs_with_no_folder(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"RAT_STATE_DIR": str(tmp_path)}
+    tool = Path(__file__).parent.parent / "tools/flow_report.py"
+    ran = subprocess.run([sys.executable, str(tool)], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    assert f"no turns logged under {tmp_path}" in ran.stdout

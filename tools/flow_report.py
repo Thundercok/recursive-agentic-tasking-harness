@@ -64,9 +64,10 @@ def main(argv: list[str]) -> None:
     if argv:
         root = Path(argv[0])
     else:
-        from rat.config import WakeupConfig
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from rat.config import load_config
 
-        root = WakeupConfig().sessions_dir
+        root = load_config().sessions_dir
     got = summarize(read_rows(root))
     if not got["turns"]:
         print(f"no turns logged under {root}")
