@@ -100,9 +100,12 @@ def record_turn(
         store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
 
     if outcome.verdict.status == "verified":
-        trace = getattr(outcome.result, "tool_trace", None) or extract_stream_tool_trace(
-            getattr(outcome.result, "stdout", "") or ""
-        )
+        # rat's own untracked-file audit rides in tool_trace too; it is not one of the agent's tool calls and
+        # must not hide the stream trace a Claude turn's skill is learned from.
+        trace = [
+            e for e in (getattr(outcome.result, "tool_trace", None) or [])
+            if not (isinstance(e, dict) and e.get("tool") == "rat_audit")
+        ] or extract_stream_tool_trace(getattr(outcome.result, "stdout", "") or "")
         if trace:
             record_verified_skill(
                 workdir,
