@@ -71,3 +71,21 @@ Not a bug. A `/trim` sat between the two Claude turns (`trim_chat` clears the co
 - **Default effort:** unset Claude turns run at `medium` (`RAT_CLAUDE_DEFAULT_EFFORT`; `cli` restores the CLI default). Check `/cost` after a few days.
 - **Failure streak (tempotec loop):** 3 failed turns in a row (non-zero exit or a rejected verdict; a "low" verdict is not a failure) on one stateful lane clear its conversation id, so retries stop re-reading a long failing thread. `RAT_FAIL_STREAK=N` sets the count, `0` turns it off. The streak is kept in `fail_streaks.json` in the state dir, so it survives a restart.
 - **Reset log:** every cap or streak reset appends a row to `~/.local/state/rat/resets.jsonl` (`task_id` matches the `runlog.jsonl` row, `reason` is `fail_streak` or `lost_session`; rows before 2026-12-22 may say `turn_cap`). Compare the cost of the turns after a reset with the ones before.
+
+## Overhaul baseline (2026-12-24)
+
+From `tools/scoreboard.py` on `main` before the overhaul; use numbers cover the last 14 days. Goals: [overhaul design](superpowers/specs/2026-12-24-overhaul-design.md).
+
+| Number | Baseline | Target |
+|:---|---:|---:|
+| Largest import cycle, modules | 26 | 0 |
+| Functions over 150 lines | 12 | 9 or fewer |
+| Broad excepts that hide the error | 71 | 0 |
+| Commands listed | 90 | 42 |
+| Runs per day | 183.6 | |
+| Turns that changed code | 480 | |
+| Of those, ran a check | 0% | 80% |
+| Raw logs | 4.04 GB | under 1 GB |
+| RAT's own time before the agent, p90 | not logged | under 300 ms |
+
+Runs per day hides a drop: 366 on 22 December, then 9 and 8.
