@@ -282,3 +282,10 @@ def test_picker_wrappers_wire_shortcuts_and_reorder_callbacks(tmp_path: Path, mo
     assert eng.store.load_state().project_order == [str(p1), str(p2)]
     proj_call["on_reset"]()
     assert eng.store.load_state().project_order == []
+
+
+def test_list_can_open_on_a_given_row() -> None:
+    items = [("__NEW__", "  + New chat"), ("c1", "alpha"), ("c2", "beta")]
+    assert _drive_select(["\r"], title="t", items=items, initial_key="c2") == ("c2", "")
+    assert _drive_select(["\t"], title="t", items=items, expect_keys=("tab",), initial_key="c1") == ("c1", "tab")
+    assert _drive_select(["\r"], title="t", items=items, initial_key="gone") == ("__NEW__", "")

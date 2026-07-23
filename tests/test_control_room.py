@@ -86,3 +86,81 @@ def test_rejected_last_turn_is_failed(tmp_path):
     ctx.engine.store.append_turn(ctx.cwd, t, chat_id="ready")
     (lbl,) = [lbl for _, lbl in _rows(ctx)]
     assert _ROW.match(lbl).group(1) == "error"
+
+
+def _tab_ctx(tmp_path: Path, monkeypatch, working: bool):
+    import rat.commands.pickers as pickers
+
+    runs: dict[str, tuple[str, str]] = {}
+    ctx = _ctx(tmp_path, runs)
+    _turn(ctx, "ready", "Done here.", "2026-12-20T10:00:00+00:00")
+    _turn(ctx, "other", "Should I go on with part two?", "2026-12-21T10:00:00+00:00")
+    other = session_key(ctx.cwd, "other")
+    if working:
+        runs[other] = ("running", "editing")
+    sent: list[tuple[Path, str, str]] = []
+
+    def submit(proj, cid, prompt, **kw):
+        sent.append((proj, cid, prompt))
+        if working:
+            ctx.sessions.enqueue(proj, cid, prompt)
+            return "queued", None, []
+        return "started", None, []
+
+    ctx.runtime.submit = submit
+    ctx.view = SimpleNamespace(enter_session=lambda *a: (_ for _ in ()).throw(AssertionError("switched")))
+    calls: list[dict] = []
+    answers = iter([(other, "tab"), (None, "")])
+
+    async def fake_select(title, items, **kw):
+        calls.append({"title": title, "items": items, **kw})
+        return next(answers)
+
+    async def fake_reply(title):
+        return "continue"
+
+    monkeypatch.setattr(pickers, "inline_select_async", fake_select)
+    monkeypatch.setattr(pickers, "_ask_reply", fake_reply)
+    return ctx, other, sent, calls
+
+
+def test_tab_replies_without_switching(tmp_path, monkeypatch, capsys):
+    import asyncio
+
+    import rat.commands.pickers as pickers
+
+    ctx, other, sent, calls = _tab_ctx(tmp_path, monkeypatch, working=False)
+    asyncio.run(pickers.pick_and_switch_session_async(ctx))
+    assert sent == [(ctx.cwd, "other", "continue")]
+    assert ctx.chat_id == "ready"
+    assert "tab" in calls[0]["expect_keys"]
+    assert calls[1]["initial_key"] == other  # ^O comes back on the same row
+    assert "sent to" in capsys.readouterr().out
+
+
+def test_tab_on_working_chat_queues(tmp_path, monkeypatch, capsys):
+    import asyncio
+
+    import rat.commands.pickers as pickers
+
+    ctx, other, sent, calls = _tab_ctx(tmp_path, monkeypatch, working=True)
+    asyncio.run(pickers.pick_and_switch_session_async(ctx))
+    assert sent == [(ctx.cwd, "other", "continue")]
+    row = dict(calls[1]["items"])[other]
+    assert "1 queued" in _ANSI.sub("", row)
+    assert "queued" in capsys.readouterr().out
+
+
+def test_tab_with_empty_reply_sends_nothing(tmp_path, monkeypatch):
+    import asyncio
+
+    import rat.commands.pickers as pickers
+
+    ctx, other, sent, calls = _tab_ctx(tmp_path, monkeypatch, working=False)
+
+    async def empty(title):
+        return "  "
+
+    monkeypatch.setattr(pickers, "_ask_reply", empty)
+    asyncio.run(pickers.pick_and_switch_session_async(ctx))
+    assert sent == [] and ctx.chat_id == "ready"

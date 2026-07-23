@@ -187,12 +187,15 @@ def _build_select_app(
     fixed_keys: set[str] | frozenset[str] = frozenset(),
     on_reorder: Callable[[list[str]], None] | None = None,
     on_reset: Callable[[], list[tuple[str, str]]] | None = None,
+    initial_key: str | None = None,
     input=None,
     output=None,
 ) -> Application[tuple[str | None, str]]:
     state: dict[str, object] = {"query": "", "idx": 0}
     fixed = frozenset(fixed_keys)
     plain_items: list[tuple[str, str, str]] = [(k, lbl, _strip_ansi(lbl).lower()) for k, lbl in items]
+    if initial_key is not None:  # come back on the row that was picked (^O after a Tab reply)
+        state["idx"] = next((i for i, (k, _l, _p) in enumerate(plain_items) if k == initial_key), 0)
 
     def _filtered() -> list[tuple[str, str]]:
         return rank_filtered_items(str(state["query"]), plain_items)  # type: ignore[return-value]
@@ -366,6 +369,7 @@ async def inline_select_async(
     fixed_keys: set[str] | frozenset[str] = frozenset(),
     on_reorder: Callable[[list[str]], None] | None = None,
     on_reset: Callable[[], list[tuple[str, str]]] | None = None,
+    initial_key: str | None = None,
 ) -> tuple[str | None, str]:
     """Borderless floating inline selector using prompt_toolkit."""
     if not items or not (sys.stdin.isatty() and sys.stdout.isatty()):
@@ -379,6 +383,7 @@ async def inline_select_async(
         fixed_keys=fixed_keys,
         on_reorder=on_reorder,
         on_reset=on_reset,
+        initial_key=initial_key,
     )
     return await app.run_async()
 

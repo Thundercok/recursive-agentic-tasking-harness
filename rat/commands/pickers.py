@@ -214,8 +214,20 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
     return items
 
 
+async def _ask_reply(title: str) -> str:
+    """One inline line under the list: the short reply Tab sends to a chat you are not in."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.formatted_text import ANSI
+
+    try:
+        return await PromptSession().prompt_async(ANSI(f"  {C_MUTED}reply to{RESET} {title} {C_ACCENT}{BOLD}❯{RESET} "))
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
 async def pick_and_switch_session_async(ctx: CommandContext) -> None:
-    """Cross-project inline session switcher (^O / /switch / /c)."""
+    """Cross-project inline session switcher (^O / /switch / /c). Tab sends a short reply to the highlighted chat
+    without leaving this one, then the list comes back on the same row."""
     cur_skey = session_key(ctx.cwd, ctx.chat_id)
     by_key: dict[str, object] = {}
 
@@ -227,14 +239,30 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
         ctx.engine.store.set_chat_order([], ctx.sessions.state)
         return _build_items()
 
-    picked, pressed = await inline_select_async(
-        "chats (^X archive · ^P projects)",
-        _build_items(),
-        expect_keys=("ctrl-x", "ctrl-p"),
-        fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}),
-        on_reorder=lambda order: ctx.engine.store.set_chat_order(order, ctx.sessions.state),
-        on_reset=_reset_order,
-    )
+    focus: str | None = None
+    while True:
+        picked, pressed = await inline_select_async(
+            "chats (Tab reply · ^X archive · ^P projects)",
+            _build_items(),
+            expect_keys=("ctrl-x", "ctrl-p", "tab"),
+            fixed_keys=frozenset({"__NEW__", "__ARCHIVED__", "__UNARCHIVE__"}),
+            on_reorder=lambda order: ctx.engine.store.set_chat_order(order, ctx.sessions.state),
+            on_reset=_reset_order,
+            initial_key=focus,
+        )
+        if pressed != "tab":
+            break
+        sel = by_key.get(picked or "")
+        if sel is None:  # Tab on "+ New chat" or the archive rows: nothing to reply to
+            focus = picked
+            continue
+        title = " ".join(sel.title.split()) or "new chat"  # type: ignore[attr-defined]
+        reply = (await _ask_reply(title)).strip()
+        if reply:
+            status, _, _ = ctx.runtime.submit(sel.project_dir, sel.chat_id, reply)  # type: ignore[attr-defined]
+            what = "queued for" if status == "queued" else "sent to"
+            print(f"  {C_MUTED}↳ {what}{RESET} {title}{C_MUTED}: {reply[:60]}{RESET}")
+        focus = picked
     if pressed == "ctrl-p":  # ^O ^P: projects, without taking ^P from readline at the prompt
         await pick_project_async(ctx)
         return
