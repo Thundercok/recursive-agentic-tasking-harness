@@ -792,11 +792,12 @@ _PROC_CACHE: dict[str, object] = {"ts": -1e9, "n": 0, "chat": {}, "busy": False}
 
 def _refresh_proc_count() -> None:
     from rat import lifeline
-    from rat.procs import descendants, owned_counts, ps_table
+    from rat.procs import descendants, owned_counts, ps_table, quota_probe_pids
 
     try:
         table = ps_table()
-        _PROC_CACHE["n"] = len(descendants(table=table))
+        procs = descendants(table=table)
+        _PROC_CACHE["n"] = len(procs) - len(quota_probe_pids(procs))  # RAT's own quota check is not yours
         counts, gone = owned_counts(lifeline.owners(), table)
         lifeline.forget_owners(gone)
         _PROC_CACHE["chat"] = counts

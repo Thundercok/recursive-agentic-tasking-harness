@@ -162,7 +162,7 @@ def test_process_count_is_read_from_ps_off_thread_and_at_most_once_per_window(mo
         calls.append(1)
         done.set()
         release.wait(2)  # a slow `ps`: the repaint must not wait for it
-        return [object(), object()]
+        return [procs.Proc(10, 1, "00:01", "claude -p fix"), procs.Proc(11, 10, "00:01", "npx mcp")]
 
     monkeypatch.setattr(procs, "descendants", fake)
     monkeypatch.setitem(dock._PROC_CACHE, "ts", -1e9)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import signal
 
 from rich.panel import Panel
 
@@ -135,14 +136,50 @@ def _cmd_status(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/ps")
 def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Working chats, then the agent processes rat started for them."""
+    """Working chats, then the agent processes rat started for them. `/ps stop <pid>` ends one of them."""
+    import shutil
     import time
 
-    from rat.procs import descendants
+    from rat import lifeline
+    from rat.procs import descendants, ps_table, quota_probe_pids
     from rat.ui import _format_duration
 
-    snaps = ctx.runtime.snapshots()
     titles = {s.session_key: s for s in ctx.sessions.list_all_sessions(ctx.cwd)}
+
+    def chat_name(owner: str | None) -> str:
+        sm = titles.get(owner) if owner else None
+        return f"{sm.project_dir.name}/{sm.title[:20]}" if sm else (owner or "-")
+
+    table = ps_table()
+    owners = lifeline.owners()
+    owner_of: dict[int, str] = {}  # every process of a chat: its agent and what the agent started
+    for opid, key in owners.items():
+        owner_of[opid] = key
+        for d in descendants(opid, table):
+            owner_of.setdefault(d.pid, key)
+
+    words = line.split()
+    if len(words) >= 2 and words[1] == "stop":
+        if len(words) != 3 or not words[2].isdigit():
+            print(f"{C_WARN}  usage: /ps stop <pid>{RESET}")
+            return CommandResult()
+        pid = int(words[2])
+        if pid not in owner_of or pid not in {p.pid for p in table}:
+            print(f"{C_WARN}  {pid}: not a RAT process{RESET}")
+            return CommandResult()
+        name = chat_name(owner_of[pid])
+        try:
+            if os.getpgid(pid) == pid:
+                os.killpg(pid, signal.SIGTERM)  # the process leads its own group, as jobs.cancel relies on
+            else:
+                os.kill(pid, signal.SIGTERM)
+        except OSError as e:
+            print(f"{C_WARN}  could not stop {pid}: {e}{RESET}")
+            return CommandResult()
+        print(f"  {C_OK}stopped {pid} ({name}){RESET}")
+        return CommandResult()
+
+    snaps = ctx.runtime.snapshots()
     if not snaps:
         print(f"  {C_MUTED}no chat is working{RESET}")
     else:
@@ -152,18 +189,16 @@ def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
             name = f"{sm.project_dir.name}/{sm.title[:28]}" if sm else sn.session_key
             here = f" {C_ACCENT}◂ here{RESET}" if sn.session_key == session_key(ctx.cwd, ctx.chat_id) else ""
             print(f"  {C_OK}●{RESET} {name:<40} {sn.agent:<12} {_format_duration(time.time() - sn.started_at):>6}{here}")
-    procs = descendants()
+    procs = descendants(table=table)
+    probe = quota_probe_pids(procs)
     if procs:
-        from rat import lifeline
-
-        owners = lifeline.owners()
+        cols = shutil.get_terminal_size((80, 24)).columns
+        room = max(8, cols - 56)  # 2 + pid 7 + 2 + elapsed 9 + 2 + chat 30 + 2 = 54, one spare column
         print(f"  {BOLD}processes ({len(procs)}){RESET}  {C_MUTED}pid · running for · chat · command{RESET}")
         for p in procs:
-            owner = owners.get(p.pid)
-            sm = titles.get(owner) if owner else None
-            chat = f"{sm.project_dir.name}/{sm.title[:20]}" if sm else (owner or "-")
-            cmd = p.command if len(p.command) <= 60 else p.command[:59] + "…"
-            print(f"  {C_MUTED}{p.pid:>7}  {p.elapsed:>9}  {chat:<30}  {cmd}{RESET}")
+            chat = "quota probe" if p.pid in probe else chat_name(owner_of.get(p.pid))
+            cmd = p.command if len(p.command) <= room else p.command[:room - 1] + "…"
+            print(f"  {C_MUTED}{p.pid:>7}  {p.elapsed:>9}  {chat[:30]:<30}  {cmd}{RESET}")
     return CommandResult()
 
 

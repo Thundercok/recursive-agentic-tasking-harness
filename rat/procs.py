@@ -62,3 +62,16 @@ def descendants(root_pid: int | None = None, table: list[Proc] | None = None) ->
         out.append(p)
         stack.extend(reversed(kids.get(p.pid, [])))
     return [p for p in out if not p.command.startswith("ps -axo")]  # not the `ps` that listed them
+
+
+_PROBE_MARKERS = ("claude -p ok --output-format stream-json", "agy -p /usage")  # rat/agy_usage.py's quota probes
+
+
+def quota_probe_pids(procs: list[Proc]) -> set[int]:
+    """RAT's own quota probe (rat/agy_usage.py) and everything it starts, MCP servers included, among `procs`
+    (RAT's processes, parents before children, as `descendants` lists them)."""
+    out: set[int] = set()
+    for p in procs:
+        if p.ppid in out or any(m in p.command for m in _PROBE_MARKERS):
+            out.add(p.pid)
+    return out
