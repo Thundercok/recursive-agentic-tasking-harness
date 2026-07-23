@@ -769,7 +769,7 @@ def run_shell(engine: WakeupEngine, initial_project: Path | None = None) -> int:
 
     cwd = Path.cwd().resolve()
     chat_id = store.get_active_chat(cwd, sessions.state)
-    runtime = ExecutionManager(engine, sessions)
+    runtime = ExecutionManager(engine, sessions, hosts=True)
     view = ShellEventView(engine, sessions, runtime)
     ctx = CommandContext(
         engine=engine,

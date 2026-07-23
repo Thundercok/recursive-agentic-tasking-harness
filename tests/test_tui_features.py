@@ -128,8 +128,8 @@ def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext
     from rat.session import session_key
 
     skey = session_key(env_ctx.cwd, env_ctx.chat_id)
-    # 1) Live steer when steer_queue is attached and active
-    live_q: queue.Queue[str] = queue.Queue()
+    # 1) Live steer when the agent reads steer messages: the message goes to the turn's steer file
+    steer_file = env_ctx.cwd / "turn.steer"
     started = threading.Event()
     release = threading.Event()
 
@@ -150,12 +150,13 @@ def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext
         agent="claude",
         mode="build",
         cancel_event=threading.Event(),
-        steer_queue=live_q,
+        live_steer=True,
+        steer_path=steer_file,
         thread=t,
     )
     assert rt.has_live_steer(skey) is True
     assert rt.steer(env_ctx.cwd, env_ctx.chat_id, "focus on tests") == "steered_live"
-    assert live_q.get_nowait() == "focus on tests"
+    assert steer_file.read_text(encoding="utf-8") == '"focus on tests"\n'
     release.set()
     t.join(timeout=1.0)
     rt._runs.pop(skey, None)
@@ -170,7 +171,6 @@ def test_execution_manager_live_steer_and_stop_and_steer(env_ctx: CommandContext
         agent="agy-claude",
         mode="build",
         cancel_event=cancel_ev,
-        steer_queue=None,
         thread=None,
     )
     submitted: list[tuple[str, str]] = []

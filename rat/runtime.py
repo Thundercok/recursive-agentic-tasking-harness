@@ -4,8 +4,10 @@ from __future__ import annotations
 import os
 import queue
 import re
+import signal
 import threading
 import time
+import uuid
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, Union
@@ -22,6 +24,8 @@ from rat.execution_contracts import ExecutionRequest
 
 from rat.intent import expand_file_attachments
 from rat.session import QueuedMessage, SessionConfig, SessionManager, session_key
+from rat.store import project_slug
+from rat.turn_host import spec_path_for
 from rat.token_diet import expand_surgical_attachments
 from rat.worktree import has_commit
 
@@ -345,16 +349,44 @@ class _ActiveRun:
     steps: list[StepRecord] = field(default_factory=list)
     # monotonic time of the last sign of life from the agent (token count, tool, text, step)
     last_activity_at: float = field(default_factory=time.monotonic)
-    steer_queue: queue.Queue[str] | None = None
-    thread: threading.Thread | None = None
+    live_steer: bool = False  # the agent reads steer messages while it runs
+    steer_path: Path | None = None  # steer messages for the turn, one JSON line each
+    host_pid: int = 0  # the turn's host process; 0 when it runs on a thread here
+    thread: threading.Thread | None = None  # tails the turn's event file
     reserved: bool = False  # placeholder held by submit while the turn is being prepared
+
+
+HOST_GONE = "turn process ended without a result"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _signal_host(pid: int, sig: int = signal.SIGTERM) -> None:
+    try:
+        os.killpg(pid, sig)  # the host leads its own session and group
+    except OSError:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
 
 
 class ExecutionManager:
     """Manages concurrent background agent turns across independent sessions."""
 
-    def __init__(self, engine: WakeupEngine, sessions: SessionManager) -> None:
+    def __init__(self, engine: WakeupEngine, sessions: SessionManager, *, hosts: bool = False) -> None:
+        """`hosts`: run each turn in its own process (the shell), so it outlives a /reload or a crash of this one."""
         self.engine = engine
+        self.hosts = hosts
+        self.turns_dir = engine.cfg.state_dir / "turns"
         self.application = RatApplication(engine)
         self.sessions = sessions
         self.event_queue: queue.Queue[RuntimeEvent] = queue.Queue()
@@ -500,7 +532,7 @@ class ExecutionManager:
     def has_live_steer(self, skey: str) -> bool:
         with self._lock:
             run = self._runs.get(skey)
-            return bool(run is not None and run.steer_queue is not None and run.thread is not None and run.thread.is_alive())
+            return bool(run is not None and run.live_steer and run.thread is not None and run.thread.is_alive())
 
     def working_count(self) -> int:
         with self._lock:
@@ -667,12 +699,15 @@ class ExecutionManager:
             run = self._runs.get(skey)
             if (
                 run is not None
-                and run.steer_queue is not None
+                and run.live_steer
+                and run.steer_path is not None
                 and run.thread is not None
                 and run.thread.is_alive()
                 and not run.cancel_event.is_set()
             ):
-                run.steer_queue.put(prompt)
+                from rat.turn_host import send_steer
+
+                send_steer(run.steer_path, prompt)
                 run.last_activity_at = time.monotonic()
                 run.preview = f"steer: {prompt.strip().splitlines()[0][:48]}"
                 return "steered_live"
@@ -718,55 +753,111 @@ class ExecutionManager:
         bypass_diet: bool = False,
         bypass_budget: bool = False,
     ) -> None:
+        """Start the turn where it runs (a host process, or a thread when `hosts` is off) and tail its event file."""
+        from rat.turn_events import EventReader
         from rat.turn_host import TurnSpec
 
         skey = session_key(project_dir, chat_id)
+        if cfg.mode == AUTO:  # resolved here too, so the run's mode is right before its first event (worktree isolation)
+            cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
+        base = self.turns_dir / f"{project_slug(project_dir)}-{chat_id}-{uuid.uuid4().hex[:8]}"
         spec = TurnSpec(
             project_dir=str(project_dir), chat_id=chat_id, prompt=raw_prompt, expanded_prompt=expanded_prompt,
             config=asdict(cfg), use_worktree=use_worktree, split=list(split) if split else None,
             bypass_diet=bypass_diet, bypass_budget=bypass_budget, from_queue=from_queue,
+            events_path=f"{base}.jsonl", steer_path=f"{base}.steer", pid_path=f"{base}.pid", owner_pid=os.getpid(),
         )
         with self._lock:
             prev = self._runs.get(skey)
         # A cancel that arrived while the slot was only reserved must reach the real run.
         cancel_ev = prev.cancel_event if prev is not None and prev.reserved else threading.Event()
-        steer_q: queue.Queue[str] = queue.Queue()
         run = _ActiveRun(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=chat_id[:8],
-                         agent=cfg.agent or "", mode=cfg.mode, cancel_event=cancel_ev)
+                         agent=cfg.agent or "", mode=cfg.mode, cancel_event=cancel_ev, steer_path=Path(spec.steer_path))
+        self.turns_dir.mkdir(parents=True, exist_ok=True)
+        Path(spec.events_path).touch()
+        with self._lock:
+            self._last_errors.pop(skey, None)
+            self._runs[skey] = run
+        if self.hosts:
+            from rat.turn_host import start_host
 
-        def _emit(ev: RuntimeEvent) -> None:
-            if isinstance(ev, TurnStartedEvent):
-                with self._lock:
-                    self._last_errors.pop(skey, None)
-                    run.steer_queue = steer_q if ev.live_steer else None
-                    self._runs[skey] = run
-            self._apply(run, ev)
-
-        def _worker() -> None:
-            fin = run_turn(spec, _emit, cancel_ev, steer_q, engine=self.engine, sessions=self.sessions,
-                           application=self.application)
-            with self._lock:
-                cur = self._runs.get(skey)
-                if cur is not None and (cur is run or cur is prev):
-                    del self._runs[skey]
-                if fin.error:
-                    self._last_errors[skey] = fin.error[:80]
-            self.event_queue.put(fin)
-            # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
-            # in their own worktree, and a message queued behind it otherwise never started.
-            if not fin.cancelled and fin.error is None and fin.outcome is not None and fin.outcome.result.exit_code == 0:
-                self.drain_next_queued(project_dir, chat_id)
-
-        t = threading.Thread(target=lifeline.run_owned(skey, _worker), daemon=True)
+            run.host_pid = start_host(spec)
+        else:
+            self._run_here(spec, cancel_ev)
+        t = threading.Thread(target=self._tail, args=(run, EventReader(Path(spec.events_path)), spec),
+                             name=f"rat-turn-{chat_id[:8]}", daemon=True)
         run.thread = t
         t.start()
+
+    def _run_here(self, spec, cancel: threading.Event) -> None:
+        """Run the turn on a thread of this process, writing the same event file a host writes. For callers that
+        stand in for the agent inside this process (tests); the shell uses hosts."""
+        from rat.turn_events import EventWriter
+        from rat.turn_host import _tail_steer
+
+        steer: queue.Queue[str] = queue.Queue()
+        done = threading.Event()
+        threading.Thread(target=_tail_steer, args=(Path(spec.steer_path), steer, done), daemon=True).start()
+        writer = EventWriter(Path(spec.events_path))
+
+        def _work() -> None:
+            try:
+                run_turn(spec, writer.emit, cancel, steer, engine=self.engine, sessions=self.sessions,
+                         application=self.application)
+            finally:
+                done.set()
+                writer.close()
+
+        skey = session_key(Path(spec.project_dir), spec.chat_id)
+        threading.Thread(target=lifeline.run_owned(skey, _work), daemon=True).start()
+
+    TAIL_POLL_S = 0.05
+
+    def _tail(self, run: _ActiveRun, reader, spec) -> None:
+        """Feed the turn's events to the dock and the UI until TurnFinished; then settle the chat. A host that ends
+        without writing TurnFinished (killed, crashed) is reported as a failed turn."""
+        fin: TurnFinishedEvent | None = None
+        while fin is None:
+            evs = reader.read_new()
+            for ev in evs:
+                if isinstance(ev, TurnFinishedEvent):
+                    fin = ev
+                    break
+                self._apply(run, ev)
+            if fin is not None or evs:
+                continue
+            if run.host_pid and not _pid_alive(run.host_pid):
+                fin = next((e for e in reader.read_new() if isinstance(e, TurnFinishedEvent)), None) or TurnFinishedEvent(
+                    session_key=run.session_key, project_dir=run.project_dir, chat_id=run.chat_id, title=run.title,
+                    outcome=None, cancelled=run.cancel_event.is_set(), error=HOST_GONE, had_streamed_output=False)
+                break
+            time.sleep(self.TAIL_POLL_S)
+        self._settle(run, fin, spec)
+
+    def _settle(self, run: _ActiveRun, fin: TurnFinishedEvent, spec) -> None:
+        skey = run.session_key
+        with self._lock:
+            if self._runs.get(skey) is run:
+                del self._runs[skey]
+            if fin.error:
+                self._last_errors[skey] = fin.error[:80]
+        for p in (spec.events_path, spec.steer_path, str(spec_path_for(spec))):
+            Path(p).unlink(missing_ok=True)
+        err = Path(spec.events_path).with_suffix(".err")
+        if err.is_file() and err.stat().st_size == 0:
+            err.unlink(missing_ok=True)
+        self.event_queue.put(fin)
+        # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
+        # in their own worktree, and a message queued behind it otherwise never started.
+        if not fin.cancelled and fin.error is None and fin.outcome is not None and fin.outcome.result.exit_code == 0:
+            self.drain_next_queued(run.project_dir, run.chat_id)
 
     def _apply(self, run: _ActiveRun, ev: RuntimeEvent) -> None:
         """Keep `run` (what the dock shows) current from one event of its turn; pass the rest to the UI."""
         with self._lock:
             run.last_activity_at = time.monotonic()
             if isinstance(ev, TurnStartedEvent):
-                run.title, run.agent, run.mode = ev.title, ev.agent, ev.mode
+                run.title, run.agent, run.mode, run.live_steer = ev.title, ev.agent, ev.mode, ev.live_steer
             elif isinstance(ev, RouteEvent):
                 run.agent = ev.agent
             elif isinstance(ev, ToolEvent):
@@ -796,7 +887,9 @@ class ExecutionManager:
             if run is None:
                 return False
             run.cancel_event.set()
-            t = run.thread
+            t, pid = run.thread, run.host_pid
+        if pid:
+            _signal_host(pid)  # the host cancels the turn like ^C and still writes TurnFinished
         if t is not None and t.is_alive():
             t.join(timeout=join_timeout)
         return True
@@ -906,6 +999,8 @@ class ExecutionManager:
             runs = list(self._runs.values())
         for r in runs:
             r.cancel_event.set()
+            if r.host_pid:
+                _signal_host(r.host_pid)
         for r in runs:
             if r.thread is not None and r.thread.is_alive():
                 r.thread.join(timeout=join_timeout)

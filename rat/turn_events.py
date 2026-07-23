@@ -10,11 +10,12 @@ import importlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from rat.runtime import RuntimeEvent
 
-_DC, _PATH, _TUPLE, _SET = "__dc__", "__path__", "__tuple__", "__set__"
+_DC, _PATH, _TUPLE, _SET, _NS = "__dc__", "__path__", "__tuple__", "__set__", "__ns__"
 
 
 def _enc(v: Any) -> Any:
@@ -26,6 +27,8 @@ def _enc(v: Any) -> Any:
         return out
     if isinstance(v, Path):
         return {_PATH: str(v)}
+    if isinstance(v, SimpleNamespace):  # an outcome a caller stands in for the agent with
+        return {_NS: {k: _enc(x) for k, x in vars(v).items()}}
     if isinstance(v, tuple):
         return {_TUPLE: [_enc(x) for x in v]}
     if isinstance(v, (set, frozenset)):
@@ -62,6 +65,8 @@ def _dec(v: Any) -> Any:
         return tuple(_dec(x) for x in v[_TUPLE])
     if _SET in v:
         return set(_dec(x) for x in v[_SET])
+    if _NS in v:
+        return SimpleNamespace(**{k: _dec(x) for k, x in v[_NS].items()})
     if _DC in v:
         cls = _class(v[_DC])
         fields = {f.name: f for f in dataclasses.fields(cls)}

@@ -100,3 +100,13 @@ def test_missing_file_reads_nothing(tmp_path: Path) -> None:
 def test_only_rat_classes_are_built() -> None:
     with pytest.raises(ValueError):
         from_json({"__dc__": "subprocess:Popen"})
+
+
+def test_a_stand_in_outcome_round_trips():
+    import json
+    from types import SimpleNamespace
+
+    out = SimpleNamespace(response_text="ok", result=SimpleNamespace(exit_code=0, diff=""), worktree_path=P / "wt")
+    ev = TurnFinishedEvent("k", P, "c1", "t", out, False, None, True)
+    back = from_json(json.loads(json.dumps(to_json(ev))))
+    assert back.outcome == out
