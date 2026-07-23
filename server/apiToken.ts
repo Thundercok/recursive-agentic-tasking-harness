@@ -35,7 +35,12 @@ export function apiTokenGuard(expected: string) {
     }
     if (!tokenMatches(presentedToken(req.headers), expected)) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="rat"');
-      res.status(401).json({ ok: false, error: 'API token missing or wrong. Send Authorization: Bearer <RAT_API_TOKEN>.' });
+      res.status(401).json({
+        ok: false,
+        error:
+          'API token missing or wrong. In the browser, open the Web Desk once as /#token=<RAT_API_TOKEN> ' +
+          '(each new tab needs it); from scripts, send Authorization: Bearer <RAT_API_TOKEN>.',
+      });
       return;
     }
     next();

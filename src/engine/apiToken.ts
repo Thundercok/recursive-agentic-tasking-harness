@@ -7,7 +7,12 @@ const KEY = 'rat-api-token';
 
 export function tokenFromHash(hash: string): string {
   const m = /(?:^#|&)token=([^&]+)/.exec(hash);
-  return m ? decodeURIComponent(m[1]).trim() : '';
+  if (!m) return '';
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return m[1].trim(); // a stray % (e.g. #token=abc%) threw URIError at load and left a blank page
+  }
 }
 
 export function installApiToken(win: Window = window): void {
