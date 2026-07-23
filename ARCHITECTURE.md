@@ -8,7 +8,7 @@ RAT is a local-first agent harness. It routes tasks to coding-agent CLIs, runs t
 |---|---|---|
 | Python package | `rat/` | Routing, agent adapters, execution, verification, state, quota tracking, and terminal interface |
 | Web Desk | `src/`, `server.ts`, `server/` | Browser interface and local Express API |
-| Tests | `tests/` | Python and web tests |
+| Tests | `tests/` (Python), `*.test.ts` beside the code in `src/` and `server/` (Web Desk) | Python and web tests |
 | Developer tooling | `tools/` | Setup, launch, and development scripts |
 
 The Python package is named `rat`. The earlier `rat_core` name and the native Agent-P desktop application were part of the pre-split repository and are no longer the architecture of this project.
@@ -26,7 +26,7 @@ Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the orde
 
 ## State
 
-Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
+Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Web Desk
 
@@ -44,6 +44,7 @@ Run the Python suite in one process, as CI does:
 uv sync
 uv run python -m pytest -q
 uv run python tools/gen_config_doc.py --check
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811 rat tests
 ```
 
 Run Web Desk checks:
