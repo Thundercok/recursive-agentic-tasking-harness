@@ -1,6 +1,7 @@
 """The shell runs each turn in a host process and tails its events (Phase 5)."""
 from __future__ import annotations
 
+import json
 import queue
 import subprocess
 import sys
@@ -91,3 +92,16 @@ def test_two_chats_run_at_once_and_each_takes_its_own_steer(mgr, monkeypatch):
     fins = [e for e in _events(m, _finished(2)) if isinstance(e, TurnFinishedEvent)]
     assert sorted((f.chat_id, f.outcome.response_text) for f in fins) == [
         ("c1", "steered: for one"), ("c2", "steered: for two")]
+
+
+def test_the_second_turn_host_does_not_resend_the_project_instructions(mgr, monkeypatch, tmp_path):
+    m, proj = mgr
+    log = tmp_path / "prompts"
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    (proj / "AGENTS.md").write_text("Always run pytest.")
+    for i in (1, 2):
+        assert m.submit(proj, "c1", f"say hi {i}", config=ASK)[0] == "started"
+        _events(m, _finished(1))
+    first, second = map(json.loads, log.read_text().splitlines())
+    assert "Always run pytest." in first
+    assert "say hi 2" in second and "Always run pytest." not in second

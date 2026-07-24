@@ -36,7 +36,10 @@ a = sys.argv[1:]
 sid = a[a.index("--session-id") + 1] if "--session-id" in a else "unsaved-123"  # claude reports an id either way
 text = "ok"
 if "--input-format" in a:  # live steering: the prompt, then any steer message, arrive as JSON lines on stdin
-    json.loads(sys.stdin.readline())
+    first = json.loads(sys.stdin.readline())
+    if os.environ.get("FAKE_CLAUDE_LOG"):  # one JSON line per prompt received
+        with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+            f.write(json.dumps(first["message"]["content"]) + "\\n")
     if os.environ.get("FAKE_CLAUDE_WAIT_STEER"):
         text = "steered: " + json.loads(sys.stdin.readline())["message"]["content"]
 print(json.dumps({{"type": "result", "subtype": "success", "session_id": sid, "result": text,

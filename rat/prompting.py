@@ -8,12 +8,12 @@ from rat.log_compressor import compress_tool_output
 from rat.prompt_cache import assemble_cache_stable_prompt, deduplicate_history_turns
 from rat.store import SessionTurn
 
-# Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
 ASK_STYLE = (  # the format of the "you decide" box (rat.ask)
     "When you need the user to decide or approve something, end with one block and ask nothing elsewhere: "
     "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
     "then </ask>."
 )
+# Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
 DEFAULT_REPLY_STYLE = (
     "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
     "No preamble, no recap of every step. Skip narration between tool calls. "
