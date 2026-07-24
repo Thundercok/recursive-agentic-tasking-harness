@@ -68,6 +68,7 @@ class ShellEventView:
         self.unread_finished: dict[str, TurnFinishedEvent] = {}
         self.turn_started: dict[str, float] = {}  # when each chat's turn began, for the long-turn notify threshold
         self.pending_allow: set[str] = set()  # sessions whose last turn was blocked; the shell asks before the next prompt
+        self.pending_rules: dict[str, dict] = {}  # a rule made from the last correction, offered before the next prompt
         self.pending_steps: dict[str, list[StepRecord]] = {}
         self.last_steps: dict[str, tuple[float, list[StepRecord]]] = {}
         # Short paragraph held back until we know if tools follow it (narration) or not (answer).
@@ -310,6 +311,8 @@ class ShellEventView:
                 self.__dict__.setdefault("stream_route", {}).pop(ev.session_key, None)
                 self.__dict__.setdefault("answered_by", {}).pop(ev.session_key, None)
                 self._set_pending_ask(ev)
+                if ev.proposed_rule:
+                    self.pending_rules[ev.session_key] = ev.proposed_rule
                 started = self.turn_started.pop(ev.session_key, None)
                 duration = time.time() - started if started is not None else None
                 _invalidate_toolbar_cache()

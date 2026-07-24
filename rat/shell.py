@@ -29,6 +29,7 @@ from rat.ui.prompter import PromptAction
 from rat.ui.text import diff_stats
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
+from rat.rules import Rule, RulesError, load_rules, save_rules
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
 from rat.token_diet import build_repo_radar, detect_local_action
@@ -560,6 +561,29 @@ async def _stale_launch_check(ctx: CommandContext) -> None:
         ctx.sessions.dismiss_topic(ctx.cwd, ctx.chat_id)
 
 
+async def _offer_rule(ctx: CommandContext, skey: str) -> None:
+    """A rule made from the user's last correction: keep it for the project? One key, no agent."""
+    row = ctx.view.pending_rules.pop(skey, None)
+    if row is None:
+        return
+    rule = Rule(**row)
+    pick, _ = await inline_select_async(
+        "▸ keep this correction as a project rule?",
+        [("keep", f"Keep: {rule.message} ({rule.kind} {rule.match} in {rule.files})"), ("skip", "Just this once")],
+        number_shortcuts=True,
+    )
+    if pick != "keep":
+        return
+    try:
+        rules = load_rules(ctx.cwd)
+        if rule not in rules:
+            save_rules(ctx.cwd, [*rules, rule])
+    except (RulesError, OSError) as exc:
+        print(f"{C_WARN}  rule not saved: {exc}{RESET}")
+        return
+    print(f"{C_OK}  ✓ rule saved in .rat/rules.json{RESET}")
+
+
 async def _run_interactive(ctx: CommandContext) -> int:
     if os.environ.get("RAT_PREWARM", "").strip().lower() in ("1", "true", "yes", "on"):
         from rat.adapters.ollama import prewarm_ollama_async
@@ -590,6 +614,8 @@ async def _run_interactive(ctx: CommandContext) -> int:
             print(f"{C_WARN}  ⚡ turbo ▸ {pick}{RESET} {C_MUTED}({ctx.turbo_streak}/{TURBO_MAX_STEPS}){RESET}")
             action = PromptAction(kind="submit", text=pick)
         else:
+            if not ctx.sessions.state.turbo:
+                await _offer_rule(ctx, skey_now)
             if ctx.sessions.state.turbo and ctx.turbo_streak >= TURBO_MAX_STEPS:
                 print(f"{C_MUTED}  ⚡ turbo paused after {TURBO_MAX_STEPS} steps in a row; your call{RESET}")
             note_session(ctx)

@@ -225,6 +225,7 @@ class TurnFinishedEvent:
     cancelled: bool
     error: str | None
     had_streamed_output: bool
+    proposed_rule: dict | None = None  # a `rat.rules.Rule`, made from the user's correction: the shell offers to keep it
 
 
 @dataclass(frozen=True)
@@ -1129,9 +1130,11 @@ def run_turn(
     has_cloud_t = any(t.agent not in ("ollama", "handoff") for t in recent_t)
     title = store.get_chat_title(project_dir, chat_id, turns=recent_t) or chat_id[:8]
 
-    def _finished(outcome: TurnOutcome | None, cancelled: bool, err: str | None, streamed: bool) -> TurnFinishedEvent:
+    def _finished(outcome: TurnOutcome | None, cancelled: bool, err: str | None, streamed: bool,
+                  rule: dict | None = None) -> TurnFinishedEvent:
         fin = TurnFinishedEvent(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=title,
-                                outcome=outcome, cancelled=cancelled, error=err, had_streamed_output=streamed)
+                                outcome=outcome, cancelled=cancelled, error=err, had_streamed_output=streamed,
+                                proposed_rule=rule)
         emit(fin)
         return fin
 
@@ -1263,7 +1266,31 @@ def run_turn(
         deliver_subchat_result(store, project_dir, chat_id, title, outcome, err_msg, cancelled=cancelled)
     except Exception:
         warn("runtime: subchat result for %s not delivered", skey)
-    return _finished(outcome, cancelled, err_msg, had_streamed)
+    rule = None
+    if outcome is not None and not cancelled and err_msg is None:
+        rule = _rule_to_offer(engine, sessions, spec, recent_t, outcome, cancel)
+    return _finished(outcome, cancelled, err_msg, had_streamed, rule)
+
+
+def _rule_to_offer(engine: WakeupEngine, sessions: SessionManager, spec: "TurnSpec", turns_before: list,
+                   outcome: TurnOutcome, cancel: threading.Event) -> dict | None:
+    """The project rule this turn's prompt stands for, when it corrected one of the last two turns."""
+    from rat.rules import is_correction_prompt
+
+    if spec.from_queue or not is_correction_prompt(spec.prompt):
+        return None
+    from rat.rule_maker import rule_from_turn
+    from rat.token_diet import is_diet_bypassed
+
+    before = next((t.change for t in reversed(turns_before[-2:]) if t.change.strip()), "")
+    if not before or is_diet_bypassed(sessions.state, bypass_turn=spec.bypass_diet):
+        return None
+    try:
+        rule = rule_from_turn(engine, Path(spec.project_dir), spec.prompt, before, outcome, cancel)
+    except Exception:  # an offer is a bonus: it must never fail the turn
+        warn("runtime: no rule from the correction in %s", spec.chat_id)
+        return None
+    return asdict(rule) if rule is not None else None
 
 
 def deliver_subchat_result(

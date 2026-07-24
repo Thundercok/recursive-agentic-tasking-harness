@@ -5,7 +5,7 @@ from pathlib import Path
 
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
-from rat.graph import _json_objects
+from rat.rule_maker import propose_rule
 from rat.rules import (
     Rule,
     RulesError,
@@ -13,59 +13,11 @@ from rat.rules import (
     hits_in_project,
     load_rules,
     project_prefix,
-    rule_errors,
     save_rules,
 )
 from rat.style import C_ACCENT, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
-from rat.turn_budget import FIX_DIFF_CAP
 
-_FIELDS = ("kind", "files", "match", "message")
 _SHOWN = 5
-
-_ASK = """A user corrected a change to their project. Write one rule that a program can check on the added lines of later changes.
-Do not read files or use tools. Answer with one JSON object and nothing else:
-{{"kind": "pattern", "files": "<glob, like src/**/*.py>", "match": "<Python regex for one added line>", "message": "<what to do instead, short>"}}
-or, for a module that must not be imported, "kind": "import" with the module's name as "match".
-The rule must match a line that this change added. If no such rule can say it, answer {{"cannot": "<why, short>"}}.
-
-Correction: {correction}
-
-The change:
-```diff
-{diff}
-```"""
-
-
-def _lane(engine) -> tuple[str, str | None]:
-    from rat.tree import HAIKU
-
-    if any(r.name == "claude" and r.available for r in engine.probe_runtimes()):
-        return "claude", HAIKU
-    return engine.choose_agent("").agent, None
-
-
-def propose_rule(engine, workdir: Path, diff: str, correction: str) -> tuple[Rule | None, str]:
-    """One model call. The rule, or None and why there is none; a rule comes back only if it hits `diff`."""
-    try:
-        lane, model = _lane(engine)
-        out = engine.execute_once(lane, _ASK.format(correction=correction, diff=diff[:FIX_DIFF_CAP]), workdir,
-                                  use_worktree=False, mode="plan", model=model)
-    except (RuntimeError, ValueError, OSError) as exc:
-        return None, f"the call failed: {exc}"
-    if out.result.exit_code != 0:
-        return None, f"the call failed (exit {out.result.exit_code})"
-    for obj in _json_objects(out.response_text):
-        if obj.get("cannot"):
-            return None, f"no rule can say this: {obj['cannot']}"
-        if not all(isinstance(obj.get(k), str) for k in _FIELDS):
-            continue
-        rule = Rule(**{k: obj[k] for k in _FIELDS})
-        if errors := rule_errors(rule):
-            return None, f"the proposed rule cannot be used: {errors[0]}"
-        if not hits_in_diff([rule], diff, project_prefix(workdir)):
-            return None, f"the proposed rule does not match the change it should catch ({rule.match})"
-        return rule, ""
-    return None, "the answer held no rule"
 
 
 def _row(rule: Rule) -> str:

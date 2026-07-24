@@ -31,6 +31,9 @@ LANES: tuple[Lane, ...] = (
 
 _BY_NAME = {ln.name: ln for ln in LANES}
 
+# In plan mode Claude Code runs the alias "haiku" on Sonnet, which made the plan 87% of a small tree's price.
+HAIKU = "claude-haiku-5-5"
+
 # Other names a user may pin a lane by (/agent, --agent).
 ALIASES: dict[str, str] = {
     "agy": "agy-claude",

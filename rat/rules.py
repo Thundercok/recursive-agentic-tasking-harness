@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from functools import lru_cache
@@ -16,6 +17,16 @@ from rat.worktree import _git
 MAX_LINE = 500  # a longer line is generated code, and a slow regex could hang the turn on it
 _MAX_FILE = 1_000_000
 _OWN = ".rat/"  # the rules file itself holds every pattern
+_MAX_CORRECTION = 240  # a longer message is a task, not a correction
+# "don't use X" said to the agent, at the start of a sentence or clause: not "I don't know" or "users never read it".
+_CORRECTION = re.compile(
+    r"""(?:^|[.,;:!?\n]\s*|\b(?:and|but|please|pls|so|ok|okay|no|then|just)\s+)
+        (?:don['’]?t|do\s+not|never|(?:stop|quit|avoid)\s+\w+ing)\s+(?!(?:mind|worry|know|care|think)\b)\w
+      | \b(?:must\s+not|should\s+not|shouldn['’]t|no\s+more)\s+\w
+      | (?:^|\s)(?:đừng(?!\s+lo\b)|cấm)\s+\w
+      | (?:^|\s)không\s+được\s+(?:dùng|xài|thêm|viết|in|import|gọi|sửa|xoá|xóa|tạo|để)\b""",
+    re.I | re.X,
+)
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,27 @@ def _breaks(rule: Rule, path: str, line: str) -> bool:
 
 def _hits(rules: Sequence[Rule], lines: Iterable[tuple[str, int, str]]) -> list[str]:
     return [f"{path}:{n}: {r.message}" for path, n, line in lines for r in rules if _breaks(r, path, line)]
+
+
+def is_correction_prompt(text: str) -> bool:
+    """Does this short message tell the agent what not to do? Free: words only, no model."""
+    t = unicodedata.normalize("NFC", text).strip()
+    return 0 < len(t) <= _MAX_CORRECTION and t[0] not in "/!" and bool(_CORRECTION.search(t))
+
+
+def takes_back(before: str, now: str) -> bool:
+    """Does the diff `now` remove a line that the diff `before` added? Blank lines and lone brackets do not count."""
+    added = {text.strip() for _path, _n, text in _added(before)}
+    return any(text in added and re.search(r"\w", text) for text in _removed(now))
+
+
+def _removed(diff: str) -> Iterator[str]:
+    in_header = True
+    for ln in diff.split("\n"):
+        if ln.startswith(("diff --git ", "@@")):
+            in_header = ln.startswith("diff")
+        elif not in_header and ln.startswith("-"):
+            yield ln[1:].strip()
 
 
 def _added(diff: str) -> Iterator[tuple[str, int, str]]:

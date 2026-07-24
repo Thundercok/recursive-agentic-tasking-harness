@@ -48,7 +48,7 @@ from rat.graph import (  # noqa: F401  (the plan model; callers still import it 
     ready_leaves, serialize_writers,
 )
 from rat.jsonio import atomic_write_json
-from rat.lanes import canonical
+from rat.lanes import HAIKU, canonical
 from rat.leaf_space import LeafSpace
 from rat.log import warn
 
@@ -1173,10 +1173,6 @@ def new_tree(goal: str, workdir: Path, root_check: str = "", force_split: bool =
                 force_split=force_split, fork=fork, parallel=parallel,
                 budget=TreeBudget(max_usd=DEFAULT_MAX_USD if max_usd is None else float(max_usd),
                                   max_tokens=DEFAULT_MAX_TOKENS if max_tokens is None else int(max_tokens)))
-
-
-# In plan mode Claude Code runs the alias "haiku" on Sonnet, which made the plan 87% of a small tree's price.
-HAIKU = "claude-haiku-5-5"
 
 
 def default_planner(engine, prompt: str) -> str:
