@@ -56,7 +56,8 @@ def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout:
     check = run_check(cmd, run_dir, timeout=timeout, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
         return None, "cancelled"
-    hangs = store.save_last_check(workdir, check, now)
+    after = (snapshot_tree(workdir) or "") if now and run_dir == workdir else ""
+    hangs = store.save_last_check(workdir, check, now, after)
     if check.timed_out and not hangs:  # it may just be slow: that says nothing about the change
         return None, f"slow {check.seconds:.0f}"
     if start and not check.passed and not check.timed_out:

@@ -491,16 +491,18 @@ class WorkspaceStore(QuotaCache):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
 
-    def save_last_check(self, project_dir: Path, check, tree: str = "") -> bool:
+    def save_last_check(self, project_dir: Path, check, tree: str = "", after_tree: str = "") -> bool:
         """Keep the latest project check result (a `verifier.CheckResult`) for `/check last`. True (kept as `hang`) when
         it timed out although the same command used to finish: then its time does not say the check is slow.
-        `tree` is the snapshot of the files it judged, for `check_on_tree`."""
+        `tree` is the snapshot of the files it judged, for `check_on_tree` (`after_tree` includes files the check wrote)."""
         last = self.load_last_check(project_dir) or {}
         used_to_finish = last.get("cmd") == check.cmd and (bool(last.get("hang")) or not last.get("timed_out"))
         hang = bool(check.timed_out and used_to_finish)
         f = self._project_dir(project_dir) / "last_check.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         trees = self._with_tree(last, check, tree)
+        if after_tree and after_tree != tree:
+            trees = self._with_tree({"trees": trees}, check, after_tree)
         recent = last.get("recent") or [last.get("seconds") or 0] if last.get("cmd") == check.cmd else []
         atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang, "trees": trees,
                               "recent": [*recent, check.seconds][-5:]})
