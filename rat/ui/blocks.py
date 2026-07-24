@@ -9,7 +9,7 @@ from rat.check_finder import find_check
 from rat.engine import WakeupEngine
 from rat.flow import path_text
 from rat.lanes import lane_name
-from rat.outcomes import TurnOutcome
+from rat.outcomes import OLD_RED, TurnOutcome
 from rat.runtime import ToolEvent
 from rat.worktree import git_toplevel
 from rat.session import SessionConfig
@@ -183,6 +183,8 @@ def _not_checked(note: str) -> tuple[str, str]:
         return "this project has no check", f"/check yes runs {_fit_plain(found, 30)}" if found else "/check <cmd>"
     if note.startswith("slow "):
         return f"the check takes {note[5:]}s", "/check <a narrower command>"
+    if note.startswith(OLD_RED):
+        return note, "/check last"
     return ("" if note == "off" else note), ""
 
 

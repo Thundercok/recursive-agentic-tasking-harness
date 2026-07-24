@@ -375,6 +375,7 @@ class WakeupEngine:
         role: str = "primary",
         turn_start: str | None = None,
         on_node=None,
+        repairs: bool = False,
     ) -> TurnOutcome:
         # The "before" snapshot only has to exist before the agent starts, so it runs while the route and prompt
         # are prepared. Nothing in between touches the working tree.
@@ -428,7 +429,7 @@ class WakeupEngine:
             outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
             snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
             escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state, role=role,
-            turn_start=turn_start, cancel_event=cancel_event, on_node=on_node,
+            turn_start=turn_start, cancel_event=cancel_event, on_node=on_node, repairs=repairs,
         )
 
     def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
@@ -474,12 +475,12 @@ class WakeupEngine:
                      snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
                      escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool,
                      role: str = "primary", turn_start: str | None = None, cancel_event=None,
-                     on_node=None) -> TurnOutcome:
+                     on_node=None, repairs: bool = False) -> TurnOutcome:
         """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
             cancelled=cancelled, timeout=float(self.cfg.default_timeout), turn_start=turn_start, cancel_event=cancel_event,
-            on_node=on_node,
+            on_node=on_node, repairs=repairs,
         )
         cancelled = cancelled or outcome.check_note == "cancelled"
 

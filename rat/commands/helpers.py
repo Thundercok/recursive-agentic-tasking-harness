@@ -234,7 +234,7 @@ def _arg_choices(cmd: str) -> tuple[str, ...]:
     return {
         "/mode": tuple(m for m, _ in AGENT_MODES), "/effort": ("auto", *EFFORT_LEVELS), "/agent": lanes, "/a": lanes,
         "/route": lanes, "/race": (), "/dock": ("compact", "full"), "/turbo": _ON_OFF, "/assist": _ON_OFF,
-        "/lean": _ON_OFF, "/diet": ("on", "off", "reset"), "/check": ("run", "last", "off"),
+        "/lean": _ON_OFF, "/diet": ("on", "off", "reset"), "/check": ("run", "last", "off", "yes", "all"),
         "/budget": ("off", "mode", "lane"), "/queue": ("add", "steer", "run", "rm", "clear"),
         "/chats": ("archived", "recall", "unarchive", "list", "new"), "/c": ("archived", "recall", "unarchive", "list", "new"),
         "/fix-chat": ("health", "trim", "rewind", "handoff", "plan"), "/env": ("set", "rm", "edit"),

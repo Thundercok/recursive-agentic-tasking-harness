@@ -7,18 +7,41 @@ from dataclasses import replace
 from pathlib import Path
 
 from rat.hooks import run_hooks
-from rat.outcomes import TurnOutcome
+from rat.outcomes import OLD_RED, TurnOutcome
+from rat.proof import check_old_code
 from rat.rules import RulesError, hits_in_diff, load_rules, project_prefix
 from rat.store import WorkspaceStore
-from rat.verifier import CheckResult, apply_check, run_check
+from rat.verifier import CheckResult, apply_check, failing_lines, failing_name, last_line, run_check
 from rat.worktree import diff_between, repo_toplevel, snapshot_tree
 
 SLOW_CHECK_SECONDS = 120.0  # a check that took longer is not run after every turn
+OLD_CODE_SECONDS = 30.0  # a red check is tried on the turn's start too, unless it takes longer
+
+
+def _old_failure(store: WorkspaceStore, workdir: Path, start: str, check: CheckResult,
+                 cancel_event: threading.Event | None) -> str:
+    """A test that `check` found red now and at the turn's start alike; "" when the turn may have broken something."""
+    before = store.check_on_tree(workdir, check.cmd, start)
+    if before is None and check.seconds <= OLD_CODE_SECONDS:
+        old = check_old_code(workdir, start, check.cmd, 2 * OLD_CODE_SECONDS, cancel_event=cancel_event)
+        if old is not None:
+            store.save_start_check(workdir, old, start)
+            before = store.check_on_tree(workdir, check.cmd, start)
+    if before is None or before["exit_code"] == 0:
+        return ""
+    then, now = failing_lines(before["tail"]), failing_lines(check.tail)
+    if now:
+        return failing_name(min(now)) if now <= then else ""
+    # No test is named. In the same folder the same last line will do; a clean copy may fail for a reason of its own.
+    same = not then and not before["in_copy"] and last_line(before["tail"]) == check.last_line
+    return check.last_line or check.cmd if same else ""
 
 
 def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout: float,
-                   cancel_event: threading.Event | None, on_node: Callable[[str], None] | None) -> tuple[CheckResult | None, str]:
-    """The project check's result, or None and why there is none."""
+                   cancel_event: threading.Event | None, on_node: Callable[[str], None] | None,
+                   start: str = "", now: str = "") -> tuple[CheckResult | None, str]:
+    """The project check's result, or None and why there is none. `now` is the snapshot of the files it judges; with
+    `start`, the turn's first snapshot, a failure that was there before the turn is no result."""
     cmd = store.get_check_cmd(workdir)
     if not cmd:
         return None, "off" if store.check_is_off(workdir) else "none"
@@ -33,9 +56,15 @@ def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout:
     check = run_check(cmd, run_dir, timeout=timeout, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
         return None, "cancelled"
-    hangs = store.save_last_check(workdir, check)
+    hangs = store.save_last_check(workdir, check, now)
     if check.timed_out and not hangs:  # it may just be slow: that says nothing about the change
         return None, f"slow {check.seconds:.0f}"
+    if start and not check.passed and not check.timed_out:
+        old = _old_failure(store, workdir, start, check, cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            return None, "cancelled"
+        if old:
+            return None, f"{OLD_RED}: {old}"
     return check, ""
 
 
@@ -65,11 +94,13 @@ def verify_outcome(
     turn_start: str | None = None,
     cancel_event: threading.Event | None = None,
     on_node: Callable[[str], None] | None = None,
+    repairs: bool = False,
 ) -> TurnOutcome:
     """Replace the diff with what this attempt changed, judge the rules, run the project check, then the hooks; returns the updated outcome.
 
     `turn_start` is the snapshot from before the turn's first attempt: with it the check runs when the whole turn
-    changed something, also when this attempt did not."""
+    changed something, also when this attempt did not. `repairs`: the user wants the check itself repaired, so a failure
+    from before the turn counts too."""
     # Task-scoped diff: only what this turn changed, so /undo never touches earlier edits.
     # In worktree mode the agent edits the worktree and the main tree doesn't change, so a main-tree diff came
     # back empty and replaced the agent's diff: /apply then had nothing to apply and the worktree was orphaned.
@@ -93,7 +124,8 @@ def verify_outcome(
         if outcome.rule_hits or outcome.rules_error:
             note = ""  # a broken rule comes first: the check is not worth its time yet
         elif mode == "build":
-            check, note = _project_check(store, workdir, hook_dir, timeout, cancel_event, on_node)
+            check, note = _project_check(store, workdir, hook_dir, timeout, cancel_event, on_node,
+                                         "" if repairs else turn_start or snapshot_before or "", snapshot_after or "")
         outcome = replace(outcome, check=check, check_note=note)
         if check is not None:
             outcome = replace(outcome, verdict=apply_check(outcome.verdict, check))

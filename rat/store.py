@@ -457,6 +457,10 @@ class WorkspaceStore(QuotaCache):
                 legacy.rename(dest)
         return d
 
+    def last_used(self, project_dir: Path) -> float:
+        """When a chat of this project was last written (epoch seconds); 0 when it has none."""
+        return max((f.stat().st_mtime for f in self._project_dir(project_dir).glob("*.jsonl")), default=0.0)
+
     def _check_file(self, project_dir: Path) -> Path:
         return self._project_dir(project_dir) / "check.txt"
 
@@ -487,16 +491,38 @@ class WorkspaceStore(QuotaCache):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
 
-    def save_last_check(self, project_dir: Path, check) -> bool:
+    def save_last_check(self, project_dir: Path, check, tree: str = "") -> bool:
         """Keep the latest project check result (a `verifier.CheckResult`) for `/check last`. True (kept as `hang`) when
-        it timed out although the same command used to finish: then its time does not say the check is slow."""
+        it timed out although the same command used to finish: then its time does not say the check is slow.
+        `tree` is the snapshot of the files it judged, for `check_on_tree`."""
         last = self.load_last_check(project_dir) or {}
         used_to_finish = last.get("cmd") == check.cmd and (bool(last.get("hang")) or not last.get("timed_out"))
         hang = bool(check.timed_out and used_to_finish)
         f = self._project_dir(project_dir) / "last_check.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang})
+        trees = self._with_tree(last, check, tree)
+        atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang, "trees": trees})
         return hang
+
+    @staticmethod
+    def _with_tree(last: dict, check, tree: str, in_copy: bool = False) -> dict:
+        """The kept results per snapshot, the newest ten, with this one."""
+        trees = dict(last.get("trees") or {})
+        if tree and not check.timed_out:
+            trees.pop(tree, None)
+            trees[tree] = {"cmd": check.cmd, "exit_code": check.exit_code, "tail": check.tail, "in_copy": in_copy}
+        return dict(list(trees.items())[-10:])
+
+    def save_start_check(self, project_dir: Path, check, tree: str) -> None:
+        """Keep what the check says about a turn's start, found on a clean copy. `/check last` stays what it was."""
+        last = self.load_last_check(project_dir) or {}
+        f = self._project_dir(project_dir) / "last_check.json"
+        atomic_write_json(f, {**last, "trees": self._with_tree(last, check, tree, in_copy=True)})
+
+    def check_on_tree(self, project_dir: Path, cmd: str, tree: str) -> dict | None:
+        """The kept result of `cmd` on exactly the files of the snapshot `tree`, or None."""
+        kept = ((self.load_last_check(project_dir) or {}).get("trees") or {}).get(tree)
+        return kept if kept and kept.get("cmd") == cmd else None
 
     def load_last_check(self, project_dir: Path) -> dict | None:
         try:

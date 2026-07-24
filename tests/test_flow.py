@@ -5,7 +5,7 @@ from itertools import product
 
 import pytest
 
-from rat.flow import CALLS, EDGES, ENDS, LIMITS, Step, draw_map, is_bug, next_edge, path_text
+from rat.flow import CALLS, EDGES, ENDS, LIMITS, Step, draw_map, is_bug, next_edge, path_text, wants_check_repaired
 
 NODES = {e.node for e in EDGES}
 BASE = {n: ("changed", "unchanged") for n in ("do", "continue", "stronger")}  # one of these always holds there
@@ -106,3 +106,12 @@ def test_the_path_line_hides_rules_that_found_nothing():
 ])
 def test_is_bug(text, want):
     assert is_bug(text) is want
+
+
+@pytest.mark.parametrize("prompt, want", [
+    ("fix the failing test", True), ("make the tests pass", True), ("why is CI red? repair it", True),
+    ("fix the lint errors", True), ("sửa mấy test bị lỗi", True),
+    ("add a flag and a test for it", False), ("fix the login bug", False), ("add a password field", False), ("", False),
+])
+def test_wants_the_check_repaired(prompt, want):
+    assert wants_check_repaired(prompt) is want

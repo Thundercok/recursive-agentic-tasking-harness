@@ -1,8 +1,11 @@
 """Slash commands: diffs, edits, verification, retries and races."""
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
+import time
+from pathlib import Path
 
 from rich.markdown import Markdown
 
@@ -12,7 +15,8 @@ from rat.ui.text import diff_stats
 from rat.runtime import format_step_phrase
 from rat.session import session_key
 from rat.ui import _print_color_diff, render_markdown_ansi
-from rat.worktree import git_toplevel, undo_patch
+from rat.ui.blocks import _fit_plain
+from rat.worktree import git_toplevel, snapshot_tree, undo_patch
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
@@ -194,7 +198,6 @@ def _run_row(turn, ctx: CommandContext):
 
 def _why_without_claims(turn, ctx: CommandContext) -> None:
     """One screen for a turn with no listed claim: the reason, the evidence, one fix."""
-    from pathlib import Path
 
     verdict = turn.verdict if turn else ""
     if "rejected" in verdict:
@@ -704,6 +707,62 @@ def _cmd_apply(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+_ACTIVE_DAYS = 30
+_NAME_COLS = 26
+
+
+def _active_projects(ctx: CommandContext) -> list[Path]:
+    """The projects with a turn in the last 30 days and the one the shell is in, by name, so a row keeps its number."""
+    from rat.commands.cmd_projects import known_projects
+
+    since = time.time() - _ACTIVE_DAYS * 86400
+    here = ctx.cwd.resolve()
+    roots = [root for _, root in known_projects(ctx) if root == here or ctx.engine.store.last_used(root) >= since]
+    return sorted(roots, key=lambda root: (root.name.lower(), str(root)))
+
+
+def _check_all(ctx: CommandContext) -> None:
+    """One row per active project: the check it has, or the one found in its files. Runs nothing."""
+    from rat.check_finder import find_check
+
+    store = ctx.engine.store
+    room = shutil.get_terminal_size((80, 24)).columns - 1
+    first = 0  # the first project that still needs an answer
+    for n, root in enumerate(_active_projects(ctx), start=1):
+        cmd = store.get_check_cmd(root)
+        if cmd:
+            col, state = C_OK, "set"
+        elif store.check_is_off(root):
+            col, state = C_MUTED, "off"
+        elif cmd := find_check(root):
+            col, state, first = C_WARN, "found", first or n
+        else:
+            col, state = C_MUTED, "none"
+        head = f"{n:>3} {_fit_plain(root.name, _NAME_COLS):<{_NAME_COLS}} "
+        print(f"{head}{col}{state:<5}{RESET} {_fit_plain(cmd or '', room - len(head) - 6)}".rstrip())
+    if first:
+        print(f"{C_MUTED}  /check yes {first} uses the one found · /check off {first} stops asking{RESET}")
+
+
+def _answer_check(answer: str, number: int, ctx: CommandContext) -> None:
+    """`/check yes 3` and `/check off 3`: the same answers, for a row of `/check all`."""
+    from rat.check_finder import find_check
+
+    roots = _active_projects(ctx)
+    if not 1 <= number <= len(roots):
+        print(f"{C_WARN}  no project {number} · /check all lists them{RESET}")
+        return
+    root = roots[number - 1]
+    if answer == "off":
+        ctx.engine.store.set_check_off(root)
+        print(f"{C_MUTED}  {root.name}: project check off{RESET}")
+    elif found := find_check(root):
+        ctx.engine.store.set_check_cmd(root, found)
+        print(f"  {C_OK}✓ {root.name}:{RESET} {found}")
+    else:
+        print(f"{C_WARN}  {root.name}: found no check · /check <cmd> in that project sets one{RESET}")
+
+
 @command("/check", args=("/check",))
 def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
     from rat.check_finder import find_check
@@ -719,6 +778,12 @@ def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
             found = find_check(ctx.cwd)
             hint = f"found: {RESET}{found}{C_MUTED} · /check yes uses it" if found else "/check <cmd>, e.g. /check uv run pytest -q"
             print(f"{C_MUTED}  no project check set · {hint}{RESET}")
+        return CommandResult()
+    if arg == "all":
+        _check_all(ctx)
+        return CommandResult()
+    if numbered := re.fullmatch(r"(yes|off)\s+(\d+)", arg):
+        _answer_check(numbered[1], int(numbered[2]), ctx)
         return CommandResult()
     if arg == "off":
         store.set_check_off(ctx.cwd)
@@ -745,7 +810,7 @@ def _cmd_check(line: str, ctx: CommandContext) -> CommandResult | None:
             return CommandResult()
         print(f"{C_MUTED}  · running {cur}{RESET}")
         res = run_check(cur, ctx.cwd, timeout=float(ctx.engine.cfg.default_timeout))
-        store.save_last_check(ctx.cwd, res)
+        store.save_last_check(ctx.cwd, res, snapshot_tree(ctx.cwd) or "")
         mark = f"{C_OK}✓ passed{RESET}" if res.passed else f"{C_ERROR}✕ failed{RESET}"
         print(f"  {mark} {C_MUTED}{res.seconds:.1f}s{RESET}")
         if not res.passed:

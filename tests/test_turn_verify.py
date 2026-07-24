@@ -13,7 +13,7 @@ from rat.adapters.base import AgentResult
 from rat.config import WakeupConfig
 from rat.outcomes import TurnOutcome
 from rat.store import WorkspaceStore
-from rat.verifier import CheckResult, VerificationReport
+from rat.verifier import CheckResult, VerificationReport, failing_lines, failing_name
 from rat.worktree import snapshot_tree
 
 
@@ -186,3 +186,36 @@ def test_running_a_hanging_check_by_hand_does_not_turn_it_off(store, repo) -> No
     _cmd_check("/check run", ctx)
     assert store.load_last_check(repo)["hang"]
     assert _verify(store, repo, _outcome(diff="d"), timeout=0.5).check.timed_out
+
+
+def test_a_result_is_kept_for_the_files_it_judged(store, repo) -> None:
+    red = CheckResult("make test", 2, 1.0, "FAILED tests/a.py::x")
+    store.save_last_check(repo, red, "tree1")
+    store.save_last_check(repo, CheckResult("make test", 0, 1.0, "ok"), "tree2")
+    assert store.check_on_tree(repo, "make test", "tree1")["exit_code"] == 2
+    assert store.check_on_tree(repo, "other", "tree1") is None and store.check_on_tree(repo, "make test", "") is None
+    for n in range(20):
+        store.save_last_check(repo, red, f"later{n}")
+    assert store.check_on_tree(repo, "make test", "tree1") is None and len(store.load_last_check(repo)["trees"]) == 10
+
+
+@pytest.mark.parametrize("tail, want", [
+    ("F.\nFAILED tests/a.py::x[a b] - assert 1\n1 failed, 2 passed in 0.5s", {"FAILED tests/a.py::x[a b] - assert 1"}),
+    ("ERROR tests/a.py - NameError: y", {"ERROR tests/a.py - NameError: y"}),
+    ("FAIL: test_x (tests.test_a.T.test_x)\nTraceback", {"FAIL: test_x (tests.test_a.T.test_x)"}),
+    ("--- FAIL: TestX (0.02s)\nFAIL", {"--- FAIL: TestX"}),
+    ("test a::b ... FAILED\nok", {"test a::b ... FAILED"}),
+    (" × src/a.test.ts > adds 12ms", {"× src/a.test.ts > adds"}),
+    ("make: *** [test] Error 1", set()),
+])
+def test_failing_lines_leave_out_the_time(tail, want) -> None:
+    assert failing_lines(tail) == want
+
+
+@pytest.mark.parametrize("line, want", [
+    ("FAILED tests/a.py::x[a b] - assert 1", "tests/a.py::x[a b]"), ("FAIL: test_x (a.T.test_x)", "test_x (a.T.test_x)"),
+    ("--- FAIL: TestX", "TestX"), ("test a::b ... FAILED", "a::b"), ("× src/a.test.ts > adds", "src/a.test.ts > adds"),
+    ("AssertionError", "AssertionError"),
+])
+def test_the_name_in_a_failing_line(line, want) -> None:
+    assert failing_name(line) == want

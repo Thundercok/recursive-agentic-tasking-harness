@@ -255,7 +255,7 @@ class Repo:
                 edit(self.root)
             return verify_outcome(self.eng.store, self.root, _out(agent="agy-gemini", worktree_path=worktree), "agy-gemini",
                                   "build", before, cancelled=False, timeout=30.0, turn_start=turn_start,
-                                  cancel_event=cancel)
+                                  cancel_event=cancel, repairs=kw.get("repairs", False))
 
         self.eng._execute_chat_turn = attempt
         self.out = self.eng.execute_chat_turn(prompt, self.root, "c", None, on_node=self.nodes.append,
@@ -467,3 +467,59 @@ def test_the_changed_files_are_asked_for_once_per_attempt(repo, monkeypatch):
     monkeypatch.setattr(turn_flow, "changed_since", lambda *a: asked.append(a) or real(*a))
     repo.go("make f return two", [BAD], [FIX])
     assert len(asked) == 1  # only the green attempt needs it
+
+
+# ── a check that failed before the turn: nobody is blamed and no call is spent on it ─────────────────────────────────
+
+PYTEST = f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider test_app.py"
+OLD_RED = "def test_old():\n    assert False\n"
+MORE = _write("app.py", "def f():\n    return 1\n\n\ndef g():\n    return 3\n")
+
+
+@pytest.fixture
+def red_repo(repo):
+    """Its check fails before anyone touches it."""
+    _write("test_app.py", f"import app\n\n\ndef test_f():\n    assert app.f() == 1\n\n\n{OLD_RED}")(repo.root)
+    _git(repo.root, "commit", "-qam", "red")
+    repo.eng.store.set_check_cmd(repo.root, PYTEST)
+    return repo
+
+
+def test_a_check_that_was_red_before_the_turn_is_named_as_old(red_repo):
+    flow = red_repo.go("add g", [MORE])
+    assert flow.end == "not checked" and len(red_repo.calls) == 1
+    assert flow.reason == "the check already failed before this turn: test_app.py::test_old"
+    assert red_repo.out.verdict.status == "low"  # unproven, not the agent's failure
+
+
+def test_the_next_turn_knows_it_without_a_second_run(red_repo, monkeypatch):
+    red_repo.go("add g", [MORE])
+    red_repo.calls.clear()
+    monkeypatch.setattr("rat.turn_verify.check_old_code", lambda *a, **k: pytest.fail("the last result was enough"))
+    flow = red_repo.go("add notes", [DOCS])
+    assert flow.end == "not checked" and "already failed" in flow.reason and len(red_repo.calls) == 1
+
+
+def test_a_new_failure_beside_an_old_one_is_fixed(red_repo):
+    flow = red_repo.go("change f", [BREAK], [_write("app.py", "def f():\n    return 1\n")])
+    assert [kw.get("role", "primary") for _, kw in red_repo.calls] == ["primary", "check_fix"]
+    assert flow.end == "not checked" and "already failed" in flow.reason  # only the old one is left
+
+
+def test_a_failure_the_user_wants_repaired_is_fixed(red_repo):
+    flow = red_repo.go("make the failing test pass", [MORE], [_write("test_app.py", "def test_old():\n    assert True\n")])
+    assert len(red_repo.calls) == 2 and flow.end == "passed"
+
+
+def test_a_red_check_on_a_green_start_is_the_turns_own(repo, monkeypatch):
+    repo.go("add notes", [_write("app.py", "def f():\n    return 4\n")])  # green: now the start of the next turn is known
+    repo.calls.clear()
+    monkeypatch.setattr("rat.turn_verify.check_old_code", lambda *a, **k: pytest.fail("the start was green"))
+    flow = repo.go("change f", [BREAK], [BREAK])
+    assert flow.end == "failed" and len(repo.calls) == 2
+
+
+def test_a_failure_nobody_can_name_is_not_excused_by_a_clean_copy(repo):
+    """The clean copy may fail for a reason of its own, so without a named test it says nothing."""
+    repo.eng.store.set_check_cmd(repo.root, "exit 3")
+    assert repo.go("change f", [BREAK], [BREAK]).end == "failed" and len(repo.calls) == 2

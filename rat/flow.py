@@ -106,6 +106,15 @@ def is_bug(prompt: str) -> bool:
     return bool(_BUG_RE.search(prompt or ""))
 
 
+_RED_RE = re.compile(r"\b(?:fail(?:s|ed|ing|ures?)?|red|green|pass(?:es|ing)?|ci|đỏ)\b", re.I)
+_CHECK_RE = re.compile(r"\b(?:tests?|checks?|lint(?:er|s)?)\b", re.I)
+
+
+def wants_check_repaired(prompt: str) -> bool:
+    """The request is about the project check itself, so a failure from before the turn is the work, not an excuse."""
+    return bool(_RED_RE.search(prompt or "")) or is_bug(prompt) and bool(_CHECK_RE.search(prompt))
+
+
 def draw_map() -> list[str]:
     """The whole graph, one row per edge. The three attempt nodes share their rows."""
     rows, last = [], ""
