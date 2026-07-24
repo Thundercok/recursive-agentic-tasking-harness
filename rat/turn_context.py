@@ -49,6 +49,7 @@ from rat.turn_budget import FailStreaks, turn_failed
 from rat.warm_pool import WarmProcessPool
 
 RESET_ACTIONS = ("cold_reset", "surgical_reset")
+STEERING_CHARS = 48  # a shorter message on a resumed thread ("ok", "1", "fix that") steers it: no repo scan
 
 
 def lane_is_stateful(agent: str) -> bool:
@@ -156,7 +157,9 @@ def prepare_turn_context(
     state_block = ledger_state_block
     rotated_from = 0
     ctx_decision: ContextDecision | None = None
+    shifted = False
     if conv_id and not lean and is_stateful:
+        shifted = assess_topic_shift(prompt, recent_turns).shifted
         active_files = tuple(session_state.files[-5:])
         _, earlier_preview = store.get_rolling_summary(workdir, chat_id=chat_id)
         hist_est = min(
@@ -174,7 +177,7 @@ def prepare_turn_context(
                 seed_tokens=seed_est,
                 idle_seconds=idle_seconds_for_lane(all_turns, agent),
                 health=chat_health,
-                topic_shift=assess_topic_shift(prompt, recent_turns).shifted,
+                topic_shift=shifted,
                 active_files=active_files,
                 hard_cap=profile.rotate_tokens,
                 cache_known=any(t.cache_read_tokens is not None for t in recent_turns[-2:]),
@@ -212,6 +215,7 @@ def prepare_turn_context(
             f"{chat_key}:{agent}:{conv_id}",
             state_block=state_block,
             project_instructions=proj_instructions,
+            state_dir=store.cfg.state_dir,
         )
         style_txt = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip()
         if style_txt:
@@ -255,8 +259,11 @@ def prepare_turn_context(
         and not lean
         and os.environ.get("WAKEUP_NO_ASSIST") != "1"
         and agent != "ollama"
+        and not (resumed_thread and len(prompt.strip()) < STEERING_CHARS and not shifted)
     ):
-        seen_radar = get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}") if conv_id else None
+        seen_radar = (
+            get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}", state_dir=store.cfg.state_dir) if conv_id else None
+        )
         radar_block, r_hits, radar_saved = build_repo_radar(prompt, workdir, recent_turns, seen_targets=seen_radar)
         radar_labels = [f"{h.rel_path}#{h.symbol}" if h.symbol else h.rel_path for h in r_hits[:2]]
 
@@ -348,11 +355,14 @@ def settle_conversation(
     if reset:  # a repeatedly failing or lost thread: the next turn starts fresh
         store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
     eff_conv_id = None if reset else (outcome.result.conversation_id or conv_id)
-    if not cancelled and not lean and eff_conv_id and stateful:
+    # A failed run may never have reached the thread, so its blocks are sent again next time.
+    delivered = outcome.result.exit_code == 0 or outcome.result.stopped_reason == "turn_cap"
+    if not cancelled and not lean and eff_conv_id and stateful and delivered:
         key = f"{chat_key}:{agent}:{eff_conv_id}"
-        record_resumed_context(key, state_block=ledger_state_block, project_instructions=proj_instructions)
+        sd = store.cfg.state_dir
+        record_resumed_context(key, state_block=ledger_state_block, project_instructions=proj_instructions, state_dir=sd)
         if r_hits:
-            record_radar_targets(key, r_hits)
+            record_radar_targets(key, r_hits, state_dir=sd)
     return eff_conv_id
 
 

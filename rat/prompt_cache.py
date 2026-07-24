@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from rat.jsonio import atomic_write_json, read_json_dict
 from rat.log_compressor import estimate_tokens
 
 PROJECT_INSTRUCTION_FILES: tuple[str, ...] = (
@@ -59,17 +60,40 @@ def clear_session_fingerprints(session_id: str | None = None) -> None:
             _RESUMED_RADAR_TARGETS.pop(k, None)
 
 
+def _dedup_path(state_dir: Path, conv_key: str) -> Path:
+    return state_dir / "cache_dedup" / f"{hashlib.sha256(conv_key.encode('utf-8')).hexdigest()[:16]}.json"
+
+
+def _update_dedup_file(path: Path, changes: dict) -> None:
+    try:
+        atomic_write_json(path, read_json_dict(path) | changes)
+    except OSError:
+        pass  # not remembered: the next turn sends the blocks again
+
+
+def _radar_pairs(raw: object) -> set[tuple[str, str]]:
+    rows = raw if isinstance(raw, list) else []
+    return {(str(row[0]), str(row[1])) for row in rows if isinstance(row, list) and len(row) == 2}
+
+
+# With `state_dir`, the functions below keep what a conversation was sent in a file, because every shell turn runs in
+# its own process (`rat.turn_host`). The file alone decides then: another process may have sent something newer.
+
 def filter_unchanged_resumed_context(
     conv_key: str,
     *,
     state_block: str = "",
     project_instructions: str = "",
     bypass: bool = False,
+    state_dir: Path | None = None,
 ) -> tuple[str, str, int]:
     """Omit state_block and project_instructions on resumed threads when unchanged since last send."""
     if bypass or not conv_key:
         return state_block, project_instructions, 0
-    seen = _RESUMED_CONTEXT_HASHES.get(conv_key, {})
+    if state_dir is not None:
+        seen = read_json_dict(_dedup_path(state_dir, conv_key))
+    else:
+        seen = _RESUMED_CONTEXT_HASHES.get(conv_key, {})
     saved = 0
 
     eff_state = state_block
@@ -92,34 +116,48 @@ def record_resumed_context(
     *,
     state_block: str = "",
     project_instructions: str = "",
+    state_dir: Path | None = None,
 ) -> None:
     """Record hashes of state_block and project_instructions sent on `conv_key`."""
     if not conv_key:
         return
-    entry = _RESUMED_CONTEXT_HASHES.setdefault(conv_key, {})
+    sent: dict[str, str] = {}
     if state_block.strip():
-        entry["state"] = content_sha256(state_block.strip())
+        sent["state"] = content_sha256(state_block.strip())
     if project_instructions.strip():
-        entry["instructions"] = content_sha256(project_instructions.strip())
+        sent["instructions"] = content_sha256(project_instructions.strip())
+    if not sent:
+        return
+    if state_dir is not None:
+        _update_dedup_file(_dedup_path(state_dir, conv_key), sent)
+    else:
+        _RESUMED_CONTEXT_HASHES.setdefault(conv_key, {}).update(sent)
 
 
-def get_seen_radar_targets(conv_key: str) -> frozenset[tuple[str, str]]:
+def get_seen_radar_targets(conv_key: str, *, state_dir: Path | None = None) -> frozenset[tuple[str, str]]:
     """Return `(rel_path_lower, symbol_lower)` radar targets already injected on `conv_key`."""
     if not conv_key:
         return frozenset()
+    if state_dir is not None:
+        return frozenset(_radar_pairs(read_json_dict(_dedup_path(state_dir, conv_key)).get("radar")))
     return frozenset(_RESUMED_RADAR_TARGETS.get(conv_key, ()))
 
 
-def record_radar_targets(conv_key: str, targets: list[object]) -> None:
+def record_radar_targets(conv_key: str, targets: list[object], *, state_dir: Path | None = None) -> None:
     """Remember radar targets injected on `conv_key` so resumed turns skip duplicates."""
     if not conv_key or not targets:
         return
-    seen = _RESUMED_RADAR_TARGETS.setdefault(conv_key, set())
+    if state_dir is not None:
+        seen = set(get_seen_radar_targets(conv_key, state_dir=state_dir))
+    else:
+        seen = _RESUMED_RADAR_TARGETS.setdefault(conv_key, set())
     for h in targets:
         rel = str(getattr(h, "rel_path", "") or "").strip().lower()
         sym = str(getattr(h, "symbol", "") or "").strip().lower()
         if rel:
             seen.add((rel, sym))
+    if state_dir is not None:
+        _update_dedup_file(_dedup_path(state_dir, conv_key), {"radar": sorted(map(list, seen))})
 
 
 def content_sha256(text: str) -> str:

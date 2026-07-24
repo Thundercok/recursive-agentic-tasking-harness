@@ -74,6 +74,7 @@ def escalate_local(
             f"{chat_key}:{c_agent}:{c_conv}",
             state_block=tc.state_block,
             project_instructions=tc.proj_instructions,
+            state_dir=engine.store.cfg.state_dir,
         )
     if c_conv:
         c_base = f"{c_state.strip()}\n\nCurrent user request:\n{prompt}" if c_state.strip() else prompt
