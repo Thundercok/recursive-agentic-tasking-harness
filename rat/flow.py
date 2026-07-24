@@ -2,16 +2,20 @@
 
 A node is one step of a turn. When it is done, the driver turns its outcome into facts and `next_edge` picks the first
 row that applies. A row whose target is shut or used up is passed over, so the row after it says how the turn ends.
-The model never picks the next step."""
+The model never picks the next step.
+
+A go-on order (`rat.order`) adds two nodes: a good ending leads to `ask`, which looks at the question the reply ends with,
+and `go_on` works on. Without an order neither is ever entered."""
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-CALLS = ("do", "continue", "stronger", "fix", "add_test")  # the nodes that call a model
-LIMITS: Mapping[str, int] = {"continue": 1, "stronger": 1, "fix": 2, "add_test": 1}
-ENDS = ("answered", "not checked", "passed", "proven", "failed", "stopped", "cancelled")
+CALLS = ("do", "continue", "stronger", "fix", "add_test", "go_on")  # the nodes that call a model
+LIMITS: Mapping[str, int] = {"continue": 1, "stronger": 1, "fix": 2, "add_test": 1, "go_on": 3}
+GOOD_ENDS = ("answered", "passed", "proven", "not checked")
+ENDS = (*GOOD_ENDS, "failed", "stopped", "cancelled", "done", "needs you")
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,8 @@ class FlowResult:
     reason: str
     path: tuple[Step, ...]
     changed: bool
+    order: bool = False  # the turn was a go-on order
+    proof: str = ""  # the good end an order's work reached last, before `ask`
 
 
 def _attempt(node: str) -> tuple[Edge, ...]:
@@ -55,7 +61,7 @@ def _attempt(node: str) -> tuple[Edge, ...]:
 _NO_TEST = "no test covers it"
 
 EDGES: tuple[Edge, ...] = (
-    *_attempt("do"), *_attempt("continue"), *_attempt("stronger"),
+    *_attempt("do"), *_attempt("continue"), *_attempt("stronger"), *_attempt("go_on"),
     Edge("rules", "unreadable", "failed", "the rules file cannot be read"),
     Edge("rules", "broken", "fix", "the change breaks a rule"),
     Edge("rules", "broken", "failed", "the change breaks a rule"),
@@ -77,7 +83,19 @@ EDGES: tuple[Edge, ...] = (
     Edge("add_test", "capped", "not checked", "the run that adds a test hit its cap"),
     Edge("add_test", "failed", "not checked", "the run that adds a test failed"),
     Edge("add_test", "changed", "rules", "judge the whole change again"),
+    Edge("ask", "no_question", "done", "nothing is left to do"),
+    Edge("ask", "whats_next", "done", "the goal is reached"),
+    Edge("ask", "yours", "needs you", "this question is yours"),
+    Edge("ask", "idle", "needs you", "it asked again without changing a file"),
+    Edge("ask", "spent", "stopped", "the order's limit is used up"),
+    Edge("ask", "go", "go_on", "a safe step is left"),
+    Edge("ask", "go", "needs you", "3 go-ons are used"),
 )
+
+
+def after(edge: Edge, order: bool) -> str:
+    """Where `edge` leads: in an order, a good ending is not the end yet."""
+    return "ask" if order and edge.to in GOOD_ENDS else edge.to
 
 
 def next_edge(node: str, facts: frozenset[str], visits: Mapping[str, int],
@@ -85,6 +103,8 @@ def next_edge(node: str, facts: frozenset[str], visits: Mapping[str, int],
     """The row that applies after `node`. `visits` counts the visits so far; a node in `shut` cannot be entered now."""
     if "cancelled" in facts:
         return Edge(node, "cancelled", "cancelled", "you stopped it")
+    if "refs" in facts:
+        return Edge(node, "refs", "stopped", "git changed without your yes")
     for edge in EDGES:
         if edge.node != node or edge.fact not in facts:
             continue
@@ -116,16 +136,16 @@ def wants_check_repaired(prompt: str) -> bool:
 
 
 def draw_map() -> list[str]:
-    """The whole graph, one row per edge. The three attempt nodes share their rows."""
+    """The whole graph, one row per edge. The four attempt nodes share their rows."""
     rows, last = [], ""
     for e in EDGES:
-        if e.node in ("continue", "stronger"):
+        if e.node in ("continue", "stronger", "go_on"):
             continue
-        name = "do, continue, stronger" if e.node == "do" else e.node
-        rows.append(f"{name if name != last else '':<23} {e.fact:<15} → {e.to}")
+        name = "do, continue, stronger, go_on" if e.node == "do" else e.node
+        rows.append(f"{name if name != last else '':<30} {e.fact:<15} → {e.to}")
         last = name
     limits = " · ".join(f"{n} {k}×" for n, k in LIMITS.items())
-    return [*rows, f"at most: {limits}"]
+    return [*rows, f"in an order, {', '.join(GOOD_ENDS)} lead to ask", f"at most: {limits}"]
 
 
 def reason_for(node: str, fact: str) -> str:
@@ -133,6 +153,6 @@ def reason_for(node: str, fact: str) -> str:
 
 
 def path_text(path: Sequence[Step]) -> str:
-    """"do ✓ → check ✗ → fix ✓". `rules` shows only when it stopped something, `check` and `prove` only when they gave an answer."""
-    quiet = [s for s in path if s.node == "rules" and s.ok or s.fact in ("unchecked", "unknown")]
+    """"do ✓ → check ✗ → fix ✓". `rules` shows only when it stopped something, `check` and `prove` only when they gave an answer, `ask` never."""
+    quiet = [s for s in path if s.node == "rules" and s.ok or s.node == "ask" or s.fact in ("unchecked", "unknown")]
     return " → ".join(f"{s.node} {'✓' if s.ok else '✗'}" for s in path if s not in quiet)

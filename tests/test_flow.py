@@ -5,10 +5,12 @@ from itertools import product
 
 import pytest
 
-from rat.flow import CALLS, EDGES, ENDS, LIMITS, Step, draw_map, is_bug, next_edge, path_text, wants_check_repaired
+from rat.flow import (
+    CALLS, EDGES, ENDS, GOOD_ENDS, LIMITS, Step, after, draw_map, is_bug, next_edge, path_text, wants_check_repaired,
+)
 
 NODES = {e.node for e in EDGES}
-BASE = {n: ("changed", "unchanged") for n in ("do", "continue", "stronger")}  # one of these always holds there
+BASE = {n: ("changed", "unchanged") for n in ("do", "continue", "stronger", "go_on")}  # one of these always holds there
 
 
 def _fact_sets(node: str) -> list[frozenset[str]]:
@@ -20,20 +22,22 @@ def _fact_sets(node: str) -> list[frozenset[str]]:
     return sets
 
 
-def _walk(shut=frozenset()):
-    """Every (path, end edge) from `do`; the path holds (node, facts)."""
-    todo = [((("do", None),), {})]
+def _walk(shut=frozenset(), start="do", visits=None, order=False):
+    """Every (path, end edge) from `start`; the path holds (node, facts). With `order`, a leg also ends where it would
+    go on: the next leg starts there with fresh limits."""
+    todo = [(((start, None),), dict(visits or {}))]
     while todo:
         path, visits = todo.pop()
         node = path[-1][0]
         for facts in _fact_sets(node):
             edge = next_edge(node, facts, visits, shut=shut)
             done = (*path[:-1], (node, facts))
-            if edge.to in ENDS:
+            to = after(edge, order)
+            if to in ENDS or to == "go_on":
                 yield done, edge
             else:
                 assert len(path) < 40
-                todo.append(((*done, (edge.to, None)), {**visits, edge.to: visits.get(edge.to, 0) + 1}))
+                todo.append(((*done, (to, None)), {**visits, to: visits.get(to, 0) + 1}))
 
 
 @pytest.mark.parametrize("shut", [frozenset(), frozenset({"prove"}), frozenset({"fix", "stronger"}), frozenset(LIMITS)])
@@ -42,10 +46,53 @@ def test_every_path_ends_within_six_calls(shut):
     assert calls and max(calls) <= 6
 
 
+def _reached(walked) -> tuple[set[str], set[str]]:
+    return {n for path, _ in walked for n, _ in path}, {e.to for _, e in walked}
+
+
 def test_every_end_and_every_node_is_reachable():
-    walked = list(_walk())
-    assert {n for path, _ in walked for n, _ in path} == NODES
-    assert {e.to for _, e in walked} == set(ENDS) - {"cancelled"}
+    nodes, ends = _reached(list(_walk()))
+    only_orders = {"ask", "go_on", "done", "needs you"}
+    assert not (nodes | ends) & only_orders  # a turn without an order goes the way it always did
+    more_nodes, more_ends = _reached([*_walk(order=True), *_walk(start="go_on", order=True)])
+    assert nodes | more_nodes == NODES
+    assert (ends | more_ends) - {"go_on"} == set(ENDS) - {"cancelled"}
+
+
+def test_an_order_goes_on_at_most_three_times():
+    assert LIMITS["go_on"] == 3
+    ends = {e.to for _, e in _walk(start="go_on", visits={"go_on": 3}, order=True)}
+    assert "go_on" not in ends and {"done", "needs you", "stopped", "failed"} == ends
+    assert "go_on" in {e.to for _, e in _walk(start="go_on", visits={"go_on": 2}, order=True)}
+
+
+@pytest.mark.parametrize("start", ["do", "go_on"])
+def test_a_leg_of_an_order_is_at_most_six_calls(start):
+    assert max(sum(n in CALLS for n, _ in path) for path, _ in _walk(start=start, order=True)) <= 6
+
+
+def test_a_done_order_is_done_even_when_its_tokens_are_spent():
+    assert next_edge("ask", frozenset({"no_question", "spent"}), {}).to == "done"
+    assert next_edge("ask", frozenset({"whats_next", "yours", "spent"}), {}).to == "done"
+    assert next_edge("ask", frozenset({"go", "spent"}), {}).to == "stopped"
+    assert next_edge("ask", frozenset({"go", "idle"}), {}).to == "needs you"
+
+
+def test_a_shut_go_on_needs_you():
+    assert next_edge("ask", frozenset({"go"}), {}, shut=frozenset({"go_on"})).to == "needs you"
+
+
+def test_a_ref_that_is_gone_stops_every_node():
+    for node in NODES:
+        edge = next_edge(node, frozenset({"refs", "changed", "red", "go"}), {})
+        assert (edge.to, edge.fact) == ("stopped", "refs")
+        assert next_edge(node, frozenset({"refs", "cancelled"}), {}).to == "cancelled"
+
+
+def test_only_a_good_end_of_an_order_is_asked_about():
+    for edge in EDGES:
+        assert after(edge, False) == edge.to
+        assert after(edge, True) == ("ask" if edge.to in GOOD_ENDS else edge.to)
 
 
 def test_proven_only_after_a_passed_check_and_a_failing_old_code():
@@ -96,6 +143,7 @@ def test_the_path_line_hides_rules_that_found_nothing():
     assert path_text(path) == "do ✓ → check ✗ → fix ✓ → rules ✗"
     assert path_text([Step("do"), Step("rules"), Step("check", "unchecked")]) == "do ✓"
     assert path_text([Step("check"), Step("prove", "unknown", ok=False)]) == "check ✓"
+    assert path_text([Step("do"), Step("ask", "go"), Step("go_on"), Step("ask", "yours")]) == "do ✓ → go_on ✓"
 
 
 @pytest.mark.parametrize("text, want", [
