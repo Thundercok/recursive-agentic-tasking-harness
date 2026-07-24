@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from rat.config import load_config  # noqa: E402
-from rat.routing_log import error_report, read_routing  # noqa: E402
+from rat.routing_log import error_report, lane_labels, read_routing  # noqa: E402
 
 
 def main() -> None:
@@ -32,6 +32,9 @@ def main() -> None:
         path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     for k, v in error_report(rows).items():
         print(f"{k:32} {v}")
+    print("\nwhat the project check said, per lane")
+    for lane, (good, bad) in sorted(lane_labels(rows).items()):
+        print(f"  {lane:14} {good:5} passed or proven {bad:5} failed")
 
 
 if __name__ == "__main__":

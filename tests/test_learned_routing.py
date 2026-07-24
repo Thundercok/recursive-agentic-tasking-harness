@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import random
+import re
 import subprocess
+import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -448,3 +452,87 @@ def test_a_changed_turn_without_a_check_teaches_only_when_it_crashed(tmp_path: P
     out = TurnOutcome("t", res, VerificationReport(status="low"), tmp_path, "", changed=True, check_note="none")
     eng._learn_from_turn(RouteDecision("claude", "t", (), task_tier="routine"), "claude", None, out, "p", "k")
     assert ("routine|claude" in eng.router.arms) is taught
+
+
+# ── routing.jsonl: what the project check said about a turn ─────────────────
+
+
+def _checked_turn(tmp_path: Path, monkeypatch, checks: list[int | None], other: str = "claude") -> list[dict]:
+    """The routing rows of one turn whose attempts end with these exit codes of the project check (None: no check)."""
+    from rat.routing_log import read_routing
+
+    monkeypatch.setenv("RAT_LADDER", "off")
+    eng = _turn_engine(tmp_path, monkeypatch, [], [], [])
+    monkeypatch.setattr(eng, "_escalation_lane", lambda tried: other)
+
+    def verify(_store, _workdir, outcome, *_a, **_kw):
+        code = checks.pop(0)
+        if code is None:
+            return replace(outcome, changed=True, check_note="none")
+        return replace(outcome, changed=True, check=CheckResult("pytest", code, 1.0, "1 failed" if code else "1 passed"))
+
+    monkeypatch.setattr("rat.engine.verify_outcome", verify)
+    work = tmp_path / "proj"
+    work.mkdir()
+    out = eng.execute_chat_turn("add a flag to cli.py", work, "c1", eng.store.load_state())
+    assert not checks and out.route_row is None  # it is in the log now, not in the saved turn
+    return read_routing(eng.cfg.routing_file)
+
+
+def test_a_checked_turn_writes_a_label(tmp_path: Path, monkeypatch) -> None:
+    from rat.routing_log import check_label
+
+    [row] = _checked_turn(tmp_path, monkeypatch, [0])
+    assert (row["final_agent"], row["end"], check_label(row)) == ("agy-claude", "passed", True)
+
+
+def test_a_fix_by_the_same_lane_is_one_label(tmp_path: Path, monkeypatch) -> None:
+    rows = _checked_turn(tmp_path, monkeypatch, [1, 0])
+    assert [r["end"] for r in rows] == ["", "passed"]
+
+
+def test_a_lane_gets_no_credit_for_another_lanes_fix(tmp_path: Path, monkeypatch) -> None:
+    from rat.routing_log import lane_labels
+
+    rows = _checked_turn(tmp_path, monkeypatch, [1, 1, 0])
+    assert [(r["final_agent"], r["end"]) for r in rows] == [("agy-claude", ""), ("agy-claude", "failed"), ("claude", "passed")]
+    assert lane_labels(rows) == {"agy-claude": (0, 1), "claude": (1, 0)}
+
+
+def test_not_checked_and_cancelled_are_no_label(tmp_path: Path, monkeypatch) -> None:
+    from rat.routing_log import check_label
+
+    [row] = _checked_turn(tmp_path, monkeypatch, [None])
+    assert row["end"] == "not checked" and check_label(row) is None
+    assert [check_label({"end": e}) for e in ("cancelled", "answered", "stopped", "")] == [None] * 4
+    assert [check_label({"end": e}) for e in ("passed", "proven", "failed")] == [True, True, False]
+
+
+def test_old_rows_without_end_still_load(tmp_path: Path) -> None:
+    from rat.routing_log import check_label, lane_labels, read_routing
+
+    log = tmp_path / "routing.jsonl"
+    log.write_text('{"final_agent": "claude", "triaged_local": false, "escalated": false, "label": ""}\n')
+    [row] = read_routing(log)
+    assert check_label(row) is None and lane_labels([row]) == {}
+
+
+def test_a_turn_that_crashes_still_leaves_its_rows(tmp_path: Path, monkeypatch) -> None:
+    from rat.routing_log import read_routing
+
+    monkeypatch.setenv("RAT_LADDER", "off")
+    eng = _turn_engine(tmp_path, monkeypatch, [], [], [])
+    monkeypatch.setattr("rat.turn_flow.next_edge", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        eng.execute_chat_turn("add a flag", tmp_path, "c1", eng.store.load_state())
+    assert [r["end"] for r in read_routing(eng.cfg.routing_file)] == [""]
+
+
+def test_the_report_prints_labels_per_lane(tmp_path: Path) -> None:
+    rows = [{"final_agent": lane, "end": end, "triaged_local": False, "escalated": False, "label": ""}
+            for lane, end in (("claude", "passed"), ("claude", "proven"), ("claude", "failed"), ("agy-claude", "answered"))]
+    (tmp_path / "routing.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run([sys.executable, "tools/routing_report.py"], cwd=root, capture_output=True, text=True,
+                         env={**os.environ, "RAT_STATE_DIR": str(tmp_path)}).stdout
+    assert re.search(r"claude\s+2 passed or proven\s+1 failed", out) and "agy-claude" not in out

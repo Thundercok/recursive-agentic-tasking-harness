@@ -74,6 +74,8 @@ class _Turn:
         self.last_text: str | None = None
         self.lane: str | None = None  # the lane the second fix moved the turn to
         self.no_proof: str | None = None  # `_why_no_proof` of this attempt: it asks git, so once is enough
+        self.routes: list[tuple[dict, bool]] = []  # each attempt's routing row, and whether its check was red
+        self.end = ""
         self.why = ""  # what `prove` found, or why it was passed over
 
     # ── what is open now ──────────────────────────────────────────────────────
@@ -149,6 +151,9 @@ class _Turn:
             kwargs["repairs"] = True
         self.last_text = self.out.response_text if self.out is not None else None
         self.out = self.engine._execute_chat_turn(prompt, self.workdir, *args, **kwargs)
+        if self.out.route_row is not None:
+            check = self.out.check
+            self.routes.append((self.out.route_row, check is not None and not check.passed))
         self.no_proof = None
         self.tokens += self.out.result.tokens or 0
         self.start_tree = self.start_tree or self.out.start_tree
@@ -281,8 +286,14 @@ class _Turn:
             self.visits[edge.to] = self.visits.get(edge.to, 0) + 1
             node = edge.to
         flow = FlowResult(edge.to, self._reason(edge), tuple(self.path), self.changed)
+        self.end = flow.end
         self._log(flow)
-        return replace(self.out, result=replace(self.out.result, diff=self._edits()), flow=flow, ladder_offer=None)
+        return replace(self.out, result=replace(self.out.result, diff=self._edits()), flow=flow, ladder_offer=None,
+                       route_row=None)
+
+    def log_routes(self) -> None:
+        if self.routes:
+            self.engine._log_routes(self.routes, self.end)
 
     def _log(self, flow: FlowResult) -> None:
         store = getattr(self.engine, "store", None)
@@ -310,4 +321,8 @@ class _Turn:
 
 def run_flow(engine, prompt: str, workdir: Path, args: tuple, kwargs: dict) -> TurnOutcome:
     """The whole user turn. The outcome is the last attempt's, with `flow` saying how the turn went and ended."""
-    return _Turn(engine, prompt, workdir, args, kwargs).run()
+    turn = _Turn(engine, prompt, workdir, args, kwargs)
+    try:
+        return turn.run()
+    finally:  # also when an attempt raised: the ones before it were routed
+        turn.log_routes()

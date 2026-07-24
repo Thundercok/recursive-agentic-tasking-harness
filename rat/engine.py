@@ -25,7 +25,7 @@ from rat.context_controller import (
 from rat.health import ChatHealth, evaluate_chat_health
 from rat.intent import assess_local_confidence, classify_intent
 from rat.learned_router import LearnedRouter
-from rat.routing_log import append_routing
+from rat.routing_log import append_turn
 from rat.lanes import canonical
 from rat import model_ladder
 from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, score_candidate
@@ -423,7 +423,13 @@ class WakeupEngine:
         )
         outcome, agent, ep_label, ep_note, escalated_from = esc.outcome, esc.agent, esc.label, esc.note, esc.escalated_from
 
-        self._log_route(turn_id, prompt, decision, outcome, agent, ep_label, escalated_from)
+        outcome = replace(outcome, route_row=dict(
+            turn_id=turn_id, prompt=prompt, intent=classify_intent(prompt),
+            route_agent=decision.agent, route_reason=decision.reason, triaged_local=decision.triaged_local,
+            epistemic_label=ep_label, escalated=escalated_from is not None, final_agent=agent,
+            completed=outcome.result.exit_code == 0 and outcome.verdict.status != "rejected",
+            notes=tuple(getattr(decision, "policy_notes", ()) or ()),
+        ))
 
         return self._finish_turn(
             outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
@@ -458,16 +464,10 @@ class WakeupEngine:
         )
         return decision, model, ladder_plan
 
-    def _log_route(self, turn_id, prompt, decision, outcome, agent, ep_label, escalated_from) -> None:
-        """Append the turn's routing row. Best effort."""
+    def _log_routes(self, attempts: list[tuple[dict, bool]], end: str) -> None:
+        """Append the routing rows of a turn that ended as `end`. Best effort."""
         try:
-            append_routing(
-                self.cfg.routing_file, turn_id=turn_id, prompt=prompt, intent=classify_intent(prompt),
-                route_agent=decision.agent, route_reason=decision.reason, triaged_local=decision.triaged_local,
-                epistemic_label=ep_label, escalated=escalated_from is not None, final_agent=agent,
-                completed=outcome.result.exit_code == 0 and outcome.verdict.status != "rejected",
-                notes=tuple(getattr(decision, "policy_notes", ()) or ()),
-            )
+            append_turn(self.cfg.routing_file, attempts, end)
         except OSError:
             pass  # routing log is best-effort; never fail a turn over it
 
