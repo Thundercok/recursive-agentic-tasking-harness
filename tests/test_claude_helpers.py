@@ -4,7 +4,7 @@ from rat.adapters.claude_code import HELPER_AGENTS, _helper_args, summarize_clau
 
 
 def test_helpers_passed_as_agents_json(monkeypatch):
-    monkeypatch.delenv("RAT_CLAUDE_HELPERS", raising=False)
+    monkeypatch.setenv("RAT_CLAUDE_HELPERS", "1")
     args = _helper_args("opus")
     assert args[0] == "--agents"
     agents = json.loads(args[1])
@@ -17,10 +17,12 @@ def test_helpers_never_edit():
         assert not {"Edit", "Write", "MultiEdit", "NotebookEdit"} & set(spec["tools"])
 
 
-def test_helpers_off_by_env_or_haiku_main(monkeypatch):
+def test_helpers_are_opt_in_and_never_for_a_haiku_main(monkeypatch):
+    monkeypatch.delenv("RAT_CLAUDE_HELPERS", raising=False)
+    assert _helper_args("opus") == []
     monkeypatch.setenv("RAT_CLAUDE_HELPERS", "0")
     assert _helper_args("opus") == []
-    monkeypatch.delenv("RAT_CLAUDE_HELPERS")
+    monkeypatch.setenv("RAT_CLAUDE_HELPERS", "1")
     assert _helper_args("claude-haiku-5-5") == []
     assert _helper_args(None)[0] == "--agents"
 

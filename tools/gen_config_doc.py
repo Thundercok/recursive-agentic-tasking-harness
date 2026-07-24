@@ -65,7 +65,7 @@ WHAT = {
     "RAT_ESCALATE_CHECK": "`0`: when the fix turn fails the check too, do not try once more on another lane.",
     "RAT_LOOP_TOKEN_BUDGET": "No escalation to another lane once a turn's attempts spent this many tokens. "
                              "Default `400000`.",
-    "RAT_CLAUDE_HELPERS": "`0` stops giving Claude its cheap helper subagents (`--agents`).",
+    "RAT_CLAUDE_HELPERS": "`1` adds the Haiku `scout` and `runner` subagents on non-Haiku Claude turns. Default off.",
     "RAT_CLAUDE_MCP": "`1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`.",
     "RAT_CLAUDE_USER": "`1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept).",
     "RAT_CLAUDE_STREAM_INPUT": "`0` stops sending a message you type during a Claude turn into that running turn.",

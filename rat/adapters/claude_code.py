@@ -4,14 +4,16 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from rat import lifeline
+from rat import context_guard, lifeline
 from rat.cost_backfill import result_cost, sane_cost
 from rat.adapters.base import (
     check_prompt_fits,
@@ -258,6 +260,26 @@ def _settings_args() -> list[str]:
     return args
 
 
+def _guard_settings_args() -> list[str]:
+    """`--settings` with the hook that blocks whole-file reads of big files (`rat.context_guard`)."""
+    if os.environ.get("RAT_CLAUDE_USER") == "1":
+        return []
+    from rat.config import load_config
+    from rat.jsonio import atomic_write_json, read_json_dict
+
+    # By path and isolated (-I): with `-m`, the project's folder would come first on sys.path.
+    command = shlex.join([sys.executable, "-I", "-S", os.path.abspath(context_guard.__file__)])
+    hook = {"matcher": "Read|Bash", "hooks": [{"type": "command", "command": command}]}
+    settings = {"hooks": {"PreToolUse": [hook]}}
+    path = load_config().state_dir / "claude_guard.json"
+    try:
+        if read_json_dict(path) != settings:
+            atomic_write_json(path, settings)
+    except OSError:
+        return []  # no guard is better than no turn
+    return ["--settings", str(path)]
+
+
 # Cheap helpers the pinned Claude model may hand work to (Claude Code subagents). They draw from the same Claude limit,
 # but Haiku costs a fraction of Sonnet/Opus per token, and their reading stays out of the main chat's context.
 HELPER_MODEL = "haiku"
@@ -292,8 +314,8 @@ HELPER_AGENTS: dict[str, dict] = {
 
 
 def _helper_args(model: str | None) -> list[str]:
-    """`--agents` with the cheap helpers. RAT_CLAUDE_HELPERS=0 turns them off; a Haiku main model needs none."""
-    if os.environ.get("RAT_CLAUDE_HELPERS") == "0":
+    """`--agents` with the cheap helpers, only with RAT_CLAUDE_HELPERS=1; a Haiku main model needs none."""
+    if os.environ.get("RAT_CLAUDE_HELPERS") != "1":
         return []
     if model and "haiku" in model.lower():
         return []
@@ -358,6 +380,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             cmd.append("--disable-slash-commands")
             cmd.extend(_mcp_args(workdir))
             cmd.extend(_settings_args())
+            cmd.extend(_guard_settings_args())
         if streaming:
             if live_stream_input:
                 cmd.extend(["--input-format", "stream-json"])

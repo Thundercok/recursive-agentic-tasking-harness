@@ -21,7 +21,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CHEAP_LIGHT` | `0` stops sending light questions to `agy-cheap` when there is no local model. | `rat/routing.py` |
 | `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
-| `RAT_CLAUDE_HELPERS` | `0` stops giving Claude its cheap helper subagents (`--agents`). | `rat/adapters/claude_code.py` |
+| `RAT_CLAUDE_HELPERS` | `1` adds the Haiku `scout` and `runner` subagents on non-Haiku Claude turns. Default off. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_LOOP_LIMIT` | Claude turn stops after this many identical tool calls in a row (a stuck loop). Default `4`; `0` never stops it. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `0` stops sending a message you type during a Claude turn into that running turn. | `rat/adapters/claude_code.py`, `rat/runtime.py` |

@@ -16,6 +16,7 @@ Cost figures are from `~/.local/state/rat/runlog.jsonl`, Dec 8–15 2026 (765 pr
 | 12-25 | Start new `agy` chats without the warm process, to hit the prompt cache | Dropped | 4 live chats on Gemini Helium, 2 warm and 2 normal: no cache hit in any. In the logs Helium never reused it for a new chat (78 of 78). Normal runs that log only a run total look cached but may not be | Launch mode unchanged. Untested on Neon, Carbon and Hydrogen; ceiling about 4% of the `agy-gemini` lane |
 | 12-25 | Attach the code around a search hit automatically, to save Claude's follow-up read | **Not built** | Replayed on 2,005 logged searches: the attached code covered the next read in 2-8% of cases, and the net was a loss in all 18 settings (-0.6% to -10% of the Claude lane) | Look-ups that could have been sent together are 2.7% of the lane |
 | earlier | `/tree` real task: "Extend `common` with `http.server` JSON helpers" | Root failed | `max_replans=1` was used up by one leaf failure; the tree never went deeper than one level; the replan split 4 ways | Nested-split tests added (`tests/test_recursive.py`); the real task is **not re-run yet** |
+| 12-26 | Give Claude cheap `scout` and `runner` subagents (`--agents`) by default | **0** calls in 209 sessions, for about 280 system tokens each | The model reads and runs things itself; 475 tool outputs over 10 KB (up to 603 KB) went into the main chat anyway | Off by default (`RAT_CLAUDE_HELPERS=1` turns them on); `rat/context_guard.py` blocks whole reads of big files |
 
 ## Long turns: what the data says
 
