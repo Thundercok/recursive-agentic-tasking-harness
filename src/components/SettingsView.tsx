@@ -62,7 +62,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6" data-testid="settings-view">
+    <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-6" data-testid="settings-view">
       <div className="mx-auto max-w-[600px] space-y-8">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
           <h1 className="text-[16px] font-semibold text-[var(--ink)]">Settings</h1>
@@ -93,7 +93,7 @@ export function SettingsView({
               placeholder="New project name…"
               aria-label="New project name"
               data-testid="new-project-input"
-              className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+              className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:text-[13px]"
             />
             <button
               type="submit"
@@ -123,7 +123,7 @@ export function SettingsView({
                       }
                       aria-label={`Project name for ${project.name}`}
                       data-testid={`rename-project-input-${project.id}`}
-                      className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-[var(--bg)]"
+                      className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-[var(--bg)] sm:text-[13px]"
                     />
                     {project.id === activeProjectId && !isDirty && (
                       <span className="shrink-0 text-[12px] text-[var(--muted)]">Active</span>

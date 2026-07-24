@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { saveApiToken } from './engine/apiToken';
 import {
   createProject,
   renameProject,
@@ -50,6 +51,7 @@ function RatApp() {
   const [focusNewProject, setFocusNewProject] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [offlineDetailsOpen, setOfflineDetailsOpen] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteScope, setPaletteScope] = useState<PaletteScope>('all');
@@ -224,9 +226,14 @@ function RatApp() {
     setSelectedNodeId(null);
   }, [runs.selectedRunId]);
 
-  // Global ⌘K shortcut
+  // Global ⌘K shortcut + Escape to dismiss mobile drawer
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+        return;
+      }
       if (isPrimaryModifier(e, onApplePlatform()) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteScope('all');
@@ -235,7 +242,28 @@ function RatApp() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [mobileMenuOpen]);
+
+  const handleSaveApiToken = useCallback(
+    (e: FormEvent) => {
+      e.preventDefault();
+      const saved = saveApiToken(tokenDraft);
+      if (!saved) return;
+      setTokenDraft('');
+      runs.refreshTrees();
+      void ratCore.refreshStatusAndVitals();
+      void fetch('/api/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { stubMode?: boolean; model?: string } | null) => {
+          if (!data) return;
+          if (typeof data.stubMode === 'boolean') setStubMode(data.stubMode);
+          if (typeof data.model === 'string' && data.model) setServerModel(data.model);
+        })
+        .catch(() => {});
+      notify('API token saved.');
+    },
+    [notify, ratCore, runs, tokenDraft]
+  );
 
   const handleToggleStubMode = useCallback(async () => {
     const next = !stubMode;
@@ -534,12 +562,16 @@ function RatApp() {
       {/* Mobile sidebar drawer (< 768px) */}
       {mobileMenuOpen && (
         <div
+          id="mobile-runs-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Runs navigation"
           className="fixed inset-0 z-40 flex bg-black/30 md:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}
         >
-          <div className="h-full shadow-lg">
+          <div className="h-svh shadow-lg">
             <WorkspaceSidebar {...sidebarProps} />
           </div>
         </div>
@@ -548,17 +580,81 @@ function RatApp() {
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Mobile header bar (< 768px) */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3 md:hidden">
+        <div className="rat-safe-top flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] py-1 md:hidden">
           <button
             type="button"
             data-testid="mobile-runs-btn"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-runs-drawer"
             onClick={() => setMobileMenuOpen(true)}
-            className="h-7 rounded-[6px] px-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             Runs
           </button>
-          <span className="text-[13px] font-medium text-[var(--muted)]">RAT</span>
+          <span className="min-w-0 truncate text-[13px] font-medium text-[var(--muted)]">
+            {activeProject?.name || 'RAT'}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="mobile-palette-btn"
+              aria-label="Search runs, models, and commands"
+              onClick={() => {
+                setPaletteScope('all');
+                setPaletteOpen(true);
+              }}
+              className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              Search
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-new-run-btn"
+              onClick={handleNewRun}
+              className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              New
+            </button>
+          </div>
         </div>
+
+        {/* Remote API token prompt when 401 is returned */}
+        {runs.authRequired && (
+          <div
+            role="status"
+            data-testid="api-token-banner"
+            className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] text-[var(--ink-secondary)]"
+          >
+            <form
+              onSubmit={handleSaveApiToken}
+              className="mx-auto flex max-w-[760px] flex-wrap items-center justify-between gap-2"
+            >
+              <span className="font-medium text-[var(--ink)]">
+                Enter your RAT_API_TOKEN to connect this browser.
+              </span>
+              <div className="flex flex-1 items-center justify-end gap-2 sm:flex-initial">
+                <input
+                  type="password"
+                  value={tokenDraft}
+                  onChange={(e) => setTokenDraft(e.target.value)}
+                  placeholder="Paste API token…"
+                  aria-label="API token"
+                  autoComplete="off"
+                  data-testid="api-token-input"
+                  className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:w-52 sm:flex-initial sm:text-[13px]"
+                />
+                <button
+                  type="submit"
+                  disabled={tokenDraft.trim().length === 0}
+                  data-testid="api-token-submit"
+                  className="h-8 shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                >
+                  Connect
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* RAT core offline notice: one line with raw error behind Details */}
         {runs.coreOffline && (
@@ -662,7 +758,7 @@ function RatApp() {
             {headerMeta && (
               <header
                 data-testid="run-header"
-                className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-5"
+                className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2 sm:flex-nowrap sm:gap-4 sm:px-5"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <h1 className="truncate text-[14px] font-semibold text-[var(--ink)]">
@@ -770,7 +866,7 @@ function RatApp() {
             </main>
 
             {/* Bottom input: always present */}
-            <footer className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3">
+            <footer className="rat-safe-bottom shrink-0 border-t border-[var(--border)] bg-[var(--bg)] pt-2.5 sm:px-4 sm:py-3">
               <PromptInput
                 textareaRef={promptRef}
                 value={turn.composerText}
@@ -797,7 +893,7 @@ function RatApp() {
         <div
           role="status"
           data-testid="toast-message"
-          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
+          className="rat-safe-toast fixed z-50 flex items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
         >
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction && (

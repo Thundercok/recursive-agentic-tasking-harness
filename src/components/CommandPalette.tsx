@@ -186,7 +186,7 @@ export function CommandPalette({
                 : undefined
             }
             data-testid="command-palette-input"
-            className="w-full bg-transparent text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+            className="w-full bg-transparent text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none sm:text-[14px]"
           />
           <button
             type="button"

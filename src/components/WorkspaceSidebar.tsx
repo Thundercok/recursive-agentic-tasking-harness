@@ -34,7 +34,7 @@ export function WorkspaceSidebar({
     <aside
       data-testid="workspace-sidebar"
       aria-label="Runs"
-      className="flex h-full w-[240px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[14px]"
+      className="flex h-full w-[min(260px,82dvw)] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[14px] md:w-[240px]"
     >
       {/* Project picker + New run */}
       <div className="space-y-2 border-b border-[var(--border)] p-3">
@@ -43,7 +43,7 @@ export function WorkspaceSidebar({
           data-testid="project-select"
           value={activeProjectId}
           onChange={(e) => onSelectProject(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[14px] text-[var(--ink)] outline-none cursor-pointer"
+          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[16px] text-[var(--ink)] outline-none cursor-pointer sm:text-[14px]"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>

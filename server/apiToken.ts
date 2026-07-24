@@ -39,7 +39,7 @@ export function apiTokenGuard(expected: string) {
         ok: false,
         error:
           'API token missing or wrong. In the browser, open the Web Desk once as /#token=<RAT_API_TOKEN> ' +
-          '(each new tab needs it); from scripts, send Authorization: Bearer <RAT_API_TOKEN>.',
+          '(saved in this browser); from scripts, send Authorization: Bearer <RAT_API_TOKEN>.',
       });
       return;
     }

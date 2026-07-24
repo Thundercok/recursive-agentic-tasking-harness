@@ -92,7 +92,8 @@ bun run dev                 # http://127.0.0.1:3000
 ```
 
 - `PORT` and `HOST` change the address. It binds to loopback by default, because the API can run agents and edit files.
-- Reaching it from another machine or a tunnel: set `RAT_API_TOKEN` to a long random value first, then open the desk once as `http://<host>:<port>/#token=<that value>` (the page keeps it for the tab). Without a token, a `HOST` off loopback prints a warning at start.
+- Reaching it from another machine or a tunnel: set `RAT_API_TOKEN` to a long random value first, then open the desk once as `http://<host>:<port>/#token=<that value>` (the browser remembers it). Without a token, a `HOST` off loopback prints a warning at start.
+- Reaching it from your phone over Tailscale: `tools/start_mobile.sh` binds to your Tailscale IP, saves a `RAT_API_TOKEN` in `.env.local`, keeps the Mac awake with `caffeinate`, and prints a one-tap link (and QR code when `qrencode` is installed).
 - No agent CLI or API key yet? `RAT_STUB_MODE=1 bun run dev` answers with simulated replies, so you can try the interface.
 - With `GEMINI_API_KEY` set (in the environment or `.env`), chat streams from Gemini; without it, chat runs your local agent through rat.
 - For a built bundle: `bun run build`, then `NODE_ENV=production bun run start`.

@@ -23,6 +23,7 @@ export interface UseRunsResult {
   selectedTree: TreeData | null;
   selectedEvents: TreeEvent[];
   loadingTree: boolean;
+  authRequired: boolean;
   coreOffline: boolean;
   coreErrorDetail: string;
   showSample: boolean;
@@ -42,6 +43,7 @@ export function useRuns({
   runningConversationId: string | null;
 }): UseRunsResult {
   const [realSummaries, setRealSummaries] = useState<TreeSummary[]>([]);
+  const [authRequired, setAuthRequired] = useState(false);
   const [coreOffline, setCoreOffline] = useState(false);
   const [coreErrorDetail, setCoreErrorDetail] = useState('');
   const [showSample, setShowSample] = useState(false);
@@ -67,6 +69,13 @@ export function useRuns({
         reason?: string;
         trees?: TreeSummary[];
       }>(resp);
+      if (resp.status === 401) {
+        setAuthRequired(true);
+        setCoreOffline(false);
+        setCoreErrorDetail('');
+        return;
+      }
+      setAuthRequired(false);
       if (!resp.ok || !body) {
         setCoreOffline(true);
         setCoreErrorDetail(`HTTP ${resp.status} from /api/rat-core/trees`);
@@ -297,6 +306,7 @@ export function useRuns({
     selectedTree,
     selectedEvents,
     loadingTree,
+    authRequired,
     coreOffline,
     coreErrorDetail,
     showSample,

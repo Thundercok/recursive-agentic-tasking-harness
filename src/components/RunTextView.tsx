@@ -80,7 +80,7 @@ export function RunTextView({
           : 'muted';
 
     return (
-      <div className="h-full overflow-y-auto px-6 py-6" data-testid="run-text-view">
+      <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-6" data-testid="run-text-view">
         <div className="mx-auto max-w-[680px] space-y-6">
           <div className="space-y-1">
             <p className="text-[14px] font-medium text-[var(--ink)]">{stepGoal}</p>
@@ -134,7 +134,7 @@ export function RunTextView({
   const messages = conversation?.messages ?? [];
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6" data-testid="run-text-view">
+    <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-6" data-testid="run-text-view">
       <div className="mx-auto max-w-[680px] space-y-6">
         {messages.map((msg, idx) => {
           const isUser = msg.role === 'user';

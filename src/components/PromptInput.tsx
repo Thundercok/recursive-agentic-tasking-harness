@@ -124,7 +124,7 @@ export function PromptInput({
         placeholder="Describe a task, bug fix, or question…"
         aria-label="What should RAT do?"
         data-testid="prompt-input"
-        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[14px] leading-[1.5] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none"
+        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[16px] leading-[1.5] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none sm:text-[14px]"
       />
 
       <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
@@ -161,7 +161,7 @@ export function PromptInput({
                     aria-label="Mode"
                     value={sessionMode}
                     onChange={(e) => onChangeMode(e.target.value as RatCoreSessionMode)}
-                    className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:text-[13px]"
                   >
                     {MODE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -183,7 +183,7 @@ export function PromptInput({
                     aria-label="Model"
                     value={pinnedLane}
                     onChange={(e) => onSelectLane(e.target.value as RatCoreLaneSelection)}
-                    className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:text-[13px]"
                   >
                     {MODEL_SOURCE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -206,7 +206,7 @@ export function PromptInput({
                       aria-label="Model version"
                       value={selectedModel}
                       onChange={(e) => onSelectModel(e.target.value)}
-                      className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:text-[13px]"
                     >
                       {availableModels.map((m) => (
                         <option key={m.slug} value={m.slug}>

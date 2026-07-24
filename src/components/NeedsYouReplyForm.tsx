@@ -45,7 +45,7 @@ export function NeedsYouReplyForm({
           placeholder="Type your answer…"
           aria-label="Reply to question"
           data-testid={`${testIdPrefix}-input`}
-          className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+          className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] disabled:opacity-60 sm:text-[13px]"
         />
         <button
           type="submit"
