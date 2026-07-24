@@ -26,7 +26,7 @@ def _ctx(tmp_path: Path, sent: list) -> CommandContext:
         register_inbox_target=lambda proj, cid: sent.append(("inbox", proj, cid)), start_job_delivery=lambda: None,
     )
     view = SimpleNamespace(enter_session=lambda *a, **k: None, drain_events=lambda *a, **k: None,
-                           pending_ask={}, pending_allow=set())
+                           pending_ask={}, pending_allow=set(), pending_rules={})
     engine = SimpleNamespace(store=store, cfg=store.cfg, assess_chat_health=lambda *a, **k: None)
     return CommandContext(engine=engine, sessions=SessionManager(store, WakeupState()), runtime=runtime,
                           view=view, console=None, cwd=proj, chat_id="c-1")
