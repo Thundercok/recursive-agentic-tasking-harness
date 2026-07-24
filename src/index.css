@@ -102,6 +102,10 @@ a:focus-visible {
 
 @media (pointer: coarse) {
   :where(button, select, input:not([type="checkbox"], [type="radio"])) {
-    min-block-size: 40px;
+    min-block-size: 44px;
   }
+}
+
+button:active:not(:disabled) {
+  opacity: 0.86;
 }

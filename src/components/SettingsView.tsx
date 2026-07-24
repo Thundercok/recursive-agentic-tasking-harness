@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
+import { PWAInstallControl } from './PWAInstallControl';
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -10,6 +11,10 @@ interface SettingsViewProps {
   archivedConversations: WorkspaceConversation[];
   onRestoreConversation: (conversationId: string) => void;
   focusNewProject?: boolean;
+  superviseMode?: boolean;
+  keepAwakeEnabled?: boolean;
+  wakeLockSupported?: boolean;
+  onToggleKeepAwake?: () => void;
   stubMode: boolean;
   onToggleStubMode: () => void;
   onExportWorkspace: () => void;
@@ -25,6 +30,10 @@ export function SettingsView({
   archivedConversations,
   onRestoreConversation,
   focusNewProject = false,
+  superviseMode = false,
+  keepAwakeEnabled = true,
+  wakeLockSupported = false,
+  onToggleKeepAwake,
   stubMode,
   onToggleStubMode,
   onExportWorkspace,
@@ -61,6 +70,9 @@ export function SettingsView({
     });
   }
 
+  const controlH = superviseMode ? 'min-h-[44px]' : 'h-8';
+  const compactH = superviseMode ? 'min-h-[44px]' : 'h-7';
+
   return (
     <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-6" data-testid="settings-view">
       <div className="mx-auto max-w-[600px] space-y-8">
@@ -69,7 +81,7 @@ export function SettingsView({
           <button
             type="button"
             onClick={onBack}
-            className="h-7 rounded-[6px] px-2.5 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+            className={`${compactH} rounded-[6px] px-3 text-[13px] whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
           >
             Done
           </button>
@@ -93,13 +105,13 @@ export function SettingsView({
               placeholder="New project name…"
               aria-label="New project name"
               data-testid="new-project-input"
-              className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:text-[13px]"
+              className={`${controlH} min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:text-[13px]`}
             />
             <button
               type="submit"
               disabled={newProjectName.trim().length === 0}
               data-testid="add-project-btn"
-              className="h-8 shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+              className={`${controlH} shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-3.5 text-[13px] font-medium whitespace-nowrap text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default`}
             >
               Add project
             </button>
@@ -123,7 +135,7 @@ export function SettingsView({
                       }
                       aria-label={`Project name for ${project.name}`}
                       data-testid={`rename-project-input-${project.id}`}
-                      className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-[var(--bg)] sm:text-[13px]"
+                      className={`${controlH} min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 text-[16px] text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-[var(--bg)] sm:text-[13px]`}
                     />
                     {project.id === activeProjectId && !isDirty && (
                       <span className="shrink-0 text-[12px] text-[var(--muted)]">Active</span>
@@ -132,7 +144,7 @@ export function SettingsView({
                       <button
                         type="submit"
                         data-testid={`save-project-btn-${project.id}`}
-                        className="h-8 shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className={`${controlH} shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer`}
                       >
                         Save
                       </button>
@@ -173,7 +185,7 @@ export function SettingsView({
                       type="button"
                       data-testid={`restore-run-${conv.id}`}
                       onClick={() => onRestoreConversation(conv.id)}
-                      className="h-7 shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className={`${compactH} shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer`}
                     >
                       Restore
                     </button>
@@ -197,7 +209,7 @@ export function SettingsView({
               type="button"
               onClick={onExportWorkspace}
               data-testid="settings-export-button"
-              className="h-8 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className={`${controlH} rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[13px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer`}
             >
               Export
             </button>
@@ -205,7 +217,7 @@ export function SettingsView({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               data-testid="settings-import-button"
-              className="h-8 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className={`${controlH} rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[13px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer`}
             >
               Import
             </button>
@@ -224,6 +236,47 @@ export function SettingsView({
           </div>
         </section>
 
+        {/* Tablet & home-screen installation */}
+        <section className="space-y-4 border-b border-[var(--border)] pb-6" data-testid="settings-device-section">
+          <div className="space-y-2.5">
+            <div>
+              <h2 className="text-[14px] font-semibold text-[var(--ink)]">Home screen app</h2>
+              <p className="mt-1 text-[13px] text-[var(--muted)]">
+                Install RAT Desk as a standalone app for full-screen tablet supervision.
+              </p>
+            </div>
+            <PWAInstallControl variant="settings" superviseMode={superviseMode} />
+          </div>
+
+          {onToggleKeepAwake && (
+            <div className="flex items-start justify-between gap-4 pt-1">
+              <div>
+                <h3 className="text-[13px] font-semibold text-[var(--ink)]">
+                  Keep screen awake
+                </h3>
+                <p className="mt-0.5 text-[13px] text-[var(--muted)]">
+                  {wakeLockSupported
+                    ? 'Prevent the tablet display from sleeping while Supervise Mode monitors an active run.'
+                    : 'Prevents screen sleep during active runs on browsers with Wake Lock support.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-pressed={keepAwakeEnabled}
+                onClick={onToggleKeepAwake}
+                data-testid="settings-keep-awake-toggle"
+                className={`${controlH} shrink-0 rounded-[6px] px-3.5 text-[13px] font-medium whitespace-nowrap cursor-pointer ${
+                  keepAwakeEnabled
+                    ? 'bg-[var(--btn-primary)] text-white hover:opacity-90'
+                    : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {keepAwakeEnabled ? 'On' : 'Off'}
+              </button>
+            </div>
+          )}
+        </section>
+
         {/* Stubs */}
         <section className="flex items-start justify-between gap-4">
           <div>
@@ -236,7 +289,7 @@ export function SettingsView({
             type="button"
             onClick={onToggleStubMode}
             data-testid="settings-stubs-toggle"
-            className={`h-8 shrink-0 rounded-[6px] px-3 text-[13px] font-medium cursor-pointer ${
+            className={`${controlH} shrink-0 rounded-[6px] px-3.5 text-[13px] font-medium whitespace-nowrap cursor-pointer ${
               stubMode
                 ? 'bg-[var(--btn-primary)] text-white hover:opacity-90'
                 : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'

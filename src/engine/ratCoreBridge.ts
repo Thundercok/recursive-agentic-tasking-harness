@@ -5,6 +5,7 @@ import type {
   RatCoreTrimResponse,
   RatCoreUndoResponse,
 } from './ratCoreTypes';
+import { apiFetch } from './apiToken';
 import { normalizePrepaidQuota, normalizeRatCoreDietSavings } from './ratCoreNormalizers';
 
 export * from './ratCoreTypes';
@@ -17,7 +18,7 @@ export async function requestUndoPatch(
   taskId?: string
 ): Promise<RatCoreUndoResponse> {
   try {
-    const resp = await fetch('/api/rat-core/undo', {
+    const resp = await apiFetch('/api/rat-core/undo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patch, apply, ...(taskId ? { taskId } : {}) }),
@@ -43,7 +44,7 @@ export async function requestUndoPatch(
 
 export async function requestRatCoreTrim(): Promise<RatCoreTrimResponse> {
   try {
-    const resp = await fetch('/api/rat-core/trim', { method: 'POST' });
+    const resp = await apiFetch('/api/rat-core/trim', { method: 'POST' });
     const data = (await resp.json().catch(() => null)) as Partial<RatCoreTrimResponse> | null;
     if (!data) {
       return {
@@ -78,7 +79,7 @@ export async function requestRatCoreTrim(): Promise<RatCoreTrimResponse> {
 
 export async function fetchRatCoreModels(agent: string): Promise<RatCoreModelOption[]> {
   try {
-    const resp = await fetch(`/api/rat-core/models?agent=${encodeURIComponent(agent)}`);
+    const resp = await apiFetch(`/api/rat-core/models?agent=${encodeURIComponent(agent)}`);
     if (!resp.ok) return [];
     const data = (await resp.json()) as { ok?: boolean; models?: RatCoreModelOption[] };
     return Array.isArray(data.models) ? data.models : [];

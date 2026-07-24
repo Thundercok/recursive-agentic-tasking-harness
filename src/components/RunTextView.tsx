@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { TreeData } from '../engine/treeView';
 import type { ConversationMessage, WorkspaceConversation } from '../engine/workspaceStore';
 import { parseUnifiedDiff } from '../engine/diffView';
@@ -8,12 +8,18 @@ import {
   resolveAssistantMessageStatus,
   resolveCoreRunWinner,
 } from '../engine/runsModel';
+import { buildContextualFollowUps } from '../engine/taskTemplates';
+import type { RatCoreSessionMode } from '../hooks/useRatCore';
 import { DiffPreview } from './DiffPreview';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface RunTextViewProps {
   conversation?: WorkspaceConversation | null;
   tree?: TreeData | null;
+  superviseMode?: boolean;
+  isAnyRunActive?: boolean;
+  onRunFollowUp?: (prompt: string, mode: RatCoreSessionMode) => void;
+  onOpenLaunchSheet?: () => void;
   onCheckUndo?: (conversationId: string, messageId: string, diff: string) => void;
   onConfirmUndo?: (conversationId: string, messageId: string, diff: string) => void;
   onCancelUndo?: (conversationId: string, messageId: string) => void;
@@ -56,11 +62,20 @@ function toneClass(tone: 'muted' | 'danger' | 'amber'): string {
 export function RunTextView({
   conversation,
   tree,
+  superviseMode = false,
+  isAnyRunActive = false,
+  onRunFollowUp,
+  onOpenLaunchSheet,
   onCheckUndo,
   onConfirmUndo,
   onCancelUndo,
 }: RunTextViewProps) {
   const [openDiffIds, setOpenDiffIds] = useState<Record<string, boolean>>({});
+
+  const followUps = useMemo(
+    () => (superviseMode && !tree ? buildContextualFollowUps(conversation) : []),
+    [conversation, superviseMode, tree]
+  );
 
   function toggleDiff(messageId: string) {
     setOpenDiffIds((prev) => ({ ...prev, [messageId]: !prev[messageId] }));
@@ -134,153 +149,197 @@ export function RunTextView({
   const messages = conversation?.messages ?? [];
 
   return (
-    <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-6" data-testid="run-text-view">
-      <div className="mx-auto max-w-[680px] space-y-6">
-        {messages.map((msg, idx) => {
-          const isUser = msg.role === 'user';
-          if (isUser) {
-            return (
-              <div
-                key={msg.id}
-                className={idx > 0 ? 'border-t border-[var(--border)] pt-6' : undefined}
-              >
-                <p className="whitespace-pre-wrap text-[14px] font-medium leading-[1.6] text-[var(--ink)]">
-                  {msg.content}
-                </p>
-              </div>
-            );
-          }
-
-          const status = messageStatusLine(msg);
-          const winner = resolveCoreRunWinner(msg);
-          const diff = winner?.diff?.trim() ? winner.diff : undefined;
-          const diffSummary = diff ? parseUnifiedDiff(diff) : null;
-          const diffExpanded = Boolean(openDiffIds[msg.id]);
-          const candidates =
-            msg.coreRun?.candidates && msg.coreRun.candidates.length >= 2
-              ? msg.coreRun.candidates
-              : null;
-          const undo = msg.undoState;
-
-          return (
-            <div key={msg.id} className="space-y-3">
-              {msg.content ? (
-                <MarkdownPreview content={msg.content} />
-              ) : msg.streaming ? (
-                <p className="text-[14px] text-[var(--muted)]">Running…</p>
-              ) : null}
-
-              {candidates && (
-                <ul
-                  data-testid="race-results"
-                  className="divide-y divide-[var(--border)] rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[13px]"
+    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-testid="run-text-view">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
+        <div className="mx-auto max-w-[680px] space-y-6">
+          {messages.map((msg, idx) => {
+            const isUser = msg.role === 'user';
+            if (isUser) {
+              return (
+                <div
+                  key={msg.id}
+                  className={idx > 0 ? 'border-t border-[var(--border)] pt-6' : undefined}
                 >
-                  {candidates.map((cand, cIdx) => {
-                    const res = candidateResultWord(cand.verdict, cand.exit_code);
-                    return (
-                      <li
-                        key={`${cand.agent}-${cIdx}`}
-                        className="flex items-center justify-between gap-3 px-3 py-2"
-                      >
-                        <span className="truncate font-medium text-[var(--ink)]">
-                          {cand.agent}
-                          {cand.is_winner && (
-                            <span className="ml-2 text-[12px] font-medium text-[var(--accent)]">
-                              won
-                            </span>
-                          )}
-                        </span>
-                        <span className={`shrink-0 text-[12px] ${toneClass(res.tone)}`}>
-                          {res.text}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                  <p className="whitespace-pre-wrap text-[14px] font-medium leading-[1.6] text-[var(--ink)]">
+                    {msg.content}
+                  </p>
+                </div>
+              );
+            }
 
-              {msg.error && (
-                <pre className="overflow-x-auto rounded-[6px] bg-[var(--bg-subtle)] px-3 py-2 font-mono text-[12px] text-[var(--danger)]">
-                  {msg.error}
-                </pre>
-              )}
+            const status = messageStatusLine(msg);
+            const winner = resolveCoreRunWinner(msg);
+            const diff = winner?.diff?.trim() ? winner.diff : undefined;
+            const diffSummary = diff ? parseUnifiedDiff(diff) : null;
+            const diffExpanded = Boolean(openDiffIds[msg.id]);
+            const candidates =
+              msg.coreRun?.candidates && msg.coreRun.candidates.length >= 2
+                ? msg.coreRun.candidates
+                : null;
+            const undo = msg.undoState;
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                <span className={toneClass(status.tone)}>{status.text}</span>
+            return (
+              <div key={msg.id} className="space-y-3">
+                {msg.content ? (
+                  <MarkdownPreview content={msg.content} />
+                ) : msg.streaming ? (
+                  <p className="text-[14px] text-[var(--muted)]">Running…</p>
+                ) : null}
 
-                {conversation && diff && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="toggle-diff-btn"
-                      aria-expanded={diffExpanded}
-                      onClick={() => toggleDiff(msg.id)}
-                      className="rounded-[6px] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      {diffExpanded
-                        ? 'Hide diff'
-                        : diffSummary && (diffSummary.additions > 0 || diffSummary.deletions > 0)
-                          ? `View diff (+${diffSummary.additions} -${diffSummary.deletions})`
-                          : 'View diff'}
-                    </button>
+                {candidates && (
+                  <ul
+                    data-testid="race-results"
+                    className="divide-y divide-[var(--border)] rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[13px]"
+                  >
+                    {candidates.map((cand, cIdx) => {
+                      const res = candidateResultWord(cand.verdict, cand.exit_code);
+                      return (
+                        <li
+                          key={`${cand.agent}-${cIdx}`}
+                          className="flex items-center justify-between gap-3 px-3 py-2"
+                        >
+                          <span className="truncate font-medium text-[var(--ink)]">
+                            {cand.agent}
+                            {cand.is_winner && (
+                              <span className="ml-2 text-[12px] font-medium text-[var(--accent)]">
+                                won
+                              </span>
+                            )}
+                          </span>
+                          <span className={`shrink-0 text-[12px] ${toneClass(res.tone)}`}>
+                            {res.text}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
 
-                    {undo?.status === 'checking' ? (
-                      <span className="text-[12px] text-[var(--muted)]">Checking…</span>
-                    ) : undo?.status === 'confirm' ? (
-                      <>
-                        {onConfirmUndo && (
-                          <button
-                            type="button"
-                            data-testid="undo-confirm-btn"
-                            onClick={() => onConfirmUndo(conversation.id, msg.id, diff)}
-                            className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90 cursor-pointer"
-                          >
-                            Confirm undo
-                          </button>
-                        )}
-                        {onCancelUndo && (
-                          <button
-                            type="button"
-                            data-testid="undo-cancel-btn"
-                            onClick={() => onCancelUndo(conversation.id, msg.id)}
-                            className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </>
-                    ) : undo?.status !== 'reverted' && onCheckUndo ? (
+                {msg.error && (
+                  <pre className="overflow-x-auto rounded-[6px] bg-[var(--bg-subtle)] px-3 py-2 font-mono text-[12px] text-[var(--danger)]">
+                    {msg.error}
+                  </pre>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <span className={toneClass(status.tone)}>{status.text}</span>
+
+                  {conversation && diff && (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        data-testid="undo-check-btn"
-                        onClick={() => onCheckUndo(conversation.id, msg.id, diff)}
-                        className="rounded-[6px] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                        data-testid="toggle-diff-btn"
+                        aria-expanded={diffExpanded}
+                        onClick={() => toggleDiff(msg.id)}
+                        className={`${
+                          superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'px-2 py-0.5 text-[12px]'
+                        } rounded-[6px] whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
                       >
-                        Undo change
+                        {diffExpanded
+                          ? 'Hide diff'
+                          : diffSummary && (diffSummary.additions > 0 || diffSummary.deletions > 0)
+                            ? `View diff (+${diffSummary.additions} -${diffSummary.deletions})`
+                            : 'View diff'}
                       </button>
-                    ) : null}
-                  </div>
+
+                      {undo?.status === 'checking' ? (
+                        <span className="text-[12px] text-[var(--muted)]">Checking…</span>
+                      ) : undo?.status === 'confirm' ? (
+                        <>
+                          {onConfirmUndo && (
+                            <button
+                              type="button"
+                              data-testid="undo-confirm-btn"
+                              onClick={() => onConfirmUndo(conversation.id, msg.id, diff)}
+                              className={`${
+                                superviseMode ? 'min-h-[44px] px-3.5 text-[13px]' : 'px-2.5 py-1 text-[12px]'
+                              } rounded-[6px] bg-[var(--btn-primary)] font-medium whitespace-nowrap text-white hover:opacity-90 cursor-pointer`}
+                            >
+                              Confirm undo
+                            </button>
+                          )}
+                          {onCancelUndo && (
+                            <button
+                              type="button"
+                              data-testid="undo-cancel-btn"
+                              onClick={() => onCancelUndo(conversation.id, msg.id)}
+                              className={`${
+                                superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'px-2 py-1 text-[12px]'
+                              } rounded-[6px] whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </>
+                      ) : undo?.status !== 'reverted' && onCheckUndo ? (
+                        <button
+                          type="button"
+                          data-testid="undo-check-btn"
+                          onClick={() => onCheckUndo(conversation.id, msg.id, diff)}
+                          className={`${
+                            superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'px-2 py-0.5 text-[12px]'
+                          } rounded-[6px] whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
+                        >
+                          Undo change
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+
+                {undo?.message && (
+                  <p
+                    data-testid="undo-status-message"
+                    className={`text-[12px] ${
+                      undo.status === 'conflict'
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    {undo.message}
+                  </p>
                 )}
+
+                {diff && diffExpanded && <DiffPreview diff={diff} superviseMode={superviseMode} />}
               </div>
-
-              {undo?.message && (
-                <p
-                  data-testid="undo-status-message"
-                  className={`text-[12px] ${
-                    undo.status === 'conflict'
-                      ? 'text-[var(--danger)]'
-                      : 'text-[var(--muted)]'
-                  }`}
-                >
-                  {undo.message}
-                </p>
-              )}
-
-              {diff && diffExpanded && <DiffPreview diff={diff} />}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
+
+      {superviseMode && conversation && (onRunFollowUp || onOpenLaunchSheet) && (
+        <div
+          data-testid="supervise-chat-followups"
+          className="rat-safe-bottom shrink-0 border-t border-[var(--border)] bg-[var(--bg)] pt-2.5"
+        >
+          <div className="mx-auto flex max-w-[680px] flex-wrap items-center gap-2">
+            {onRunFollowUp &&
+              followUps.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  disabled={isAnyRunActive}
+                  data-testid={action.id}
+                  onClick={() => onRunFollowUp(action.prompt, action.mode)}
+                  className="min-h-[44px] rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 text-[13px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                >
+                  {action.label}
+                </button>
+              ))}
+            {onOpenLaunchSheet && (
+              <button
+                type="button"
+                disabled={isAnyRunActive}
+                data-testid="supervise-chat-custom-ask"
+                onClick={onOpenLaunchSheet}
+                className="min-h-[44px] rounded-[7px] bg-[var(--accent-subtle)] px-3.5 text-[13px] font-medium whitespace-nowrap text-[var(--accent)] hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+              >
+                Ask / Dictate…
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

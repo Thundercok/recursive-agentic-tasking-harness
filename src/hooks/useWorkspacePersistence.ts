@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../engine/apiToken';
 import type { SmartNote } from '../types';
 import {
   loadEnabledToolIds,
@@ -62,7 +63,7 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
       setSyncState('saving');
       try {
         const bundle = buildWorkspaceBundle(nextWorkspace, nextNotes, nextTools);
-        const resp = await fetch('/api/workspace', {
+        const resp = await apiFetch('/api/workspace', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(bundle),
@@ -92,7 +93,7 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
 
     async function hydrate() {
       try {
-        const resp = await fetch('/api/workspace');
+        const resp = await apiFetch('/api/workspace');
         if (!resp.ok) {
           if (!cancelled) {
             hydratedRef.current = true;

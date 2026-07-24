@@ -57,7 +57,9 @@ function safeSet(store: StorageLike | undefined, key: string, value: string): bo
   }
 }
 
-export function readStoredApiToken(win: Pick<TokenWindowLike, 'localStorage' | 'sessionStorage'> = window): string {
+export function readStoredApiToken(
+  win: Pick<TokenWindowLike, 'localStorage' | 'sessionStorage'> = window
+): string {
   const local = safeGet(win.localStorage, KEY);
   if (local) return local;
   const session = safeGet(win.sessionStorage, KEY);
@@ -80,32 +82,103 @@ export function saveApiToken(
   return trimmed;
 }
 
+function attachTokenInit(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  win: Pick<TokenWindowLike, 'location' | 'localStorage' | 'sessionStorage'>
+): RequestInit | undefined {
+  const token = readStoredApiToken(win);
+  if (!token) return init;
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  let path: URL;
+  try {
+    path = new URL(url, win.location.href);
+  } catch {
+    return init;
+  }
+  if (path.origin !== win.location.origin || !path.pathname.startsWith('/api/')) {
+    return init;
+  }
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  );
+  headers.set('X-RAT-Token', token);
+  return { ...init, headers };
+}
+
+/**
+ * Fetch wrapper that attaches `X-RAT-Token` on same-origin `/api/*` requests
+ * even in environments where `window.fetch` is readonly/non-configurable.
+ */
+export function apiFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  win?: TokenWindowLike
+): Promise<Response> {
+  const targetWin = win ?? (typeof window !== 'undefined' ? (window as unknown as TokenWindowLike) : undefined);
+  if (!targetWin) {
+    return globalThis.fetch(input, init);
+  }
+  const nextInit = attachTokenInit(input, init, targetWin);
+  return targetWin.fetch(input, nextInit);
+}
+
 const patchedWindows = new WeakSet<object>();
+
+function assignFetchSafely(win: TokenWindowLike, wrapped: typeof globalThis.fetch): boolean {
+  const desc = Object.getOwnPropertyDescriptor(win, 'fetch');
+  const canDirectAssign = !desc || (desc.writable === true && !desc.get);
+
+  if (canDirectAssign) {
+    try {
+      win.fetch = wrapped;
+      return true;
+    } catch {
+      // Fall through to Object.defineProperty
+    }
+  }
+
+  if (!desc || desc.configurable !== false) {
+    try {
+      Object.defineProperty(win, 'fetch', {
+        value: wrapped,
+        writable: true,
+        configurable: true,
+        enumerable: desc?.enumerable ?? true,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
 
 export function installApiToken(win: TokenWindowLike = window): void {
   const fromHash = tokenFromHash(win.location.hash);
   if (fromHash) {
     saveApiToken(fromHash, win);
-    win.history.replaceState(null, '', win.location.pathname + win.location.search);
+    try {
+      win.history.replaceState(null, '', win.location.pathname + win.location.search);
+    } catch {
+      // Sandboxed iframes or restricted WebViews may forbid replaceState; keep running.
+    }
   } else {
     // Migrate any pre-existing sessionStorage token to localStorage so mobile reloads keep it.
     readStoredApiToken(win);
   }
 
   if (patchedWindows.has(win)) return;
-  patchedWindows.add(win);
+  if (typeof win.fetch !== 'function') return;
 
   const original = win.fetch.bind(win);
-  win.fetch = (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const token = readStoredApiToken(win);
-    if (!token) return original(input, init);
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const path = new URL(url, win.location.href);
-    if (path.origin !== win.location.origin || !path.pathname.startsWith('/api/')) {
-      return original(input, init);
-    }
-    const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set('X-RAT-Token', token);
-    return original(input, { ...init, headers });
+  const wrapped: typeof globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const nextInit = attachTokenInit(input, init, win);
+    return original(input, nextInit);
   };
+
+  if (assignFetchSafely(win, wrapped)) {
+    patchedWindows.add(win);
+  }
 }

@@ -12,6 +12,7 @@ import {
 } from './ratCoreExecutors.ts';
 import { registerRatCoreDiagnosticsRoutes } from './ratCoreDiagnosticsRoutes.ts';
 import { registerRatCoreExecutionRoutes } from './ratCoreExecutionRoutes.ts';
+import { registerRatCoreTreeRoutes } from './ratCoreTreeRoutes.ts';
 
 export {
   buildRatCoreRunScript,
@@ -32,4 +33,5 @@ export function registerRatCoreRoutes(
 ): void {
   registerRatCoreDiagnosticsRoutes(app, executors);
   registerRatCoreExecutionRoutes(app, pythonRunner, executors);
+  registerRatCoreTreeRoutes(app, pythonRunner, executors);
 }
