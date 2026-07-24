@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from rat.order import parse_order
+
 AUTO = "auto"
 
 _ACTION_RE = re.compile(
@@ -36,7 +38,7 @@ def resolve_mode(prompt: str, mode: str | None) -> str:
     if m != AUTO:
         return m
     text = (prompt or "").strip()
-    if not text or "```" in text:
+    if not text or "```" in text or parse_order(text):  # an order goes on with work, whatever its finish line says
         return "build"
     if _ACTION_RE.search(text):
         return "build"

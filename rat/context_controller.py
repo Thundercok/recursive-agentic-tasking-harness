@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from rat.ask import parse_ask
 from rat.health import ChatHealth
 from rat.lanes import canonical
+from rat.order import parse_order, was_offered
 from rat.pricing import cache_multipliers
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
@@ -217,19 +217,6 @@ def _topic_terms(text: str) -> set[str]:
     return {tok for tok in _bm25_tokens(text) if len(tok) >= 3 and tok not in _STOP_WORDS}
 
 
-def _was_offered(prompt: str, last_reply: str) -> bool:
-    """Is `prompt` one of the options in the last reply's <ask> block, ignoring case, spacing and markup?"""
-    if "ask" not in (last_reply or "").lower():
-        return False
-    _, ask = parse_ask(last_reply)
-
-    def norm(text: str) -> str:
-        return " ".join(re.sub(r"[*`]|__", "", text).split()).casefold()
-
-    want = norm(prompt)
-    return bool(want and ask is not None and any(norm(opt) == want for opt in ask.options))
-
-
 def assess_topic_shift(
     prompt: str,
     recent_turns: list[SessionTurn],
@@ -242,8 +229,10 @@ def assess_topic_shift(
     if len(recent_turns) < 2:
         return TopicShiftSignal(False, 1.0, 0, "short chat")
     p_text = (prompt or "").strip()
-    if _was_offered(p_text, recent_turns[-1].response):
+    if was_offered(p_text, recent_turns[-1].response):
         return TopicShiftSignal(False, 1.0, 0, "offered option")
+    if parse_order(p_text):
+        return TopicShiftSignal(False, 1.0, 0, "go-on order")
     p_terms = _topic_terms(p_text)
     if len(p_terms) < min_prompt_terms:
         return TopicShiftSignal(False, 1.0, 0, "short follow-up")
