@@ -12,6 +12,9 @@ from rat.permissions import parse_denials
 from rat.verifier import CheckResult, VerificationReport
 
 
+OLD_RED = "the check already failed before this turn"
+
+
 @dataclass(frozen=True)
 class RuntimeStatus:
     name: str
@@ -62,7 +65,8 @@ class TurnOutcome:
     start_tree: str = ""  # git snapshot from before this attempt
     turn_diff: str | None = None  # a retry's whole turn; None when result.diff already is that
     changed: bool = False  # files changed since the turn started, by this attempt or an earlier one
-    check_note: str = ""  # changed but no check result: none | off | "slow <seconds>" | cancelled | "not a build turn"
+    # changed but no check result: none | off | "slow <seconds>" | cancelled | "not a build turn" | "<OLD_RED>: <test>"
+    check_note: str = ""
     hook_failed: bool = False  # an on_turn_complete hook failed
     rule_hits: tuple[str, ...] = ()  # "path:line: message" for each added line that breaks a project rule
     rules_error: str = ""  # why .rat/rules.json could not be used

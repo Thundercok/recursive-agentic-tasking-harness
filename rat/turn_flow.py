@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from rat import model_ladder
-from rat.flow import ENDS, LIMITS, FlowResult, Step, is_bug, next_edge
+from rat.flow import ENDS, LIMITS, FlowResult, Step, is_bug, next_edge, wants_check_repaired
 from rat.log import warn
 from rat.outcomes import TurnOutcome
 from rat.proof import changed_since, prove_change
@@ -145,6 +145,8 @@ class _Turn:
                 kwargs[name] = value
         if self.start_tree:
             kwargs["turn_start"] = self.start_tree
+        if wants_check_repaired(self.prompt):
+            kwargs["repairs"] = True
         self.last_text = self.out.response_text if self.out is not None else None
         self.out = self.engine._execute_chat_turn(prompt, self.workdir, *args, **kwargs)
         self.no_proof = None

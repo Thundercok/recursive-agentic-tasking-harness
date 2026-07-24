@@ -41,7 +41,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/undo", "revert the files the last turn changed"),
     ("/why", "the last turn's claims RAT could not back up"),
     ("/skills", "learned verified skills: /skills [list · show N · rm N · clear]"),
-    ("/check", "command rat runs after build turns (/check yes · <cmd> · run · last · off)"),
+    ("/check", "command rat runs after build turns (/check yes · <cmd> · run · last · off · all)"),
     ("/correct", "turn a correction into a rule checked on every later turn (/correct <text> · list · rm N)"),
     ("/graph", "how the last turn went, step by step (/graph map: the whole turn graph)"),
     ("/allow", "allow what agy blocked in the last turn"),

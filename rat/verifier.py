@@ -191,6 +191,10 @@ def _claim_lines(claims: list[str]) -> list[str]:
     return out
 
 
+def last_line(text: str) -> str:
+    return next((ln.strip() for ln in reversed(text.splitlines()) if ln.strip()), "")
+
+
 @dataclass(frozen=True)
 class CheckResult:
     """Outcome of the project check command, run by RAT in the turn's working directory."""
@@ -207,8 +211,24 @@ class CheckResult:
 
     @property
     def last_line(self) -> str:
-        lines = [ln.strip() for ln in self.tail.splitlines() if ln.strip()]
-        return lines[-1] if lines else ""
+        return last_line(self.tail)
+
+
+# One failing test as pytest, unittest, go, cargo and vitest or jest print it.
+_FAILING_RE = re.compile(r"^(?:(?:FAILED|ERROR) \S|(?:FAIL|ERROR): \S|--- FAIL: \S|test \S+ \.\.\. FAILED|[×✕] \S)")
+_TOOK_RE = re.compile(r"\s+\(?\d+(?:\.\d+)?\s?m?s\)?$")
+
+
+def failing_lines(tail: str) -> set[str]:
+    """The lines of a check's output that name a failing test, without the time it took."""
+    lines = (ln.strip() for ln in tail.splitlines())
+    return {_TOOK_RE.sub("", ln) for ln in lines if _FAILING_RE.match(ln)}
+
+
+def failing_name(line: str) -> str:
+    """The test that a line of `failing_lines` names, without the reason."""
+    name = re.sub(r"^(?:FAILED |ERROR:? |FAIL: |--- FAIL: |test |[×✕] )", "", line)
+    return re.sub(r" \.\.\. FAILED$|\s+-\s.*$", "", name)
 
 
 def describe_exit(code: int) -> str:

@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from rat import envfile, leaf_space
 from rat.leaf_space import LeafSpace
 from rat.log import warn
-from rat.verifier import run_check
+from rat.verifier import CheckResult, run_check
 from rat.worktree import _DIFF_ARGS, _git, repo_toplevel, snapshot_tree
 
 _TEST_FOLDERS = {"tests", "test", "__tests__"}
@@ -94,6 +94,36 @@ def _space(workdir: Path, name: str, tree: str) -> Iterator[LeafSpace]:
             warn("proof: the worktree %s could not be removed", space.wt.path)
 
 
+def _run_in(space: LeafSpace, workdir: Path, cmd: str, timeout: float,
+            cancel_event: threading.Event | None) -> CheckResult:
+    """The check `cmd` run in `space`; _CannotTell when it did not run to its end."""
+    with envfile.use_space(workdir, space.path):
+        res = run_check(envfile.command_in_space(cmd, workdir, space.path), space.path, timeout=timeout,
+                        cancel_event=cancel_event)
+    if res.timed_out or (cancel_event is not None and cancel_event.is_set()):  # its exit code says nothing
+        raise _CannotTell("the check timed out" if res.timed_out else "cancelled")
+    if res.exit_code < 0 or res.exit_code in (137, 143):  # the shell's codes for SIGKILL and SIGTERM
+        raise _CannotTell(f"the check was killed (exit {res.exit_code})")
+    return res
+
+
+def check_old_code(workdir: Path, start_tree: str, cmd: str, timeout: float, *,
+                   cancel_event: threading.Event | None = None) -> CheckResult | None:
+    """The result of the check `cmd` on a clean copy of the snapshot `start_tree`, or None when it cannot tell.
+    A failure there may be the copy's own: something git does not hold."""
+    try:
+        now = None if leaf_space.is_ignored(workdir) else snapshot_tree(workdir)
+        if now is None:
+            raise _CannotTell("git does not see this folder")
+        if added := _maybe_from_the_users_folder(workdir, start_tree, _changed(workdir, start_tree, now)):
+            raise _CannotTell(f"the old code may have used the new {added}")
+        with _space(workdir, f"before-{uuid.uuid4().hex[:8]}", start_tree) as old:
+            return replace(_run_in(old, workdir, cmd, timeout, cancel_event), cmd=cmd)
+    except Exception as exc:  # noqa: BLE001 - only an extra question about a check that failed already
+        warn("proof: could not run the check on the old code: %s", exc)
+        return None
+
+
 def prove_change(workdir: Path, start_tree: str, cmd: str, timeout: float, *,
                  cancel_event: threading.Event | None = None, name: str = "") -> str:
     """What the check `cmd`, which passes in `workdir`, says about the change since the snapshot `start_tree`:
@@ -110,14 +140,7 @@ def prove_change(workdir: Path, start_tree: str, cmd: str, timeout: float, *,
     name = name or f"proof-{uuid.uuid4().hex[:8]}"
 
     def passes(space: LeafSpace) -> bool:
-        with envfile.use_space(workdir, space.path):
-            res = run_check(envfile.command_in_space(cmd, workdir, space.path), space.path, timeout=timeout,
-                            cancel_event=cancel_event)
-        if res.timed_out or (cancel_event is not None and cancel_event.is_set()):  # its exit code says nothing
-            raise _CannotTell("the check timed out" if res.timed_out else "cancelled")
-        if res.exit_code < 0 or res.exit_code in (137, 143):  # the shell's codes for SIGKILL and SIGTERM
-            raise _CannotTell(f"the check was killed (exit {res.exit_code})")
-        return res.passed
+        return _run_in(space, workdir, cmd, timeout, cancel_event).passed
 
     try:
         if leaf_space.is_ignored(workdir):  # git shows no change there, whatever changed
