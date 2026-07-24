@@ -29,6 +29,7 @@ from rat.ui.prompter import PromptAction
 from rat.ui.text import diff_stats
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
+from rat.order import parse_order
 from rat.rules import Rule, RulesError, load_rules, save_rules
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
@@ -139,6 +140,10 @@ def _choose_startup_workspace(engine: WakeupEngine, sessions: SessionManager, in
 async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> None:
     """Human-assist pre-flight: mid-turn steer vs queue, local intercept, context-bloat handoff gate."""
     skey = session_key(ctx.cwd, ctx.chat_id)
+    ordered = parse_order(prompt_text) is not None  # it goes on with this chat's request: nothing to ask about first
+    if ordered and ctx.runtime.is_running(skey):
+        _submit_prompt(ctx, prompt_text, echo_user=True)  # queued: steering it into the turn would only be text there
+        return
     if ctx.runtime.is_running(skey):
         live = ctx.runtime.has_live_steer(skey)
         title = "agent is working — live steer or queue?" if live else "agent is working — stop & steer, or queue?"
@@ -166,6 +171,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
     if (
         ctx.sessions.state.assist_mode
         and os.environ.get("WAKEUP_NO_ASSIST") != "1"
+        and not ordered
         and not ctx.runtime.is_running(skey)
     ):
         local_hit = detect_local_action(prompt_text)
@@ -244,7 +250,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
     )
     from rat.resource_policy import classify_task
 
-    if not ctx.runtime.is_running(skey) and not await _lane_drift_gate(ctx):
+    if not ordered and not ctx.runtime.is_running(skey) and not await _lane_drift_gate(ctx):
         return
 
     cfg_now = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)

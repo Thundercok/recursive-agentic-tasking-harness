@@ -105,10 +105,11 @@ def _run_meter(snap: ActiveRunSnapshot, now: float) -> str:
     parts = [_format_duration(elapsed)]
     if snap.node not in ("", "do"):
         parts.insert(0, snap.node)
-    if snap.tokens:
+    ordered = snap.node.startswith("order")  # its node says how much of the limit is used; the rest must fit too
+    if snap.tokens and not ordered:
         tilde = "" if snap.tokens_exact else "~"
         parts.append(f"{tilde}{snap.tokens / 1000:.0f}k tok" if snap.tokens >= 1000 else f"{tilde}{snap.tokens} tok")
-    if snap.step:
+    if snap.step and not ordered:
         parts.append(f"step {snap.step}")
     meter = " · ".join(parts)
     quiet = _quiet_hint(now - snap.last_activity_at, elapsed) if snap.last_activity_at else ""

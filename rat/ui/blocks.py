@@ -188,7 +188,8 @@ def _not_checked(note: str) -> tuple[str, str]:
     return ("" if note == "off" else note), ""
 
 
-_END_COLOR = {"proven": C_OK, "passed": C_TEXT, "not checked": C_WARN, "failed": C_DANGER}
+_END_COLOR = {"proven": C_OK, "passed": C_TEXT, "not checked": C_WARN, "failed": C_DANGER, "needs you": C_WARN}
+_ORDER_PROOF = {"passed": "check passed", "answered": "no file changed"}
 
 
 def _took(secs: float) -> str:
@@ -239,8 +240,8 @@ def _files_line(out: TurnOutcome, files: list[tuple[str, int, int]], width: int)
 
 
 def _in_flow(out: TurnOutcome) -> bool:
-    """The turn changed files and went through the graph: its path and ending are the verdict."""
-    return out.flow is not None and out.flow.changed
+    """The turn went through the graph and changed files, or was a go-on order: its path and ending are the verdict."""
+    return out.flow is not None and (out.flow.changed or out.flow.order)
 
 
 def _flow_line(out: TurnOutcome, icon: str, moved: str, width: int) -> str:
@@ -248,12 +249,14 @@ def _flow_line(out: TurnOutcome, icon: str, moved: str, width: int) -> str:
     shows; a path that does not fit is in /graph."""
     res, flow = out.result, out.flow
     end = flow.end
-    if end == "not checked":
+    if flow.order:  # "done" is the agent's word, so what RAT proved stands next to it
+        end += f": {_ORDER_PROOF.get(flow.proof, flow.proof) if end == 'done' else flow.reason}"
+    elif end == "not checked":
         why, cmd = _not_checked(out.check_note) if out.check_note else (flow.reason, "")
         end += f": {why}" if why and not cmd else ""  # with a command it is on the notice line
     elif end not in ("proven", "stopped"):
         end += f": {flow.reason}"
-    end = f"{_END_COLOR.get(flow.end, C_MUTED)}{end}{RESET}"
+    end = f"{_END_COLOR.get(flow.proof if flow.end == 'done' else flow.end, C_MUTED)}{end}{RESET}"
     path = f"{C_MUTED}{path_text(flow.path)}{RESET}  "
     short = f"{icon} {C_TEXT}{lane_name(res.agent_name)} · {_took(res.wall_seconds)}{RESET}{moved} {C_MUTED}·{RESET} "
     full = f"{icon} {_who(out)}{moved} {C_MUTED}·{RESET} "

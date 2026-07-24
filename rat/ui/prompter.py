@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from rat.ask import Ask, answer_hint
+from rat.order import offers_order, order_line
 from rat.pastes import PasteBox
 from rat.engine import WakeupEngine
 from rat.jobs import describe_running as _job_line
@@ -36,6 +38,10 @@ def prompt_label(title: str, mode: str, effort: str | None, *, key: str) -> str:
         head = f"{MODE_STYLES.get(mode, C_OK)}{mode}{RESET}{C_MUTED} · {RESET}"
     col = chat_colour(key)
     return f"{head}{col}{title}{RESET} {col}{BOLD}❯{RESET} "
+
+
+def ask_placeholder(ask: Ask) -> str:
+    return answer_hint(ask, offers_order(ask))
 
 
 def fit_placeholder(text: str, label: str, cols: int) -> str:
@@ -150,6 +156,11 @@ class TerminalPrompter:
                 ev.current_buffer.text = _pending_ask().options[n - 1]
                 ev.current_buffer.validate_and_handle()
 
+        def _write_order(ev) -> None:
+            # Not sent: the user sees the limits, can change them, and Enter sends it.
+            ev.current_buffer.text = order_line()
+            ev.current_buffer.cursor_position = len(ev.current_buffer.text)
+
         def _paste(ev) -> None:
             text = ev.data.replace("\r\n", "\n").replace("\r", "\n")
             ev.current_buffer.insert_text(self.pastes.fold(text))
@@ -158,6 +169,7 @@ class TerminalPrompter:
         kb.add(Keys.BracketedPaste)(_paste)
         for _n in range(1, 10):
             _bind_ask_key(_n)
+        kb.add("0", filter=Condition(lambda: offers_order(_pending_ask()) and not get_app().current_buffer.text))(_write_order)
         kb.add("c-c")(_handle_ctrl_c)
         kb.add("s-tab")(_toggle_mode_key)
         kb.add("c-o")(lambda ev: _save_draft_and_exit(ev, "switch"))
@@ -258,8 +270,7 @@ class TerminalPrompter:
                 return f"Working… {verb} · ^C stops{steps}"
             ask = self.view.pending_ask.get(skey)
             if ask is not None and ask.options:
-                k = len(ask.options)
-                return f"press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply"
+                return ask_placeholder(ask)
             if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
                 return "A background diff is ready: /apply merges it"
             return "Ask anything · / commands · @ file · ⇧Tab mode"

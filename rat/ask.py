@@ -37,6 +37,7 @@ class Ask:
     options: list[str] = field(default_factory=list)
     recommended: int | None = None  # index into options
     tagged: bool = True  # False: guessed from a trailing "?" line
+    from_agent: bool = True  # False: RAT asks this itself
 
 
 def hide_ask(text: str, in_ask: bool = False) -> tuple[str, bool]:
@@ -126,7 +127,15 @@ def reply_preview(text: str) -> tuple[str, bool]:
     return "", False
 
 
-def format_ask_box(ask: Ask, width: int | None = None) -> str:
+def answer_hint(ask: Ask, order: bool = False) -> str:
+    """Which keys answer; `order`: 0 writes a go-on order (`rat.order.offers_order`)."""
+    k = len(ask.options)
+    if not k:
+        return "type a reply"
+    return f"press {'1' if k == 1 else f'1–{k}'} to answer · {'0 goes on by itself · ' if order else ''}or type a reply"
+
+
+def format_ask_box(ask: Ask, width: int | None = None, order: bool = False) -> str:
     cols = width or shutil.get_terminal_size((100, 24)).columns
     room = max(30, min(cols, 100) - 6)
     rule = f"{C_MUTED}{'─' * min(room + 2, 48)}{RESET}"
@@ -144,9 +153,7 @@ def format_ask_box(ask: Ask, width: int | None = None) -> str:
         rec = f"  {C_OK}← recommended{RESET}" if ask.recommended == n - 1 else ""
         lines.append(f"  {bar} {C_ACCENT}{BOLD}{n}{RESET} {C_TEXT}{wrapped[0]}{RESET}{rec}")
         lines += [f"  {bar}   {C_TEXT}{w}{RESET}" for w in wrapped[1:]]
-    k = len(ask.options)
-    hint = (f"press {'1' if k == 1 else f'1–{k}'} to answer · or type a reply" if k else "type a reply")
-    lines.append(f"  {bar} {C_MUTED}{hint}{RESET}")
+    lines.append(f"  {bar} {C_MUTED}{answer_hint(ask, order)}{RESET}")
     lines.append(f"  {rule}")
     return "\n".join(lines)
 

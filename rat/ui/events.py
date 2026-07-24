@@ -30,6 +30,7 @@ from rat.runtime import (
     TurnStartedEvent,
 )
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask, reply_preview
+from rat.order import offers_order
 from rat.session import SessionManager, session_key
 from rat.ui.blocks import chat_tag, format_header, format_turn_marker, format_live_tool_line, format_turn_footer
 from rat.ui.blocks import _fit_plain, where_label
@@ -378,6 +379,7 @@ class ShellEventView:
             options=["/sub", "/new", "stay here"],
             recommended=0,
             tagged=True,
+            from_agent=False,
         )
 
     def _set_pending_ask(self, ev: TurnFinishedEvent) -> None:
@@ -501,7 +503,7 @@ class ShellEventView:
         if ask is None:
             ask = self.pending_ask.get(ev.session_key)
         if ask is not None:
-            write_fn(f"\n{format_ask_box(ask)}")
+            write_fn(f"\n{format_ask_box(ask, order=offers_order(ask))}")
         write_fn(f"\n{self._footer(ev.session_key, out)}")
 
     def _footer(self, skey: str, out) -> str:

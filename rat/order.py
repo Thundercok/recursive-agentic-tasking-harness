@@ -97,7 +97,8 @@ def kind_of(ask: Ask) -> Literal["go", "yes", "you", "stop", "open"]:
 
 
 def offers_order(ask: Ask | None) -> bool:
-    return ask is not None and kind_of(ask) == "go"
+    """May the user start an order at this question? RAT's own questions are not about the request."""
+    return ask is not None and ask.from_agent and kind_of(ask) == "go"
 
 
 def was_offered(prompt: str, last_reply: str) -> bool:
