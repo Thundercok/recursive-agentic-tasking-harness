@@ -1,6 +1,7 @@
 # RAT go-on orders: design
 
-Date: 2026-12-25. Status: direction approved in chat; this document awaits review.
+Date: 2026-12-25. Status: approved. Three details changed while planning: the quota floor, turns in
+their own copy, and merges without a commit.
 
 ## In one line
 
@@ -101,7 +102,7 @@ costs nothing. The first row that applies wins.
 | "what next?" | end: `done`, and the question is shown as today |
 | no marked pick, or one that needs your yes, that only you can answer, or that means "stop" | end: `needs you` |
 | the last go-on changed no file, and it asks again | end: `needs you` |
-| the order's tokens are spent, or the agent's 5-hour or weekly quota has under 10% left | end: `stopped` |
+| the order's tokens are spent, or the agent's quota is under RAT's floor (`quota_floor_pct`, 15% unless changed) | end: `stopped` |
 | go-ons left (3 per order) | `go_on` |
 | none left | end: `needs you` |
 
@@ -115,6 +116,8 @@ costs nothing. The first row that applies wins.
 - Each go-on gets fresh limits for `fix`, `continue`, `stronger` and `add_test`. The order's token limit is over all of
   them and replaces the 400k loop limit.
 - The limit is read between calls, so the last call can go past it.
+- A turn that runs in its own copy of the project, or in a read-only mode, never goes on by itself: a go-on would lose
+  the edits, or could not make any. It ends as `needs you` and says why.
 
 ### What stops a push
 
@@ -126,8 +129,8 @@ The text above is a request. These are enforced:
 2. **After every step RAT looks at git.** A new merge commit, or a branch or tag that is gone, ends the order as
    `stopped` and names it.
 
-Not covered: a repo with its own push address (`pushurl`; none of your projects has one), `gh` calls that merge or
-delete on GitHub, and deleting files git ignores, which `/undo` cannot bring back. A normal turn has the same three gaps.
+Not covered: a merge that only moves the branch forward and makes no commit; a repo with its own push address (`pushurl`; none of your projects has one), `gh` calls that merge or
+delete on GitHub, and deleting files git ignores, which `/undo` cannot bring back. A normal turn has the same gaps.
 
 ### While it runs, and the end
 
