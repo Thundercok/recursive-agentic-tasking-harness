@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAT metro map prototype (sample data)</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#111315;--muted:#59606b;--danger:#c62828;--accent:#0066cc}
+@media (prefers-color-scheme:dark){:root{--bg:#161719;--ink:#f2f4f7;--muted:#98a0ac;--danger:#f06060;--accent:#3b82f6}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",system-ui,sans-serif}
+main{max-width:760px;margin:auto}
+.scroll{overflow-x:auto}
+svg{display:block}
+g[role=button]{cursor:pointer;outline:none}
+g[role=button]:focus-visible .hit{stroke:var(--accent);stroke-width:2}
+#detail{min-height:150px;padding:8px 12px}
+#detail p{margin:4px 0}
+.quiet{color:var(--muted);font-size:14px}
+button{font:inherit;font-size:14px;padding:6px 12px;margin-top:8px;color:var(--ink);background:none;border:1px solid var(--muted);border-radius:8px;cursor:pointer}
+</style>
+<main>
+<div class="scroll"><svg id="map" role="group" aria-label="Metro map of tasks"></svg></div>
+<div id="detail" aria-live="polite"></div>
+</main>
+<script id="data" type="application/json">
+{
+  "current": "t9",
+  "lines": [
+    {"id": "tokens", "name": "Tokens", "color": "#D85A30"},
+    {"id": "screen", "name": "Screen", "color": "#1D9E75"},
+    {"id": "core", "name": "Core", "color": "#7F77DD"}
+  ],
+  "tasks": [
+    {"id": "t1", "line": "tokens", "name": "Cheaper default", "date": "2026-01-05", "turns": 18, "status": "done", "settled": "The small model runs unless another is picked.", "next": "", "legs": [{"agent": "claude", "effort": "low"}]},
+    {"id": "t2", "line": "tokens", "name": "Quota in percent", "date": "2026-01-08", "turns": 42, "status": "done", "settled": "Usage is shown as a share of the weekly quota.", "next": "", "legs": [{"agent": "agy", "effort": "high"}, {"agent": "claude", "effort": "medium"}]},
+    {"id": "t3", "line": "screen", "name": "One line dock", "date": "2026-01-06", "turns": 30, "status": "done", "settled": "The dock is one line under the prompt.", "next": "", "legs": [{"agent": "claude", "effort": "medium"}]},
+    {"id": "t4", "line": "screen", "name": "Fast switching", "date": "2026-01-09", "turns": 12, "status": "open", "settled": "Changing chats no longer reads every file.", "next": "Try it in a real terminal.", "legs": [{"agent": "agy", "effort": "low"}, {"agent": "claude", "effort": "low"}]},
+    {"id": "t5", "line": "screen", "name": "Open files", "date": "2026-01-12", "turns": 9, "status": "done", "settled": "File names in answers can be clicked.", "next": "", "legs": [{"agent": "codex", "effort": "medium"}]},
+    {"id": "t6", "line": "core", "name": "Auto mode", "date": "2026-01-05", "turns": 22, "status": "done", "settled": "The mode is picked from the request.", "next": "", "legs": [{"agent": "claude", "effort": "medium"}]},
+    {"id": "t7", "line": "core", "name": "Check runs alone", "date": "2026-01-10", "turns": 26, "status": "done", "settled": "The project check runs after each code change.", "next": "", "legs": [{"agent": "claude", "effort": "high"}]},
+    {"id": "t8", "line": "core", "name": "Safe exit", "date": "2026-01-13", "turns": 60, "status": "stuck", "stuck_on": "install test", "settled": "Leaving saves every open chat.", "next": "Find why the install test fails.", "legs": [{"agent": "agy", "effort": "high"}, {"agent": "claude", "effort": "low"}]},
+    {"id": "t9", "line": "core", "name": "Install test", "date": "2026-01-14", "turns": 140, "status": "stuck", "stuck_on": "install test", "settled": "The failure was there before the last change.", "next": "Read the full output of the failing step.", "legs": [{"agent": "claude", "effort": "low"}, {"agent": "agy", "effort": "high"}, {"agent": "codex", "effort": "medium"}, {"agent": "claude", "effort": "medium"}]}
+  ]
+}
+</script>
+<script>
+const data = JSON.parse(document.getElementById('data').textContent)
+const X0 = 150, STEP = 112, Y0 = 80, ROW = 118
+const svg = document.getElementById('map'), detail = document.getElementById('detail')
+let selected = data.current
+
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const k in attrs) e.setAttribute(k, attrs[k])
+  if (text !== undefined) e.textContent = text
+  parent.appendChild(e)
+  return e
+}
+function twoLines(name) {
+  if (name.length <= 9 || !name.includes(' ')) return [name]
+  const words = name.split(' ')
+  let best = 1
+  for (let i = 1; i < words.length; i++) {
+    const worst = n => Math.max(words.slice(0, n).join(' ').length, words.slice(n).join(' ').length)
+    if (worst(i) < worst(best)) best = i
+  }
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')]
+}
+function draw(focusId) {
+  svg.textContent = ''
+  const rows = data.lines.map(l => data.tasks.filter(t => t.line === l.id).sort((a, b) => a.date.localeCompare(b.date)))
+  const width = X0 + (Math.max(...rows.map(r => r.length)) - 1) * STEP + 60
+  const height = Y0 + (rows.length - 1) * ROW + 56
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+  svg.setAttribute('width', width)
+  svg.setAttribute('height', height)
+  data.lines.forEach((line, r) => {
+    const y = Y0 + r * ROW
+    el('text', {x: 8, y: y + 5, 'font-size': 16, 'font-weight': 600, fill: 'var(--ink)'}, svg, line.name)
+    el('line', {x1: 96, y1: y, x2: X0 + (rows[r].length - 1) * STEP, y2: y, stroke: line.color, 'stroke-width': 7, 'stroke-linecap': 'round'}, svg)
+    rows[r].forEach((t, i) => {
+      const x = X0 + i * STEP, radius = Math.min(22, Math.round(7 + Math.sqrt(t.turns))), here = t.id === selected
+      const stuck = t.status === 'stuck'
+      const g = el('g', {role: 'button', tabindex: 0, 'aria-pressed': here, 'aria-label': `${t.name}, ${t.status}, ${t.turns} turns`}, svg)
+      el('circle', {cx: x, cy: y, r: radius + 7, fill: 'transparent', class: 'hit'}, g)
+      el('circle', {cx: x, cy: y, r: radius, fill: here ? line.color : 'var(--bg)', stroke: stuck ? 'var(--danger)' : line.color, 'stroke-width': 4}, g)
+      const label = twoLines(t.name)
+      label.forEach((part, n) => el('text', {x, y: y - radius - 8 - (label.length - 1 - n) * 17, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': here ? 600 : 400, fill: 'var(--ink)'}, g, part))
+      const under = stuck ? 'stuck' : t.status === 'open' ? 'open' : t.date.slice(5)
+      el('text', {x, y: y + radius + 18, 'text-anchor': 'middle', 'font-size': 13, fill: stuck ? 'var(--danger)' : 'var(--muted)'}, g, under)
+      const pick = () => { selected = t.id; draw(t.id) }
+      g.addEventListener('click', pick)
+      g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() } })
+      if (focusId === t.id) g.focus({preventScroll: true})
+    })
+  })
+  const t = data.tasks.find(t => t.id === selected)
+  detail.textContent = ''
+  const p = (text, cls) => { const e = document.createElement('p'); e.textContent = text; if (cls) e.className = cls; detail.appendChild(e); return e }
+  p(t.name).style.cssText = 'font-size:18px;font-weight:600'
+  p(t.settled)
+  if (t.next) p('Next: ' + t.next)
+  if (t.stuck_on) p(`Stuck on ${t.stuck_on}, with ${data.tasks.filter(o => o.stuck_on === t.stuck_on).length - 1} other task(s)`, 'quiet').style.color = 'var(--danger)'
+  p(t.legs.map(l => `${l.agent} ${l.effort}`).join('  →  '), 'quiet')
+  const open = document.createElement('button')
+  open.textContent = 'Open chat'
+  open.onclick = () => { open.textContent = `onOpenTask("${t.id}")` }
+  detail.appendChild(open)
+}
+draw()
+</script>
+</html>
