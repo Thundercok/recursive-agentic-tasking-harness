@@ -206,7 +206,7 @@ def parse_denials(stdout: str) -> list[Denial]:
 
 
 # Commands that run whatever comes after them. A rule for one of these (`Bash(bash:*)`, `command(sudo)`) allows
-# every command, and in turbo mode it was granted without a question.
+# every command.
 _RUNS_ANY_COMMAND = {
     "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd",
     "env", "sudo", "doas", "su", "eval", "exec", "xargs", "nohup", "timeout", "nice", "time", "command",

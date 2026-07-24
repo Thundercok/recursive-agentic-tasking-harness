@@ -53,9 +53,20 @@ def dispatch_command(line: str, ctx: CommandContext) -> CommandResult:
         return CommandResult()
 
     res = run_registered(line, ctx)
-    if not res.handled and _mistyped(line, ctx.cwd):
+    if not res.handled and (_removed(line) or _mistyped(line, ctx.cwd)):
         return CommandResult()
     return res
+
+
+def _removed(line: str) -> bool:
+    """A command RAT no longer has: say what to use instead of sending it to the agent."""
+    from rat.commands.table import REMOVED
+
+    word = (line.split(maxsplit=1) or [""])[0].lower()
+    if word not in REMOVED:
+        return False
+    print(f"{C_WARN}  {word} is gone{RESET} {C_MUTED}· {REMOVED[word]}{RESET}")
+    return True
 
 
 # Agent CLIs' own slash commands: a line starting with one goes to the agent as typed, even when it looks

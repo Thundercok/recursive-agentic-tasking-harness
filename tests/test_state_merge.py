@@ -34,10 +34,10 @@ def test_each_process_keeps_its_own_conversation_id(tmp_path: Path):
 def test_a_save_brings_in_what_the_other_wrote(tmp_path: Path):
     cfg, a, sa, b, sb = _two(tmp_path)
     b.set_conversation_id(tmp_path, "claude", "conv-b", sb, chat_id="c2")
-    sa.turbo = True
+    sa.lean_mode = False
     a.save_state(sa)
     assert list(sa.conversation_ids.values()) == ["conv-b"]
-    assert _disk(cfg)["turbo"] is True
+    assert _disk(cfg)["lean_mode"] is False
 
 
 def test_clearing_a_chat_clears_an_id_another_process_wrote(tmp_path: Path):

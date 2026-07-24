@@ -292,10 +292,7 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
     from rat.permissions import add_allow_rules, rule_state, settings_for_rule, settings_path, would_grant
 
-    from rat.commands.types import TURBO_MAX_STEPS
-
-    turbo = ctx.sessions.state.turbo and ctx.turbo_streak < TURBO_MAX_STEPS
-    allow_all = line == "/allow all" or turbo
+    allow_all = line == "/allow all"
     last = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     denied = last[-1].denied if last else []
     if not denied:
@@ -339,10 +336,6 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
     if granted:
         print(f"{C_OK}  ✓ allowed: {', '.join(granted)}{RESET}")
         if last and last[-1].prompt.strip():
-            if turbo:
-                ctx.turbo_streak += 1
-                print(f"{C_MUTED}  ⚡ turbo: retrying ({ctx.turbo_streak}/{TURBO_MAX_STEPS}){RESET}")
-                return CommandResult(handled=True, inline_prompt=last[-1].prompt)
             if input("  Retry last turn now? [Y/n] ").strip().lower() in ("", "y", "yes"):
                 return CommandResult(handled=True, inline_prompt=last[-1].prompt)
     return CommandResult()

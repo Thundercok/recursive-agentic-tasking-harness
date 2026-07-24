@@ -172,8 +172,6 @@ def test_allow_dedupes_denied_and_explains_empty_rules(tmp_path: Path, capsys) -
     ]
     ctx = SimpleNamespace(
         engine=SimpleNamespace(store=SimpleNamespace(load_turns=lambda *a, **k: [SimpleNamespace(denied=denied, prompt="")])),
-        sessions=SimpleNamespace(state=SimpleNamespace(turbo=False)),
-        turbo_streak=0,
         cwd=tmp_path,
         chat_id="c1",
     )

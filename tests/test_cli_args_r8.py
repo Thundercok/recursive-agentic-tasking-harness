@@ -65,7 +65,7 @@ def test_log_with_a_bad_count_prints_usage(ctx, capsys) -> None:
     assert "usage: /log" in out and "turn 1/2" not in out
 
 
-@pytest.mark.parametrize("cmd,attr", [("/turbo", "turbo"), ("/assist", "assist_mode"), ("/lean", "lean_mode")])
+@pytest.mark.parametrize("cmd,attr", [("/assist", "assist_mode"), ("/lean", "lean_mode")])
 @pytest.mark.parametrize("arg", ["status", "onn", "maybe"])
 def test_switch_commands_do_not_flip_on_an_unknown_word(ctx, capsys, cmd, attr, arg) -> None:
     before = bool(getattr(ctx.sessions.state, attr))
@@ -77,7 +77,7 @@ def test_switch_commands_do_not_flip_on_an_unknown_word(ctx, capsys, cmd, attr, 
         assert f"usage: {cmd}" in out
 
 
-@pytest.mark.parametrize("cmd,attr", [("/turbo", "turbo"), ("/assist", "assist_mode"), ("/lean", "lean_mode")])
+@pytest.mark.parametrize("cmd,attr", [("/assist", "assist_mode"), ("/lean", "lean_mode")])
 def test_switch_commands_still_toggle_and_set(ctx, cmd, attr) -> None:
     dispatch_command(f"{cmd} on", ctx)
     assert getattr(ctx.sessions.state, attr) is True

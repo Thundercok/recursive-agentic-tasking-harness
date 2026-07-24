@@ -74,7 +74,6 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/sh", "open your $SHELL here; `exit` comes back (or bare `!`)"),
     ("/cd", "change folder and remember it as a project"),
     ("/inbox", "open a chat with no project (~/github/_inbox)"),
-    ("/turbo", "hands-off: take the agent's recommended answer, allow blocked tools"),
     ("/notify", "desktop banner when a background chat finishes, fails or needs you (/notify status)"),
     ("/dock", "bottom status bar density: /dock [compact · full]"),
     ("/ref", "browse any file or folder and add it to your prompt (@ + Tab for repo files)"),
@@ -98,6 +97,11 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/sleep", "drain active turns, park all chats & exit (/sleep [seconds], alias /park)"),
     ("/quit", "quit RAT"),
 )
+
+# Commands that are gone, with what to use instead. Typing one says so and sends nothing.
+REMOVED: dict[str, str] = {
+    "/turbo": "press 0 at a question: RAT goes on by itself, inside limits you see first",
+}
 
 # What plain /help shows: the ten commands for every day. `/help all` prints SLASH_COMMANDS, and typing `/` at the
 # prompt searches all of them (these ten first).

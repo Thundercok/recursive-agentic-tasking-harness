@@ -223,3 +223,27 @@ def test_an_order_is_queued_never_steered(tmp_path, monkeypatch):
 
 def test_the_budget_still_stops_an_order(tmp_path, monkeypatch):
     assert _submit(tmp_path, monkeypatch, running=False, blocked=True) == ([], [])
+
+
+# ── /turbo is gone: it answered in the user's name ──────────────────────────
+
+def test_a_saved_turbo_state_still_loads(tmp_path):
+    import json
+
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
+
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    store.cfg.state_file.parent.mkdir(parents=True)
+    store.cfg.state_file.write_text(json.dumps({"turbo": True, "lean_mode": False}))
+    state = store.load_state()
+    assert state.lean_mode is False and not hasattr(state, "turbo")
+
+
+@pytest.mark.parametrize("line", ["/turbo", "/turbo on", "/TURBO off"])
+def test_typing_turbo_costs_nothing(tmp_path, capsys, line):
+    from rat.commands import dispatch_command
+
+    res = dispatch_command(line, SimpleNamespace(cwd=tmp_path, chat_id="c"))  # no engine: a turn would fail here
+    out = _ANSI.sub("", capsys.readouterr().out)
+    assert res.handled and not res.inline_prompt and "/turbo is gone" in out and "press 0" in out

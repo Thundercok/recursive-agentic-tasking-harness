@@ -265,12 +265,10 @@ _CHAT_WORDS = {"done": "done", "failed": "failed", "asks": "asks you", "blocked"
 
 
 def chats_segment(*, working: int = 0, unread_items: list[tuple[str, str]] | None = None, queued: int = 0,
-                  jobs: int = 0, procs: int = 0, turbo: bool = False, tasks: dict | None = None) -> str:
+                  jobs: int = 0, procs: int = 0, tasks: dict | None = None) -> str:
     """Other work, as counts in words: '● 1 working · ✗ 1 failed · ✓ 2 done ^O · 2 queued · 1 job'. Chats that
     need you come first; ^O opens them."""
     bits: list[str] = []
-    if turbo:
-        bits.append(f"{C_WARN}⚡ turbo{RESET}")
     if working:
         bits.append(f"{C_ACCENT}● {working} working{RESET}")
     if unread_items:
@@ -408,8 +406,7 @@ def _format_toolbar(
     procs = _cached_proc_count()
     job_chats = runtime.chats_with_running_jobs() if unread_items and hasattr(runtime, "chats_with_running_jobs") else set()
     marks = _settled_items(unread_items, runtime, sessions, _chat_proc_counts(), job_chats)
-    sess_row = _dock_sessions_row(bool(getattr(getattr(sessions, "state", None), "turbo", False)), jc, procs,
-                                  working=wc, unread_items=marks, queued=qc)
+    sess_row = _dock_sessions_row(jc, procs, working=wc, unread_items=marks, queued=qc)
     task_row = _dock_tasks_row(task_activity) if task_activity else ""
     route_row = _dock_route_row(eff_agent, model, mode, effort, reason, pinned=bool(pinned_agent))
     watch_alert = _watch_alert(engine, cwd)
@@ -428,7 +425,6 @@ def _format_toolbar(
 
     if compact_dock:  # one line, right under the input: alert, other chats, model, context, quota
         chats = chats_segment(working=wc, unread_items=marks, queued=qc, jobs=jc, procs=procs,
-                              turbo=bool(getattr(getattr(sessions, "state", None), "turbo", False)),
                               tasks=task_activity)
         alert = alerts[0] + (f" {C_MUTED}+{len(alerts) - 1}{RESET}" if len(alerts) > 1 else "") if alerts else ""
         branch = _read_git_branch(cwd)  # only off main: the shell already warns there, and it must not scroll away
@@ -880,12 +876,10 @@ def _unread_rank(kind: str) -> int:
     return 0 if kind in _UNREAD_ATTENTION else (2 if kind == "done" else 1)  # standby, busy, capped sit with each other
 
 
-def _dock_sessions_row(turbo: bool = False, jobs: int = 0, procs: int = 0, *, working: int = 0,
+def _dock_sessions_row(jobs: int = 0, procs: int = 0, *, working: int = 0,
                        unread_items: list[tuple[str, str]] | None = None, queued: int = 0) -> str:
-    """The top dock row: turbo, working chats, finished chats as ✓ name · ✗ name (^O), queued prompts, jobs and processes."""
+    """The top dock row: working chats, finished chats as ✓ name · ✗ name (^O), queued prompts, jobs and processes."""
     parts = []
-    if turbo:
-        parts.append(f"{C_WARN}⚡ turbo{RESET}")
     if working:
         parts.append(f"{C_ACCENT}● {working} working{RESET}")
     if unread_items:

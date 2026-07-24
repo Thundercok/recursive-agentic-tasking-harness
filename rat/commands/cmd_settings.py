@@ -10,7 +10,7 @@ from rich.panel import Panel
 from rat.commands.helpers import _pick_effort, _pick_mode, _pick_model, _remember_model
 from rat.commands.pickers import pick_agent_or_setting
 from rat.commands.table import SLASH_COMMANDS
-from rat.commands.types import TURBO_MAX_STEPS, CommandContext, CommandResult
+from rat.commands.types import CommandContext, CommandResult
 from rat.session import SessionConfig, session_key
 from rat.token_diet import format_diet_report, scout_candidate_targets
 from rat.ui import AGENT_MODES, EFFORT_LEVELS, MODE_ORDER, _invalidate_toolbar_cache
@@ -211,7 +211,7 @@ def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
 
 def _switch(arg: str, cur: bool, cmd: str) -> bool | None:
     """The new value of an on/off setting: on/off set it, nothing toggles it, `status` keeps it.
-    Any other word keeps it too and prints usage: "/turbo status" used to switch turbo on."""
+    Any other word keeps it too and prints usage: "/lean status" used to switch it."""
     if arg in ("on", "1", "true"):
         return True
     if arg in ("off", "0", "false"):
@@ -221,22 +221,6 @@ def _switch(arg: str, cur: bool, cmd: str) -> bool | None:
     if arg != "status":
         print(f"{C_WARN}  usage: {cmd} [on | off | status]{RESET}")
     return None
-
-
-@command("/turbo", args=("/turbo",))
-def _cmd_turbo(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Hands-off mode: answer the agent's questions with its recommendation and allow what it was blocked from."""
-    new = _switch(line[6:].strip().lower(), bool(ctx.sessions.state.turbo), "/turbo")
-    if new is not None:
-        ctx.sessions.state.turbo = new
-        ctx.turbo_streak = 0
-        ctx.engine.store.save_state(ctx.sessions.state)
-        _invalidate_toolbar_cache()
-    if ctx.sessions.state.turbo:
-        print(f"{C_WARN}  ⚡ turbo ▸ on{RESET} {C_MUTED}· takes the recommended answer and allows blocked tools (max {TURBO_MAX_STEPS} in a row; /turbo off){RESET}")
-    else:
-        print(f"{C_ACCENT}  turbo ▸ off{RESET}")
-    return CommandResult()
 
 
 @command("/dock", args=("/dock",))

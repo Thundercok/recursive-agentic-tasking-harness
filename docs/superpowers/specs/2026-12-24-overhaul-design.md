@@ -92,10 +92,10 @@ Phase 1 comes before the cuts because it is RAT's reason to exist, and its numbe
 
 ### Commands: three groups
 
-- **Listed (40):** shown in `/help all` and in the `/` menu.
+- **Listed (39):** shown in `/help all` and in the `/` menu.
   - Turn: `/run /plan /ask /retry /cancel /queue /diff /undo /apply /why /check /tree`
   - Chats: `/switch /new /archive /unarchive /rename /log /search /handoff /rewind`
-  - Model and quota: `/agent /model /effort /quota /cost /budget /allow /turbo`
+  - Model and quota: `/agent /model /effort /quota /cost /budget /allow`
   - Project: `/p /env /open`
   - Shell: `/ps /settings /status /notify /reload /clear /help /quit`
 - **Unlisted (40):** still work when typed, and `/help <word>` still finds them. Every other command.

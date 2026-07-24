@@ -12,9 +12,6 @@ from rat.session import SessionManager
 from rat.ui import ShellEventView
 
 
-TURBO_MAX_STEPS = 6  # hands-off steps in a row before turbo hands the decision back
-
-
 @dataclass
 class CommandContext:
     engine: WakeupEngine
@@ -26,7 +23,6 @@ class CommandContext:
     chat_id: str
     confirm_exit: bool = False
     parked: bool = False
-    turbo_streak: int = 0  # consecutive hands-off steps in turbo mode; capped so it cannot loop
     dismissed_rot_chats: set[str] = field(default_factory=set)
     dismissed_topic_chats: set[str] = field(default_factory=set)
     seen_session: tuple[Path, str] | None = None  # (project, chat) at the last prompt

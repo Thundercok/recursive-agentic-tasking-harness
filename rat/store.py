@@ -35,7 +35,6 @@ class WakeupState:
     conversation_turn_counts: dict[str, int] | None = None
     lean_mode: bool = True
     assist_mode: bool = True
-    turbo: bool = False  # auto-answer asks with the recommended option and auto-allow blocked tools
     compact_dock: bool = True
     diet_paused: bool = False
     diet_stats: dict[str, int] | None = None
@@ -241,7 +240,6 @@ class WorkspaceStore(QuotaCache):
             conversation_turn_counts=_int_map(data.get("conversation_turn_counts")),
             lean_mode=bool(data.get("lean_mode", True)),
             assist_mode=bool(data.get("assist_mode", True)),
-            turbo=bool(data.get("turbo", False)),
             compact_dock=bool(data.get("compact_dock", True)),
             diet_paused=bool(data.get("diet_paused", False)),
             diet_stats=_int_map(data.get("diet_stats")),
@@ -298,7 +296,6 @@ class WorkspaceStore(QuotaCache):
             "conversation_turn_counts": state.conversation_turn_counts or {},
             "lean_mode": state.lean_mode,
             "assist_mode": state.assist_mode,
-            "turbo": state.turbo,
             "compact_dock": state.compact_dock,
             "diet_paused": state.diet_paused,
             "diet_stats": state.diet_stats or {},

@@ -133,17 +133,12 @@ def test_short_paths_drops_the_project_and_home_prefix(tmp_path, monkeypatch) ->
     assert short_paths(f"cat {tmp_path}/notes.txt", proj) == "cat ~/notes.txt"
 
 
-def test_turbo_shows_on_the_top_row_only_when_on() -> None:
-    assert "turbo" in _ANSI_VIS_RE.sub("", dock._dock_sessions_row(True))
-    assert dock._dock_sessions_row() == ""
-
-
 def test_dock_row_shows_only_running_jobs_and_processes() -> None:
     plain = lambda t: _ANSI_VIS_RE.sub("", t)  # noqa: E731
-    row = plain(dock._dock_sessions_row(False, 2, 4))
+    row = plain(dock._dock_sessions_row(2, 4))
     assert "2 jobs running" in row and row.rstrip().endswith("4 proc  (/ps)") and "⏳" not in row
-    assert "1 job running" in plain(dock._dock_sessions_row(False, 1, 0))
-    assert dock._dock_sessions_row(False, 0, 0) == ""  # idle: nothing
+    assert "1 job running" in plain(dock._dock_sessions_row(1, 0))
+    assert dock._dock_sessions_row(0, 0) == ""  # idle: nothing
 
 
 def test_process_count_is_read_from_ps_off_thread_and_at_most_once_per_window(monkeypatch) -> None:
