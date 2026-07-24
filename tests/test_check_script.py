@@ -85,6 +85,44 @@ def test_a_part_that_dies_without_a_word_fails_the_check(project):
     assert _check(project).returncode != 0
 
 
+FLAKY = """import pathlib, pytest
+@pytest.mark.parametrize("name", {names})
+def test_late(name):
+    seen = pathlib.Path(__file__).with_name(name + ".seen")
+    if not seen.exists():
+        seen.touch()
+        raise AssertionError("too slow - this time")
+"""
+
+
+def test_a_test_that_passes_on_a_second_try_is_named_and_does_not_fail_the_check(project):
+    (project / "tests" / "test_a.py").write_text(FLAKY.format(names=["a b"]), encoding="utf-8")
+    done = _check(project)
+    assert done.returncode == 0, done.stdout
+    assert done.stdout.splitlines()[-1] == "passed on a second try: tests/test_a.py::test_late[a b]"
+
+
+def test_only_the_test_that_fails_twice_is_named_as_failed(project):
+    (project / "tests" / "test_a.py").write_text(FLAKY.format(names=["x"]), encoding="utf-8")
+    (project / "tests" / "test_b.py").write_text("def test_b(): assert 0\n", encoding="utf-8")
+    done = _check(project)
+    last = "\n".join(done.stdout.splitlines()[-2:])
+    assert done.returncode != 0 and {failing_name(ln) for ln in failing_lines(last)} == {"tests/test_b.py::test_b"}
+    assert "passed on a second try: tests/test_a.py::test_late[x]" in last
+
+
+def test_many_failures_get_no_second_try(project):
+    (project / "tests" / "test_a.py").write_text(FLAKY.format(names=list("abcdef")), encoding="utf-8")
+    done = _check(project)
+    assert done.returncode != 0 and "second try" not in done.stdout
+
+
+def test_a_second_try_does_not_hide_a_part_that_died(project):
+    (project / "tests" / "test_proof.py").write_text(FLAKY.format(names=["x"]).replace("test_late", "test_the_late"), encoding="utf-8")
+    (project / "tests" / "test_a.py").write_text("import os\nos._exit(7)\n", encoding="utf-8")
+    assert _check(project).returncode != 0
+
+
 def test_the_tests_get_the_git_behind_apples_launcher(project):
     _script(project / "bin" / "xcrun", f'#!/bin/sh\necho "{project}/real/git"\n')
     (project / "real").mkdir()

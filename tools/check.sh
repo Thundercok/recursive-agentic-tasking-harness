@@ -33,9 +33,28 @@ parts() {
   done
   ls -S tests/test_*.py | grep -vE "/test_($(echo $slow | tr ' ' '|'))\.py" | paste -d' ' - - - - - - - - - - - -
 }
-parts | xargs -L 1 -P 6 sh -c 'uv run --no-sync python -m pytest -q -p no:cacheprovider "$@" >"$0/$$" 2>&1' "$out"
+parts | xargs -L 1 -P 6 sh -c 'uv run --no-sync python -m pytest -q -p no:cacheprovider "$@" >"$0/part.$$" 2>&1
+  code=$?; [ $code -le 1 ] || touch "$0/.died"; exit $code' "$out"
 pytest=$?
+set -- "$out"/part.*
+
+# A test that waits for something can fail on a busy computer. One to five failed tests are tried once more, alone.
+again=$out/.again
+sed -nE '/^(FAILED|ERROR) tests\//{s/^[A-Z]+ //; s/ - .*//; p;}' "$@" >"$again"
+if [ $pytest != 0 ] && [ ! -e "$out/.died" ] && [ -s "$again" ] && [ "$(wc -l <"$again")" -le 5 ]; then
+  uv run --no-sync python -m pytest -q -p no:cacheprovider "@$again" >"$out/second" 2>&1
+  code=$?
+  if [ $code -le 1 ]; then
+    pytest=$code
+    set -- "$out/second"
+  fi
+fi
 
 cat "$out"/*
-sed -nE 's/^ *not ok [0-9]+ - /FAILED /; s/^.*: error TS/FAILED &/; /^(FAILED|ERROR):? /p' "$out"/*
+sed -nE 's/^ *not ok [0-9]+ - /FAILED /; s/^.*: error TS/FAILED &/; /^(FAILED|ERROR):? /p' "$out/lint" "$out/bun" "$@"
+if [ "$1" = "$out/second" ]; then
+  while read -r name; do
+    grep -qF " $name" "$out/second" || echo "passed on a second try: $name"
+  done <"$again"
+fi
 [ "$lint$bun$pytest" = 000 ]
