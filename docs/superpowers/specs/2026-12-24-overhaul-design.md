@@ -1,6 +1,8 @@
 # RAT overhaul: design
 
-Date: 2026-12-24. Status: **approved on 2026-12-24.** Plan: [2026-12-24-overhaul.md](../plans/2026-12-24-overhaul.md).
+> **Superseded on 2026-12-26 by [2026-12-26-overhaul-v2-design.md](2026-12-26-overhaul-v2-design.md)** (and plan [2026-12-26-overhaul-v2.md](../plans/2026-12-26-overhaul-v2.md)), which folds the remaining tasks here together with the forensic token-leak fixes and automatic `pstack`-style verification/rule guards into a single track.
+
+Date: 2026-12-24. Status: **superseded by v2 on 2026-12-26.** Plan: [2026-12-24-overhaul.md](../plans/2026-12-24-overhaul.md).
 
 ## In one line
 
