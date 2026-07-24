@@ -123,6 +123,33 @@ def _kill_proc(proc: subprocess.Popen[bytes]) -> None:
         pass
 
 
+def ref_state(workdir: Path) -> dict[str, str] | None:
+    """Branches, tags and HEAD, each with its commit; None when git cannot tell."""
+    refs = _run_git(workdir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags")
+    if refs.returncode != 0:
+        return None
+    state = dict(line.rsplit(" ", 1) for line in refs.stdout.splitlines() if " " in line)
+    head = _run_git(workdir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    return state | ({"HEAD": head.stdout.strip()} if head.returncode == 0 else {})
+
+
+def ref_damage(workdir: Path, before: dict[str, str] | None) -> str:
+    """What happened to git since `before` that needs the user's yes: a branch or tag that is gone, or a new merge
+    commit. "" when nothing did. Not seen: a merge that only moves a branch forward."""
+    now = ref_state(workdir) if before is not None else None
+    if before is None or now is None:
+        return ""
+    for ref in before:
+        kind, _, name = ref.removeprefix("refs/").partition("/")
+        if name and ref not in now:
+            return f"{'branch' if kind == 'heads' else 'tag'} {name} is gone"
+    if "HEAD" not in now:
+        return ""
+    # a merge that a branch, a tag or a remote had already is not one that was made now
+    merges = _run_git(workdir, "rev-list", "--merges", "-n1", "HEAD", "--not", "--remotes", *sorted(set(before.values())))
+    return "a merge commit was made" if merges.returncode == 0 and merges.stdout.strip() else ""
+
+
 def _git(
     workdir: Path, *args: str, stdin: str | None = None, max_bytes: int | None = None,
 ) -> subprocess.CompletedProcess[str]:

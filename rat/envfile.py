@@ -22,6 +22,8 @@ _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 _current: ContextVar[Path | None] = ContextVar("rat_env_project", default=None)
 _space: ContextVar[tuple[Path, Path] | None] = ContextVar("rat_env_space", default=None)
+_no_push: ContextVar[bool] = ContextVar("rat_env_no_push", default=False)
+_WEB = ("https://", "http://", "ssh://", "git@")  # how the address of a repository on another computer begins
 # where a path begins and ends in a shell command or a text; `-I/x` and `file:///x` begin one too
 _PATH_START = re.compile(r"(?:(?<![\w.~@%+*?/\\\]})-])|(?<=\s-\w)|(?<=://))(?:/(?!/)|~/|\$HOME/|\$\{HOME\}/)")
 _PATH_END = r"(?![\w.~@%+*?\\\[{$-])"
@@ -316,9 +318,37 @@ def use_space(project: Path, space: Path | None) -> Iterator[None]:
         _space.reset(token)
 
 
+@contextmanager
+def no_push() -> Iterator[None]:
+    """In processes started inside this block, `git push` to another computer fails; a fetch and a push to a folder
+    still work. Nothing in the repository changes. Not covered: a remote with a push address of its own (`pushurl`)."""
+    token = _no_push.set(True)
+    try:
+        yield
+    finally:
+        _no_push.reset(token)
+
+
+def pushes_blocked() -> bool:
+    return _no_push.get()
+
+
+def _without_push(env: dict[str, str]) -> dict[str, str]:
+    """`env` with git settings that send every push to an address git has no way to reach."""
+    count = env.get("GIT_CONFIG_COUNT", "")
+    first = int(count) if count.isdigit() else 0
+    out = {**env, "GIT_CONFIG_COUNT": str(first + len(_WEB))}
+    for n, start in enumerate(_WEB, first):
+        out[f"GIT_CONFIG_KEY_{n}"], out[f"GIT_CONFIG_VALUE_{n}"] = "url.rat-order-no-push://.pushInsteadOf", start
+    return out
+
+
 def current_env() -> dict[str, str] | None:
-    """The environment for a spawn in the current project or space, or None outside both."""
+    """The environment for a spawn in the current project or space, or with pushes blocked; None outside all three."""
     project = _current.get()
+    env = None
     if project is not None:
-        return child_env(project)
-    return _for_space(dict(os.environ)) if _space.get() is not None else None
+        env = child_env(project)
+    elif _space.get() is not None:
+        env = _for_space(dict(os.environ))
+    return _without_push(dict(os.environ) if env is None else env) if _no_push.get() else env

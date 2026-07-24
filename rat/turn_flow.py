@@ -9,10 +9,11 @@ fixes, all judged from where the order began."""
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from rat import model_ladder
+from rat import envfile, model_ladder
 from rat.ask import parse_ask
 from rat.flow import ENDS, LIMITS, FlowResult, Step, after, is_bug, next_edge, wants_check_repaired
 from rat.log import warn
@@ -24,6 +25,7 @@ from rat.proof import changed_since, prove_change
 from rat.prompting import add_test_prompt, check_fix_prompt, rule_fix_prompt
 from rat.store import project_slug
 from rat.turn_budget import FIX_DIFF_CAP, claude_default_model, loop_token_budget, turn_failed
+from rat.worktree import ref_damage, ref_state
 
 PROVE_MAX_CHECK_SECONDS = 30.0  # the proof runs the check twice more, so a slower one is not proven
 _PROVE_TIMEOUT = 2 * PROVE_MAX_CHECK_SECONDS  # a clean copy starts cold
@@ -92,6 +94,8 @@ class _Turn:
         self.last_node = ""
         self.offered = None  # the last question of this step that names a safe next one
         self.no_go_on = ""  # why the order's limit says stop
+        self.refs = ref_state(workdir) if self.order else None
+        self.damage = ""  # what an order did to git that needed the user's yes
         if self.order and self.on_node is not None:
             self.kwargs = {**kwargs, "on_node": self._tell_node}
 
@@ -322,6 +326,9 @@ class _Turn:
             self.last_node = node
             getattr(self, f"_{node}")()
             facts = self._attempt_facts(node)
+            if self.order and (damage := ref_damage(self.workdir, self.refs)):
+                self.damage = damage
+                facts.add("refs")
             return facts, Step(node, ok=not facts & {"capped", "failed"}, note=self.out.result.agent_name)
         if node == "rules":
             fact = "unreadable" if self.out.rules_error else "broken" if self.out.rule_hits else "fine"
@@ -407,6 +414,8 @@ class _Turn:
             return f"{edge.reason}{f' after {n} fix' + 'es' * (n > 1) if n else ''} · /tree can split the task"
         if edge.fact == "green":
             return self._why_no_proof() or edge.reason
+        if edge.fact == "refs":
+            return self.damage or edge.reason
         if edge.fact == "spent":
             return self.no_go_on or edge.reason
         if edge.node == "ask" and edge.fact == "go":
@@ -418,6 +427,7 @@ def run_flow(engine, prompt: str, workdir: Path, args: tuple, kwargs: dict) -> T
     """The whole user turn. The outcome is the last attempt's, with `flow` saying how the turn went and ended."""
     turn = _Turn(engine, prompt, workdir, args, kwargs)
     try:
-        return turn.run()
+        with envfile.no_push() if turn.order else nullcontext():
+            return turn.run()
     finally:  # also when an attempt raised: the ones before it were routed
         turn.log_routes()

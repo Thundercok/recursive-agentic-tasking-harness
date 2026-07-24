@@ -25,8 +25,10 @@ from rat.worktree import capture_diff
 
 
 def _env_sig(workdir: Path) -> str:
-    """Fingerprint of the project's .env: the warm process got its keys at start, so a change needs a new process."""
-    return hashlib.sha1(repr(sorted(envfile.read(workdir).items())).encode("utf-8")).hexdigest()
+    """Fingerprint of the project's .env: the warm process got its keys at start, so a change needs a new process.
+    So does an order, whose processes cannot push."""
+    seen = (sorted(envfile.read(workdir).items()), envfile.pushes_blocked())
+    return hashlib.sha1(repr(seen).encode("utf-8")).hexdigest()
 
 
 class WarmAgySession:
