@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -249,3 +251,89 @@ def test_failing_lines_leave_out_the_time(tail, want) -> None:
 ])
 def test_the_name_in_a_failing_line(line, want) -> None:
     assert failing_name(line) == want
+
+
+# ── a project that never said which check to run ────────────────────────────
+
+def _makefile(repo: Path, recipe: str) -> None:
+    (repo / "Makefile").write_text(f"test:\n\t@{recipe}\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "make"], cwd=repo, check=True)
+
+
+def test_first_code_change_adopts_and_runs_runnable_check_unless_off(store, repo) -> None:
+    _makefile(repo, "touch checked")
+    out = _verify(store, repo, _outcome(), before=_changed_since(repo))
+    assert (repo / "checked").exists() and out.check.passed and out.verdict.status == "verified"
+    assert store.get_check_cmd(repo) == "make test"
+    (repo / "checked").unlink()
+    store.set_check_off(repo)
+    out = _verify(store, repo, _outcome(diff="d"))
+    assert out.check_note == "off" and not (repo / "checked").exists() and store.get_check_cmd(repo) is None
+
+
+def test_a_turn_that_changed_nothing_adopts_nothing(store, repo) -> None:
+    _makefile(repo, "touch checked")
+    _verify(store, repo, _outcome(), before=snapshot_tree(repo))
+    _verify(store, repo, _outcome(diff="d"), mode="plan")
+    assert store.get_check_cmd(repo) is None and not (repo / "checked").exists()
+
+
+def test_a_found_check_that_fails_on_the_change_rejects_the_turn(store, repo) -> None:
+    _makefile(repo, "grep -q one a.txt || { echo 'FAILED tests/test_a.py::test_one'; exit 1; }")
+    out = _verify(store, repo, _outcome(), before=_changed_since(repo))
+    assert out.verdict.status == "rejected" and not out.check.passed
+
+
+def _package(repo: Path, command: str, monkeypatch, tmp_path: Path) -> None:
+    """A node project whose `npm run test` runs `command`, with a stand-in npm."""
+    (repo / "package.json").write_text(json.dumps({"scripts": {"test": command}}))
+    npm = tmp_path / "bin" / "npm"
+    npm.parent.mkdir()
+    npm.write_text(f"#!/bin/sh\n{command}\n")
+    npm.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{npm.parent}:{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize("command", ["no-such-test-runner", "echo '/x/python: No module named pytest'; exit 1"])
+def test_a_found_check_whose_tools_are_missing_is_no_failure(store, repo, monkeypatch, tmp_path, command) -> None:
+    _package(repo, command, monkeypatch, tmp_path)
+    out = _verify(store, repo, _outcome(), before=_changed_since(repo))
+    assert out.check is None and out.check_note.startswith("npm run test cannot run here")
+    assert out.verdict.status == "low" and store.get_check_cmd(repo) is None
+
+
+def test_missing_tools_in_a_worktree_copy_are_no_failure(store, repo, tmp_path) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    store.set_check_cmd(repo, "./run-tests")
+    out = _verify(store, repo, replace(_outcome(diff="d"), worktree_path=copy))
+    assert out.check is None and out.check_note.startswith("./run-tests cannot run here")
+    assert store.get_check_cmd(repo) == "./run-tests"  # the user's own choice stays
+    out = _verify(store, repo, _outcome(diff="d"))
+    assert out.verdict.status == "rejected"  # in the user's folder it is their check that is broken
+
+
+def _timed(monkeypatch, seconds: float, exit_code: int = 0, tail: str = "") -> list[str]:
+    ran: list[str] = []
+    monkeypatch.setattr(turn_verify, "run_check", lambda cmd, *a, **k: (
+        ran.append(cmd) or CheckResult(cmd, exit_code, seconds, tail)))
+    return ran
+
+
+def test_a_slow_first_run_does_not_turn_a_found_check_off(store, repo, monkeypatch) -> None:
+    _makefile(repo, "true")
+    ran = _timed(monkeypatch, 200)  # a cold build
+    for want in (1, 2, 2):  # the second run is warm: slow again, it is a slow check
+        _verify(store, repo, _outcome(diff="d"))
+        assert len(ran) == want
+
+
+@pytest.mark.parametrize("seconds, blamed", [(90, False), (130, True)])
+def test_a_found_check_that_was_red_already_is_not_blamed_on_the_turn(store, repo, monkeypatch, seconds, blamed) -> None:
+    _makefile(repo, "true")
+    red = "FAILED tests/test_a.py::test_old"
+    _timed(monkeypatch, seconds, 1, red)
+    monkeypatch.setattr(turn_verify, "check_old_code", lambda _w, _s, cmd, *a, **k: CheckResult(cmd, 1, seconds, red))
+    out = _verify(store, repo, _outcome(), before=_changed_since(repo))
+    assert (out.verdict.status == "rejected") is blamed

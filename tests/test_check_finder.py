@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rat.check_finder import find_check
+from rat.check_finder import find_check, runnable_check
 from rat.commands.cmd_changes import _cmd_check
 from rat.config import WakeupConfig
 from rat.store import WorkspaceStore, project_slug
@@ -49,6 +49,40 @@ def _fill(root: Path, files: dict[str, str]) -> Path:
 ])
 def test_find_check(tmp_path, files, want):
     assert find_check(_fill(tmp_path, files)) == want
+
+
+def _tool(folder: Path, name: str) -> None:
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text("#!/bin/sh\n")
+    (folder / name).chmod(0o755)
+
+
+def test_runnable_check_requires_installed_binary(tmp_path, monkeypatch):
+    repo = _fill(tmp_path / "r", {"Cargo.toml": "", "package.json": '{"scripts": {"test": "jest"}}'})
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _tool(tmp_path / "bin", "npm")
+    assert runnable_check(repo) is None  # every part must be there
+    _tool(tmp_path / "bin", "cargo")
+    assert runnable_check(repo) == "npm run test && cargo test"
+    assert runnable_check(tmp_path / "bin") is None
+
+
+def test_runnable_check_wants_an_executable_project_file(tmp_path):
+    repo = _fill(tmp_path, {"pytest.ini": "", ".venv/bin/python": ""})
+    assert runnable_check(repo) is None
+    (repo / ".venv/bin/python").chmod(0o755)
+    assert runnable_check(repo) == ".venv/bin/python -m pytest -q"
+
+
+@pytest.mark.parametrize("script", ["scripts/check.sh", "tools/check.sh"])
+def test_the_projects_own_check_script_comes_first(tmp_path, monkeypatch, script):
+    repo = _fill(tmp_path / "r", {"package.json": '{"scripts": {"test": "jest"}}', script: "#!/bin/sh\n"})
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _tool(tmp_path / "bin", "npm")
+    assert runnable_check(repo) == "npm run test"  # not executable: not meant to be run like that
+    (repo / script).chmod(0o755)
+    assert runnable_check(repo) == f"./{script}"
+    assert find_check(repo) == "npm run test"
 
 
 @pytest.fixture

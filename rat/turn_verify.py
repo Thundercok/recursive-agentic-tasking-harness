@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from rat.check_finder import runnable_check
 from rat.hooks import run_hooks
 from rat.outcomes import OLD_RED, TurnOutcome
 from rat.proof import check_old_code
@@ -19,11 +20,12 @@ OLD_CODE_SECONDS = 30.0  # a red check is tried on the turn's start too, unless 
 
 
 def _old_failure(store: WorkspaceStore, workdir: Path, start: str, check: CheckResult,
-                 cancel_event: threading.Event | None) -> str:
-    """A test that `check` found red now and at the turn's start alike; "" when the turn may have broken something."""
+                 cancel_event: threading.Event | None, limit: float = OLD_CODE_SECONDS) -> str:
+    """A test that `check` found red now and at the turn's start alike; "" when the turn may have broken something.
+    The turn's start is tried only for a check that took up to `limit` seconds."""
     before = store.check_on_tree(workdir, check.cmd, start)
-    if before is None and check.seconds <= OLD_CODE_SECONDS:
-        old = check_old_code(workdir, start, check.cmd, 2 * OLD_CODE_SECONDS, cancel_event=cancel_event)
+    if before is None and check.seconds <= limit:
+        old = check_old_code(workdir, start, check.cmd, 2 * limit, cancel_event=cancel_event)
         if old is not None:
             store.save_start_check(workdir, old, start)
             before = store.check_on_tree(workdir, check.cmd, start)
@@ -37,14 +39,25 @@ def _old_failure(store: WorkspaceStore, workdir: Path, start: str, check: CheckR
     return check.last_line or check.cmd if same else ""
 
 
+def _cannot_run(check: CheckResult) -> bool:
+    """The check's own tools are missing (nothing was installed here): that says nothing about the change."""
+    return check.exit_code in (126, 127) or "No module named pytest" in check.tail
+
+
 def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout: float,
                    cancel_event: threading.Event | None, on_node: Callable[[str], None] | None,
                    start: str = "", now: str = "") -> tuple[CheckResult | None, str]:
-    """The project check's result, or None and why there is none. `now` is the snapshot of the files it judges; with
-    `start`, the turn's first snapshot, a failure that was there before the turn is no result."""
+    """The project check's result, or None and why there is none. A project that never chose a check gets the one
+    RAT finds in it, from its first changed turn on (`/check off` stops that). `now` is the snapshot of the files it
+    judges; with `start`, the turn's first snapshot, a failure that was there before the turn is no result."""
     cmd = store.get_check_cmd(workdir)
+    found = not cmd
     if not cmd:
-        return None, "off" if store.check_is_off(workdir) else "none"
+        if store.check_is_off(workdir):
+            return None, "off"
+        cmd = runnable_check(workdir)
+        if not cmd:
+            return None, "none"
     last = store.load_last_check(workdir) or {}
     if last.get("cmd") != cmd:
         last = {}
@@ -56,12 +69,18 @@ def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout:
     check = run_check(cmd, run_dir, timeout=timeout, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
         return None, "cancelled"
+    if (found or run_dir != workdir) and _cannot_run(check):
+        return None, f"{cmd} cannot run here: {check.last_line[:80]}"
+    if found:
+        store.set_check_cmd(workdir, cmd)
     after = (snapshot_tree(workdir) or "") if now and run_dir == workdir else ""
-    hangs = store.save_last_check(workdir, check, now, after)
+    # A found check's first run may be a cold build: it does not count as a slow check yet.
+    cold = found and check.seconds > SLOW_CHECK_SECONDS
+    hangs = False if cold else store.save_last_check(workdir, check, now, after)
     if check.timed_out and not hangs:  # it may just be slow: that says nothing about the change
         return None, f"slow {check.seconds:.0f}"
     if start and not check.passed and not check.timed_out:
-        old = _old_failure(store, workdir, start, check, cancel_event)
+        old = _old_failure(store, workdir, start, check, cancel_event, SLOW_CHECK_SECONDS if found else OLD_CODE_SECONDS)
         if cancel_event is not None and cancel_event.is_set():
             return None, "cancelled"
         if old:

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 from pathlib import Path
 
 _LOCKS = (("bun.lock", "bun"), ("bun.lockb", "bun"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
+_OWN_SCRIPTS = ("scripts/check.sh", "tools/check.sh")  # a project's own full check
 _NATIVE = (("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("Package.swift", "swift test"))
 
 
@@ -49,3 +52,20 @@ def find_check(workdir: Path) -> str | None:
     if not found and re.search(r"^test\s*:", _read(workdir / "Makefile"), re.M):
         found = ["make test"]
     return " && ".join(found) or None
+
+
+def runnable_check(workdir: Path) -> str | None:
+    """The check RAT may start by itself: the project's own check script, else `find_check` when every program it
+    starts with is installed. None otherwise."""
+    for script in _OWN_SCRIPTS:
+        if _is_program(workdir / script):
+            return f"./{script}"
+    cmd = find_check(workdir)
+    if not cmd:
+        return None
+    programs = [part.split()[0] for part in cmd.split("&&")]
+    return cmd if all(_is_program(workdir / p) if "/" in p else shutil.which(p) for p in programs) else None
+
+
+def _is_program(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
