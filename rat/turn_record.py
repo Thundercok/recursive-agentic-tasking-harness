@@ -40,11 +40,14 @@ def record_turn(
     *,
     cancelled: bool,
     extract_state: bool,
+    request: str = "",
 ) -> int:
     """Append the turn, refresh the rolling summary and update the ledger. Returns the number of diff events added.
 
     A cancelled turn is kept only when it left edits, so /undo can find them; nothing else is written for it.
+    `request` is what the turn was about when `prompt` does not say it (a go-on order): what is learned rests on it.
     """
+    request = request or prompt
     if cancelled:
         if outcome.result.diff.strip():
             store.append_turn(
@@ -111,14 +114,14 @@ def record_turn(
         if trace:
             record_verified_skill(
                 workdir,
-                prompt,
+                request,
                 trace,
                 verdict=outcome.verdict.status,
                 agent=outcome.result.agent_version or outcome.result.agent_name,
             )
     if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
         def _bg_extract() -> None:
-            evs = extract_ollama_events(prompt, outcome.response_text, turn=turn_num, local_model=local_model)
+            evs = extract_ollama_events(request, outcome.response_text, turn=turn_num, local_model=local_model)
             if evs:
                 store.append_ledger_events(workdir, evs, chat_id=chat_id)
 

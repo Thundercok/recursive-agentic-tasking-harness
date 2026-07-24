@@ -209,10 +209,11 @@ class RouteEvent:
 
 @dataclass(frozen=True)
 class AutoContinueEvent:
-    """A turn hit its cap and automatically resumed for another round."""
+    """The turn makes another round by itself: its run hit the cap, or a go-on order has a safe step left."""
     session_key: str
     round_num: int
     limit: int
+    why: str = "hit turn cap"
 
 
 @dataclass(frozen=True)
@@ -1231,7 +1232,8 @@ def run_turn(
             if flushed:
                 had_streamed = True
                 emit(ParagraphEvent(skey, flushed))
-            emit(AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1)))
+            emit(AutoContinueEvent(skey, int(data.get("round") or 1), int(data.get("limit") or 1),
+                                   str(data.get("why") or "hit turn cap")))
         elif event.type == "step":
             _on_step(int(data.get("step_id") or 0), str(data.get("verb") or ""),
                      str(data.get("summary") or ""), str(data.get("detail") or ""),

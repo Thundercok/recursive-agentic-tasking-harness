@@ -120,8 +120,8 @@ class RatApplication:
             self._emit(on_event, "switch", old=old, new=new, model=model, reason=reason)
         def route(agent: str, model: str = "") -> None:
             self._emit(on_event, "route", agent=agent, model=model)
-        def auto_continue(round_num: int, limit: int) -> None:
-            self._emit(on_event, "auto_continue", round=round_num, limit=limit)
+        def auto_continue(round_num: int, limit: int, why: str = "hit turn cap") -> None:
+            self._emit(on_event, "auto_continue", round=round_num, limit=limit, why=why)
         def node(name: str) -> None:
             self._emit(on_event, "node", node=name)
         turn_fn = self.engine.execute_chat_turn

@@ -155,7 +155,9 @@ def prepare_turn_context(
     ladder_plan,
     role: str,
     model: str = "",
+    topic: str = "",
 ) -> TurnContext:
+    """`topic` stands for the prompt when RAT wrote it: its own words must not read as a new topic."""
     agent = decision.agent
     is_stateful = lane_is_stateful(agent)
     conv_id = store.get_conversation_id(workdir, agent, state, chat_id=chat_id) if is_stateful else None
@@ -174,7 +176,7 @@ def prepare_turn_context(
     ctx_decision: ContextDecision | None = None
     shifted = False
     if conv_id and not lean and is_stateful:
-        shifted = assess_topic_shift(prompt, recent_turns).shifted
+        shifted = assess_topic_shift(topic or prompt, recent_turns).shifted
         active_files = tuple(session_state.files[-5:])
         _, earlier_preview = store.get_rolling_summary(workdir, chat_id=chat_id)
         hist_est = min(

@@ -51,6 +51,7 @@ from rat.jsonio import atomic_write_json
 from rat.lanes import HAIKU, canonical
 from rat.leaf_space import LeafSpace
 from rat.log import warn
+from rat.quota_screen import quota_floor_reason
 
 try:
     import fcntl
@@ -1186,27 +1187,6 @@ def default_planner(engine, prompt: str) -> str:
             return "agy-cheap"
         return engine.choose_agent(prompt=prompt, runtimes=probed).agent
     return engine.choose_agent(prompt=prompt).agent
-
-
-def quota_floor_reason(engine, lane: str, model: str | None = None) -> str:
-    """Why `lane` should not spend now: its pool is under the quota floor or used up; "" when it may (or when the
-    lane has no quota, or nothing is known)."""
-    try:
-        from rat.lanes import quota_pool
-        from rat.quota_screen import build_quota_report, fmt_duration
-
-        pool = quota_pool(lane, model)
-        if not pool:
-            return ""
-        q = next((x for x in build_quota_report(engine.store, engine.cfg) if x.pool == pool), None)
-        if q is None or q.status not in ("low", "blocked"):
-            return ""
-        left = " · ".join(f"{w} {v:.0f}% left" for w, v in (("7d", q.d7_rem), ("5h", q.h5_rem)) if v is not None)
-        reopen = q.d7_reset_in if (q.d7_rem is not None and q.d7_rem < q.floor) else q.h5_reset_in
-        when = f", reopens in {fmt_duration(reopen)}" if reopen is not None else ""
-        return f"{pool} quota is under the {q.floor}% floor ({left}{when})"
-    except Exception:  # noqa: BLE001 - an unreadable quota file never blocks work
-        return ""
 
 
 def _is_local(lane: str) -> bool:

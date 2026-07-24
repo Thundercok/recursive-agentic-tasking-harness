@@ -961,10 +961,14 @@ class WorkspaceStore(QuotaCache):
         """Not *.jsonl: every such file in this folder is a chat."""
         return self._project_dir(project_dir) / "flows.log"
 
-    def append_flow(self, project_dir: Path, chat_id: str, flow, *, tokens: int, check_seconds: float | None) -> None:
-        """Keep how one turn went through the graph (a `flow.FlowResult`), one JSON line per turn."""
+    def append_flow(self, project_dir: Path, chat_id: str, flow, *, tokens: int, check_seconds: float | None,
+                    order_max: int = 0) -> None:
+        """Keep how one turn went through the graph (a `flow.FlowResult`), one JSON line per turn. `order_max` is the
+        token limit of a go-on order."""
         row = {"at": int(time.time()), "chat": chat_id, "end": flow.end, "reason": flow.reason, "changed": flow.changed,
                "tokens": tokens, "check_seconds": check_seconds, "path": [asdict(s) for s in flow.path]}
+        if flow.order:
+            row["order"] = {"max": order_max, "go_ons": sum(s.node == "go_on" for s in flow.path), "proof": flow.proof}
         with self._lock:
             fp = self.flow_file(project_dir)
             fp.parent.mkdir(parents=True, exist_ok=True)

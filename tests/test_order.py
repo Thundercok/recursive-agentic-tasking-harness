@@ -87,7 +87,8 @@ def test_no_question_offers_no_order():
 
 @pytest.mark.parametrize("question, want", [
     ("What next?", True), ("What’s next?", True), ("What should I do next?", True), ("Anything else?", True),
-    ("Làm gì tiếp?", True), ("Build it as planned?", False),
+    ("Làm gì tiếp?", True), ("Build it as planned?", False), ("Next step?", True), ("Which next step?", True),
+    ("What is the next step?", True), ("Proceed with the next step?", False), ("Do the next step?", False),
 ])
 def test_is_whats_next(question, want):
     assert is_whats_next(Ask(question)) is want

@@ -276,7 +276,8 @@ class ShellEventView:
             elif isinstance(ev, AutoContinueEvent):
                 self._flush_held(ev.session_key, is_active, write_fn)
                 self._emit_steps_summary(ev.session_key, is_active, write_fn)
-                line = f"\n  {C_MUTED}↻ hit turn cap · auto-continuing ({ev.round_num}/{ev.limit}){RESET}"
+                doing = "going on" if ev.why == "order" else "auto-continuing"
+                line = f"\n  {C_MUTED}↻ {ev.why} · {doing} ({ev.round_num}/{ev.limit}){RESET}"
                 self._record(ev.session_key, line)
                 if is_active:
                     write_fn(line)

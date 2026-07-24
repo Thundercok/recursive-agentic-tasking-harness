@@ -2,7 +2,10 @@
 
 An attempt is `engine._execute_chat_turn`; the rules and the project check run inside it (`turn_verify`), because the
 verdict, the router and the saved turn need them. Here their results become facts, and `flow.next_edge` decides.
-The engine is only used through its methods, so this module imports nothing from it."""
+The engine is only used through its methods, so this module imports nothing from it.
+
+A go-on order (`rat.order`) walks the same graph in legs: `do`, then up to three `go_on`, each with fresh limits for its
+fixes, all judged from where the order began."""
 from __future__ import annotations
 
 import os
@@ -10,9 +13,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from rat import model_ladder
-from rat.flow import ENDS, LIMITS, FlowResult, Step, is_bug, next_edge, wants_check_repaired
+from rat.ask import parse_ask
+from rat.flow import ENDS, LIMITS, FlowResult, Step, after, is_bug, next_edge, wants_check_repaired
 from rat.log import warn
-from rat.outcomes import TurnOutcome
+from rat.order import (
+    MAX_GO_ONS, go_on_text, goal_of, is_whats_next, offers_order, order_line, order_text, parse_order,
+)
+from rat.outcomes import TurnOutcome, denied_dicts
 from rat.proof import changed_since, prove_change
 from rat.prompting import add_test_prompt, check_fix_prompt, rule_fix_prompt
 from rat.store import project_slug
@@ -22,7 +29,7 @@ PROVE_MAX_CHECK_SECONDS = 30.0  # the proof runs the check twice more, so a slow
 _PROVE_TIMEOUT = 2 * PROVE_MAX_CHECK_SECONDS  # a clean copy starts cold
 _DOCS = (".md", ".txt", ".rst")
 _CANNOT_TELL = {"tests_only": "only tests changed", "no_change": "git sees no change"}
-ATTEMPTS = ("do", "continue", "stronger", "fix", "add_test")
+ATTEMPTS = ("do", "continue", "stronger", "fix", "add_test", "go_on")
 
 
 def _continue_rounds() -> int:
@@ -77,6 +84,75 @@ class _Turn:
         self.routes: list[tuple[dict, bool]] = []  # each attempt's routing row, and whether its check was red
         self.end = ""
         self.why = ""  # what `prove` found, or why it was passed over
+        self.order, goal = self._read_order()
+        self.request = goal if self.order else prompt  # what the user asked for
+        self.task = order_text(goal, self.order) if self.order else prompt  # what the agent is told
+        self.step = 0  # go-ons made
+        self.proof = ""  # the good end the current step reached
+        self.last_node = ""
+        self.offered = None  # the last question of this step that names a safe next one
+        self.no_go_on = ""  # why the order's limit says stop
+        if self.order and self.on_node is not None:
+            self.kwargs = {**kwargs, "on_node": self._tell_node}
+
+    # ── a go-on order ─────────────────────────────────────────────────────────
+
+    def _read_order(self):
+        """(the order in the prompt, its goal), or (None, "") for a normal message."""
+        order = parse_order(self.prompt) if self.role == "primary" else None
+        if order is None:
+            return None, ""
+        goal = goal_of(self.engine.store.load_turns(self.workdir, chat_id=self.chat_id))
+        if not goal and order.finish.casefold() == "done":
+            return None, ""  # nothing to go on with
+        return order, goal or order.finish
+
+    def _tell_node(self, node: str) -> None:
+        """The running line: which node, and in an order how far it is."""
+        if self.on_node is None:
+            return
+        if self.order:
+            at = f"order {self.step}/{MAX_GO_ONS}" if self.step else "order"
+            at += f" · {self.tokens // 1_000}k of {self.order.max_tokens // 1_000}k"
+            node = at if node in ("do", "go_on") else f"{at} · {node}"
+        self.on_node(node)
+
+    def _why_shut_order(self) -> str:
+        """Why this order cannot go on by itself at all, or ""."""
+        if self.out.worktree_path is not None or self.kwargs.get("use_worktree"):
+            return "the turn ran in its own copy of the project, a next step would start without these edits"
+        mode = self.kwargs.get("mode") or "build"
+        return "" if mode == "build" else f"a {mode} turn cannot edit"
+
+    def _ask_facts(self) -> set[str]:
+        """What the question at the end of the reply means for the order."""
+        if denied_dicts(self.out):
+            return {"yours"}  # a tool was blocked: only the user can allow it
+        _, ask = parse_ask(self.out.response_text or "")
+        if ask is None:
+            ask = self.offered  # a fix does not repeat the question that the step ended with
+        if ask is None:
+            return {"no_question"}
+        if is_whats_next(ask):
+            return {"whats_next"}
+        if not offers_order(ask):
+            return {"yours"}
+        facts = {"go"}
+        if self.last_node == "go_on" and not self.out.result.diff.strip():
+            facts.add("idle")
+        if self.tokens >= self.order.max_tokens:
+            facts.add("spent")
+        elif not self._why_shut_order():
+            self.no_go_on = self.engine._no_go_on(self.workdir, self.chat_id, self.out.result.agent_name,
+                                                  self.out.model or None, bool(self.kwargs.get("bypass_budget")))
+            if self.no_go_on:
+                facts.add("spent")
+        return facts
+
+    def _go_on(self) -> None:
+        if (tell := self.kwargs.get("on_continue")) is not None:
+            tell(self.step, MAX_GO_ONS, "order")
+        self._attempt(go_on_text(self.request, self.order), role="go_on")
 
     # ── what is open now ──────────────────────────────────────────────────────
 
@@ -100,8 +176,9 @@ class _Turn:
 
     def _shut(self) -> frozenset[str]:
         """The nodes this turn cannot enter now, whatever their limits say."""
-        ladder, broke = self._on_ladder(), self.tokens >= loop_token_budget()
-        shut = set()
+        budget = self.order.max_tokens if self.order else loop_token_budget()
+        ladder, broke = self._on_ladder(), self.tokens >= budget
+        shut = {"go_on"} if self.order and self._why_shut_order() else set()
         if self._why_no_proof():
             shut.add("prove")
         if self.role != "primary" or broke or os.environ.get("RAT_FIX_CHECK", "1") == "0":
@@ -147,13 +224,18 @@ class _Turn:
                 kwargs[name] = value
         if self.start_tree:
             kwargs["turn_start"] = self.start_tree
-        if wants_check_repaired(self.prompt):
+        if wants_check_repaired(self.request):
             kwargs["repairs"] = True
+        if self.order:  # every attempt: /retry sends the last saved message again, and that must be the order
+            kwargs.update(route_text=self.request, saved_as=order_line(self.order, self.step))
         self.last_text = self.out.response_text if self.out is not None else None
         self.out = self.engine._execute_chat_turn(prompt, self.workdir, *args, **kwargs)
         if self.out.route_row is not None:
             check = self.out.check
             self.routes.append((self.out.route_row, check is not None and not check.passed))
+        if self.order:
+            _, ask = parse_ask(self.out.response_text or "")
+            self.offered = ask if offers_order(ask) else self.offered if ask is None else None
         self.no_proof = None
         self.tokens += self.out.result.tokens or 0
         self.start_tree = self.start_tree or self.out.start_tree
@@ -172,11 +254,11 @@ class _Turn:
             return  # the same outcome again: its limit is used up, so the turn ends
         self._say_switch(self.out.result.agent_name, offer.label, f"{offer.from_label} → {offer.label}: {offer.reason}")
         # from the user's own prompt: the ladder remembers the last one it planned, which may be a "continue"
-        self._attempt(model_ladder.escalation_prompt(self.prompt, offer.from_label, offer.reason, self._edits()),
+        self._attempt(model_ladder.escalation_prompt(self.task, offer.from_label, offer.reason, self._edits()),
                       role="escalation")
 
     def _do(self) -> None:
-        self._attempt(self.prompt)
+        self._attempt(self.task)
 
     def _continue(self) -> None:
         if (tell := self.kwargs.get("on_continue")) is not None:
@@ -188,7 +270,7 @@ class _Turn:
             return self._climb()
         lane = self.out.result.agent_name
         self._say_switch(lane, "sonnet", "haiku failed")
-        self._attempt(self.prompt, lane=lane, model="sonnet", role="escalation")
+        self._attempt(self.task, lane=lane, model="sonnet", role="escalation")
 
     def _edits(self) -> str:
         """The diff of the whole turn so far."""
@@ -207,7 +289,7 @@ class _Turn:
             return self._climb()
         other = self.lane = self._other_lane()
         what = "broke rules of this project" if self.out.rule_hits else "did not pass the project check"
-        ask = f"{self.prompt}\n\nTwo earlier attempts by {lane} {what}.\n{wrong}"
+        ask = f"{self.task}\n\nTwo earlier attempts by {lane} {what}.\n{wrong}"
         self._say_switch(other, None, "still breaks a rule" if self.out.rule_hits else "check still failing")
         self._attempt(_with_diff(ask, "Their edits so far:", diff), lane=other, role="check_escalation")
 
@@ -235,19 +317,22 @@ class _Turn:
     def _visit(self, node: str) -> tuple[set[str], Step]:
         """Run `node` and say what happened."""
         if self.on_node is not None and node in (*ATTEMPTS, "prove"):
-            self.on_node(node)
+            self._tell_node(node)
         if node in ATTEMPTS:
+            self.last_node = node
             getattr(self, f"_{node}")()
             facts = self._attempt_facts(node)
             return facts, Step(node, ok=not facts & {"capped", "failed"}, note=self.out.result.agent_name)
         if node == "rules":
             fact = "unreadable" if self.out.rules_error else "broken" if self.out.rule_hits else "fine"
             return {fact}, Step(node, ok=fact == "fine", note=self.out.rules_error or next(iter(self.out.rule_hits), ""))
+        if node == "ask":
+            return self._ask_facts(), Step(node)
         check = self.out.check
         if node == "prove":
             found = prove_change(self.workdir, self.start_tree, check.cmd, _PROVE_TIMEOUT, cancel_event=self.cancel)
             if found == "not_proven":
-                fact = "old_passes_bug" if is_bug(self.prompt) else "old_passes"
+                fact = "old_passes_bug" if is_bug(self.request) else "old_passes"
             else:
                 fact = "old_fails" if found == "proven" else "unknown"
             self.why = _CANNOT_TELL.get(found, "")
@@ -281,12 +366,17 @@ class _Turn:
                 self._tell_ceiling(facts)
             edge = next_edge(node, frozenset(facts), self.visits, self.limits, self._shut())
             self.path.append(replace(step, fact=edge.fact))
-            if edge.to in ENDS:
+            node = after(edge, bool(self.order))
+            if node in ENDS:
                 break
-            self.visits[edge.to] = self.visits.get(edge.to, 0) + 1
-            node = edge.to
-        flow = FlowResult(edge.to, self._reason(edge), tuple(self.path), self.changed)
-        self.end = flow.end
+            if node == "ask":
+                self.proof = edge.to
+            elif node == "go_on":  # a new step: its fixes count from zero, and it has shown nothing yet
+                self.step += 1
+                self.visits, self.proof, self.offered, self.lane = {"go_on": self.step - 1}, "", None, None
+            self.visits[node] = self.visits.get(node, 0) + 1
+        flow = FlowResult(node, self._reason(edge), tuple(self.path), self.changed, bool(self.order), self.proof)
+        self.end = flow.proof or flow.end
         self._log(flow)
         return replace(self.out, result=replace(self.out.result, diff=self._edits()), flow=flow, ladder_offer=None,
                        route_row=None)
@@ -302,7 +392,8 @@ class _Turn:
         check = self.out.check
         try:
             store.append_flow(self.workdir, self.chat_id, flow, tokens=self.tokens,
-                              check_seconds=round(check.seconds, 1) if check is not None else None)
+                              check_seconds=round(check.seconds, 1) if check is not None else None,
+                              order_max=self.order.max_tokens if self.order else 0)
         except OSError as exc:
             warn("flow: could not log the turn: %s", exc)
 
@@ -316,6 +407,10 @@ class _Turn:
             return f"{edge.reason}{f' after {n} fix' + 'es' * (n > 1) if n else ''} · /tree can split the task"
         if edge.fact == "green":
             return self._why_no_proof() or edge.reason
+        if edge.fact == "spent":
+            return self.no_go_on or edge.reason
+        if edge.node == "ask" and edge.fact == "go":
+            return self._why_shut_order() or edge.reason
         return self.why if edge.fact == "unknown" and self.why else edge.reason
 
 

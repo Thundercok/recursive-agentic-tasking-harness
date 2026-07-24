@@ -56,10 +56,12 @@ def order_line(order: Order | None = None, step: int = 0) -> str:
 # ── the question a reply ends with ──────────────────────────────────────────
 
 def _words(text: str) -> re.Pattern[str]:
-    """Any of the comma- or space-separated words; a `*` at the end stands for the rest of a word."""
-    words = [w.strip() for w in text.split("|") if w.strip()]
-    return re.compile("|".join(rf"(?<!\w){re.escape(w.rstrip('*'))}{'' if w.endswith(('*', ',')) else r'(?!\w)'}"
-                               for w in words), re.I)
+    """Any of the words between the bars; a `*` at the end stands for the rest of a word."""
+    def one(word: str) -> str:
+        end = "" if word.endswith(("*", ",")) else r"(?!\w)"
+        return r"(?<!\w)" + re.escape(word.rstrip("*")) + end
+
+    return re.compile("|".join(one(w.strip()) for w in text.split("|")), re.I)
 
 
 # Only the user knows it or can do it.
@@ -71,11 +73,13 @@ _YES = _words("push*|merge*|delet*|remov*|drop*|tag|tags|release*|publish*|deplo
               "token|key|login|sign|đẩy|gộp|xoá|xóa|cài|gửi|mua|khởi động lại")
 _MONEY = re.compile(r"\$\d")
 _STOP = _words("no|not yet|stop|leave|pause|skip|wait|keep|later|nothing|done|không|dừng|để sau")
-_NEXT = _words("what next|what's next|what should i do next|anything else|next step|làm gì tiếp|tiếp theo")
+_NEXT = _words("what next|what's next|what should i do next|anything else|làm gì tiếp|tiếp theo")
+_NEXT_STEP = re.compile(r"(?:^|\b(?:what|which)\b.*)\bnext step", re.I)  # not "Proceed with the next step?"
 
 
 def is_whats_next(ask: Ask) -> bool:
-    return bool(_NEXT.search(_straight(ask.question)))
+    question = _straight(ask.question).strip()
+    return bool(_NEXT.search(question) or _NEXT_STEP.search(question))
 
 
 def kind_of(ask: Ask) -> Literal["go", "yes", "you", "stop", "open"]:

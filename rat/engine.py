@@ -17,6 +17,7 @@ from typing import Literal
 from rat import envfile, handoff, jobs, probe, routing
 from rat.adapters import get_adapter
 from rat.adapters.base import Budget
+from rat.budget_guard import evaluate_chat_budget
 from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
     assess_topic_shift,
@@ -37,6 +38,7 @@ from rat.prompting import (
     edit_prompt_from_plan,
 )
 from rat.optimal_stopping import rung0_bypass_tiers
+from rat.quota_screen import quota_floor_reason
 from rat.resource_policy import classify_task
 from rat import subchat
 from rat.runlog import read_entries
@@ -293,14 +295,14 @@ class WakeupEngine:
 
     def _ladder_plan(self, prompt: str, workdir: Path, chat_id: str, chat_key: str, pinned_agent: str | None,
                      model: str | None, role: str, lean: bool, downgraded: bool,
-                     recent_turns=()) -> model_ladder.LadderPlan | None:
+                     recent_turns=(), ordered: bool = False) -> model_ladder.LadderPlan | None:
         """The model-ladder rung for this turn, or None when the ladder does not apply.
 
         A primary turn plans afresh; a ladder climb (`escalation`) plans from the rung it just kept; a check-fix retry
-        stays on the last turn's rung; a budget downgrade or any other role leaves the ladder out. A primary turn on a
-        new topic drops the kept rung."""
+        or an order's next step stays on the last turn's rung; a budget downgrade or any other role leaves the ladder out. A primary turn on a
+        new topic drops the kept rung; an order (`ordered`) is never a new topic."""
         turns = self._ladder_turns()
-        if role == "check_fix":
+        if role in ("check_fix", "go_on"):
             prev = turns.get(chat_key)
             return prev[0] if prev is not None else None
         if role not in ("primary", "escalation") or lean:
@@ -310,7 +312,7 @@ class WakeupEngine:
             return None
         try:
             settings = model_ladder.load_ladder(self.store, workdir, chat_id)
-            if role == "primary" and settings.kept_rung is not None and recent_turns and prompt:
+            if role == "primary" and settings.kept_rung is not None and recent_turns and prompt and not ordered:
                 if assess_topic_shift(prompt, list(recent_turns)).shifted:
                     model_ladder.forget_rung(self.store, workdir, chat_id)
                     settings = replace(settings, kept_rung=None)
@@ -347,6 +349,14 @@ class WakeupEngine:
                 return st.name
         return None
 
+    def _no_go_on(self, workdir: Path, chat_id: str, lane: str, model: str | None, bypass_budget: bool = False) -> str:
+        """Why a go-on order may not make another call now: the quota floor or the chat budget; "" when it may."""
+        if why := quota_floor_reason(self, lane, model):
+            return why
+        budget = evaluate_chat_budget(self.store, workdir, chat_id, engine=self, lane=lane, model=model)
+        asks = budget.level == "exceeded" and budget.on_exceed == "ask"  # the shell would ask before the next message
+        return "the chat budget is used up" if (budget.blocked or asks) and not bypass_budget else ""
+
     def _execute_chat_turn(
         self,
         prompt: str,
@@ -376,7 +386,12 @@ class WakeupEngine:
         turn_start: str | None = None,
         on_node=None,
         repairs: bool = False,
+        route_text: str = "",
+        saved_as: str = "",
     ) -> TurnOutcome:
+        """One attempt of a turn. In a go-on order RAT writes the prompt: `route_text`, the user's request, stands for
+        it where the work is judged (lane, tier, routing log, learned skill), and `saved_as` in the saved turn."""
+        request = route_text or prompt
         # The "before" snapshot only has to exist before the agent starts, so it runs while the route and prompt
         # are prepared. Nothing in between touches the working tree.
         snap_pool = ThreadPoolExecutor(max_workers=1)
@@ -388,14 +403,15 @@ class WakeupEngine:
         eff_bypass = is_diet_bypassed(state, bypass_turn=bypass_diet)
         chat_key = f"{project_slug(workdir.resolve())}:{chat_id}"
         decision, model, ladder_plan = self._plan_route(
-            prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
-            bypass_budget=bypass_budget, lean=lean, role=role,
+            request, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
+            bypass_budget=bypass_budget, lean=lean, role=role, ordered=bool(route_text),
         )
         agent = decision.agent
         tc = prepare_turn_context(
             self.store, self.warm_pool, workdir, chat_id, state, chat_key, prompt, mode, decision,
             all_turns, recent_turns, profile, self.assess_chat_health(recent_turns, lane=agent),
             lean=lean, eff_bypass=eff_bypass, ladder_plan=ladder_plan, role=role, model=model or "",
+            topic=saved_as,
         )
         conv_id, ctx_decision, full_prompt = tc.conv_id, tc.ctx_decision, tc.full_prompt
         proj_instructions = tc.proj_instructions
@@ -408,7 +424,7 @@ class WakeupEngine:
             turn_id=turn_id, role=role, mode=mode, effort=effort, state=state,
             warm_key=chat_key, default_timeout=self.cfg.default_timeout, on_delta=on_delta,
             on_progress=on_progress, on_tool=on_tool, on_step=on_step, on_route=on_route, cancel_event=cancel_event,
-            steer_queue=steer_queue, user_prompt=prompt,
+            steer_queue=steer_queue, user_prompt=request,
         )
         if not use_worktree:
             exec_kw["snapshot_hint"] = snapshot_before
@@ -424,7 +440,7 @@ class WakeupEngine:
         outcome, agent, ep_label, ep_note, escalated_from = esc.outcome, esc.agent, esc.label, esc.note, esc.escalated_from
 
         outcome = replace(outcome, route_row=dict(
-            turn_id=turn_id, prompt=prompt, intent=classify_intent(prompt),
+            turn_id=turn_id, prompt=request, intent=classify_intent(request),
             route_agent=decision.agent, route_reason=decision.reason, triaged_local=decision.triaged_local,
             epistemic_label=ep_label, escalated=escalated_from is not None, final_agent=agent,
             completed=outcome.result.exit_code == 0 and outcome.verdict.status != "rejected",
@@ -432,14 +448,14 @@ class WakeupEngine:
         ))
 
         return self._finish_turn(
-            outcome, prompt, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
+            outcome, request, workdir, chat_id, state, chat_key, agent, decision, tc, ladder_plan,
             snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
             escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state, role=role,
-            turn_start=turn_start, cancel_event=cancel_event, on_node=on_node, repairs=repairs,
+            turn_start=turn_start, cancel_event=cancel_event, on_node=on_node, repairs=repairs, saved_as=saved_as,
         )
 
     def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
-                    *, bypass_budget: bool, lean: bool, role: str):
+                    *, bypass_budget: bool, lean: bool, role: str, ordered: bool = False):
         """Budget check, model-ladder rung, correction learning and the lane choice: (decision, model, ladder_plan)."""
         bv = check_budget(
             self.store, workdir, chat_id, self, prompt, pinned_agent, model,
@@ -447,9 +463,10 @@ class WakeupEngine:
         )
         pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
         ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded,
-                                        recent_turns)
+                                        recent_turns, ordered)
         pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)
-        if role == "primary" and not lean and prompt and is_correction(prompt) and self.router.mode() != "order":
+        corrects = role == "primary" and not lean and not ordered and prompt and is_correction(prompt)
+        if corrects and self.router.mode() != "order":
             try:
                 self.router.penalize_last(chat_key)  # the last answer here was wrong: learn it as a failure
             except OSError:
@@ -475,7 +492,7 @@ class WakeupEngine:
                      snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
                      escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool,
                      role: str = "primary", turn_start: str | None = None, cancel_event=None,
-                     on_node=None, repairs: bool = False) -> TurnOutcome:
+                     on_node=None, repairs: bool = False, saved_as: str = "") -> TurnOutcome:
         """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
@@ -507,8 +524,8 @@ class WakeupEngine:
             record_diet_events(self.store, state, tc, lean_mode_on=getattr(state, "lean_mode", True))
 
         ledger_added = record_turn(
-            self.store, self.cfg.local_model, workdir, chat_id, prompt, outcome, tc.breakdown,
-            cancelled=cancelled, extract_state=extract_state,
+            self.store, self.cfg.local_model, workdir, chat_id, saved_as or prompt, outcome, tc.breakdown,
+            cancelled=cancelled, extract_state=extract_state, request=prompt,
         )
         if cancelled:
             return outcome
