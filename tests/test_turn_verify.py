@@ -130,6 +130,36 @@ def test_a_slow_check_is_not_run_again(store, repo) -> None:
     assert out.check is None and out.check_note == "slow 121" and not (repo / "ran").exists()
 
 
+def test_slow_runs_on_a_busy_computer_do_not_turn_a_quick_check_off(store, repo) -> None:
+    store.set_check_cmd(repo, "touch ran")
+    for seconds in (114, 200, 200, 200, 200):
+        _last(store, repo, "touch ran", seconds)
+    assert _verify(store, repo, _outcome(diff="d")).check is not None and (repo / "ran").exists()
+
+
+def test_a_check_that_stays_slow_is_turned_off(store, repo) -> None:
+    store.set_check_cmd(repo, "touch ran")
+    for seconds in (114, 200, 200, 200, 200, 201):
+        _last(store, repo, "touch ran", seconds)
+    assert _verify(store, repo, _outcome(diff="d")).check_note == "slow 201" and not (repo / "ran").exists()
+
+
+def test_a_quick_run_of_another_command_does_not_keep_a_slow_check_on(store, repo) -> None:
+    store.set_check_cmd(repo, "touch ran")
+    _last(store, repo, "make old", 2)
+    _last(store, repo, "touch ran", 200)
+    assert _verify(store, repo, _outcome(diff="d")).check_note == "slow 200"
+
+
+def test_a_result_kept_before_the_recent_times_counts_too(store, repo) -> None:
+    store.set_check_cmd(repo, "touch ran")
+    _last(store, repo, "touch ran", 114)
+    f = store._project_dir(repo) / "last_check.json"
+    f.write_text(json.dumps({k: v for k, v in json.loads(f.read_text()).items() if k != "recent"}))
+    _last(store, repo, "touch ran", 200)
+    assert _verify(store, repo, _outcome(diff="d")).check is not None
+
+
 def test_another_command_is_run_even_when_the_last_one_was_slow(store, repo) -> None:
     store.set_check_cmd(repo, "true")
     _last(store, repo, "make old", 121)

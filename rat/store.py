@@ -501,7 +501,9 @@ class WorkspaceStore(QuotaCache):
         f = self._project_dir(project_dir) / "last_check.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         trees = self._with_tree(last, check, tree)
-        atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang, "trees": trees})
+        recent = last.get("recent") or [last.get("seconds") or 0] if last.get("cmd") == check.cmd else []
+        atomic_write_json(f, {**check.__dict__, "at": int(time.time()), "hang": hang, "trees": trees,
+                              "recent": [*recent, check.seconds][-5:]})
         return hang
 
     @staticmethod

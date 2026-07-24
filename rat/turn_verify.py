@@ -14,7 +14,7 @@ from rat.store import WorkspaceStore
 from rat.verifier import CheckResult, apply_check, failing_lines, failing_name, last_line, run_check
 from rat.worktree import diff_between, repo_toplevel, snapshot_tree
 
-SLOW_CHECK_SECONDS = 120.0  # a check that took longer is not run after every turn
+SLOW_CHECK_SECONDS = 120.0  # a check that took longer in each of its last five runs is not run after every turn
 OLD_CODE_SECONDS = 30.0  # a red check is tried on the turn's start too, unless it takes longer
 
 
@@ -49,7 +49,7 @@ def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout:
     if last.get("cmd") != cmd:
         last = {}
     seconds, hung = float(last.get("seconds") or 0), bool(last.get("hang"))
-    if seconds > SLOW_CHECK_SECONDS and not hung:
+    if min(last.get("recent") or [seconds]) > SLOW_CHECK_SECONDS and not hung:
         return None, f"slow {seconds:.0f}"
     if on_node is not None:
         on_node("check")
