@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import os
 
 from rat.log_compressor import compress_tool_output
+from rat.pastes import collapse
 from rat.prompt_cache import assemble_cache_stable_prompt, deduplicate_history_turns
 from rat.store import SessionTurn
 
@@ -36,6 +37,12 @@ _MODE_PREFIX = {
 
 
 HISTORY_PROMPT_CHARS = 1200
+# What a lane that comes back is told about the turns it missed.
+MISSED_CHARS = 4000  # one-line turns and full turns together
+MISSED_FULL_CHARS = 2800  # the newest turns, given in full
+MISSED_NEWEST_CHARS = 1500  # the newest answer
+MISSED_ANSWER_CHARS = 500  # the other answers given in full
+MISSED_LINES = 20
 
 
 def _clip_prompt(text: str) -> str:
@@ -108,23 +115,49 @@ def build_contextual_prompt(
     )
 
 
+def _ends(text: str, cap: int) -> str:
+    """The start and the end of a long answer: the outcome sits at the top, questions and next steps at the bottom."""
+    t = text.strip()
+    if len(t) <= cap:
+        return t
+    tail = cap // 3
+    return f"{t[:cap - tail]}\n[... {len(t) - cap} chars left out ...]\n{t[-tail:]}"
+
+
+def _missed_line(turn: SessionTurn) -> str:
+    asked = (collapse(turn.prompt).strip().splitlines() or [""])[0][:100]
+    answered = (turn.response.strip().splitlines() or ["(no answer)"])[0][:140]
+    return f"- {asked} -> {turn.agent}: {answered} [{turn.verdict}]"
+
+
 def missed_turns_prompt(user_prompt: str, missed: list[SessionTurn]) -> str:
-    """For a lane resuming its own conversation: the turns other agents answered since, then the request."""
+    """For a lane resuming its own conversation: the turns other agents answered since, then the request.
+
+    The newest turns are given in full, the older ones as one line each. What fits neither way is counted.
+    """
     if not missed:
         return user_prompt
-    blocks: list[str] = []
+    full: list[str] = []
     used = 0
-    for mt in reversed(missed[-4:]):  # newest first: when the budget runs out, the oldest are the ones left out
-        snip = mt.response.strip()
-        if len(snip) > 360:
-            snip = snip[:360] + "..."
+    for mt in reversed(missed[-4:]):  # newest first: when the budget runs out, the oldest are the ones cut to a line
+        snip = _ends(mt.response, MISSED_ANSWER_CHARS if full else MISSED_NEWEST_CHARS)
         chunk = f"User: {_clip_prompt(mt.prompt)}\nAssistant ({mt.agent}): {snip}"
-        if used + len(chunk) > 1600 and blocks:
+        if used + len(chunk) > MISSED_FULL_CHARS and full:
             break
-        blocks.append(chunk)
+        full.append(chunk)
         used += len(chunk)
-    blocks.reverse()
-    return "[MISSED TURNS FROM OTHER AGENTS]\n" + "\n\n".join(blocks) + f"\n[/MISSED TURNS]\n\nCurrent user request:\n{user_prompt}"
+    full.reverse()
+    lines = [_missed_line(mt) for mt in missed[:len(missed) - len(full)]][-MISSED_LINES:]
+    while lines and used + sum(len(x) + 1 for x in lines) > MISSED_CHARS:
+        lines.pop(0)
+    left_out = len(missed) - len(full) - len(lines)
+    if left_out:
+        lines.insert(0, f"({left_out} older turns left out)")
+    parts = (["\n".join(lines)] if lines else []) + full
+    check = next((mt.check_passed for mt in reversed(missed) if mt.check_passed is not None), None)
+    if check is not None:
+        parts.append(f"Project check after these turns: {'passed' if check else 'FAILED'}")
+    return "[MISSED TURNS FROM OTHER AGENTS]\n" + "\n\n".join(parts) + f"\n[/MISSED TURNS]\n\nCurrent user request:\n{user_prompt}"
 
 
 def frame_prompt(
