@@ -70,7 +70,7 @@ def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout:
     if cancel_event is not None and cancel_event.is_set():
         return None, "cancelled"
     if (found or run_dir != workdir) and _cannot_run(check):
-        return None, f"{cmd} cannot run here: {check.last_line[:80]}"
+        return None, f"the check cannot run here: {check.last_line[:80]}"
     if found:
         store.set_check_cmd(workdir, cmd)
     after = (snapshot_tree(workdir) or "") if now and run_dir == workdir else ""

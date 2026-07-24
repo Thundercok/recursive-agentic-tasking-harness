@@ -201,6 +201,8 @@ def test_the_card_says_not_checked_and_offers_the_found_command(tmp_path, monkey
     assert "not checked: the check takes 121s" in card and "/check <a narrower command>" in card
     card = _card(replace(out, check_note="the check already failed before this turn: tests/test_a.py::test_x"))
     assert "already failed before this turn" in card and "test_x" in card and "/check last" in card
+    card = _card(replace(out, check_note="the check cannot run here: sh: vitest: command not found"))
+    assert "the check cannot run here: sh: vitest: command not found" in card
 
 
 def test_the_card_names_check_when_nothing_was_found(tmp_path, monkeypatch) -> None:

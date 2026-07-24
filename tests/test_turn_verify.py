@@ -299,7 +299,7 @@ def _package(repo: Path, command: str, monkeypatch, tmp_path: Path) -> None:
 def test_a_found_check_whose_tools_are_missing_is_no_failure(store, repo, monkeypatch, tmp_path, command) -> None:
     _package(repo, command, monkeypatch, tmp_path)
     out = _verify(store, repo, _outcome(), before=_changed_since(repo))
-    assert out.check is None and out.check_note.startswith("npm run test cannot run here")
+    assert out.check is None and out.check_note.startswith("the check cannot run here: ")
     assert out.verdict.status == "low" and store.get_check_cmd(repo) is None
 
 
@@ -308,7 +308,7 @@ def test_missing_tools_in_a_worktree_copy_are_no_failure(store, repo, tmp_path) 
     copy.mkdir()
     store.set_check_cmd(repo, "./run-tests")
     out = _verify(store, repo, replace(_outcome(diff="d"), worktree_path=copy))
-    assert out.check is None and out.check_note.startswith("./run-tests cannot run here")
+    assert out.check is None and out.check_note.startswith("the check cannot run here: ")
     assert store.get_check_cmd(repo) == "./run-tests"  # the user's own choice stays
     out = _verify(store, repo, _outcome(diff="d"))
     assert out.verdict.status == "rejected"  # in the user's folder it is their check that is broken

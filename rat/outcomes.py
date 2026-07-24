@@ -66,7 +66,7 @@ class TurnOutcome:
     turn_diff: str | None = None  # a retry's whole turn; None when result.diff already is that
     changed: bool = False  # files changed since the turn started, by this attempt or an earlier one
     # changed but no check result: none | off | "slow <seconds>" | cancelled | "not a build turn" | "<OLD_RED>: <test>"
-    # | "<command> cannot run here: <why>"
+    # | "the check cannot run here: <why>"
     check_note: str = ""
     hook_failed: bool = False  # an on_turn_complete hook failed
     rule_hits: tuple[str, ...] = ()  # "path:line: message" for each added line that breaks a project rule
