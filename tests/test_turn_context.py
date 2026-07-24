@@ -10,6 +10,7 @@ from rat.adapters.base import AgentResult
 from rat.config import WakeupConfig
 from rat.health import evaluate_chat_health
 from rat.outcomes import RouteDecision, TurnOutcome
+from rat.prompting import DEFAULT_REPLY_STYLE
 from rat.store import SessionTurn, WorkspaceStore
 from rat.turn_budget import FailStreaks
 from rat.verifier import VerificationReport
@@ -158,6 +159,38 @@ def test_lean_sends_the_bare_prompt_and_skips_instructions(store, proj) -> None:
 def test_a_stateless_lane_never_has_a_conversation_id(store, proj) -> None:
     ctx, _ = _prepare(store, proj, agent="ollama", history=1)
     assert ctx.conv_id is None and not ctx.is_stateful
+
+
+@pytest.fixture
+def claude_md(tmp_path, monkeypatch) -> Path:
+    """The person's own CLAUDE.md, which the Claude lane already sends with every run."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("RAT_CLAUDE_USER", raising=False)
+    (tmp_path / "cfg").mkdir()
+    return tmp_path / "cfg" / "CLAUDE.md"
+
+
+def test_claude_turn_skips_the_reply_style_its_claude_md_already_has(store, proj, claude_md, monkeypatch) -> None:
+    monkeypatch.setattr(tcx, "load_global_instructions", lambda: "[GLOBAL INSTRUCTIONS]\nCommit at milestones.")
+    claude_md.write_text("# Me\n\n## \U0001f9e0 How to Write Replies (short)\n- Answer first.\n", encoding="utf-8")
+    text = _prepare(store, proj)[0].full_prompt
+    assert DEFAULT_REPLY_STYLE not in text and "Lead with the answer" not in text
+    assert text.startswith("[REPLY STYLE: When you need the user to decide") and "</ask>" in text  # the 1/2 box needs it
+    assert "Commit at milestones." in text  # not in CLAUDE.md, so not a duplicate
+    assert DEFAULT_REPLY_STYLE in _prepare(store, proj, agent="agy-gemini")[0].full_prompt
+
+
+@pytest.mark.parametrize("why", ["no file", "no reply rules", "user settings", "custom style"])
+def test_claude_turn_keeps_the_whole_reply_style_otherwise(store, proj, claude_md, monkeypatch, why) -> None:
+    style = DEFAULT_REPLY_STYLE
+    if why != "no file":
+        claude_md.write_text("Use tabs." if why == "no reply rules" else "## How to Write Replies\n", encoding="utf-8")
+    if why == "user settings":
+        monkeypatch.setenv("RAT_CLAUDE_USER", "1")
+    if why == "custom style":
+        style = "Talk like a pirate."
+        monkeypatch.setenv("WAKEUP_REPLY_STYLE", style)
+    assert _prepare(store, proj)[0].full_prompt.startswith(f"[REPLY STYLE: {style}]")
 
 
 def test_on_reset_names_why_the_thread_was_cleared(store, proj, tmp_path) -> None:

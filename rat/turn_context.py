@@ -37,6 +37,7 @@ from rat.prompt_cache import (
     record_resumed_context,
 )
 from rat.prompting import (
+    ASK_STYLE,
     DEFAULT_REPLY_STYLE,
     build_contextual_prompt,
     frame_prompt,
@@ -49,6 +50,7 @@ from rat.turn_budget import FailStreaks, turn_failed
 from rat.warm_pool import WarmProcessPool
 
 RESET_ACTIONS = ("cold_reset", "surgical_reset")
+_REPLY_RULES_RE = re.compile(r"^#+ .*How to Write Replies", re.M)
 STEERING_CHARS = 48  # a shorter message on a resumed thread ("ok", "1", "fix that") steers it: no repo scan
 
 
@@ -58,6 +60,19 @@ def lane_is_stateful(agent: str) -> bool:
         return adapter_class(agent).stateful
     except ValueError:
         return False
+
+
+def _default_style(agent: str) -> str:
+    """The reply style to send `agent` first. The Claude lane already sends the person's CLAUDE.md with every run
+    (`_settings_args`), so when that has its own reply rules only the <ask> format is left to say."""
+    if agent not in ("claude", "claude_code") or os.environ.get("RAT_CLAUDE_USER") == "1":
+        return DEFAULT_REPLY_STYLE
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+    try:
+        rules = (home / "CLAUDE.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return DEFAULT_REPLY_STYLE
+    return ASK_STYLE if _REPLY_RULES_RE.search(rules) else DEFAULT_REPLY_STYLE
 
 
 def prompt_breakdown(user_request: str, context_prompt: str, radar_block: str, final_prompt: str) -> dict[str, int]:
@@ -208,6 +223,7 @@ def prepare_turn_context(
     dedup_history_saved = 0
     resumed_thread = bool(conv_id and not eff_bypass and not lean)
     resumed_saved = 0
+    default_style = _default_style(agent)
     eff_state_block = state_block
     eff_proj_instructions = proj_instructions
     if resumed_thread and conv_id:
@@ -217,7 +233,7 @@ def prepare_turn_context(
             project_instructions=proj_instructions,
             state_dir=store.cfg.state_dir,
         )
-        style_txt = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip()
+        style_txt = os.environ.get("WAKEUP_REPLY_STYLE", default_style).strip()
         if style_txt:
             resumed_saved += estimate_tokens(f"[REPLY STYLE: {style_txt}]")
     if lean:
@@ -290,6 +306,7 @@ def prepare_turn_context(
         radar_block=radar_block,
         project_instructions=eff_proj_instructions,
         include_reply_style=not resumed_thread,
+        default_style=default_style,
     )
     if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
         full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction()}"

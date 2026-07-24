@@ -9,14 +9,17 @@ from rat.prompt_cache import assemble_cache_stable_prompt, deduplicate_history_t
 from rat.store import SessionTurn
 
 # Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
+ASK_STYLE = (  # the format of the "you decide" box (rat.ask)
+    "When you need the user to decide or approve something, end with one block and ask nothing elsewhere: "
+    "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
+    "then </ask>."
+)
 DEFAULT_REPLY_STYLE = (
     "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
     "No preamble, no recap of every step. Skip narration between tool calls. "
     "Offer details instead of including them, unless asked. "
     "Keep each bullet under 12 words, with no bold title. "
-    "When you need the user to decide or approve something, end with one block and ask nothing elsewhere: "
-    "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
-    "then </ask>."
+    + ASK_STYLE
 )
 
 CHECK_FIX_HEAD = "The project check failed after your edits."  # opens every check-fix retry prompt
@@ -131,9 +134,10 @@ def frame_prompt(
     radar_block: str = "",
     project_instructions: str = "",
     include_reply_style: bool = True,
+    default_style: str = DEFAULT_REPLY_STYLE,
 ) -> str:
     """Frame prompt in cache-friendly order: invariant reply style + project instructions FIRST, volatile mode/radar near the tail."""
-    reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip() if include_reply_style else ""
+    reply_style = os.environ.get("WAKEUP_REPLY_STYLE", default_style).strip() if include_reply_style else ""
     mode_notice = _MODE_PREFIX.get(mode, "")
     tail_additions = [p for p in (mode_notice, radar_block.strip()) if p]
 
