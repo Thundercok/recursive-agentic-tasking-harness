@@ -2,8 +2,8 @@ id = "big-r9-last-four"
 tier = "big"
 tags = ["bundle"]
 repo = "."
-base = "e50d6f9d^"
-fix = "54b9d4f7"
+base = "6d581ec2^"
+fix = "143761a2"
 check_files = [
     "tests/test_r9_job_delivery.py",
     "tests/test_r9_claude_calibrate_reset.py",

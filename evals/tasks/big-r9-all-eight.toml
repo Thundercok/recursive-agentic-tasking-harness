@@ -2,8 +2,8 @@ id = "big-r9-all-eight"
 tier = "big"
 tags = ["bundle"]
 repo = "."
-base = "21fd3d6d^"
-fix = "54b9d4f7"
+base = "aac1d965^"
+fix = "143761a2"
 check_files = [
     "tests/test_r9_no_agent.py",
     "tests/test_lanes.py",
