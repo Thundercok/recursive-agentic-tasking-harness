@@ -25,6 +25,10 @@ _COMMON_NAMES = frozenset({"__init__.py", "index.ts", "index.tsx", "index.js", "
 
 _PY_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([.\w]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)|import[ \t]+([^\n#]+))", re.M)
 _JS_IMPORT = re.compile(r"""(?:\bfrom\s*|\brequire\(\s*|\bimport\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']""")
+_RUST_PATH = re.compile(r"(?<![\w:])(crate|super|self)((?:::\w+)*)(?:::(\{|\*))?")
+_RUST_MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(\w+)[ \t]*;", re.M)
+_C_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
+_C_ENDS = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".m", ".mm")
 _JS_ENDS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js")
 
 
@@ -41,12 +45,11 @@ class Edit:
 
 @dataclass(frozen=True)
 class Coupling:
-    """Two chats that touched the same code. For an import, `a_file` imports `b_file`; else they are the same file."""
-    a: str
-    b: str
-    kind: str  # "file" or "import"
-    a_file: str
-    b_file: str
+    """Chat `by` changed `files`; chat `to` changed them too, or changed a file that imports them."""
+    by: str
+    to: str
+    kind: str  # "same_file" or "import_dep"
+    files: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,8 @@ class Told:
     symbol: str
 
 
-def _seconds(timestamp: str) -> float:
+def epoch(timestamp: str) -> float:
+    """A turn's timestamp in seconds, 0 when it cannot be read."""
     try:
         return datetime.fromisoformat(timestamp).timestamp()
     except ValueError:
@@ -78,7 +82,7 @@ def _turns_since(store: WorkspaceStore, project: Path, chat_id: str, since: floa
     want = 4
     while True:
         turns = store.load_turns(project, chat_id=chat_id, limit=want)
-        if len(turns) < want or want >= _TURNS_PER_CHAT or _seconds(turns[0].timestamp) < since:
+        if len(turns) < want or want >= _TURNS_PER_CHAT or epoch(turns[0].timestamp) < since:
             return turns
         want = min(want * 3, _TURNS_PER_CHAT)
 
@@ -88,10 +92,10 @@ def recent_edits(store: WorkspaceStore, project: Path, hours: float = WINDOW_HOU
     since = (now or time.time()) - hours * 3600
     out: list[Edit] = []
     for chat in store.list_chats(project, include_archived=True):  # put away, but its edits are still in the repo
-        if _seconds(chat.updated_at) < since:
+        if epoch(chat.updated_at) < since:
             continue
         for t in _turns_since(store, project, chat.chat_id, since):
-            at = _seconds(t.timestamp)
+            at = epoch(t.timestamp)
             files = files_of(t) if at >= since else ()
             if files:
                 out.append(Edit(chat.chat_id, chat.title or chat.chat_id[:8], at, files, _first_line(t.prompt, 70),
@@ -125,13 +129,83 @@ def _py_targets(rel: str, text: str) -> Iterable[str]:
             yield "/".join([*base, name.split(" as ")[0].strip()])
 
 
+def _group(text: str, start: int) -> list[str]:
+    """The first name of each entry in a `{a, b::{c, d}, self}` that opens just before `start`."""
+    names, word, depth = [], "", 1
+    for ch in text[start:start + 4000]:
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0 or (ch == "," and depth == 1):
+            names.append(word)
+            word = ""
+            if depth == 0:
+                break
+        elif depth == 1:
+            word += ch
+    return [m.group(0) for n in names if (m := re.match(r"\w+", n.strip()))]
+
+
+def _rust_imports(root: Path, rel: str, text: str) -> set[str]:
+    """`mod x;` and the paths that start with crate, super or self. Another crate is not followed."""
+    text = re.split(r"^[ \t]*mod tests? \{", text, maxsplit=1, flags=re.M)[0]  # there, `super` is this file
+    here = Path(rel)
+    inside = here.parent if here.stem in ("mod", "main", "lib") else here.parent / here.stem  # where its submodules are
+    src = next((p for p in here.parents if p.name == "src"), here.parent)
+
+    def _module(folder: Path) -> str:  # the file that is the module `folder`
+        ways = [folder / "main.rs", folder / "lib.rs"] if folder == src else [folder / "mod.rs", folder.with_suffix(".rs")]
+        return next((w.as_posix() for w in ways if (root / w).is_file()), "")
+
+    def _resolve(folder: Path, names: list[str]) -> str:  # names past the last module are items inside it
+        found = ""
+        for name in names:
+            folder = folder / name
+            nxt = _module(folder)
+            if not nxt:
+                break
+            found = nxt
+        return found
+
+    out = {_resolve(inside, [name]) for name in _RUST_MOD.findall(text)}
+    for m in _RUST_PATH.finditer(text):
+        names = [n for n in m.group(2).split("::") if n]
+        base = {"crate": src, "self": inside, "super": inside.parent}[m.group(1)]
+        while names[:1] == ["super"]:
+            base, names = base.parent, names[1:]
+        ends = [[*names, n] for n in _group(text, m.end())] if m.group(3) == "{" else [names]
+        out |= {_resolve(base, e) or _module(base) for e in ends if e or m.group(3)}
+    return out
+
+
+def _c_imports(root: Path, rel: str, text: str) -> set[str]:
+    """`#include "x.h"`, looked for beside the file and then up the tree, with the x.c that holds what x.h declares."""
+    out: set[str] = set()
+    for name in _C_INCLUDE.findall(text):
+        for up in Path(rel).parents:
+            hit = next((h for d in ("", "include", "src", "inc")
+                        if (root / (h := os.path.normpath(up / d / name).replace(os.sep, "/"))).is_file()), "")
+            if hit:
+                stem = os.path.splitext(hit)[0]
+                out |= {hit, *(stem + end for end in (".c", ".cc", ".cpp", ".m") if (root / (stem + end)).is_file())}
+                break
+    return out
+
+
+@lru_cache(maxsize=1024)
+def _scanned(root: Path, rel: str, mtime: int, size: int) -> frozenset[str]:
+    text = _source(str(root / rel), mtime, size)
+    found = _rust_imports(root, rel, text) if rel.endswith(".rs") else _c_imports(root, rel, text)
+    return frozenset(f for f in found if f and f != rel and not f.startswith(".."))
+
+
 def imports_of(root: Path, rel: str) -> frozenset[str]:
-    """The project's own files that `rel` imports directly (Python, and relative imports in JS and TS)."""
+    """The project's own files that `rel` imports directly: Python, JS and TS (relative), Rust, C and C++."""
     path = root / rel
     try:
         st = path.stat()
     except OSError:
         return frozenset()
+    if rel.endswith((".rs", *_C_ENDS)):
+        return _scanned(root, rel, st.st_mtime_ns, st.st_size)
     if rel.endswith((".py", ".pyi")):
         text = _source(str(path), st.st_mtime_ns, st.st_size)
         ways = [f"{top}{t}{end}" for t in _py_targets(rel, text) if t for top in ("", "src/") for end in (".py", "/__init__.py")]
@@ -201,18 +275,21 @@ def note_for_turn(store: WorkspaceStore, project: Path, chat_id: str, prompt: st
 
 
 def couplings(project: Path, edits: Sequence[Edit]) -> list[Coupling]:
-    """Every pair of chats in `edits` that touched the same code, once per pair and file."""
+    """Which chats in `edits` (the newest first) touched the same code. A pair that changed the same file is reported
+    once, from the chat that changed it last; its imports then add nothing."""
     chats: dict[str, list[str]] = {}
     for e in edits:
         chats[e.chat_id] = list(dict.fromkeys([*chats.get(e.chat_id, []), *e.files]))
-    ids = sorted(chats)
-    imports = {f: imports_of(project, f) for f in dict.fromkeys(f for fs in chats.values() for f in fs)}
+    needs = {cid: {i for f in files for i in imports_of(project, f)} for cid, files in chats.items()}
+    ids = list(chats)
     out: list[Coupling] = []
-    for i, a in enumerate(ids):
-        for b in ids[i + 1:]:
-            both = set(chats[a]) & set(chats[b])
-            out += [Coupling(a, b, "file", f, f) for f in chats[a] if f in both]
+    for n, a in enumerate(ids):
+        for b in ids[n + 1:]:
+            if both := [f for f in chats[a] if f in chats[b]]:
+                by = next(e.chat_id for e in edits if e.chat_id in (a, b) and both[0] in e.files)
+                out.append(Coupling(by, b if by == a else a, "same_file", tuple(both)))
+                continue
             for x, y in ((a, b), (b, a)):
-                out += [Coupling(x, y, "import", f, g) for f in chats[x] for g in chats[y]
-                        if g in imports[f] and f not in both and g not in both]
+                if used := [f for f in chats[x] if f in needs[y]]:
+                    out.append(Coupling(x, y, "import_dep", tuple(used)))
     return out

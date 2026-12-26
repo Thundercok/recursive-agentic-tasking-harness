@@ -119,10 +119,63 @@ def test_imports_in_typescript_and_missing_files(world):
 
 def test_pairs_for_the_board(world):
     proj, store, edit, _n = world
+    edit("A", "app/parser.py", hours=2)
+    edit("B", "app/lexer.py", hours=1)
+    edit("C", "app/other.py", hours=1)
+    edit("D", "app/other.py", "app/lexer.py", hours=3)
+
+    found = {(c.by, c.to, c.kind, c.files) for c in couplings(proj, recent_edits(store, proj, now=NOW.timestamp()))}
+    assert found == {
+        ("B", "A", "import_dep", ("app/lexer.py",)),  # A's parser imports the lexer that B and D changed
+        ("D", "A", "import_dep", ("app/lexer.py",)),
+        ("B", "D", "same_file", ("app/lexer.py",)),  # from the chat that changed it last
+        ("C", "D", "same_file", ("app/other.py",)),
+    }
+
+
+def test_the_same_file_goes_before_an_import(world):
+    proj, store, edit, _n = world
     edit("A", "app/parser.py", "app/other.py")
-    edit("B", "app/lexer.py", "app/other.py")
-    found = {(c.a, c.b, c.kind, c.a_file, c.b_file) for c in couplings(proj, recent_edits(store, proj, now=NOW.timestamp()))}
-    assert found == {("A", "B", "file", "app/other.py", "app/other.py"), ("A", "B", "import", "app/parser.py", "app/lexer.py")}
+    edit("B", "app/lexer.py", "app/other.py", hours=2)
+    (only,) = couplings(proj, recent_edits(store, proj, now=NOW.timestamp()))
+    assert (only.by, only.to, only.kind, only.files) == ("A", "B", "same_file", ("app/other.py",))
+
+
+def _tree(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_imports_in_rust(tmp_path: Path):
+    r = _tree(tmp_path, {
+        "tui/src/main.rs": "mod app;\npub(crate) mod wire;\nuse tokio::sync::mpsc;\n",
+        "tui/src/wire.rs": "pub struct Msg;\n",
+        "tui/src/app/mod.rs": "mod chats;\npub mod send;\nuse crate::{\n    wire::{self, Msg},\n    app::send::go,\n};\n",
+        "tui/src/app/chats.rs": "use super::send::go;\nfn f() { crate::wire::Msg; }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use crate::app;\n}\n",
+        "tui/src/app/send.rs": "use super::*;\npub fn go() {}\n",
+        "tui/src/e2ee.rs": "mod store;\nuse self::store::S;\n",
+        "tui/src/e2ee/store.rs": "use super::super::wire;\n",
+    })
+    assert imports_of(r, "tui/src/main.rs") == {"tui/src/app/mod.rs", "tui/src/wire.rs"}
+    assert imports_of(r, "tui/src/app/mod.rs") == {"tui/src/app/chats.rs", "tui/src/app/send.rs", "tui/src/wire.rs"}
+    assert imports_of(r, "tui/src/app/chats.rs") == {"tui/src/app/send.rs", "tui/src/wire.rs"}
+    assert imports_of(r, "tui/src/app/send.rs") == {"tui/src/app/mod.rs"}
+    assert imports_of(r, "tui/src/e2ee.rs") == {"tui/src/e2ee/store.rs"}
+    assert imports_of(r, "tui/src/e2ee/store.rs") == {"tui/src/wire.rs"}
+
+
+def test_includes_in_c(tmp_path: Path):
+    r = _tree(tmp_path, {
+        "player/src/main.c": '#include <stdio.h>\n#include "audio.h"\n  #  include "ui/list.h"\n#include "gone.h"\n',
+        "player/src/audio.h": "", "player/src/audio.c": '#include "audio.h"\n', "player/src/ui/list.h": "",
+        "player/include/api.h": "", "player/tests/test_audio.cpp": '#include "../src/audio.h"\n#include "api.h"\n',
+    })
+    # audio.h stands for the audio.c behind it: a change there reaches whoever includes the header
+    assert imports_of(r, "player/src/main.c") == {"player/src/audio.h", "player/src/audio.c", "player/src/ui/list.h"}
+    assert imports_of(r, "player/src/audio.c") == {"player/src/audio.h"}
+    assert imports_of(r, "player/tests/test_audio.cpp") == {"player/src/audio.h", "player/src/audio.c", "player/include/api.h"}
 
 
 def test_the_note_reaches_the_prompt_once(tmp_path: Path, monkeypatch):

@@ -1,54 +1,117 @@
-"""The board's data: each chat's state, who it waits for, and the chats that touch the same code."""
+"""The board speaks the web app's BoardSession and SessionCoupling, from what RAT really stored."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
-from rat.board import board
+import pytest
+
+from rat.board import board, find_project
 from rat.config import WakeupConfig
+from rat.flow import FlowResult, Step
 from rat.session import SessionConfig, SessionManager
-from rat.store import SessionTurn, WorkspaceStore
+from rat.store import SessionTurn, WakeupState, WorkspaceStore
 from rat.turn_spec import TurnSpec, spec_path_for, write_pid_file
 
-
-def _diff(*paths: str) -> str:
-    return "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n+x\n" for p in paths)
-
-
-def test_board(tmp_path: Path):
-    proj = tmp_path / "p"
-    proj.mkdir()
-    (proj / "a.py").write_text("import b\n", encoding="utf-8")
-    (proj / "b.py").write_text("x = 1\n", encoding="utf-8")
-    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
-    sessions = SessionManager(store)
-
-    def turn(chat: str, agent: str, **kw) -> None:
-        store.append_turn(proj, SessionTurn.make(agent, f"ask {chat}", "done", kw.pop("verdict", "verified"), **kw), chat_id=chat)
-
-    turn("A", "claude_code", model="haiku")
-    turn("A", "claude_code", diff=_diff("a.py"), check_passed=True, model="sonnet")
-    turn("A", "agy-gemini", model="pro")
-    turn("A", "agy-gemini", model="pro")
-    turn("B", "claude", diff=_diff("b.py"), check_passed=False)
-    turn("C", "claude", verdict="rejected")
-    base = tmp_path / "state" / "turns" / "p-A-1"
-    spec = TurnSpec(project_dir=str(proj.resolve()), chat_id="A", prompt="x", config={"mode": "build"},
-                    events_path=f"{base}.jsonl", pid_path=f"{base}.pid")
-    base.parent.mkdir(parents=True)
-    spec.save(spec_path_for(spec))
-    write_pid_file(Path(spec.pid_path), os.getpid())
-    sessions.enqueue(proj, "B", "next", config=SessionConfig(mode="build"))
-
-    got = board(store, proj, sessions.state)
-    by = {s["id"]: s for s in got["sessions"]}
-    assert (by["A"]["status"], by["A"]["mode"], by["A"]["check"], by["A"]["files"]) == ("working", "build", "passed", ["a.py"])
-    assert by["A"]["legs"] == [{"agent": "claude", "model": "sonnet"}, {"agent": "agy-gemini", "model": "pro"}]
-    assert (by["B"]["status"], by["B"]["queued"], by["B"]["waiting_for"], by["B"]["check"]) == ("queued", 1, "A", "failed")
-    assert by["C"]["status"] == "failed" and by["C"]["files"] == [] and by["C"]["waiting_for"] is None
-    assert got["couplings"] == [{"a": "A", "b": "B", "kind": "import", "a_file": "a.py", "b_file": "b.py"}]
+# src/engine/workspaceBoard.ts
+REQUIRED = {"id", "title", "agent", "status", "loopPath", "touchedFiles", "importedFiles", "settled", "updatedAtMinutesAgo"}
+OPTIONAL = {"activeNode", "queuedBehindId", "queueRank", "needsYouQuestion", "offersGoOnOrder"}
 
 
-def test_an_empty_project(tmp_path: Path):
-    got = board(WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state")), tmp_path)
-    assert got["available"] is True and got["sessions"] == [] and got["couplings"] == []
+class World:
+    def __init__(self, tmp_path: Path) -> None:
+        self.proj = (tmp_path / "p").resolve()
+        self.proj.mkdir()
+        (self.proj / "a.py").write_text("import b\n", encoding="utf-8")
+        (self.proj / "b.py").write_text("x = 1\n", encoding="utf-8")
+        self.store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+        self.sessions = SessionManager(self.store)
+
+    def turn(self, chat: str, reply: str = "done", *files: str, verdict: str = "verified", agent: str = "claude_code",
+             model: str = "sonnet") -> None:
+        diff = "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n+x\n" for p in files)
+        self.store.append_turn(self.proj, SessionTurn.make(agent, f"ask {chat}", reply, verdict, diff=diff, model=model),
+                               chat_id=chat)
+
+    def flow(self, chat: str, end: str, *nodes: str, order: bool = False, proof: str = "") -> None:
+        path = tuple(Step(n, True, "x") for n in nodes)
+        self.store.append_flow(self.proj, chat, FlowResult(end, "", path, True, order, proof), tokens=1, check_seconds=None)
+
+    def live(self, chat: str, *nodes: str) -> None:
+        base = self.store.cfg.state_dir / "turns" / f"p-{chat}-1"
+        spec = TurnSpec(project_dir=str(self.proj), chat_id=chat, prompt="x", config={"mode": "build"},
+                        events_path=f"{base}.jsonl", pid_path=f"{base}.pid")
+        base.parent.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps({"__dc__": "rat.runtime:ProgressEvent", "node": n}) for n in nodes]
+        Path(spec.events_path).write_text("\n".join([*lines, '{"half": "node": "']), encoding="utf-8")
+        spec.save(spec_path_for(spec))
+        write_pid_file(Path(spec.pid_path), os.getpid())
+
+    def get(self) -> tuple[dict, list]:
+        got = board(self.store, self.proj, self.sessions.state)
+        for s in got["sessions"]:
+            assert REQUIRED <= set(s) <= REQUIRED | OPTIONAL
+        return {s["id"]: s for s in got["sessions"]}, got["couplings"]
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def test_a_running_chat_and_the_ones_behind_it(world: World):
+    world.turn("A", "done", "a.py")
+    world.live("A", "do", "rules", "check", "fix")
+    world.turn("B", "done", "b.py")
+    world.turn("C")
+    for chat in ("C", "B"):
+        world.sessions.enqueue(world.proj, chat, "next", config=SessionConfig(mode="build"))
+    by, pairs = world.get()
+    assert by["A"]["status"] == "running" and by["A"]["agent"] == "claude · sonnet"
+    assert by["A"]["loopPath"] == ["do", "rules", "check", "fix"] and by["A"]["activeNode"] == "fix"
+    assert by["A"]["touchedFiles"] == ["a.py"] and by["A"]["importedFiles"] == ["b.py"]
+    assert [(by[c]["status"], by[c]["queuedBehindId"], by[c]["queueRank"]) for c in "CB"] == [("queued", "A", 1), ("queued", "A", 2)]
+    assert pairs == [{"fromId": "B", "toId": "A", "kind": "import_dep", "sharedFiles": ["b.py"]}]
+
+
+def test_how_a_chat_ended(world: World):
+    world.turn("proven")
+    world.flow("proven", "proven", "do", "rules", "check", "prove", "add_test", "check", "prove")
+    world.turn("ordered")
+    world.flow("ordered", "done", "do", "continue", "check", "ask", "go_on", order=True, proof="proven")
+    world.turn("red")
+    world.flow("red", "failed", "do", "stronger", "check", "fix", "check")
+    world.turn("rejected", verdict="rejected")
+    world.turn("plain")
+    by, pairs = world.get()
+    assert {c: s["status"] for c, s in by.items()} == {
+        "proven": "proven", "ordered": "proven", "red": "failed", "rejected": "failed", "plain": "done"}
+    assert by["proven"]["loopPath"] == ["do", "rules", "check", "prove", "check", "prove"]
+    assert by["ordered"]["loopPath"] == ["do", "check", "ask", "go_on"]
+    assert by["plain"]["loopPath"] == [] and by["plain"]["settled"] == "done" and pairs == []
+
+
+def test_a_question_is_on_the_card(world: World):
+    world.turn("go", "Parser fixed.\n<ask>\nWhat next?\n1. Add the tests *\n2. Clean up the lexer\n</ask>")
+    world.turn("yes", "Ready.\n<ask>\nPush to main?\n1. Yes, push *\n2. No\n</ask>")
+    by, _ = world.get()
+    assert (by["go"]["status"], by["go"]["needsYouQuestion"], by["go"]["offersGoOnOrder"]) == ("needs_you", "What next?", True)
+    assert (by["yes"]["status"], by["yes"]["offersGoOnOrder"]) == ("needs_you", False)
+
+
+def test_an_empty_project(world: World):
+    assert world.get() == ({}, [])
+
+
+def test_which_project(tmp_path: Path):
+    a, b, web = (tmp_path / n for n in ("alpha", "Beta", "web"))
+    for p in (a, b, web):
+        p.mkdir()
+    state = WakeupState(last_project=str(b), recent_projects=[str(b), str(a), str(tmp_path / "gone")])
+    assert find_project(state) == b  # the last one used
+    assert find_project(state, "alpha", web) == a and find_project(state, "beta", web) == b  # by name
+    assert find_project(state, str(a), web) == a  # by path
+    assert find_project(state, "web", web) == web.resolve()  # the web app's own folder
+    assert find_project(state, "gone", web) is None and find_project(state, "/etc", web) is None  # not RAT's
+    assert find_project(WakeupState(), "", web) == web.resolve()

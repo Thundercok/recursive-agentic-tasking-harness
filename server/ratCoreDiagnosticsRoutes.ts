@@ -2,7 +2,6 @@ import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
-import type { BoardData } from '../src/engine/board.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
@@ -408,20 +407,30 @@ export function registerRatCoreDiagnosticsRoutes(
     res.status(data.missing ? 404 : 200).json(data);
   });
 
-  // The project's chats, what each is doing, and which of them touch the same code
-  app.get('/api/rat/board', async (_req, res) => {
+  // A project's open chats, where each is in its turn, and which of them touch the same code. `?project=` is the folder
+  // name or path of a project RAT knows; without it, the project last used in RAT. The shape is the web app's
+  // BoardSession and SessionCoupling.
+  app.get('/api/rat/board', async (req, res) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
     const script = [
-      'import json',
+      'import json, sys',
       'from pathlib import Path',
-      'from rat.board import board',
+      'from rat.board import board, find_project',
       'from rat.config import load_config',
       'from rat.store import WorkspaceStore',
-      'print(json.dumps(board(WorkspaceStore(load_config()), Path(".")), ensure_ascii=False))',
+      'wanted = json.loads(sys.stdin.read() or "{}").get("project") or ""',
+      'store = WorkspaceStore(load_config())',
+      'state = store.load_state()',
+      'found = find_project(state, wanted, Path("."))',
+      'if found is None:',
+      '    print(json.dumps({"available": False, "reason": f"RAT has not worked in a project named {wanted!r}.",',
+      '                      "project": wanted, "sessions": [], "couplings": []}, ensure_ascii=False))',
+      'else:',
+      '    print(json.dumps(board(store, found, state), ensure_ascii=False))',
     ].join('\n');
-    const result = await runRatCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, { project }, 8000);
     if (!result.ok) {
-      const none: BoardData = { available: false, reason: result.reason, project: '', window_hours: 24, sessions: [], couplings: [] };
-      res.json(none);
+      res.json({ available: false, reason: result.reason, project, sessions: [], couplings: [] });
       return;
     }
     res.json(result.data);
