@@ -42,7 +42,7 @@ How it works:
 
 ## 004 · "Edits are going in circles" after a check that was fixed and proven
 
-- **Status:** open
+- **Status:** fixed on branch `huy/quirky-montalcini-98caee`, not merged yet
 - **Seen:** 2026-12-26, agent-p, RAT at `96e86179`
 - **What happens:** two user messages, both ended `proven`. RAT then warned "Edits are going in circles → /rewind 1", which would remove
   good work from the chat.

@@ -54,6 +54,22 @@ def _diff_lines(diff: str) -> dict[str, tuple[set[str], set[str]]]:
     return out
 
 
+def _merge_repairs(turns: list[SessionTurn]) -> list[SessionTurn]:
+    """The turns, with an attempt and the check-fix retries right after it as one when the last retry passed: the
+    attempt's prompt, the last verdict, the whole turn's diff. A chain that never passed stays as it is."""
+    out: list[SessionTurn] = []
+    start = 0
+    for i, t in enumerate(turns):
+        if i + 1 < len(turns) and turns[i + 1].prompt.startswith(FIX_HEADS):
+            continue
+        chain, start = turns[start:i + 1], i + 1
+        if len(chain) > 1 and t.verdict == "verified":
+            diff = "\n".join(c.diff for c in chain if c.diff) if t.turn_diff is None else t.turn_diff
+            chain = [replace(t, prompt=chain[0].prompt, diff=diff)]
+        out += chain
+    return out
+
+
 def _thrash(window: list[SessionTurn], troubled: bool) -> tuple[str, int]:
     """Most-touched file that is really going in circles, and how many turns touched it; ("", 0) if none."""
     touches: dict[str, int] = {}
@@ -232,9 +248,10 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     corrections = sum(1 for t in turns[1:] if _corrects(t))
     recent_corrections = sum(1 for t in turns[-4:] if _corrects(t)) if n > 1 else 0
     window = turns[-8:]
-    # A check-fix retry follows its failed attempt, so the pair counts once (via the attempt).
+    # A check-fix retry follows its failed attempt, so the pair counts once (via the attempt), or not at all when the
+    # retry passed.
     recent_failures = sum(
-        1 for t in window
+        1 for t in _merge_repairs(window)
         if t.verdict in ("cancelled", "rejected") and not t.prompt.startswith(FIX_HEADS)
     )
     verifier_flags = recent_failures  # unverified = rejected or cancelled; "low" no longer counts
@@ -271,7 +288,7 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     # File edit thrashing across last 4 turns. Touching the same file every turn is normal (notes, a file being
     # built up step by step); it only counts as going in circles when a later turn takes back lines an earlier
     # turn added, or the user is correcting / turns are failing.
-    thrash_file, thrash_count = _thrash(turns[-4:], recent_corrections >= 1 or recent_failures >= 1)
+    thrash_file, thrash_count = _thrash(_merge_repairs(turns[-4:]), recent_corrections >= 1 or recent_failures >= 1)
 
     # Topic shift check: compare the latest turn against the immediately preceding window
     # (instead of turns[:2] vs turns[-2:], which false-positives on natural task progression).
