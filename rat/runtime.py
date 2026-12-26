@@ -1,7 +1,6 @@
 """Concurrent per-session execution manager and Option A paragraph stream buffer."""
 from __future__ import annotations
 
-import json
 import os
 import queue
 import re
@@ -28,7 +27,6 @@ from rat.session import QueuedMessage, SessionConfig, SessionManager, session_ke
 from rat.store import project_slug
 from rat.turn_spec import spec_path_for
 from rat.token_diet import expand_surgical_attachments
-from rat.worktree import has_commit
 
 if TYPE_CHECKING:
     from rat.turn_spec import TurnSpec
@@ -361,9 +359,16 @@ class _ActiveRun:
     host_gone: bool = False  # adopted after its host had already ended
     thread: threading.Thread | None = None  # tails the turn's event file
     reserved: bool = False  # placeholder held by submit while the turn is being prepared
+    use_worktree: bool = False  # /bg: its edits stay out of the repo, so nobody waits for it
+    steered: bool = False  # stopped by a steer: the message that replaces it takes over the repo
 
 
 HOST_GONE = "turn process ended without a result"
+
+
+def _repo_of(folder: Path) -> Path:
+    """The repo a folder belongs to (a worktree is its own), or the folder itself outside git. Reads no git."""
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -415,6 +420,9 @@ class ExecutionManager:
         self._jobs_poller: threading.Thread | None = None
         self._announced_jobs: set[str] = set()
         self._inbox_targets: set[tuple[Path, str]] = set()
+        # Queued messages that start by themselves once their repo is free. Kept in memory only: after a restart an old
+        # message waits for the person, like the rest of the queue.
+        self._waiting: set[str] = set()
 
     JOB_POLL_SECONDS = 5.0
 
@@ -537,6 +545,7 @@ class ExecutionManager:
                     self.announce_started_jobs()
                     self.deliver_finished_jobs()
                     self.deliver_inbox_messages()
+                    self.start_waiting_builds()  # a build in another RAT window does not tell this one when it ends
                 except Exception:
                     warn("runtime: job delivery failed")
 
@@ -614,22 +623,19 @@ class ExecutionManager:
         self.register_inbox_target(proj, chat_id)
         self.start_job_delivery()  # a turn may start `rat job run`: its result comes back while this process runs
 
-        # Auto mode is resolved for real in _start_turn; resolve it here too so two auto chats that both build in one
-        # repo still get worktree isolation.
+        # Auto mode is resolved for real in _start_turn; resolve it here too, to know whether this turn edits.
         eff_mode = resolve_mode(prompt, cfg.mode) if cfg.mode == AUTO else cfg.mode
-        # Isolating a second build needs a commit to branch from; a fresh `git init` has none, and the turn failed.
-        can_isolate = not use_worktree and eff_mode == "build" and (proj / ".git").exists() and has_commit(proj) is not False
         with self._lock:
-            if self._draining or skey in self._runs:  # draining for sleep, or a /bg on a busy chat: queue it
-                qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg, use_worktree=use_worktree)
+            busy = self._draining or skey in self._runs  # draining for sleep, or a /bg on a busy chat: queue it
+            wait = not busy and eff_mode == "build" and not use_worktree and self._repo_builder(proj, skey) is not None
+            if busy or wait:
+                qmsg = self.sessions.enqueue(proj, chat_id, prompt, config=cfg, use_worktree=use_worktree, split=split,
+                                             bypass_diet=bypass_diet, bypass_budget=bypass_budget)
+                if wait:
+                    self._waiting.add(qmsg.id)
                 return "queued", qmsg, []
-            if can_isolate:
-                for other_k, other_r in self._runs.items():
-                    if other_k != skey and other_r.project_dir == proj and other_r.mode == "build":
-                        use_worktree = True
-                        break
             # Hold the slot now: the prep below is slow, and a second submit on this chat must queue behind us.
-            reserved = self._reserve(skey, proj, chat_id, cfg, eff_mode)
+            reserved = self._reserve(skey, proj, chat_id, cfg, eff_mode, use_worktree)
 
         try:
             eff_bypass = is_diet_bypassed(self.sessions.state, bypass_turn=bypass_diet)
@@ -687,10 +693,12 @@ class ExecutionManager:
             raise
         return "started", None, attached
 
-    def _reserve(self, skey: str, proj: Path, chat_id: str, cfg: SessionConfig, mode: str) -> _ActiveRun:
+    def _reserve(self, skey: str, proj: Path, chat_id: str, cfg: SessionConfig, mode: str,
+                 use_worktree: bool = False) -> _ActiveRun:
         """Placeholder run that marks the chat busy until _start_turn replaces it. Caller holds self._lock."""
         run = _ActiveRun(session_key=skey, project_dir=proj, chat_id=chat_id, title=chat_id[:8],
-                         agent=cfg.agent or "", mode=mode, cancel_event=threading.Event(), reserved=True)
+                         agent=cfg.agent or "", mode=mode, cancel_event=threading.Event(), reserved=True,
+                         use_worktree=use_worktree)
         self._runs[skey] = run
         return run
 
@@ -731,28 +739,88 @@ class ExecutionManager:
                 run.preview = f"steer: {prompt.strip().splitlines()[0][:48]}"
                 return "steered_live"
             had_active = run is not None
+            if run is not None:
+                run.steered = True
 
         if had_active:
             self.cancel_session(skey, join_timeout=2.0)
             self._release(skey, run)
 
-        self.submit(proj, chat_id, prompt, config=cfg, bypass_diet=bypass_diet)
+        try:
+            self.submit(proj, chat_id, prompt, config=cfg, bypass_diet=bypass_diet)
+        finally:
+            if had_active:  # the new turn may only read, or have failed to start: then the repo is free
+                self.start_waiting_builds()
         return "stop_and_steer" if had_active else "started"
 
-    def drain_next_queued(self, project_dir: Path, chat_id: str) -> bool:
+    # ── One build at a time in a repo ───────────────────────────────────────
+
+    def _repo_builder(self, proj: Path, skey: str) -> tuple[Path, str] | None:
+        """The (project, chat) whose turn is editing `proj`'s repo now, in this window or another. Caller holds the lock."""
+        repo = _repo_of(proj)
+        for k, r in self._runs.items():
+            if k != skey and r.mode == "build" and not r.use_worktree and _repo_of(r.project_dir) == repo:
+                return r.project_dir, r.chat_id
+        from rat.turn_spec import live_turns
+
+        def _edits_here(spec) -> bool:  # this window's own turns are in _runs
+            other = Path(spec.project_dir)
+            return (spec.owner_pid != os.getpid() and not spec.use_worktree and spec.config.get("mode") == "build"
+                    and session_key(other, spec.chat_id) != skey and _repo_of(other) == repo)
+
+        other = next(live_turns(self.turns_dir, _edits_here), None)
+        return (Path(other.project_dir), other.chat_id) if other else None
+
+    def waiting_for(self, project_dir: Path, chat_id: str) -> str:
+        """The title of the chat this one's next build waits for, "" when it does not wait."""
         proj = project_dir.resolve()
-        skey = session_key(proj, chat_id)
+        with self._lock:
+            if not any(q.id in self._waiting for q in self.sessions.list_queue(proj, chat_id)):
+                return ""
+            other = self._repo_builder(proj, session_key(proj, chat_id))
+        return (self.engine.store.get_chat_title(*other) or other[1][:8]) if other else ""
+
+    def start_waiting_builds(self) -> int:
+        """Start the queued builds whose repo is free, the oldest first. Returns how many started."""
+        with self._lock:
+            if not self._waiting:
+                return 0
+            queued = self.sessions.all_queued()
+            self._waiting &= {q.id for q in queued}  # /queue rm
+            ready = [q for q in queued if q.id in self._waiting]
+        started = 0
+        for q in ready:
+            try:
+                started += self._start_queued(q)
+            except Exception:
+                warn("runtime: queued message %s did not start", q.id)
+        return started
+
+    def drain_next_queued(self, project_dir: Path, chat_id: str) -> bool:
+        """Start the chat's next queued message (/queue run); a build still waits while its repo is busy."""
+        q = self.sessions.list_queue(project_dir, chat_id)
+        return bool(q) and self._start_queued(q[0])
+
+    def _start_queued(self, qmsg: QueuedMessage) -> bool:
+        proj = Path(qmsg.project)
+        skey = session_key(proj, qmsg.chat_id)
+        cfg = SessionConfig(agent=qmsg.agent, model=qmsg.model, mode=qmsg.mode, effort=qmsg.effort)
+        mode = resolve_mode(qmsg.prompt, cfg.mode) if cfg.mode == AUTO else cfg.mode
         with self._lock:
             if self._draining or skey in self._runs:
                 return False
-            qmsg = self.sessions.pop_next_queued(proj, chat_id)
-            if qmsg is None:
+            if mode == "build" and not qmsg.use_worktree and self._repo_builder(proj, skey) is not None:
+                self._waiting.add(qmsg.id)
                 return False
-            cfg = SessionConfig(agent=qmsg.agent, model=qmsg.model, mode=qmsg.mode, effort=qmsg.effort)
-            reserved = self._reserve(skey, proj, chat_id, cfg, cfg.mode)
+            self._waiting.discard(qmsg.id)
+            if self.sessions.pop_queued(qmsg.id) is None:
+                return False  # removed meanwhile
+            reserved = self._reserve(skey, proj, qmsg.chat_id, cfg, mode, qmsg.use_worktree)
         try:
             expanded, _ = expand_file_attachments(qmsg.prompt, proj)
-            self._start_turn(proj, chat_id, qmsg.prompt, expanded, cfg, use_worktree=qmsg.use_worktree, from_queue=True)
+            self._start_turn(proj, qmsg.chat_id, qmsg.prompt, expanded, cfg, use_worktree=qmsg.use_worktree,
+                             from_queue=True, split=qmsg.split, bypass_diet=qmsg.bypass_diet,
+                             bypass_budget=qmsg.bypass_budget)
         except BaseException:
             self._release(skey, reserved)
             raise
@@ -777,7 +845,7 @@ class ExecutionManager:
         from rat.turn_spec import TurnSpec
 
         skey = session_key(project_dir, chat_id)
-        if cfg.mode == AUTO:  # resolved here too, so the run's mode is right before its first event (worktree isolation)
+        if cfg.mode == AUTO:  # resolved here too, so the run's mode is right before its first event (it decides who waits)
             cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
         base = self.turns_dir / f"{project_slug(project_dir)}-{chat_id}-{uuid.uuid4().hex[:8]}"
         spec = TurnSpec(
@@ -791,7 +859,8 @@ class ExecutionManager:
         # A cancel that arrived while the slot was only reserved must reach the real run.
         cancel_ev = prev.cancel_event if prev is not None and prev.reserved else threading.Event()
         run = _ActiveRun(session_key=skey, project_dir=project_dir, chat_id=chat_id, title=chat_id[:8],
-                         agent=cfg.agent or "", mode=cfg.mode, cancel_event=cancel_ev, steer_path=Path(spec.steer_path))
+                         agent=cfg.agent or "", mode=cfg.mode, cancel_event=cancel_ev, steer_path=Path(spec.steer_path),
+                         use_worktree=use_worktree)
         self.turns_dir.mkdir(parents=True, exist_ok=True)
         Path(spec.events_path).touch()
         with self._lock:
@@ -868,9 +937,8 @@ class ExecutionManager:
         once it ends; one that ended meanwhile is reported now. A turn another open RAT window started stays with
         that window. Returns how many turns were taken over."""
         from rat.jsonio import file_lock
-        from rat.lifeline import start_token
         from rat.turn_events import EventReader
-        from rat.turn_spec import TurnSpec
+        from rat.turn_spec import TurnSpec, host_of
 
         if not self.turns_dir.is_dir():
             return 0
@@ -890,20 +958,13 @@ class ExecutionManager:
                     spec.save(sp)
             except (OSError, ValueError, TypeError):
                 continue
-            pid, token, age = 0, "", 0.0
-            try:
-                info = json.loads(Path(spec.pid_path).read_text(encoding="utf-8"))
-                pid, token = int(info.get("pid") or 0), str(info.get("token") or "")
-                age = max(0.0, time.time() - float(info.get("started") or time.time()))
-            except (OSError, ValueError, TypeError, AttributeError):
-                pass
-            alive = bool(pid and token) and start_token(pid) == token
+            pid, age = host_of(spec.pid_path)
             proj = Path(spec.project_dir)
             skey = session_key(proj, spec.chat_id)
             run = _ActiveRun(session_key=skey, project_dir=proj, chat_id=spec.chat_id, title=spec.chat_id[:8],
                              agent=str(spec.config.get("agent") or ""), mode=str(spec.config.get("mode") or ""),
                              cancel_event=threading.Event(), steer_path=Path(spec.steer_path),
-                             host_pid=pid if alive else 0, host_gone=not alive,
+                             host_pid=pid, host_gone=not pid, use_worktree=spec.use_worktree,
                              started_at=time.monotonic() - age)  # the dock's timer goes on from the turn's start
             with self._lock:
                 if skey in self._runs:
@@ -933,7 +994,10 @@ class ExecutionManager:
         # Auto-drain next queued message ONLY on clean completion. A /bg turn counts too: its edits wait
         # in their own worktree, and a message queued behind it otherwise never started.
         if not fin.cancelled and fin.error is None and fin.outcome is not None and fin.outcome.result.exit_code == 0:
-            self.drain_next_queued(run.project_dir, run.chat_id)
+            with self._lock:
+                self._waiting |= {q.id for q in self.sessions.list_queue(run.project_dir, run.chat_id)[:1]}
+        if not run.steered:
+            self.start_waiting_builds()
 
     def _apply(self, run: _ActiveRun, ev: RuntimeEvent, *, forward: bool = True) -> None:
         """Keep `run` (what the dock shows) current from one event of its turn; pass the rest to the UI unless
@@ -1082,6 +1146,7 @@ class ExecutionManager:
 
     def cancel_all(self, join_timeout: float = 1.5) -> None:
         with self._lock:
+            self._draining = True  # RAT is closing: a build that waited for one of these stays in the queue
             runs = list(self._runs.values())
         for r in runs:
             r.cancel_event.set()

@@ -511,7 +511,11 @@ def _submit_prompt(
     if status == "queued" and qmsg is not None:
         qn = len(ctx.sessions.list_queue(ctx.cwd, ctx.chat_id))
         prev = collapse(qmsg.prompt).splitlines()[0][:56]
-        print(f"  {C_WARN}⋯ queued #{qn}:{RESET} {prev}  {C_MUTED}(/queue rm {qn} · /queue steer <txt> · /steer){RESET}")
+        other = ctx.runtime.waiting_for(ctx.cwd, ctx.chat_id)
+        hint = f"/queue rm {qn} · /queue steer <txt> · /steer"
+        if other:
+            hint = f"starts when '{other[:32]}' is done with this repo · /bg <prompt> runs beside it"
+        print(f"  {C_WARN}⋯ queued #{qn}:{RESET} {prev}  {C_MUTED}({hint}){RESET}")
     _invalidate_toolbar_cache()
 
 

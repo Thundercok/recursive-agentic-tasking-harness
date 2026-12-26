@@ -40,6 +40,9 @@ class QueuedMessage:
     effort: str
     created_at: str
     use_worktree: bool = False  # /bg sent while the chat was busy: it still runs in its own worktree
+    split: tuple[str, str] | None = None  # /split's (planner, editor)
+    bypass_diet: bool = False
+    bypass_budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -247,6 +250,9 @@ class SessionManager:
         prompt: str,
         config: SessionConfig | None = None,
         use_worktree: bool = False,
+        split: tuple[str, str] | None = None,
+        bypass_diet: bool = False,
+        bypass_budget: bool = False,
     ) -> QueuedMessage:
         with self._lock:
             cfg = config or self.get_config(project_dir, chat_id)
@@ -262,6 +268,9 @@ class SessionManager:
                 effort=cfg.effort,
                 created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 use_worktree=use_worktree,
+                split=split,
+                bypass_diet=bypass_diet,
+                bypass_budget=bypass_budget,
             )
             q = list(self.state.queued_messages or [])
             q.append({
@@ -275,12 +284,16 @@ class SessionManager:
                 "effort": qmsg.effort,
                 "created_at": qmsg.created_at,
                 **({"use_worktree": True} if use_worktree else {}),
+                **({"split": list(split)} if split else {}),
+                **({"bypass_diet": True} if bypass_diet else {}),
+                **({"bypass_budget": True} if bypass_budget else {}),
             })
             self.state.queued_messages = q
             self.store.save_state(self.state)
             return qmsg
 
-    def _to_qmsg(self, raw: dict[str, str | None]) -> QueuedMessage:
+    def _to_qmsg(self, raw: dict) -> QueuedMessage:
+        split = raw.get("split")
         return QueuedMessage(
             id=str(raw.get("id") or uuid.uuid4().hex[:8]),
             project=str(raw.get("project") or ""),
@@ -292,7 +305,26 @@ class SessionManager:
             effort=str(raw.get("effort") or "medium"),
             created_at=str(raw.get("created_at") or ""),
             use_worktree=raw.get("use_worktree") is True,
+            split=(str(split[0]), str(split[1])) if isinstance(split, list) and len(split) == 2 else None,
+            bypass_diet=raw.get("bypass_diet") is True,
+            bypass_budget=raw.get("bypass_budget") is True,
         )
+
+    def pop_queued(self, msg_id: str) -> QueuedMessage | None:
+        with self._lock:
+            q = list(self.state.queued_messages or [])
+            for i, item in enumerate(q):
+                if item.get("id") == msg_id:
+                    popped = q.pop(i)
+                    self.state.queued_messages = q
+                    self.store.save_state(self.state)
+                    return self._to_qmsg(popped)
+            return None
+
+    def all_queued(self) -> list[QueuedMessage]:
+        """Every chat's queued messages, the oldest first."""
+        with self._lock:
+            return [self._to_qmsg(item) for item in (self.state.queued_messages or [])]
 
     def pop_next_queued(self, project_dir: Path, chat_id: str) -> QueuedMessage | None:
         with self._lock:

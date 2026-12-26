@@ -1,4 +1,4 @@
-"""Run bookkeeping in ExecutionManager: one live turn per chat, and isolation for concurrent auto-mode builds."""
+"""Run bookkeeping in ExecutionManager: one live turn per chat, and auto-mode builds in one repo take turns."""
 from __future__ import annotations
 
 import subprocess
@@ -81,7 +81,7 @@ def test_old_worker_does_not_drop_the_run_that_replaced_it(tmp_path):
     assert m.submit(proj, "c1", "third")[0] == "queued"
 
 
-def test_auto_mode_builds_in_one_repo_get_a_worktree(tmp_path):
+def test_auto_mode_builds_in_one_repo_take_turns(tmp_path):
     proj = tmp_path / "p"
     proj.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
@@ -99,8 +99,8 @@ def test_auto_mode_builds_in_one_repo_get_a_worktree(tmp_path):
     auto = SessionConfig(mode="auto")
     m.submit(proj, "A", "fix the crash in parser.py", config=auto)
     assert _wait(lambda: len(seen) == 1)
-    m.submit(proj, "B", "add a --verbose flag to cli.py", config=auto)
+    assert m.submit(proj, "B", "add a --verbose flag to cli.py", config=auto)[0] == "queued"
     assert _wait(lambda: len(seen) == 2)
     assert seen[0] == ("A", "build", False)
-    assert seen[1] == ("B", "build", True)
+    assert seen[1] == ("B", "build", False)
     _wait(lambda: m.working_count() == 0)
