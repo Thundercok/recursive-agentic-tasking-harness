@@ -154,9 +154,15 @@ def _cmd_replay(line: str, ctx: CommandContext) -> CommandResult | None:
                 print(f"    {C_MUTED}{step_i:>2}.{RESET} {item}")
 
     if section in ("all", "diff"):
-        diff_txt = turn.diff.strip() or str((raw or {}).get("diff") or "").strip()
+        from rat.worktree import read_diff
+
+        raw_diff = read_diff(raw, Path(turn.raw_path).parent) if raw is not None and turn.raw_path else None
+        cleaned = bool(turn.raw_path) and (raw is None or raw_diff is None)
+        diff_txt = turn.diff.strip() or (str(raw_diff or "").strip() if raw_diff is not None else "")
         print(f"  {BOLD}Diff & Verification{RESET}")
-        if diff_txt:
+        if cleaned:
+            print(f"    {C_MUTED}(raw log was cleaned · rat clean){RESET}")
+        elif diff_txt:
             nf, ins, dels = diff_stats(diff_txt)
             print(f"    {nf} file(s)  {C_OK}+{ins}{RESET} {C_ERROR}-{dels}{RESET}")
             _print_color_diff(diff_txt if section == "diff" else diff_txt[:1600])

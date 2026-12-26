@@ -371,6 +371,19 @@ def _cmd_undo(line: str, ctx: CommandContext) -> CommandResult | None:
         return CommandResult()
     turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
     diff_txt = turns[-1].change if (turns and turns[-1].change.strip()) else ""
+    if turns and "[diff cut: whole diff in " in diff_txt:
+        import re as _re
+
+        m = _re.search(r"\[diff cut: whole diff in ([^\]]+)\]", diff_txt)
+        if m:
+            p = Path(m.group(1).strip())
+            if not p.is_file():
+                print(f"{C_WARN}  cannot undo: the raw log was cleaned{RESET}")
+                return CommandResult()
+            diff_txt = p.read_text(encoding="utf-8", errors="surrogateescape")
+    elif turns and not diff_txt and turns[-1].raw_path and not Path(turns[-1].raw_path).is_file():
+        print(f"{C_WARN}  cannot undo: the raw log was cleaned{RESET}")
+        return CommandResult()
     ok, msg = undo_patch(root, diff_txt)
     if not ok:
         print(f"{C_WARN}  cannot undo: {msg}{RESET}")

@@ -103,3 +103,26 @@ def test_cost_is_the_same_before_and_after(tmp_path: Path) -> None:
     run_clean(cfg.state_dir, days=14, yes=True)
     after = sum(e.cost_usd or 0.0 for e in read_entries(cfg.runlog_file))
     assert before == after == 0.05 and not old.exists()
+
+
+def test_replay_and_undo_say_the_log_was_cleaned(tmp_path: Path, capsys) -> None:
+    import subprocess
+    from types import SimpleNamespace
+    from rat.commands import CommandContext, dispatch_command
+    from rat.session import SessionManager
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    store = WorkspaceStore(cfg)
+    st = store.load_state()
+    cid = store.create_chat(repo, st, title="t")
+    missing_raw = cfg.raw_dir / "t-gone.json"
+    store.append_turn(repo, SessionTurn.make("claude", "p", "r", "verified", diff="", raw_path=str(missing_raw)), chat_id=cid)
+    ctx = CommandContext(engine=SimpleNamespace(store=store), sessions=SessionManager(store, st), runtime=None,
+                         view=None, console=None, cwd=repo, chat_id=cid)
+    dispatch_command("/undo", ctx)
+    assert "cleaned" in capsys.readouterr().out
+    dispatch_command("/replay 1 diff", ctx)
+    assert "cleaned" in capsys.readouterr().out

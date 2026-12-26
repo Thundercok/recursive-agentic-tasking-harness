@@ -528,7 +528,7 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 _COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
-                              "job", "eval", "tree", "slim-chats")
+                              "job", "eval", "tree", "slim-chats", "clean")
 
 
 def cmd_slim_chats(engine: WakeupEngine, *, dry_run: bool) -> int:
