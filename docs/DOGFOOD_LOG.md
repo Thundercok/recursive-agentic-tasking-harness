@@ -52,3 +52,26 @@ How it works:
 - **Matters more now:** v2 runs the check by itself, so a red check followed by a fix is an ordinary turn.
 - **Reproduce:** four stored turns touching the same file: `rejected`, then a fix turn (prompt starts with one of `FIX_HEADS`) `verified`, then a
   `low` turn with no diff, then `verified`.
+
+## 005 · After an automatic continue, true claims are called "unverified"
+
+- **Status:** open
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** the turn hit the step cap and RAT continued it by itself. The final report was then marked "8 unverified claims", although
+  the turn ended `proven`. `/why` says files were "not in this turn's diff" that the turn had just created before the continue.
+- **Likely why (not traced in the code):** the claims are compared with the last attempt's diff, not with the whole turn's diff.
+- **Also:** one claim was read as a deploy or release because the text said each picture "is read, and its canvas released".
+
+## 006 · A pasted task has no name
+
+- **Status:** open, small
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** a task sent as a paste shows as `▸ <pasted id=333ad8>` above the turn and `[pasted · 8 lines]` as the chat's name.
+  The first line of the paste would say what the chat is about.
+
+## 007 · RAT offers to commit although the task said not to
+
+- **Status:** open, small
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** the task said "Do not commit". The turn ended with a menu "Commit this? 1 Yes, commit now ← recommended", so one key
+  press goes against the instruction. Not traced yet: the agent may have written the question itself.
