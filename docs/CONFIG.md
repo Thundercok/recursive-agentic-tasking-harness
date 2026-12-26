@@ -67,7 +67,7 @@ Settings that still have only their `WAKEUP_*` name.
 | `WAKEUP_NO_ASSIST` | `1` stops the shell from offering to answer a prompt locally. | `rat/shell.py`, `rat/turn_context.py` |
 | `WAKEUP_NO_DIET` | `1` turns the token diet (slicing, radar, log compression) off. | `rat/token_diet_surgical.py` |
 | `WAKEUP_NO_QUOTA_SYNC` | `1` stops the background Antigravity quota sync. | `rat/agy_usage.py` |
-| `WAKEUP_NO_TITLE` | `1` stops rat from setting the terminal title. | `rat/ui/dock.py` |
+| `WAKEUP_NO_TITLE` | `1` stops rat from setting the terminal title. | `rat/ui/layout.py` |
 | `WAKEUP_REPLY_STYLE` | Text put before every agent prompt (answer-first, short replies by default); set it empty to send none. | `rat/prompting.py`, `rat/turn_context.py` |
 
 ## Set by rat

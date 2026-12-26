@@ -5,6 +5,7 @@ import struct
 import os
 from pathlib import Path
 
+from rat.log import warn
 from rat.style import ENABLED, RESET
 from rat.style import sgr as style_sgr
 
@@ -191,7 +192,8 @@ def render_preview(path: Path, max_cols: int = 80, max_rows: int = 24, mode: str
                     parts.append(RESET)
                 lines.append("".join(parts))
             return "\n".join(lines)
-    except (OSError, ValueError, RuntimeError, ImportError):
+    except Exception:  # Pillow raises its own types for a damaged or huge image; it just gets no preview
+        warn("image: no preview of %s", path)
         return ""
 
 
@@ -241,7 +243,8 @@ def render_braille(path: Path, max_cols: int = 80, max_rows: int = 24) -> str:
                     row += chr(0x2800 + m)
                 lines.append(row.rstrip("\u2800"))
             return "\n".join(lines)
-    except (OSError, ValueError, RuntimeError, ImportError):
+    except Exception:  # Pillow raises its own types for a damaged or huge image; it just gets no preview
+        warn("image: no preview of %s", path)
         return ""
 
 
@@ -272,7 +275,8 @@ def render_inline(path: Path, protocol: str, max_px: int = 720) -> str:
             im.thumbnail((max_px, max_px), Image.LANCZOS)
             buf = io.BytesIO()
             im.save(buf, "PNG")
-    except (OSError, ValueError, RuntimeError, ImportError):
+    except Exception:  # Pillow raises its own types for a damaged or huge image; it just gets no preview
+        warn("image: no preview of %s", path)
         return ""
     data = base64.b64encode(buf.getvalue()).decode("ascii")
     if protocol == "iterm2":

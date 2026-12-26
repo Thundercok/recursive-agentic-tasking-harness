@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from rat.log import warn
 from rat.config import load_config
 from rat.jsonio import atomic_write_json
 from rat.pastes import strip_pasted
@@ -695,7 +696,7 @@ def prewarm_radar_index(workdir: Path) -> None:
                 elif p.is_file():
                     index_multilang_file(workdir, rel, p)
             save_index(workdir)
-        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):  # a warm-up must never bother the shell
-            pass
+        except Exception:  # a warm-up must never bother the shell
+            warn("radar: warm-up failed")
 
     threading.Thread(target=_warm, name="radar-prewarm", daemon=True).start()

@@ -507,11 +507,11 @@ def _percent(raw: str) -> int:
 
 
 def _version() -> str:
-    try:
-        from importlib.metadata import version
+    from importlib.metadata import PackageNotFoundError, version
 
+    try:
         return version("rat")
-    except (OSError, ValueError, KeyError):
+    except PackageNotFoundError:  # run from a checkout that was never installed, as tools/install_rat.sh does
         import tomllib
 
         try:
