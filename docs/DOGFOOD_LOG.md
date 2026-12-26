@@ -68,3 +68,29 @@ How it works:
   added, which a normal bug fix does. In the same chat the third message replaced 4 of 65 added lines in `src/lib/fullTextExport.ts`. Now
   an old line has to come back, and make up at least half of the turn's new lines in that file. Over all chats stored on this computer,
   80 of 2,832 four-turn windows had a file touched 3 times and "taken back" under the old rule, 5 under the new one.
+- **It also blocks work (2026-12-27):** in a second chat the same false alarm put health at 15%, and the next message was held behind a
+  "recover first?" menu until someone picked "Send anyway". That chat had an attempt that hit the step cap and RAT's own continue, not a
+  failed check, so both cases need to count as one turn.
+
+## 005 · After an automatic continue, true claims are called "unverified"
+
+- **Status:** open
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** the turn hit the step cap and RAT continued it by itself. The final report was then marked "8 unverified claims", although
+  the turn ended `proven`. `/why` says files were "not in this turn's diff" that the turn had just created before the continue.
+- **Likely why (not traced in the code):** the claims are compared with the last attempt's diff, not with the whole turn's diff.
+- **Also:** one claim was read as a deploy or release because the text said each picture "is read, and its canvas released".
+
+## 006 · A pasted task has no name
+
+- **Status:** open, small
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** a task sent as a paste shows as `▸ <pasted id=333ad8>` above the turn and `[pasted · 8 lines]` as the chat's name.
+  The first line of the paste would say what the chat is about.
+
+## 007 · RAT offers to commit although the task said not to
+
+- **Status:** open, small
+- **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
+- **What happens:** the task said "Do not commit". The turn ended with a menu "Commit this? 1 Yes, commit now ← recommended", so one key
+  press goes against the instruction. Not traced yet: the agent may have written the question itself.
