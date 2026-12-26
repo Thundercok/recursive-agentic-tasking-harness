@@ -205,6 +205,14 @@ def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
         chat = "quota probe" if p.pid in probe else chat_name(owner_of.get(p.pid))
         rows.append((str(p.pid), f"{C_MUTED}{p.elapsed:>11}  {_pad(chat, 30)}  {p.command}{RESET}"))
     note = f"{len(snaps)} working · {len(procs)} running" if snaps else "no chat is working"
+    try:
+        from rat.clean import find_old
+
+        old_bytes = sum(i.bytes for i in find_old(ctx.engine.cfg.state_dir))
+        if old_bytes > 1_000_000_000:
+            note += f" · {old_bytes / 1e9:.1f} GB old logs (rat clean)"
+    except Exception:
+        pass
     print(screen("Processes", rows, note=note, hint="/ps stop <pid> ends one" if procs else ""))
     return CommandResult()
 

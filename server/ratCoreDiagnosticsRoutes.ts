@@ -23,6 +23,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'import json',
       'from pathlib import Path',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.engine import WakeupEngine',
       'cfg = load_config()',
       'eng = WakeupEngine(cfg)',
@@ -238,6 +239,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json, sys',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.models import models_for_agent',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'agent = str(payload.get("agent") or "agy-claude")',
@@ -261,6 +263,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json, sys',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.runlog import read_entries',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'limit = max(1, min(80, int(payload.get("limit") or 25)))',
@@ -298,6 +301,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'import json, sys',
       'from pathlib import Path',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'task_id = str(payload.get("taskId") or "").strip()',
       'cfg = load_config()',
@@ -318,6 +322,7 @@ export function registerRatCoreDiagnosticsRoutes(
       '    why = f"it is not valid JSON ({raw})" if isinstance(raw, ValueError) else "it is not a JSON object"',
       '    print(json.dumps({"ok": False, "unreadable": True, "error": f"Raw log for task {task_id} cannot be read: {why}. File: {target}"}, ensure_ascii=False))',
       '    sys.exit(0)',
+      'diff_txt = read_diff(raw, base_dir)',
       'print(json.dumps({',
       '    "ok": True,',
       '    "task_id": raw.get("task_id", task_id),',
@@ -328,7 +333,7 @@ export function registerRatCoreDiagnosticsRoutes(
       '    "task": str(raw.get("task") or "")[:1200],',
       '    "stdout": str(raw.get("stdout") or "")[:16000],',
       '    "stderr": str(raw.get("stderr") or "")[:4000],',
-      '    "diff": str(raw.get("diff") or "")[:20000],',
+      '    "diff": "(diff was cleaned)" if diff_txt is None else str(diff_txt)[:20000],',
       '    "unsupported_claims": raw.get("unsupported_claims") or [],',
       '}, ensure_ascii=False))',
     ].join('\n');
@@ -355,6 +360,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.tree import list_trees',
       'cfg = load_config()',
       'print(json.dumps({"available": True, "trees": [{',
@@ -383,6 +389,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json, sys',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.tree import load_tree, read_events',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
@@ -417,6 +424,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'from pathlib import Path',
       'from rat.board import board, find_project',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.store import WorkspaceStore',
       'wanted = json.loads(sys.stdin.read() or "{}").get("project") or ""',
       'store = WorkspaceStore(load_config())',
@@ -458,6 +466,7 @@ export function registerRatCoreDiagnosticsRoutes(
     const script = [
       'import json, os, sys, time',
       'from rat.config import load_config',
+      'from rat.worktree import read_diff',
       'from rat.tree import events_file, load_tree, read_events, tree_file',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',

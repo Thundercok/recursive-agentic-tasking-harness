@@ -14,6 +14,7 @@ from pathlib import Path
 
 GIT_TIMEOUT_S = 120  # a git that waits on a lock, a prompt or a slow disk must not freeze the turn
 MAX_DIFF_BYTES = 2 * 1024 * 1024  # cap stored diffs so huge archives can't OOM or bloat raw/
+BIG_DIFF_BYTES = 256 * 1024  # diffs over 256 KB are stored once in raw/diff-<sha12>.patch
 
 
 def _run_git(cwd: Path, *args: str, env: dict[str, str] | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -471,6 +472,46 @@ def undo_patch(workdir: Path, patch: str, apply: bool = False) -> tuple[bool, st
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
+def store_diff(raw_dir: Path, diff: str) -> Path:
+    """Store `diff` once under `raw_dir/diff-<sha12>.patch` using atomic write."""
+    import hashlib
+
+    raw_bytes = diff.encode("utf-8", "surrogatepass")
+    digest = hashlib.sha1(raw_bytes).hexdigest()[:12]
+    target = raw_dir / f"diff-{digest}.patch"
+    if target.is_file():
+        return target
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".diff-", suffix=".tmp", dir=str(raw_dir))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_bytes)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def read_diff(record: dict, raw_dir: Path) -> str | None:
+    """Read diff from `record`, resolving `diff_file` inside `raw_dir` if present. None if missing."""
+    diff_file = record.get("diff_file")
+    if isinstance(diff_file, str) and diff_file.strip():
+        base = raw_dir.resolve()
+        target = (base / diff_file.strip()).resolve()
+        if target.parent != base or not target.is_file():
+            return None
+        try:
+            return target.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            return None
+    diff = record.get("diff")
+    return diff if isinstance(diff, str) else ""
+
+
 def _stored_diff(fp: Path) -> str | None:
     import json
 
@@ -478,7 +519,9 @@ def _stored_diff(fp: Path) -> str | None:
         d = json.loads(fp.read_text(encoding="utf-8", errors="surrogateescape"))
     except (OSError, ValueError):
         return None
-    diff = d.get("diff") if isinstance(d, dict) else None
+    if not isinstance(d, dict):
+        return None
+    diff = read_diff(d, fp.parent)
     return diff if isinstance(diff, str) and diff.strip() else None
 
 

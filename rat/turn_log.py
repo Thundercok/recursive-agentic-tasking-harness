@@ -12,6 +12,7 @@ from rat.pricing import estimate_cost, load_prices
 from rat.runlog import RunLogEntry, append_entry
 from rat.store import WorkspaceStore
 from rat.verifier import VerificationReport
+from rat.worktree import BIG_DIFF_BYTES, store_diff
 
 
 _TURN_START_MONO: float | None = None
@@ -56,26 +57,27 @@ def log_agent_call(
 ) -> Path:
     """Write the raw file and the run-log row, meter AGY usage; return the raw file's path."""
     raw_out = cfg.raw_dir / f"{task_id}.json"
-    raw_out.write_text(
-        json.dumps(
-            {
-                "task_id": task_id,
-                "agent": res.agent_name,
-                "version": res.agent_version,
-                "workdir": str(workdir),
-                "task": prompt,
-                "exit_code": res.exit_code,
-                "stdout": res.stdout,
-                "stderr": res.stderr,
-                "diff": res.diff,
-                "verdict": verdict.status,
-                "unsupported_claims": verdict.unsupported_claims,
-            },
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    raw_diff = res.diff or ""
+    diff_file = ""
+    if len(raw_diff.encode("utf-8", "surrogatepass")) > BIG_DIFF_BYTES:
+        diff_file = store_diff(cfg.raw_dir, raw_diff).name
+        raw_diff = ""
+    payload = {
+        "task_id": task_id,
+        "agent": res.agent_name,
+        "version": res.agent_version,
+        "workdir": str(workdir),
+        "task": prompt,
+        "exit_code": res.exit_code,
+        "stdout": res.stdout,
+        "stderr": res.stderr,
+        "diff": raw_diff,
+        "verdict": verdict.status,
+        "unsupported_claims": verdict.unsupported_claims,
+    }
+    if diff_file:
+        payload["diff_file"] = diff_file
+    raw_out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
     if billable == 0 and res.cache_read_tokens > 0:
         billable = max(1, res.cache_read_tokens // 10)

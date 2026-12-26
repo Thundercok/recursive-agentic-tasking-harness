@@ -772,6 +772,12 @@ def _main(argv: list[str] | None = None) -> int:
         description="Each chat file is copied to backups/ first, then rewritten with the big diffs moved to raw/.")
     p_slim.add_argument("--dry-run", action="store_true", help="list the files and the space saved; change nothing")
 
+    p_clean = sub.add_parser(
+        "clean", help="Remove old raw logs, backups, and cache_dedup files",
+        description="Dry-run by default; pass --yes to delete.")
+    p_clean.add_argument("--days", type=int, default=14, help="age threshold in days (default 14)")
+    p_clean.add_argument("--yes", action="store_true", help="actually delete listed files")
+
     args, extra = p.parse_known_args(argv)
     if extra:
         msg = f"unrecognized arguments: {' '.join(extra)}"
@@ -820,6 +826,10 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "slim-chats":
         return cmd_slim_chats(engine, dry_run=args.dry_run)
+    if args.cmd == "clean":
+        from rat.clean import run_clean
+
+        return run_clean(engine.cfg.state_dir, days=args.days, yes=args.yes)
     if args.cmd == "status":
         return cmd_status(engine)
     if args.cmd == "vitals":
