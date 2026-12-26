@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
+import type { BoardData } from '../src/engine/board.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 
@@ -401,6 +402,25 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     const data = result.data as { ok: boolean; missing?: boolean };
     res.status(data.missing ? 404 : 200).json(data);
+  });
+
+  // The project's chats, what each is doing, and which of them touch the same code
+  app.get('/api/rat/board', async (_req, res) => {
+    const script = [
+      'import json',
+      'from pathlib import Path',
+      'from rat.board import board',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'print(json.dumps(board(WorkspaceStore(load_config()), Path(".")), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      const none: BoardData = { available: false, reason: result.reason, project: '', window_hours: 24, sessions: [], couplings: [] };
+      res.json(none);
+      return;
+    }
+    res.json(result.data);
   });
 
   // 6. Answer a blocked needs_you question on a saved /tree run
