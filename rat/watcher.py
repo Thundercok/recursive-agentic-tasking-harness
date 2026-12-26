@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from rat import envfile, lifeline
-from rat.commands.find_file import SKIP_DIRS, project_files
+from rat.project_files import SKIP_DIRS, project_files
 from rat.jsonio import atomic_write_json
 from rat.ledger import StateEvent
 

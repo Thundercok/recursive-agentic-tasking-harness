@@ -177,7 +177,7 @@ def _browse_pick_path(start_dir: Path | None = None) -> Path | None:
 
 
 def _list_repo_files(cwd: Path, limit: int | None = 200) -> list[str]:
-    from rat.commands.find_file import project_files
+    from rat.project_files import project_files
 
     files = project_files(cwd)
     return files if limit is None else files[:limit]

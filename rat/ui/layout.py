@@ -16,3 +16,26 @@ def screen(title: str, rows: list[tuple[str, str]], *, note: str = "", hint: str
     if hint:
         lines.append(f"  {C_MUTED}{hint}{RESET}")
     return "\n".join(_fit(ln, width) if ln.strip() else "" for ln in lines)
+
+
+_LAST_TERM_TITLE = ""
+
+
+def set_terminal_title(title: str) -> None:
+    import os
+    import sys
+
+    global _LAST_TERM_TITLE
+    if os.environ.get("WAKEUP_NO_TITLE") == "1":
+        return
+    out = getattr(sys, "__stdout__", None)
+    if out is None or not out.isatty():
+        return
+    if title == _LAST_TERM_TITLE:
+        return
+    _LAST_TERM_TITLE = title
+    try:
+        out.write(f"\033]0;{title}\007")
+        out.flush()
+    except OSError:
+        pass

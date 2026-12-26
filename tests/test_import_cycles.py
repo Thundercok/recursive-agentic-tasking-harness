@@ -5,13 +5,7 @@ import ast
 from pathlib import Path
 
 # The modules that were already cyclic. Only take names out: a new cycle gets fixed, not listed.
-KNOWN_CYCLIC: frozenset[str] = frozenset("""
-    rat.application rat.commands.cmd_session rat.commands.cmd_settings rat.commands.dispatch
-    rat.commands.find_file rat.commands.open_file rat.commands.pickers rat.commands.registry rat.commands.types
-    rat.context_controller rat.engine rat.escalation rat.health rat.intent rat.probe rat.resource_policy
-    rat.routing rat.runtime rat.token_diet rat.token_diet_radar rat.tree rat.turn_context rat.turn_plan rat.ui
-    rat.ui.blocks rat.ui.dock rat.ui.events rat.ui.prompter rat.ui.tree_view rat.watcher
-""".split())
+KNOWN_CYCLIC: frozenset[str] = frozenset()
 
 
 def _runtime_imports(node: ast.AST):

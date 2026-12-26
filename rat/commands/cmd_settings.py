@@ -515,7 +515,7 @@ def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/fix-chat", "/doctor", args=("/fix-chat", "/doctor"))
 def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
-    from rat.commands.dispatch import dispatch_command
+    from rat.commands.registry import run_registered
 
     parts = line.split(maxsplit=2)
     sub = parts[1].lower() if len(parts) > 1 else "health"
@@ -524,7 +524,7 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
     if sub == "trim":
         return _cmd_trim("/trim", ctx)
     if sub == "rewind":
-        return dispatch_command(f"/rewind {rest}".strip(), ctx)
+        return run_registered(f"/rewind {rest}".strip(), ctx)
     if sub in ("handoff", "compact"):
         return dispatch_command("/handoff", ctx)
     if sub == "plan":

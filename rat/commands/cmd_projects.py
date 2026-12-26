@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from rat.commands.find_file import SKIP_DIRS, project_files
+from rat.project_files import SKIP_DIRS, project_files
 from rat.commands.helpers import _catalog_projects, _short_cwd_for
 from rat.commands.registry import command, interactive
 from rat.commands.types import CommandContext, CommandResult

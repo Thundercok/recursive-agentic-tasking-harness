@@ -57,9 +57,9 @@ async def run_doctor_async(ctx: CommandContext) -> None:
     if not pick_h or pick_h == "keep":
         return
     if pick_h == "health":
-        from rat.commands.dispatch import dispatch_command
+        from rat.commands.registry import run_registered
 
-        dispatch_command("/health", ctx)
+        run_registered("/health", ctx)
         return
     if pick_h == "trim":
         before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
@@ -67,9 +67,9 @@ async def run_doctor_async(ctx: CommandContext) -> None:
         _invalidate_toolbar_cache()
         print(f"{C_OK}  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok{RESET}")
     elif pick_h == "rewind":
-        from rat.commands.dispatch import dispatch_command
+        from rat.commands.registry import run_registered
 
-        dispatch_command("/rewind 1", ctx)
+        run_registered("/rewind 1", ctx)
     elif pick_h == "plan":
         ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(cfg.agent, cfg.model, "plan", cfg.effort))
         _invalidate_toolbar_cache()

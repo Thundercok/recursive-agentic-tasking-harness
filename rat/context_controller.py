@@ -16,7 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from rat.health import ChatHealth
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rat.health import ChatHealth
 from rat.lanes import canonical
 from rat.order import parse_order, was_offered
 from rat.pricing import cache_multipliers

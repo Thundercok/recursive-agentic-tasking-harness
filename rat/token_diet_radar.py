@@ -373,7 +373,7 @@ SCOUT_MAX_FILES = 2000
 def _list_scout_files(workdir: Path) -> list[str]:
     """The project's code files (git's list in a repo). Only code files count toward the cap: the old cap of 150
     on every file meant symbols in later files of a mid-sized repo could never be found."""
-    from rat.commands.find_file import project_files
+    from rat.project_files import project_files
 
     files = [f for f in project_files(workdir) if Path(f).suffix.lower() in _CODE_EXTS]
     return files[:SCOUT_MAX_FILES]

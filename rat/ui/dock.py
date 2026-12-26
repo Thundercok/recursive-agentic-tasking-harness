@@ -53,21 +53,7 @@ def window_title(chat_title: str, project: str, *, working: int, unread: int, he
     return f"{chat_title or 'new chat'} · {project} · RAT · {state}"
 
 
-def set_terminal_title(title: str) -> None:
-    global _LAST_TERM_TITLE
-    if os.environ.get("WAKEUP_NO_TITLE") == "1":
-        return
-    out = getattr(sys, "__stdout__", None)
-    if out is None or not out.isatty():
-        return
-    if title == _LAST_TERM_TITLE:
-        return
-    _LAST_TERM_TITLE = title
-    try:
-        out.write(f"\033]0;{title}\007")
-        out.flush()
-    except Exception:
-        pass
+from rat.ui.layout import set_terminal_title
 
 
 def _invalidate_toolbar_cache() -> None:

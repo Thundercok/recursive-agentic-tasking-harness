@@ -493,7 +493,7 @@ async def live_view(sess: TreeSession, *, quota: Callable[[], str] | None = None
     from prompt_toolkit.layout.controls import FormattedTextControl
 
     from rat import style as S
-    from rat.ui.dock import set_terminal_title
+    from rat.ui.layout import set_terminal_title
 
     vs = ViewState()
     ascii_ = plain_terminal()
