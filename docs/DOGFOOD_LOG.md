@@ -64,3 +64,6 @@ How it works:
   `low` turn with no diff, then `verified`.
 - **Second case, fixed on the same branch:** a turn that hit the step cap (`rejected`) and that RAT continued by itself (`verified`) gave the
   same warning after two more messages (agent-p, chat `c-b1e8c3`). The attempt and its continue now count as one turn too.
+- **Still open, a separate cause:** `_thrash` calls a file "taken back" as soon as a later turn removes one line an earlier turn added. A
+  normal bug fix does that. In the same chat the third message replaced 4 of 65 added lines in `src/lib/fullTextExport.ts`, so RAT still
+  counts "editing … 3x" (milder: `drifting`, not `rot`). Real circles bring the old line back, which nothing checks for today.
