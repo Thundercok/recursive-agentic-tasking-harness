@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { saveApiToken } from './engine/apiToken';
+import { apiFetch, saveApiToken } from './engine/apiToken';
 import {
   createProject,
   renameProject,
@@ -7,6 +7,7 @@ import {
   switchProject,
 } from './engine/workspaceStore';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
+import { METRO_SAMPLE } from './engine/metroSample';
 import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
 import {
   deriveConversationIdFromRun,
@@ -19,19 +20,47 @@ import {
   shouldRenderTreeAsGraph,
   type UnseenRunOutcome,
 } from './engine/runsModel';
+import {
+  readKeepAwakePref,
+  writeKeepAwakePref,
+} from './engine/pwaHelpers';
+import {
+  createCustomTaskTemplate,
+  mergeTaskTemplates,
+  readCustomTaskTemplates,
+  writeCustomTaskTemplates,
+  type QuickTaskTemplate,
+} from './engine/taskTemplates';
 import { leafCount, treeRoute, type TreeData } from './engine/treeView';
-import { useRatCore } from './hooks/useRatCore';
-import { useRuns } from './hooks/useRuns';
+import {
+  computeAttentionCount,
+  inferNeedsYouGateKind,
+  pickNextAttentionRun,
+  resolveInitialUiMode,
+  writeSavedUiMode,
+  type UiMode,
+} from './engine/uiMode';
+import { useRatCore, type RatCoreSessionMode } from './hooks/useRatCore';
+import {
+  useRuns,
+  type DecideNeedsYouParams,
+  type UpdateNodeParams,
+} from './hooks/useRuns';
 import { useTurnExecution, type RightDrawerState } from './hooks/useTurnExecution';
+import { useWakeLock } from './hooks/useWakeLock';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
+import { MetroMap } from './components/MetroMap';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
+import { OfflineIndicator } from './components/PWAInstallControl';
 import { PromptInput } from './components/PromptInput';
 import { RunTextView } from './components/RunTextView';
 import { SettingsView } from './components/SettingsView';
+import { TaskLaunchSheet } from './components/TaskLaunchSheet';
+import { TouchBottomSheet } from './components/TouchBottomSheet';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 
 interface ToastState {
@@ -46,10 +75,30 @@ function headerStatusColor(status: string): string {
   return 'text-[var(--muted)]';
 }
 
+function readViewportWidth(): number {
+  return typeof window === 'undefined' ? 1280 : window.innerWidth;
+}
+
+function readInitialMode(): UiMode {
+  if (typeof window === 'undefined') return 'author';
+  const coarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return resolveInitialUiMode(
+    { coarsePointer, viewportWidth: window.innerWidth },
+    window.localStorage
+  );
+}
+
 function RatApp() {
+  const [uiMode, setUiMode] = useState<UiMode>(readInitialMode);
+  const [viewportWidth, setViewportWidth] = useState<number>(readViewportWidth);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [openedSampleTaskId, setOpenedSampleTaskId] = useState<string | null>(null);
   const [focusNewProject, setFocusNewProject] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [superviseRunsOpen, setSuperviseRunsOpen] = useState(false);
+  const [launchSheetOpen, setLaunchSheetOpen] = useState(false);
   const [offlineDetailsOpen, setOfflineDetailsOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -59,10 +108,37 @@ function RatApp() {
   const [serverModel, setServerModel] = useState('gemini-2.5-flash');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [unseenOutcome, setUnseenOutcome] = useState<UnseenRunOutcome>(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [customTemplates, setCustomTemplates] = useState<QuickTaskTemplate[]>(() =>
+    typeof window === 'undefined' ? [] : readCustomTaskTemplates(window.localStorage)
+  );
+  const [keepAwakeEnabled, setKeepAwakeEnabled] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : readKeepAwakePref(window.localStorage)
+  );
 
   const toastTimerRef = useRef<number | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const prevRunStatusesRef = useRef<Map<string, string>>(new Map());
+
+  const isSuperviseMode = uiMode === 'supervise';
+  const isCompactViewport = viewportWidth < 768;
+  const isTabletLandscape = viewportWidth >= 1024;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleSetUiMode = useCallback((next: UiMode) => {
+    setUiMode(next);
+    if (typeof window !== 'undefined') {
+      writeSavedUiMode(next, window.localStorage);
+    }
+    setMobileMenuOpen(false);
+    setSuperviseRunsOpen(false);
+    setLaunchSheetOpen(false);
+  }, []);
 
   const showToast = useCallback((next: ToastState, durationMs = 3000) => {
     setToast(next);
@@ -94,6 +170,16 @@ function RatApp() {
     activeProjectId: activeProject?.id ?? '',
     runningConversationId: runningConversationIdState,
   });
+
+  const attentionCount = useMemo(() => computeAttentionCount(runs.runs), [runs.runs]);
+  const nextAttentionRun = useMemo(
+    () => pickNextAttentionRun(runs.runs, runs.selectedRunId),
+    [runs.runs, runs.selectedRunId]
+  );
+  const allTemplates = useMemo(
+    () => mergeTaskTemplates(customTemplates),
+    [customTemplates]
+  );
 
   // Derive the active conversation strictly from the single selectedRunId source of truth
   const selectedConversationId = useMemo(
@@ -194,7 +280,7 @@ function RatApp() {
   // Load initial health & stub mode flag
   useEffect(() => {
     let cancelled = false;
-    void fetch('/api/health')
+    void apiFetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { stubMode?: boolean; model?: string } | null) => {
         if (cancelled || !data) return;
@@ -213,6 +299,7 @@ function RatApp() {
       const id = treeRoute(window.location.hash);
       if (id) {
         setSettingsOpen(false);
+        setMapOpen(false);
         runs.selectRun(`tree:${id}`);
       }
     };
@@ -221,18 +308,25 @@ function RatApp() {
     return () => window.removeEventListener('hashchange', applyHash);
   }, [runs.selectRun]);
 
-  // Right panel is closed by default whenever switching runs
+  // Right panel / bottom sheet is closed by default whenever switching runs
   useEffect(() => {
     setSelectedNodeId(null);
   }, [runs.selectedRunId]);
 
-  // Global ⌘K shortcut + Escape to dismiss mobile drawer
+  // Global ⌘K shortcut + Escape to dismiss drawers
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && mobileMenuOpen) {
-        e.preventDefault();
-        setMobileMenuOpen(false);
-        return;
+      if (e.key === 'Escape') {
+        if (mobileMenuOpen) {
+          e.preventDefault();
+          setMobileMenuOpen(false);
+          return;
+        }
+        if (superviseRunsOpen) {
+          e.preventDefault();
+          setSuperviseRunsOpen(false);
+          return;
+        }
       }
       if (isPrimaryModifier(e, onApplePlatform()) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -242,7 +336,7 @@ function RatApp() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, superviseRunsOpen]);
 
   const handleSaveApiToken = useCallback(
     (e: FormEvent) => {
@@ -252,7 +346,7 @@ function RatApp() {
       setTokenDraft('');
       runs.refreshTrees();
       void ratCore.refreshStatusAndVitals();
-      void fetch('/api/health')
+      void apiFetch('/api/health')
         .then((r) => (r.ok ? r.json() : null))
         .then((data: { stubMode?: boolean; model?: string } | null) => {
           if (!data) return;
@@ -268,7 +362,7 @@ function RatApp() {
   const handleToggleStubMode = useCallback(async () => {
     const next = !stubMode;
     try {
-      const resp = await fetch('/api/stub-mode', {
+      const resp = await apiFetch('/api/stub-mode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: next }),
@@ -292,8 +386,10 @@ function RatApp() {
       runs.selectRun(null);
       setSelectedNodeId(null);
       setSettingsOpen(false);
+      setMapOpen(false);
       setFocusNewProject(false);
       setMobileMenuOpen(false);
+      setSuperviseRunsOpen(false);
     },
     [runs, setWorkspace]
   );
@@ -348,6 +444,7 @@ function RatApp() {
       setWorkspace((prev) => setConversationArchived(prev, conversationId, false));
       runs.selectRun(`chat:${conversationId}`);
       setSettingsOpen(false);
+      setMapOpen(false);
       setFocusNewProject(false);
       notify('Run restored.');
     },
@@ -355,24 +452,56 @@ function RatApp() {
   );
 
   const handleNewRun = useCallback(() => {
+    setMobileMenuOpen(false);
+    setSuperviseRunsOpen(false);
+    if (isSuperviseMode) {
+      setSettingsOpen(false);
+      setMapOpen(false);
+      setFocusNewProject(false);
+      setLaunchSheetOpen(true);
+      return;
+    }
     runs.selectRun(null);
     setSelectedNodeId(null);
     setSettingsOpen(false);
+    setMapOpen(false);
     setFocusNewProject(false);
-    setMobileMenuOpen(false);
     window.setTimeout(() => promptRef.current?.focus(), 20);
-  }, [runs]);
+  }, [isSuperviseMode, runs]);
 
   const handleSelectRun = useCallback(
     (id: string) => {
       runs.selectRun(id);
       setSelectedNodeId(null);
       setSettingsOpen(false);
+      setMapOpen(false);
       setFocusNewProject(false);
       setMobileMenuOpen(false);
+      setSuperviseRunsOpen(false);
     },
     [runs]
   );
+
+  const handleSelectNode = useCallback(
+    (nodeId: string) => {
+      setSelectedNodeId(nodeId);
+      // In landscape Supervise Mode, auto-collapse the left Runs rail so the graph retains >= 60% width
+      if (isSuperviseMode) {
+        setSuperviseRunsOpen(false);
+      }
+    },
+    [isSuperviseMode]
+  );
+
+  const handleToggleSuperviseRuns = useCallback(() => {
+    setSuperviseRunsOpen((prev) => {
+      const next = !prev;
+      if (next && isTabletLandscape && viewportWidth < 1280) {
+        setSelectedNodeId(null);
+      }
+      return next;
+    });
+  }, [isTabletLandscape, viewportWidth]);
 
   const handleSubmitPrompt = useCallback(() => {
     if (!turn.validateInputBeforeSend()) return;
@@ -391,13 +520,46 @@ function RatApp() {
     }
     runs.selectRun(target.runId);
     setSettingsOpen(false);
+    setMapOpen(false);
     setFocusNewProject(false);
+    setLaunchSheetOpen(false);
 
     void turn.handleSendMessage({
       targetConversationId: target.conversationId,
       conversationMessages: target.createdNew ? [] : undefined,
     });
   }, [activeProject?.id, runs, setWorkspace, turn, workspace]);
+
+  const handleRunTemplate = useCallback(
+    (promptText: string, mode: RatCoreSessionMode) => {
+      const projectId = activeProject?.id ?? workspace.activeProjectId;
+      if (!projectId) return;
+
+      const target = resolveSendTarget({
+        workspace,
+        selectedRunId: runs.selectedRunId,
+        activeProjectId: projectId,
+      });
+
+      if (target.workspace !== workspace) {
+        setWorkspace(target.workspace);
+      }
+      runs.selectRun(target.runId);
+      setSettingsOpen(false);
+      setMapOpen(false);
+      setFocusNewProject(false);
+      setLaunchSheetOpen(false);
+
+      void turn.handleSendMessage({
+        targetConversationId: target.conversationId,
+        conversationMessages: target.createdNew ? [] : undefined,
+        overrideInput: promptText,
+        clearDraftOnAccept: false,
+        mode,
+      });
+    },
+    [activeProject?.id, runs, setWorkspace, turn, workspace]
+  );
 
   const handleAnswerNeedsYou = useCallback(
     async (nodeId: string, answer: string) => {
@@ -408,6 +570,98 @@ function RatApp() {
       return res;
     },
     [notify, runs]
+  );
+
+  const handleDecideNeedsYou = useCallback(
+    async (params: DecideNeedsYouParams) => {
+      const res = await runs.decideNeedsYou(params);
+      if (res.ok) {
+        notify(params.decision === 'approve' ? 'Approved and continuing.' : 'Declined and paused.');
+      }
+      return res;
+    },
+    [notify, runs]
+  );
+
+  const handleUpdateNode = useCallback(
+    async (params: UpdateNodeParams) => {
+      const res = await runs.updateNode(params);
+      if (res.ok) {
+        if (params.retry) {
+          notify(params.lane ? `Retrying on ${params.lane}.` : 'Step queued for retry.');
+        } else if (params.status === 'skipped') {
+          notify('Step skipped.');
+        } else if (params.status === 'waiting') {
+          notify('Step restored to queue.');
+        } else {
+          notify('Step instructions updated.');
+        }
+      }
+      return res;
+    },
+    [notify, runs]
+  );
+
+  const handleTreePauseOrResume = useCallback(
+    async (action: 'pause' | 'resume') => {
+      if (lifecycleBusy) return;
+      setLifecycleBusy(true);
+      const res = action === 'pause' ? await runs.cancelTree('pause') : await runs.resumeTree();
+      setLifecycleBusy(false);
+      if (res.ok) {
+        notify(action === 'pause' ? 'Run paused.' : 'Run resumed.');
+      } else {
+        notify(res.error || `Could not ${action} run.`);
+      }
+    },
+    [lifecycleBusy, notify, runs]
+  );
+
+  const handleTreeCancel = useCallback(async () => {
+    if (lifecycleBusy) return;
+    setLifecycleBusy(true);
+    const res = await runs.cancelTree('cancel');
+    setLifecycleBusy(false);
+    if (res.ok) {
+      notify('Run cancelled.');
+    } else {
+      notify(res.error || 'Could not cancel run.');
+    }
+  }, [lifecycleBusy, notify, runs]);
+
+  const handleAddTemplate = useCallback(
+    (input: {
+      label: string;
+      subtitle?: string;
+      mode: RatCoreSessionMode;
+      prompt: string;
+    }) => {
+      const created = createCustomTaskTemplate(input);
+      if (!created) return;
+      setCustomTemplates((prev) => {
+        const next = [created, ...prev];
+        if (typeof window !== 'undefined') {
+          writeCustomTaskTemplates(next, window.localStorage);
+        }
+        return next;
+      });
+      notify(`Saved template "${created.label}".`);
+    },
+    [notify]
+  );
+
+  const handleDeleteTemplate = useCallback(
+    (templateId: string) => {
+      setCustomTemplates((prev) => {
+        const next = prev.filter((tpl) => tpl.id !== templateId);
+        if (typeof window !== 'undefined') {
+          writeCustomTaskTemplates(next, window.localStorage);
+        }
+        return next;
+      });
+      notify('Template removed.');
+    },
+    [notify]
   );
 
   // Graphs are ONLY for task trees with 2+ steps; chats always render as readable text.
@@ -459,10 +713,42 @@ function RatApp() {
     };
   }, [runs.selectedRun, runs.selectedTree, selectedConversation]);
 
+  const treeLifecycleAction: 'pause' | 'resume' | null = useMemo(() => {
+    if (!runs.selectedTree) return null;
+    const st = runs.selectedTree.status;
+    if (st === 'running' || runs.webManagedRunning) return 'pause';
+    if (st === 'paused' || st === 'failed' || st === 'stopped' || st === 'cancelled') {
+      return 'resume';
+    }
+    return null;
+  }, [runs.selectedTree, runs.webManagedRunning]);
+
   const isRunningThisChat = Boolean(
     selectedConversationId && turn.runningConversationId === selectedConversationId
   );
   const isAnyRunActive = turn.isBusy || turn.isStreaming || Boolean(turn.runningConversationId);
+  const hasActiveSuperviseRun = useMemo(
+    () =>
+      isAnyRunActive ||
+      runs.runs.some((r) => !r.isSample && (r.status === 'running' || r.status === 'needs_you')),
+    [isAnyRunActive, runs.runs]
+  );
+
+  const wakeLock = useWakeLock({
+    superviseMode: isSuperviseMode,
+    keepAwakeEnabled,
+    hasActiveRun: hasActiveSuperviseRun,
+  });
+
+  const handleToggleKeepAwake = useCallback(() => {
+    setKeepAwakeEnabled((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        writeKeepAwakePref(next, window.localStorage);
+      }
+      return next;
+    });
+  }, []);
 
   const handlePaletteExecute = useCallback(
     (item: PaletteItem) => {
@@ -471,6 +757,7 @@ function RatApp() {
           handleSelectProject(item.action.projectId);
           return;
         case 'create-project':
+          setMapOpen(false);
           setSettingsOpen(true);
           setFocusNewProject(true);
           return;
@@ -482,6 +769,9 @@ function RatApp() {
           return;
         case 'select-lane':
           ratCore.setPinnedLane(item.action.lane);
+          return;
+        case 'toggle-ui-mode':
+          handleSetUiMode(uiMode === 'supervise' ? 'author' : 'supervise');
           return;
         case 'toggle-stub-mode':
           void handleToggleStubMode();
@@ -495,6 +785,7 @@ function RatApp() {
           if (target.workspace !== workspace) setWorkspace(target.workspace);
           runs.selectRun(target.runId);
           setSettingsOpen(false);
+          setMapOpen(false);
           setFocusNewProject(false);
           void turn.handleRunHandoff(target.conversationId);
           return;
@@ -508,11 +799,13 @@ function RatApp() {
           if (target.workspace !== workspace) setWorkspace(target.workspace);
           runs.selectRun(target.runId);
           setSettingsOpen(false);
+          setMapOpen(false);
           setFocusNewProject(false);
           void turn.handleRunTrim(target.conversationId);
           return;
         }
         case 'manage-tools':
+          setMapOpen(false);
           setFocusNewProject(false);
           setSettingsOpen(true);
           return;
@@ -527,11 +820,13 @@ function RatApp() {
       handleNewRun,
       handleSelectProject,
       handleSelectRun,
+      handleSetUiMode,
       handleToggleStubMode,
       ratCore,
       runs,
       setWorkspace,
       turn,
+      uiMode,
       workspace,
     ]
   );
@@ -540,33 +835,101 @@ function RatApp() {
     projects: workspace.projects,
     activeProjectId: activeProject?.id ?? '',
     runs: runs.runs,
-    selectedRunId: settingsOpen ? null : runs.selectedRunId,
+    selectedRunId: settingsOpen || mapOpen ? null : runs.selectedRunId,
     settingsOpen,
+    mapOpen,
+    superviseMode: isSuperviseMode,
     onSelectProject: handleSelectProject,
     onNewRun: handleNewRun,
     onSelectRun: handleSelectRun,
+    onOpenMap: () => {
+      setSettingsOpen(false);
+      setFocusNewProject(false);
+      setMapOpen((prev) => {
+        const next = !prev;
+        if (!next) setOpenedSampleTaskId(null);
+        return next;
+      });
+      setMobileMenuOpen(false);
+      setSuperviseRunsOpen(false);
+    },
     onOpenSettings: () => {
       setFocusNewProject(false);
+      setMapOpen(false);
       setSettingsOpen((prev) => !prev);
       setMobileMenuOpen(false);
+      setSuperviseRunsOpen(false);
     },
   };
 
-  return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Desktop sidebar: fixed 240px */}
-      <div className="hidden h-full md:block">
-        <WorkspaceSidebar {...sidebarProps} />
-      </div>
+  // Single segmented mode toggle — conditionally placed so only ONE exists in the DOM at any time
+  const renderModeToggle = (compact = false) => (
+    <div
+      role="group"
+      aria-label="Interface mode"
+      data-testid="ui-mode-toggle"
+      className="flex shrink-0 items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5"
+    >
+      <button
+        type="button"
+        data-testid="mode-author-btn"
+        aria-pressed={uiMode === 'author'}
+        onClick={() => handleSetUiMode('author')}
+        className={`${
+          isSuperviseMode ? 'min-h-[44px] px-3 text-[13px]' : compact ? 'h-7 px-2 text-[12px]' : 'h-7 px-2.5 text-[12px]'
+        } rounded-[5px] font-medium transition-colors cursor-pointer ${
+          uiMode === 'author'
+            ? 'bg-[var(--bg)] text-[var(--ink)] shadow-xs'
+            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+        }`}
+      >
+        Author
+      </button>
+      <button
+        type="button"
+        data-testid="mode-supervise-btn"
+        aria-pressed={uiMode === 'supervise'}
+        onClick={() => handleSetUiMode('supervise')}
+        className={`${
+          isSuperviseMode ? 'min-h-[44px] px-3 text-[13px]' : compact ? 'h-7 px-2 text-[12px]' : 'h-7 px-2.5 text-[12px]'
+        } rounded-[5px] font-medium transition-colors cursor-pointer ${
+          uiMode === 'supervise'
+            ? 'bg-[var(--bg)] text-[var(--ink)] shadow-xs'
+            : 'text-[var(--muted)] hover:text-[var(--ink)]'
+        }`}
+      >
+        Supervise
+      </button>
+    </div>
+  );
 
-      {/* Mobile sidebar drawer (< 768px) */}
-      {mobileMenuOpen && (
+  return (
+    <div
+      data-ui-mode={uiMode}
+      className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]"
+    >
+      {/* Author Mode desktop sidebar: permanent 240px */}
+      {!isSuperviseMode && !isCompactViewport && (
+        <div className="h-full shrink-0">
+          <WorkspaceSidebar {...sidebarProps} />
+        </div>
+      )}
+
+      {/* Supervise Mode landscape collapsible left rail */}
+      {isSuperviseMode && isTabletLandscape && superviseRunsOpen && (
+        <div data-testid="supervise-runs-rail" className="h-full shrink-0">
+          <WorkspaceSidebar {...sidebarProps} />
+        </div>
+      )}
+
+      {/* Author Mode mobile drawer (< 768px) */}
+      {!isSuperviseMode && isCompactViewport && mobileMenuOpen && (
         <div
           id="mobile-runs-drawer"
           role="dialog"
           aria-modal="true"
           aria-label="Runs navigation"
-          className="fixed inset-0 z-40 flex bg-black/30 md:hidden"
+          className="fixed inset-0 z-40 flex bg-black/30"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}
@@ -577,46 +940,190 @@ function RatApp() {
         </div>
       )}
 
-      {/* Main area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Mobile header bar (< 768px) */}
-        <div className="rat-safe-top flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] py-1 md:hidden">
-          <button
-            type="button"
-            data-testid="mobile-runs-btn"
-            aria-expanded={mobileMenuOpen}
-            aria-controls="mobile-runs-drawer"
-            onClick={() => setMobileMenuOpen(true)}
-            className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            Runs
-          </button>
-          <span className="min-w-0 truncate text-[13px] font-medium text-[var(--muted)]">
-            {activeProject?.name || 'RAT'}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              data-testid="mobile-palette-btn"
-              aria-label="Search runs, models, and commands"
-              onClick={() => {
-                setPaletteScope('all');
-                setPaletteOpen(true);
-              }}
-              className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              Search
-            </button>
-            <button
-              type="button"
-              data-testid="mobile-new-run-btn"
-              onClick={handleNewRun}
-              className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              New
-            </button>
+      {/* Supervise Mode portrait/compact slide-over Runs drawer (< 1024px) */}
+      {isSuperviseMode && !isTabletLandscape && superviseRunsOpen && (
+        <div
+          id="supervise-runs-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Runs navigation"
+          data-testid="supervise-runs-drawer"
+          className="fixed inset-0 z-40 flex bg-black/30"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSuperviseRunsOpen(false);
+          }}
+        >
+          <div className="h-dvh shadow-lg">
+            <WorkspaceSidebar {...sidebarProps} />
           </div>
         </div>
+      )}
+
+      {/* Main area */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Supervise Mode Top Supervision Bar */}
+        {isSuperviseMode && (
+          <header
+            data-testid="supervise-header"
+            className="rat-safe-top flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] py-1.5"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                data-testid="supervise-runs-btn"
+                aria-expanded={superviseRunsOpen}
+                aria-controls={isTabletLandscape ? undefined : 'supervise-runs-drawer'}
+                onClick={handleToggleSuperviseRuns}
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span>Runs</span>
+                {attentionCount > 0 && (
+                  <span
+                    data-testid="supervise-attention-badge"
+                    className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--warning)]/20 px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warning)]"
+                  >
+                    {attentionCount}
+                  </span>
+                )}
+              </button>
+
+              {headerMeta && !settingsOpen && !mapOpen ? (
+                <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                  <h1 className="truncate text-[14px] font-semibold text-[var(--ink)]">
+                    {headerMeta.title}
+                  </h1>
+                  <span
+                    data-testid="run-header-status"
+                    className={`shrink-0 text-[12px] font-medium ${headerStatusColor(headerMeta.status)}`}
+                  >
+                    {headerMeta.statusLabel}
+                  </span>
+                  {headerMeta.stepsText && (
+                    <span className="hidden shrink-0 text-[12px] text-[var(--muted)] sm:inline">
+                      {headerMeta.stepsText}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className="truncate text-[14px] font-semibold text-[var(--ink)]">
+                  {settingsOpen ? 'Settings' : mapOpen ? 'Map' : activeProject?.name || 'RAT'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {nextAttentionRun && !settingsOpen && !mapOpen && (
+                <button
+                  type="button"
+                  data-testid="supervise-next-attention-btn"
+                  onClick={() => handleSelectRun(nextAttentionRun.id)}
+                  className="min-h-[44px] whitespace-nowrap rounded-[7px] border border-[var(--warning)]/50 bg-[var(--warning)]/10 px-3 text-[13px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/15 cursor-pointer"
+                >
+                  Next blocked
+                </button>
+              )}
+
+              {treeLifecycleAction && !settingsOpen && !mapOpen && (
+                <button
+                  type="button"
+                  disabled={lifecycleBusy}
+                  data-testid={
+                    treeLifecycleAction === 'pause'
+                      ? 'supervise-pause-btn'
+                      : 'supervise-resume-btn'
+                  }
+                  onClick={() => void handleTreePauseOrResume(treeLifecycleAction)}
+                  className={`min-h-[44px] whitespace-nowrap rounded-[7px] px-3.5 text-[13px] font-medium cursor-pointer disabled:opacity-40 ${
+                    treeLifecycleAction === 'resume'
+                      ? 'bg-[var(--btn-primary)] text-white hover:opacity-90'
+                      : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {treeLifecycleAction === 'pause' ? 'Pause' : 'Resume'}
+                </button>
+              )}
+
+              {headerMeta?.canArchive && selectedConversation && !isRunningThisChat && !settingsOpen && !mapOpen && (
+                <button
+                  type="button"
+                  data-testid="archive-run-btn"
+                  onClick={() => handleArchiveConversation(selectedConversation.id)}
+                  className="min-h-[44px] whitespace-nowrap rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  Archive
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="supervise-actions-btn"
+                onClick={() => {
+                  setPaletteScope('all');
+                  setPaletteOpen(true);
+                }}
+                className="min-h-[44px] rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                Actions
+              </button>
+
+              <button
+                type="button"
+                data-testid="supervise-new-task-btn"
+                onClick={() => setLaunchSheetOpen(true)}
+                className="min-h-[44px] rounded-[7px] bg-[var(--accent-subtle)] px-3 text-[13px] font-medium text-[var(--accent)] hover:opacity-90 cursor-pointer"
+              >
+                New / Ask
+              </button>
+
+              {renderModeToggle()}
+            </div>
+          </header>
+        )}
+
+        {/* Author Mode compact mobile header bar (< 768px) */}
+        {!isSuperviseMode && isCompactViewport && (
+          <div className="rat-safe-top flex min-h-[44px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] py-1">
+            <button
+              type="button"
+              data-testid="mobile-runs-btn"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-runs-drawer"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-[6px] px-2.5 py-1 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              Runs
+            </button>
+            <span className="min-w-0 truncate text-[13px] font-medium text-[var(--muted)]">
+              {activeProject?.name || 'RAT'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {renderModeToggle(true)}
+              <button
+                type="button"
+                data-testid="mobile-palette-btn"
+                aria-label="Search runs, models, and commands"
+                onClick={() => {
+                  setPaletteScope('all');
+                  setPaletteOpen(true);
+                }}
+                className="rounded-[6px] px-2 py-1 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                Search
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-new-run-btn"
+                onClick={handleNewRun}
+                className="rounded-[6px] px-2 py-1 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                New
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Offline connectivity notice */}
+        <OfflineIndicator />
 
         {/* Remote API token prompt when 401 is returned */}
         {runs.authRequired && (
@@ -704,58 +1211,164 @@ function RatApp() {
               onRestoreConversation={handleRestoreConversation}
               focusNewProject={focusNewProject}
               stubMode={stubMode}
+              superviseMode={isSuperviseMode}
+              keepAwakeEnabled={keepAwakeEnabled}
+              wakeLockSupported={wakeLock.supported}
+              onToggleKeepAwake={handleToggleKeepAwake}
               onToggleStubMode={() => void handleToggleStubMode()}
               onExportWorkspace={persistence.exportWorkspace}
               onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
             />
           </main>
-        ) : !runs.selectedRun ? (
-          /* Empty state / New run: centered input + one "View a sample run" link */
+        ) : mapOpen ? (
+          /* Metro Map view (sample data) */
           <main
-            data-testid="empty-run-view"
-            className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8"
+            data-testid="map-view"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--bg)] text-[var(--ink)]"
           >
-            <div className="w-full max-w-[560px] space-y-4">
-              <h1 className="text-[20px] font-semibold text-[var(--ink)]">
-                What should RAT do?
-              </h1>
-
-              <PromptInput
-                centered
-                textareaRef={promptRef}
-                value={turn.composerText}
-                onChange={turn.setComposerText}
-                onSubmit={handleSubmitPrompt}
-                onStop={turn.handleStopStreaming}
-                isRunningThisChat={false}
-                isAnyRunActive={isAnyRunActive}
-                sessionMode={ratCore.sessionMode}
-                onChangeMode={ratCore.setSessionMode}
-                pinnedLane={ratCore.pinnedLane}
-                onSelectLane={ratCore.setPinnedLane}
-                availableModels={ratCore.availableModels}
-                selectedModel={ratCore.selectedModel}
-                onSelectModel={ratCore.setSelectedModel}
-              />
-
-              {!runs.showSample && (
-                <div>
+            <div className="mx-auto w-full max-w-[760px] px-4 py-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={runs.openSample}
-                    data-testid="view-sample-run-link"
-                    className="text-[13px] text-[var(--accent)] hover:underline cursor-pointer"
+                    data-testid="map-back-btn"
+                    onClick={() => {
+                      setMapOpen(false);
+                      setOpenedSampleTaskId(null);
+                    }}
+                    className="rounded-[6px] px-2 py-1 text-[14px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
                   >
-                    View a sample run
+                    Back
                   </button>
+                  <h1 className="text-[18px] font-semibold text-[var(--ink)]">Map</h1>
+                  <span
+                    data-testid="map-sample-label"
+                    className="text-[14px] text-[var(--muted)]"
+                  >
+                    Sample data
+                  </span>
                 </div>
+                {!isSuperviseMode && !isCompactViewport && renderModeToggle()}
+              </div>
+
+              <MetroMap
+                lines={METRO_SAMPLE.lines}
+                tasks={METRO_SAMPLE.tasks}
+                current={METRO_SAMPLE.current}
+                onOpenTask={(id) => setOpenedSampleTaskId(id)}
+              />
+
+              {openedSampleTaskId && (
+                <p
+                  role="status"
+                  data-testid="map-selected-task-id"
+                  className="mt-2 px-3 text-[14px] text-[var(--muted)]"
+                >
+                  Task id:{' '}
+                  <span className="font-mono text-[var(--ink)]">{openedSampleTaskId}</span>
+                </p>
               )}
             </div>
+          </main>
+        ) : !runs.selectedRun ? (
+          /* Empty state / New run */
+          <main
+            data-testid="empty-run-view"
+            className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8"
+          >
+            {!isSuperviseMode && !isCompactViewport && (
+              <div className="absolute top-3 right-5">{renderModeToggle()}</div>
+            )}
+
+            {isSuperviseMode ? (
+              <div className="w-full max-w-[580px] space-y-5">
+                <div className="space-y-1">
+                  <h1 className="text-[20px] font-semibold text-[var(--ink)]">
+                    Nothing needs you right now
+                  </h1>
+                  <p className="text-[14px] text-[var(--muted)]">
+                    Pick a quick action or open a sample run to supervise.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {allTemplates.slice(0, 4).map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      disabled={isAnyRunActive}
+                      onClick={() => handleRunTemplate(tpl.prompt, tpl.mode)}
+                      className="flex min-h-[54px] flex-col items-start justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                    >
+                      <span className="text-[14px] font-medium text-[var(--ink)]">{tpl.label}</span>
+                      <span className="text-[12px] text-[var(--muted)]">{tpl.subtitle}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setLaunchSheetOpen(true)}
+                    className="min-h-[44px] rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-4 text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    Custom prompt…
+                  </button>
+                  {!runs.showSample && (
+                    <button
+                      type="button"
+                      onClick={runs.openSample}
+                      data-testid="view-sample-run-link"
+                      className="min-h-[44px] rounded-[7px] px-3 text-[14px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      View a sample run
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="w-full max-w-[560px] space-y-4">
+                <h1 className="text-[20px] font-semibold text-[var(--ink)]">
+                  What should RAT do?
+                </h1>
+
+                <PromptInput
+                  centered
+                  textareaRef={promptRef}
+                  value={turn.composerText}
+                  onChange={turn.setComposerText}
+                  onSubmit={handleSubmitPrompt}
+                  onStop={turn.handleStopStreaming}
+                  isRunningThisChat={false}
+                  isAnyRunActive={isAnyRunActive}
+                  sessionMode={ratCore.sessionMode}
+                  onChangeMode={ratCore.setSessionMode}
+                  pinnedLane={ratCore.pinnedLane}
+                  onSelectLane={ratCore.setPinnedLane}
+                  availableModels={ratCore.availableModels}
+                  selectedModel={ratCore.selectedModel}
+                  onSelectModel={ratCore.setSelectedModel}
+                />
+
+                {!runs.showSample && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={runs.openSample}
+                      data-testid="view-sample-run-link"
+                      className="text-[13px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      View a sample run
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </main>
         ) : (
           /* Selected run view */
           <>
-            {headerMeta && (
+            {!isSuperviseMode && headerMeta && (
               <header
                 data-testid="run-header"
                 className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2 sm:flex-nowrap sm:gap-4 sm:px-5"
@@ -792,16 +1405,17 @@ function RatApp() {
                       Archive
                     </button>
                   )}
+                  {!isCompactViewport && renderModeToggle()}
                 </div>
               </header>
             )}
 
-            {/* Open needs_you question banner shown in full above the graph with inline reply */}
+            {/* Open needs_you question banner shown in full above the graph with one-tap approve/decline */}
             {openTreeQuestion && (
               <div
                 role="status"
                 data-testid="needs-you-banner"
-                className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-5 py-3"
+                className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-4 py-3 sm:px-5"
               >
                 <div className="mx-auto max-w-[760px] space-y-1">
                   <div className="text-[12px] font-medium text-[var(--warning)]">Needs you</div>
@@ -810,7 +1424,10 @@ function RatApp() {
                   </p>
                   <NeedsYouReplyForm
                     nodeId={openTreeQuestion.nodeId}
+                    gateKind={inferNeedsYouGateKind(openTreeQuestion.question)}
                     onSubmitAnswer={handleAnswerNeedsYou}
+                    onDecide={handleDecideNeedsYou}
+                    superviseMode={isSuperviseMode}
                     testIdPrefix="banner-needs-you-reply"
                   />
                 </div>
@@ -822,8 +1439,11 @@ function RatApp() {
                 {graphTree ? (
                   <GraphCanvas
                     tree={graphTree}
+                    events={runs.selectedEvents}
                     selectedNodeId={selectedNodeId}
-                    onSelectNode={setSelectedNodeId}
+                    onSelectNode={handleSelectNode}
+                    onClearSelection={() => setSelectedNodeId(null)}
+                    superviseMode={isSuperviseMode}
                   />
                 ) : runs.loadingTree && runs.selectedRun.kind === 'tree' ? (
                   <div className="flex h-full items-center justify-center text-[13px] text-[var(--muted)]">
@@ -833,6 +1453,10 @@ function RatApp() {
                   <RunTextView
                     conversation={selectedConversation}
                     tree={runs.selectedTree}
+                    superviseMode={isSuperviseMode}
+                    isAnyRunActive={isAnyRunActive}
+                    onRunFollowUp={handleRunTemplate}
+                    onOpenLaunchSheet={() => setLaunchSheetOpen(true)}
                     onCheckUndo={(conversationId, messageId, diff) => {
                       void turn.handleCheckUndoPatch(conversationId, messageId, diff);
                     }}
@@ -844,49 +1468,112 @@ function RatApp() {
                 )}
               </div>
 
-              {/* Right panel: closed by default, opens when clicking a graph node, Esc closes */}
+              {/* Node inspector: TouchBottomSheet on portrait Supervise Mode; docked 340px panel otherwise */}
               {graphTree && selectedNode && (
-                <div
-                  className="fixed inset-0 z-40 flex justify-end bg-black/30 lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:bg-transparent"
-                  onClick={(e) => {
-                    if (e.target === e.currentTarget) setSelectedNodeId(null);
-                  }}
-                >
-                  <div className="h-full w-[340px] max-w-[90vw] shadow-lg lg:max-w-none lg:shadow-none">
+                isSuperviseMode && !isTabletLandscape ? (
+                  <TouchBottomSheet
+                    open
+                    onClose={() => setSelectedNodeId(null)}
+                    ariaLabel="Step details"
+                    initialDetent="peek"
+                    testId="node-inspector-sheet"
+                  >
                     <GraphNodeInspector
                       node={selectedNode}
                       tree={graphTree}
                       openQuestion={selectedNodeQuestion?.question ?? null}
                       onAnswerQuestion={handleAnswerNeedsYou}
+                      onDecideQuestion={handleDecideNeedsYou}
+                      onUpdateNode={handleUpdateNode}
+                      onPauseRun={() => handleTreePauseOrResume('pause')}
+                      onCancelRun={handleTreeCancel}
+                      onSelectNode={handleSelectNode}
+                      runtimes={ratCore.status?.runtimes ?? []}
+                      superviseMode
+                      embeddedInSheet
                       onClose={() => setSelectedNodeId(null)}
                     />
+                  </TouchBottomSheet>
+                ) : (
+                  <div
+                    className="fixed inset-0 z-40 flex justify-end bg-black/30 lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:bg-transparent"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) setSelectedNodeId(null);
+                    }}
+                  >
+                    <div className="h-full w-[340px] max-w-[90vw] shadow-lg lg:max-w-none lg:shadow-none">
+                      <GraphNodeInspector
+                        node={selectedNode}
+                        tree={graphTree}
+                        openQuestion={
+                          isSuperviseMode &&
+                          openTreeQuestion?.nodeId === selectedNode.id
+                            ? null
+                            : selectedNodeQuestion?.question ?? null
+                        }
+                        onAnswerQuestion={handleAnswerNeedsYou}
+                        onDecideQuestion={handleDecideNeedsYou}
+                        onUpdateNode={handleUpdateNode}
+                        onPauseRun={() => handleTreePauseOrResume('pause')}
+                        onCancelRun={handleTreeCancel}
+                        onSelectNode={handleSelectNode}
+                        runtimes={ratCore.status?.runtimes ?? []}
+                        superviseMode={isSuperviseMode}
+                        onClose={() => setSelectedNodeId(null)}
+                      />
+                    </div>
                   </div>
-                </div>
+                )
               )}
             </main>
 
-            {/* Bottom input: always present */}
-            <footer className="rat-safe-bottom shrink-0 border-t border-[var(--border)] bg-[var(--bg)] pt-2.5 sm:px-4 sm:py-3">
-              <PromptInput
-                textareaRef={promptRef}
-                value={turn.composerText}
-                onChange={turn.setComposerText}
-                onSubmit={handleSubmitPrompt}
-                onStop={turn.handleStopStreaming}
-                isRunningThisChat={isRunningThisChat}
-                isAnyRunActive={isAnyRunActive}
-                sessionMode={ratCore.sessionMode}
-                onChangeMode={ratCore.setSessionMode}
-                pinnedLane={ratCore.pinnedLane}
-                onSelectLane={ratCore.setPinnedLane}
-                availableModels={ratCore.availableModels}
-                selectedModel={ratCore.selectedModel}
-                onSelectModel={ratCore.setSelectedModel}
-              />
-            </footer>
+            {/* Bottom input: docked in Author Mode, replaced by TaskLaunchSheet in Supervise Mode */}
+            {!isSuperviseMode && (
+              <footer className="rat-safe-bottom shrink-0 border-t border-[var(--border)] bg-[var(--bg)] pt-2.5 sm:px-4 sm:py-3">
+                <PromptInput
+                  textareaRef={promptRef}
+                  value={turn.composerText}
+                  onChange={turn.setComposerText}
+                  onSubmit={handleSubmitPrompt}
+                  onStop={turn.handleStopStreaming}
+                  isRunningThisChat={isRunningThisChat}
+                  isAnyRunActive={isAnyRunActive}
+                  sessionMode={ratCore.sessionMode}
+                  onChangeMode={ratCore.setSessionMode}
+                  pinnedLane={ratCore.pinnedLane}
+                  onSelectLane={ratCore.setPinnedLane}
+                  availableModels={ratCore.availableModels}
+                  selectedModel={ratCore.selectedModel}
+                  onSelectModel={ratCore.setSelectedModel}
+                />
+              </footer>
+            )}
           </>
         )}
       </div>
+
+      {/* Supervise Mode Task Launch Sheet (one-tap templates + optional custom prompt) */}
+      <TaskLaunchSheet
+        open={launchSheetOpen}
+        useBottomSheet={!isTabletLandscape}
+        onClose={() => setLaunchSheetOpen(false)}
+        templates={allTemplates}
+        onAddTemplate={handleAddTemplate}
+        onDeleteTemplate={handleDeleteTemplate}
+        onRunTemplate={handleRunTemplate}
+        composerText={turn.composerText}
+        onChangeComposerText={turn.setComposerText}
+        onSubmitCustom={handleSubmitPrompt}
+        onStop={turn.handleStopStreaming}
+        isAnyRunActive={isAnyRunActive}
+        sessionMode={ratCore.sessionMode}
+        onChangeMode={ratCore.setSessionMode}
+        pinnedLane={ratCore.pinnedLane}
+        onSelectLane={ratCore.setPinnedLane}
+        availableModels={ratCore.availableModels}
+        selectedModel={ratCore.selectedModel}
+        onSelectModel={ratCore.setSelectedModel}
+      />
 
       {/* Transient toast message (with optional Undo action) */}
       {toast && (
@@ -909,10 +1596,12 @@ function RatApp() {
         </div>
       )}
 
-      {/* ⌘K Command Palette */}
+      {/* ⌘K / Actions Command Palette */}
       <CommandPalette
         open={paletteOpen}
         initialScope={paletteScope}
+        suppressAutoFocus={isSuperviseMode}
+        superviseMode={isSuperviseMode}
         onClose={() => setPaletteOpen(false)}
         onExecute={handlePaletteExecute}
         projects={workspace.projects}
@@ -922,6 +1611,7 @@ function RatApp() {
         pinnedLane={ratCore.pinnedLane}
         status={ratCore.status}
         stubMode={stubMode}
+        uiMode={uiMode}
       />
     </div>
   );

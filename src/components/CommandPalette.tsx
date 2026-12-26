@@ -15,6 +15,8 @@ const keyLabel = (s: string) => formatShortcutLabel(s, onApplePlatform());
 interface CommandPaletteProps extends BuildPaletteInput {
   open: boolean;
   initialScope: PaletteScope;
+  suppressAutoFocus?: boolean;
+  superviseMode?: boolean;
   onClose: () => void;
   onExecute: (item: PaletteItem) => void;
 }
@@ -44,6 +46,8 @@ function paletteOptionId(itemId: string): string {
 export function CommandPalette({
   open,
   initialScope,
+  suppressAutoFocus = false,
+  superviseMode = false,
   onClose,
   onExecute,
   ...buildInput
@@ -59,9 +63,23 @@ export function CommandPalette({
     setScope(initialScope);
     setQuery('');
     setSelectedIdx(0);
+    if (suppressAutoFocus) return;
     const id = window.setTimeout(() => inputRef.current?.focus(), 15);
     return () => window.clearTimeout(id);
-  }, [open, initialScope]);
+  }, [open, initialScope, suppressAutoFocus]);
+
+  // Ensure Escape always closes the palette even when suppressAutoFocus leaves the input unfocused
+  useEffect(() => {
+    if (!open) return;
+    function onWindowKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    }
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [open, onClose]);
 
   const allItems = useMemo(
     () => buildPaletteItems(buildInput),
@@ -83,6 +101,7 @@ export function CommandPalette({
       buildInput.enabledTools,
       buildInput.debugTerminalEnabled,
       buildInput.stubMode,
+      buildInput.uiMode,
     ]
   );
 
@@ -192,7 +211,9 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="h-7 rounded-[6px] px-2 text-[12px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+            className={`${
+              superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'h-7 px-2 text-[12px]'
+            } rounded-[6px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
           >
             Close
           </button>
@@ -208,9 +229,13 @@ export function CommandPalette({
                 data-testid={`palette-scope-${tab.id}`}
                 onClick={() => {
                   setScope(tab.id);
-                  inputRef.current?.focus();
+                  if (!suppressAutoFocus) {
+                    inputRef.current?.focus();
+                  }
                 }}
-                className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+                className={`${
+                  superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'px-2.5 py-1 text-[12px]'
+                } rounded-[6px] font-medium whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -258,7 +283,9 @@ export function CommandPalette({
                       onExecute(item);
                       onClose();
                     }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left cursor-pointer ${
+                    className={`flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 ${
+                      superviseMode ? 'min-h-[44px] py-2.5' : 'py-2'
+                    } text-left cursor-pointer ${
                       selected
                         ? 'bg-[var(--accent-subtle)] text-[var(--ink)]'
                         : 'text-[var(--ink)] hover:bg-[var(--bg-hover)]'

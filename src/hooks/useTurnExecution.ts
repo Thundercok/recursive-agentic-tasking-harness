@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { apiFetch } from '../engine/apiToken';
 import type { SmartNote } from '../types';
 import { executeSlashCommandWithBridge } from '../engine/slashCommands';
 import {
@@ -724,7 +725,7 @@ export function useTurnExecution(opts: UseTurnExecutionOptions) {
       });
 
       try {
-        const resp = await fetch('/api/chat/stream', {
+        const resp = await apiFetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

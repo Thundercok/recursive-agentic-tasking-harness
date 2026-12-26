@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { RatCoreLaneSelection, RatCoreModelOption } from '../engine/ratCoreBridge';
+import { appendDictatedText } from '../engine/voiceDictation';
 import type { RatCoreSessionMode } from '../hooks/useRatCore';
+import { useVoiceDictation } from '../hooks/useVoiceDictation';
 
 interface PromptInputProps {
   value: string;
@@ -19,6 +21,7 @@ interface PromptInputProps {
   selectedModel: string;
   onSelectModel: (model: string) => void;
   centered?: boolean;
+  superviseMode?: boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -61,12 +64,24 @@ export function PromptInput({
   selectedModel,
   onSelectModel,
   centered = false,
+  superviseMode = false,
   textareaRef,
 }: PromptInputProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const internalRef = useRef<HTMLTextAreaElement | null>(null);
   const activeRef = textareaRef ?? internalRef;
+  const latestValueRef = useRef(value);
+  latestValueRef.current = value;
+
+  const handleDictatedTranscript = useCallback(
+    (spoken: string) => {
+      onChange(appendDictatedText(latestValueRef.current, spoken));
+    },
+    [onChange]
+  );
+
+  const dictation = useVoiceDictation({ onTranscript: handleDictatedTranscript });
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -95,12 +110,17 @@ export function PromptInput({
     el.style.height = `${nextHeight}px`;
   }, [activeRef, centered, value]);
 
+  function submitWithCleanup() {
+    if (dictation.listening) dictation.stop();
+    onSubmit();
+  }
+
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!isAnyRunActive && value.trim()) {
-        onSubmit();
+        submitWithCleanup();
       }
     }
   }
@@ -118,7 +138,10 @@ export function PromptInput({
       <textarea
         ref={activeRef}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (dictation.error) dictation.clearError();
+        }}
         onKeyDown={handleKeyDown}
         rows={centered ? 3 : 1}
         placeholder="Describe a task, bug fix, or question…"
@@ -126,6 +149,20 @@ export function PromptInput({
         data-testid="prompt-input"
         className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[16px] leading-[1.5] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none sm:text-[14px]"
       />
+
+      {(dictation.listening || dictation.error) && (
+        <div className="px-3.5 pb-1.5 text-[12px]">
+          {dictation.listening ? (
+            <span data-testid="prompt-dictation-status" className="text-[var(--accent)]">
+              {dictation.interimText ? `Listening: ${dictation.interimText}` : 'Listening… speak now'}
+            </span>
+          ) : dictation.error ? (
+            <span data-testid="prompt-dictation-error" className="text-[var(--danger)]">
+              {dictation.error}
+            </span>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
         <div ref={menuRef} className="relative">
@@ -135,7 +172,9 @@ export function PromptInput({
             aria-expanded={menuOpen}
             aria-haspopup="dialog"
             data-testid="prompt-options-button"
-            className="h-7 rounded-[6px] px-2 text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+            className={`${
+              superviseMode ? 'min-h-[44px] px-3 text-[13px]' : 'h-7 px-2 text-[12px]'
+            } rounded-[6px] font-medium whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
           >
             {modeLabel} · {modelLabel}
           </button>
@@ -221,26 +260,51 @@ export function PromptInput({
           )}
         </div>
 
-        {isRunningThisChat && onStop ? (
-          <button
-            type="button"
-            onClick={onStop}
-            data-testid="prompt-stop-button"
-            className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            Stop
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onSubmit}
-            disabled={!canSend}
-            data-testid="prompt-submit-button"
-            className="h-7 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
-          >
-            Run
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {dictation.supported && !isRunningThisChat && (
+            <button
+              type="button"
+              onClick={dictation.toggle}
+              aria-pressed={dictation.listening}
+              aria-label={dictation.listening ? 'Stop voice dictation' : 'Dictate prompt by voice'}
+              data-testid="prompt-dictate-button"
+              className={`${
+                superviseMode ? 'min-h-[44px] px-3.5 text-[13px]' : 'h-7 px-2.5 text-[12px]'
+              } rounded-[6px] border font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                dictation.listening
+                  ? 'border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {dictation.listening ? 'Stop mic' : 'Dictate'}
+            </button>
+          )}
+
+          {isRunningThisChat && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              data-testid="prompt-stop-button"
+              className={`${
+                superviseMode ? 'min-h-[44px] px-4 text-[14px]' : 'h-7 px-3 text-[13px]'
+              } rounded-[6px] border border-[var(--border)] bg-[var(--bg)] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer`}
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={submitWithCleanup}
+              disabled={!canSend}
+              data-testid="prompt-submit-button"
+              className={`${
+                superviseMode ? 'min-h-[44px] px-4 text-[14px]' : 'h-7 px-3 text-[13px]'
+              } rounded-[6px] bg-[var(--btn-primary)] font-medium whitespace-nowrap text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default`}
+            >
+              Run
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

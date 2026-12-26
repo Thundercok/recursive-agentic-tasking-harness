@@ -5,6 +5,7 @@ import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '.
 import type { BoardData } from '../src/engine/board.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
+import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
 
 export function registerRatCoreDiagnosticsRoutes(
   app: Express,
@@ -400,7 +401,10 @@ export function registerRatCoreDiagnosticsRoutes(
       res.status(500).json({ ok: false, error: result.reason });
       return;
     }
-    const data = result.data as { ok: boolean; missing?: boolean };
+    const data = result.data as { ok: boolean; missing?: boolean; webManagedRunning?: boolean };
+    if (data.ok && !data.missing) {
+      data.webManagedRunning = defaultTreeRunnerManager.isRunning(id);
+    }
     res.status(data.missing ? 404 : 200).json(data);
   });
 
