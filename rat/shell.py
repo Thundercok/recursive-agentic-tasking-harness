@@ -617,9 +617,6 @@ async def _run_interactive(ctx: CommandContext) -> int:
         else:
             await _offer_rule(ctx, skey_now)
             note_session(ctx)
-            # This terminal owns the chat it shows: `/send` messages to it drain while it idles, even before its
-            # first turn (submit() registered it only once a turn started).
-            ctx.runtime.register_inbox_target(ctx.cwd, ctx.chat_id)
             ctx.runtime.start_job_delivery()
             action = await prompter.prompt_once(ctx.cwd, ctx.chat_id)
         ctx.view.drain_events(session_key(ctx.cwd, ctx.chat_id), print)
