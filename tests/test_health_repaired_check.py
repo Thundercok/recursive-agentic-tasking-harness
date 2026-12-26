@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from rat.health import evaluate_chat_health
+from rat.model_ladder import CONTINUE_PROMPT
 from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD
 from rat.store import SessionTurn
 
@@ -73,3 +74,36 @@ def test_taking_back_repaired_lines_is_still_thrashing() -> None:
         _turn("c", "verified", _diff("limit = 30", "limit = 60")),
     ], cap=180_000)
     assert h.syndrome == "thrashing" and h.thrash_count == 3
+
+
+def test_attempt_rat_continued_by_itself_is_one_ordinary_turn() -> None:
+    """agent-p chat c-b1e8c3: the attempt hit the step cap, RAT's own continue finished it, two user messages followed."""
+    whole = _diff("read the images")
+    h = evaluate_chat_health([
+        _turn("read text inside images too", "rejected", whole),
+        _turn(CONTINUE_PROMPT, "verified", turn_diff=whole),
+        _turn("four bugs, a failing test for each first", "verified", _diff("skip blank pages")),
+        _turn("one bug is left", "verified", _diff("keep chart labels")),
+    ], cap=180_000)
+    assert h.level == "ok" and h.syndrome == "healthy", h.reason
+    assert h.verifier_flags == 0 and h.thrash_count == 0
+
+
+def test_continue_that_wrote_the_rest_is_the_same_touch() -> None:
+    h = evaluate_chat_health([
+        _turn("add the export", "rejected", _diff("export one")),
+        _turn(CONTINUE_PROMPT, "rejected", _diff("export two")),
+        _turn(CHECK_FIX_HEAD, "verified", _diff("export three")),
+        _turn("one more case", "verified", _diff("export four")),
+    ], cap=180_000)
+    assert h.verifier_flags == 0 and h.thrash_count == 0
+
+
+def test_failed_continue_still_counts() -> None:
+    for first in ("rejected", "low"):
+        h = evaluate_chat_health([
+            _turn("add the export", first, _diff("export one")),
+            _turn(CONTINUE_PROMPT, "rejected", _diff("export two")),
+            _turn("try another way", "verified", _diff("export three")),
+        ], cap=180_000)
+        assert h.verifier_flags >= 1 and h.thrash_count == 3 and h.recommended_cmd == "/rewind 1"

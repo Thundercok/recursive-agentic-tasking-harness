@@ -9,6 +9,7 @@ from rat.store import SessionTurn
 from rat.vitals import estimate_tokens, is_correction
 from rat.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
 from rat.ledger import DIFF_FILE_RE
+from rat.model_ladder import CONTINUE_PROMPT
 from rat.prompting import FIX_HEADS
 
 ChatHealthLevel = Literal["ok", "drifting", "rot"]
@@ -55,12 +56,13 @@ def _diff_lines(diff: str) -> dict[str, tuple[set[str], set[str]]]:
 
 
 def _merge_repairs(turns: list[SessionTurn]) -> list[SessionTurn]:
-    """The turns, with an attempt and the check-fix retries right after it as one when the last retry passed: the
-    attempt's prompt, the last verdict, the whole turn's diff. A chain that never passed stays as it is."""
+    """The turns, with an attempt and what RAT sent by itself right after it (check fixes, the continue after the step
+    cap) as one when the last of them passed: the attempt's prompt, the last verdict, the whole turn's diff. A chain
+    that never passed stays as it is."""
     out: list[SessionTurn] = []
     start = 0
     for i, t in enumerate(turns):
-        if i + 1 < len(turns) and turns[i + 1].prompt.startswith(FIX_HEADS):
+        if i + 1 < len(turns) and turns[i + 1].prompt.startswith((*FIX_HEADS, CONTINUE_PROMPT)):
             continue
         chain, start = turns[start:i + 1], i + 1
         if len(chain) > 1 and t.verdict == "verified":

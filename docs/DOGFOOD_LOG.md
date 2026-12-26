@@ -62,3 +62,5 @@ How it works:
 - **Matters more now:** v2 runs the check by itself, so a red check followed by a fix is an ordinary turn.
 - **Reproduce:** four stored turns touching the same file: `rejected`, then a fix turn (prompt starts with one of `FIX_HEADS`) `verified`, then a
   `low` turn with no diff, then `verified`.
+- **Second case, fixed on the same branch:** a turn that hit the step cap (`rejected`) and that RAT continued by itself (`verified`) gave the
+  same warning after two more messages (agent-p, chat `c-b1e8c3`). The attempt and its continue now count as one turn too.
