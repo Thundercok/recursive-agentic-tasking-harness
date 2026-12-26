@@ -28,3 +28,27 @@ How it works:
   On Node 22.24 the same files give 341 passed, 0 failed.
 - **Why:** agent-p names the version only in its README. It has no `.nvmrc` and no `engines`, so RAT has nothing to read.
 - **For now:** start `rat` from a shell on Node 22.
+
+## 003 · A finished job starts a turn even when its result is out of date
+
+- **Status:** open, small
+- **Seen:** 2026-12-26, agent-p, RAT at `96e86179`
+- **What happens:** the agent started lint, tests and build as a `rat job`, then kept editing. The job failed on the half-written code.
+  RAT's own check then ran, the fix turn passed and the change was proven. After that the old job result still started a new turn.
+- **Cost:** one extra turn of 82k context tokens (99% cached) to say "the log is stale". It ended as `low` with 2 "unverified claims",
+  because the agent named files it had changed in the turn before.
+- **Why:** `deliver_finished_jobs` (`rat/runtime.py`) submits every finished job as a turn. It does not know whether files changed after
+  the job started, or whether the project check has passed since.
+
+## 004 · "Edits are going in circles" after a check that was fixed and proven
+
+- **Status:** open
+- **Seen:** 2026-12-26, agent-p, RAT at `96e86179`
+- **What happens:** two user messages, both ended `proven`. RAT then warned "Edits are going in circles → /rewind 1", which would remove
+  good work from the chat.
+- **Why:** in `rat/health.py`, `recent_failures` counts the first attempt (`rejected`) even though its automatic fix passed. With one
+  failure `_thrash` treats every touched file as suspect, and it counts the attempt and its fix as two separate touches. So one
+  repaired check plus one follow-up gives 3 touches and the warning.
+- **Matters more now:** v2 runs the check by itself, so a red check followed by a fix is an ordinary turn.
+- **Reproduce:** four stored turns touching the same file: `rejected`, then a fix turn (prompt starts with one of `FIX_HEADS`) `verified`, then a
+  `low` turn with no diff, then `verified`.
