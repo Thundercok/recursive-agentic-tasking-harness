@@ -12,7 +12,7 @@ from rat.commands.table import DEFAULT_HELP, HELP_KEYS, SLASH_COMMANDS
 from rat.picker import fold, fuzzy_match_score
 from rat.ui.theme import _vis_len
 
-TEN = ["/run", "/tree", "/diff", "/undo", "/retry", "/budget", "/model", "/chats", "/settings", "/help"]
+TEN = ["/run", "/tree", "/diff", "/undo", "/retry", "/budget", "/model", "/switch", "/settings", "/help"]
 
 
 def test_the_ten_default_commands_are_listed_and_all_have_handlers():

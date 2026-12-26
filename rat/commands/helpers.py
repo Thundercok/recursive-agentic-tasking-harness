@@ -8,7 +8,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from rat.commands.table import SLASH_COMMANDS
+from rat.commands.table import ALL_COMMANDS, SLASH_COMMANDS
 from rat.session import SessionManager
 from rat.ui import AGENT_MODES, EFFORT_LEVELS, RUNTIME_MODELS
 from rat.style import C_ACCENT, C_MUTED, C_WARN, RESET
@@ -239,10 +239,10 @@ def _arg_choices(cmd: str) -> tuple[str, ...]:
         "/chats": ("archived", "recall", "unarchive", "list", "new"), "/c": ("archived", "recall", "unarchive", "list", "new"),
         "/fix-chat": ("health", "trim", "rewind", "handoff", "plan"), "/env": ("set", "rm", "edit"),
         "/state": ("+rule", "+dec", "+task", "done"), "/p": ("add", "rm"), "/log": ("all",),
-        "/cost": ("backfill", "resets"), "/brainstorm": ("back", "promote"),
+        "/cost": ("backfill", "resets"),
         "/router": ("stats", "order", "shadow", "learned", "fit", "reset"),
         "/ladder": ("big", "small", "off", "top", "ask", "cap", "calls", "forget", "reset"), "/replay": ("prompt", "tools", "diff"),
-        "/help": tuple(c[1:] for c, _ in SLASH_COMMANDS if " " not in c),
+        "/help": tuple(c[1:] for c, _ in ALL_COMMANDS if " " not in c),
     }.get(cmd, ())
 
 
@@ -270,7 +270,8 @@ def _build_completer():
                 low = text.lower()
                 scored: list[tuple[int, int, str, str]] = []
                 first = {c: i for i, (c, _) in enumerate(DEFAULT_HELP)}  # the ten everyday commands lead the list
-                for idx, (cmd, desc) in enumerate(SLASH_COMMANDS):
+                pool = SLASH_COMMANDS if low == "/" else ALL_COMMANDS
+                for idx, (cmd, desc) in enumerate(pool):
                     idx = first.get(cmd, len(first) + idx)
                     if cmd.startswith(low):
                         scored.append((-30_000, idx, cmd, desc))

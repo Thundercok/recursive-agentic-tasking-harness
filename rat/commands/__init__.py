@@ -21,11 +21,14 @@ from rat.commands.pickers import (
     pin_prompt_slices_async,
     run_doctor_async,
 )
-from rat.commands.table import SLASH_COMMANDS
+from rat.commands.table import ALL_COMMANDS, REMOVED, SLASH_COMMANDS, UNLISTED
 from rat.commands.types import CommandContext, CommandResult
 
 __all__ = [
+    "ALL_COMMANDS",
+    "REMOVED",
     "SLASH_COMMANDS",
+    "UNLISTED",
     "CommandContext",
     "CommandResult",
     "_browse_folders",

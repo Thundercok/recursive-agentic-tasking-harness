@@ -30,8 +30,6 @@ def detect_local_action(prompt: str) -> tuple[str, str] | None:
         return "/diff", "show local git diff (0 tok)"
     if low in ("git push",):
         return "!git push", "run `git push` locally (0 tok)"
-    if low in ("git commit", "commit push", "commit and push", "git commit push"):
-        return "/commit", "draft commit via local Ollama (0 cloud tok)"
     if low in ("pytest", "run pytest", "chạy pytest"):
         return "!.venv/bin/python -m pytest -q tests/test_rat.py", "run pytest locally (0 tok)"
     return None

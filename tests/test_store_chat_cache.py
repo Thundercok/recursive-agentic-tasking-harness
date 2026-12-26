@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from rat import inbox
 from rat.config import WakeupConfig
 from rat.store import SessionTurn, WorkspaceStore
 
@@ -20,7 +19,7 @@ def test_list_chats_caches_by_stat_and_ignores_inbox(tmp_path: Path) -> None:
         SessionTurn("2026-12-21T00:00:00+00:00", "agy-gemini", "hi", "hello", "ok"),
         chat_id=cid,
     )
-    inbox.enqueue(store, proj, cid, "pending msg")
+    (store._chat_file(proj, cid).parent / f"{cid}.inbox.jsonl").write_text('{"prompt":"pending msg"}\n', encoding="utf-8")
 
     first = store.list_chats(proj)
     assert [c.chat_id for c in first] == [cid]

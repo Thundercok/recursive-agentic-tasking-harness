@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from rat.bench import default_bench_agents, format_bench_report, run_bench
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
 from rat.lanes import lane_name
@@ -171,45 +170,4 @@ def _cmd_replay(line: str, ctx: CommandContext) -> CommandResult | None:
 
     if section == "all":
         print(f"  {C_MUTED}inspect full slices: `/replay {idx} prompt` · `/replay {idx} tools` · `/replay {idx} diff`{RESET}")
-    return CommandResult()
-
-
-@command("/bench", args=("/bench",))
-def _cmd_bench(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Race 2+ agents across isolated worktrees and print side-by-side scorecard: `/bench [a,b] <task>`."""
-    rest = line[6:].strip()
-    if not rest:
-        print(f"{C_WARN}  usage: /bench <task>  or  /bench <agent1,agent2> <task>{RESET}")
-        return CommandResult()
-    parts = rest.split(maxsplit=1)
-    if "," in parts[0] and len(parts) == 2:
-        agents = [a.strip() for a in parts[0].split(",") if a.strip()]
-        task = parts[1].strip()
-    else:
-        agents = default_bench_agents(ctx.engine, count=2)
-        task = rest
-    if len(agents) < 2:
-        print(f"{C_WARN}  /bench needs at least 2 available agents (pass `/bench a,b <task>`){RESET}")
-        return CommandResult()
-    from rat.commands.cmd_changes import unknown_agents_note
-
-    if unknown_agents_note(agents):
-        return CommandResult()
-
-    print(f"{C_MUTED}  · benchmarking {', '.join(agents)} in isolated worktrees…{RESET}")
-    try:
-        report = run_bench(ctx.engine, agents, task, ctx.cwd)
-    except Exception as exc:
-        print(f"{C_ERROR}  bench failed: {exc}{RESET}")
-        return CommandResult()
-
-    if report.winner_worktree_path is not None and report.winner_diff.strip():
-        ctx.sessions.set_last_worktree(
-            ctx.cwd,
-            ctx.chat_id,
-            report.winner_worktree_path,
-            report.winner_worktree_branch or "",
-            report.winner_diff,
-        )
-    print(format_bench_report(report))
     return CommandResult()

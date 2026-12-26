@@ -419,7 +419,6 @@ class ExecutionManager:
         self._draining = False
         self._jobs_poller: threading.Thread | None = None
         self._announced_jobs: set[str] = set()
-        self._inbox_targets: set[tuple[Path, str]] = set()
         # Queued messages that start by themselves once their repo is free. Kept in memory only: after a restart an old
         # message waits for the person, like the rest of the queue.
         self._waiting: set[str] = set()
@@ -506,33 +505,6 @@ class ExecutionManager:
                 warn("runtime: finished job %s not delivered", record.get("id"))
         return sent
 
-    def register_inbox_target(self, project_dir: Path, chat_id: str) -> None:
-        """Mark `(project_dir, chat_id)` as owned by this process so its `/send` inbox drains here."""
-        with self._lock:
-            self._inbox_targets.add((project_dir.resolve(), chat_id))
-
-    def deliver_inbox_messages(self) -> int:
-        """Pop and submit at most one pending `/send` inbox message per idle chat owned by this process."""
-        with self._lock:
-            if self._draining:
-                return 0
-            targets = list(self._inbox_targets)
-        from rat import inbox
-        sent = 0
-        for proj, cid in targets:
-            skey = session_key(proj, cid)
-            if self.is_running(skey):
-                continue
-            msg = inbox.pop_next(self.engine.store, proj, cid)
-            if msg is None:
-                continue
-            try:
-                self.submit(proj, cid, inbox.format_incoming(msg))
-                sent += 1
-            except Exception:
-                warn("runtime: inbox message %s not delivered", msg.get("id"))
-        return sent
-
     def start_job_delivery(self) -> None:
         """Poll for finished jobs in the background while this process runs (the shell calls this once)."""
         if self._jobs_poller is not None:
@@ -544,7 +516,6 @@ class ExecutionManager:
                 try:
                     self.announce_started_jobs()
                     self.deliver_finished_jobs()
-                    self.deliver_inbox_messages()
                     self.start_waiting_builds()  # a build in another RAT window does not tell this one when it ends
                 except Exception:
                     warn("runtime: job delivery failed")
@@ -620,7 +591,6 @@ class ExecutionManager:
         skey = session_key(proj, chat_id)
         cfg = config or self.sessions.get_config(proj, chat_id)
         self.engine.store.ensure_chat(proj, chat_id, prompt)
-        self.register_inbox_target(proj, chat_id)
         self.start_job_delivery()  # a turn may start `rat job run`: its result comes back while this process runs
 
         # Auto mode is resolved for real in _start_turn; resolve it here too, to know whether this turn edits.

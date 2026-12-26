@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from rat.commands.cmd_changes import _cmd_steps
-from rat.commands.table import HELP_KEYS, SLASH_COMMANDS
+from rat.commands.table import ALL_COMMANDS, HELP_KEYS, SLASH_COMMANDS
 from rat.ui import dock
 
 READLINE_KEYS = ("c-a", "c-e", "c-p", "c-n", "c-f", "c-g", "c-x")
@@ -48,7 +48,7 @@ def test_ctrl_x_ctrl_e_opens_the_editor_without_sending(tmp_path) -> None:
 
 
 def test_moved_actions_have_slash_commands() -> None:
-    names = {cmd for cmd, _ in SLASH_COMMANDS}
+    names = {cmd for cmd, _ in ALL_COMMANDS}
     assert {"/agent", "/steps", "/p", "/new", "/pin", "/archive", "/ref"} <= names
     help_keys = {key for key, _ in HELP_KEYS}  # plain /help lists its keys in one row now (Phase 5)
     assert not help_keys & {"^A", "^E", "^G", "^N", "^P", "^F", "^X"}

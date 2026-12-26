@@ -84,14 +84,14 @@ def _mistyped(line: str, cwd: Path) -> bool:
     import difflib
 
     from rat.commands.registry import registered_names
-    from rat.commands.table import SLASH_COMMANDS
+    from rat.commands.table import ALL_COMMANDS
 
     word = line.split(maxsplit=1)[0]
     if not word.startswith("/") or word.count("/") != 1 or word.lower() in _AGENT_COMMANDS:
         return False
     if Path(word).exists() or (cwd / word.lstrip("/")).exists():  # "/tmp is full" is a prompt about /tmp
         return False
-    names = sorted({n.split()[0] for n in registered_names() | {c for c, _ in SLASH_COMMANDS} if n.startswith("/")})
+    names = sorted({n.split()[0] for n in registered_names() | {c for c, _ in ALL_COMMANDS} if n.startswith("/")})
     if word.lower() in names:  # "/history 5" said "unknown command /history · did you mean /history?"
         print(f"{C_WARN}  {word} takes no argument{RESET} {C_MUTED}(type {word} alone · /help {word.lstrip('/')}){RESET}")
         return True

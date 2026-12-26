@@ -1214,7 +1214,8 @@ def test_surgical_slicing_ast_symbol_and_line_ranges(tmp_path: Path) -> None:
 def test_local_action_detect_and_repo_scout(tmp_path: Path) -> None:
     from rat.token_diet import detect_local_action, scout_candidate_targets
 
-    assert detect_local_action("commit push")[0] == "/commit"  # type: ignore[index]
+    assert detect_local_action("git status")[0] == "!git status -s"  # type: ignore[index]
+    assert detect_local_action("commit push") is None
     assert detect_local_action("run pytest")[0].startswith("!")  # type: ignore[index]
     assert detect_local_action("explain how routing works") is None
 

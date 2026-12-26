@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from rat.commands import SLASH_COMMANDS, CommandContext, dispatch_command
+from rat.commands import ALL_COMMANDS, SLASH_COMMANDS, CommandContext, dispatch_command
 from rat.commands.registry import find_handler
 from rat.config import WakeupConfig
 from rat.engine import WakeupEngine
@@ -23,8 +23,8 @@ def ctx(tmp_path: Path) -> CommandContext:
     return CommandContext(eng, sm, rt, ShellEventView(eng, sm, rt), Console(), tmp_path, "c1")
 
 
-@pytest.mark.parametrize("line", ["/replay", "/replay 2 diff", "/bench a,b fix it"])
-def test_replay_and_bench_are_commands(line) -> None:
+@pytest.mark.parametrize("line", ["/replay", "/replay 2 diff"])
+def test_replay_is_a_command(line) -> None:
     assert find_handler(line) is not None
 
 
@@ -33,9 +33,9 @@ def test_replay_answers_instead_of_going_to_the_agent(ctx, capsys) -> None:
     assert "nothing to replay" in capsys.readouterr().out
 
 
-def test_help_lists_replay_and_bench() -> None:
-    names = {n for n, _ in SLASH_COMMANDS}
-    assert {"/replay", "/bench"} <= names
+def test_help_lists_replay() -> None:
+    names = {n for n, _ in ALL_COMMANDS}
+    assert "/replay" in names
 
 
 def test_cancel_stops_the_running_turn(ctx, capsys, monkeypatch) -> None:
@@ -93,7 +93,7 @@ def test_history_with_no_runs_says_so(ctx, capsys, line) -> None:
     assert "no runs logged yet" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("line,hint", [("/stauts", "/status"), ("/hepl", "/help"), ("/comit", "/commit"),
+@pytest.mark.parametrize("line,hint", [("/stauts", "/status"), ("/hepl", "/help"), ("/cancle", "/cancel"),
                                         ("/swtich to the other chat", "/switch")])
 def test_a_mistyped_command_is_not_sent_to_the_agent(ctx, capsys, line, hint) -> None:
     res = dispatch_command(line, ctx)

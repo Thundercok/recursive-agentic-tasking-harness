@@ -241,9 +241,9 @@ def test_help_keeps_descriptions_in_one_column(ctx, capsys) -> None:
 
 
 def test_history_help_does_not_say_verified_only() -> None:
-    from rat.commands.table import SLASH_COMMANDS
+    from rat.commands.table import ALL_COMMANDS
 
-    desc = dict(SLASH_COMMANDS)["/history"]
+    desc = dict(ALL_COMMANDS)["/history"]
     assert "verified" not in desc
 
 
@@ -327,39 +327,18 @@ def _git_repo(path: Path) -> None:
     subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "i"], cwd=path, check=True)
 
 
-def test_diff_and_review_show_a_file_that_is_not_utf8(ctx, capsys) -> None:
+def test_diff_shows_a_file_that_is_not_utf8(ctx, capsys) -> None:
     _git_repo(ctx.cwd)
     (ctx.cwd / "a.py").write_bytes(b"x = 'caf\xe9'\n")
     dispatch_command("/diff", ctx)
     out = capsys.readouterr().out
     assert "failed" not in out and "a.py" in out
-    res = dispatch_command("/review", ctx)
-    assert res.inline_prompt and "a.py" in res.inline_prompt
 
 
-def test_commit_and_prdraft_read_a_diff_that_is_not_utf8(ctx, capsys, monkeypatch) -> None:
-    import subprocess
-
-    from rat.commands import cmd_changes
-
-    _git_repo(ctx.cwd)
-    (ctx.cwd / "a.py").write_bytes(b"x = 'caf\xe9'\n")
-    subprocess.run(["git", "add", "a.py"], cwd=ctx.cwd, check=True)
-    monkeypatch.setattr(cmd_changes.shutil, "which", lambda name: None)  # stop before Ollama
-    dispatch_command("/commit", ctx)
-    dispatch_command("/prdraft HEAD~0", ctx)
-    out = capsys.readouterr().out
-    assert "UnicodeDecodeError" not in out and "ollama not found" in out
-
-
-@pytest.mark.parametrize("line", ["/race claude,bogus fix it", "/bench claude,bogus fix it"])
-def test_race_and_bench_reject_an_unknown_agent_before_starting(ctx, capsys, monkeypatch, line) -> None:
-    from rat.commands import cmd_replay
-
+def test_race_rejects_an_unknown_agent_before_starting(ctx, capsys, monkeypatch) -> None:
     started: list[object] = []
     monkeypatch.setattr(ctx.runtime, "submit_race", lambda *a, **k: started.append(a) or True)
-    monkeypatch.setattr(cmd_replay, "run_bench", lambda *a, **k: started.append(a))
-    dispatch_command(line, ctx)
+    dispatch_command("/race claude,bogus fix it", ctx)
     assert not started
     assert "unknown agent bogus" in capsys.readouterr().out
 

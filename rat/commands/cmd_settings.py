@@ -478,12 +478,14 @@ def _cmd_help(line: str, ctx: CommandContext) -> CommandResult | None:
 @command(args=("/help", "/?"))
 def _cmd_help_one(line: str, ctx: CommandContext) -> CommandResult | None:
     """`/help rewind`: that command's line from the table (it used to go to the agent as a prompt)."""
+    from rat.commands.table import ALL_COMMANDS
+
     q = line.split(maxsplit=1)[1].strip().lower()
     if q == "all":
         return _cmd_help_all(line, ctx)
     name = q if q.startswith("/") else "/" + q
-    rows = [(c, d) for c, d in SLASH_COMMANDS if c == name] or [
-        (c, d) for c, d in SLASH_COMMANDS if c.startswith(name) or q in d.lower()]
+    rows = [(c, d) for c, d in ALL_COMMANDS if c == name] or [
+        (c, d) for c, d in ALL_COMMANDS if c.startswith(name) or q in d.lower()]
     if not rows:
         print(f"{C_MUTED}  no command matches `{q}` · /help all lists every command{RESET}")
     for cmd, desc in rows[:12]:
@@ -493,11 +495,13 @@ def _cmd_help_one(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/help all")
 def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
+    from rat.commands.table import UNLISTED
+
     for cmd, desc in SLASH_COMMANDS:
         print(f"  {C_ACCENT}{cmd:<12}{RESET} {C_MUTED}{desc}{RESET}")
-    print(f"{C_MUTED}  !<cmd>       run shell command inline (!git status, !pytest){RESET}")
-    print(f"{C_MUTED}  @file        attach file contents (Tab completes repo files){RESET}")
-    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^X^E $EDITOR · ^J newline · ^A ^E ^P ^N ^F ^G ^X ^T as in your shell{RESET}")
+    print(f"{C_MUTED}  +{len(UNLISTED)} more commands work when typed · /help <word> explains any{RESET}")
+    print(f"{C_MUTED}  !<cmd>       run shell command inline · @file attaches file contents{RESET}")
+    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^X^E $EDITOR · ^J newline{RESET}")
     return CommandResult()
 
 

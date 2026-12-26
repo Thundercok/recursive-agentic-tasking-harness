@@ -37,25 +37,6 @@ def clip_diff(diff: str, limit: int) -> str:
     return diff[:limit] + note + "]"
 
 
-@command("/verify", args=("/verify",))
-def _cmd_verify(line: str, ctx: CommandContext) -> CommandResult | None:
-    q = line[8:].strip()
-    if not q:
-        print(f"{C_WARN}  usage: /verify <question>{RESET}")
-        return CommandResult()
-    try:
-        print(f"{C_MUTED}  · asking Ollama 3 times…{RESET}")
-        best, ep_lbl, ep_note, _ = ctx.engine.execute_slsc_verify(q, ctx.cwd, k=3)
-        if ep_lbl == "verified":
-            print(f"  {C_OK}✓ answers agree{RESET} {C_MUTED}({ep_note} · no quota){RESET}")
-        else:
-            print(f"  {C_WARN}! answers disagree{RESET} {C_MUTED}({ep_note} · ask a cloud agent){RESET}")
-        ctx.console.print(Markdown(best))
-    except Exception as exc:
-        print(f"{C_ERROR}  verify failed: {exc}{RESET}")
-    return CommandResult()
-
-
 @command("/diff", "/d")
 def _cmd_diff(line: str, ctx: CommandContext) -> CommandResult | None:
     store = ctx.engine.store
@@ -341,25 +322,6 @@ def _cmd_allow(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-@command("/review")
-def _cmd_review(line: str, ctx: CommandContext) -> CommandResult | None:
-    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
-    if root is None:
-        print(f"{C_WARN}  /review requires a git repository{RESET}")
-        return CommandResult()
-    diff_txt = review_diff(root)
-    if not diff_txt:
-        print(f"{C_MUTED}  no changes to review{RESET}")
-        return CommandResult()
-    review_prompt = (
-        "Review this git diff concisely for bugs, edge cases, and regressions. "
-        "Bullet points only, max 150 words.\n\n```diff\n"
-        + clip_diff(diff_txt, 12000)
-        + "\n```"
-    )
-    return CommandResult(handled=True, inline_prompt=review_prompt)
-
-
 def _git_out(cwd, *args: str) -> subprocess.CompletedProcess[str]:
     # errors="replace": a Latin-1 file in the diff made /diff, /review and /commit fail with UnicodeDecodeError
     if args and args[0] == "diff":
@@ -398,94 +360,6 @@ def default_base(cwd) -> str:
         if _git_out(cwd, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").returncode == 0:
             return name
     return "main"
-
-
-@command("/prdraft", args=("/prdraft",))
-def _cmd_prdraft(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Draft a PR title and body from the branch's commits vs the base branch, with local Ollama (0 cloud tokens).
-    Prints the draft only; nothing is pushed or opened."""
-    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
-    if root is None:
-        print(f"{C_WARN}  /prdraft requires a git repository{RESET}")
-        return CommandResult()
-    base = line[len("/prdraft"):].strip() or default_base(ctx.cwd)
-    proc = _git_out(ctx.cwd, "diff", f"{base}...HEAD", "--stat", "--patch")
-    diff = proc.stdout.strip()
-    if proc.returncode != 0:
-        print(f"{C_WARN}  can't diff against {base}: {(proc.stderr.strip().splitlines() or ['git failed'])[0]}{RESET}")
-        return CommandResult()
-    if not diff:
-        print(f"{C_MUTED}  no changes against {base}{RESET}")
-        return CommandResult()
-    if not shutil.which("ollama"):
-        print(f"{C_WARN}  ollama not found on PATH{RESET}")
-        return CommandResult()
-    prompt = (
-        "Draft a pull request for this diff. First line: a title under 70 chars, no quotes. "
-        "Then a blank line, then a body with a 2-4 bullet summary of what changed and why. No preamble.\n\n"
-        + clip_diff(diff, 12000)
-    )
-    try:
-        print(f"{C_MUTED}  · drafting PR [ollama]...{RESET}")
-        out = subprocess.run(
-            ["ollama", "run", ctx.engine.cfg.local_model, prompt],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60.0, check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"{C_ERROR}  PR draft failed: {e}{RESET}")
-        return CommandResult()
-    text = out.stdout.strip()
-    if not text:
-        print(f"{C_WARN}  could not draft a PR{RESET}")
-        return CommandResult()
-    print(text)
-    print(f"{C_MUTED}  draft only · nothing pushed or opened{RESET}")
-    return CommandResult()
-
-
-@command("/commit")
-def _cmd_commit(line: str, ctx: CommandContext) -> CommandResult | None:
-    root = git_toplevel(ctx.cwd)  # rat may run in a subfolder of the repo
-    if root is None:
-        print(f"{C_WARN}  /commit requires a git repository{RESET}")
-        return CommandResult()
-    proc = _git_out(ctx.cwd, "diff", "--staged")
-    staged = proc.stdout.strip()
-    if not staged:
-        print(f"{C_MUTED}  nothing staged (use `!git add ...` first){RESET}")
-        return CommandResult()
-    if not shutil.which("ollama"):
-        print(f"{C_WARN}  ollama not found on PATH{RESET}")
-        return CommandResult()
-    msg_prompt = (
-        "Write a single-line conventional git commit message (max 72 chars, no quotes, no preamble) "
-        "for this staged diff:\n\n" + clip_diff(staged, 8000)
-    )
-    try:
-        print(f"{C_MUTED}  · drafting commit [ollama]...{RESET}")
-        draft = subprocess.run(
-            ["ollama", "run", ctx.engine.cfg.local_model, msg_prompt],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=30.0,
-            check=False,
-        )
-        commit_msg = (draft.stdout.strip().splitlines()[0] if draft.stdout.strip() else "").strip("`\"' ")
-        if not commit_msg:
-            print(f"{C_WARN}  could not draft commit message{RESET}")
-            return CommandResult()
-        print(f"  {C_ACCENT}commit:{RESET} {commit_msg}")
-        if input("  Commit with this message? [y/N] ").strip().lower() == "y":
-            res = subprocess.run(["git", "commit", "-m", commit_msg], cwd=str(ctx.cwd), capture_output=True, text=True, check=False)
-            print(f"{C_OK}  ✓ committed{RESET}" if res.returncode == 0 else f"{C_ERROR}  commit failed: {res.stderr.strip()}{RESET}")
-        else:
-            print(f"{C_MUTED}  commit cancelled{RESET}")
-    except KeyboardInterrupt:
-        print(f"\n{C_WARN}  ✕ cancelled commit{RESET}")
-    except Exception as exc:
-        print(f"{C_ERROR}  commit failed: {exc}{RESET}")
-    return CommandResult()
 
 
 @command("/undo", "/u")
@@ -571,24 +445,6 @@ def unknown_agents_note(agents: list[str]) -> bool:
     if bad:
         print(f"{C_WARN}  unknown agent {', '.join(bad)} (known: {', '.join(known)}) · nothing was started{RESET}")
     return bool(bad)
-
-
-SPLIT_LANES = ("claude", "agy-cheap")
-
-
-@command("/split", args=("/split",))
-def _cmd_split(line: str, ctx: CommandContext) -> CommandResult | None:
-    task = line.partition(" ")[2].strip()
-    if not task:
-        print(f"{C_WARN}  usage: /split <task>   ({SPLIT_LANES[0]} plans, {SPLIT_LANES[1]} edits){RESET}")
-        return CommandResult()
-    if ctx.runtime.is_running(session_key(ctx.cwd, ctx.chat_id)):
-        print(f"{C_WARN}  a turn is running · /split again when it ends{RESET}")
-        return CommandResult()
-    print(f"{C_MUTED}  · {SPLIT_LANES[0]} plans, then {SPLIT_LANES[1]} carries it out{RESET}")
-    if ctx.runtime.submit(ctx.cwd, ctx.chat_id, task, split=SPLIT_LANES)[0] == "queued":
-        print(f"{C_MUTED}  · another chat is editing this repo; it starts when that one is done{RESET}")
-    return CommandResult()
 
 
 @command("/steps")

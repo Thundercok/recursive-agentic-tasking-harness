@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from rat.commands import SLASH_COMMANDS, CommandContext, dispatch_command
+from rat.commands import ALL_COMMANDS, CommandContext, dispatch_command
 from rat.commands.registry import find_handler, registered_names
 from rat.config import WakeupConfig
 from rat.engine import WakeupEngine
@@ -27,7 +27,7 @@ def ctx(tmp_path: Path) -> CommandContext:
 
 
 def test_every_help_entry_has_a_handler() -> None:
-    advertised = {name for name, _ in SLASH_COMMANDS} - _HANDLED_ELSEWHERE
+    advertised = {name for name, _ in ALL_COMMANDS} - _HANDLED_ELSEWHERE
     assert advertised - registered_names() == set()
 
 
