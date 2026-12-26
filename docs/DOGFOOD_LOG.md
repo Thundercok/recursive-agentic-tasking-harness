@@ -94,3 +94,12 @@ How it works:
 - **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
 - **What happens:** the task said "Do not commit". The turn ended with a menu "Commit this? 1 Yes, commit now ← recommended", so one key
   press goes against the instruction. Not traced yet: the agent may have written the question itself.
+
+## 008 · The turn token cap stops a normal feature halfway
+
+- **Status:** open
+- **Seen:** 2026-12-27, beauty-ai-consultant
+- **What happens:** 4 of 9 turns stopped at "turn token cap 120,000 reached", three of them before the screens were connected, once with
+  failing tests left behind. Each needed a hand-written "continue", and a new chat re-read the same files.
+- **Pattern:** most of the budget went to reading files before the first edit. The turns that finished had one small, precise task.
+- **Also:** after each stop the chat counted as "repeating itself", and the next message was held behind "recover first?" (see 004).
