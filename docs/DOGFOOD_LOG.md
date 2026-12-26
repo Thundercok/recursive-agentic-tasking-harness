@@ -52,6 +52,9 @@ How it works:
 - **Matters more now:** v2 runs the check by itself, so a red check followed by a fix is an ordinary turn.
 - **Reproduce:** four stored turns touching the same file: `rejected`, then a fix turn (prompt starts with one of `FIX_HEADS`) `verified`, then a
   `low` turn with no diff, then `verified`.
+- **It also blocks work (2026-12-27):** in a second chat the same false alarm put health at 15%, and the next message was held behind a
+  "recover first?" menu until someone picked "Send anyway". That chat had an attempt that hit the step cap and RAT's own continue, not a
+  failed check, so both cases need to count as one turn.
 
 ## 005 · After an automatic continue, true claims are called "unverified"
 
