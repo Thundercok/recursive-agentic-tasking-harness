@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rat import github_ctx, model_ladder, subchat
+from rat import coupling, github_ctx, model_ladder, subchat
 from rat.adapters import adapter_class
 from rat.context_controller import (
     ContextDecision,
@@ -25,6 +25,7 @@ from rat.context_controller import (
 from rat.health import ChatHealth
 from rat.lanes import canonical
 from rat.ledger import render_state_block
+from rat.log import warn
 from rat.log_compressor import estimate_tokens
 from rat.outcomes import RouteDecision, TurnOutcome
 from rat.prompt_cache import (
@@ -301,6 +302,19 @@ def prepare_turn_context(
         if skills_block:
             radar_block = f"{radar_block.strip()}\n\n{skills_block}".strip()
 
+    other_chat = ""
+    if not lean and getattr(state, "assist_mode", True) and os.environ.get("WAKEUP_NO_ASSIST") != "1":
+        told = get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}", state_dir=store.cfg.state_dir) if conv_id else ()
+        mine = [*session_state.files[-8:], *(h.rel_path for h in r_hits)]
+        try:
+            other_chat, news = coupling.note_for_turn(store, workdir, chat_id, topic or prompt, mine, told)
+        except Exception:  # a bonus as well
+            warn("turn context: no note about other chats")
+            other_chat, news = "", []
+        if other_chat:
+            radar_block = f"{radar_block.strip()}\n\n{other_chat}".strip()
+            r_hits = [*r_hits, *news]  # remembered with the radar targets, so the thread is told once
+
     context_prompt = full_prompt
     full_prompt = frame_prompt(
         full_prompt,
@@ -318,7 +332,10 @@ def prepare_turn_context(
         proj_instructions=proj_instructions, eff_bypass=eff_bypass, resumed_thread=resumed_thread,
         resumed_saved=resumed_saved, dedup_history_saved=dedup_history_saved, context_prompt=context_prompt,
         full_prompt=full_prompt, radar_block=radar_block, radar_saved=radar_saved, radar_labels=radar_labels,
-        r_hits=r_hits, breakdown=prompt_breakdown(prompt, context_prompt, radar_block, full_prompt),
+        r_hits=r_hits, breakdown={
+            **prompt_breakdown(prompt, context_prompt, radar_block, full_prompt),
+            **({"other_chat": estimate_tokens(other_chat)} if other_chat else {}),  # part of "radar": marks the turns told
+        },
     )
 
 
