@@ -75,14 +75,17 @@ def _merge_repairs(turns: list[SessionTurn]) -> list[SessionTurn]:
 def _thrash(window: list[SessionTurn], troubled: bool) -> tuple[str, int]:
     """Most-touched file that is really going in circles, and how many turns touched it; ("", 0) if none."""
     touches: dict[str, int] = {}
-    added: dict[str, set[str]] = {}
+    removed: dict[str, set[str]] = {}
     reverted: set[str] = set()
     for t in window:
         for fp, (plus, minus) in _diff_lines(t.diff or "").items():
             touches[fp] = touches.get(fp, 0) + 1
-            if minus & added.get(fp, set()):
+            new, gone = plus - minus, minus - plus  # a line in both only moved
+            back = new & removed.get(fp, set())
+            # At least half of the new lines: a common line inside a larger edit comes back by chance.
+            if back and 2 * len(back) >= len(new):
                 reverted.add(fp)
-            added.setdefault(fp, set()).update(plus)
+            removed.setdefault(fp, set()).update(gone)
     real = {fp: c for fp, c in touches.items() if fp in reverted or troubled}
     if not real:
         return "", 0
@@ -288,8 +291,8 @@ def _evaluate_core(turns: list[SessionTurn], cap: int) -> ChatHealth:
     signal_pct = min(100, int((dialogue_toks / max(1, last_tokens)) * 100)) if last_tokens > 0 else 100
 
     # File edit thrashing across last 4 turns. Touching the same file every turn is normal (notes, a file being
-    # built up step by step); it only counts as going in circles when a later turn takes back lines an earlier
-    # turn added, or the user is correcting / turns are failing.
+    # built up step by step), and so is replacing lines an earlier turn added; it only counts as going in circles when
+    # a later turn brings back lines an earlier turn removed, or the user is correcting / turns are failing.
     thrash_file, thrash_count = _thrash(_merge_repairs(turns[-4:]), recent_corrections >= 1 or recent_failures >= 1)
 
     # Topic shift check: compare the latest turn against the immediately preceding window

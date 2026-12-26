@@ -107,3 +107,31 @@ def test_failed_continue_still_counts() -> None:
             _turn("try another way", "verified", _diff("export three")),
         ], cap=180_000)
         assert h.verifier_flags >= 1 and h.thrash_count == 3 and h.recommended_cmd == "/rewind 1"
+
+
+def test_replacing_lines_an_earlier_turn_added_is_ordinary_work() -> None:
+    h = evaluate_chat_health([
+        _turn("add a limit", "verified", _diff("limit = 30")),
+        _turn("read it from the config", "verified", _diff("limit = config.limit", "limit = 30")),
+        _turn("give it a default", "verified", _diff("limit = config.limit or 30", "limit = config.limit")),
+    ], cap=180_000)
+    assert h.level == "ok" and h.thrash_count == 0, h.reason
+
+
+def test_going_back_to_the_line_before_the_chat_is_thrashing() -> None:
+    h = evaluate_chat_health([
+        _turn("a", "verified", _diff("limit = 30", "limit = 10")),
+        _turn("b", "verified", _diff("limit = 60", "limit = 30")),
+        _turn("c", "verified", _diff("limit = 10", "limit = 60")),
+    ], cap=180_000)
+    assert h.syndrome == "thrashing" and h.thrash_file == "app.py" and h.thrash_count == 3
+
+
+def test_one_old_line_inside_a_larger_edit_is_a_coincidence() -> None:
+    bigger = _diff("return total") + "".join(f"+value_{i} = {i}\n" for i in range(6))
+    h = evaluate_chat_health([
+        _turn("a", "verified", _diff("return total + tax", "return total")),
+        _turn("b", "verified", _diff("name = 1")),
+        _turn("c", "verified", bigger),
+    ], cap=180_000)
+    assert h.thrash_count == 0
