@@ -47,7 +47,9 @@ def _chat_meta_map(store, project_dir: Path) -> dict[str, dict]:
                 "last_agent": meta.last_agent,
                 "last_model": meta.last_model,
             }
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.park: %s", exc, once="rat.park:50")
         pass
     return out
 
@@ -58,7 +60,9 @@ def _dirty_file_count(project_dir: Path) -> int:
     try:
         nf, _, _ = diff_stats(capture_diff(project_dir))
         return int(nf)
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.park: %s", exc, once="rat.park:61")
         return 0
 
 
@@ -70,7 +74,9 @@ def _running_detached_jobs(state_dir: Path) -> list[dict]:
         from rat import jobs
 
         rows = jobs.running(jobs_dir)
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.park: %s", exc, once="rat.park:73")
         return []
     out: list[dict] = []
     for r in rows:

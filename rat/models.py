@@ -86,7 +86,7 @@ def _refresh_agy_cache_bg(cache_file: Path) -> None:
                 encoding="utf-8",
             )
             os.replace(tmp, cache_file)
-    except Exception:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         pass
     finally:
         with _REFRESH_LOCK:
@@ -114,7 +114,7 @@ def get_agy_catalog(state_dir: Path | None = None) -> list[tuple[str, str]]:
                 ts = float(data.get("ts") or 0.0)
                 if cached and (now - ts) < _CACHE_TTL_SECONDS:
                     stale = False
-        except Exception:
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             cached = []
 
     if stale and shutil.which("agy"):
@@ -143,7 +143,7 @@ def list_ollama_models() -> list[str]:
         _OLLAMA_CACHE["ts"] = now
         _OLLAMA_CACHE["models"] = models
         return models
-    except Exception:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return []
 
 

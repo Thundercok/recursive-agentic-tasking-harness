@@ -79,13 +79,15 @@ def _graceful_exit(ctx: CommandContext) -> int:
         parts.append(f"{h.turns}t")
         if h.tokens_exact:
             parts.append(f"{h.remaining_tokens // 1000}k/{h.token_cap // 1000}k")
-    except Exception:
+    except Exception as exc:
+        warn("rat.shell: %s", exc, once="rat.shell:82")
         pass
     try:
         nf, _, _ = diff_stats(capture_diff(ctx.cwd))
         if nf:
             parts.append(f"{nf} files modified")
-    except Exception:
+    except Exception as exc:
+        warn("rat.shell: %s", exc, once="rat.shell:88")
         pass
     try:
         from rat.watcher import get_watch_manager

@@ -136,7 +136,9 @@ def _run_watch_cmd(
         timed_out = True
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.watcher: %s", exc, once="rat.watcher:139")
             proc.kill()
         out, _ = proc.communicate()
     finally:
@@ -209,7 +211,9 @@ class _ProjectWatcher:
         if proc is not None and proc.poll() is None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.watcher: %s", exc, once="rat.watcher:212")
                 proc.kill()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -292,7 +296,9 @@ class _ProjectWatcher:
         if self._halted.is_set():  # /watch off came between the check and the start
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.watcher: %s", exc, once="rat.watcher:295")
                 proc.kill()
 
     def _record_ledger(self, chat_id: str, *, passed: bool, exit_code: int, last_line: str, tail: str, timed_out: bool) -> None:
@@ -315,14 +321,18 @@ class _ProjectWatcher:
                     [StateEvent(turn=turn_n, type="fact", key="watch_failure", value=f"resolved: `{self.cmd}` passed", source="watch")],
                     chat_id=chat_id,
                 )
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.watcher: %s", exc, once="rat.watcher:318")
             pass
 
     def _notify(self) -> None:
         if self.on_change is not None:
             try:
                 self.on_change(self.status())
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.watcher: %s", exc, once="rat.watcher:325")
                 pass
 
     def _loop(self) -> None:

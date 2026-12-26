@@ -193,7 +193,7 @@ def parse_ledger_events_json(raw_text: str, turn: int, source: EventSource = "ol
         return []
     try:
         obj = json.loads(cleaned[start : end + 1])
-    except Exception:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return []
     raw_events = obj.get("events") if isinstance(obj, dict) else None
     if not isinstance(raw_events, list):
@@ -244,7 +244,7 @@ def extract_ollama_events(
         )
         if proc.returncode == 0 and proc.stdout.strip():
             return parse_ledger_events_json(proc.stdout, turn=turn, source="ollama")
-    except Exception:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         pass
     return []
 
@@ -286,7 +286,7 @@ def load_ledger_events(path: Path) -> list[StateEvent]:
             except (TypeError, ValueError):
                 continue
         return out
-    except Exception:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return []
 
 

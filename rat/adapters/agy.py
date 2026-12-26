@@ -60,7 +60,7 @@ def _shorten_path(raw_path: str, workdir: Path) -> str:
         if p.is_relative_to(home):
             return "~/" + str(p.relative_to(home))
         return p.name or raw_path
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError):
         return raw_path
 
 
@@ -74,7 +74,7 @@ def _tool_params(step_update: dict) -> dict:
                 parsed = json.loads(cand)
                 if isinstance(parsed, dict):
                     return parsed
-            except Exception:
+            except (OSError, ValueError, TypeError, KeyError):
                 pass
         elif isinstance(cand, dict):
             return cand

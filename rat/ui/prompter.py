@@ -247,7 +247,9 @@ class TerminalPrompter:
             try:
                 if self.session.app and self.session.app.is_running:
                     loop.call_soon_threadsafe(self.session.app.invalidate)
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.ui.prompter: %s", exc, once="rat.ui.prompter:250")
                 pass
 
         maybe_sync_async(self.engine.store, on_done=_on_quota_synced)
@@ -309,7 +311,9 @@ class TerminalPrompter:
                         app = self.session.app
                         if app and app.is_running:
                             app.invalidate()
-                    except Exception:
+                    except Exception as exc:
+                        from rat.log import warn
+                        warn("rat.ui.prompter: %s", exc, once="rat.ui.prompter:312")
                         pass
                 await asyncio.sleep(0.06)
 

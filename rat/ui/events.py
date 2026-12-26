@@ -99,7 +99,9 @@ class ShellEventView:
             return {}
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:102")
             return {}
         return raw if isinstance(raw, dict) else {}
 
@@ -112,7 +114,9 @@ class ShellEventView:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.task_history, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, path)
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:115")
             pass
 
     def _record_task_attempt(self, ev: TaskEvent) -> None:
@@ -158,7 +162,9 @@ class ShellEventView:
             return {}
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:161")
             return {}
         if not isinstance(raw, dict):
             return {}
@@ -192,7 +198,9 @@ class ShellEventView:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, path)
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:195")
             pass
 
     def _live(self) -> bool:
@@ -207,7 +215,9 @@ class ShellEventView:
         while True:
             try:
                 ev = self.runtime.event_queue.get_nowait()
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.ui.events: %s", exc, once="rat.ui.events:210")
                 break
             had_any = True
             is_active = ev.session_key == active_skey
@@ -345,7 +355,9 @@ class ShellEventView:
     def _on_standby(self, skey: str) -> bool:
         try:
             return skey in self.runtime.chats_with_running_jobs()
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:348")
             return False
 
     def _topic_shift_ask(self, ev: TurnFinishedEvent) -> Ask | None:
@@ -354,7 +366,9 @@ class ShellEventView:
             try:
                 if is_dismissed(ev.project_dir, ev.chat_id):
                     return None
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.ui.events: %s", exc, once="rat.ui.events:357")
                 pass
         store = getattr(self.engine, "store", None)
         assess = getattr(self.engine, "assess_chat_health", None)
@@ -365,7 +379,9 @@ class ShellEventView:
             if not turns:
                 return None
             health = assess(turns)
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.events: %s", exc, once="rat.ui.events:368")
             return None
         if getattr(health, "syndrome", "") != "topic_shift":
             return None

@@ -32,7 +32,7 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
             cd = json.loads(cfg.claude_limits_file.read_text(encoding="utf-8"))
             if isinstance(cd.get("updated_at"), int):
                 claude_age = max(0, now - int(cd["updated_at"]))
-        except Exception:
+        except (OSError, ValueError, TypeError, KeyError):
             pass
 
     floor = cfg.quota_floor_pct

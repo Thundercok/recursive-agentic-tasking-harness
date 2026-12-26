@@ -507,7 +507,9 @@ async def live_view(sess: TreeSession, *, quota: Callable[[], str] | None = None
             tick["quota_at"] = time.time()
             try:
                 tick["quota"] = quota()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.ui.tree_view: %s", exc, once="rat.ui.tree_view:510")
                 tick["quota"] = ""
         if sess.tree is None:
             return ANSI(f" {S.C_MUTED}starting the tree…  (q hides it, ^C cancels){S.RESET}")

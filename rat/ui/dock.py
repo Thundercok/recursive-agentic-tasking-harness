@@ -360,7 +360,9 @@ def _format_toolbar(
         try:
             decision = engine.choose_agent(allow_local_triage=False)
             eff_agent, reason = decision.agent, decision.reason
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.dock: %s", exc, once="rat.ui.dock:363")
             eff_agent = None
     active_pool = quota_pool(eff_agent, model)
     is_local = eff_agent == "ollama"
@@ -532,7 +534,9 @@ def _short_chat_title(engine: WakeupEngine, cwd: Path, chat_id: str, *, turns: l
         return ""
     try:
         raw = getter(cwd, chat_id, turns=turns) or ""
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.ui.dock: %s", exc, once="rat.ui.dock:535")
         return ""
     clean = " ".join(str(raw).split())
     if not clean or clean == chat_id or clean == chat_id[:8]:
@@ -627,13 +631,17 @@ def _pool_quota(engine: WakeupEngine, pool: str) -> tuple[float | None, float | 
     if pool == "claude":
         try:
             h5, d7 = store.read_claude_limits()
-        except Exception:
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.ui.dock: %s", exc, once="rat.ui.dock:630")
             h5, d7 = None, None
         age = store.claude_limits_age()
         return d7, h5, age is not None and age < 600
     try:
         d7, h5 = store.effective_agy_quota(pool)
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.ui.dock: %s", exc, once="rat.ui.dock:636")
         d7, h5 = None, None
     raw = store.read_agy_limits()
     entry = raw.get(pool) if isinstance(raw.get(pool), dict) else {}
@@ -726,7 +734,9 @@ def _recover_text(engine: WakeupEngine, pool: str) -> str:
 
     try:
         rows = build_quota_report(engine.store, engine.cfg)
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.ui.dock: %s", exc, once="rat.ui.dock:729")
         return "recovery unknown"
     p = next((r for r in rows if r.pool == pool), None)
     if p is None or p.recover_in is None:
@@ -740,7 +750,9 @@ def _eta_text(engine: WakeupEngine, pool: str, d7: float | None, h5: float | Non
     try:
         store.record_quota_sample(pool, h5, d7)
         eta = store.quota_eta(pool)
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.ui.dock: %s", exc, once="rat.ui.dock:743")
         return ""
     if eta is None or eta >= 5 * 3600:
         return ""
@@ -839,7 +851,9 @@ def _working_subchats(engine: WakeupEngine, runtime: ExecutionManager | None, cw
             return 0
         prefix = session_key(cwd, "")
         return sum(1 for sn in runtime.snapshots() if sn.session_key.startswith(prefix) and sn.session_key[len(prefix):] in linked)
-    except Exception:  # the dock must never break a repaint
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.ui.dock: %s", exc, once="rat.ui.dock:842")
         return 0
 
 

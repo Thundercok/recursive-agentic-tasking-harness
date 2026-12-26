@@ -97,7 +97,7 @@ class WarmAgySession:
             terminate_process_group(self.proc)
             try:
                 self.proc.wait(timeout=1.5)
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 pass
         lifeline.release(self.proc)
         self.proc = None

@@ -74,7 +74,9 @@ class RatApplication:
                             language=str(event.get("language") or ""),
                             preview_note=str(event.get("preview_note") or ""),
                         )
-                    except Exception:
+                    except Exception as exc:
+                        from rat.log import warn
+                        warn("rat.application: %s", exc, once="rat.application:77")
                         pass
         if request.operation == "single":
             decision = self.engine.choose_agent(prompt=prompt, preferred=request.pinned_agent)

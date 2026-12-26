@@ -212,7 +212,7 @@ class WorkspaceStore(QuotaCache):
             if not isinstance(data, dict):
                 return WakeupState(recent_projects=[], active_chats={}, conversation_ids={})
             return self._parse_state(data)
-        except Exception:
+        except (OSError, ValueError, TypeError):
             try:  # keep the unreadable file so the next save cannot destroy it
                 p.replace(p.with_name(f"{p.name}.corrupt-{int(time.time())}"))
             except OSError:

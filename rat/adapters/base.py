@@ -20,10 +20,10 @@ def terminate_process_group(proc: subprocess.Popen) -> None:
         return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    except Exception:
+    except (OSError, ProcessLookupError):
         try:
             proc.terminate()
-        except Exception:
+        except (OSError, ProcessLookupError):
             return
     deadline = time.monotonic() + 0.25
     while time.monotonic() < deadline:
@@ -33,10 +33,10 @@ def terminate_process_group(proc: subprocess.Popen) -> None:
     if proc.poll() is None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
+        except (OSError, ProcessLookupError):
             try:
                 proc.kill()
-            except Exception:
+            except (OSError, ProcessLookupError):
                 pass
 
 

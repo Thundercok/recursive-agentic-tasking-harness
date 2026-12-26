@@ -426,7 +426,7 @@ def expand_surgical_attachments(
                 note = " (truncated)" if truncated else ""
                 blocks.append(f"--- File: {rel}{note} ---\n{text}")
                 attached.append((p, len(text.splitlines()), truncated))
-        except Exception:
+        except (OSError, ValueError, UnicodeDecodeError):
             continue
 
     if not blocks:

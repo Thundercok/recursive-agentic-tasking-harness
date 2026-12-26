@@ -141,7 +141,7 @@ def finish(proc: subprocess.Popen, timeout: float, cancel_event: threading.Event
                     continue
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
-                except Exception:
+                except (OSError, ProcessLookupError):
                     proc.kill()
                 out, _ = proc.communicate()
                 break

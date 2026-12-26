@@ -654,7 +654,9 @@ async def inline_agent_palette_async(
 
             try:
                 quota_lines[pair] = selected_quota_line(engine, *pair)
-            except Exception:
+            except Exception as exc:
+                from rat.log import warn
+                warn("rat.picker: %s", exc, once="rat.picker:657")
                 quota_lines[pair] = ""
         return quota_lines[pair]
 

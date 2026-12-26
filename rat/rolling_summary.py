@@ -38,7 +38,7 @@ def _fold_with_ollama(prev: str, aged, local_model: str, timeout: float) -> str:
             ["ollama", "run", local_model, prompt],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return ""
     out = proc.stdout.strip()
     return out if proc.returncode == 0 and len(out) >= 20 else ""

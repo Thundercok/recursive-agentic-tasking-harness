@@ -229,7 +229,7 @@ def _index_py_file(workdir: Path, rel: str, p: Path) -> _IndexedPyFile | None:
         src = p.read_text(encoding="utf-8", errors="ignore")
         lines = src.splitlines()
         tree = ast.parse(src)
-    except Exception:
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
         return None
 
     syms: list[_PySymbolInfo] = []
@@ -347,7 +347,7 @@ def _git_dirty_hunks(workdir: Path) -> dict[str, list[tuple[int, int]]]:
             if proc.returncode == 0:
                 diff_txt = proc.stdout
                 break
-        except Exception:
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
             break
     if not diff_txt:
         return out
@@ -695,7 +695,7 @@ def prewarm_radar_index(workdir: Path) -> None:
                 elif p.is_file():
                     index_multilang_file(workdir, rel, p)
             save_index(workdir)
-        except Exception:  # a warm-up must never bother the shell
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):  # a warm-up must never bother the shell
             pass
 
     threading.Thread(target=_warm, name="radar-prewarm", daemon=True).start()

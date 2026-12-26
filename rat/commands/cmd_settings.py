@@ -211,7 +211,9 @@ def _cmd_ps(line: str, ctx: CommandContext) -> CommandResult | None:
         old_bytes = sum(i.bytes for i in find_old(ctx.engine.cfg.state_dir))
         if old_bytes > 1_000_000_000:
             note += f" · {old_bytes / 1e9:.1f} GB old logs (rat clean)"
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.commands.cmd_settings: %s", exc, once="rat.commands.cmd_settings:214")
         pass
     print(screen("Processes", rows, note=note, hint="/ps stop <pid> ends one" if procs else ""))
     return CommandResult()
@@ -526,7 +528,7 @@ def _cmd_doctor(line: str, ctx: CommandContext) -> CommandResult | None:
     if sub == "rewind":
         return run_registered(f"/rewind {rest}".strip(), ctx)
     if sub in ("handoff", "compact"):
-        return dispatch_command("/handoff", ctx)
+        return run_registered("/handoff", ctx)
     if sub == "plan":
         _set_mode(ctx, "plan")
         return CommandResult()

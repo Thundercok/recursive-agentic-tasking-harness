@@ -511,13 +511,13 @@ def _version() -> str:
         from importlib.metadata import version
 
         return version("rat")
-    except Exception:
+    except (OSError, ValueError, KeyError):
         import tomllib
 
         try:
             data = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
             return str(data["project"]["version"])
-        except Exception:
+        except (OSError, ValueError, KeyError):
             return "unknown"
 
 

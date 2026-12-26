@@ -206,7 +206,7 @@ def _list_python_symbols(py_file: Path) -> list[tuple[str, str]]:
     """Return `(symbol_name, Lstart-end)` pairs for top-level defs/classes and methods."""
     try:
         tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
-    except Exception:
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
         return []
     out: list[tuple[str, str]] = []
     for node in tree.body:
@@ -375,7 +375,7 @@ def _list_ollama_models() -> list[str]:
             if parts and not parts[0].startswith("embedding"):
                 models.append(parts[0])
         return models
-    except Exception:
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
         return []
 
 

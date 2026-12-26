@@ -97,7 +97,7 @@ def _rel_path(raw_p: str, workdir: Path) -> str:
         if p.is_absolute() and p.is_relative_to(workdir.resolve()):
             return str(p.relative_to(workdir.resolve()))
         return raw_p
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return raw_p
 
 
@@ -138,7 +138,7 @@ def _save_claude_limits(ev: dict) -> None:
         snap = claude_usage_from_event(ev)
         if snap:
             save_claude_usage_file(load_config().claude_limits_file, snap)
-    except Exception:
+    except (OSError, ValueError, TypeError):
         pass
 
 

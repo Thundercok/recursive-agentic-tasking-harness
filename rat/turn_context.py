@@ -289,7 +289,9 @@ def prepare_turn_context(
     if not lean and agent != "ollama":
         try:
             gh_block = github_ctx.turn_block(workdir, prompt)
-        except Exception:  # GitHub context is a bonus; never fail a turn over it
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.turn_context: %s", exc, once="rat.turn_context:292")
             gh_block = ""
         if gh_block:
             radar_block = f"{radar_block.strip()}\n\n{gh_block}".strip()
@@ -297,7 +299,9 @@ def prepare_turn_context(
     if not eff_bypass and os.environ.get("RAT_NO_SKILLS") != "1":
         try:
             skills_block = format_skills_block(match_skills(prompt, skills_path_for(workdir)))
-        except Exception:  # learned skills are a bonus; never fail a turn over them
+        except Exception as exc:
+            from rat.log import warn
+            warn("rat.turn_context: %s", exc, once="rat.turn_context:300")
             skills_block = ""
         if skills_block:
             radar_block = f"{radar_block.strip()}\n\n{skills_block}".strip()

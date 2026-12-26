@@ -63,7 +63,9 @@ def _read_json(path: Path) -> dict:
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
-    except Exception:
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.quota_screen: %s", exc, once="rat.quota_screen:66")
         return {}
 
 
@@ -238,5 +240,7 @@ def quota_floor_reason(engine, lane: str, model: str | None = None) -> str:
         reopen = q.d7_reset_in if (q.d7_rem is not None and q.d7_rem < q.floor) else q.h5_reset_in
         when = f", reopens in {fmt_duration(reopen)}" if reopen is not None else ""
         return f"{pool} quota is under the {q.floor}% floor ({left}{when})"
-    except Exception:  # noqa: BLE001 - an unreadable quota file never blocks work
+    except Exception as exc:
+        from rat.log import warn
+        warn("rat.quota_screen: %s", exc, once="rat.quota_screen:241")
         return ""

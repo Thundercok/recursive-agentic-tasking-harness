@@ -161,7 +161,7 @@ class QuotaCache:
         try:
             d = json.loads(self.cfg.claude_limits_file.read_text(encoding="utf-8"))
             return max(0, int(time.time()) - int(d["updated_at"]))
-        except Exception:
+        except (OSError, ValueError, TypeError, KeyError):
             return None
 
     def read_agy_limits(self) -> dict[str, dict[str, int | float]]:
@@ -312,7 +312,7 @@ class QuotaCache:
         # "week used up" reading would stay at 0% for seven days after the real reset.
         try:
             prev = json.loads(self.cfg.claude_limits_file.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError, TypeError, KeyError):
             prev = {}
         if isinstance(prev, dict):
             for key in ("five_hour_resets_at", "seven_day_resets_at"):

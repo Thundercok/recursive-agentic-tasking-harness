@@ -7,6 +7,7 @@ from logging.handlers import RotatingFileHandler
 
 _logger = logging.getLogger("rat")
 _ready = False
+_WARNED_ONCE: set[str] = set()
 
 
 def _setup() -> None:
@@ -22,7 +23,7 @@ def _setup() -> None:
         h = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
         h.setFormatter(fmt)
         _logger.addHandler(h)
-    except Exception:
+    except OSError:
         _logger.addHandler(logging.NullHandler())  # logging must never break a turn
     if os.environ.get("RAT_DEBUG", "").strip() not in ("", "0"):
         s = logging.StreamHandler()
@@ -30,11 +31,15 @@ def _setup() -> None:
         _logger.addHandler(s)
 
 
-def warn(msg: str, *args: object, exc: bool = True) -> None:
+def warn(msg: str, *args: object, exc: bool = True, once: str = "") -> None:
     """Record a swallowed failure with traceback. Never raises."""
+    if once:
+        if once in _WARNED_ONCE:
+            return
+        _WARNED_ONCE.add(once)
     try:
         if not _ready:
             _setup()
         _logger.warning(msg, *args, exc_info=exc)
-    except Exception:
+    except (OSError, ValueError, TypeError):
         pass

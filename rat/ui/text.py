@@ -48,7 +48,7 @@ def _read_git_branch(cwd: Path) -> str:
             if p == p.parent or p == home:
                 break
             p = p.parent
-    except Exception:
+    except OSError:
         pass
     return ""
 
