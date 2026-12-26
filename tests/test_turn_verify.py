@@ -15,7 +15,7 @@ from rat.adapters.base import AgentResult
 from rat.config import WakeupConfig
 from rat.outcomes import TurnOutcome
 from rat.store import WorkspaceStore
-from rat.verifier import CheckResult, VerificationReport, failing_lines, failing_name
+from rat.verifier import CheckResult, VerificationReport, failing_lines, failing_name, run_check
 from rat.worktree import snapshot_tree
 
 
@@ -239,6 +239,9 @@ def test_a_result_is_kept_for_the_files_it_judged(store, repo) -> None:
     ("test a::b ... FAILED\nok", {"test a::b ... FAILED"}),
     (" × src/a.test.ts > adds 12ms", {"× src/a.test.ts > adds"}),
     ("make: *** [test] Error 1", set()),
+    ("not ok 12 - adds 5ms\n    not ok 1 - inner\nok 13 - fine\n# not ok 9 - printed", {"not ok - adds 5ms", "not ok - inner"}),
+    ("not ok 2 - later # TODO\nnot ok 3 - off # SKIP why\nnot ok 4 - has \\# TODO in it", {"not ok - has \\# TODO in it"}),
+    ("not ok 1 - same\nnot ok 5 - same", {"not ok - same", "not ok - same (2)"}),
 ])
 def test_failing_lines_leave_out_the_time(tail, want) -> None:
     assert failing_lines(tail) == want
@@ -247,7 +250,7 @@ def test_failing_lines_leave_out_the_time(tail, want) -> None:
 @pytest.mark.parametrize("line, want", [
     ("FAILED tests/a.py::x[a b] - assert 1", "tests/a.py::x[a b]"), ("FAIL: test_x (a.T.test_x)", "test_x (a.T.test_x)"),
     ("--- FAIL: TestX", "TestX"), ("test a::b ... FAILED", "a::b"), ("× src/a.test.ts > adds", "src/a.test.ts > adds"),
-    ("AssertionError", "AssertionError"),
+    ("AssertionError", "AssertionError"), ("not ok - parses a - b", "parses a - b"),
 ])
 def test_the_name_in_a_failing_line(line, want) -> None:
     assert failing_name(line) == want
@@ -337,3 +340,68 @@ def test_a_found_check_that_was_red_already_is_not_blamed_on_the_turn(store, rep
     monkeypatch.setattr(turn_verify, "check_old_code", lambda _w, _s, cmd, *a, **k: CheckResult(cmd, 1, seconds, red))
     out = _verify(store, repo, _outcome(), before=_changed_since(repo))
     assert (out.verdict.status == "rejected") is blamed
+
+
+# ── a check that was red already, when the failing tests are far above the end of its output ─────────────────────────
+
+BUN_EXIT = 'error: script "test" exited with code 1'
+
+
+def _prints(repo: Path, *lines: str) -> None:
+    (repo / "out.txt").write_text("\n".join(lines) + "\n")
+
+
+def _red_turns(store, repo, first: list[str], second: list[str]) -> TurnOutcome:
+    """A red turn that leaves the check printing `first`, then the outcome of one that makes it print `second`."""
+    store.set_check_cmd(repo, "cat out.txt; exit 1")
+    before = snapshot_tree(repo)
+    _prints(repo, *first)
+    assert _verify(store, repo, _outcome(), before=before).check_note == ""
+    before = snapshot_tree(repo)
+    assert store.check_on_tree(repo, "cat out.txt; exit 1", before)["in_copy"] is False
+    _prints(repo, *second)
+    (repo / "a.txt").write_text("two\n")
+    return _verify(store, repo, _outcome(), before=before)
+
+
+REST = [f"# line {n}" for n in range(40)] + [BUN_EXIT]
+
+
+def test_a_new_failure_is_not_hidden_by_an_old_one_far_above_the_end(store, repo) -> None:
+    out = _red_turns(store, repo, ["not ok 1 - old", "ok 2 - sum", *REST], ["not ok 1 - old", "not ok 2 - sum", *REST])
+    assert out.verdict.status == "rejected" and out.check is not None
+
+
+def test_an_old_failure_far_above_the_end_is_not_blamed_on_the_turn(store, repo) -> None:
+    out = _red_turns(store, repo, ["not ok 1 - old", *REST], ["ok 1 - new", "not ok 2 - old", *REST])
+    assert out.verdict.status == "low" and out.check_note == "the check already failed before this turn: old"
+
+
+def test_a_result_kept_without_its_failing_tests_is_not_compared(store, repo) -> None:
+    """An older RAT kept only the end of the output, where the failing tests may be missing."""
+    store.save_last_check(repo, CheckResult("t", 1, 1.0, "x"), "tree1")
+    f = store._project_dir(repo) / "last_check.json"
+    kept = json.loads(f.read_text())
+    del kept["trees"]["tree1"]["failing"]
+    f.write_text(json.dumps(kept))
+    assert store.check_on_tree(repo, "t", "tree1") is None
+
+
+def test_a_logged_error_far_above_the_end_names_no_test(tmp_path) -> None:
+    logged = run_check("echo 'ERROR: no route'; echo 'ERROR 12:01 lost'; echo '--- FAIL: TestX (0.02s)'; seq 40; exit 1", tmp_path)
+    assert logged.failing_tests == {"--- FAIL: TestX"}
+
+
+@pytest.mark.parametrize("end", [
+    BUN_EXIT, "make: *** [Makefile:2: test] Error 1", "npm error code 1", "error Command failed with exit code 1.",
+    " ELIFECYCLE  Command failed with exit code 1.",
+])
+@pytest.mark.parametrize("first, second, status", [
+    ("a.ts(1,2): error TS1: x", "b.ts(3,4): error TS2: y", "rejected"),
+    ("a.ts(1,2): error TS1: x", "a.ts(1,2): error TS1: x", "low"),
+    ("$ tsc", "$ tsc", "rejected"),  # nothing says what failed
+])
+def test_the_runners_exit_message_does_not_make_two_failures_the_same(store, repo, end, first, second, status) -> None:
+    out = _red_turns(store, repo, [first, end], [second, end])
+    assert out.verdict.status == status
+    assert status == "rejected" or out.check_note.endswith(first)

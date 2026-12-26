@@ -12,7 +12,7 @@ from rat.outcomes import OLD_RED, TurnOutcome
 from rat.proof import check_old_code
 from rat.rules import RulesError, hits_in_diff, load_rules, project_prefix
 from rat.store import WorkspaceStore
-from rat.verifier import CheckResult, apply_check, failing_lines, failing_name, last_line, run_check
+from rat.verifier import CheckResult, apply_check, failing_name, run_check, telling_line
 from rat.worktree import diff_between, repo_toplevel, snapshot_tree
 
 SLOW_CHECK_SECONDS = 120.0  # a check that took longer in each of its last five runs is not run after every turn
@@ -31,12 +31,15 @@ def _old_failure(store: WorkspaceStore, workdir: Path, start: str, check: CheckR
             before = store.check_on_tree(workdir, check.cmd, start)
     if before is None or before["exit_code"] == 0:
         return ""
-    then, now = failing_lines(before["tail"]), failing_lines(check.tail)
+    then, now = set(before["failing"]), check.failing_tests
     if now:
         return failing_name(min(now)) if now <= then else ""
     # No test is named. In the same folder the same last line will do; a clean copy may fail for a reason of its own.
-    same = not then and not before["in_copy"] and last_line(before["tail"]) == check.last_line
-    return check.last_line or check.cmd if same else ""
+    # The script runner's own exit message is the same for every failure: alone it says nothing.
+    line = telling_line(check.tail)
+    if then or before["in_copy"] or telling_line(before["tail"]) != line or (check.last_line and not line):
+        return ""
+    return line or check.cmd
 
 
 def _cannot_run(check: CheckResult) -> bool:

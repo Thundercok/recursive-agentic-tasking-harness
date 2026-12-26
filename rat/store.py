@@ -511,7 +511,8 @@ class WorkspaceStore(QuotaCache):
         trees = dict(last.get("trees") or {})
         if tree and not check.timed_out:
             trees.pop(tree, None)
-            trees[tree] = {"cmd": check.cmd, "exit_code": check.exit_code, "tail": check.tail, "in_copy": in_copy}
+            trees[tree] = {"cmd": check.cmd, "exit_code": check.exit_code, "tail": check.tail,
+                           "failing": sorted(check.failing_tests), "in_copy": in_copy}
         return dict(list(trees.items())[-10:])
 
     def save_start_check(self, project_dir: Path, check, tree: str) -> None:
@@ -521,9 +522,10 @@ class WorkspaceStore(QuotaCache):
         atomic_write_json(f, {**last, "trees": self._with_tree(last, check, tree, in_copy=True)})
 
     def check_on_tree(self, project_dir: Path, cmd: str, tree: str) -> dict | None:
-        """The kept result of `cmd` on exactly the files of the snapshot `tree`, or None."""
+        """The kept result of `cmd` on exactly the files of the snapshot `tree`, or None.
+        One kept by an older RAT, without its failing tests, is not used."""
         kept = ((self.load_last_check(project_dir) or {}).get("trees") or {}).get(tree)
-        return kept if kept and kept.get("cmd") == cmd else None
+        return kept if kept and kept.get("cmd") == cmd and "failing" in kept else None
 
     def load_last_check(self, project_dir: Path) -> dict | None:
         try:

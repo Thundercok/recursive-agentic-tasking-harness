@@ -9,7 +9,7 @@ How it works:
 
 ## 001 · A test that was already red hides a new failure
 
-- **Status:** open
+- **Status:** fixed on branch `huy/fix-masked-failure-7501f3`, not merged yet
 - **Seen:** 2026-12-26, agent-p, RAT at `96e86179`
 - **What happens:** the project check is red before a turn. The turn breaks another test. RAT says "the check already failed before
   this turn" and gives `low`, not `rejected`.
