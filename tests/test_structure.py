@@ -38,3 +38,24 @@ def test_a_failing_dock_frame_warns_once(tmp_path: Path, monkeypatch) -> None:
     dock._invalidate_toolbar_cache()
     dock._format_toolbar(eng, "claude", "c1", project_dir=tmp_path, sessions=sm)
     assert len([c for c in calls if "dock" in c]) == 1
+
+
+ALLOWED_LONG: dict[str, int] = {
+    "picker.inline_agent_palette_async": 251,
+    "token_diet_radar.scout_candidate_targets": 242,
+    "token_diet_surgical.expand_surgical_attachments": 232,
+    "turn_context.prepare_turn_context": 201,
+    "picker._build_select_app": 180,
+    "runtime.run_turn": 167,
+    "health._evaluate_core": 165,
+    "log_compressor.compress_tool_output": 160,
+    "shell._assist_and_submit_async": 159,
+}
+
+
+def test_long_functions_only_shrink() -> None:
+    actual = long_functions(ROOT)
+    extra = set(actual) - set(ALLOWED_LONG)
+    assert not extra, f"new functions over 150 lines: {sorted(extra)}"
+    grew = {k: (actual[k], ALLOWED_LONG[k]) for k in actual if actual[k] > ALLOWED_LONG[k]}
+    assert not grew, f"long functions grew: {grew}"
