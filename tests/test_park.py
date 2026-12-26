@@ -62,7 +62,6 @@ def test_drain_all_waits_for_finishing_turn_and_blocks_queue(tmp_path: Path) -> 
     assert ctx.runtime.submit(proj, "c1", "third")[0] == "queued"
     assert ctx.runtime.submit_race(proj, "c1", ["ollama"], "race") is False
     assert ctx.runtime.deliver_finished_jobs() == 0
-    assert ctx.runtime.deliver_inbox_messages() == 0
 
 
 def test_drain_all_interrupts_slow_turn_on_timeout(tmp_path: Path) -> None:

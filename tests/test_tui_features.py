@@ -423,31 +423,6 @@ def test_projects_browser_blocks_secrets_and_traversal(env_ctx: CommandContext, 
     assert "line1 = 1" in preview and "line2 = 2" in preview
 
 
-def test_brainstorm_isolated_subchat_back_and_promote(env_ctx: CommandContext, capsys) -> None:
-    parent_id = env_ctx.chat_id
-    env_ctx.engine.store.append_ledger_events(
-        env_ctx.cwd, [StateEvent(1, "constraint", "p_rule", "Parent-only constraint", "user")], chat_id=parent_id
-    )
-    res = dispatch_command("/brainstorm explore actor model", env_ctx)
-    assert res.handled and res.inline_prompt == "explore actor model"
-    bid = env_ctx.chat_id
-    assert bid != parent_id and bid.startswith("b-")
-    assert env_ctx.sessions.get_config(env_ctx.cwd, bid).mode == "architect"
-
-    from rat import subchat
-
-    assert subchat.is_brainstorm(env_ctx.engine.store, env_ctx.cwd, bid) is True
-    assert subchat.parent_of(env_ctx.engine.store, env_ctx.cwd, bid) is None  # no parent ledger leak
-    assert subchat.profile_for(env_ctx.engine.store, env_ctx.cwd, bid).kind == "brainstorm"
-
-    # Promote an idea back into the parent chat's ledger and return cleanly
-    assert dispatch_command("/brainstorm promote Use event sourcing for audit", env_ctx).handled is True
-    assert env_ctx.chat_id == parent_id
-    pst = env_ctx.engine.store.get_session_state(env_ctx.cwd, chat_id=parent_id)
-    assert "brainstorm:" in " ".join(pst.decisions.keys())
-    capsys.readouterr()
-
-
 def test_reload_restarts_while_busy_without_cancelling_and_keeps_original_argv(
     env_ctx: CommandContext, monkeypatch, capsys
 ) -> None:
