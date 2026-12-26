@@ -6,6 +6,8 @@ intent.py (local vs repo), prompting.py (what a turn sends), probe.py (installed
 """
 from __future__ import annotations
 
+import time
+
 import os
 import threading
 import uuid
@@ -210,6 +212,9 @@ class WakeupEngine:
             # `snapshot_hint` is the chat turn's own snapshot of this same folder, taken moments ago: reuse it
             # rather than add/write-tree the whole repo a second time before the agent starts.
             snap_before = (snapshot_hint or snapshot_tree(run_dir)) if wt is None else None
+            meta = dict(call_meta or {})
+            t0 = meta.pop("turn_started_mono", None)
+            overhead_ms = max(0, round((time.monotonic() - float(t0)) * 1000)) if t0 is not None else None
             res, cache_read_tok = turn_adapter.call_adapter(
                 self.warm_pool, adp, agent, prompt, run_dir, b, warm_key=warm_key, effort=effort, mode=mode,
                 lean_mode=lean_mode, conv_id=eff_conv_id, on_delta=on_delta, base_ctx_tokens=base_ctx_tokens,
@@ -232,8 +237,8 @@ class WakeupEngine:
                 self.cfg, self.store, task_id=task_id, agent=agent, prompt=prompt,
                 workdir=record_workdir or workdir,  # a /tree step runs in its own worktree: record it by its project
                 res=res,
-                verdict=verdict, resp_text=resp_text, budget=b, eff_model=eff_model, meta=dict(call_meta or {}),
-                effort=effort,
+                verdict=verdict, resp_text=resp_text, budget=b, eff_model=eff_model, meta=meta,
+                effort=effort, overhead_ms=overhead_ms,
             )
 
             # Never silently discard generated changes in an isolated worktree.

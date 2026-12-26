@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
+from rat.config import load_config
+from rat.jsonio import atomic_write_json
 from rat.pastes import strip_pasted
 from rat.multilang_slicer import (
+    _INDEX_CACHE,
+    CodeSymbolInfo,
+    IndexedCodeFile,
     enclosing_code_symbol,
     index_multilang_file,
 )
@@ -50,6 +58,150 @@ def _extract_query_terms(prompt: str) -> tuple[set[str], set[str]]:
             plain_keywords.add(low)
 
     return explicit_code_terms, plain_keywords
+
+
+_AST_DIRTY: set[str] = set()
+
+
+def _radar_index_path(workdir: Path, state_dir: Path | None = None) -> Path:
+    base = state_dir if state_dir is not None else load_config().state_dir
+    resolved = workdir.resolve()
+    digest = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:8]
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{resolved.name}_{digest}")
+    return base / "radar" / f"{slug}.json"
+
+
+def load_index(workdir: Path, state_dir: Path | None = None) -> int:
+    """Load cached per-file AST and multilang symbol entries from `<state_dir>/radar/<slug>.json`."""
+    fp = _radar_index_path(workdir, state_dir)
+    if not fp.is_file():
+        return 0
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    wkey = str(workdir)
+    loaded = 0
+    py_map = data.get("py")
+    if isinstance(py_map, dict):
+        for rel, row in py_map.items():
+            if not isinstance(row, dict):
+                continue
+            p = workdir / rel
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if row.get("mtime_ns") != st.st_mtime_ns or row.get("size") != st.st_size:
+                continue
+            syms = tuple(
+                _PySymbolInfo(
+                    qualname=str(s["q"]),
+                    short_name=str(s["s"]),
+                    start_line=int(s["a"]),
+                    end_line=int(s["b"]),
+                    signature=str(s["g"]),
+                    segs=frozenset(s.get("sg") or ()),
+                    doc_words=frozenset(s.get("dw") or ()),
+                    callees=frozenset(s.get("cl") or ()),
+                )
+                for s in row.get("syms") or ()
+                if isinstance(s, dict)
+            )
+            _AST_INDEX_CACHE[(wkey, rel)] = _IndexedPyFile(
+                mtime_ns=int(row["mtime_ns"]),
+                size=int(row["size"]),
+                line_count=int(row.get("lines") or 0),
+                total_toks=int(row.get("toks") or 0),
+                symbols=syms,
+            )
+            loaded += 1
+    ml_map = data.get("ml")
+    if isinstance(ml_map, dict):
+        for rel, row in ml_map.items():
+            if not isinstance(row, dict):
+                continue
+            p = workdir / rel
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if row.get("mtime_ns") != st.st_mtime_ns or row.get("size") != st.st_size:
+                continue
+            syms = tuple(
+                CodeSymbolInfo(
+                    qualname=str(s["q"]),
+                    short_name=str(s["s"]),
+                    kind=str(s.get("k") or ""),
+                    start_line=int(s["a"]),
+                    end_line=int(s["b"]),
+                    signature=str(s["g"]),
+                    segs=frozenset(s.get("sg") or ()),
+                    doc_words=frozenset(s.get("dw") or ()),
+                    callees=frozenset(s.get("cl") or ()),
+                )
+                for s in row.get("syms") or ()
+                if isinstance(s, dict)
+            )
+            _INDEX_CACHE[(wkey, rel)] = IndexedCodeFile(
+                language=str(row.get("lang") or ""),
+                mtime_ns=int(row["mtime_ns"]),
+                size=int(row["size"]),
+                line_count=int(row.get("lines") or 0),
+                total_toks=int(row.get("toks") or 0),
+                symbols=syms,
+            )
+            loaded += 1
+    return loaded
+
+
+def save_index(workdir: Path, state_dir: Path | None = None) -> Path | None:
+    """Atomically persist cached AST and multilang symbol entries for `workdir`."""
+    wkey = str(workdir)
+    py_out: dict[str, dict] = {}
+    for (wk, rel), idx in list(_AST_INDEX_CACHE.items()):
+        if wk != wkey:
+            continue
+        py_out[rel] = {
+            "mtime_ns": idx.mtime_ns,
+            "size": idx.size,
+            "lines": idx.line_count,
+            "toks": idx.total_toks,
+            "syms": [
+                {
+                    "q": s.qualname, "s": s.short_name, "a": s.start_line, "b": s.end_line,
+                    "g": s.signature, "sg": sorted(s.segs), "dw": sorted(s.doc_words), "cl": sorted(s.callees),
+                }
+                for s in idx.symbols
+            ],
+        }
+    ml_out: dict[str, dict] = {}
+    for (wk, rel), idx in list(_INDEX_CACHE.items()):
+        if wk != wkey:
+            continue
+        ml_out[rel] = {
+            "lang": idx.language,
+            "mtime_ns": idx.mtime_ns,
+            "size": idx.size,
+            "lines": idx.line_count,
+            "toks": idx.total_toks,
+            "syms": [
+                {
+                    "q": s.qualname, "s": s.short_name, "k": s.kind, "a": s.start_line, "b": s.end_line,
+                    "g": s.signature, "sg": sorted(s.segs), "dw": sorted(s.doc_words), "cl": sorted(s.callees),
+                }
+                for s in idx.symbols
+            ],
+        }
+    fp = _radar_index_path(workdir, state_dir)
+    try:
+        atomic_write_json(fp, {"py": py_out, "ml": ml_out})
+        _AST_DIRTY.discard(wkey)
+        return fp
+    except OSError:
+        return None
 
 
 def _collect_callees(node: ast.AST) -> frozenset[str]:
@@ -249,6 +401,9 @@ def scout_candidate_targets(
     if not explicit_terms and not plain_keywords and not tb_refs and not include_ambient:
         return []
 
+    load_index(workdir)
+    before_py = len(_AST_INDEX_CACHE)
+    before_ml = len(_INDEX_CACHE)
     from concurrent.futures import ThreadPoolExecutor
 
     with ThreadPoolExecutor(max_workers=1) as pool:  # the two git calls are independent; overlap their waits
@@ -462,6 +617,8 @@ def scout_candidate_targets(
                     )
                 )
 
+    if len(_AST_INDEX_CACHE) != before_py or len(_INDEX_CACHE) != before_ml or str(workdir) in _AST_DIRTY:
+        save_index(workdir)
     hits = sorted(by_span.values(), key=lambda h: h.score, reverse=True)
     return hits[:max_hits]
 
@@ -530,12 +687,14 @@ def prewarm_radar_index(workdir: Path) -> None:
 
     def _warm() -> None:
         try:
+            load_index(workdir)
             for rel in _list_scout_files(workdir):
                 p = workdir / rel
                 if p.suffix.lower() == ".py":
                     _index_py_file(workdir, rel, p)
                 elif p.is_file():
                     index_multilang_file(workdir, rel, p)
+            save_index(workdir)
         except Exception:  # a warm-up must never bother the shell
             pass
 

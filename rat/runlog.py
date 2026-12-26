@@ -48,6 +48,7 @@ class RunLogEntry:
     node_id: str = ""  # its node in that tree
     parent_id: str = ""  # that node's parent; "" for the root
     effort: str = ""  # effort level the lane ran at; "" when none was sent, or the row predates this field
+    overhead_ms: int | None = None  # pre-agent overhead on the first call of a turn
 
     def with_timestamp(self) -> RunLogEntry:
         if self.timestamp:
