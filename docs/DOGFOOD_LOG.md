@@ -31,7 +31,7 @@ How it works:
 
 ## 003 · A finished job starts a turn even when its result is out of date
 
-- **Status:** open, small
+- **Status:** open, not small (looked at 2026-12-27, no code changed)
 - **Seen:** 2026-12-26, agent-p, RAT at `96e86179`
 - **What happens:** the agent started lint, tests and build as a `rat job`, then kept editing. The job failed on the half-written code.
   RAT's own check then ran, the fix turn passed and the change was proven. After that the old job result still started a new turn.
@@ -39,6 +39,16 @@ How it works:
   because the agent named files it had changed in the turn before.
 - **Why:** `deliver_finished_jobs` (`rat/runtime.py`) submits every finished job as a turn. It does not know whether files changed after
   the job started, or whether the project check has passed since.
+- **Too early to judge in `deliver_finished_jobs`:** the job ended at 16:45:04, while the first attempt was still running (it ended at
+  16:45:22, its fix at 16:46:53). The result was already waiting in the chat's queue when the check passed. The decision has to be made
+  when the message leaves the queue (`drain_next_queued`), and again for a chat that is idle.
+- **Skipping the turn is not safe:** the message also says "Continue the task", and an agent may have ended its turn to wait for it.
+  RAT cannot tell if work is left. Of 133 delivered jobs on this computer, 15 had edits made after they started. In 4 of those 15 the
+  delivered turn made edits, so skipping would have stopped real work. Only this one job also had a passed check since.
+- **The command and exit code do not settle it:** this job was `npm run lint && npm test && npm run build`, the check is
+  `bun run lint && bun run test`, so the build is not covered. Many jobs end in `| tail`, which gives exit 0 for failing tests.
+- **A safe fix would:** keep the "finished" line, hold the out-of-date result and send it with the next message, and start a turn as today
+  unless the agent said nothing is left to do. That last part needs a new signal from the agent.
 
 ## 004 · "Edits are going in circles" after a check that was fixed and proven
 
