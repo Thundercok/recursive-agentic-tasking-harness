@@ -11,12 +11,14 @@ import queue
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 from rat.turn_spec import TurnSpec, _tail_steer, write_pid_file
 
 
 def main(argv: list[str]) -> int:
+    t0 = time.monotonic()
     spec = TurnSpec.load(Path(argv[0]))
     pid_path = Path(spec.pid_path) if spec.pid_path else None
     if pid_path is not None and not pid_path.exists():  # start_host wrote it already
@@ -31,6 +33,9 @@ def main(argv: list[str]) -> int:
     from rat.runtime import run_turn
     from rat.session import SessionManager, session_key
     from rat.turn_events import EventWriter
+    from rat.turn_log import set_turn_start
+
+    set_turn_start(t0)
 
     if spec.owner_pid:
         jobs.OWNER_PID = spec.owner_pid

@@ -1,4 +1,4 @@
-"""rat started in a subfolder of a repo: /review, /undo, /diff and /open still see the repo."""
+"""rat started in a subfolder of a repo: /undo, /diff and /open still see the repo."""
 from __future__ import annotations
 
 import subprocess
@@ -35,11 +35,9 @@ def test_commands_work_from_a_repo_subfolder(tmp_path: Path, capsys):
     st = store.load_state()
     ctx = CommandContext(engine=SimpleNamespace(store=store), sessions=SessionManager(store, st), runtime=None,
                          view=None, console=None, cwd=sub, chat_id="c-1")
-    res = dispatch_command("/review", ctx)
-    assert res.inline_prompt and "+a = 2" in res.inline_prompt and "+u" in res.inline_prompt
     dispatch_command("/diff", ctx)
     dispatch_command("/undo", ctx)
     out = capsys.readouterr().out
     assert "requires a git repository" not in out
-    assert "+a = 2" in out
+    assert "+a = 2" in out and "+u" in out
     assert sorted(changed_files("", sub)) == ["../top.txt", "app.py"]

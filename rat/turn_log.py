@@ -14,6 +14,20 @@ from rat.store import WorkspaceStore
 from rat.verifier import VerificationReport
 
 
+_TURN_START_MONO: float | None = None
+
+
+def set_turn_start(mono: float) -> None:
+    global _TURN_START_MONO
+    _TURN_START_MONO = mono
+
+
+def consume_turn_start() -> float | None:
+    global _TURN_START_MONO
+    val, _TURN_START_MONO = _TURN_START_MONO, None
+    return val
+
+
 def plain_stdout_fallback(stdout: str) -> str:
     """Return plain stdout as fallback reply text, never raw JSON/NDJSON event streams."""
     text = (stdout or "").strip()

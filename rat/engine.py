@@ -396,6 +396,9 @@ class WakeupEngine:
     ) -> TurnOutcome:
         """One attempt of a turn. In a go-on order RAT writes the prompt: `route_text`, the user's request, stands for
         it where the work is judged (lane, tier, routing log, learned skill), and `saved_as` in the saved turn."""
+        t0 = turn_log.consume_turn_start()
+        if t0 is None and role == "primary":
+            t0 = time.monotonic()
         request = route_text or prompt
         # The "before" snapshot only has to exist before the agent starts, so it runs while the route and prompt
         # are prepared. Nothing in between touches the working tree.
@@ -433,6 +436,8 @@ class WakeupEngine:
         )
         if not use_worktree:
             exec_kw["snapshot_hint"] = snapshot_before
+        if t0 is not None:
+            exec_kw["call_meta"] = {**(exec_kw.get("call_meta") or {}), "turn_started_mono": t0}
         outcome = self.execute_once(**exec_kw)
 
         cancelled = bool(cancel_event is not None and cancel_event.is_set())
