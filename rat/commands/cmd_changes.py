@@ -586,7 +586,8 @@ def _cmd_split(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"{C_WARN}  a turn is running · /split again when it ends{RESET}")
         return CommandResult()
     print(f"{C_MUTED}  · {SPLIT_LANES[0]} plans, then {SPLIT_LANES[1]} carries it out{RESET}")
-    ctx.runtime.submit(ctx.cwd, ctx.chat_id, task, split=SPLIT_LANES)
+    if ctx.runtime.submit(ctx.cwd, ctx.chat_id, task, split=SPLIT_LANES)[0] == "queued":
+        print(f"{C_MUTED}  · another chat is editing this repo; it starts when that one is done{RESET}")
     return CommandResult()
 
 

@@ -612,6 +612,8 @@ def _cmd_queue(line: str, ctx: CommandContext) -> CommandResult | None:
     elif sub == "run":
         if ctx.runtime.drain_next_queued(ctx.cwd, ctx.chat_id):
             print(f"{C_ACCENT}  ▸ started next queued message{RESET}")
+        elif other := ctx.runtime.waiting_for(ctx.cwd, ctx.chat_id):
+            print(f"{C_MUTED}  '{other[:32]}' is editing this repo; the message starts when it is done{RESET}")
         else:
             print(f"{C_MUTED}  nothing to run (queue empty or session already working){RESET}")
     elif sub == "clear":
@@ -687,9 +689,10 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
     agent = subchat.sub_agent(pcfg.agent)
     cfg = replace(pcfg, agent=agent, model=pcfg.model if agent == pcfg.agent else None, effort="low")
     ctx.sessions.set_config(ctx.cwd, sub_id, cfg, as_default=False)
-    ctx.runtime.submit(ctx.cwd, sub_id, subchat.subchat_framing(task), config=cfg)
+    status, _, _ = ctx.runtime.submit(ctx.cwd, sub_id, subchat.subchat_framing(task), config=cfg)
     _invalidate_toolbar_cache()
-    print(f"{C_ACCENT}  ↳ subchat {sub_id} started on {agent or 'auto'} · result lands here · ^O to watch{RESET}")
+    how = "waits for this repo to be free, then runs" if status == "queued" else "started"
+    print(f"{C_ACCENT}  ↳ subchat {sub_id} {how} on {agent or 'auto'} · result lands here · ^O to watch{RESET}")
     return CommandResult()
 
 

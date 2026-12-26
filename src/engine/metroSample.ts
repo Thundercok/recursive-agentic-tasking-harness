@@ -1,0 +1,133 @@
+import type { Line, Task } from './metroLayout';
+
+export interface MetroSampleData {
+  current: string | null;
+  lines: Line[];
+  tasks: Task[];
+}
+
+export const METRO_SAMPLE: MetroSampleData = {
+  current: 't9',
+  lines: [
+    { id: 'tokens', name: 'Tokens', color: '#D85A30' },
+    { id: 'screen', name: 'Screen', color: '#1D9E75' },
+    { id: 'core', name: 'Core', color: '#7F77DD' },
+  ],
+  tasks: [
+    {
+      id: 't1',
+      line: 'tokens',
+      name: 'Cheaper default',
+      date: '2026-01-05',
+      turns: 18,
+      status: 'done',
+      settled: 'The small model runs unless another is picked.',
+      next: '',
+      legs: [{ agent: 'claude', effort: 'low' }],
+    },
+    {
+      id: 't2',
+      line: 'tokens',
+      name: 'Quota in percent',
+      date: '2026-01-08',
+      turns: 42,
+      status: 'done',
+      settled: 'Usage is shown as a share of the weekly quota.',
+      next: '',
+      legs: [
+        { agent: 'agy', effort: 'high' },
+        { agent: 'claude', effort: 'medium' },
+      ],
+    },
+    {
+      id: 't3',
+      line: 'screen',
+      name: 'One line dock',
+      date: '2026-01-06',
+      turns: 30,
+      status: 'done',
+      settled: 'The dock is one line under the prompt.',
+      next: '',
+      legs: [{ agent: 'claude', effort: 'medium' }],
+    },
+    {
+      id: 't4',
+      line: 'screen',
+      name: 'Fast switching',
+      date: '2026-01-09',
+      turns: 12,
+      status: 'open',
+      settled: 'Changing chats no longer reads every file.',
+      next: 'Try it in a real terminal.',
+      legs: [
+        { agent: 'agy', effort: 'low' },
+        { agent: 'claude', effort: 'low' },
+      ],
+    },
+    {
+      id: 't5',
+      line: 'screen',
+      name: 'Open files',
+      date: '2026-01-12',
+      turns: 9,
+      status: 'done',
+      settled: 'File names in answers can be clicked.',
+      next: '',
+      legs: [{ agent: 'codex', effort: 'medium' }],
+    },
+    {
+      id: 't6',
+      line: 'core',
+      name: 'Auto mode',
+      date: '2026-01-05',
+      turns: 22,
+      status: 'done',
+      settled: 'The mode is picked from the request.',
+      next: '',
+      legs: [{ agent: 'claude', effort: 'medium' }],
+    },
+    {
+      id: 't7',
+      line: 'core',
+      name: 'Check runs alone',
+      date: '2026-01-10',
+      turns: 26,
+      status: 'done',
+      settled: 'The project check runs after each code change.',
+      next: '',
+      legs: [{ agent: 'claude', effort: 'high' }],
+    },
+    {
+      id: 't8',
+      line: 'core',
+      name: 'Safe exit',
+      date: '2026-01-13',
+      turns: 60,
+      status: 'stuck',
+      stuck_on: 'install test',
+      settled: 'Leaving saves every open chat.',
+      next: 'Find why the install test fails.',
+      legs: [
+        { agent: 'agy', effort: 'high' },
+        { agent: 'claude', effort: 'low' },
+      ],
+    },
+    {
+      id: 't9',
+      line: 'core',
+      name: 'Install test',
+      date: '2026-01-14',
+      turns: 140,
+      status: 'stuck',
+      stuck_on: 'install test',
+      settled: 'The failure was there before the last change.',
+      next: 'Read the full output of the failing step.',
+      legs: [
+        { agent: 'claude', effort: 'low' },
+        { agent: 'agy', effort: 'high' },
+        { agent: 'codex', effort: 'medium' },
+        { agent: 'claude', effort: 'medium' },
+      ],
+    },
+  ],
+};

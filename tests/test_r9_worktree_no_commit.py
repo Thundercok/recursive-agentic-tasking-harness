@@ -22,7 +22,7 @@ def test_worktree_in_a_repo_without_commits_explains_itself(tmp_path: Path):
         create_worktree(tmp_path, "t1")
 
 
-def test_second_build_chat_runs_unisolated_when_the_repo_has_no_commit(tmp_path: Path):
+def test_second_build_chat_waits_in_a_repo_that_has_no_commit(tmp_path: Path):
     proj = tmp_path / "p"
     proj.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
@@ -40,9 +40,9 @@ def test_second_build_chat_runs_unisolated_when_the_repo_has_no_commit(tmp_path:
     m.application.execute = fake_execute
     cfg = SessionConfig(mode="build")
     m.submit(proj, "c1", "edit a", config=cfg)
-    m.submit(proj, "c2", "edit b", config=cfg)
+    assert m.submit(proj, "c2", "edit b", config=cfg)[0] == "queued"
+    release.set()
     end = time.monotonic() + 5
     while len(seen) < 2 and time.monotonic() < end:
         time.sleep(0.02)
-    release.set()
     assert seen == {"c1": False, "c2": False}

@@ -60,7 +60,8 @@ Where a task runs:
 - `rat run` does not run the project check or hooks; shell turns do.
 - `rat run` stops a task after `--timeout`; the message says so and how to give it longer.
 - In the shell, `/ps` lists working chats and the processes rat started.
-- In the shell, turns edit the project folder directly; a build turn moves to a worktree only while another turn is running in the same repo.
+- In the shell, turns edit the project folder directly. One build turn at a time per repo: a second one waits in the queue and starts by itself. Turns that only read run at once, and `/bg <prompt>` runs beside the others in its own worktree.
+- When another chat changed a file this turn is about in the last 24 hours, or a file one import away from it, the agent is told in one line.
 
 ## Settings and files
 

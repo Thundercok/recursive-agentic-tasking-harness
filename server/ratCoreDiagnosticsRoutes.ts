@@ -4,6 +4,7 @@ import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
+import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
 
 export function registerRatCoreDiagnosticsRoutes(
   app: Express,
@@ -399,8 +400,40 @@ export function registerRatCoreDiagnosticsRoutes(
       res.status(500).json({ ok: false, error: result.reason });
       return;
     }
-    const data = result.data as { ok: boolean; missing?: boolean };
+    const data = result.data as { ok: boolean; missing?: boolean; webManagedRunning?: boolean };
+    if (data.ok && !data.missing) {
+      data.webManagedRunning = defaultTreeRunnerManager.isRunning(id);
+    }
     res.status(data.missing ? 404 : 200).json(data);
+  });
+
+  // A project's open chats, where each is in its turn, and which of them touch the same code. `?project=` is the folder
+  // name or path of a project RAT knows; without it, the project last used in RAT. The shape is the web app's
+  // BoardSession and SessionCoupling.
+  app.get('/api/rat/board', async (req, res) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.board import board, find_project',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'wanted = json.loads(sys.stdin.read() or "{}").get("project") or ""',
+      'store = WorkspaceStore(load_config())',
+      'state = store.load_state()',
+      'found = find_project(state, wanted, Path("."))',
+      'if found is None:',
+      '    print(json.dumps({"available": False, "reason": f"RAT has not worked in a project named {wanted!r}.",',
+      '                      "project": wanted, "sessions": [], "couplings": []}, ensure_ascii=False))',
+      'else:',
+      '    print(json.dumps(board(store, found, state), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { project }, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, project, sessions: [], couplings: [] });
+      return;
+    }
+    res.json(result.data);
   });
 
   // 6. Answer a blocked needs_you question on a saved /tree run

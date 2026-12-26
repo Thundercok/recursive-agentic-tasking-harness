@@ -16,6 +16,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -204,10 +205,15 @@ class CheckResult:
     seconds: float
     tail: str  # last lines of combined stdout/stderr
     timed_out: bool = False
+    failing: tuple[str, ...] = ()  # the failing tests named anywhere in the output, also above the tail
 
     @property
     def passed(self) -> bool:
         return self.exit_code == 0 and not self.timed_out
+
+    @property
+    def failing_tests(self) -> set[str]:
+        return failing_lines(self.tail) | set(self.failing)
 
     @property
     def last_line(self) -> str:
@@ -216,17 +222,40 @@ class CheckResult:
 
 # One failing test as pytest, unittest, go, cargo and vitest or jest print it.
 _FAILING_RE = re.compile(r"^(?:(?:FAILED|ERROR) \S|(?:FAIL|ERROR): \S|--- FAIL: \S|test \S+ \.\.\. FAILED|[×✕] \S)")
+# The ones no log line looks like. The others ("ERROR: no route") count only at the end, where pytest names its tests.
+_FAILING_ANYWHERE_RE = re.compile(r"^(?:FAIL: \S|--- FAIL: \S|test \S+ \.\.\. FAILED|[×✕] \S)")
+# node:test and other TAP. The number shifts when a test is added; a TODO or SKIP is no failure ("\\#" is part of a name).
+_TAP_FAILING_RE = re.compile(r"^not ok \d+(?: -)? (?!.*\s#\s*(?:TODO|SKIP)\b)(\S.*)$", re.IGNORECASE)
+# What a script runner says after any failure: it does not tell one failure from another.
+_RUNNER_LINE_RE = re.compile(
+    r'^(?:\$ |error: script "[^"]*" (?:exited with code|was terminated)|npm (?:ERR!|error)|ELIFECYCLE\b'
+    r"|error Command failed with exit code|info Visit https://yarnpkg\.com|make(?:\[\d+\])?: \*\*\* )"
+)
 _TOOK_RE = re.compile(r"\s+\(?\d+(?:\.\d+)?\s?m?s\)?$")
 
 
-def failing_lines(tail: str) -> set[str]:
-    """The lines of a check's output that name a failing test, without the time it took."""
-    lines = (ln.strip() for ln in tail.splitlines())
-    return {_TOOK_RE.sub("", ln) for ln in lines if _FAILING_RE.match(ln)}
+def failing_lines(text: str, pattern: re.Pattern[str] = _FAILING_RE) -> set[str]:
+    """The lines of a check's output that name a failing test, without the time it took or its TAP number."""
+    found: set[str] = set()
+    tap: Counter[str] = Counter()
+    for ln in map(str.strip, text.splitlines()):
+        if m := _TAP_FAILING_RE.match(ln):
+            tap[m[1]] += 1  # TAP does not say the file, so two tests may share a name
+            found.add(f"not ok - {m[1]}" + (f" ({tap[m[1]]})" if tap[m[1]] > 1 else ""))
+        elif pattern.match(ln):
+            found.add(_TOOK_RE.sub("", ln))
+    return found
+
+
+def telling_line(text: str) -> str:
+    """The last line that says something about the failure itself; "" when only the script runner spoke."""
+    return last_line("\n".join(ln for ln in text.splitlines() if not _RUNNER_LINE_RE.match(ln.strip())))
 
 
 def failing_name(line: str) -> str:
     """The test that a line of `failing_lines` names, without the reason."""
+    if line.startswith("not ok - "):
+        return line.removeprefix("not ok - ")
     name = re.sub(r"^(?:FAILED |ERROR:? |FAIL: |--- FAIL: |test |[×✕] )", "", line)
     return re.sub(r" \.\.\. FAILED$|\s+-\s.*$", "", name)
 
@@ -432,6 +461,7 @@ def run_check(cmd: str, workdir: Path, timeout: float = 300.0, tail_lines: int =
         seconds=round(time.perf_counter() - t0, 2),
         tail=tail,
         timed_out=timed_out,
+        failing=tuple(sorted(failing_lines(out, _FAILING_ANYWHERE_RE))),
     )
 
 

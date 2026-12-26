@@ -60,7 +60,7 @@ def test_sub_command_starts_subchat_with_task_only(tmp_path, monkeypatch):
     submitted: list = []
     ctx = SimpleNamespace(
         engine=SimpleNamespace(store=store), sessions=sessions, cwd=proj, chat_id="c-main",
-        runtime=SimpleNamespace(submit=lambda p, c, prompt, config=None: submitted.append((c, prompt, config))),
+        runtime=SimpleNamespace(submit=lambda p, c, prompt, config=None: submitted.append((c, prompt, config)) or ("started", None, [])),
     )
     _cmd_sub("/sub run the tests", ctx)
     assert ctx.chat_id == "c-main"  # parent stays active

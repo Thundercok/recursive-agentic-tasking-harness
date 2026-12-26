@@ -19,6 +19,7 @@ export const HANDLED_PALETTE_ACTIONS = [
   'select-thread',
   'create-thread',
   'select-lane',
+  'toggle-ui-mode',
   'toggle-stub-mode',
   'run-handoff',
   'run-trim',
@@ -33,6 +34,7 @@ export type PaletteAction =
   | { type: 'select-thread'; conversationId: string }
   | { type: 'create-thread' }
   | { type: 'select-lane'; lane: RatCoreLaneSelection }
+  | { type: 'toggle-ui-mode' }
   | { type: 'toggle-stub-mode' }
   | { type: 'run-handoff' }
   | { type: 'run-trim' }
@@ -113,6 +115,7 @@ export interface BuildPaletteInput {
   pinnedLane: RatCoreLaneSelection;
   status: RatCoreStatus | null;
   stubMode?: boolean;
+  uiMode?: 'author' | 'supervise';
   /** Legacy optional fields kept for call-site compatibility. */
   raceMode?: boolean;
   raceLanes?: string[];
@@ -138,6 +141,18 @@ export function buildPaletteItems(input: BuildPaletteInput): PaletteItem[] {
       subtitle: 'Start a fresh run in the active project',
       keywords: 'new chat run fresh clear reset',
       action: { type: 'create-thread' },
+    },
+    {
+      id: 'act-toggle-ui-mode',
+      group: 'Actions',
+      scope: 'actions',
+      title: input.uiMode === 'supervise' ? 'Switch to Author mode' : 'Switch to Supervise mode',
+      subtitle:
+        input.uiMode === 'supervise'
+          ? 'Desktop layout with docked composer and sidebar'
+          : 'Touch-first layout for monitoring and approvals',
+      keywords: 'supervise author tablet touch mode switch layout',
+      action: { type: 'toggle-ui-mode' },
     },
     {
       id: 'act-toggle-stub-mode',

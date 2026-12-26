@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -49,6 +50,30 @@ class TurnSpec:
 
 def spec_path_for(spec: TurnSpec) -> Path:
     return Path(spec.events_path).with_suffix(".spec.json")
+
+
+def host_of(pid_path: str) -> tuple[int, float]:
+    """(pid, seconds since it started) of a turn's host process; pid 0 when it is not running any more."""
+    from rat.lifeline import start_token
+
+    try:
+        info = json.loads(Path(pid_path).read_text(encoding="utf-8"))
+        pid, token = int(info.get("pid") or 0), str(info.get("token") or "")
+        age = max(0.0, time.time() - float(info.get("started") or time.time()))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0, 0.0
+    return (pid if pid and token and start_token(pid) == token else 0), age
+
+
+def live_turns(turns_dir: Path, wanted=lambda spec: True) -> Iterator[TurnSpec]:
+    """The turns running now that every RAT window started here and `wanted` accepts."""
+    for sp in sorted(turns_dir.glob("*.spec.json")) if turns_dir.is_dir() else ():
+        try:
+            spec = TurnSpec.load(sp)
+        except (OSError, ValueError, TypeError):
+            continue  # it ended just now, or is half written
+        if wanted(spec) and host_of(spec.pid_path)[0]:  # the pid is asked last: that starts `ps`
+            yield spec
 
 
 def start_host(spec: TurnSpec) -> int:

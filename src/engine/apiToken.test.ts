@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  apiFetch,
   installApiToken,
   readStoredApiToken,
   saveApiToken,
@@ -76,4 +77,77 @@ test('installApiToken persists hash token in localStorage across mobile tab relo
   saveApiToken('rotated-456', fakeWin);
   await fakeWin.fetch('/api/rat-core/trees');
   assert.equal(seenToken, 'rotated-456');
+});
+
+test('installApiToken handles getter-only configurable window.fetch without throwing (Safari/WebKit iframe)', async () => {
+  const localStorage = memoryStorage();
+  let seenToken: string | null = null;
+  const rawFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenToken = new Headers(init?.headers).get('X-RAT-Token');
+    return new Response('{}', { status: 200 });
+  }) as typeof globalThis.fetch;
+
+  const fakeWin = {
+    location: {
+      hash: '#token=ipad-token-789',
+      href: 'https://example.test/#token=ipad-token-789',
+      origin: 'https://example.test',
+      pathname: '/',
+      search: '',
+    },
+    history: {
+      replaceState: () => {},
+    },
+    localStorage,
+    sessionStorage: memoryStorage(),
+  } as unknown as TokenWindowLike;
+
+  Object.defineProperty(fakeWin, 'fetch', {
+    get: () => rawFetch,
+    configurable: true,
+    enumerable: true,
+  });
+
+  assert.doesNotThrow(() => installApiToken(fakeWin));
+  await fakeWin.fetch('/api/health');
+  assert.equal(seenToken, 'ipad-token-789');
+});
+
+test('installApiToken does not crash when window.fetch is non-configurable readonly and apiFetch still attaches token', async () => {
+  const localStorage = memoryStorage();
+  let seenToken: string | null = null;
+  const rawFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenToken = new Headers(init?.headers).get('X-RAT-Token');
+    return new Response('{}', { status: 200 });
+  }) as typeof globalThis.fetch;
+
+  const fakeWin = {
+    location: {
+      hash: '#token=frozen-token-999',
+      href: 'https://example.test/#token=frozen-token-999',
+      origin: 'https://example.test',
+      pathname: '/',
+      search: '',
+    },
+    history: {
+      replaceState: () => {
+        throw new Error('SecurityError');
+      },
+    },
+    localStorage,
+    sessionStorage: memoryStorage(),
+  } as unknown as TokenWindowLike;
+
+  Object.defineProperty(fakeWin, 'fetch', {
+    value: rawFetch,
+    writable: false,
+    configurable: false,
+    enumerable: true,
+  });
+
+  assert.doesNotThrow(() => installApiToken(fakeWin));
+  assert.equal(readStoredApiToken(fakeWin), 'frozen-token-999');
+
+  await apiFetch('/api/rat-core/trees', undefined, fakeWin);
+  assert.equal(seenToken, 'frozen-token-999');
 });

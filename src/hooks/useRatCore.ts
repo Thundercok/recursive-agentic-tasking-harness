@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../engine/apiToken';
 import { readJsonBody } from '../engine/httpJson';
 import { describeRunFailure } from './turnExecutionHelpers';
 import {
@@ -135,7 +136,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const refreshStatusAndVitals = useCallback(async () => {
     setLoadingStatus(true);
     try {
-      const statusRes = await fetch('/api/rat-core/status').then((r) => r.json()).catch(() => null);
+      const statusRes = await apiFetch('/api/rat-core/status').then((r) => r.json()).catch(() => null);
       setStatus(normalizeRatCoreStatus(statusRes));
     } finally {
       setLoadingStatus(false);
@@ -145,7 +146,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const refreshHistory = useCallback(async () => {
     setLoadingHistory(true);
     try {
-      const data = await fetch('/api/rat-core/history?limit=30')
+      const data = await apiFetch('/api/rat-core/history?limit=30')
         .then((r) => r.json())
         .catch(() => null);
       setHistory(normalizeRatCoreHistory(data));
@@ -196,7 +197,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       setLoadingRaw(true);
       setRawPreview(null);
       try {
-        const resp = await fetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
+        const resp = await apiFetch(`/api/rat-core/raw?taskId=${encodeURIComponent(taskId)}`);
         const data = (await resp.json()) as RawLogPreview;
         if (rawRequestRef.current === taskId) setRawPreview(data);
       } catch (err) {
@@ -295,7 +296,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
       });
 
       try {
-        const resp = await fetch('/api/rat-core/run/stream', {
+        const resp = await apiFetch('/api/rat-core/run/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: requestBody,
@@ -380,7 +381,7 @@ export function useRatCore(active: boolean): UseRatCoreReturn {
   const runHandoff = useCallback(async (): Promise<RatCoreHandoffResponse> => {
     setRunningHandoff(true);
     try {
-      const resp = await fetch('/api/rat-core/handoff', { method: 'POST' });
+      const resp = await apiFetch('/api/rat-core/handoff', { method: 'POST' });
       const body = await readJsonBody<Partial<RatCoreHandoffResponse>>(resp);
       const data: RatCoreHandoffResponse = {
         ok: Boolean(body?.ok),

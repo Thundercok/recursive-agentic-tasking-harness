@@ -75,4 +75,8 @@ The JSON inside `prototype.html` has this shape. The component only draws what i
 
 ## Not part of this
 
-RAT does not produce this JSON yet. Sorting chats into lines, and joining chats into one task, is RAT's side and is untested.
+RAT does not sort chats into lines or join chats into one task yet, so nothing real fills this JSON.
+
+What RAT does serve is the board of chats: `GET /api/rat/board?project=<folder name>` returns `{ available, project,
+sessions, couplings }`, with `BoardSession` and `SessionCoupling` as the web app defines them in
+`src/engine/workspaceBoard.ts`.
