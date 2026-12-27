@@ -3,9 +3,9 @@
 RAT takes a prompt, picks an agent CLI for it, runs the task and verifies the result. In the shell, when the project check you set with `/check <command>` fails after a turn, the agent gets one more turn to fix it.
 A task can spawn sub-tasks.
 
-- **Route.** A learned router (a bandit) picks a lane per prompt. No fixed pipeline.
+- **Route.** Fixed rules pick the lane (`RAT_ORDER`, quota floors, lane health). A Thompson-sampling bandit (`rat/learned_router.py`) learns from every turn but by default only logs the lane it would have picked (`shadow`); it routes only after `rat router learned` or `RAT_ROUTER=learned`.
 - **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. In a git repo, agents can race in parallel worktrees.
-- **Verify.** A verifier decides which result wins.
+- **Verify.** A rule-based verifier (`rat/verifier.py`) checks the agent's claims against its raw output and the git diff: a test-pass claim needs a passing test run in the log, a named file must be in the diff, a cited number must appear in the log. `verified` means nothing was contradicted, not that tests ran; tests gate a result only when you set a project check (`/check <command>`, shell turns only). In a race, the best-scored verdict wins.
 - **Track.** Chats are kept per project; quota readings, the run log and the router's stats are kept once for all projects.
 
 Two front ends share the same Python package `rat`:
