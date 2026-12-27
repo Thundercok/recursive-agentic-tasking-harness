@@ -50,6 +50,7 @@ Known limits:
 - **End:** only the project check makes a tree `done`. A failed check gets up to two repairs. A passed check runs again on the old code with the changed tests (`rat/proof.py`): when it passes there too, no test covers the change and the tree ends `unverified`.
 - **Limits:** a dollar cap and a token cap, checked before each call. A lane under the quota floor is replaced by the first healthy cloud lane of `RAT_ORDER`; when there is none, the tree waits or pauses. It never falls back to the local model by itself.
 - **Resume:** the tree is saved after every change. `/tree resume <id>` goes on without repeating finished steps, and is refused while that tree still runs.
+- **Pause and cancel from the Web Desk:** a run in a terminal holds the tree's lock, so the Desk does not edit the tree under it: it leaves a stop request that the run looks for every quarter second, and the run stops and saves the paused or cancelled status itself. A run waiting for a y/N answer in the terminal stops once it is answered.
 
 Known limits:
 
@@ -60,7 +61,7 @@ Known limits:
 
 ## State
 
-Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
+Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise. Among it: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `trees/` (each `/tree`: `<id>.json`, its `<id>.events.jsonl`, the `<id>.lock` a live run holds, and `<id>.stop` while a pause or cancel from the Web Desk waits for that run), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Web Desk
 
@@ -78,7 +79,7 @@ Run the Python suite in one process, as CI does:
 uv sync
 uv run python -m pytest -q
 uv run python tools/gen_config_doc.py --check
-uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811 rat tests
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811,F841,B006,B007,B012,B023,B904 rat tests
 ```
 
 Run Web Desk checks:
