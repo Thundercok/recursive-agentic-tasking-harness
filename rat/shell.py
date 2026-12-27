@@ -29,7 +29,7 @@ from rat.ui.text import diff_stats
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
 from rat.order import parse_order
-from rat.rules import Rule, RulesError, load_rules, save_rules
+from rat.rules import Rule, RulesError, add_rule
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
 from rat.token_diet import build_repo_radar, detect_local_action
@@ -586,9 +586,7 @@ async def _offer_rule(ctx: CommandContext, skey: str) -> None:
     if pick != "keep":
         return
     try:
-        rules = load_rules(ctx.cwd)
-        if rule not in rules:
-            save_rules(ctx.cwd, [*rules, rule])
+        add_rule(ctx.cwd, rule)
     except (RulesError, OSError) as exc:
         print(f"{C_WARN}  rule not saved: {exc}{RESET}")
         return

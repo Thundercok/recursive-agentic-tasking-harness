@@ -3,9 +3,11 @@
 A rule says what must not be added, never what must be there, so it can be judged from the diff alone."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import unicodedata
 from collections.abc import Iterable, Iterator, Sequence
@@ -14,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
+from rat.jsonio import file_lock
 from rat.worktree import _git
 
 MAX_LINE = 500  # a longer line is generated code, and a slow regex could hang the turn on it
@@ -77,6 +80,37 @@ def save_rules(workdir: Path, rules: Sequence[Rule]) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _lock_file(fp: Path) -> Path:
+    """Outside the project: a `.rat/rules.json.lock` would show up in the user's git status."""
+    d = Path(tempfile.gettempdir()) / "rat-locks"
+    d.mkdir(exist_ok=True)
+    return d / (hashlib.sha1(os.path.abspath(fp).encode()).hexdigest()[:16] + ".lock")
+
+
+def add_rule(workdir: Path, rule: Rule) -> bool:
+    """Append `rule` unless it is there already; False when it was. The file is read again under a lock: saving a
+    list read before the agent call and the y/N question lost a rule another shell kept meanwhile."""
+    fp = rules_file(workdir)
+    with file_lock(fp, _lock_file(fp)):
+        rules = load_rules(workdir)
+        if rule in rules:
+            return False
+        save_rules(workdir, [*rules, rule])
+        return True
+
+
+def remove_rule(workdir: Path, rule: Rule) -> bool:
+    """Remove `rule` (by value, not by its place in a list read earlier); False when it is not there."""
+    fp = rules_file(workdir)
+    with file_lock(fp, _lock_file(fp)):
+        rules = load_rules(workdir)
+        if rule not in rules:
+            return False
+        rules.remove(rule)
+        save_rules(workdir, rules)
+        return True
 
 
 def rule_errors(rule: Rule) -> list[str]:

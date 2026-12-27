@@ -132,3 +132,16 @@ def test_a_line_just_under_the_limit_is_quick():
     t = time.monotonic()
     hits_in_diff([Rule("pattern", "**", r"print\(.*,.*,.*\)$", "m")], _diff("a.py", line, "+print(" + "," * 1900))
     assert time.monotonic() - t < 0.3
+
+
+def test_rules_added_at_once_from_many_threads_are_all_kept(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rat.rules import add_rule
+    rules = [Rule("pattern", "**/*.py", rf"\bbad{i}\b", f"no bad{i}") for i in range(24)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        added = list(pool.map(lambda r: add_rule(tmp_path, r), rules))
+    assert all(added)
+    assert sorted(load_rules(tmp_path), key=lambda r: r.match) == sorted(rules, key=lambda r: r.match)
+    assert add_rule(tmp_path, rules[0]) is False  # already there
+    assert not list((tmp_path / ".rat").glob("*.lock")), "a lock file was left in the project"

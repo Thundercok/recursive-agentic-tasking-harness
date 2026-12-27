@@ -127,3 +127,29 @@ def test_without_claude_the_router_picks_the_lane(say):
     eng = Engine(GOOD, lanes=("agy-cheap",))
     assert propose_rule(eng, say.root, DIFF, "no print")[0] == Rule(**GOOD)
     assert eng.calls[0][0] == "agy-cheap" and eng.calls[0][2]["model"] is None
+
+
+def test_a_rule_another_shell_kept_while_this_one_asked_is_not_lost(say, monkeypatch):
+    """/correct read the rules, called the agent and asked y/N, then saved the list it read first: a rule kept by
+    another shell in the meantime was dropped."""
+    other = Rule("import", "**", "os", "no os")
+    real_input = []
+
+    def answer(q=""):
+        save_rules(say.root, [other])  # another shell keeps a rule while this one waits for y/N
+        real_input.append(q)
+        return "y"
+
+    monkeypatch.setattr("builtins.input", answer)
+    _cmd_correct("/correct don't use print", SimpleNamespace(engine=Engine(GOOD), cwd=say.root, chat_id="c"))
+    assert real_input
+    assert load_rules(say.root) == [other, Rule(**GOOD)]
+
+
+def test_rm_removes_the_rule_shown_even_if_another_was_added_before_it(say, monkeypatch):
+    first, second = Rule("import", "**", "os", "no os"), Rule(**GOOD)
+    save_rules(say.root, [first, second])
+    out, _ = say("/correct rm 2", Engine(GOOD))
+    assert "removed" in out and load_rules(say.root) == [first]
+    out, _ = say("/correct rm 1", Engine(GOOD))
+    assert load_rules(say.root) == []

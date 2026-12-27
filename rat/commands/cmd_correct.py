@@ -9,11 +9,12 @@ from rat.rule_maker import propose_rule
 from rat.rules import (
     Rule,
     RulesError,
+    add_rule,
     hits_in_diff,
     hits_in_project,
     load_rules,
     project_prefix,
-    save_rules,
+    remove_rule,
 )
 from rat.style import C_ACCENT, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
 
@@ -34,8 +35,15 @@ def _remove(rules: list[Rule], number: str, cwd: Path) -> None:
     if not number.isdigit() or not 1 <= int(number) <= len(rules):
         print(f"{C_WARN}  " + (f"give a number from 1 to {len(rules)}" if rules else "no rules to remove") + RESET)
         return
-    gone = rules.pop(int(number) - 1)
-    save_rules(cwd, rules)
+    gone = rules[int(number) - 1]
+    try:
+        removed = remove_rule(cwd, gone)
+    except (RulesError, OSError) as exc:
+        print(f"{C_WARN}  rule not removed: {exc}{RESET}")
+        return
+    if not removed:
+        print(f"{C_WARN}  that rule is gone already{RESET}")
+        return
     print(f"{C_OK}  removed:{RESET} {_row(gone)}")
 
 
@@ -75,6 +83,10 @@ def _cmd_correct(line: str, ctx: CommandContext) -> CommandResult | None:
     if input("  Keep this rule? [y/N] ").strip().lower() != "y":
         print(f"{C_MUTED}  not kept{RESET}")
         return CommandResult()
-    save_rules(ctx.cwd, [*rules, rule])
+    try:
+        add_rule(ctx.cwd, rule)
+    except (RulesError, OSError) as exc:
+        print(f"{C_WARN}  rule not saved: {exc}{RESET}")
+        return CommandResult()
     print(f"{C_OK}  kept{RESET} {C_MUTED}in .rat/rules.json · checked on every later turn{RESET}")
     return CommandResult()
