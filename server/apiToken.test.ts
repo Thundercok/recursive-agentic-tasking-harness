@@ -32,3 +32,14 @@ test('start-up notice warns off loopback without a token, and says how to open t
   assert.match(on, /#token=<RAT_API_TOKEN>/);
   assert.ok(!on.includes('s3cret'));
 });
+
+test('the server refuses to start off loopback with no token, unless RAT_ALLOW_NO_TOKEN=1', async () => {
+  const { openBindRefusal } = await import('./apiToken.ts');
+  assert.equal(openBindRefusal('127.0.0.1', '', {}), null);
+  assert.equal(openBindRefusal('::1', '', {}), null);
+  assert.equal(openBindRefusal('0.0.0.0', 's3cret', {}), null);
+  const refused = openBindRefusal('0.0.0.0', '', {});
+  assert.match(refused ?? '', /^HOST=0\.0\.0\.0 with no RAT_API_TOKEN/);
+  assert.match(refused ?? '', /RAT_ALLOW_NO_TOKEN=1/);
+  assert.equal(openBindRefusal('0.0.0.0', '', { RAT_ALLOW_NO_TOKEN: '1' }), null);
+});

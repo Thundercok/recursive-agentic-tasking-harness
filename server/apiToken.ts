@@ -62,3 +62,18 @@ export function exposureNotice(host: string, token: string, url: string): string
     'Set RAT_API_TOKEN to a long random value, or unset HOST to stay on 127.0.0.1.'
   );
 }
+
+/**
+ * Why the server must not start: off loopback with no token, anyone who can reach the port can run agents and edit
+ * files (on Cloud Run, K_SERVICE binds 0.0.0.0 and the Host check allows every name). RAT_ALLOW_NO_TOKEN=1 starts it
+ * anyway, with the warning.
+ */
+export function openBindRefusal(
+  host: string,
+  token: string,
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  const notice = exposureNotice(host, token, '');
+  if (!notice.startsWith('warning') || env.RAT_ALLOW_NO_TOKEN?.trim() === '1') return null;
+  return `${notice.replace(/^warning: /, '')} Set RAT_ALLOW_NO_TOKEN=1 to start anyway.`;
+}

@@ -58,6 +58,7 @@ WHAT = {
                            "Default `70`.",
     "RAT_API_TOKEN": "Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the "
                      "desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback.",
+    "RAT_ALLOW_NO_TOKEN": "Web Desk: `1` starts the server off loopback with no `RAT_API_TOKEN` (it refuses otherwise).",
     "RAT_STUB_MODE": "Web Desk: `1` answers with simulated replies, no agent CLI or API key needed.",
     "RAT_PYTHON_BIN": "Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`.",
     "RAT_CLI_ENTRY": "Web Desk: a different rat entry point to run instead of `-m rat`.",

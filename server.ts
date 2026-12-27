@@ -18,7 +18,7 @@ import {
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
-import { apiTokenFromEnv, apiTokenGuard, exposureNotice } from './server/apiToken.ts';
+import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -296,6 +296,8 @@ async function startServer() {
   } catch (err) {
     throw new StartupError((err as Error).message);
   }
+  const refusal = openBindRefusal(HOST, apiTokenFromEnv());
+  if (refusal) throw new StartupError(refusal);
   const { app, isProduction } = await createApp();
 
   const server = await listenOrExplain(app, port, HOST);

@@ -7,6 +7,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | Variable | What it does | Read in |
 |:---|:---|:---|
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts`, `tools/start_mobile.sh` |
+| `RAT_ALLOW_NO_TOKEN` | Web Desk: `1` starts the server off loopback with no `RAT_API_TOKEN` (it refuses otherwise). | `server/apiToken.ts` |
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts`, `tools/start_mobile.sh` |
