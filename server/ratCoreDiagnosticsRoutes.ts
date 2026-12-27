@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
+import { secretRefusal } from './secretGuard.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
@@ -481,6 +482,12 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     if (answer.length > 4000) {
       res.status(400).json({ ok: false, error: 'Answer exceeds 4,000 characters.' });
+      return;
+    }
+    // decide and node patch refuse secrets too; the answer is also written to events.jsonl.
+    const secretErr = secretRefusal(answer);
+    if (secretErr) {
+      res.status(400).json({ ok: false, error: secretErr });
       return;
     }
 
