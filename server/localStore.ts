@@ -49,10 +49,12 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
         .slice(0, 24)
     : ['documents', 'notes', 'translate'];
 
-  // Kept as sent: dropping it here meant the work graph lived only in one browser's localStorage.
+  // Kept as sent: dropping it here meant the work graph lived only in one browser's localStorage. The browser
+  // normalizes it (normalizeWorkGraphOverlay); version 2 is a file saved before the overlay became version 3.
   const overlay = obj.workGraphOverlay;
+  const overlayVersion = (overlay as { version?: unknown } | null)?.version;
   const workGraphOverlay =
-    overlay && typeof overlay === 'object' && !Array.isArray(overlay) && (overlay as { version?: unknown }).version === 2
+    overlay && typeof overlay === 'object' && !Array.isArray(overlay) && (overlayVersion === 2 || overlayVersion === 3)
       ? (overlay as Record<string, unknown>)
       : undefined;
 

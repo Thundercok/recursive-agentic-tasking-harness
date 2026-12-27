@@ -118,8 +118,15 @@ export interface NodePosition {
   y: number;
 }
 
+/**
+ * 3 since the work graph got a version of its own. Version 2 is two different shapes: the chat relation overlay
+ * before 7844d2b (addedChats, confirmedEdges, ...; workspaceStore keeps it aside as legacyChatRelationOverlay) and
+ * the first work graph overlay (addedNodes, ...), which normalizeWorkGraphOverlay reads and returns as version 3.
+ */
+export const WORK_GRAPH_OVERLAY_VERSION = 3;
+
 export interface WorkGraphOverlay {
-  version: 2;
+  version: typeof WORK_GRAPH_OVERLAY_VERSION;
   /** When the user last changed it (App stamps it); decides which copy wins when two devices disagree. */
   updatedAt?: string;
   addedNodes: WorkNode[];
@@ -175,7 +182,7 @@ export const WORK_STEP_LABELS: Record<Step, string> = {
 
 export function createEmptyWorkGraphOverlay(): WorkGraphOverlay {
   return {
-    version: 2,
+    version: WORK_GRAPH_OVERLAY_VERSION,
     addedNodes: [],
     addedEdges: [],
     nodePatches: {},
@@ -229,9 +236,10 @@ function normalizePatch(raw: unknown): WorkNodePatch | null {
 export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.version !== 2) return null;
-  // The pre-7844d2b chat relation overlay is "version 2" too; it is not a work graph overlay.
-  if (!('addedNodes' in obj) && ('addedChats' in obj || 'confirmedEdges' in obj)) return null;
+  if (obj.version !== WORK_GRAPH_OVERLAY_VERSION && obj.version !== 2) return null;
+  // Version 2 is also the pre-7844d2b chat relation overlay, which is not a work graph overlay. The interim version 2
+  // work graph overlay has the same fields as version 3 and is read as one.
+  if (obj.version === 2 && !('addedNodes' in obj) && ('addedChats' in obj || 'confirmedEdges' in obj)) return null;
 
   const addedNodes: WorkNode[] = [];
   if (Array.isArray(obj.addedNodes)) {
@@ -295,7 +303,7 @@ export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null
   }
 
   return {
-    version: 2,
+    version: WORK_GRAPH_OVERLAY_VERSION,
     ...(typeof obj.updatedAt === 'string' && obj.updatedAt ? { updatedAt: obj.updatedAt } : {}),
     addedNodes,
     addedEdges,

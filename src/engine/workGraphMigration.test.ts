@@ -163,3 +163,85 @@ test('a stale browser overlay does not overwrite a newer overlay saved on the se
   const { resolved } = reconcileWorkspaceBundles(laptop, server);
   assert.deepEqual(resolved.workGraphOverlay?.positions, phoneOverlay.positions);
 });
+
+// Version 3: the work graph overlay got a version of its own. Version 2 is read from two shapes: the interim work
+// graph overlay (same fields, migrated) and the pre-7844d2b chat relation overlay (never a work graph overlay).
+
+const INTERIM_V2_OVERLAY = {
+  version: 2,
+  updatedAt: '2026-12-20T10:00:00.000Z',
+  addedNodes: [
+    {
+      id: 'n1', repoId: 'repo', title: 'Added step', parentIds: ['root'], summary: 's', status: 'queued', step: 'do',
+      agent: 'claude', files: [{ path: 'a.ts', added: 3, removed: 1 }], updatedMinutesAgo: 5, createdOrder: 0,
+    },
+  ],
+  addedEdges: [{ fromId: 'root', toId: 'n1' }],
+  nodePatches: { root: { title: 'Renamed' } },
+  positions: { n1: { x: 40, y: 80 } },
+};
+
+test('an interim version 2 work graph overlay is read as version 3 with nothing else changed', () => {
+  const out = normalizeWorkGraphOverlay(INTERIM_V2_OVERLAY);
+  assert.ok(out);
+  assert.equal(out.version, 3);
+  assert.deepEqual({ ...out, version: 2 }, INTERIM_V2_OVERLAY);
+  assert.equal(createEmptyWorkGraphOverlay().version, 3);
+});
+
+test('migrating a version 2 overlay is idempotent and survives JSON round trips', () => {
+  const once = normalizeWorkGraphOverlay(INTERIM_V2_OVERLAY);
+  const twice = normalizeWorkGraphOverlay(JSON.parse(JSON.stringify(once)));
+  const thrice = normalizeWorkGraphOverlay(JSON.parse(JSON.stringify(twice)));
+  assert.deepEqual(twice, once);
+  assert.deepEqual(thrice, once);
+});
+
+test('an overlay from a newer Desk (unknown version) is not read as this one', () => {
+  assert.equal(normalizeWorkGraphOverlay({ ...INTERIM_V2_OVERLAY, version: 4 }), null);
+  assert.equal(normalizeWorkGraphOverlay({ ...INTERIM_V2_OVERLAY, version: '3' }), null);
+});
+
+test('localStorage with a version 2 work graph and the old chat relation overlay: load + save + load keeps both', () => {
+  withStorage((storage) => {
+    const snap = createDefaultSnapshot('2026-12-01T00:00:00.000Z');
+    storage.setItem(
+      WORKSPACE_STORAGE_KEY,
+      JSON.stringify({ ...snap, workGraphOverlay: INTERIM_V2_OVERLAY, chatRelationOverlay: LEGACY_OVERLAY })
+    );
+    const first = loadWorkspaceSnapshot();
+    assert.equal(first.workGraphOverlay?.version, 3);
+    saveWorkspaceSnapshot(first);
+    const second = loadWorkspaceSnapshot();
+    assert.deepEqual(second.workGraphOverlay, first.workGraphOverlay);
+    assert.deepEqual(second.legacyChatRelationOverlay, LEGACY_OVERLAY);
+    const raw = JSON.parse(storage.getItem(WORKSPACE_STORAGE_KEY) as string) as Record<string, unknown>;
+    assert.equal((raw.workGraphOverlay as { version: number }).version, 3, 'the saved copy is still version 2');
+  });
+});
+
+test('a version 3 overlay survives the server bundle round trip', () => {
+  const snap = createDefaultSnapshot('2026-12-01T00:00:00.000Z');
+  const overlay = normalizeWorkGraphOverlay(INTERIM_V2_OVERLAY) as WorkGraphOverlay;
+  const bundle = buildWorkspaceBundle({ ...snap, workGraphOverlay: overlay }, [], ['documents'], '2026-12-21T00:00:00.000Z');
+  const back = normalizeWorkspaceBundle(JSON.parse(JSON.stringify(bundle)));
+  assert.ok(back);
+  assert.deepEqual(back.workGraphOverlay, overlay);
+});
+
+test('a server file still holding a version 2 overlay and a browser holding the same one as version 3 agree', () => {
+  const snap = createDefaultSnapshot('2026-12-01T00:00:00.000Z');
+  const serverRaw = {
+    ...buildWorkspaceBundle(snap, [], ['documents'], '2026-12-21T00:00:00.000Z'),
+    workGraphOverlay: INTERIM_V2_OVERLAY,
+  };
+  const server = normalizeWorkspaceBundle(JSON.parse(JSON.stringify(serverRaw)));
+  assert.ok(server);
+  const browser = buildWorkspaceBundle(
+    { ...snap, workGraphOverlay: normalizeWorkGraphOverlay(INTERIM_V2_OVERLAY) as WorkGraphOverlay },
+    [],
+    ['documents']
+  );
+  const { source } = reconcileWorkspaceBundles(browser, server);
+  assert.equal(source, 'server', 'the same overlay in two versions was taken for an offline edit');
+});

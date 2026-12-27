@@ -8,12 +8,12 @@ import { readWorkspaceFile } from './localStore.ts';
 // The Web Desk saves the work graph overlay (node positions, user-added steps and links) in the PUT /api/workspace
 // body (src/engine/workspaceSync.ts buildWorkspaceBundle), but normalizeWorkspacePayload keeps only a fixed list of
 // keys, so the overlay never reaches .rat_workspace.json and another device (phone over Tailscale) never sees it.
-test('the work graph overlay in a saved workspace file is read back', () => {
+for (const version of [2, 3]) test(`the work graph overlay (version ${version}) in a saved workspace file is read back`, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-ws-overlay-'));
   try {
     const file = path.join(dir, '.rat_workspace.json');
     const overlay = {
-      version: 2,
+      version,
       addedNodes: [],
       addedEdges: [{ fromId: 'a', toId: 'b' }],
       nodePatches: {},
