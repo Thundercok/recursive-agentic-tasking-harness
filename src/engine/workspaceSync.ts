@@ -207,9 +207,15 @@ export function mergeOfflineEdits(
     (c) => ts(c.updatedAt) > savedAt && (serverConvIds.has(c.id) || c.messages.length > 0)
   );
   const newerNotes = browser.notes.filter((n) => ts(n.updatedAt) > savedAt);
+  // The overlay's own time, not the bundle's: the browser bundle is stamped "now" when it is built, so it always
+  // looked newer, a stale laptop overlay replaced the phone's on every load, and an unchanged one re-saved each time.
+  const browserOverlay = browser.workGraphOverlay;
+  const serverOverlay = server.workGraphOverlay;
   const browserHasNewerOverlay =
-    hasWorkGraphOverlayChanges(browser.workGraphOverlay) &&
-    (!hasWorkGraphOverlayChanges(server.workGraphOverlay) || ts(browser.updatedAt) > savedAt);
+    hasWorkGraphOverlayChanges(browserOverlay) &&
+    JSON.stringify(browserOverlay) !== JSON.stringify(serverOverlay) &&
+    (!hasWorkGraphOverlayChanges(serverOverlay) ||
+      ts(browserOverlay?.updatedAt) > (ts(serverOverlay?.updatedAt) || savedAt));
   if (newerConvs.length === 0 && newerNotes.length === 0 && !browserHasNewerOverlay) return null;
 
   const convById = new Map(server.conversations.map((c) => [c.id, c]));

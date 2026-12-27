@@ -120,6 +120,8 @@ export interface NodePosition {
 
 export interface WorkGraphOverlay {
   version: 2;
+  /** When the user last changed it (App stamps it); decides which copy wins when two devices disagree. */
+  updatedAt?: string;
   addedNodes: WorkNode[];
   addedEdges: CustomEdge[];
   nodePatches: Record<string, WorkNodePatch>;
@@ -191,41 +193,92 @@ export function hasWorkGraphOverlayChanges(overlay?: WorkGraphOverlay | null): b
   );
 }
 
+const WORK_NODE_STATUSES = new Set<WorkNodeStatus>(['running', 'queued', 'needs_you', 'red', 'proven', 'done']);
+
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+function normalizeFiles(v: unknown): TouchedFileStat[] | null {
+  if (!Array.isArray(v)) return null;
+  return v
+    .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object' && typeof (f as { path?: unknown }).path === 'string')
+    .map((f) => ({
+      path: f.path as string,
+      ...(typeof f.added === 'number' && Number.isFinite(f.added) ? { added: f.added } : {}),
+      ...(typeof f.removed === 'number' && Number.isFinite(f.removed) ? { removed: f.removed } : {}),
+    }));
+}
+
+/** A saved patch with only the fields that have the right type; a wrong one used to reach the view and crash it. */
+function normalizePatch(raw: unknown): WorkNodePatch | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const p = raw as Record<string, unknown>;
+  const out: WorkNodePatch = {};
+  if (typeof p.title === 'string') out.title = p.title;
+  if (typeof p.summary === 'string') out.summary = p.summary;
+  if (typeof p.status === 'string' && WORK_NODE_STATUSES.has(p.status as WorkNodeStatus)) out.status = p.status as WorkNodeStatus;
+  if (typeof p.step === 'string' && (WORK_STEPS as readonly string[]).includes(p.step)) out.step = p.step as Step;
+  if (p.needsYouQuestion === null || typeof p.needsYouQuestion === 'string') out.needsYouQuestion = p.needsYouQuestion;
+  if (typeof p.conversationId === 'string') out.conversationId = p.conversationId;
+  const files = normalizeFiles(p.files);
+  if (files) out.files = files;
+  if (isStringArray(p.parentIds)) out.parentIds = [...p.parentIds];
+  if (typeof p.updatedMinutesAgo === 'number' && Number.isFinite(p.updatedMinutesAgo)) out.updatedMinutesAgo = p.updatedMinutesAgo;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (obj.version !== 2) return null;
+  // The pre-7844d2b chat relation overlay is "version 2" too; it is not a work graph overlay.
+  if (!('addedNodes' in obj) && ('addedChats' in obj || 'confirmedEdges' in obj)) return null;
 
-  const addedNodes: WorkNode[] = Array.isArray(obj.addedNodes)
-    ? obj.addedNodes.filter((n): n is WorkNode => {
-        if (!n || typeof n !== 'object') return false;
-        const rec = n as Record<string, unknown>;
-        return (
-          typeof rec.id === 'string' &&
-          typeof rec.repoId === 'string' &&
-          typeof rec.title === 'string' &&
-          Array.isArray(rec.parentIds)
-        );
-      })
-    : [];
+  const addedNodes: WorkNode[] = [];
+  if (Array.isArray(obj.addedNodes)) {
+    obj.addedNodes.forEach((n, i) => {
+      if (!n || typeof n !== 'object') return;
+      const rec = n as Record<string, unknown>;
+      if (typeof rec.id !== 'string' || typeof rec.repoId !== 'string' || typeof rec.title !== 'string') return;
+      if (!isStringArray(rec.parentIds)) return;
+      // Fill what buildWorkGraphWorkspace and the view read unconditionally (files.map, files.reduce).
+      addedNodes.push({
+        ...(rec as unknown as WorkNode),
+        parentIds: [...rec.parentIds],
+        summary: typeof rec.summary === 'string' ? rec.summary : '',
+        status: WORK_NODE_STATUSES.has(rec.status as WorkNodeStatus) ? (rec.status as WorkNodeStatus) : 'queued',
+        step: (WORK_STEPS as readonly unknown[]).includes(rec.step) ? (rec.step as Step) : 'do',
+        agent: typeof rec.agent === 'string' ? rec.agent : 'claude',
+        files: normalizeFiles(rec.files) ?? [],
+        updatedMinutesAgo:
+          typeof rec.updatedMinutesAgo === 'number' && Number.isFinite(rec.updatedMinutesAgo) ? rec.updatedMinutesAgo : 0,
+        createdOrder: typeof rec.createdOrder === 'number' && Number.isFinite(rec.createdOrder) ? rec.createdOrder : i,
+      });
+    });
+  }
 
   const addedEdges: CustomEdge[] = Array.isArray(obj.addedEdges)
-    ? obj.addedEdges.filter((e): e is CustomEdge => {
-        if (!e || typeof e !== 'object') return false;
-        const rec = e as Record<string, unknown>;
-        return typeof rec.fromId === 'string' && typeof rec.toId === 'string';
-      })
+    ? obj.addedEdges
+        .filter((e): e is CustomEdge => {
+          if (!e || typeof e !== 'object') return false;
+          const rec = e as Record<string, unknown>;
+          return typeof rec.fromId === 'string' && typeof rec.toId === 'string';
+        })
+        .map((e) => ({ fromId: e.fromId, toId: e.toId }))
     : [];
 
-  const nodePatches: Record<string, WorkNodePatch> =
-    obj.nodePatches && typeof obj.nodePatches === 'object' && !Array.isArray(obj.nodePatches)
-      ? (obj.nodePatches as Record<string, WorkNodePatch>)
-      : {};
+  const nodePatches: Record<string, WorkNodePatch> = {};
+  if (obj.nodePatches && typeof obj.nodePatches === 'object' && !Array.isArray(obj.nodePatches)) {
+    for (const [key, val] of Object.entries(obj.nodePatches as Record<string, unknown>)) {
+      const patch = normalizePatch(val);
+      if (patch && key !== '__proto__') nodePatches[key] = patch;
+    }
+  }
 
   const positions: Record<string, NodePosition> = {};
   if (obj.positions && typeof obj.positions === 'object' && !Array.isArray(obj.positions)) {
     for (const [key, val] of Object.entries(obj.positions as Record<string, unknown>)) {
       if (
+        key !== '__proto__' &&
         val &&
         typeof val === 'object' &&
         typeof (val as NodePosition).x === 'number' &&
@@ -243,6 +296,7 @@ export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null
 
   return {
     version: 2,
+    ...(typeof obj.updatedAt === 'string' && obj.updatedAt ? { updatedAt: obj.updatedAt } : {}),
     addedNodes,
     addedEdges,
     nodePatches,

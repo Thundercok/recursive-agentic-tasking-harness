@@ -641,7 +641,7 @@ function RatApp() {
       setWorkspace((prev) =>
         prev.workGraphOverlay === nextOverlay
           ? prev
-          : { ...prev, workGraphOverlay: nextOverlay }
+          : { ...prev, workGraphOverlay: { ...nextOverlay, updatedAt: new Date().toISOString() } }
       );
     },
     [setWorkspace]
