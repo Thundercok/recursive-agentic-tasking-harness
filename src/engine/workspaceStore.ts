@@ -104,6 +104,11 @@ export interface WorkspaceSnapshot {
   activeProjectId: string;
   activeConversationId: string;
   workGraphOverlay?: WorkGraphOverlay;
+  /**
+   * The pre-7844d2b chat relation overlay, kept verbatim. It has no work graph equivalent (chats, fold-backs,
+   * suggestions), and dropping the key erased the user's edits on the first save after the upgrade.
+   */
+  legacyChatRelationOverlay?: unknown;
 }
 
 export const WORKSPACE_STORAGE_KEY = 'rat_workspace_state_v2';
@@ -445,12 +450,17 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
 
     const workGraphOverlay =
       normalizeWorkGraphOverlay(parsed.workGraphOverlay) ?? undefined;
+    const legacy = parsed as { chatRelationOverlay?: unknown; legacyChatRelationOverlay?: unknown };
+    const legacyChatRelationOverlay = legacy.legacyChatRelationOverlay ?? legacy.chatRelationOverlay;
     return {
       projects: parsed.projects,
       conversations: repairInterruptedReplies(parsed.conversations),
       activeProjectId,
       activeConversationId,
       ...(workGraphOverlay ? { workGraphOverlay } : {}),
+      ...(legacyChatRelationOverlay && typeof legacyChatRelationOverlay === 'object'
+        ? { legacyChatRelationOverlay }
+        : {}),
     };
   } catch {
     return createDefaultSnapshot();
