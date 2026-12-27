@@ -532,6 +532,16 @@ export function registerRatCoreTreeRoutes(
       'except FileNotFoundError as exc:',
       '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
       '    raise SystemExit(0)',
+      // runnerManager.isRunning sees only runs this server started; a `rat tree` in a terminal holds the run lock and
+      // saves its own copy of the tree on every event, undoing an edit made here.
+      'from rat.tree import StillRunning, running_lock',
+      '_held = running_lock(cfg.state_dir, t.id)',
+      'try:',
+      '    _held.__enter__()  # released when this process exits',
+      'except StillRunning:',
+      '    print(json.dumps({"ok": False, "busy": True, "error": f"Tree {t.id} is running in another process (rat tree in a terminal?). Pause it first."}))',
+      '    raise SystemExit(0)',
+      't = load_tree(cfg.state_dir, t.id)  # read again under the lock',
       'target = None',
       'for n in [t.root, *t.nodes]:',
       '    if n.id == payload["nodeId"]:',
@@ -584,6 +594,7 @@ export function registerRatCoreTreeRoutes(
       ok: boolean;
       missing?: boolean;
       missingNode?: boolean;
+      busy?: boolean;
       error?: string;
       tree?: unknown;
       events?: unknown[];
@@ -591,6 +602,10 @@ export function registerRatCoreTreeRoutes(
 
     if (!result.ok) {
       res.status(503).json({ ok: false, error: result.reason });
+      return;
+    }
+    if (result.data.busy) {
+      res.status(409).json({ ok: false, error: result.data.error || 'Pause the run before modifying or retrying a step.' });
       return;
     }
     if (result.data.missing || result.data.missingNode) {
