@@ -31,7 +31,7 @@ def git(cwd, *args):
 def repo(tmp_path):
     r = tmp_path / "repo"
     r.mkdir()
-    git(r, "init", "-q")
+    git(r, "init", "-q", "-b", "main")
     git(r, "config", "user.name", "t")
     git(r, "config", "user.email", "t@t")
     (r / "base.txt").write_text("base\n")

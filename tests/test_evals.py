@@ -48,7 +48,8 @@ def test_the_tasks_load_by_tier_with_real_commits():
     assert sorted(t.tier for t in tasks) == ["big"] * 3 + ["easy"] * 4 + ["medium"] * 4 + ["multi"] * 4
     for t in tasks:
         for ref in (t.base, t.fix):
-            subprocess.run(["git", "cat-file", "-e", f"{ref}^{{commit}}"], cwd=REPO, check=True)
+            # In the history, not just on this disk: a rewritten commit stays readable here and nowhere else.
+            subprocess.run(["git", "merge-base", "--is-ancestor", ref, "HEAD"], cwd=REPO, check=True)
         for rel in t.check_files:
             subprocess.run(["git", "cat-file", "-e", f"{t.fix}:{rel}"], cwd=REPO, check=True)
         assert t.fix not in t.prompt and "{python}" in t.check

@@ -25,6 +25,8 @@ jobs:
         python: ["3.11", "3.12"]  # 3.11 is the floor pyproject.toml promises; 3.12 is .python-version
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # evals/tasks name commits of this repo, and a test checks they are in its history
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python }}

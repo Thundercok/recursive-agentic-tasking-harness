@@ -14,7 +14,7 @@ from rat.commands.cmd_changes import _cmd_graph
 from rat.config import WakeupConfig
 from rat.engine import WakeupEngine
 from rat.flow import EDGES, FlowResult, Step
-from rat.outcomes import TurnOutcome
+from rat.outcomes import RouteDecision, TurnOutcome
 from rat.runtime import ActiveRunSnapshot
 from rat.store import WorkspaceStore
 from rat.ui.blocks import format_turn_footer
@@ -199,6 +199,7 @@ def test_a_running_chat_knows_its_node(tmp_path):
         return _out(PROVEN)
 
     eng.execute_chat_turn = turn
+    eng.choose_agent = lambda **_kw: RouteDecision("claude", "t", ())  # also where no agent CLI is installed
     rt.submit(tmp_path, "c1", "go")
     while not isinstance(rt.event_queue.get(timeout=5), TurnFinishedEvent):
         pass
