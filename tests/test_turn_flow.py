@@ -265,7 +265,10 @@ class Repo:
 
 
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path, monkeypatch):
+    # The tests rewrite app.py at the same length within one second. Python's bytecode cache compares only whole seconds
+    # and the length, so on a fast machine the check would run the old app.py.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     return Repo(tmp_path)
 
 
