@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { JSON_VIEW_COMMANDS, MODEL, ROOT_DIR } from './env.ts';
+import { MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { runGroup } from './childGroups.ts';
 import {
@@ -466,9 +466,6 @@ export function registerRatCoreExecutionRoutes(
     }
 
     const cliArgs = [...pythonRunner.baseArgs, ...parsed.argv];
-    if (JSON_VIEW_COMMANDS.has(parsed.command) && !cliArgs.includes('--json')) {
-      cliArgs.push('--json');
-    }
 
     try {
       // Its own process group: a timeout also ends the agent CLIs `rat status` probes.

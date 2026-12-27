@@ -104,10 +104,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
 
   registerStubModeRoutes(app);
 
-  registerLocalStoreRoutes(app, {
-    hasRatCore,
-    runRatCorePython: ratCoreExecutors.runRatCorePython,
-  });
+  registerLocalStoreRoutes(app);
   registerRatCoreRoutes(app, pythonRunner, ratCoreExecutors);
   registerAiRoutes(app, {
     pythonRunner,

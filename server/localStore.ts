@@ -16,15 +16,6 @@ export interface WorkspaceDiskPayload {
   workGraphOverlay?: Record<string, unknown>;
 }
 
-export interface LocalStoreDeps {
-  hasRatCore: boolean;
-  runRatCorePython: <T = Record<string, unknown>>(
-    script: string,
-    stdinPayload?: unknown,
-    timeoutMs?: number
-  ) => Promise<{ ok: true; data: T } | { ok: false; reason: string }>;
-}
-
 const WORKSPACE_STORE_FILE = webStateFile('.rat_workspace.json');
 const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling
 
@@ -140,7 +131,7 @@ function readWorkspaceDisk(): WorkspaceDiskPayload | null {
 }
 
 
-export function registerLocalStoreRoutes(app: Express, deps: LocalStoreDeps): void {
+export function registerLocalStoreRoutes(app: Express): void {
   // Workspace persistence routes
   app.get('/api/workspace', (_req, res) => {
     try {

@@ -103,8 +103,6 @@ export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 // `/rat search`, `dedup`, `tools` and `help` run in the browser (BROWSER_ONLY_COMMANDS in slashCommands.ts).
 export const ALLOWED_RAT_COMMANDS = new Set(['status', 'vitals', 'efficiency', 'history']);
 
-export const JSON_VIEW_COMMANDS = new Set(['runs', 'papers', 'label', 'labels', 'tool', 'tasks']);
-
 export const ALLOWED_RAT_CORE_AGENTS = new Set([
   'agy-claude',
   'agy-gemini',
