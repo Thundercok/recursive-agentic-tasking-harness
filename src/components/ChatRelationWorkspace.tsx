@@ -1,55 +1,26 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  CHAT_EDGE_LABELS,
-  CHAT_ROLE_LABELS,
-  DEFAULT_CHAT_EDGE_VISIBILITY,
-  DEFAULT_CHAT_SCOPE_FILTER,
-  acceptSuggestionInOverlay,
-  addManualRelationEdge,
   buildChatRelationGraph,
   createChatOverlayHistory,
   createEmptyChatRelationOverlay,
-  dismissSuggestionInOverlay,
-  filterChatRelationGraph,
   foldBackChatInOverlay,
   graduateSpinoffInOverlay,
-  groupChatsForFocusBoard,
-  layoutDriftLineageTimeline,
-  layoutGravityDriftMap,
   pushChatOverlayHistory,
   redoChatOverlayHistory,
-  removeRelationEdge,
-  reparentChatInOverlay,
-  setChatRoleInOverlay,
-  setNodeOffsetInOverlay,
   spawnLinkedChatInOverlay,
-  toggleAnchorCollapsedInOverlay,
   toggleQuarantineInOverlay,
   undoChatOverlayHistory,
   type BoardProjectPayload,
-  type ChatEdgeKind,
-  type ChatEdgeVisibility,
-  type ChatLensMode,
   type ChatNode,
   type ChatOverlayHistory,
-  type ChatRelationEdge,
   type ChatRelationOverlay,
-  type ChatRole,
-  type ChatScopeFilter,
-  type SoftSuggestion,
   type SpawnChatSpec,
 } from '../engine/chatRelationGraph';
 import { SAMPLE_CHAT_RELATION_GRAPH } from '../engine/chatRelationSample';
 import type { LineData } from '../engine/line';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
-import { ChatFocusBoard } from './ChatFocusBoard';
-import { ChatGravityCanvas } from './ChatGravityCanvas';
-import {
-  ChatRelationInspector,
-  type ChatInspectorTab,
-} from './ChatRelationInspector';
-import { DriftLineageTimeline } from './DriftLineageTimeline';
-import { RepoSwimlanesView } from './RepoSwimlanesView';
+import { VibeBranchTree, type BranchFocusFilter } from './VibeBranchTree';
+import { VibeLiveChatPane } from './VibeLiveChatPane';
 
 export interface ChatRelationWorkspaceProps {
   lineData: LineData;
@@ -75,12 +46,12 @@ export interface ChatRelationWorkspaceProps {
   ) => ReactNode;
 }
 
-const LENS_TABS: Array<{ id: ChatLensMode; label: string }> = [
-  { id: 'gravity_map', label: 'Map' },
-  { id: 'drift_lineage', label: 'Timeline' },
-  { id: 'repo_swimlanes', label: 'Repos' },
-  { id: 'focus_board', label: 'Board' },
-];
+type MobilePane = 'tree' | 'chat';
+
+interface UndoToastState {
+  message: string;
+  canUndo: boolean;
+}
 
 export function ChatRelationWorkspace({
   lineData,
@@ -91,38 +62,41 @@ export function ChatRelationWorkspace({
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
-  loading,
-  onRefresh,
   onOpenChat,
-  onOpenRuns,
-  onOpenSettings,
   onSpawnConversation,
   onSendPromptToChat,
   onCreateProjectForSpinoff,
   renderPromptInput,
   renderInlineChatComposer,
 }: ChatRelationWorkspaceProps) {
-  const [lens, setLens] = useState<ChatLensMode>('gravity_map');
   const [history, setHistory] = useState<ChatOverlayHistory>(() =>
     createChatOverlayHistory(savedOverlay ?? createEmptyChatRelationOverlay())
   );
-  const [scope, setScope] = useState<ChatScopeFilter>(DEFAULT_CHAT_SCOPE_FILTER);
-  const [edgeVisibility, setEdgeVisibility] = useState<ChatEdgeVisibility>(
-    DEFAULT_CHAT_EDGE_VISIBILITY
-  );
-  const [showAllCrossLinks, setShowAllCrossLinks] = useState(false);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
-  const [selectedChatIds, setSelectedChatIds] = useState<Set<string>>(new Set());
-  const [inspectorTab, setInspectorTab] = useState<ChatInspectorTab>('context');
-  const [openPopover, setOpenPopover] = useState<'none' | 'filters' | 'suggestions'>('none');
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [focusFilter, setFocusFilter] = useState<BranchFocusFilter>('all');
+  const [mobilePane, setMobilePane] = useState<MobilePane>('tree');
+  const [spawnTriggerNonce, setSpawnTriggerNonce] = useState(0);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [toast, setToast] = useState<UndoToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (savedOverlay && savedOverlay !== history.present) {
       setHistory(createChatOverlayHistory(savedOverlay));
     }
   }, [savedOverlay]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((message: string, canUndo = false) => {
+    setToast({ message, canUndo });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
 
   const commitOverlay = useCallback(
     (updater: (prev: ChatRelationOverlay) => ChatRelationOverlay) => {
@@ -139,7 +113,10 @@ export function ChatRelationWorkspace({
   const handleUndo = useCallback(() => {
     setHistory((prev) => {
       const next = undoChatOverlayHistory(prev);
-      if (next !== prev) onChangeOverlay(next.present);
+      if (next !== prev) {
+        onChangeOverlay(next.present);
+        setToast({ message: 'Undid last change.', canUndo: false });
+      }
       return next;
     });
   }, [onChangeOverlay]);
@@ -152,6 +129,7 @@ export function ChatRelationWorkspace({
     });
   }, [onChangeOverlay]);
 
+  // Quiet keyboard shortcuts: Escape closes new-project drawer; Cmd/Ctrl+Z undoes
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -163,9 +141,7 @@ export function ChatRelationWorkspace({
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        setSelectedChatId(null);
-        setSelectedChatIds(new Set());
-        setOpenPopover('none');
+        setNewProjectOpen(false);
         return;
       }
 
@@ -205,12 +181,6 @@ export function ChatRelationWorkspace({
     ]
   );
 
-  const filteredGraph = useMemo(
-    () =>
-      filterChatRelationGraph(fullGraph, scope, overlay.collapsedAnchorIds),
-    [fullGraph, scope, overlay.collapsedAnchorIds]
-  );
-
   const nodeById = useMemo(
     () => new Map(fullGraph.nodes.map((n) => [n.id, n])),
     [fullGraph.nodes]
@@ -221,109 +191,47 @@ export function ChatRelationWorkspace({
     [conversations]
   );
 
-  const selectedChat = selectedChatId ? nodeById.get(selectedChatId) ?? null : null;
-  const selectedConversation = selectedChat?.conversationId
-    ? convById.get(selectedChat.conversationId)
-    : undefined;
-
-  const gravityLayout = useMemo(
-    () => layoutGravityDriftMap(filteredGraph, overlay.nodeOffsets),
-    [filteredGraph, overlay.nodeOffsets]
-  );
-
-  const lineageLayout = useMemo(
-    () => layoutDriftLineageTimeline(filteredGraph),
-    [filteredGraph]
-  );
-
-  const focusColumns = useMemo(
-    () => groupChatsForFocusBoard(filteredGraph),
-    [filteredGraph]
-  );
-
-  const allRepos = useMemo(
-    () => Array.from(new Set(fullGraph.nodes.map((n) => n.repoId))).sort(),
+  const anchors = useMemo(
+    () =>
+      fullGraph.nodes
+        .filter((n) => n.role === 'anchor')
+        .sort((a, b) => Number(Boolean(a.originAnchorId)) - Number(Boolean(b.originAnchorId))),
     [fullGraph.nodes]
   );
 
-  const activeFilterCount =
-    (scope.repoId ? 1 : 0) +
-    (scope.roleFilter !== 'all' ? 1 : 0) +
-    (scope.hideMargin ? 1 : 0) +
-    (scope.query.trim() ? 1 : 0) +
-    (showAllCrossLinks ? 1 : 0);
+  const resolvedChat = useMemo(() => {
+    if (selectedChatId) {
+      const found = nodeById.get(selectedChatId);
+      if (found) return found;
+    }
+    return anchors[0] ?? fullGraph.nodes[0] ?? null;
+  }, [selectedChatId, nodeById, anchors, fullGraph.nodes]);
 
-  const flashNotice = useCallback((msg: string) => {
-    setStatusNotice(msg);
-    window.setTimeout(() => {
-      setStatusNotice((curr) => (curr === msg ? null : curr));
-    }, 3200);
-  }, []);
+  const resolvedAnchor = useMemo(() => {
+    if (!resolvedChat) return anchors[0] ?? null;
+    if (resolvedChat.role === 'anchor') return resolvedChat;
+    return nodeById.get(resolvedChat.anchorId) ?? anchors[0] ?? resolvedChat;
+  }, [resolvedChat, nodeById, anchors]);
 
-  const handleSelectChat = useCallback((chatId: string, additive = false) => {
+  const activeConversation = resolvedChat?.conversationId
+    ? convById.get(resolvedChat.conversationId)
+    : undefined;
+
+  const acknowledgedSet = useMemo(
+    () => new Set(overlay.acknowledgedHandoffIds),
+    [overlay.acknowledgedHandoffIds]
+  );
+
+  const handleSelectChat = useCallback((chatId: string) => {
     setSelectedChatId(chatId);
-    setOpenPopover('none');
-    setSelectedChatIds((prev) => {
-      if (!additive) return new Set([chatId]);
-      const next = new Set(prev);
-      if (next.has(chatId)) next.delete(chatId);
-      else next.add(chatId);
-      return next;
-    });
+    setMobilePane('chat');
   }, []);
 
-  const handleFoldBack = useCallback(
-    (sourceChat: ChatNode, targetAnchor?: ChatNode, customNote?: string) => {
-      const anchor = targetAnchor ?? nodeById.get(sourceChat.anchorId);
-      if (!anchor || anchor.id === sourceChat.id) return;
-      const filesPart =
-        sourceChat.touchedFiles.length > 0
-          ? ` Files: ${sourceChat.touchedFiles.slice(0, 3).join(', ')}.`
-          : '';
-      const note =
-        customNote?.trim() ||
-        `Fold-back from "${sourceChat.title}" (${sourceChat.repoId}, check: ${sourceChat.checkVerdict}): ${sourceChat.summary}${filesPart}`;
-
-      const targetConvId = onSendPromptToChat(anchor, note);
-      commitOverlay((prev) => {
-        const next = foldBackChatInOverlay(prev, sourceChat, anchor.id, note);
-        return {
-          ...next,
-          nodePatches: {
-            ...next.nodePatches,
-            [anchor.id]: {
-              ...next.nodePatches[anchor.id],
-              conversationId: anchor.conversationId ?? targetConvId,
-            },
-          },
-        };
-      });
-      flashNotice(`Folded "${sourceChat.title}" back into Chat 0.`);
-    },
-    [commitOverlay, flashNotice, nodeById, onSendPromptToChat]
-  );
-
-  const handleGraduateSpinoff = useCallback(
-    (chat: ChatNode) => {
-      commitOverlay((prev) => graduateSpinoffInOverlay(prev, chat));
-      onCreateProjectForSpinoff?.(chat);
-      flashNotice(`Graduated "${chat.title}" into its own Chat 0 project.`);
-    },
-    [commitOverlay, flashNotice, onCreateProjectForSpinoff]
-  );
-
-  const handleToggleQuarantine = useCallback(
-    (chat: ChatNode) => {
-      const nextState = !chat.quarantined;
-      commitOverlay((prev) => toggleQuarantineInOverlay(prev, [chat.id], nextState));
-      flashNotice(
-        nextState
-          ? `Parked "${chat.title}" to quiet margin.`
-          : `Restored "${chat.title}".`
-      );
-    },
-    [commitOverlay, flashNotice]
-  );
+  const handleRequestBranchFromTree = useCallback((parentChat: ChatNode) => {
+    setSelectedChatId(parentChat.id);
+    setSpawnTriggerNonce((n) => n + 1);
+    setMobilePane('chat');
+  }, []);
 
   const handleSpawnChild = useCallback(
     (parentChat: ChatNode, spec: SpawnChatSpec) => {
@@ -338,10 +246,58 @@ export function ChatRelationWorkspace({
         )
       );
       setSelectedChatId(newId);
-      setInspectorTab('chat');
-      flashNotice(`Spawned "${spec.title}".`);
+      setMobilePane('chat');
+      showToast(`Branched "${spec.title}".`, true);
     },
-    [commitOverlay, flashNotice, onSpawnConversation]
+    [commitOverlay, onSpawnConversation, showToast]
+  );
+
+  const handleFoldBack = useCallback(
+    (sourceChat: ChatNode, targetAnchor: ChatNode, note: string) => {
+      const targetConvId = onSendPromptToChat(targetAnchor, note);
+      commitOverlay((prev) => {
+        const next = foldBackChatInOverlay(prev, sourceChat, targetAnchor.id, note);
+        return {
+          ...next,
+          nodePatches: {
+            ...next.nodePatches,
+            [targetAnchor.id]: {
+              ...next.nodePatches[targetAnchor.id],
+              conversationId: targetAnchor.conversationId ?? targetConvId,
+            },
+          },
+        };
+      });
+      setSelectedChatId(targetAnchor.id);
+      showToast(`Merged "${sourceChat.title}" back to main.`, true);
+    },
+    [commitOverlay, onSendPromptToChat, showToast]
+  );
+
+  const handleGraduate = useCallback(
+    (chat: ChatNode) => {
+      commitOverlay((prev) => graduateSpinoffInOverlay(prev, chat));
+      onCreateProjectForSpinoff?.(chat);
+      setSelectedChatId(chat.id);
+      setMobilePane('chat');
+      showToast(`Split "${chat.title}" into its own project.`, true);
+    },
+    [commitOverlay, onCreateProjectForSpinoff, showToast]
+  );
+
+  const handleTogglePark = useCallback(
+    (chat: ChatNode) => {
+      const nextParked = !(chat.quarantined || chat.driftBand === 'margin');
+      commitOverlay((prev) => toggleQuarantineInOverlay(prev, [chat.id], nextParked));
+      if (nextParked && chat.anchorId !== chat.id) {
+        setSelectedChatId(chat.anchorId);
+      }
+      showToast(
+        nextParked ? `Parked "${chat.title}".` : `Restored "${chat.title}".`,
+        true
+      );
+    },
+    [commitOverlay, showToast]
   );
 
   const handleInjectHandoffNote = useCallback(
@@ -360,70 +316,9 @@ export function ChatRelationWorkspace({
           },
         },
       }));
-      flashNotice(`Injected 24h file handoff note into "${targetChat.title}".`);
+      showToast('Shared 24h file context into this chat.');
     },
-    [commitOverlay, flashNotice, onSendPromptToChat]
-  );
-
-  const handleAcceptSuggestion = useCallback(
-    (suggestion: SoftSuggestion) => {
-      if (
-        suggestion.kind === 'inject_handoff' &&
-        suggestion.targetChatId &&
-        suggestion.handoffNote
-      ) {
-        const target = nodeById.get(suggestion.targetChatId);
-        if (target) {
-          handleInjectHandoffNote(
-            target,
-            suggestion.handoffNote,
-            `auto-handoff-${suggestion.sourceChatId}-${suggestion.targetChatId}`
-          );
-          return;
-        }
-      }
-      if (suggestion.kind === 'promote_spinoff') {
-        const src = nodeById.get(suggestion.sourceChatId);
-        if (src) {
-          handleGraduateSpinoff(src);
-          return;
-        }
-      }
-      commitOverlay((prev) => acceptSuggestionInOverlay(prev, suggestion, fullGraph));
-      flashNotice('Confirmed relationship.');
-    },
-    [
-      commitOverlay,
-      flashNotice,
-      fullGraph,
-      handleGraduateSpinoff,
-      handleInjectHandoffNote,
-      nodeById,
-    ]
-  );
-
-  const handleAcceptSoftEdge = useCallback(
-    (edge: ChatRelationEdge) => {
-      const matchingSug = fullGraph.suggestions.find(
-        (s) => `soft-${s.id}` === edge.id
-      );
-      if (matchingSug) {
-        handleAcceptSuggestion(matchingSug);
-      } else {
-        commitOverlay((prev) =>
-          addManualRelationEdge(prev, edge.fromId, edge.toId, edge.kind, edge.label)
-        );
-      }
-    },
-    [commitOverlay, fullGraph.suggestions, handleAcceptSuggestion]
-  );
-
-  const handleDismissSoftEdge = useCallback(
-    (edge: ChatRelationEdge) => {
-      const sugId = edge.id.startsWith('soft-') ? edge.id.slice(5) : edge.id;
-      commitOverlay((prev) => dismissSuggestionInOverlay(prev, sugId));
-    },
-    [commitOverlay]
+    [commitOverlay, onSendPromptToChat, showToast]
   );
 
   const handleAnswerNeedsYou = useCallback(
@@ -441,530 +336,148 @@ export function ChatRelationWorkspace({
           },
         },
       }));
-      flashNotice(`Sent decision to "${chat.title}".`);
+      showToast('Sent reply.');
     },
-    [commitOverlay, flashNotice, onSendPromptToChat]
-  );
-
-  const handleBatchFoldBack = useCallback(() => {
-    const selected = Array.from(selectedChatIds)
-      .map((id) => nodeById.get(id))
-      .filter((n): n is ChatNode => Boolean(n && n.role !== 'anchor'));
-    if (selected.length === 0) return;
-    selected.forEach((chat) => handleFoldBack(chat));
-    setSelectedChatIds(new Set());
-  }, [handleFoldBack, nodeById, selectedChatIds]);
-
-  const handleBatchQuarantine = useCallback(
-    (quarantined: boolean) => {
-      const ids = Array.from(selectedChatIds).filter(
-        (id) => nodeById.get(id)?.role !== 'anchor'
-      );
-      if (ids.length === 0) return;
-      commitOverlay((prev) => toggleQuarantineInOverlay(prev, ids, quarantined));
-      setSelectedChatIds(new Set());
-      flashNotice(
-        quarantined
-          ? `Parked ${ids.length} chats to quiet margin.`
-          : `Restored ${ids.length} chats.`
-      );
-    },
-    [commitOverlay, flashNotice, nodeById, selectedChatIds]
+    [commitOverlay, onSendPromptToChat, showToast]
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Single Calm Editorial Header — 90% of screen stays pure canvas */}
-      <header className="relative z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5">
-        {/* Zone 1: Title + Chat 0 Scope Selector */}
-        <div className="flex min-w-0 items-center gap-3">
-          <h1 className="font-editorial text-lg font-medium tracking-tight text-[var(--ink)] whitespace-nowrap shrink-0">
-            Chats
+    <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      {/* Minimal 1-Row Top Bar (No duplicate project dropdown or tab zoo) */}
+      <header className="z-20 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5">
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <h1 className="font-editorial text-[16px] font-medium tracking-[-0.01em] text-[var(--ink)] truncate">
+            Vibe branches
           </h1>
-
-          <select
-            aria-label="Focus on a specific Chat 0 anchor"
-            value={scope.anchorId ?? ''}
-            onChange={(e) =>
-              setScope((s) => ({ ...s, anchorId: e.target.value || null }))
-            }
-            className="max-w-[200px] truncate rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--ink)]"
-          >
-            <option value="">All Chat 0 ({fullGraph.clusters.length})</option>
-            {fullGraph.clusters.map((c) => (
-              <option key={c.anchorId} value={c.anchorId}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-
           {fullGraph.source === 'sample' && (
-            <span className="hidden md:inline text-xs text-[var(--muted)] whitespace-nowrap shrink-0">
+            <span className="text-xs text-[var(--muted)] whitespace-nowrap shrink-0">
               Sample
             </span>
           )}
         </div>
 
-        {/* Zone 2: Clean 4-Lens Switcher */}
+        {/* Responsive Pane Toggle on narrow screens (< 1024px) */}
         <nav
-          aria-label="Visualization lens"
-          className="flex items-center gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs"
+          aria-label="Switch branch tree or chat pane"
+          className="flex items-center gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs lg:hidden"
         >
-          {LENS_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setLens(tab.id)}
-              className={`rounded px-3 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                lens === tab.id
-                  ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-2xs'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </nav>
-
-        {/* Zone 3: Quiet Controls (Suggestions, Filter popover, New Chat 0) */}
-        <div className="flex items-center gap-2 text-xs">
-          {fullGraph.suggestions.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setOpenPopover((p) => (p === 'suggestions' ? 'none' : 'suggestions'))
-              }
-              className={`rounded px-2.5 py-1 font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
-                openPopover === 'suggestions'
-                  ? 'bg-[var(--accent-subtle)] text-[var(--accent)] font-medium'
-                  : 'text-[var(--accent)] hover:bg-[var(--accent-subtle)]'
-              }`}
-            >
-              {fullGraph.suggestions.length} suggested
-            </button>
-          )}
-
           <button
             type="button"
-            onClick={() =>
-              setOpenPopover((p) => (p === 'filters' ? 'none' : 'filters'))
-            }
-            className={`rounded border px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
-              openPopover === 'filters' || activeFilterCount > 0
-                ? 'border-[var(--ink)] bg-[var(--bg-subtle)] text-[var(--ink)]'
-                : 'border-[var(--border)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+            onClick={() => setMobilePane('tree')}
+            className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              mobilePane === 'tree'
+                ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-2xs'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
-            Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            Branches
           </button>
-
           <button
             type="button"
-            onClick={() => {
-              setOpenPopover('none');
-              setComposerOpen((v) => !v);
-            }}
-            className="rounded bg-[var(--btn-primary)] px-3 py-1 font-medium text-[var(--btn-primary-ink)] hover:opacity-90 whitespace-nowrap shrink-0"
+            onClick={() => setMobilePane('chat')}
+            className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              mobilePane === 'chat'
+                ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-2xs'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
           >
-            {composerOpen ? 'Close' : 'New chat'}
+            Chat
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setNewProjectOpen((v) => !v)}
+            className="rounded-md bg-[var(--btn-primary)] px-3 py-1.5 text-xs font-medium text-[var(--btn-primary-ink)] hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {newProjectOpen ? 'Close' : 'New project'}
           </button>
         </div>
-
-        {/* Clean On-Demand Filters & Utilities Popover */}
-        {openPopover === 'filters' && (
-          <div className="absolute right-5 top-full z-40 mt-2 w-80 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-xs shadow-md">
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-[11px] text-[var(--muted)]">
-                  Search chats or files
-                </label>
-                <input
-                  type="search"
-                  aria-label="Filter chats by title, file, or summary"
-                  value={scope.query}
-                  onChange={(e) =>
-                    setScope((s) => ({ ...s, query: e.target.value }))
-                  }
-                  placeholder="Title, repo, or file path..."
-                  className="w-full rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--ink)]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">
-                    Repository
-                  </label>
-                  <select
-                    aria-label="Filter by repository"
-                    value={scope.repoId ?? ''}
-                    onChange={(e) =>
-                      setScope((s) => ({ ...s, repoId: e.target.value || null }))
-                    }
-                    className="w-full rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs text-[var(--ink)]"
-                  >
-                    <option value="">All repos</option>
-                    {allRepos.map((repo) => (
-                      <option key={repo} value={repo}>
-                        {repo}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">
-                    Role
-                  </label>
-                  <select
-                    aria-label="Filter by behavioral chat role"
-                    value={scope.roleFilter}
-                    onChange={(e) =>
-                      setScope((s) => ({
-                        ...s,
-                        roleFilter: e.target.value as ChatRole | 'all',
-                      }))
-                    }
-                    className="w-full rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs text-[var(--ink)]"
-                  >
-                    <option value="all">All roles</option>
-                    {(Object.keys(CHAT_ROLE_LABELS) as ChatRole[]).map((r) => (
-                      <option key={r} value={r}>
-                        {CHAT_ROLE_LABELS[r]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 border-t border-[var(--border)] pt-2.5">
-                <label className="flex cursor-pointer items-center justify-between">
-                  <span className="text-[var(--ink)]">Hide quiet margin (tangents &amp; dead ends)</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Hide quiet margin chats"
-                    checked={scope.hideMargin}
-                    onChange={(e) =>
-                      setScope((s) => ({ ...s, hideMargin: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="flex cursor-pointer items-center justify-between">
-                  <span className="text-[var(--ink)]">Always show 24h file &amp; cross-links</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Always show cross-links and 24h file contact wires"
-                    checked={showAllCrossLinks}
-                    onChange={(e) => setShowAllCrossLinks(e.target.checked)}
-                  />
-                </label>
-              </div>
-
-              <div className="border-t border-[var(--border)] pt-2.5">
-                <div className="mb-1.5 text-[11px] text-[var(--muted)]">
-                  Relationship wires
-                </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  {(Object.keys(CHAT_EDGE_LABELS) as ChatEdgeKind[]).map((kind) => (
-                    <label
-                      key={kind}
-                      className="flex cursor-pointer items-center justify-between text-[11.5px] text-[var(--ink-secondary)]"
-                    >
-                      <span className="truncate">{CHAT_EDGE_LABELS[kind]}</span>
-                      <input
-                        type="checkbox"
-                        aria-label={`Toggle ${CHAT_EDGE_LABELS[kind]} wires`}
-                        checked={edgeVisibility[kind]}
-                        onChange={(e) =>
-                          setEdgeVisibility((prev) => ({
-                            ...prev,
-                            [kind]: e.target.checked,
-                          }))
-                        }
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Utilities Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={history.past.length === 0}
-                    onClick={handleUndo}
-                    className="text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 whitespace-nowrap shrink-0"
-                  >
-                    Undo
-                  </button>
-                  <button
-                    type="button"
-                    disabled={history.future.length === 0}
-                    onClick={handleRedo}
-                    className="text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 whitespace-nowrap shrink-0"
-                  >
-                    Redo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onRefresh}
-                    disabled={loading}
-                    className="text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-                  >
-                    {loading ? 'Syncing...' : 'Refresh'}
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onOpenRuns}
-                    className="text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-                  >
-                    Threads
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-                  >
-                    Settings
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Clean On-Demand Suggestions Review Popover */}
-        {openPopover === 'suggestions' && fullGraph.suggestions.length > 0 && (
-          <div className="absolute right-5 top-full z-40 mt-2 w-[420px] max-w-[calc(100vw-2rem)] rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-xs shadow-md">
-            <div className="mb-2.5 flex items-baseline justify-between">
-              <span className="font-editorial text-sm font-medium text-[var(--ink)]">
-                Inferred chat signals
-              </span>
-              <button
-                type="button"
-                onClick={() => setOpenPopover('none')}
-                className="text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-              >
-                Close
-              </button>
-            </div>
-            <div className="max-h-80 divide-y divide-[var(--border)] overflow-y-auto">
-              {fullGraph.suggestions.map((sug) => (
-                <div key={sug.id} className="py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedChatId(sug.sourceChatId);
-                      setOpenPopover('none');
-                    }}
-                    className="text-left text-[var(--ink)] hover:text-[var(--accent)]"
-                  >
-                    {sug.reason}
-                  </button>
-                  <div className="mt-2 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAcceptSuggestion(sug)}
-                      className="rounded bg-[var(--btn-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] whitespace-nowrap shrink-0"
-                    >
-                      {sug.kind === 'promote_spinoff'
-                        ? 'Graduate project'
-                        : sug.kind === 'quarantine_tangent'
-                          ? 'Park to margin'
-                          : sug.kind === 'inject_handoff'
-                            ? 'Inject 24h note'
-                            : 'Confirm link'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        commitOverlay((prev) =>
-                          dismissSuggestionInOverlay(prev, sug.id)
-                        )
-                      }
-                      className="px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </header>
 
-      {/* Collapsible New Chat 0 Prompt Bar */}
-      {composerOpen && (
-        <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-3">
-          <div className="mx-auto max-w-2xl">{renderPromptInput()}</div>
-        </div>
-      )}
-
-      {/* Multi-Select Batch Bar (only appears when 2+ cards selected) */}
-      {selectedChatIds.size > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--accent-subtle)] px-5 py-2 text-xs">
-          <span className="font-mono tabular-nums font-medium text-[var(--ink)]">
-            {selectedChatIds.size} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleBatchFoldBack}
-              className="rounded bg-[var(--btn-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] whitespace-nowrap shrink-0"
-            >
-              Fold back to Chat 0
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBatchQuarantine(true)}
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--ink)] whitespace-nowrap shrink-0"
-            >
-              Park
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedChatIds(new Set())}
-              className="px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0"
-            >
-              Clear
-            </button>
+      {/* Collapsible New Project Prompt Bar */}
+      {newProjectOpen && (
+        <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-3.5">
+          <div className="mx-auto max-w-[740px] space-y-1.5">
+            <div className="text-xs text-[var(--muted)]">
+              Start a fresh main chat (Chat 0) for a new idea or project:
+            </div>
+            {renderPromptInput()}
           </div>
         </div>
       )}
 
-      {/* Subtle Transient Notice */}
-      {statusNotice && (
+      {/* Unified Split Desk: Visual Branch Tree (Left) + Live Chat (Right) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className={`${
+            mobilePane === 'tree' ? 'flex' : 'hidden'
+          } min-h-0 w-full flex-col lg:flex lg:w-[50%] xl:w-[52%] lg:border-r lg:border-[var(--border)]`}
+        >
+          <VibeBranchTree
+            graph={fullGraph}
+            selectedChatId={resolvedChat?.id ?? null}
+            focusFilter={focusFilter}
+            onChangeFocusFilter={setFocusFilter}
+            onSelectChat={handleSelectChat}
+            onSpawnChild={handleRequestBranchFromTree}
+            onGraduate={handleGraduate}
+            onTogglePark={handleTogglePark}
+          />
+        </div>
+
+        <div
+          className={`${
+            mobilePane === 'chat' ? 'flex' : 'hidden'
+          } min-h-0 w-full flex-col lg:flex lg:w-[50%] xl:w-[48%]`}
+        >
+          {resolvedChat && resolvedAnchor ? (
+            <VibeLiveChatPane
+              chat={resolvedChat}
+              anchor={resolvedAnchor}
+              allNodes={fullGraph.nodes}
+              edges={fullGraph.edges}
+              foldBacks={fullGraph.foldBacks}
+              acknowledgedHandoffIds={acknowledgedSet}
+              conversation={activeConversation}
+              spawnTriggerNonce={spawnTriggerNonce}
+              onSelectChat={handleSelectChat}
+              onSpawnChild={handleSpawnChild}
+              onFoldBack={handleFoldBack}
+              onGraduate={handleGraduate}
+              onTogglePark={handleTogglePark}
+              onInjectHandoffNote={handleInjectHandoffNote}
+              onAnswerNeedsYou={handleAnswerNeedsYou}
+              onOpenFullThread={onOpenChat}
+              renderInlineChatComposer={renderInlineChatComposer}
+            />
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--muted)]">
+              Select a branch on the left or start a new project to begin.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Subtle Bottom-Left Toast with 1-Click Undo */}
+      {toast && (
         <div
           role="status"
-          className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-1.5 text-xs text-[var(--ink-secondary)]"
+          className="fixed bottom-5 left-5 z-50 flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-xs text-[var(--ink)] shadow-md"
         >
-          {statusNotice}
+          <span>{toast.message}</span>
+          {toast.canUndo && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="font-medium text-[var(--accent)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
-
-      {/* Main Workspace Viewport + On-Demand Inline Inspector */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="min-w-0 flex-1 overflow-hidden">
-          {lens === 'gravity_map' && (
-            <ChatGravityCanvas
-              layout={gravityLayout}
-              edges={filteredGraph.edges}
-              edgeVisibility={edgeVisibility}
-              showAllCrossLinks={showAllCrossLinks}
-              selectedChatId={selectedChatId}
-              selectedChatIds={selectedChatIds}
-              collapsedAnchorIds={new Set(overlay.collapsedAnchorIds)}
-              onSelectChat={handleSelectChat}
-              onSelectMultiple={(ids) => {
-                setSelectedChatIds(new Set(ids));
-                if (ids.length > 0) setSelectedChatId(ids[0]);
-              }}
-              onClearSelection={() => {
-                setSelectedChatId(null);
-                setSelectedChatIds(new Set());
-                setOpenPopover('none');
-              }}
-              onMoveChat={(chatId, dx, dy) =>
-                commitOverlay((prev) => {
-                  const curr = prev.nodeOffsets[chatId] ?? { dx: 0, dy: 0 };
-                  return setNodeOffsetInOverlay(prev, chatId, curr.dx + dx, curr.dy + dy);
-                })
-              }
-              onCreateEdge={(fromId, toId, kind) => {
-                commitOverlay((prev) => addManualRelationEdge(prev, fromId, toId, kind));
-                flashNotice(`Linked chats (${CHAT_EDGE_LABELS[kind]}).`);
-              }}
-              onReparentChat={(chatId, newParentId) => {
-                const res = reparentChatInOverlay(overlay, fullGraph, chatId, newParentId);
-                if (!res.ok) {
-                  flashNotice(res.error ?? 'Could not reparent chat.');
-                  return;
-                }
-                commitOverlay(() => res.overlay);
-                flashNotice('Reparented chat.');
-              }}
-              onToggleCollapseAnchor={(anchorId) =>
-                commitOverlay((prev) => toggleAnchorCollapsedInOverlay(prev, anchorId))
-              }
-              onAcceptSoftEdge={handleAcceptSoftEdge}
-              onDismissSoftEdge={handleDismissSoftEdge}
-              onOpenChat={onOpenChat}
-            />
-          )}
-
-          {lens === 'drift_lineage' && (
-            <DriftLineageTimeline
-              lineage={lineageLayout}
-              edges={filteredGraph.edges}
-              edgeVisibility={edgeVisibility}
-              showAllCrossLinks={showAllCrossLinks}
-              selectedChatId={selectedChatId}
-              onSelectChat={(id) => handleSelectChat(id, false)}
-            />
-          )}
-
-          {lens === 'repo_swimlanes' && (
-            <RepoSwimlanesView
-              nodes={filteredGraph.nodes}
-              edges={filteredGraph.edges}
-              nodeById={nodeById}
-              selectedChatId={selectedChatId}
-              onSelectChat={(id) => handleSelectChat(id, false)}
-              onInjectHandoffNote={handleInjectHandoffNote}
-            />
-          )}
-
-          {lens === 'focus_board' && (
-            <ChatFocusBoard
-              columns={focusColumns}
-              nodeById={nodeById}
-              selectedChatId={selectedChatId}
-              onSelectChat={(id) => handleSelectChat(id, false)}
-              onFoldBack={(chat) => handleFoldBack(chat)}
-              onGraduate={handleGraduateSpinoff}
-              onToggleQuarantine={handleToggleQuarantine}
-            />
-          )}
-        </div>
-
-        {selectedChat && (
-          <ChatRelationInspector
-            chat={selectedChat}
-            allNodes={fullGraph.nodes}
-            edges={fullGraph.edges}
-            suggestions={fullGraph.suggestions}
-            foldBacks={fullGraph.foldBacks}
-            conversation={selectedConversation}
-            activeTab={inspectorTab}
-            onChangeTab={setInspectorTab}
-            onSelectChat={(id) => setSelectedChatId(id)}
-            onClose={() => setSelectedChatId(null)}
-            onOpenFullChat={onOpenChat}
-            onFoldBack={(src, target, note) => handleFoldBack(src, target, note)}
-            onSpawnChild={handleSpawnChild}
-            onGraduate={handleGraduateSpinoff}
-            onToggleQuarantine={handleToggleQuarantine}
-            onChangeRole={(chatId, role) => {
-              commitOverlay((prev) => setChatRoleInOverlay(prev, chatId, role));
-              flashNotice(`Updated role to ${CHAT_ROLE_LABELS[role]}.`);
-            }}
-            onRemoveEdge={(edgeId) => {
-              commitOverlay((prev) => removeRelationEdge(prev, edgeId));
-              flashNotice('Removed relationship link.');
-            }}
-            onAcceptSuggestion={handleAcceptSuggestion}
-            onDismissSuggestion={(id) =>
-              commitOverlay((prev) => dismissSuggestionInOverlay(prev, id))
-            }
-            onInjectHandoffNote={handleInjectHandoffNote}
-            onAnswerNeedsYou={handleAnswerNeedsYou}
-            renderInlineChatComposer={renderInlineChatComposer}
-          />
-        )}
-      </div>
     </div>
   );
 }

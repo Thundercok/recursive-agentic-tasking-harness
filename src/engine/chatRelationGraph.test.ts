@@ -449,7 +449,7 @@ test('selectCleanDisplayEdges deduplicates serves+returns_to and keeps cross-lin
   assert.equal(focused.some((e) => e.kind === 'file_handoff_24h'), true);
 });
 
-test('layoutDriftLineageTimeline guarantees zero overlapping card boxes', () => {
+test('layoutDriftLineageTimeline guarantees zero overlapping card boxes and truthful 65% divider', () => {
   const lineage = layoutDriftLineageTimeline(SAMPLE_CHAT_RELATION_GRAPH);
   for (let i = 0; i < lineage.points.length; i += 1) {
     for (let j = i + 1; j < lineage.points.length; j += 1) {
@@ -464,4 +464,49 @@ test('layoutDriftLineageTimeline guarantees zero overlapping card boxes', () => 
       );
     }
   }
+
+  // Truthful 65% divider sits strictly below all serving (<65%) rows and strictly above all diverged (>=65%) rows
+  for (const cluster of lineage.clusters) {
+    if (cluster.spinoffDividerY === null) continue;
+    const members = lineage.points.filter((p) => p.node.anchorId === cluster.anchorId);
+    for (const pt of members) {
+      if (pt.tier === 'anchor' || pt.tier === 'serving') {
+        assert.ok(
+          pt.y < cluster.spinoffDividerY,
+          `Serving chat "${pt.node.id}" (${pt.node.driftScore}%) should stay above 65% divider`
+        );
+      } else if (pt.tier === 'diverged') {
+        assert.ok(
+          pt.y > cluster.spinoffDividerY,
+          `Diverged chat "${pt.node.id}" (${pt.node.driftScore}%) should sit below 65% divider`
+        );
+      }
+    }
+  }
 });
+
+test('every sample child chat connects structurally when idle and parking a tangent moves it to margin', () => {
+  const idleEdges = selectCleanDisplayEdges(SAMPLE_CHAT_RELATION_GRAPH.edges, null, false);
+  for (const node of SAMPLE_CHAT_RELATION_GRAPH.nodes) {
+    if (node.role === 'anchor') continue;
+    const connected = idleEdges.some((e) => e.fromId === node.id || e.toId === node.id);
+    assert.equal(connected, true, `Sample child "${node.id}" must not float disconnected when idle`);
+  }
+
+  // Un-parked tangent starts in spinoff_zone, then moves to margin when parked
+  const before = SAMPLE_CHAT_RELATION_GRAPH.nodes.find((n) => n.id === 'c5-docker-dns');
+  assert.equal(before?.quarantined, false);
+  assert.equal(before?.driftBand, 'spinoff_zone');
+
+  const parkedOverlay = toggleQuarantineInOverlay(
+    createEmptyChatRelationOverlay(),
+    ['c5-docker-dns'],
+    true
+  );
+  const afterPark = buildChatRelationGraph({
+    sampleGraph: SAMPLE_CHAT_RELATION_GRAPH,
+    overlay: parkedOverlay,
+  });
+  assert.equal(afterPark.nodes.find((n) => n.id === 'c5-docker-dns')?.driftBand, 'margin');
+});
+

@@ -285,7 +285,9 @@ export interface ChatLayoutResult {
 export interface DriftLineagePoint {
   node: ChatNode;
   x: number;
+  endX: number;
   y: number;
+  tier: 'anchor' | 'serving' | 'diverged' | 'margin';
   anchorRowIndex: number;
   startedMinutesAgo: number;
 }
@@ -293,12 +295,16 @@ export interface DriftLineagePoint {
 export interface DriftLineageResult {
   points: DriftLineagePoint[];
   maxMinutesAgo: number;
+  trackLeft: number;
+  trackRight: number;
   clusters: Array<{
     anchorId: string;
     title: string;
     repoId: string;
     topY: number;
     height: number;
+    spinoffDividerY: number | null;
+    marginDividerY: number | null;
   }>;
   width: number;
   height: number;
@@ -351,23 +357,23 @@ export const DRIFT_BAND_META: Record<
     hint: 'Cross-repo helpers, handoffs, or A/B explorations',
   },
   spinoff_zone: {
-    label: 'Diverged · Spin-off zone',
+    label: 'Diverged & detours',
     range: '65%+',
-    hint: 'Outgrowing Chat 0 — candidate to graduate into its own project',
+    hint: 'Outgrowing Chat 0 — graduate into own project or park to quiet margin',
   },
   margin: {
     label: 'Quiet margin',
     range: 'Parked',
-    hint: 'Off-topic tangents, deep yak-shaves, or superseded dead ends',
+    hint: 'Parked tangents, deep yak-shaves, or superseded dead ends',
   },
 };
 
 const REPO_TONES = [
-  { border: '#C96442', tint: 'rgba(201, 100, 66, 0.09)', ink: '#9E472A' },
-  { border: '#4A6FA5', tint: 'rgba(74, 111, 165, 0.09)', ink: '#335382' },
-  { border: '#5A7D62', tint: 'rgba(90, 125, 98, 0.09)', ink: '#3F6047' },
-  { border: '#A65E18', tint: 'rgba(166, 94, 24, 0.09)', ink: '#854B12' },
-  { border: '#7A5C88', tint: 'rgba(122, 92, 136, 0.09)', ink: '#5D4369' },
+  { border: '#C96442', tint: 'rgba(201, 100, 66, 0.12)', ink: '#C96442' },
+  { border: '#5A84B8', tint: 'rgba(90, 132, 184, 0.12)', ink: '#5A84B8' },
+  { border: '#548A64', tint: 'rgba(84, 138, 100, 0.12)', ink: '#548A64' },
+  { border: '#C27D2E', tint: 'rgba(194, 125, 46, 0.12)', ink: '#C27D2E' },
+  { border: '#9370A8', tint: 'rgba(147, 112, 168, 0.12)', ink: '#9370A8' },
 ] as const;
 
 export function getRepoTone(repoId: string): (typeof REPO_TONES)[number] {
@@ -676,9 +682,9 @@ export function classifyDriftBand(
   role: ChatRole,
   quarantined: boolean
 ): ChatDriftBand {
-  if (quarantined || role === 'tangent' || role === 'dead_end') return 'margin';
+  if (quarantined) return 'margin';
   if (role === 'anchor') return 'core';
-  if (role === 'spinoff' || score >= 65) return 'spinoff_zone';
+  if (role === 'spinoff' || role === 'tangent' || score >= 65) return 'spinoff_zone';
   if (score >= 31) return 'supporting';
   return 'core';
 }
@@ -1995,8 +2001,9 @@ export function filterChatRelationGraph(
   };
 }
 
-const CARD_W = 244;
-const CARD_H = 86;
+const CARD_W = 248;
+const CARD_H = 104;
+const ANCHOR_H = 112;
 
 /**
  * Deduplicates visual wires for clean spatial reading:
@@ -2077,40 +2084,40 @@ export function layoutGravityDriftMap(
   offsets: Record<string, { dx: number; dy: number }> = {}
 ): ChatLayoutResult {
   const COL_X = {
-    anchor: 36,
-    core: 344,
-    spinoff_zone: 652,
-    margin: 960,
+    anchor: 40,
+    core: 360,
+    spinoff_zone: 676,
+    margin: 992,
   };
 
   const driftBands: DriftZoneBand[] = [
     {
       id: 'core',
       label: 'Serving Chat 0',
-      hint: 'Helpers & handoffs',
+      hint: 'Helpers, handoffs & A/B',
       x: COL_X.core - 18,
-      width: 280,
+      width: 284,
     },
     {
       id: 'supporting',
       label: 'Orbit & branches',
       hint: 'Aligned to parent',
       x: COL_X.core - 18,
-      width: 280,
+      width: 284,
     },
     {
       id: 'spinoff_zone',
-      label: 'Diverged · Spin-off',
-      hint: '65%+ drift',
+      label: 'Diverged & detours',
+      hint: '65%+ drift · Spin off or park',
       x: COL_X.spinoff_zone - 18,
-      width: 280,
+      width: 284,
     },
     {
       id: 'margin',
       label: 'Quiet margin',
-      hint: 'Tangents & dead ends',
+      hint: 'Parked & superseded',
       x: COL_X.margin - 18,
-      width: 280,
+      width: 284,
     },
   ];
 
@@ -2125,8 +2132,8 @@ export function layoutGravityDriftMap(
 
   const positioned: PositionedChatNode[] = [];
   const clusterBands: ClusterRowBand[] = [];
-  let cursorY = 64;
-  const GAP_Y = 20;
+  let cursorY = 68;
+  const GAP_Y = 24;
 
   for (const anchorId of allClusterIds) {
     const members = graph.nodes.filter((n) => n.anchorId === anchorId);
@@ -2150,7 +2157,7 @@ export function layoutGravityDriftMap(
 
     col1.sort((a, b) => a.driftScore - b.driftScore);
     const maxStack = Math.max(1, col1.length, col2.length, col3.length);
-    const rowHeight = Math.max(CARD_H + 40, maxStack * (CARD_H + GAP_Y) + 18);
+    const rowHeight = Math.max(ANCHOR_H + 36, maxStack * (CARD_H + GAP_Y) + 12);
 
     clusterBands.push({
       anchorId,
@@ -2163,13 +2170,13 @@ export function layoutGravityDriftMap(
 
     // Anchor Chat 0 centered vertically on the left
     const anchorOff = offsets[anchorNode.id] ?? { dx: 0, dy: 0 };
-    const anchorY = cursorY + Math.round((rowHeight - (CARD_H + 10)) / 2);
+    const anchorY = cursorY + Math.round((rowHeight - ANCHOR_H) / 2);
     positioned.push({
       node: anchorNode,
       x: COL_X.anchor + anchorOff.dx,
       y: anchorY + anchorOff.dy,
-      width: CARD_W + 12,
-      height: CARD_H + 10,
+      width: CARD_W + 14,
+      height: ANCHOR_H,
       clusterAnchorId: anchorId,
     });
 
@@ -2191,7 +2198,7 @@ export function layoutGravityDriftMap(
       });
     });
 
-    // Col 2: Diverged / Depth-2+ (sorted near their parent's Y to minimize crossings)
+    // Col 2: Diverged & Detours (aligned near parent Y to keep wires horizontal and crossing-free)
     col2.sort((a, b) => {
       const ya = (a.parentChatId ? col1YById.get(a.parentChatId) : undefined) ?? cursorY;
       const yb = (b.parentChatId ? col1YById.get(b.parentChatId) : undefined) ?? cursorY;
@@ -2199,10 +2206,13 @@ export function layoutGravityDriftMap(
     });
     const col2H = col2.length * CARD_H + Math.max(0, col2.length - 1) * GAP_Y;
     const col2StartY = cursorY + Math.max(6, Math.round((rowHeight - col2H) / 2));
+    let prevCol2Bottom = -Infinity;
     col2.forEach((node, idx) => {
       const idealParentY = node.parentChatId ? col1YById.get(node.parentChatId) : undefined;
       const fallbackY = col2StartY + idx * (CARD_H + GAP_Y);
-      const y = col2.length === 1 && idealParentY !== undefined ? idealParentY : fallbackY;
+      const desiredY = idealParentY !== undefined ? idealParentY : fallbackY;
+      const y = Math.max(desiredY, prevCol2Bottom + GAP_Y);
+      prevCol2Bottom = y + CARD_H;
       const off = offsets[node.id] ?? { dx: 0, dy: 0 };
       positioned.push({
         node,
@@ -2234,12 +2244,12 @@ export function layoutGravityDriftMap(
       });
     });
 
-    cursorY += rowHeight + 44;
+    cursorY += rowHeight + 52;
   }
 
   return {
     nodes: positioned,
-    bounds: computeBounds(positioned, 1240, Math.max(480, cursorY + 24)),
+    bounds: computeBounds(positioned, 1280, Math.max(520, cursorY + 28)),
     driftBands,
     clusterBands,
   };
@@ -2293,10 +2303,12 @@ export function layoutRepoSwimlanes(
 }
 
 /**
- * Lens 2: Branching Lineage & Drift Timeline (Guaranteed Collision-Free)
- * X = chronological time (startedMinutesAgo -> Now)
- * Y = drift from Chat 0 spine (0% top -> 100% bottom), with deterministic vertical relaxation
- *     so adjacent cards NEVER overlap each other.
+ * Lens 2: Truthful Swim-Track Branch & Drift Timeline
+ * - Left fixed label rail (0..268px): chat title, repo swatch, role, drift %
+ * - Right chronological track (284..width-32px): active lifespan bar (startedMinutesAgo -> lastActiveMinutesAgo)
+ * - Every chat gets its own dedicated horizontal row (62px pitch) sorted strictly by drift tier:
+ *   Anchor (0%) -> Serving (<65%) -> [Truthful 65% Spin-off/Detour Divider] -> Diverged (65%+) -> Quiet Margin.
+ * - Zero overlapping cards, zero curves slicing through text, 100% truthful 65% threshold divider.
  */
 export function layoutDriftLineageTimeline(
   graph: ChatRelationGraph
@@ -2306,11 +2318,18 @@ export function layoutDriftLineageTimeline(
     ...graph.nodes.map((n) => n.startedMinutesAgo + 15)
   );
   const width = 1080;
-  const padLeft = 112;
-  const padRight = 230;
-  const plotW = width - padLeft - padRight;
+  const trackLeft = 288;
+  const trackRight = width - 88;
+  const plotW = trackRight - trackLeft;
 
-  const anchorNodes = graph.nodes.filter((n) => n.role === 'anchor');
+  const toTimeX = (minsAgo: number) => {
+    const frac = 1 - Math.min(1, Math.max(0, minsAgo / maxMinutesAgo));
+    return Math.round(trackLeft + frac * plotW);
+  };
+
+  const anchorNodes = graph.nodes
+    .filter((n) => n.role === 'anchor')
+    .sort((a, b) => Number(Boolean(a.originAnchorId)) - Number(Boolean(b.originAnchorId)));
   const clusterIds =
     anchorNodes.length > 0
       ? anchorNodes.map((a) => a.id)
@@ -2319,79 +2338,83 @@ export function layoutDriftLineageTimeline(
   const clusters: DriftLineageResult['clusters'] = [];
   const points: DriftLineagePoint[] = [];
   let topY = 44;
-
-  const MIN_BOX_W = 216;
-  const MIN_BOX_H = 62;
-  const BASE_SPAN = 220;
+  const ROW_PITCH = 62;
 
   clusterIds.forEach((anchorId, rowIdx) => {
     const members = graph.nodes.filter((n) => n.anchorId === anchorId);
     if (members.length === 0) return;
     const anchor = members.find((m) => m.id === anchorId) ?? members[0];
 
-    const rawPoints = members
-      .map((node) => {
-        const timeFrac =
-          1 - Math.min(1, Math.max(0, node.startedMinutesAgo / maxMinutesAgo));
-        const x = Math.round(padLeft + timeFrac * plotW);
-        const driftFrac = Math.min(1, Math.max(0, node.driftScore / 100));
-        const idealY = Math.round(topY + 42 + driftFrac * BASE_SPAN);
-        return { node, x, y: idealY };
-      })
-      .sort((a, b) => a.y - b.y || a.x - b.x);
+    const serving = members
+      .filter((m) => m.id !== anchor.id && !m.quarantined && m.driftBand !== 'margin' && m.driftScore < 65)
+      .sort((a, b) => a.driftScore - b.driftScore || b.startedMinutesAgo - a.startedMinutesAgo);
 
-    // Greedy vertical collision resolution
-    const placed: Array<{ node: ChatNode; x: number; y: number }> = [];
-    for (const item of rawPoints) {
-      let y = item.y;
-      let collided = true;
-      let guard = 0;
-      while (collided && guard < 24) {
-        collided = false;
-        guard += 1;
-        for (const prev of placed) {
-          const xOverlap = Math.abs(item.x - prev.x) < MIN_BOX_W;
-          const yOverlap = Math.abs(y - prev.y) < MIN_BOX_H;
-          if (xOverlap && yOverlap) {
-            y = prev.y + MIN_BOX_H;
-            collided = true;
-            break;
-          }
-        }
-      }
-      placed.push({ node: item.node, x: item.x, y });
+    const diverged = members
+      .filter((m) => m.id !== anchor.id && !m.quarantined && m.driftBand !== 'margin' && m.driftScore >= 65)
+      .sort((a, b) => a.driftScore - b.driftScore || b.startedMinutesAgo - a.startedMinutesAgo);
+
+    const margin = members
+      .filter((m) => m.id !== anchor.id && (m.quarantined || m.driftBand === 'margin'))
+      .sort((a, b) => b.startedMinutesAgo - a.startedMinutesAgo);
+
+    const clusterStartY = topY;
+    let cursorY = clusterStartY + 46;
+    let spinoffDividerY: number | null = null;
+    let marginDividerY: number | null = null;
+
+    const pushRow = (
+      node: ChatNode,
+      tier: DriftLineagePoint['tier']
+    ) => {
+      const startX = toTimeX(node.startedMinutesAgo);
+      const rawEndX = toTimeX(node.lastActiveMinutesAgo);
+      const endX = Math.min(trackRight, Math.max(startX + 18, rawEndX));
+      points.push({
+        node,
+        x: startX,
+        endX,
+        y: cursorY,
+        tier,
+        anchorRowIndex: rowIdx,
+        startedMinutesAgo: node.startedMinutesAgo,
+      });
+      cursorY += ROW_PITCH;
+    };
+
+    pushRow(anchor, 'anchor');
+    serving.forEach((n) => pushRow(n, 'serving'));
+
+    if (diverged.length > 0) {
+      spinoffDividerY = cursorY - Math.round(ROW_PITCH / 2) + 8;
+      cursorY += 24;
+      diverged.forEach((n) => pushRow(n, 'diverged'));
     }
 
-    const maxBottomY = Math.max(
-      topY + BASE_SPAN + 58,
-      ...placed.map((p) => p.y + 62)
-    );
-    const clusterHeight = maxBottomY - topY;
+    if (margin.length > 0) {
+      marginDividerY = cursorY - Math.round(ROW_PITCH / 2) + 8;
+      cursorY += 24;
+      margin.forEach((n) => pushRow(n, 'margin'));
+    }
 
+    const clusterHeight = Math.max(108, cursorY - clusterStartY + 6);
     clusters.push({
       anchorId,
       title: anchor.title,
       repoId: anchor.repoId,
-      topY,
+      topY: clusterStartY,
       height: clusterHeight,
+      spinoffDividerY,
+      marginDividerY,
     });
 
-    for (const p of placed) {
-      points.push({
-        node: p.node,
-        x: p.x,
-        y: p.y,
-        anchorRowIndex: rowIdx,
-        startedMinutesAgo: p.node.startedMinutesAgo,
-      });
-    }
-
-    topY += clusterHeight + 28;
+    topY = clusterStartY + clusterHeight + 20;
   });
 
   return {
     points,
     maxMinutesAgo,
+    trackLeft,
+    trackRight,
     clusters,
     width,
     height: Math.max(360, topY + 24),

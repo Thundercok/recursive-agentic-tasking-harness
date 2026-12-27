@@ -205,7 +205,7 @@ const RAW_SAMPLE_NODES: ChatNode[] = [
     stage: 'check',
     checkVerdict: 'none',
     driftScore: 88,
-    driftBand: 'margin',
+    driftBand: 'spinoff_zone',
     driftSignals: [],
     yakShaveDepth: 2,
     quarantined: false,
@@ -322,6 +322,14 @@ const RAW_SAMPLE_EDGES: ChatRelationEdge[] = [
     label: 'Web client side',
   },
   {
+    id: 'sample-serves-c3',
+    fromId: 'c3-redis-vs-cookie',
+    toId: 'c0-auth-rotation',
+    kind: 'serves',
+    confirmed: true,
+    label: 'A/B benchmark',
+  },
+  {
     id: 'sample-competes-c3',
     fromId: 'c3-redis-vs-cookie',
     toId: 'c1-refresh-race',
@@ -336,6 +344,14 @@ const RAW_SAMPLE_EDGES: ChatRelationEdge[] = [
     kind: 'continues',
     confirmed: true,
     label: '120k cap handoff',
+  },
+  {
+    id: 'sample-serves-c7',
+    fromId: 'c7-oauth-deadend',
+    toId: 'c0-auth-rotation',
+    kind: 'serves',
+    confirmed: true,
+    label: 'Early attempt',
   },
   {
     id: 'sample-supersedes-c1-c7',
@@ -413,8 +429,169 @@ const BASE_SAMPLE_GRAPH: ChatRelationGraph = {
   source: 'sample',
 };
 
+export interface SampleChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  agent?: string;
+  content: string;
+}
+
+export const SAMPLE_CHAT_TURNS: Record<string, SampleChatTurn[]> = {
+  'c0-auth-rotation': [
+    {
+      id: 'st-c0-1',
+      role: 'user',
+      content:
+        'Let’s migrate our access/refresh tokens to sliding rotation across `api-core` and `web-desk` without causing 401 storms when tabs refresh together.',
+    },
+    {
+      id: 'st-c0-2',
+      role: 'assistant',
+      agent: 'claude',
+      content:
+        'I’ve sketched the sliding rotation flow in `src/auth/refresh.ts` and `src/auth/session.ts`. We need a single-flight lock for concurrent refreshes on the backend and a retry interceptor in `web-desk`. Ready to branch those two pieces or continue right here.',
+    },
+  ],
+  'c1-refresh-race': [
+    {
+      id: 'st-c1-1',
+      role: 'user',
+      content:
+        'Reproduce the concurrent 401 race in `src/auth/refresh.ts` and add a per-session single-flight lock with tests.',
+    },
+    {
+      id: 'st-c1-2',
+      role: 'assistant',
+      agent: 'codex',
+      content:
+        'Reproduced with two parallel refresh calls invalidating the same token. Added `acquireRotationLock(sessionId)` and 4 passing concurrency tests in `src/auth/refresh.test.ts`. Results are merged back into the main auth thread.',
+    },
+  ],
+  'c2-web-interceptor': [
+    {
+      id: 'st-c2-1',
+      role: 'user',
+      content:
+        'Wire the axios/fetch retry interceptor in `web-desk` so queued API calls wait for the new session cookie instead of failing.',
+    },
+    {
+      id: 'st-c2-2',
+      role: 'assistant',
+      agent: 'claude',
+      content:
+        'Queueing in `src/http/authInterceptor.ts` is wired up. One product call before I finalize error handling — see the question above.',
+    },
+  ],
+  'c3-redis-vs-cookie': [
+    {
+      id: 'st-c3-1',
+      role: 'user',
+      content:
+        'Quick A/B benchmark: stateless signed refresh cookie vs Redis session store for rotation latency.',
+    },
+    {
+      id: 'st-c3-2',
+      role: 'assistant',
+      agent: 'gemini',
+      content:
+        'Benchmarked 5k rotations in `bench/rotation-latency.ts`: signed cookie skips the Redis hop and cuts p99 latency by **11ms** while keeping revocation checks simple.',
+    },
+  ],
+  'c4-billing-cli': [
+    {
+      id: 'st-c4-1',
+      role: 'user',
+      content:
+        'While checking the auth webhook header in `billing-svc`, can we also replay failed Stripe events and diff invoices from a local CLI?',
+    },
+    {
+      id: 'st-c4-2',
+      role: 'assistant',
+      agent: 'claude',
+      content:
+        'Built `cli/replay.ts` with signature verification (`src/stripe/signature.ts`) and invoice diffing (`src/stripe/ledgerDiff.ts`). This now lives cleanly inside `billing-svc` and can stand on its own as a separate project.',
+    },
+  ],
+  'c5-docker-dns': [
+    {
+      id: 'st-c5-1',
+      role: 'user',
+      content:
+        'The local integration test timed out resolving `api.local` inside Docker Desktop on macOS — check the bridge DNS config.',
+    },
+    {
+      id: 'st-c5-2',
+      role: 'assistant',
+      agent: 'codex',
+      content:
+        'Pinned CoreDNS upstream forwarders in `infra/coredns.conf` and `docker/compose.local.yml`. This was an environment detour unrelated to token rotation.',
+    },
+  ],
+  'c6-auth-handoff': [
+    {
+      id: 'st-c6-1',
+      role: 'user',
+      content:
+        'Main chat hit the 120k context limit. Pick up from `src/auth/refresh.ts` and finish the revocation list sweep.',
+    },
+    {
+      id: 'st-c6-2',
+      role: 'assistant',
+      agent: 'claude',
+      content:
+        'Picked up the rotation lock state cleanly. Implementing sliding window revocation cleanup in `src/auth/revocation.ts` next.',
+    },
+  ],
+  'c7-oauth-deadend': [
+    {
+      id: 'st-c7-1',
+      role: 'user',
+      content:
+        'Try intercepting refresh tokens through a custom OAuth proxy shim first.',
+    },
+    {
+      id: 'st-c7-2',
+      role: 'assistant',
+      agent: 'codex',
+      content:
+        'The proxy shim in `src/proxy/oauthShim.ts` broke CSRF origin validation and failed 7 tests. Superseded by the single-flight lock approach.',
+    },
+  ],
+  'c0-sdk-v3': [
+    {
+      id: 'st-c0-sdk-1',
+      role: 'user',
+      content:
+        'Spin out the TypeScript SDK v3 client generator into its own clean project with typed auth hooks.',
+    },
+    {
+      id: 'st-c0-sdk-2',
+      role: 'assistant',
+      agent: 'claude',
+      content:
+        'Initialized the standalone generator in `sdk-ts` (`src/codegen/client.ts` & `src/codegen/authHook.ts`). Typed SSE helpers were just merged back in.',
+    },
+  ],
+  'c8-sdk-streaming-types': [
+    {
+      id: 'st-c8-1',
+      role: 'user',
+      content:
+        'Add strongly typed SSE stream reader helpers to the SDK v3 codegen output.',
+    },
+    {
+      id: 'st-c8-2',
+      role: 'assistant',
+      agent: 'codex',
+      content:
+        'Generated `EventSource` async-iterator wrappers in `src/codegen/sseTypes.ts` with full unit coverage and exported them back into `src/codegen/client.ts`.',
+    },
+  ],
+};
+
 export const SAMPLE_CHAT_RELATION_GRAPH: ChatRelationGraph =
   buildChatRelationGraph({
     sampleGraph: BASE_SAMPLE_GRAPH,
     overlay: createEmptyChatRelationOverlay(),
   });
+
