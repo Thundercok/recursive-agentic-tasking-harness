@@ -80,6 +80,7 @@ export function registerRatCoreTreeRoutes(
       'import json, os, sys, time',
       'from rat.config import load_config',
       'from rat.tree import events_file, load_tree, read_events, tree_file',
+      'from rat.jsonio import atomic_write_json',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
       'try:',
@@ -87,6 +88,16 @@ export function registerRatCoreTreeRoutes(
       'except FileNotFoundError as exc:',
       '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
       '    raise SystemExit(0)',
+      // A run in another process (rat tree in a terminal) holds this lock and saves its own copy of the tree on every
+      // event: an edit made here was undone by its next save, and both handed out the same event seq.
+      'from rat.tree import StillRunning, running_lock',
+      '_held = running_lock(cfg.state_dir, t.id)',
+      'try:',
+      '    _held.__enter__()  # released when this process exits',
+      'except StillRunning:',
+      '    print(json.dumps({"ok": False, "busy": True, "error": f"Tree {t.id} is running in another process (rat tree in a terminal?). Answer it there, or stop that run first."}))',
+      '    raise SystemExit(0)',
+      't = load_tree(cfg.state_dir, t.id)  # read again under the lock',
       'events = read_events(cfg.state_dir, t.id)',
       'now = time.time()',
       't.seq = max(int(t.seq or 0), max((int(ev.get("seq", 0)) for ev in events), default=0)) + 1',
@@ -98,9 +109,9 @@ export function registerRatCoreTreeRoutes(
       'with ef.open("a", encoding="utf-8") as fh:',
       '    fh.write(json.dumps(new_event, ensure_ascii=False) + "\\n")',
       'tf = tree_file(cfg.state_dir, t.id)',
-      'tmp = tf.with_suffix(".json.tmp")',
-      'tmp.write_text(json.dumps(t.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")',
-      'os.replace(tmp, tf)',
+      // A temp name of its own (pid + thread): two requests at once both wrote "<id>.json.tmp", and the later
+      // os.replace found it gone (FileNotFoundError, a 503 for a change that was half written).
+      'atomic_write_json(tf, t.to_dict())',
       'updated_events = read_events(cfg.state_dir, t.id)[-500:]',
       'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": updated_events}, ensure_ascii=False))',
     ].join('\n');
@@ -108,6 +119,7 @@ export function registerRatCoreTreeRoutes(
     const prep = await runRatCorePython<{
       ok: boolean;
       missing?: boolean;
+      busy?: boolean;
       error?: string;
       tree?: unknown;
       events?: unknown[];
@@ -119,6 +131,10 @@ export function registerRatCoreTreeRoutes(
     }
     if (prep.data.missing) {
       res.status(404).json({ ok: false, error: prep.data.error || 'Tree not found.' });
+      return;
+    }
+    if (prep.data.busy) {
+      res.status(409).json({ ok: false, error: prep.data.error || `Tree "${id}" is already running.` });
       return;
     }
 
@@ -154,6 +170,7 @@ export function registerRatCoreTreeRoutes(
       'import json, os, sys, time',
       'from rat.config import load_config',
       'from rat.tree import events_file, load_tree, read_events, tree_file',
+      'from rat.jsonio import atomic_write_json',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
       'try:',
@@ -176,9 +193,9 @@ export function registerRatCoreTreeRoutes(
       'with ef.open("a", encoding="utf-8") as fh:',
       '    fh.write(json.dumps(new_event, ensure_ascii=False) + "\\n")',
       'tf = tree_file(cfg.state_dir, t.id)',
-      'tmp = tf.with_suffix(".json.tmp")',
-      'tmp.write_text(json.dumps(t.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")',
-      'os.replace(tmp, tf)',
+      // A temp name of its own (pid + thread): two requests at once both wrote "<id>.json.tmp", and the later
+      // os.replace found it gone (FileNotFoundError, a 503 for a change that was half written).
+      'atomic_write_json(tf, t.to_dict())',
       'updated_events = read_events(cfg.state_dir, t.id)[-500:]',
       'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": updated_events}, ensure_ascii=False))',
     ].join('\n');
@@ -262,6 +279,7 @@ export function registerRatCoreTreeRoutes(
       'import json, os, sys, time',
       'from rat.config import load_config',
       'from rat.tree import events_file, load_tree, read_events, tree_file',
+      'from rat.jsonio import atomic_write_json',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
       'try:',
@@ -269,6 +287,16 @@ export function registerRatCoreTreeRoutes(
       'except FileNotFoundError as exc:',
       '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
       '    raise SystemExit(0)',
+      // A run in another process (rat tree in a terminal) holds this lock and saves its own copy of the tree on every
+      // event: an edit made here was undone by its next save, and both handed out the same event seq.
+      'from rat.tree import StillRunning, running_lock',
+      '_held = running_lock(cfg.state_dir, t.id)',
+      'try:',
+      '    _held.__enter__()  # released when this process exits',
+      'except StillRunning:',
+      '    print(json.dumps({"ok": False, "busy": True, "error": f"Tree {t.id} is running in another process (rat tree in a terminal?). Answer it there, or stop that run first."}))',
+      '    raise SystemExit(0)',
+      't = load_tree(cfg.state_dir, t.id)  # read again under the lock',
       'events = read_events(cfg.state_dir, t.id)',
       'target_node = str(payload.get("nodeId") or "").strip()',
       'if not target_node:',
@@ -316,9 +344,9 @@ export function registerRatCoreTreeRoutes(
       '    for ev in new_events:',
       '        fh.write(json.dumps(ev, ensure_ascii=False) + "\\n")',
       'tf = tree_file(cfg.state_dir, t.id)',
-      'tmp = tf.with_suffix(".json.tmp")',
-      'tmp.write_text(json.dumps(t.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")',
-      'os.replace(tmp, tf)',
+      // A temp name of its own (pid + thread): two requests at once both wrote "<id>.json.tmp", and the later
+      // os.replace found it gone (FileNotFoundError, a 503 for a change that was half written).
+      'atomic_write_json(tf, t.to_dict())',
       'updated_events = read_events(cfg.state_dir, t.id)[-500:]',
       'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": updated_events}, ensure_ascii=False))',
     ].join('\n');
@@ -337,6 +365,10 @@ export function registerRatCoreTreeRoutes(
     }
     if (result.data.missing) {
       res.status(404).json({ ok: false, error: result.data.error || 'Tree not found.' });
+      return;
+    }
+    if ((result.data as { busy?: boolean }).busy) {
+      res.status(409).json({ ok: false, error: result.data.error || `Tree "${id}" is running in another process.` });
       return;
     }
 
@@ -462,6 +494,7 @@ export function registerRatCoreTreeRoutes(
       'import json, os, sys, time',
       'from rat.config import load_config',
       'from rat.tree import events_file, load_tree, read_events, tree_file',
+      'from rat.jsonio import atomic_write_json',
       'payload = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
       'try:',
@@ -510,9 +543,9 @@ export function registerRatCoreTreeRoutes(
       'with ef.open("a", encoding="utf-8") as fh:',
       '    fh.write(json.dumps(new_event, ensure_ascii=False) + "\\n")',
       'tf = tree_file(cfg.state_dir, t.id)',
-      'tmp = tf.with_suffix(".json.tmp")',
-      'tmp.write_text(json.dumps(t.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")',
-      'os.replace(tmp, tf)',
+      // A temp name of its own (pid + thread): two requests at once both wrote "<id>.json.tmp", and the later
+      // os.replace found it gone (FileNotFoundError, a 503 for a change that was half written).
+      'atomic_write_json(tf, t.to_dict())',
       'updated_events = read_events(cfg.state_dir, t.id)[-500:]',
       'print(json.dumps({"ok": True, "tree": t.to_dict(), "events": updated_events}, ensure_ascii=False))',
     ].join('\n');
