@@ -444,6 +444,27 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  // Five-step process line across all repos RAT knows (grouped by main repo root, including worktrees).
+  // Matches `LineData` in src/engine/line.ts.
+  app.get('/api/rat/line', async (_req, res) => {
+    const script = [
+      'import json',
+      'from pathlib import Path',
+      'from rat.config import load_config',
+      'from rat.line import line',
+      'from rat.store import WorkspaceStore',
+      'store = WorkspaceStore(load_config())',
+      'state = store.load_state()',
+      'print(json.dumps(line(store, state, fallback=Path(".")), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, projects: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
   // 6. Answer a blocked needs_you question on a saved /tree run
   app.post('/api/rat-core/trees/:id/answer', async (req, res) => {
     const id = String(req.params.id || '');

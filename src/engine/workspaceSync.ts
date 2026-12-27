@@ -8,6 +8,12 @@ import {
   type WorkspaceSnapshot,
 } from './workspaceStore';
 
+import {
+  hasChatRelationOverlayChanges,
+  normalizeChatRelationOverlay,
+  type ChatRelationOverlay,
+} from './chatRelationGraph';
+
 export type WorkspaceSyncState = 'synced' | 'saving' | 'fallback';
 
 export interface PersistedWorkspaceBundle {
@@ -19,6 +25,7 @@ export interface PersistedWorkspaceBundle {
   activeConversationId: string;
   notes: SmartNote[];
   enabledToolIds: ExternalToolId[];
+  chatRelationOverlay?: ChatRelationOverlay;
 }
 
 const VALID_TOOL_IDS = new Set<ExternalToolId>(['documents', 'notes', 'translate']);
@@ -62,6 +69,7 @@ export function buildWorkspaceBundle(
     activeConversationId: compact.activeConversationId,
     notes,
     enabledToolIds: enabledToolIds.filter((id) => VALID_TOOL_IDS.has(id)),
+    ...(compact.chatRelationOverlay ? { chatRelationOverlay: compact.chatRelationOverlay } : {}),
   };
 }
 
@@ -127,6 +135,8 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     ? rawTools.filter((id): id is ExternalToolId => VALID_TOOL_IDS.has(id as ExternalToolId))
     : ['documents', 'notes', 'translate'];
 
+  const chatRelationOverlay = normalizeChatRelationOverlay(obj.chatRelationOverlay) ?? undefined;
+
   return {
     version: 1,
     updatedAt:
@@ -139,6 +149,7 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     activeConversationId,
     notes,
     enabledToolIds,
+    ...(chatRelationOverlay ? { chatRelationOverlay } : {}),
   };
 }
 
@@ -147,7 +158,8 @@ export function hasSubstantiveBrowserData(bundle: PersistedWorkspaceBundle): boo
   const hasExtraThreads = bundle.conversations.length > 1;
   const hasExtraProjects = bundle.projects.length > 1;
   const hasNotes = bundle.notes.length > 0;
-  return hasMessages || hasExtraThreads || hasExtraProjects || hasNotes;
+  const hasGraph = hasChatRelationOverlayChanges(bundle.chatRelationOverlay);
+  return hasMessages || hasExtraThreads || hasExtraProjects || hasNotes || hasGraph;
 }
 
 /**
@@ -195,7 +207,10 @@ export function mergeOfflineEdits(
     (c) => ts(c.updatedAt) > savedAt && (serverConvIds.has(c.id) || c.messages.length > 0)
   );
   const newerNotes = browser.notes.filter((n) => ts(n.updatedAt) > savedAt);
-  if (newerConvs.length === 0 && newerNotes.length === 0) return null;
+  const browserHasNewerOverlay =
+    hasChatRelationOverlayChanges(browser.chatRelationOverlay) &&
+    (!hasChatRelationOverlayChanges(server.chatRelationOverlay) || ts(browser.updatedAt) > savedAt);
+  if (newerConvs.length === 0 && newerNotes.length === 0 && !browserHasNewerOverlay) return null;
 
   const convById = new Map(server.conversations.map((c) => [c.id, c]));
   for (const c of newerConvs) {
@@ -220,7 +235,15 @@ export function mergeOfflineEdits(
     ...server.notes.map((n) => noteById.get(n.id) ?? n),
   ];
 
-  return { ...server, projects: [...server.projects, ...neededProjects], conversations, notes };
+  return {
+    ...server,
+    projects: [...server.projects, ...neededProjects],
+    conversations,
+    notes,
+    ...(browserHasNewerOverlay && browser.chatRelationOverlay
+      ? { chatRelationOverlay: browser.chatRelationOverlay }
+      : {}),
+  };
 }
 
 type Message = PersistedWorkspaceBundle['conversations'][number]['messages'][number];
@@ -267,5 +290,6 @@ export function extractSnapshotFromBundle(bundle: PersistedWorkspaceBundle): Wor
     conversations: bundle.conversations.length > 0 ? bundle.conversations : base.conversations,
     activeProjectId: bundle.activeProjectId || base.activeProjectId,
     activeConversationId: bundle.activeConversationId || base.activeConversationId,
+    ...(bundle.chatRelationOverlay ? { chatRelationOverlay: bundle.chatRelationOverlay } : {}),
   };
 }

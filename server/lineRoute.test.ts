@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { registerRatCoreDiagnosticsRoutes } from './ratCoreDiagnosticsRoutes.ts';
+import { ROOT_DIR } from './env.ts';
+import { createRatCoreExecutors, venvPython } from './ratCoreExecutors.ts';
+import type { LineProject } from '../src/engine/line.ts';
+
+type LineResponse = { available: boolean; reason?: string; projects: LineProject[] };
+
+async function get(t: { after: (fn: () => unknown) => void }, hasRat: boolean): Promise<LineResponse> {
+  const app = express();
+  registerRatCoreDiagnosticsRoutes(
+    app,
+    createRatCoreExecutors({ bin: venvPython(ROOT_DIR) ?? 'python3', baseArgs: [], label: 'test' }, hasRat)
+  );
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/rat/line`);
+  assert.equal(res.status, 200);
+  return (await res.json()) as LineResponse;
+}
+
+test(
+  '/api/rat/line serves per-repo 5-step counts and jobs from RAT store',
+  { skip: !venvPython(ROOT_DIR) && 'no .venv (run uv sync)' },
+  async (t) => {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-line-'));
+    const prev = process.env.RAT_STATE_DIR;
+    process.env.RAT_STATE_DIR = state;
+    t.after(() => {
+      if (prev === undefined) delete process.env.RAT_STATE_DIR;
+      else process.env.RAT_STATE_DIR = prev;
+      fs.rmSync(state, { recursive: true, force: true });
+    });
+
+    const seed = createRatCoreExecutors({ bin: venvPython(ROOT_DIR)!, baseArgs: [], label: 'venv' }, true);
+    const seeded = await seed.runRatCorePython(
+      [
+        'from pathlib import Path',
+        'from rat.config import load_config',
+        'from rat.flow import FlowResult, Step',
+        'from rat.store import SessionTurn, WorkspaceStore',
+        's = WorkspaceStore(load_config())',
+        'p = Path(".").resolve()',
+        's.append_turn(p, SessionTurn.make("claude_code", "fix check", "Ready.\\n<ask>\\nShip it?\\n1. Yes *\\n2. No\\n</ask>", "verified", model="sonnet"), chat_id="c-ask")',
+        's.append_flow(p, "c-ask", FlowResult("proven", "", (Step("do", True, ""), Step("continue", True, ""), Step("rules", True, ""), Step("check", True, ""), Step("fix", True, ""), Step("check", True, ""), Step("prove", True, "")), True, False, "proven"), tokens=10, check_seconds=1.2)',
+        'print("{}")',
+      ].join('\n'),
+      {},
+      15000
+    );
+    assert.equal(seeded.ok, true);
+
+    const data = await get(t, true);
+    assert.equal(data.available, true);
+    assert.ok(data.projects.length >= 1);
+    const repo = data.projects.find((p) => p.project === path.basename(ROOT_DIR));
+    assert.ok(repo);
+    assert.equal(repo.counts.turns, 1);
+    assert.equal(repo.counts.limit, 1);
+    assert.equal(repo.counts.toRules, 1);
+    assert.equal(repo.counts.toCheck, 1);
+    assert.equal(repo.counts.red, 1);
+    assert.equal(repo.counts.toProve, 1);
+    assert.equal(repo.counts.proven, 1);
+    assert.equal(repo.jobs.length, 1);
+    assert.equal(repo.jobs[0].state, 'needs_you');
+    assert.equal(repo.jobs[0].step, 'you');
+    assert.equal(repo.jobs[0].question, 'Ship it?');
+  }
+);
+
+test('/api/rat/line reports unavailable cleanly when RAT core is missing', async (t) => {
+  const data = await get(t, false);
+  assert.equal(data.available, false);
+  assert.ok(data.reason);
+  assert.deepEqual(data.projects, []);
+});

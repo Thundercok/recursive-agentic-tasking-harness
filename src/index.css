@@ -2,36 +2,39 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --bg-sidebar: #f6f6f7;
-  --bg-subtle: #f3f4f6;
-  --bg-hover: #eceef1;
-  --border: #dfe2e6;
-  --ink: #111315;
-  --ink-secondary: #3f444c;
-  --muted: #59606b;
-  --accent: #0066cc;
-  --btn-primary: #0066cc;
-  --accent-subtle: #eaf3ff;
-  --warning: #9a5b00;
-  --danger: #c62828;
+  --bg: #FAF9F5;
+  --bg-sidebar: #F0EEE6;
+  --bg-subtle: #F4F2EA;
+  --bg-hover: #EAE6DC;
+  --border: #E4E0D6;
+  --ink: #141413;
+  --ink-secondary: #3D3D3A;
+  --muted: #737067;
+  --accent: #C96442;
+  --btn-primary: #141413;
+  --btn-primary-ink: #FAF9F5;
+  --accent-subtle: #F6ECE6;
+  --warning: #A65E18;
+  --danger: #B43B35;
+  --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161719;
-    --bg-sidebar: #1c1d20;
-    --bg-subtle: #222428;
-    --bg-hover: #292b30;
-    --border: #2f3238;
-    --ink: #f2f4f7;
-    --ink-secondary: #c7ccd4;
-    --muted: #98a0ac;
-    --accent: #3b82f6;
-    --btn-primary: #2563eb;
-    --accent-subtle: rgba(59, 130, 246, 0.16);
-    --warning: #f0a830;
-    --danger: #f06060;
+    --bg: #191917;
+    --bg-sidebar: #141413;
+    --bg-subtle: #22211E;
+    --bg-hover: #2A2925;
+    --border: #2F2E2A;
+    --ink: #FAF9F5;
+    --ink-secondary: #C8C5BC;
+    --muted: #8E8B82;
+    --accent: #D97757;
+    --btn-primary: #D97757;
+    --btn-primary-ink: #141413;
+    --accent-subtle: rgba(217, 119, 87, 0.14);
+    --warning: #E0A24E;
+    --danger: #E06C65;
   }
 }
 
@@ -59,6 +62,10 @@ body,
 
 :where(a, code) {
   overflow-wrap: anywhere;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
 }
 
 code,
@@ -109,3 +116,15 @@ a:focus-visible {
 button:active:not(:disabled) {
   opacity: 0.86;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

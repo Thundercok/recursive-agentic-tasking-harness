@@ -17,8 +17,8 @@ interface WorkspaceSidebarProps {
   onNewRun: () => void;
   settingsOpen: boolean;
   onOpenSettings: () => void;
-  mapOpen?: boolean;
-  onOpenMap?: () => void;
+  lineOpen?: boolean;
+  onOpenLine?: () => void;
   superviseMode?: boolean;
 }
 
@@ -44,8 +44,8 @@ export function WorkspaceSidebar({
   onNewRun,
   settingsOpen,
   onOpenSettings,
-  mapOpen = false,
-  onOpenMap,
+  lineOpen = false,
+  onOpenLine,
   superviseMode = false,
 }: WorkspaceSidebarProps) {
   const [filter, setFilter] = useState<SuperviseRunFilter>('all');
@@ -133,7 +133,7 @@ export function WorkspaceSidebar({
         ) : (
           <ul className="space-y-0.5">
             {visibleRuns.map((run) => {
-              const selected = !settingsOpen && !mapOpen && run.id === selectedRunId;
+              const selected = !settingsOpen && !lineOpen && run.id === selectedRunId;
               const stepsMeta = superviseMode
                 ? formatStepsSummary(run.stepsDone, run.stepsTotal)
                 : '';
@@ -176,24 +176,24 @@ export function WorkspaceSidebar({
         )}
       </nav>
 
-      {/* Map, Settings & optional tablet install entry */}
+      {/* Line, Settings & optional tablet install entry */}
       <div className="space-y-1.5 border-t border-[var(--border)] p-2">
         {superviseMode && <PWAInstallControl variant="compact" superviseMode />}
-        {onOpenMap && (
+        {onOpenLine && (
           <button
             type="button"
-            data-testid="open-map-btn"
-            aria-current={mapOpen ? 'page' : undefined}
-            onClick={onOpenMap}
+            data-testid="open-line-btn"
+            aria-current={lineOpen ? 'page' : undefined}
+            onClick={onOpenLine}
             className={`w-full rounded-[6px] px-2.5 ${
               superviseMode ? 'min-h-[44px]' : 'py-1.5'
-            } text-left text-[14px] transition-colors cursor-pointer ${
-              mapOpen
+            } text-left text-[14px] cursor-pointer ${
+              lineOpen
                 ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
                 : 'text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)]'
             }`}
           >
-            Map
+            Task Map
           </button>
         )}
         <button

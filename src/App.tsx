@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { apiFetch, saveApiToken } from './engine/apiToken';
 import {
   createProject,
+  makeId,
   renameProject,
   setConversationArchived,
   switchProject,
+  type WorkspaceConversation,
 } from './engine/workspaceStore';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
-import { METRO_SAMPLE } from './engine/metroSample';
+import { SAMPLE_LINE_DATA, type LineData } from './engine/line';
 import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
 import {
   deriveConversationIdFromRun,
@@ -53,8 +55,14 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
-import { MetroMap } from './components/MetroMap';
+import { ChatRelationWorkspace } from './components/ChatRelationWorkspace';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
+import type {
+  BoardProjectPayload,
+  ChatNode,
+  ChatRelationOverlay,
+  SpawnChatSpec,
+} from './engine/chatRelationGraph';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { PromptInput } from './components/PromptInput';
 import { RunTextView } from './components/RunTextView';
@@ -93,8 +101,13 @@ function RatApp() {
   const [uiMode, setUiMode] = useState<UiMode>(readInitialMode);
   const [viewportWidth, setViewportWidth] = useState<number>(readViewportWidth);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [mapOpen, setMapOpen] = useState(false);
-  const [openedSampleTaskId, setOpenedSampleTaskId] = useState<string | null>(null);
+  const [lineOpen, setLineOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : !treeRoute(window.location.hash)
+  );
+  const [lineData, setLineData] = useState<LineData>(SAMPLE_LINE_DATA);
+  const [boardPayloads, setBoardPayloads] = useState<BoardProjectPayload[]>([]);
+  const [lineIsSample, setLineIsSample] = useState(true);
+  const [lineLoading, setLineLoading] = useState(false);
   const [focusNewProject, setFocusNewProject] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [superviseRunsOpen, setSuperviseRunsOpen] = useState(false);
@@ -115,6 +128,7 @@ function RatApp() {
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : readKeepAwakePref(window.localStorage)
   );
+  const [inlineChatDrafts, setInlineChatDrafts] = useState<Record<string, string>>({});
 
   const toastTimerRef = useRef<number | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -293,13 +307,61 @@ function RatApp() {
     };
   }, []);
 
+  const refreshLineData = useCallback(async () => {
+    setLineLoading(true);
+    try {
+      const res = await apiFetch('/api/rat/line');
+      if (!res.ok) {
+        setLineData(SAMPLE_LINE_DATA);
+        setLineIsSample(true);
+        return;
+      }
+      const payload = (await res.json()) as Partial<LineData> & { available?: boolean };
+      if (payload && payload.available && Array.isArray(payload.projects)) {
+        setLineData({ available: true, projects: payload.projects });
+        setLineIsSample(false);
+        const projectNames = payload.projects.map((p) => p.project).slice(0, 8);
+        if (projectNames.length > 0) {
+          const results = await Promise.all(
+            projectNames.map(async (proj) => {
+              try {
+                const br = await apiFetch(`/api/rat/board?project=${encodeURIComponent(proj)}`);
+                if (!br.ok) return null;
+                return (await br.json()) as BoardProjectPayload;
+              } catch {
+                return null;
+              }
+            })
+          );
+          setBoardPayloads(results.filter((x): x is BoardProjectPayload => Boolean(x?.available)));
+        } else {
+          setBoardPayloads([]);
+        }
+      } else {
+        setLineData(SAMPLE_LINE_DATA);
+        setBoardPayloads([]);
+        setLineIsSample(true);
+      }
+    } catch {
+      setLineData(SAMPLE_LINE_DATA);
+      setBoardPayloads([]);
+      setLineIsSample(true);
+    } finally {
+      setLineLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLineData();
+  }, [refreshLineData]);
+
   // Support deep link #/trees/<id>
   useEffect(() => {
     const applyHash = () => {
       const id = treeRoute(window.location.hash);
       if (id) {
         setSettingsOpen(false);
-        setMapOpen(false);
+        setLineOpen(false);
         runs.selectRun(`tree:${id}`);
       }
     };
@@ -386,7 +448,7 @@ function RatApp() {
       runs.selectRun(null);
       setSelectedNodeId(null);
       setSettingsOpen(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setFocusNewProject(false);
       setMobileMenuOpen(false);
       setSuperviseRunsOpen(false);
@@ -444,7 +506,7 @@ function RatApp() {
       setWorkspace((prev) => setConversationArchived(prev, conversationId, false));
       runs.selectRun(`chat:${conversationId}`);
       setSettingsOpen(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setFocusNewProject(false);
       notify('Run restored.');
     },
@@ -456,7 +518,7 @@ function RatApp() {
     setSuperviseRunsOpen(false);
     if (isSuperviseMode) {
       setSettingsOpen(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setFocusNewProject(false);
       setLaunchSheetOpen(true);
       return;
@@ -464,7 +526,7 @@ function RatApp() {
     runs.selectRun(null);
     setSelectedNodeId(null);
     setSettingsOpen(false);
-    setMapOpen(false);
+    setLineOpen(false);
     setFocusNewProject(false);
     window.setTimeout(() => promptRef.current?.focus(), 20);
   }, [isSuperviseMode, runs]);
@@ -474,12 +536,142 @@ function RatApp() {
       runs.selectRun(id);
       setSelectedNodeId(null);
       setSettingsOpen(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setFocusNewProject(false);
       setMobileMenuOpen(false);
       setSuperviseRunsOpen(false);
     },
     [runs]
+  );
+
+  const handleEnsureConversationForChat = useCallback(
+    (chat: ChatNode): string => {
+      if (chat.conversationId) {
+        const existing = workspace.conversations.find((c) => c.id === chat.conversationId);
+        if (existing) return existing.id;
+      }
+      const now = new Date().toISOString();
+      const convId = makeId('conv');
+      const projectId = activeProject?.id ?? workspace.activeProjectId;
+      const created: WorkspaceConversation = {
+        id: convId,
+        projectId,
+        title: `[${chat.repoId}] ${chat.title}`,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        conversations: [created, ...prev.conversations],
+      }));
+      return convId;
+    },
+    [activeProject?.id, setWorkspace, workspace.activeProjectId, workspace.conversations]
+  );
+
+  const handleOpenChatFromMap = useCallback(
+    (chat: ChatNode) => {
+      const match = runs.runs.find(
+        (r) =>
+          r.id === chat.id ||
+          r.id === chat.conversationId ||
+          r.id === `chat:${chat.conversationId ?? ''}` ||
+          r.id === `tree:${chat.id}`
+      );
+      if (match) {
+        handleSelectRun(match.id);
+        return;
+      }
+      const convId = handleEnsureConversationForChat(chat);
+      handleSelectRun(`chat:${convId}`);
+    },
+    [handleEnsureConversationForChat, handleSelectRun, runs.runs]
+  );
+
+  const handleSpawnConversation = useCallback(
+    (parentChat: ChatNode, spec: SpawnChatSpec): string => {
+      const now = new Date().toISOString();
+      const convId = makeId('conv');
+      const projectId = activeProject?.id ?? workspace.activeProjectId;
+      const created: WorkspaceConversation = {
+        id: convId,
+        projectId,
+        title: `[${spec.repoId || parentChat.repoId}] ${spec.title}`,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        conversations: [created, ...prev.conversations],
+      }));
+      const roleHint =
+        spec.role === 'continuation'
+          ? `Context handoff continuing "${parentChat.title}".`
+          : spec.role === 'retry'
+            ? `Fresh retry superseding "${parentChat.title}".`
+            : spec.role === 'competitor'
+              ? `Parallel A/B approach alongside "${parentChat.title}".`
+              : `Helper thread serving "${parentChat.title}".`;
+      void turn.handleSendMessage({
+        targetConversationId: convId,
+        conversationMessages: [],
+        overrideInput: `${spec.title}\n\n(${roleHint} Repo: ${spec.repoId || parentChat.repoId})`,
+        clearDraftOnAccept: false,
+      });
+      return convId;
+    },
+    [activeProject?.id, setWorkspace, turn, workspace.activeProjectId]
+  );
+
+  const handleSendPromptToChat = useCallback(
+    (chat: ChatNode, prompt: string): string => {
+      const trimmed = prompt.trim();
+      const existingConv = chat.conversationId
+        ? workspace.conversations.find((c) => c.id === chat.conversationId)
+        : undefined;
+      const targetConvId = existingConv?.id ?? handleEnsureConversationForChat(chat);
+      if (!trimmed) return targetConvId;
+      void turn.handleSendMessage({
+        targetConversationId: targetConvId,
+        conversationMessages: existingConv ? undefined : [],
+        overrideInput: trimmed,
+        clearDraftOnAccept: false,
+      });
+      return targetConvId;
+    },
+    [handleEnsureConversationForChat, turn, workspace.conversations]
+  );
+
+  const handleCreateProjectForSpinoff = useCallback(
+    (chat: ChatNode) => {
+      const exists = workspace.projects.some(
+        (p) => p.name.toLowerCase() === chat.repoId.toLowerCase()
+      );
+      if (exists) return;
+      setWorkspace((prev) =>
+        createProject(
+          prev,
+          chat.repoId || chat.title.slice(0, 32),
+          `Spun off from "${chat.title}"`
+        )
+      );
+    },
+    [setWorkspace, workspace.projects]
+  );
+
+  const handleChangeChatRelationOverlay = useCallback(
+    (nextOverlay: ChatRelationOverlay) => {
+      setWorkspace((prev) =>
+        prev.chatRelationOverlay === nextOverlay
+          ? prev
+          : { ...prev, chatRelationOverlay: nextOverlay }
+      );
+    },
+    [setWorkspace]
   );
 
   const handleSelectNode = useCallback(
@@ -520,7 +712,7 @@ function RatApp() {
     }
     runs.selectRun(target.runId);
     setSettingsOpen(false);
-    setMapOpen(false);
+    setLineOpen(false);
     setFocusNewProject(false);
     setLaunchSheetOpen(false);
 
@@ -546,7 +738,7 @@ function RatApp() {
       }
       runs.selectRun(target.runId);
       setSettingsOpen(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setFocusNewProject(false);
       setLaunchSheetOpen(false);
 
@@ -757,7 +949,7 @@ function RatApp() {
           handleSelectProject(item.action.projectId);
           return;
         case 'create-project':
-          setMapOpen(false);
+          setLineOpen(false);
           setSettingsOpen(true);
           setFocusNewProject(true);
           return;
@@ -785,7 +977,7 @@ function RatApp() {
           if (target.workspace !== workspace) setWorkspace(target.workspace);
           runs.selectRun(target.runId);
           setSettingsOpen(false);
-          setMapOpen(false);
+          setLineOpen(false);
           setFocusNewProject(false);
           void turn.handleRunHandoff(target.conversationId);
           return;
@@ -799,13 +991,13 @@ function RatApp() {
           if (target.workspace !== workspace) setWorkspace(target.workspace);
           runs.selectRun(target.runId);
           setSettingsOpen(false);
-          setMapOpen(false);
+          setLineOpen(false);
           setFocusNewProject(false);
           void turn.handleRunTrim(target.conversationId);
           return;
         }
         case 'manage-tools':
-          setMapOpen(false);
+          setLineOpen(false);
           setFocusNewProject(false);
           setSettingsOpen(true);
           return;
@@ -835,27 +1027,24 @@ function RatApp() {
     projects: workspace.projects,
     activeProjectId: activeProject?.id ?? '',
     runs: runs.runs,
-    selectedRunId: settingsOpen || mapOpen ? null : runs.selectedRunId,
+    selectedRunId: settingsOpen || lineOpen ? null : runs.selectedRunId,
     settingsOpen,
-    mapOpen,
+    lineOpen,
     superviseMode: isSuperviseMode,
     onSelectProject: handleSelectProject,
     onNewRun: handleNewRun,
     onSelectRun: handleSelectRun,
-    onOpenMap: () => {
+    onOpenLine: () => {
       setSettingsOpen(false);
       setFocusNewProject(false);
-      setMapOpen((prev) => {
-        const next = !prev;
-        if (!next) setOpenedSampleTaskId(null);
-        return next;
-      });
+      setLineOpen(true);
+      void refreshLineData();
       setMobileMenuOpen(false);
       setSuperviseRunsOpen(false);
     },
     onOpenSettings: () => {
       setFocusNewProject(false);
-      setMapOpen(false);
+      setLineOpen(false);
       setSettingsOpen((prev) => !prev);
       setMobileMenuOpen(false);
       setSuperviseRunsOpen(false);
@@ -908,8 +1097,8 @@ function RatApp() {
       data-ui-mode={uiMode}
       className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]"
     >
-      {/* Author Mode desktop sidebar: permanent 240px */}
-      {!isSuperviseMode && !isCompactViewport && (
+      {/* Author Mode desktop sidebar: permanent 240px (hidden while Line view renders its own single 208px rail) */}
+      {!isSuperviseMode && !isCompactViewport && (!lineOpen || settingsOpen) && (
         <div className="h-full shrink-0">
           <WorkspaceSidebar {...sidebarProps} />
         </div>
@@ -987,7 +1176,7 @@ function RatApp() {
                 )}
               </button>
 
-              {headerMeta && !settingsOpen && !mapOpen ? (
+              {headerMeta && !settingsOpen && !lineOpen ? (
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                   <h1 className="truncate text-[14px] font-semibold text-[var(--ink)]">
                     {headerMeta.title}
@@ -1006,13 +1195,13 @@ function RatApp() {
                 </div>
               ) : (
                 <span className="truncate text-[14px] font-semibold text-[var(--ink)]">
-                  {settingsOpen ? 'Settings' : mapOpen ? 'Map' : activeProject?.name || 'RAT'}
+                  {settingsOpen ? 'Settings' : lineOpen ? 'Line' : activeProject?.name || 'RAT'}
                 </span>
               )}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              {nextAttentionRun && !settingsOpen && !mapOpen && (
+              {nextAttentionRun && !settingsOpen && !lineOpen && (
                 <button
                   type="button"
                   data-testid="supervise-next-attention-btn"
@@ -1023,7 +1212,7 @@ function RatApp() {
                 </button>
               )}
 
-              {treeLifecycleAction && !settingsOpen && !mapOpen && (
+              {treeLifecycleAction && !settingsOpen && !lineOpen && (
                 <button
                   type="button"
                   disabled={lifecycleBusy}
@@ -1043,7 +1232,7 @@ function RatApp() {
                 </button>
               )}
 
-              {headerMeta?.canArchive && selectedConversation && !isRunningThisChat && !settingsOpen && !mapOpen && (
+              {headerMeta?.canArchive && selectedConversation && !isRunningThisChat && !settingsOpen && !lineOpen && (
                 <button
                   type="button"
                   data-testid="archive-run-btn"
@@ -1094,7 +1283,7 @@ function RatApp() {
               Runs
             </button>
             <span className="min-w-0 truncate text-[13px] font-medium text-[var(--muted)]">
-              {activeProject?.name || 'RAT'}
+              {settingsOpen ? 'Settings' : lineOpen ? 'Line' : activeProject?.name || 'RAT'}
             </span>
             <div className="flex shrink-0 items-center gap-1">
               {renderModeToggle(true)}
@@ -1220,56 +1409,89 @@ function RatApp() {
               onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
             />
           </main>
-        ) : mapOpen ? (
-          /* Metro Map view (sample data) */
-          <main
-            data-testid="map-view"
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--bg)] text-[var(--ink)]"
-          >
-            <div className="mx-auto w-full max-w-[760px] px-4 py-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    data-testid="map-back-btn"
-                    onClick={() => {
-                      setMapOpen(false);
-                      setOpenedSampleTaskId(null);
-                    }}
-                    className="rounded-[6px] px-2 py-1 text-[14px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    Back
-                  </button>
-                  <h1 className="text-[18px] font-semibold text-[var(--ink)]">Map</h1>
-                  <span
-                    data-testid="map-sample-label"
-                    className="text-[14px] text-[var(--muted)]"
-                  >
-                    Sample data
-                  </span>
-                </div>
-                {!isSuperviseMode && !isCompactViewport && renderModeToggle()}
-              </div>
-
-              <MetroMap
-                lines={METRO_SAMPLE.lines}
-                tasks={METRO_SAMPLE.tasks}
-                current={METRO_SAMPLE.current}
-                onOpenTask={(id) => setOpenedSampleTaskId(id)}
+        ) : lineOpen ? (
+          /* Chat-Relationship & Behavioral Drift Workspace (4 lenses) */
+          <ChatRelationWorkspace
+            lineData={lineData}
+            boardPayloads={boardPayloads}
+            conversations={workspace.conversations}
+            projects={workspace.projects}
+            runningConversationId={turn.runningConversationId}
+            savedOverlay={workspace.chatRelationOverlay}
+            onChangeOverlay={handleChangeChatRelationOverlay}
+            liveAvailable={!lineIsSample}
+            loading={lineLoading}
+            onRefresh={() => void refreshLineData()}
+            onOpenChat={handleOpenChatFromMap}
+            onOpenRuns={() => {
+              setLineOpen(false);
+              setSettingsOpen(false);
+            }}
+            onOpenSettings={() => {
+              setLineOpen(false);
+              setSettingsOpen(true);
+              setFocusNewProject(false);
+            }}
+            onSpawnConversation={handleSpawnConversation}
+            onSendPromptToChat={handleSendPromptToChat}
+            onCreateProjectForSpinoff={handleCreateProjectForSpinoff}
+            renderPromptInput={() => (
+              <PromptInput
+                centered
+                textareaRef={promptRef}
+                value={turn.composerText}
+                onChange={turn.setComposerText}
+                onSubmit={handleSubmitPrompt}
+                onStop={turn.handleStopStreaming}
+                isRunningThisChat={false}
+                isAnyRunActive={isAnyRunActive}
+                sessionMode={ratCore.sessionMode}
+                onChangeMode={ratCore.setSessionMode}
+                pinnedLane={ratCore.pinnedLane}
+                onSelectLane={ratCore.setPinnedLane}
+                availableModels={ratCore.availableModels}
+                selectedModel={ratCore.selectedModel}
+                onSelectModel={ratCore.setSelectedModel}
               />
-
-              {openedSampleTaskId && (
-                <p
-                  role="status"
-                  data-testid="map-selected-task-id"
-                  className="mt-2 px-3 text-[14px] text-[var(--muted)]"
-                >
-                  Task id:{' '}
-                  <span className="font-mono text-[var(--ink)]">{openedSampleTaskId}</span>
-                </p>
-              )}
-            </div>
-          </main>
+            )}
+            renderInlineChatComposer={(chat, conversation) => {
+              const draft = inlineChatDrafts[chat.id] ?? '';
+              const isRunningThisChat = Boolean(
+                conversation && turn.runningConversationId === conversation.id
+              );
+              return (
+                <PromptInput
+                  value={draft}
+                  onChange={(nextVal) =>
+                    setInlineChatDrafts((prev) => ({ ...prev, [chat.id]: nextVal }))
+                  }
+                  onSubmit={() => {
+                    const text = (inlineChatDrafts[chat.id] ?? '').trim();
+                    if (!text) return;
+                    const targetConvId =
+                      conversation?.id ?? handleEnsureConversationForChat(chat);
+                    setInlineChatDrafts((prev) => ({ ...prev, [chat.id]: '' }));
+                    void turn.handleSendMessage({
+                      targetConversationId: targetConvId,
+                      conversationMessages: conversation ? undefined : [],
+                      overrideInput: text,
+                      clearDraftOnAccept: false,
+                    });
+                  }}
+                  onStop={turn.handleStopStreaming}
+                  isRunningThisChat={isRunningThisChat}
+                  isAnyRunActive={isAnyRunActive}
+                  sessionMode={ratCore.sessionMode}
+                  onChangeMode={ratCore.setSessionMode}
+                  pinnedLane={ratCore.pinnedLane}
+                  onSelectLane={ratCore.setPinnedLane}
+                  availableModels={ratCore.availableModels}
+                  selectedModel={ratCore.selectedModel}
+                  onSelectModel={ratCore.setSelectedModel}
+                />
+              );
+            }}
+          />
         ) : !runs.selectedRun ? (
           /* Empty state / New run */
           <main
