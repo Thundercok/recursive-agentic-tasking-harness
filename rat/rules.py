@@ -4,7 +4,9 @@ A rule says what must not be added, never what must be there, so it can be judge
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import unicodedata
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
@@ -66,9 +68,15 @@ def load_rules(workdir: Path) -> list[Rule]:
 def save_rules(workdir: Path, rules: Sequence[Rule]) -> None:
     fp = rules_file(workdir)
     fp.parent.mkdir(parents=True, exist_ok=True)
-    tmp = fp.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"rules": [asdict(r) for r in rules]}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(fp)
+    # A temp name per writer: two shells adding a rule at once shared `.rat/rules.tmp`, and one crashed on the rename.
+    tmp = fp.with_name(f".{fp.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"rules": [asdict(r) for r in rules]}, ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, fp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def rule_errors(rule: Rule) -> list[str]:

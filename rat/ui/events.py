@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -111,7 +112,7 @@ class ShellEventView:
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_text(json.dumps(self.task_history, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, path)
         except Exception as exc:
@@ -195,7 +196,7 @@ class ShellEventView:
                 for skey, bucket in self.task_activity.items()
                 if bucket
             }
-            tmp = path.with_suffix(".tmp")
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, path)
         except Exception as exc:

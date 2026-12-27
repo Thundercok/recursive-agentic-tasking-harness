@@ -10,7 +10,7 @@ from rat.lanes import quota_pool
 from rat.log_compressor import estimate_tokens
 from rat.pricing import estimate_cost, load_prices
 from rat.runlog import RunLogEntry, append_entry
-from rat.store import WorkspaceStore
+from rat.store import WorkspaceStore, _replace_text
 from rat.verifier import VerificationReport
 from rat.worktree import BIG_DIFF_BYTES, store_diff
 
@@ -77,7 +77,8 @@ def log_agent_call(
     }
     if diff_file:
         payload["diff_file"] = diff_file
-    raw_out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Through a temp file: GET /api/rat-core/raw reads this file while a turn may still be writing it.
+    _replace_text(raw_out, json.dumps(payload, indent=2, ensure_ascii=False))
     billable = res.uncached_tokens if res.uncached_tokens is not None else res.tokens
     if billable == 0 and res.cache_read_tokens > 0:
         billable = max(1, res.cache_read_tokens // 10)
