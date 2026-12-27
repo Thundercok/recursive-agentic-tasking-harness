@@ -9,10 +9,10 @@ import {
 } from './workspaceStore';
 
 import {
-  hasChatRelationOverlayChanges,
-  normalizeChatRelationOverlay,
-  type ChatRelationOverlay,
-} from './chatRelationGraph';
+  hasWorkGraphOverlayChanges,
+  normalizeWorkGraphOverlay,
+  type WorkGraphOverlay,
+} from './workGraph';
 
 export type WorkspaceSyncState = 'synced' | 'saving' | 'fallback';
 
@@ -25,7 +25,7 @@ export interface PersistedWorkspaceBundle {
   activeConversationId: string;
   notes: SmartNote[];
   enabledToolIds: ExternalToolId[];
-  chatRelationOverlay?: ChatRelationOverlay;
+  workGraphOverlay?: WorkGraphOverlay;
 }
 
 const VALID_TOOL_IDS = new Set<ExternalToolId>(['documents', 'notes', 'translate']);
@@ -69,7 +69,7 @@ export function buildWorkspaceBundle(
     activeConversationId: compact.activeConversationId,
     notes,
     enabledToolIds: enabledToolIds.filter((id) => VALID_TOOL_IDS.has(id)),
-    ...(compact.chatRelationOverlay ? { chatRelationOverlay: compact.chatRelationOverlay } : {}),
+    ...(compact.workGraphOverlay ? { workGraphOverlay: compact.workGraphOverlay } : {}),
   };
 }
 
@@ -135,7 +135,7 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     ? rawTools.filter((id): id is ExternalToolId => VALID_TOOL_IDS.has(id as ExternalToolId))
     : ['documents', 'notes', 'translate'];
 
-  const chatRelationOverlay = normalizeChatRelationOverlay(obj.chatRelationOverlay) ?? undefined;
+  const workGraphOverlay = normalizeWorkGraphOverlay(obj.workGraphOverlay) ?? undefined;
 
   return {
     version: 1,
@@ -149,7 +149,7 @@ export function normalizeWorkspaceBundle(raw: unknown): PersistedWorkspaceBundle
     activeConversationId,
     notes,
     enabledToolIds,
-    ...(chatRelationOverlay ? { chatRelationOverlay } : {}),
+    ...(workGraphOverlay ? { workGraphOverlay } : {}),
   };
 }
 
@@ -158,7 +158,7 @@ export function hasSubstantiveBrowserData(bundle: PersistedWorkspaceBundle): boo
   const hasExtraThreads = bundle.conversations.length > 1;
   const hasExtraProjects = bundle.projects.length > 1;
   const hasNotes = bundle.notes.length > 0;
-  const hasGraph = hasChatRelationOverlayChanges(bundle.chatRelationOverlay);
+  const hasGraph = hasWorkGraphOverlayChanges(bundle.workGraphOverlay);
   return hasMessages || hasExtraThreads || hasExtraProjects || hasNotes || hasGraph;
 }
 
@@ -208,8 +208,8 @@ export function mergeOfflineEdits(
   );
   const newerNotes = browser.notes.filter((n) => ts(n.updatedAt) > savedAt);
   const browserHasNewerOverlay =
-    hasChatRelationOverlayChanges(browser.chatRelationOverlay) &&
-    (!hasChatRelationOverlayChanges(server.chatRelationOverlay) || ts(browser.updatedAt) > savedAt);
+    hasWorkGraphOverlayChanges(browser.workGraphOverlay) &&
+    (!hasWorkGraphOverlayChanges(server.workGraphOverlay) || ts(browser.updatedAt) > savedAt);
   if (newerConvs.length === 0 && newerNotes.length === 0 && !browserHasNewerOverlay) return null;
 
   const convById = new Map(server.conversations.map((c) => [c.id, c]));
@@ -240,8 +240,8 @@ export function mergeOfflineEdits(
     projects: [...server.projects, ...neededProjects],
     conversations,
     notes,
-    ...(browserHasNewerOverlay && browser.chatRelationOverlay
-      ? { chatRelationOverlay: browser.chatRelationOverlay }
+    ...(browserHasNewerOverlay && browser.workGraphOverlay
+      ? { workGraphOverlay: browser.workGraphOverlay }
       : {}),
   };
 }
@@ -290,6 +290,6 @@ export function extractSnapshotFromBundle(bundle: PersistedWorkspaceBundle): Wor
     conversations: bundle.conversations.length > 0 ? bundle.conversations : base.conversations,
     activeProjectId: bundle.activeProjectId || base.activeProjectId,
     activeConversationId: bundle.activeConversationId || base.activeConversationId,
-    ...(bundle.chatRelationOverlay ? { chatRelationOverlay: bundle.chatRelationOverlay } : {}),
+    ...(bundle.workGraphOverlay ? { workGraphOverlay: bundle.workGraphOverlay } : {}),
   };
 }

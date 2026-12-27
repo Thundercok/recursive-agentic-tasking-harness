@@ -1,6 +1,6 @@
 import type { CitationSource, SearchHit, ViewSpec } from '../types';
 import type { RatCoreRunResponse } from './ratCoreBridge';
-import { normalizeChatRelationOverlay, type ChatRelationOverlay } from './chatRelationGraph';
+import { normalizeWorkGraphOverlay, type WorkGraphOverlay } from './workGraph';
 
 export type WorkspaceSection = 'workspace' | 'agent' | 'knowledge' | 'diagnostics';
 export type KnowledgeSubTab = 'documents' | 'notes' | 'translate';
@@ -103,7 +103,7 @@ export interface WorkspaceSnapshot {
   conversations: WorkspaceConversation[];
   activeProjectId: string;
   activeConversationId: string;
-  chatRelationOverlay?: ChatRelationOverlay;
+  workGraphOverlay?: WorkGraphOverlay;
 }
 
 export const WORKSPACE_STORAGE_KEY = 'rat_workspace_state_v2';
@@ -443,14 +443,14 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot {
       : parsed.conversations.find((c) => c.projectId === activeProjectId && !c.archived)?.id ??
         parsed.conversations[0].id;
 
-    const chatRelationOverlay =
-      normalizeChatRelationOverlay(parsed.chatRelationOverlay) ?? undefined;
+    const workGraphOverlay =
+      normalizeWorkGraphOverlay(parsed.workGraphOverlay) ?? undefined;
     return {
       projects: parsed.projects,
       conversations: repairInterruptedReplies(parsed.conversations),
       activeProjectId,
       activeConversationId,
-      ...(chatRelationOverlay ? { chatRelationOverlay } : {}),
+      ...(workGraphOverlay ? { workGraphOverlay } : {}),
     };
   } catch {
     return createDefaultSnapshot();

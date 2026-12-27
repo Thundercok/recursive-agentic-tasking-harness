@@ -55,14 +55,13 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
-import { ChatRelationWorkspace } from './components/ChatRelationWorkspace';
+import { WorkGraphWorkspace } from './components/WorkGraphWorkspace';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
 import type {
   BoardProjectPayload,
-  ChatNode,
-  ChatRelationOverlay,
-  SpawnChatSpec,
-} from './engine/chatRelationGraph';
+  WorkGraphOverlay,
+  WorkNode,
+} from './engine/workGraph';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { PromptInput } from './components/PromptInput';
 import { RunTextView } from './components/RunTextView';
@@ -128,7 +127,6 @@ function RatApp() {
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : readKeepAwakePref(window.localStorage)
   );
-  const [inlineChatDrafts, setInlineChatDrafts] = useState<Record<string, string>>({});
 
   const toastTimerRef = useRef<number | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -544,10 +542,10 @@ function RatApp() {
     [runs]
   );
 
-  const handleEnsureConversationForChat = useCallback(
-    (chat: ChatNode): string => {
-      if (chat.conversationId) {
-        const existing = workspace.conversations.find((c) => c.id === chat.conversationId);
+  const handleEnsureConversationForWorkNode = useCallback(
+    (node: WorkNode): string => {
+      if (node.conversationId) {
+        const existing = workspace.conversations.find((c) => c.id === node.conversationId);
         if (existing) return existing.id;
       }
       const now = new Date().toISOString();
@@ -556,7 +554,7 @@ function RatApp() {
       const created: WorkspaceConversation = {
         id: convId,
         projectId,
-        title: `[${chat.repoId}] ${chat.title}`,
+        title: `[${node.repoId}] ${node.title}`,
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -571,34 +569,34 @@ function RatApp() {
     [activeProject?.id, setWorkspace, workspace.activeProjectId, workspace.conversations]
   );
 
-  const handleOpenChatFromMap = useCallback(
-    (chat: ChatNode) => {
+  const handleOpenRawLogFromGraph = useCallback(
+    (node: WorkNode) => {
       const match = runs.runs.find(
         (r) =>
-          r.id === chat.id ||
-          r.id === chat.conversationId ||
-          r.id === `chat:${chat.conversationId ?? ''}` ||
-          r.id === `tree:${chat.id}`
+          r.id === node.id ||
+          r.id === node.conversationId ||
+          r.id === `chat:${node.conversationId ?? ''}` ||
+          r.id === `tree:${node.id}`
       );
       if (match) {
         handleSelectRun(match.id);
         return;
       }
-      const convId = handleEnsureConversationForChat(chat);
+      const convId = handleEnsureConversationForWorkNode(node);
       handleSelectRun(`chat:${convId}`);
     },
-    [handleEnsureConversationForChat, handleSelectRun, runs.runs]
+    [handleEnsureConversationForWorkNode, handleSelectRun, runs.runs]
   );
 
-  const handleSpawnConversation = useCallback(
-    (parentChat: ChatNode, spec: SpawnChatSpec): string => {
+  const handleDispatchWorkStep = useCallback(
+    (params: { repoId: string; title: string; prompt: string; agent: string }): string => {
       const now = new Date().toISOString();
       const convId = makeId('conv');
       const projectId = activeProject?.id ?? workspace.activeProjectId;
       const created: WorkspaceConversation = {
         id: convId,
         projectId,
-        title: `[${spec.repoId || parentChat.repoId}] ${spec.title}`,
+        title: `[${params.repoId}] ${params.title}`,
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -608,18 +606,10 @@ function RatApp() {
         ...prev,
         conversations: [created, ...prev.conversations],
       }));
-      const roleHint =
-        spec.role === 'continuation'
-          ? `Context handoff continuing "${parentChat.title}".`
-          : spec.role === 'retry'
-            ? `Fresh retry superseding "${parentChat.title}".`
-            : spec.role === 'competitor'
-              ? `Parallel A/B approach alongside "${parentChat.title}".`
-              : `Helper thread serving "${parentChat.title}".`;
       void turn.handleSendMessage({
         targetConversationId: convId,
         conversationMessages: [],
-        overrideInput: `${spec.title}\n\n(${roleHint} Repo: ${spec.repoId || parentChat.repoId})`,
+        overrideInput: params.prompt,
         clearDraftOnAccept: false,
       });
       return convId;
@@ -627,13 +617,13 @@ function RatApp() {
     [activeProject?.id, setWorkspace, turn, workspace.activeProjectId]
   );
 
-  const handleSendPromptToChat = useCallback(
-    (chat: ChatNode, prompt: string): string => {
-      const trimmed = prompt.trim();
-      const existingConv = chat.conversationId
-        ? workspace.conversations.find((c) => c.id === chat.conversationId)
+  const handleAnswerWorkStep = useCallback(
+    (node: WorkNode, reply: string): string => {
+      const trimmed = reply.trim();
+      const existingConv = node.conversationId
+        ? workspace.conversations.find((c) => c.id === node.conversationId)
         : undefined;
-      const targetConvId = existingConv?.id ?? handleEnsureConversationForChat(chat);
+      const targetConvId = existingConv?.id ?? handleEnsureConversationForWorkNode(node);
       if (!trimmed) return targetConvId;
       void turn.handleSendMessage({
         targetConversationId: targetConvId,
@@ -643,32 +633,15 @@ function RatApp() {
       });
       return targetConvId;
     },
-    [handleEnsureConversationForChat, turn, workspace.conversations]
+    [handleEnsureConversationForWorkNode, turn, workspace.conversations]
   );
 
-  const handleCreateProjectForSpinoff = useCallback(
-    (chat: ChatNode) => {
-      const exists = workspace.projects.some(
-        (p) => p.name.toLowerCase() === chat.repoId.toLowerCase()
-      );
-      if (exists) return;
+  const handleChangeWorkGraphOverlay = useCallback(
+    (nextOverlay: WorkGraphOverlay) => {
       setWorkspace((prev) =>
-        createProject(
-          prev,
-          chat.repoId || chat.title.slice(0, 32),
-          `Spun off from "${chat.title}"`
-        )
-      );
-    },
-    [setWorkspace, workspace.projects]
-  );
-
-  const handleChangeChatRelationOverlay = useCallback(
-    (nextOverlay: ChatRelationOverlay) => {
-      setWorkspace((prev) =>
-        prev.chatRelationOverlay === nextOverlay
+        prev.workGraphOverlay === nextOverlay
           ? prev
-          : { ...prev, chatRelationOverlay: nextOverlay }
+          : { ...prev, workGraphOverlay: nextOverlay }
       );
     },
     [setWorkspace]
@@ -1269,8 +1242,8 @@ function RatApp() {
           </header>
         )}
 
-        {/* Author Mode compact mobile header bar (< 768px) */}
-        {!isSuperviseMode && isCompactViewport && (
+        {/* Author Mode compact mobile header bar (< 768px — hidden when Work Graph renders its own mobile bar) */}
+        {!isSuperviseMode && isCompactViewport && (!lineOpen || settingsOpen) && (
           <div className="rat-safe-top flex min-h-[44px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] py-1">
             <button
               type="button"
@@ -1410,20 +1383,21 @@ function RatApp() {
             />
           </main>
         ) : lineOpen ? (
-          /* Chat-Relationship & Behavioral Drift Workspace (4 lenses) */
-          <ChatRelationWorkspace
+          /* Editorial Vertical DAG Work Graph Workspace */
+          <WorkGraphWorkspace
             lineData={lineData}
             boardPayloads={boardPayloads}
             conversations={workspace.conversations}
             projects={workspace.projects}
-            runningConversationId={turn.runningConversationId}
-            savedOverlay={workspace.chatRelationOverlay}
-            onChangeOverlay={handleChangeChatRelationOverlay}
+            savedOverlay={workspace.workGraphOverlay}
+            onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
             loading={lineLoading}
             onRefresh={() => void refreshLineData()}
-            onOpenChat={handleOpenChatFromMap}
-            onOpenRuns={() => {
+            onDispatchWorkStep={handleDispatchWorkStep}
+            onAnswerWorkStep={handleAnswerWorkStep}
+            onOpenRawLog={handleOpenRawLogFromGraph}
+            onOpenLegacyRuns={() => {
               setLineOpen(false);
               setSettingsOpen(false);
             }}
@@ -1431,65 +1405,6 @@ function RatApp() {
               setLineOpen(false);
               setSettingsOpen(true);
               setFocusNewProject(false);
-            }}
-            onSpawnConversation={handleSpawnConversation}
-            onSendPromptToChat={handleSendPromptToChat}
-            onCreateProjectForSpinoff={handleCreateProjectForSpinoff}
-            renderPromptInput={() => (
-              <PromptInput
-                centered
-                textareaRef={promptRef}
-                value={turn.composerText}
-                onChange={turn.setComposerText}
-                onSubmit={handleSubmitPrompt}
-                onStop={turn.handleStopStreaming}
-                isRunningThisChat={false}
-                isAnyRunActive={isAnyRunActive}
-                sessionMode={ratCore.sessionMode}
-                onChangeMode={ratCore.setSessionMode}
-                pinnedLane={ratCore.pinnedLane}
-                onSelectLane={ratCore.setPinnedLane}
-                availableModels={ratCore.availableModels}
-                selectedModel={ratCore.selectedModel}
-                onSelectModel={ratCore.setSelectedModel}
-              />
-            )}
-            renderInlineChatComposer={(chat, conversation) => {
-              const draft = inlineChatDrafts[chat.id] ?? '';
-              const isRunningThisChat = Boolean(
-                conversation && turn.runningConversationId === conversation.id
-              );
-              return (
-                <PromptInput
-                  value={draft}
-                  onChange={(nextVal) =>
-                    setInlineChatDrafts((prev) => ({ ...prev, [chat.id]: nextVal }))
-                  }
-                  onSubmit={() => {
-                    const text = (inlineChatDrafts[chat.id] ?? '').trim();
-                    if (!text) return;
-                    const targetConvId =
-                      conversation?.id ?? handleEnsureConversationForChat(chat);
-                    setInlineChatDrafts((prev) => ({ ...prev, [chat.id]: '' }));
-                    void turn.handleSendMessage({
-                      targetConversationId: targetConvId,
-                      conversationMessages: conversation ? undefined : [],
-                      overrideInput: text,
-                      clearDraftOnAccept: false,
-                    });
-                  }}
-                  onStop={turn.handleStopStreaming}
-                  isRunningThisChat={isRunningThisChat}
-                  isAnyRunActive={isAnyRunActive}
-                  sessionMode={ratCore.sessionMode}
-                  onChangeMode={ratCore.setSessionMode}
-                  pinnedLane={ratCore.pinnedLane}
-                  onSelectLane={ratCore.setPinnedLane}
-                  availableModels={ratCore.availableModels}
-                  selectedModel={ratCore.selectedModel}
-                  onSelectModel={ratCore.setSelectedModel}
-                />
-              );
             }}
           />
         ) : !runs.selectedRun ? (
