@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
-import { MODEL, webStateFile } from './env.ts';
-import { getGeminiApiKey } from './gemini.ts';
+import { webStateFile } from './env.ts';
 
 export interface WorkspaceDiskPayload {
   version: 1;
@@ -13,6 +12,8 @@ export interface WorkspaceDiskPayload {
   activeConversationId: string | null;
   notes: unknown[];
   enabledToolIds: string[];
+  /** The Web Desk's work graph edits (src/engine/workGraph.ts WorkGraphOverlay); the browser validates the shape. */
+  workGraphOverlay?: Record<string, unknown>;
 }
 
 export interface LocalStoreDeps {
@@ -57,6 +58,13 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
         .slice(0, 24)
     : ['documents', 'notes', 'translate'];
 
+  // Kept as sent: dropping it here meant the work graph lived only in one browser's localStorage.
+  const overlay = obj.workGraphOverlay;
+  const workGraphOverlay =
+    overlay && typeof overlay === 'object' && !Array.isArray(overlay) && (overlay as { version?: unknown }).version === 2
+      ? (overlay as Record<string, unknown>)
+      : undefined;
+
   return {
     version: 1,
     updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt : new Date().toISOString(),
@@ -66,6 +74,7 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
     activeConversationId: typeof obj.activeConversationId === 'string' ? obj.activeConversationId : null,
     notes,
     enabledToolIds,
+    ...(workGraphOverlay ? { workGraphOverlay } : {}),
   };
 }
 
