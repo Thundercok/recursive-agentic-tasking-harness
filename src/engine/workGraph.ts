@@ -1105,7 +1105,8 @@ export function buildWorkGraphWorkspace(params: {
         const convMatch = conversations.find(
           (c) =>
             !c.archived &&
-            (c.id === job.id || c.title.toLowerCase().includes(job.title.toLowerCase()))
+            (c.id === job.id ||
+              (job.title.trim() !== '' && c.title.toLowerCase().includes(job.title.toLowerCase())))
         );
         return mapLineJobToWorkNode(job, idx, boardMatch?.files, convMatch);
       });
