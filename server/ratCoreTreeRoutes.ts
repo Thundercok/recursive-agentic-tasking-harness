@@ -178,16 +178,43 @@ export function registerRatCoreTreeRoutes(
       'except FileNotFoundError as exc:',
       '    print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))',
       '    raise SystemExit(0)',
+      'target_status = "cancelled" if payload.get("targetStatus") == "cancelled" else "paused"',
+      'detail = "Paused from RAT Desk" if target_status == "paused" else "Cancelled from RAT Desk"',
+      // A run in another process (rat tree in a terminal) holds the run lock and saves its own copy of the tree on
+      // every event: a status written here was undone by its next save. Ask it to stop instead (it polls a stop
+      // file), and edit the tree only once the lock is ours.
+      'from rat.tree import StillRunning, clear_stop_request, request_stop, running_lock',
+      'deadline = time.time() + float(payload.get("waitSeconds") or 4)',
+      'asked = False',
+      'while True:',
+      '    _held = running_lock(cfg.state_dir, t.id)',
+      '    try:',
+      '        _held.__enter__()  # released when this process exits',
+      '        break',
+      '    except StillRunning:',
+      '        if not asked:',
+      '            request_stop(cfg.state_dir, t.id, target_status, detail)',
+      '            asked = True',
+      '        if time.time() >= deadline:  # still running: it stops at its next step; the run saves the status',
+      '            t = load_tree(cfg.state_dir, t.id)',
+      '            print(json.dumps({"ok": True, "pending": True, "tree": t.to_dict(), "events": read_events(cfg.state_dir, t.id)[-500:]}, ensure_ascii=False))',
+      '            raise SystemExit(0)',
+      '        time.sleep(0.2)',
+      'clear_stop_request(cfg.state_dir, t.id)  # the run has ended (or never took it): nothing is left to stop',
+      't = load_tree(cfg.state_dir, t.id)  # read again under the lock: the run may have saved its end',
       'events = read_events(cfg.state_dir, t.id)',
+      'if t.status == target_status or (t.phase == "end" and t.status in ("done", "unverified")):',
+      '    # the run stopped itself on the request, or finished first: a finished tree is not relabelled',
+      '    print(json.dumps({"ok": True, "tree": t.to_dict(), "events": events[-500:]}, ensure_ascii=False))',
+      '    raise SystemExit(0)',
       'now = time.time()',
-      'target_status = payload.get("targetStatus") or "paused"',
       't.seq = max(int(t.seq or 0), max((int(ev.get("seq", 0)) for ev in events), default=0)) + 1',
       't.updated = now',
       't.status = target_status',
       'for n in [t.root, *t.nodes]:',
       '    if n.status == "running":',
       '        n.status = "waiting"',
-      'new_event = {"seq": t.seq, "ts": now, "kind": "tree_end", "tree_status": target_status, "detail": "Paused from RAT Desk" if target_status == "paused" else "Cancelled from RAT Desk"}',
+      'new_event = {"seq": t.seq, "ts": now, "kind": "tree_end", "tree_status": target_status, "detail": detail}',
       'ef = events_file(cfg.state_dir, t.id)',
       'ef.parent.mkdir(parents=True, exist_ok=True)',
       'with ef.open("a", encoding="utf-8") as fh:',
@@ -203,6 +230,7 @@ export function registerRatCoreTreeRoutes(
     const result = await runRatCorePython<{
       ok: boolean;
       missing?: boolean;
+      pending?: boolean;
       error?: string;
       tree?: unknown;
       events?: unknown[];
@@ -217,9 +245,11 @@ export function registerRatCoreTreeRoutes(
       return;
     }
 
-    res.json({
+    // pending: a run in another process took the request but has not reached a point where it can stop yet.
+    res.status(result.data.pending ? 202 : 200).json({
       ok: true,
       stoppedProcess,
+      pending: Boolean(result.data.pending),
       webManagedRunning: false,
       tree: result.data.tree,
       events: result.data.events,

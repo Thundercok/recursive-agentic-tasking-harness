@@ -70,6 +70,7 @@ MAX_FIX_ROUNDS = 2  # repairs of a failed project check, per run
 DEFAULT_PARALLEL = 3
 MAX_PARALLEL = 8
 SIGNAL_GRACE = 0.3  # seconds between a Ctrl-C reaching a git command and reaching us
+STOP_POLL = 0.25  # seconds between looks for a stop request from another process (stop_file)
 PROOF_ENDS = {  # what the proof found -> how the tree ends, and what its reason adds
     "proven": ("done", "a test fails without this change"),
     "not_proven": ("unverified", "no test fails without this change"),
@@ -233,6 +234,34 @@ def running_lock(state_dir: Path, tree_id: str) -> Iterator[None]:
         except OSError:
             warn("tree %s: this file system has no locks", tree_id)
         yield
+
+
+def stop_file(state_dir: Path, tree_id: str) -> Path:
+    """A request to stop a run that another process holds (the Desk's pause/cancel): the run polls for it."""
+    return trees_dir(state_dir) / f"{tree_id}.stop"
+
+
+def request_stop(state_dir: Path, tree_id: str, status: str = "cancelled", detail: str = "") -> None:
+    """Ask the live run of this tree to stop with `status` ("paused" or "cancelled"). Written atomically; the run
+    removes it when it ends."""
+    atomic_write_json(stop_file(state_dir, tree_id), {"status": status, "detail": detail, "ts": time.time()})
+
+
+def read_stop_request(state_dir: Path, tree_id: str) -> dict | None:
+    try:
+        req = json.loads(stop_file(state_dir, tree_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(req, dict) or req.get("status") not in ("paused", "cancelled"):
+        return None
+    return req
+
+
+def clear_stop_request(state_dir: Path, tree_id: str) -> None:
+    try:
+        stop_file(state_dir, tree_id).unlink()
+    except FileNotFoundError:
+        pass
 
 
 def load_tree(state_dir: Path, tree_id: str) -> Tree:
@@ -461,6 +490,7 @@ class TreeRun:
         self._isolate = False  # steps get a space each
         self._asked_stuck = False  # the user was asked in this run whether to try the failed steps again
         self._stashed: list[tuple[str, str]] = []  # the user's git stash when the steps started
+        self._stop_request: dict | None = None  # the Desk's pause/cancel that this run took (stop_file)
 
     # persistence and events
 
@@ -491,8 +521,35 @@ class TreeRun:
         t = self.tree
         if t.status in ("done", "unverified") and t.phase == "end":
             return t
+        since = time.time()  # a stop request older than this run is a leftover of a run that died
         with running_lock(self.state_dir, t.id):
-            return self._run()
+            watching = self._watch_stop_requests(since)
+            try:
+                return self._run()
+            finally:
+                watching.set()
+                clear_stop_request(self.state_dir, t.id)  # under the lock: the next run starts without it
+
+    def _watch_stop_requests(self, since: float) -> threading.Event:
+        """Poll for a pause/cancel written by another process (the Desk) while this run holds the lock. Writing the
+        tree file from there was undone by this run's next save; this way the run stops itself and saves the status
+        the Desk asked for. Set the returned event to stop watching."""
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(STOP_POLL):
+                req = read_stop_request(self.state_dir, self.tree.id)
+                if req is None:
+                    continue
+                if float(req.get("ts") or 0) < since:
+                    clear_stop_request(self.state_dir, self.tree.id)
+                    continue
+                self._stop_request = req
+                self.cancel_event.set()
+                return
+
+        threading.Thread(target=watch, name=f"tree-{self.tree.id}-stop", daemon=True).start()
+        return done
 
     def _run(self) -> Tree:
         t = self.tree
@@ -519,6 +576,9 @@ class TreeRun:
                 self._root_check()
         except _Stop as stop:
             t.status, t.reason = stop.status, stop.reason
+            if stop.status == "cancelled" and self._stop_request is not None:  # the Desk's pause or cancel
+                t.status = self._stop_request["status"]
+                t.reason = str(self._stop_request.get("detail") or t.status)
             for n in [t.root, *t.nodes]:
                 if n.status in ("running", "needs_you"):  # stopped mid-step (cap, quota, cancel): not running any more
                     n.status = "waiting"
