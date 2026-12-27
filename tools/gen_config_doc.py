@@ -51,6 +51,8 @@ WHAT = {
     "RAT_MAX_RUN_COST_USD": "Cost of one run above which a backfilled cost is treated as wrong; `0` disables.",
     "RAT_CLAUDE_LOOP_LIMIT": "Claude turn stops after this many identical tool calls in a row (a stuck loop). "
                              "Default `4`; `0` never stops it.",
+    "RAT_OLLAMA_COMMANDS": "Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, "
+                           "comma-separated (`deno test,just`); `*` lets it run any shell command.",
     "RAT_PREWARM": "`1` loads the local Ollama model and the radar index in the background when the shell starts.",
     "RAT_SELF_VERIFY_MIN": "Model ladder: a self-verify score (0-100) below this offers the turn to a bigger model. "
                            "Default `70`.",

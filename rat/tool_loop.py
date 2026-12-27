@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
 import threading
 import time
@@ -12,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from rat import lifeline
+from rat.permissions import _chain_segments
 from rat.adapters.base import (
     Budget,
     ToolLoopGuard,
@@ -24,8 +27,9 @@ from rat.adapters.base import (
 )
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are a coding assistant with real tools scoped to the workspace. "
-    "Use read_file, edit_file, write_file, run_command, and search to inspect and modify files. "
+    "You are a coding assistant. read_file, edit_file, write_file and search are limited to the workspace; "
+    "run_command runs a shell command in the workspace folder, only for allow-listed programs (tests, builds, "
+    "git status/diff/log, ls, cat, grep and the like), and is not sandboxed. "
     "Only claim actions you actually performed with tool results."
 )
 
@@ -91,7 +95,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a shell command in the workspace and return exit code, stdout, and stderr.",
+            "description": "Run an allow-listed command (tests, builds, git status/diff/log, ls, cat, grep, ...) in the workspace folder and return exit code, stdout, and stderr.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -244,6 +248,47 @@ def _exec_write_file(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, in
     return f"ok: wrote {args.get('path')} ({len(new_text)} chars, +{ins}/-{dels})", True, ins, dels
 
 
+# Programs run_command may start, by their leading words. Every piece of a `&&`, `||`, `;` or `|` chain must match
+# one. The Ollama lane has no permission layer of its own (Claude Code and agy enforce `permissions.allow`), so a
+# prompt injected through a file the model read could otherwise run anything as the user. This is not a sandbox:
+# an allowed program can still read outside the workspace, and a test runner runs the project's own code.
+RUN_COMMAND_ALLOW: tuple[tuple[str, ...], ...] = tuple(tuple(e.split()) for e in (
+    "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "diff", "sort", "uniq", "cut", "tr", "stat", "file",
+    "echo", "printf", "true", "false", "test", "exit", "touch", "mkdir",
+    "git status", "git diff", "git log", "git show", "git grep", "git ls-files", "git rev-parse", "git blame",
+    "pytest", "python -m pytest", "python3 -m pytest", "uv run pytest", "ruff", "mypy",
+    "npm test", "npm run", "pnpm test", "pnpm run", "yarn test", "yarn run", "bun test", "bun run", "tsc", "npx tsc",
+    "cargo build", "cargo test", "cargo check", "cargo clippy", "go build", "go test", "go vet", "make",
+))
+_RUN_COMMAND_EXTRA_ENV = "RAT_OLLAMA_COMMANDS"
+
+
+def _allowed_command_prefixes() -> tuple[tuple[str, ...], ...]:
+    extra = os.environ.get(_RUN_COMMAND_EXTRA_ENV, "")
+    added = tuple(tuple(e.split()) for e in extra.split(",") if e.strip() and e.strip() != "*")
+    return RUN_COMMAND_ALLOW + added
+
+
+def run_command_refusal(cmd: str) -> str | None:
+    """Why run_command will not start `cmd`, or None when every piece of it starts an allowed program."""
+    if os.environ.get(_RUN_COMMAND_EXTRA_ENV, "").strip() == "*":
+        return None
+    if "`" in cmd or "$(" in cmd or "<(" in cmd or ">(" in cmd:
+        return "error: run_command refuses command substitution (`...`, $(...), <(...), >(...))"
+    allowed = _allowed_command_prefixes()
+    for seg in _chain_segments(cmd):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            return f"error: run_command cannot parse: {seg[:80]}"
+        if not words or "=" in words[0]:
+            return f"error: run_command refuses environment assignments: {seg[:80]}"
+        if not any(tuple(words[:len(p)]) == p for p in allowed):
+            return (f"error: run_command only starts allow-listed programs; refused: {seg[:80]} "
+                    f"(add a program with {_RUN_COMMAND_EXTRA_ENV}=\"name,name sub\")")
+    return None
+
+
 def _exec_run_command(
     workdir: Path,
     args: dict[str, Any],
@@ -254,6 +299,9 @@ def _exec_run_command(
     cmd = str(args.get("cmd") or "").strip()
     if not cmd:
         return "error: cmd is required", False, 0, 0
+    refused = run_command_refusal(cmd)
+    if refused:
+        return refused, False, 0, 0
     req_timeout = args.get("timeout")
     timeout = min(float(req_timeout), max_seconds) if isinstance(req_timeout, (int, float)) and req_timeout > 0 else min(DEFAULT_CMD_TIMEOUT, max_seconds)
     proc = lifeline.popen(
