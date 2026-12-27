@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>RAT web: the line every job runs on (mock)</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-sidebar: #f6f6f7;
+  --bg-subtle: #f3f4f6;
+  --bg-hover: #eceef1;
+  --border: #dfe2e6;
+  --ink: #111315;
+  --ink-secondary: #3f444c;
+  --muted: #59606b;
+  --accent: #0066cc;
+  --btn-primary: #0066cc;
+  --accent-subtle: #eaf3ff;
+  --warning: #9a5b00;
+  --danger: #c62828;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161719;
+    --bg-sidebar: #1c1d20;
+    --bg-subtle: #222428;
+    --bg-hover: #292b30;
+    --border: #2f3238;
+    --ink: #f2f4f7;
+    --ink-secondary: #c7ccd4;
+    --muted: #98a0ac;
+    --accent: #3b82f6;
+    --btn-primary: #2563eb;
+    --accent-subtle: rgba(59, 130, 246, 0.16);
+    --warning: #f0a830;
+    --danger: #f06060;
+  }
+}
+
+
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,textarea,select{font:inherit;color:inherit}button,select{cursor:pointer}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+aside{width:190px;flex:none;background:var(--bg-sidebar);border-right:1px solid var(--border);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.new{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;text-align:left;margin-bottom:8px;white-space:nowrap}.new:hover{border-color:var(--muted)}
+.repo{display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:7px 8px}
+.repo:hover{background:var(--bg-hover)}.repo[aria-pressed=true]{background:var(--accent-subtle)}.repo span{margin-left:auto;font-size:12px;color:var(--muted)}
+.w{color:var(--warning)!important}.r{color:var(--danger)!important}.a{color:var(--accent)!important}
+.mock{margin-top:auto;padding:8px;font-size:12px;line-height:1.45;color:var(--muted)}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+#view{flex:1;min-height:0;overflow:auto;padding:22px 24px 10px;scrollbar-width:none}#view::-webkit-scrollbar{display:none}
+#g{position:relative;min-width:720px}
+svg{display:block;width:100%;height:178px;overflow:visible}svg text{font-size:13px;fill:var(--muted)}
+.cols{display:grid;grid-template-columns:repeat(5,1fr);position:relative}
+.st{position:absolute;top:92px;width:104px;height:46px;transform:translateX(-50%);background:var(--bg);border:1.5px solid var(--ink);border-radius:23px;font-weight:600;font-size:15px}
+.st:hover{background:var(--bg-hover)}.st[aria-pressed=true]{background:var(--ink);color:var(--bg)}.st.you{border-color:var(--warning);color:var(--warning)}.st.you[aria-pressed=true]{background:var(--warning);color:var(--bg)}
+.job{display:block;width:calc(100% - 14px);margin:0 7px 4px;text-align:left;background:none;border:0;border-radius:6px;padding:7px 9px;line-height:1.38}
+.job:hover{background:var(--bg-hover)}.job[aria-pressed=true]{background:var(--accent-subtle)}
+.job b{display:block;font-weight:500}.job span{font-size:12.5px;color:var(--muted)}
+footer{border-top:1px solid var(--border);padding:16px 24px 20px}.in{max-width:760px;margin:auto}
+#say{margin:0 0 12px;font-size:17px;line-height:1.45;min-height:25px}#say small{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.box{border:1px solid var(--border);border-radius:10px;padding:10px 12px}.box:focus-within{border-color:var(--accent)}
+textarea{width:100%;border:0;outline:0;resize:none;background:none;height:24px;display:block;overflow:hidden}
+.row{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}
+select{border:0;background:none;color:var(--muted);font-size:13px;padding:3px 2px}
+.go{margin-left:auto;background:var(--btn-primary);color:#fff;border:0;border-radius:6px;padding:5px 14px}
+.set{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}.set label{color:var(--muted);font-size:13.5px}.set select{color:var(--ink);font-size:14px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;margin-left:6px}
+@media(max-width:700px){body{flex-direction:column}aside{width:auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border)}.repo{width:auto;white-space:nowrap}.mock{display:none}#view{padding:12px}}
+</style>
+<aside id="repos"></aside>
+<main><div id="view"><div id="g"><svg id="s" aria-hidden="true"></svg><div id="nodes"></div><div class="cols" id="cols"></div></div></div>
+<footer><div class="in"><p id="say" aria-live="polite"></p><div id="panel"></div></div></footer></main>
+<script>
+const COUNT={"beauty": {"n": 15, "do>continue": 9, "do>stopped": 4, "fixes": 0, "do>rules": 9, "rules>check": 9, "check>passed": 9, "do>failed": 1, "do>answered": 1}, "agent-p": {"n": 7, "do>rules": 6, "rules>check": 7, "check>fix": 1, "fix>rules": 1, "check>prove": 6, "prove>proven": 6, "fixes": 1, "do>answered": 1, "do>continue": 2}};
+const ST=['do','rules','check','prove','you'],NAME={do:'Do',rules:'Rules',check:'Check',prove:'Prove',you:'You'};
+let J=[
+{id:1,r:'rat',t:'Fix the red retry test',m:'claude',s:'do',say:'Second try. The check went red, so it came back here.',x:'fix 1 of 2'},
+{id:2,r:'rat',t:'Write the queue docs',m:'agy',s:'do',say:'Writing the new section.',x:'3 min'},
+{id:3,r:'tool-lm',t:'Run the exam',m:'claude',s:'check',say:'The project check is running.',x:'40 s'},
+{id:4,r:'agent-p',t:'Read scanned pages',m:'claude',s:'prove',say:'Green. Now seeing if a test fails without the change.',x:'12 s'},
+{id:5,r:'beauty',t:'Update the claims docs',m:'claude',s:'you',ask:1,say:'Update the claims page too, or only the README?',x:'6 min'},
+{id:6,r:'tempotec',t:'Louder headphones',m:'agy',s:'you',say:'Done and proven. Nothing for you to answer, only to read.',x:'proven'}];
+const REPOS=['rat','agent-p','beauty','tool-lm','tempotec'];
+let repo='',job=5,node='',cap='30',more='1',k=10;const $=i=>document.getElementById(i);
+function n(key){return Object.entries(COUNT).filter(([p])=>!repo||p===repo).reduce((a,[,c])=>a+(c[key]||0),0)}
+function el(p,t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p.appendChild(e);return e}
+function draw(){
+ const A=$('repos');A.innerHTML='';{const b=el(A,'button','new','New job');b.onclick=()=>{job=0;node='';draw();document.querySelector('textarea').focus()}}[['','Everything'],...REPOS.map(r=>[r,r])].forEach(([v,t])=>{const b=el(A,'button','repo',t),l=J.filter(j=>!v||j.r===v),q=l.some(j=>j.ask);el(b,'span',q?'w':'',q?'needs you':l.length?l.length:'');b.setAttribute('aria-pressed',repo===v);b.onclick=()=>{repo=v;if(v&&!J.some(j=>j.id===job&&j.r===v))job=0;draw()}});el(A,'div','mock','Mock. The jobs are made up. The numbers on the line are real: your last 22 recorded turns.');
+ const W=$('g').clientWidth,cx=i=>W*(i+.5)/5,Y=115,T=n('n'),e=[];
+ const c={do_rules:n('do>rules'),rules_check:n('rules>check'),fix:n('check>fix')+n('rules>fix'),cont:n('do>continue'),check_prove:n('check>prove'),skip:n('check>passed'),prove_you:n('prove>proven')+n('prove>passed')};
+ const w=v=>T?(1.5+7*v/T).toFixed(1):1.5,line=(a,b,v)=>{e.push(`<line x1="${cx(a)+52}" y1="${Y}" x2="${cx(b)-56}" y2="${Y}" stroke="var(--muted)" stroke-opacity=".55" stroke-width="${w(v)}" marker-end="url(#h)"/>`);if(T)e.push(`<text x="${(cx(a)+cx(b))/2}" y="${Y-12}" text-anchor="middle">${v}</text>`)};
+ line(0,1,c.do_rules);line(1,2,c.rules_check);line(2,3,c.check_prove);line(3,4,c.prove_you);
+ const hot=T&&c.cont/T>=.4;
+ e.push(`<path d="M${cx(0)-22} ${Y-23}C${cx(0)-46} ${Y-84} ${cx(0)+46} ${Y-84} ${cx(0)+24} ${Y-27}" fill="none" stroke="var(${hot?'--warning':'--muted'})" stroke-opacity="${hot?1:.55}" stroke-width="${w(c.cont)}" marker-end="url(#h${hot?'w':''})"/><text x="${cx(0)}" y="${Y-80}" text-anchor="middle" style="${hot?'fill:var(--warning);font-weight:600':''}">${T?'hit the limit '+c.cont:'over the limit'}</text>`);
+ e.push(`<path d="M${cx(2)-14} ${Y+23}C${cx(2)-30} ${Y+62} ${cx(0)+50} ${Y+62} ${cx(0)+20} ${Y+28}" fill="none" stroke="var(--danger)" stroke-opacity=".75" stroke-width="${w(c.fix)}" stroke-dasharray="5 4" marker-end="url(#hr)"/><text x="${cx(1)}" y="${Y+44}" text-anchor="middle" style="fill:var(--danger);paint-order:stroke;stroke:var(--bg);stroke-width:8px">${T?'red '+c.fix:'red'}</text>`);
+ e.push(`<path d="M${cx(2)+14} ${Y-23}C${cx(2)+34} ${Y-66} ${cx(4)-50} ${Y-66} ${cx(4)-20} ${Y-28}" fill="none" stroke="var(--muted)" stroke-opacity=".55" stroke-width="${w(c.skip)}" marker-end="url(#h)"/><text x="${cx(3)}" y="${Y-64}" text-anchor="middle">${T?'green, no proof '+c.skip:'green, no proof'}</text>`);
+ const mk=(id,col)=>`<marker id="${id}" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1L7 4L1 7" fill="none" stroke="var(${col})" stroke-width="1.6"/></marker>`;
+ $('s').setAttribute('viewBox',`0 0 ${W} 178`);$('s').innerHTML='<defs>'+mk('h','--muted')+mk('hw','--warning')+mk('hr','--danger')+'</defs>'+e.join('');
+ $('nodes').innerHTML='';ST.forEach((s,i)=>{const b=el($('nodes'),'button','st'+(s==='you'?' you':''),NAME[s]);b.style.left=cx(i)+'px';b.setAttribute('aria-pressed',node===s);b.onclick=()=>{node=node===s?'':s;job=0;draw()}});
+ $('cols').innerHTML='';ST.forEach(s=>{const d=el($('cols'),'div');J.filter(j=>j.s===s&&(!repo||j.r===repo)).forEach(j=>{const b=el(d,'button','job');el(b,'b','',j.t);el(b,'span',j.ask?'w':'',(repo?j.m:j.r)+' · '+j.x);b.setAttribute('aria-pressed',job===j.id);b.onclick=()=>{job=job===j.id?0:j.id;node='';draw()}})});
+ panel(T,c)}
+function opt(p,label,vals,val,fn){const l=el(p,'label','',label),s=el(l,'select');vals.forEach(v=>{const o=el(s,'option','',v);if(v===val)o.selected=true});s.onchange=()=>fn&&fn(s.value)}
+function panel(T,c){const P=$('panel'),S=$('say'),j=J.find(x=>x.id===job);P.innerHTML='';S.innerHTML='';S.className='';
+ if(node){const Q={do:[T?`${c.cont} of ${T} turns ran into the limit here, and ${n('do>stopped')} stopped for good.`:'No turns recorded for this repo yet.','A model does the work.'],rules:['Your saved rules, checked by code.','No model, no tokens.'],check:[T?`${c.skip+c.check_prove} green, ${c.fix} sent back.`:'No turns recorded for this repo yet.','Your own tests, run by code.'],prove:[T?`${c.prove_you} turns were proven.`:'No turns recorded for this repo yet.','A test must fail without the change.'],you:['The line stops here until you answer.','Only questions that are yours come this far.']}[node];
+  S.append(Q[0]);el(S,'small','',Q[1]);const d=el(P,'div','set');
+  if(node==='do'){opt(d,'Model',['auto','claude','agy','codex'],'auto');opt(d,'Limit per try',['as now','twice as much','no limit'],'as now');opt(d,'Then go on',['0 times','1 time','2 times'],'1 time')}
+  if(node==='rules')opt(d,'If a rule breaks',['send back','ask me'],'send back');
+  if(node==='check'){opt(d,'Send back at most',['1 time','2 times','3 times'],'2 times');opt(d,'Still red',['stop','ask me','try a stronger model'],'stop')}
+  if(node==='prove')opt(d,'No test covers it',['let it pass','add a test','ask me'],'add a test');
+  if(node==='you')opt(d,'Ask me before',['push and merge','every change','nothing'],'push and merge');return}
+ if(j){S.append(j.say);if(j.ask)S.className='w';el(S,'small','',j.r+' / '+j.t+' · '+j.m)}else S.append(repo?'What should happen in '+repo+'?':'What should RAT do?');
+ const b=el(P,'div','box'),q=el(b,'textarea');q.rows=1;q.placeholder=j?(j.ask?'Your answer…':'Say something to this job…'):'Describe a job…';const r=el(b,'div','row');let R,M;
+ if(!j){R=el(r,'select');REPOS.forEach(x=>{const o=el(R,'option','',x);if(x===repo)o.selected=true});R.setAttribute('aria-label','Repo');M=el(r,'select');['auto','claude','agy','codex'].forEach(x=>el(M,'option','',x));M.setAttribute('aria-label','Model')}
+ const g=el(r,'button','go',j?(j.ask?'Answer':'Send'):'Start');const go=()=>{const t=q.value.trim();if(!t)return q.focus();if(!j){J.push({id:++k,r:R.value,t,m:M.value==='auto'?'claude':M.value,s:'do',say:'Just started.',x:'now'});job=k}else if(j.ask){j.ask=0;j.s='do';j.x='now';j.say='Going on with your answer.'}else j.say='Got it: '+t;draw()};
+ g.onclick=go;q.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go()}if(e.key==='Escape'){job=0;draw()}}}
+addEventListener('resize',draw);addEventListener('keydown',e=>{if(e.key==='Escape'&&node){node='';draw()}});draw();
+</script></html>
