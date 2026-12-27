@@ -241,7 +241,7 @@ test('lineage highlighting, waiting triage, live ingestion, and backup overlay r
   assert.equal(liveWs.source, 'live');
   assert.deepEqual(liveWs.repos[0].nodes[1].parentIds, ['j1']);
 
-  // Backup round-trip for v2 WorkGraphOverlay
+  // Backup round-trip for the WorkGraphOverlay (version 3 since aa7703b)
   let overlay = createEmptyWorkGraphOverlay();
   overlay = addWorkNodeInOverlay(overlay, makeNode('custom-1', ['rat-fix-retry'], 10), { x: 960, y: 120 });
   const snap = { ...createDefaultSnapshot(), workGraphOverlay: overlay };
@@ -250,7 +250,7 @@ test('lineage highlighting, waiting triage, live ingestion, and backup overlay r
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     const restored = extractSnapshotFromBundle(parsed.bundle);
-    assert.equal(restored.workGraphOverlay?.version, 2);
+    assert.equal(restored.workGraphOverlay?.version, 3);
     assert.equal(restored.workGraphOverlay?.addedNodes.length, 1);
     assert.deepEqual(restored.workGraphOverlay?.positions['custom-1'], { x: 960, y: 120 });
   }
