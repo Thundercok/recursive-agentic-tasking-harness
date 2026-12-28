@@ -86,7 +86,8 @@ else
 fi
 
 is_healthy() {
-  curl -fsS --max-time 1 "\${BASE_URL}/api/health" >/dev/null 2>&1
+  # Any answer means it runs: with an API token set, this one is a 401
+  curl -sS --max-time 1 "\${BASE_URL}/api/health" >/dev/null 2>&1
 }
 
 if ! is_healthy; then
