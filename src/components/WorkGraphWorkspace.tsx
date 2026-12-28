@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
+import { apiFetch } from '../engine/apiToken';
 import {
   clampScale,
   computeCenterOnNodeTransform,
@@ -23,43 +24,78 @@ import type { ViewportTransform } from '../engine/graphLayout';
 import { buildHarnessDiagnosis, type LineData, type Step } from '../engine/line';
 import {
   addWorkNodeInOverlay,
+  applyCollapsedGroups,
   buildBezierPath,
   buildWorkGraphWorkspace,
   buildWorkNodeHandoffPrompt,
   clearRepoPositionsInOverlay,
+  collapseGroupsInOverlay,
   computeDagLayout,
   computeLineageSet,
   createEmptyWorkGraphOverlay,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
+  expandStackInOverlay,
+  findCollapsibleSettledGroups,
   formatFileStat,
   formatNodeEvidence,
+  formatNodeStatusLabel,
   formatShortAge,
   getWaitingNodesAcrossRepos,
+  isSettledStatus,
   linkNodesInOverlay,
   NODE_HEIGHT,
   NODE_WIDTH,
   patchWorkNodeInOverlay,
   RANK_STEP_X,
+  removeNodeInOverlay,
+  ROW_STEP_Y,
   setNodePositionInOverlay,
+  splitTaskIntoSubtasks,
+  unlinkNodesInOverlay,
   WORK_STEPS,
   WORK_STEP_LABELS,
   type BoardProjectPayload,
+  type LayoutEdge,
   type NodePosition,
   type PositionedNode,
   type RepoWorkGraph,
+  type SubtaskDraft,
+  type WaitingNodeItem,
   type WorkGraphOverlay,
   type WorkNode,
 } from '../engine/workGraph';
 import { SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { DiffPreview } from './DiffPreview';
+import { MarkdownPreview } from './MarkdownPreview';
+
+export interface ChatVitalSession {
+  source: 'claude' | 'antigravity';
+  contextTokens: number;
+  contextLimit: number;
+  contextPct: number;
+  remainingPct: number;
+  compactions: number;
+  corrections: number;
+  level: 'green' | 'yellow' | 'red';
+}
+
+export interface ChatVitalsPayload {
+  available: boolean;
+  reason?: string;
+  sessions: ChatVitalSession[];
+  fiveHourLeft: string | null;
+  sevenDayLeft: string | null;
+}
 
 export interface WorkGraphWorkspaceProps {
   lineData: LineData;
   boardPayloads?: readonly BoardProjectPayload[];
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
+  vitals?: ChatVitalsPayload | null;
+  onRefreshVitals?: () => void;
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
@@ -72,6 +108,7 @@ export interface WorkGraphWorkspaceProps {
     agent: string;
   }) => string;
   onAnswerWorkStep: (node: WorkNode, reply: string) => string;
+  onSendNodeChat?: (node: WorkNode, message: string) => string;
   onOpenRawLog: (node: WorkNode) => void;
   onOpenLegacyRuns: () => void;
   onOpenSettings: () => void;
@@ -108,8 +145,11 @@ function statusDotColor(status: WorkNode['status']): string {
     case 'running':
       return 'var(--accent)';
     case 'proven':
+      return '#2E6B4E';
     case 'done':
       return '#4E8D68';
+    case 'pinned':
+      return 'var(--ink-secondary)';
     default:
       return 'var(--muted)';
   }
@@ -118,7 +158,14 @@ function statusDotColor(status: WorkNode['status']): string {
 function statusChipBorder(status: WorkNode['status']): string {
   if (status === 'needs_you') return 'border-[1.5px] border-[var(--accent)]';
   if (status === 'red') return 'border-[1.5px] border-[var(--danger)]';
+  if (status === 'pinned') return 'border border-dashed border-[var(--ink-secondary)]/55';
   return 'border border-[var(--border)]';
+}
+
+function vitalColor(level: ChatVitalSession['level']): string {
+  if (level === 'red') return 'var(--danger)';
+  if (level === 'yellow') return 'var(--warning)';
+  return '#2E6B4E';
 }
 
 export function WorkGraphWorkspace({
@@ -126,11 +173,16 @@ export function WorkGraphWorkspace({
   boardPayloads = [],
   conversations,
   projects,
+  vitals,
+  onRefreshVitals,
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
+  loading,
+  onRefresh,
   onDispatchWorkStep,
   onAnswerWorkStep,
+  onSendNodeChat,
   onOpenRawLog,
   onOpenLegacyRuns,
   onOpenSettings,
@@ -163,14 +215,28 @@ export function WorkGraphWorkspace({
     () => workspace.repos[0]?.repoId ?? 'rat'
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
+  const [deepChatDraft, setDeepChatDraft] = useState('');
+  const [liveWatch, setLiveWatch] = useState(true);
+  const [assistBusy, setAssistBusy] = useState<string | null>(null);
+  const [zoomRootId, setZoomRootId] = useState<string | null>(null);
+  const [loadedLogs, setLoadedLogs] = useState<Record<string, { messages: WorkNode['rawLog']; latestDiff?: string; loading?: boolean }>>({});
+  const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [promptDraft, setPromptDraft] = useState('');
   const [selectedAgent, setSelectedAgent] = useState<'claude' | 'agy'>('claude');
+  const [selectedMode, setSelectedMode] = useState<'build' | 'plan' | 'ask'>('build');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [harnessTab, setHarnessTab] = useState<'loops' | 'status' | 'history'>('loops');
+  const [execCache, setExecCache] = useState<Record<string, { text: string; loading?: boolean }>>({});
   const [wireDrag, setWireDrag] = useState<WireDragState | null>(null);
   const [pendingSpawn, setPendingSpawn] = useState<PendingSpawnPoint | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const undoPastRef = useRef<WorkGraphOverlay[]>([]);
+  const undoFutureRef = useRef<WorkGraphOverlay[]>([]);
 
   // Canvas viewport transform + live drag preview coordinates
   const [transform, setTransform] = useState<ViewportTransform>({ x: 36, y: 48, scale: 1 });
@@ -225,6 +291,8 @@ export function WorkGraphWorkspace({
       setOverlay((prev) => {
         const next = updater(prev);
         if (next === prev) return prev;
+        undoPastRef.current = [...undoPastRef.current.slice(-30), prev];
+        undoFutureRef.current = [];
         onChangeOverlay(next);
         if (toastText) showToast(toastText, allowUndo ? prev : undefined);
         return next;
@@ -232,6 +300,28 @@ export function WorkGraphWorkspace({
     },
     [onChangeOverlay, showToast]
   );
+
+  const handleUndo = useCallback(() => {
+    const past = undoPastRef.current;
+    if (past.length === 0) return;
+    const prev = past[past.length - 1];
+    undoPastRef.current = past.slice(0, -1);
+    undoFutureRef.current = [...undoFutureRef.current, overlay];
+    setOverlay(prev);
+    onChangeOverlay(prev);
+    showToast('Undid last change.');
+  }, [onChangeOverlay, overlay, showToast]);
+
+  const handleRedo = useCallback(() => {
+    const future = undoFutureRef.current;
+    if (future.length === 0) return;
+    const next = future[future.length - 1];
+    undoFutureRef.current = future.slice(0, -1);
+    undoPastRef.current = [...undoPastRef.current, overlay];
+    setOverlay(next);
+    onChangeOverlay(next);
+    showToast('Redid change.');
+  }, [onChangeOverlay, overlay, showToast]);
 
   const activeRepo: RepoWorkGraph = useMemo(() => {
     return (
@@ -251,9 +341,83 @@ export function WorkGraphWorkspace({
     [overlay.positions, dragPreviewPos]
   );
 
+  const activeBoardCouplings = useMemo(() => {
+    const bp = boardPayloads.find(
+      (b) => b.project && b.project.toLowerCase() === activeRepo.repoId.toLowerCase()
+    );
+    return bp?.couplings ?? [];
+  }, [activeRepo.repoId, boardPayloads]);
+
+  const userEdgeKeys = useMemo(
+    () => new Set(overlay.addedEdges.map((e) => `${e.fromId}->${e.toId}`)),
+    [overlay.addedEdges]
+  );
+
+  // Optional recursive drill-down: when zoomed into a task node, show it + its descendant subtree
+  const visibleRepoNodes = useMemo(() => {
+    if (!zoomRootId) return activeRepo.nodes;
+    const exists = activeRepo.nodes.some((n) => n.id === zoomRootId);
+    if (!exists) return activeRepo.nodes;
+    const included = new Set<string>([zoomRootId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const n of activeRepo.nodes) {
+        if (!included.has(n.id) && n.parentIds.some((pid) => included.has(pid))) {
+          included.add(n.id);
+          changed = true;
+        }
+      }
+    }
+    return activeRepo.nodes.filter((n) => included.has(n.id));
+  }, [activeRepo.nodes, zoomRootId]);
+
+  const childCountById = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of activeRepo.nodes) {
+      for (const pid of n.parentIds) {
+        counts.set(pid, (counts.get(pid) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [activeRepo.nodes]);
+
+  const zoomBreadcrumb = useMemo(() => {
+    if (!zoomRootId) return [] as WorkNode[];
+    const byId = new Map(activeRepo.nodes.map((n) => [n.id, n]));
+    const trail: WorkNode[] = [];
+    const seen = new Set<string>();
+    let curr: WorkNode | undefined = byId.get(zoomRootId);
+    while (curr && !seen.has(curr.id)) {
+      seen.add(curr.id);
+      trail.unshift(curr);
+      const nextParent = curr.parentIds.find((pid) => byId.has(pid));
+      curr = nextParent ? byId.get(nextParent) : undefined;
+    }
+    return trail;
+  }, [activeRepo.nodes, zoomRootId]);
+
+  const collapsibleGroups = useMemo(
+    () => findCollapsibleSettledGroups(visibleRepoNodes),
+    [visibleRepoNodes]
+  );
+
+  const collapsedView = useMemo(
+    () => applyCollapsedGroups(visibleRepoNodes, overlay.collapsedGroups ?? []),
+    [visibleRepoNodes, overlay.collapsedGroups]
+  );
+
+  const activeRepoHasCollapsed = Object.keys(collapsedView.stackToMembers).length > 0;
+
   const layout = useMemo(
-    () => computeDagLayout(activeRepo.nodes, mergedPositions),
-    [activeRepo.nodes, mergedPositions]
+    () =>
+      computeDagLayout(
+        collapsedView.nodes,
+        mergedPositions,
+        userEdgeKeys,
+        activeBoardCouplings
+      ),
+    [activeBoardCouplings, collapsedView.nodes, mergedPositions, userEdgeKeys]
   );
 
   const positionedById = useMemo(
@@ -262,8 +426,8 @@ export function WorkGraphWorkspace({
   );
 
   const nodeById = useMemo(
-    () => new Map<string, WorkNode>(activeRepo.nodes.map((n) => [n.id, n])),
-    [activeRepo.nodes]
+    () => new Map<string, WorkNode>(collapsedView.nodes.map((n) => [n.id, n])),
+    [collapsedView.nodes]
   );
 
   const validSelectedIds = useMemo(
@@ -284,9 +448,86 @@ export function WorkGraphWorkspace({
     [inspectedNodeId, nodeById]
   );
 
+  // 0-token Live Auto-Reload: gently polls line/board/vitals + open node chat every 5s when visible
+  useEffect(() => {
+    if (!liveWatch || !liveAvailable) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      onRefresh();
+      if (inspectedNode && !inspectedNode.isCollapsedStack && inspectedNode.status !== 'pinned') {
+        const targetId = inspectedNode.id;
+        const targetRepo = inspectedNode.repoId;
+        void (async () => {
+          try {
+            const res = await apiFetch(
+              `/api/rat/chat?project=${encodeURIComponent(targetRepo)}&chatId=${encodeURIComponent(targetId)}`
+            );
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              available?: boolean;
+              messages?: WorkNode['rawLog'];
+              latestDiff?: string;
+            };
+            if (data.available && Array.isArray(data.messages)) {
+              setLoadedLogs((prev) => ({
+                ...prev,
+                [targetId]: {
+                  messages: data.messages,
+                  latestDiff: data.latestDiff || undefined,
+                  loading: false,
+                },
+              }));
+            }
+          } catch {
+            // Keep existing messages silently during transient reload hiccups.
+          }
+        })();
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [inspectedNode, liveAvailable, liveWatch, onRefresh]);
+
+  // Auto-fetch real terminal chat history (0 tokens) whenever a node drawer opens
+  useEffect(() => {
+    if (!inspectedNode || inspectedNode.isCollapsedStack || inspectedNode.status === 'pinned') return;
+    if (inspectedNode.rawLog && inspectedNode.rawLog.length > 0) return;
+    if (loadedLogs[inspectedNode.id]) return;
+    if (!liveAvailable) return;
+
+    const targetId = inspectedNode.id;
+    const targetRepo = inspectedNode.repoId;
+    setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: true } }));
+    void (async () => {
+      try {
+        const res = await apiFetch(
+          `/api/rat/chat?project=${encodeURIComponent(targetRepo)}&chatId=${encodeURIComponent(targetId)}`
+        );
+        if (!res.ok) {
+          setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: false } }));
+          return;
+        }
+        const data = (await res.json()) as {
+          available?: boolean;
+          messages?: WorkNode['rawLog'];
+          latestDiff?: string;
+        };
+        setLoadedLogs((prev) => ({
+          ...prev,
+          [targetId]: {
+            messages: data.available && Array.isArray(data.messages) ? data.messages : [],
+            latestDiff: data.latestDiff || undefined,
+            loading: false,
+          },
+        }));
+      } catch {
+        setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: false } }));
+      }
+    })();
+  }, [inspectedNode, liveAvailable, loadedLogs]);
+
   const lineage = useMemo(
-    () => computeLineageSet(activeRepo.nodes, layout.edges, validSelectedIds),
-    [activeRepo.nodes, layout.edges, validSelectedIds]
+    () => computeLineageSet(collapsedView.nodes, layout.edges, validSelectedIds),
+    [collapsedView.nodes, layout.edges, validSelectedIds]
   );
 
   // --- Viewport Fit & Smooth Center Helpers ---
@@ -331,8 +572,14 @@ export function WorkGraphWorkspace({
     [layout, transform.scale]
   );
 
-  // Auto-fit whenever switching repos (or center on requested waiting node)
+  // Auto-fit whenever switching repos (and auto-select longest-waiting needs_you node)
   useEffect(() => {
+    const waiting = activeRepo.nodes
+      .filter((n) => n.status === 'needs_you')
+      .sort((a, b) => b.updatedMinutesAgo - a.updatedMinutesAgo);
+    if (!pendingCenterNodeIdRef.current && waiting.length > 0) {
+      setSelectedIds([waiting[0].id]);
+    }
     const raf = window.requestAnimationFrame(() => {
       if (pendingCenterNodeIdRef.current) {
         const targetId = pendingCenterNodeIdRef.current;
@@ -345,32 +592,180 @@ export function WorkGraphWorkspace({
     return () => window.cancelAnimationFrame(raf);
   }, [activeRepo.repoId]);
 
-  // Global Escape clears selection / closes inspector & harness popover
+  // Global keyboard shortcuts: Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (harnessOpen) {
-        setHarnessOpen(false);
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+
+      if (e.key === 'Escape') {
+        if (harnessOpen) {
+          setHarnessOpen(false);
+          return;
+        }
+        if (splitDrafts) {
+          setSplitDrafts(null);
+          return;
+        }
+        if (inspectedNodeId) {
+          setInspectedNodeId(null);
+          return;
+        }
+        if (wireDrag) {
+          setWireDrag(null);
+          return;
+        }
+        if (pendingSpawn) {
+          setPendingSpawn(null);
+        }
+        if (selectedEdgeId) {
+          setSelectedEdgeId(null);
+          return;
+        }
+        if (validSelectedIds.length > 0) {
+          setSelectedIds([]);
+        }
         return;
       }
-      if (inspectedNodeId) {
-        setInspectedNodeId(null);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !inInput) {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
         return;
       }
-      if (wireDrag) {
-        setWireDrag(null);
-        return;
+
+      if (inInput) return;
+
+      // 1 / 2 / 0 quick answers when a needs_you node is selected
+      if (['1', '2', '0'].includes(e.key) && validSelectedIds.length === 1) {
+        const cur = nodeById.get(validSelectedIds[0]);
+        if (cur?.status === 'needs_you') {
+          const actions = cur.quickActions ?? [
+            { key: '1', label: 'Option 1', prompt: '1' },
+            { key: '2', label: 'Option 2', prompt: '2' },
+            ...(cur.offersGoOnOrder === false
+              ? []
+              : [{ key: '0' as const, label: 'Go on until proven', prompt: '0' }]),
+          ];
+          const match = actions.find((a) => a.key === e.key);
+          if (match) {
+            e.preventDefault();
+            const convId = onAnswerWorkStep(cur, match.prompt);
+            commitOverlay(
+              (prev) =>
+                patchWorkNodeInOverlay(prev, cur.id, {
+                  status: 'running',
+                  step: 'do',
+                  needsYouQuestion: null,
+                  summary: `Answered: "${match.prompt.slice(0, 120)}". Continuing run.`,
+                  conversationId: cur.conversationId ?? convId,
+                  updatedMinutesAgo: 0,
+                }),
+              `Resolved "${cur.title}".`,
+              true
+            );
+            const nextWaiting = activeRepo.nodes.find(
+              (n) => n.id !== cur.id && n.status === 'needs_you'
+            );
+            if (nextWaiting) {
+              setSelectedIds([nextWaiting.id]);
+              centerOnNode(nextWaiting.id);
+            }
+          }
+          return;
+        }
       }
-      if (pendingSpawn) {
-        setPendingSpawn(null);
+
+      // Delete/Backspace removes selected wire or selected node
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedEdgeId && selectedEdgeId.startsWith('edge:')) {
+          const raw = selectedEdgeId.slice('edge:'.length);
+          const [fromId, toId] = raw.split('->');
+          if (fromId && toId) {
+            e.preventDefault();
+            commitOverlay(
+              (prev) => unlinkNodesInOverlay(prev, fromId, toId),
+              'Removed connection.',
+              true
+            );
+            setSelectedEdgeId(null);
+          }
+          return;
+        }
+        if (validSelectedIds.length === 1) {
+          const node = nodeById.get(validSelectedIds[0]);
+          if (node && !node.isCollapsedStack) {
+            e.preventDefault();
+            commitOverlay(
+              (prev) => removeNodeInOverlay(prev, node.id),
+              `Removed "${node.title}".`,
+              true
+            );
+            setSelectedIds([]);
+            if (inspectedNodeId === node.id) setInspectedNodeId(null);
+          }
+          return;
+        }
       }
-      if (validSelectedIds.length > 0) {
-        setSelectedIds([]);
+
+      // Arrow-key graph navigation along edges & depth columns
+      if (
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) &&
+        layout.nodes.length > 0
+      ) {
+        e.preventDefault();
+        const currId = validSelectedIds[0] ?? layout.nodes[0].node.id;
+        const currPos = positionedById.get(currId);
+        if (!currPos) return;
+        let nextId: string | null = null;
+        if (e.key === 'ArrowRight') {
+          const child = layout.nodes.find((p) => p.node.parentIds.includes(currId));
+          nextId = child?.node.id ?? null;
+        } else if (e.key === 'ArrowLeft') {
+          const pid = currPos.node.parentIds.find((id) => positionedById.has(id));
+          nextId = pid ?? null;
+        } else {
+          const col = layout.nodes
+            .filter((p) => p.depth === currPos.depth)
+            .sort((a, b) => a.y - b.y);
+          const idx = col.findIndex((p) => p.node.id === currId);
+          if (idx >= 0) {
+            const nxt = e.key === 'ArrowDown' ? col[idx + 1] : col[idx - 1];
+            nextId = nxt?.node.id ?? null;
+          }
+        }
+        if (nextId) {
+          setSelectedIds([nextId]);
+          setSelectedEdgeId(null);
+          centerOnNode(nextId);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [harnessOpen, inspectedNodeId, pendingSpawn, validSelectedIds.length, wireDrag]);
+  }, [
+    activeRepo.nodes,
+    centerOnNode,
+    commitOverlay,
+    handleRedo,
+    handleUndo,
+    harnessOpen,
+    inspectedNodeId,
+    layout.nodes,
+    nodeById,
+    onAnswerWorkStep,
+    pendingSpawn,
+    positionedById,
+    selectedEdgeId,
+    splitDrafts,
+    validSelectedIds,
+    wireDrag,
+  ]);
 
   // --- Screen <-> World Coordinate Conversion ---
 
@@ -651,23 +1046,49 @@ export function WorkGraphWorkspace({
         suppressNextNodeClickRef.current = null;
         return;
       }
+      const clicked = nodeById.get(nodeId);
+      if (clicked?.isCollapsedStack && clicked.stackedNodeIds) {
+        commitOverlay(
+          (prev) => expandStackInOverlay(prev, clicked.stackedNodeIds!),
+          `Expanded ${clicked.stackedNodeIds.length} steps.`,
+          true
+        );
+        return;
+      }
       setPendingSpawn(null);
+      setSelectedEdgeId(null);
       if (e.shiftKey) {
         setSelectedIds((prev) =>
           prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId]
         );
       } else {
         setSelectedIds([nodeId]);
+        // Single click opens the chat/checkpoint drawer immediately like a real workspace
+        setInspectedNodeId(nodeId);
+        setInspectorTab(clicked?.status === 'pinned' ? 'checkpoint' : 'chat');
       }
     },
-    []
+    [commitOverlay, nodeById]
   );
 
-  const handleNodeDoubleClick = useCallback((e: React.MouseEvent, nodeId: string) => {
-    e.stopPropagation();
-    setSelectedIds([nodeId]);
-    setInspectedNodeId(nodeId);
-  }, []);
+  const handleNodeDoubleClick = useCallback(
+    (e: React.MouseEvent, nodeId: string) => {
+      e.stopPropagation();
+      const clicked = nodeById.get(nodeId);
+      if (clicked?.isCollapsedStack && clicked.stackedNodeIds) {
+        commitOverlay(
+          (prev) => expandStackInOverlay(prev, clicked.stackedNodeIds!),
+          `Expanded ${clicked.stackedNodeIds.length} steps.`,
+          true
+        );
+        return;
+      }
+      setSelectedIds([nodeId]);
+      setInspectedNodeId(nodeId);
+      setInspectorTab(clicked?.status === 'pinned' ? 'checkpoint' : 'chat');
+    },
+    [commitOverlay, nodeById]
+  );
 
   const handleOutputPortPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLButtonElement>, p: PositionedNode) => {
@@ -695,10 +1116,45 @@ export function WorkGraphWorkspace({
     const nextOverlay = clearRepoPositionsInOverlay(overlay, repoNodeIds);
     setOverlay(nextOverlay);
     onChangeOverlay(nextOverlay);
-    const cleanLayout = computeDagLayout(activeRepo.nodes, {});
+    const cleanLayout = computeDagLayout(collapsedView.nodes, {}, userEdgeKeys, activeBoardCouplings);
     fitGraphToViewport(cleanLayout.bounds);
     showToast('Tidied graph layout.');
-  }, [activeRepo.nodes, fitGraphToViewport, onChangeOverlay, overlay, showToast]);
+  }, [
+    activeBoardCouplings,
+    activeRepo.nodes,
+    collapsedView.nodes,
+    fitGraphToViewport,
+    onChangeOverlay,
+    overlay,
+    showToast,
+    userEdgeKeys,
+  ]);
+
+  const handleCollapseOrExpand = useCallback(() => {
+    if (activeRepoHasCollapsed) {
+      commitOverlay(
+        (prev) => {
+          let next = prev;
+          for (const members of Object.values(collapsedView.stackToMembers)) {
+            next = expandStackInOverlay(next, members);
+          }
+          return next;
+        },
+        'Expanded settled history.',
+        true
+      );
+      return;
+    }
+    if (collapsibleGroups.length === 0) {
+      showToast('No contiguous settled chains to collapse yet.');
+      return;
+    }
+    commitOverlay(
+      (prev) => collapseGroupsInOverlay(prev, collapsibleGroups),
+      `Collapsed ${collapsibleGroups.reduce((s, g) => s + g.length, 0)} settled steps.`,
+      true
+    );
+  }, [activeRepoHasCollapsed, collapsedView.stackToMembers, collapsibleGroups, commitOverlay, showToast]);
 
   const handleResetZoom = useCallback(() => {
     const el = canvasRef.current;
@@ -840,14 +1296,184 @@ export function WorkGraphWorkspace({
     singleSelectedNeedsYou,
   ]);
 
+  const handlePinNote = useCallback(() => {
+    const raw = promptDraft.trim();
+    if (!raw) return;
+    const parentNodes = selectedNodes.filter((n) => !n.isCollapsedStack);
+    const parentIds = parentNodes.map((p) => p.id);
+    const title = deriveCleanNodeTitle(raw, 'Pinned note');
+    const summary = deriveDistilledSummary(raw) || title;
+    const newId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const noteNode: WorkNode = {
+      id: newId,
+      repoId: activeRepo.repoId,
+      parentIds,
+      title,
+      summary,
+      status: 'pinned',
+      step: 'you',
+      agent: 'note',
+      files: [],
+      rawInput: raw,
+      updatedMinutesAgo: 0,
+      createdOrder: activeRepo.nodes.length + 1,
+    };
+
+    let explicitPos: NodePosition | undefined;
+    if (pendingSpawn && parentIds.length === 1 && parentIds[0] === pendingSpawn.parentId) {
+      explicitPos = { x: pendingSpawn.x, y: pendingSpawn.y };
+    } else if (Object.keys(overlay.positions).length > 0 && parentNodes.length > 0) {
+      const parentPos = parentNodes
+        .map((p) => positionedById.get(p.id))
+        .filter((p): p is PositionedNode => Boolean(p));
+      if (parentPos.length > 0) {
+        const maxX = Math.max(...parentPos.map((p) => p.x));
+        const avgY = parentPos.reduce((s, p) => s + p.y, 0) / parentPos.length;
+        explicitPos = { x: maxX + RANK_STEP_X, y: Math.round(avgY) };
+      }
+    }
+
+    commitOverlay(
+      (prev) => addWorkNodeInOverlay(prev, noteNode, explicitPos),
+      `Pinned note "${title}" (0 tokens).`,
+      true
+    );
+    setPromptDraft('');
+    setPendingSpawn(null);
+    setSelectedIds([newId]);
+  }, [
+    activeRepo.nodes.length,
+    activeRepo.repoId,
+    commitOverlay,
+    overlay.positions,
+    pendingSpawn,
+    positionedById,
+    promptDraft,
+    selectedNodes,
+  ]);
+
+  const handleOpenSplitForNode = useCallback(
+    (node: WorkNode) => {
+      const sourceText = node.rawInput || node.summary || node.title;
+      setSplitDrafts(splitTaskIntoSubtasks(sourceText, 5));
+      setSelectedIds([node.id]);
+      setInspectedNodeId(node.id);
+      setInspectorTab('checkpoint');
+    },
+    []
+  );
+
+  const handleSpawnSplitTasks = useCallback(
+    (parentNode: WorkNode, drafts: SubtaskDraft[]) => {
+      const cleanDrafts = drafts
+        .map((d) => ({ title: d.title.trim(), prompt: d.prompt.trim() }))
+        .filter((d) => d.title.length > 0 && d.prompt.length > 0);
+      if (cleanDrafts.length === 0) return;
+
+      const parentPos = positionedById.get(parentNode.id);
+      const startY = parentPos
+        ? parentPos.y - Math.round(((cleanDrafts.length - 1) * ROW_STEP_Y) / 2)
+        : 64;
+      const baseX = parentPos ? parentPos.x + RANK_STEP_X : RANK_STEP_X;
+      const useExplicit = Object.keys(overlay.positions).length > 0;
+
+      const createdNodes: Array<{ node: WorkNode; pos?: NodePosition }> = cleanDrafts.map(
+        (d, idx) => {
+          const handoffPrompt = buildWorkNodeHandoffPrompt({
+            repoId: activeRepo.repoId,
+            prompt: d.prompt,
+            parents: [parentNode],
+          });
+          const convId = onDispatchWorkStep({
+            repoId: activeRepo.repoId,
+            title: d.title,
+            prompt: handoffPrompt,
+            agent: selectedAgent,
+          });
+          const newId = `split-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+          return {
+            node: {
+              id: newId,
+              repoId: activeRepo.repoId,
+              parentIds: [parentNode.id],
+              title: deriveCleanNodeTitle(d.title),
+              summary: deriveDistilledSummary(d.prompt) || d.title,
+              status: 'running' as const,
+              step: 'do' as const,
+              agent: selectedAgent,
+              files: [],
+              rawInput: d.prompt,
+              rawLog: [{ id: `lg-${newId}`, role: 'user' as const, content: handoffPrompt }],
+              conversationId: convId,
+              updatedMinutesAgo: 0,
+              createdOrder: activeRepo.nodes.length + idx + 1,
+            },
+            pos: useExplicit ? { x: baseX, y: Math.round(startY + idx * ROW_STEP_Y) } : undefined,
+          };
+        }
+      );
+
+      commitOverlay(
+        (prev) => {
+          let next = prev;
+          for (const item of createdNodes) {
+            next = addWorkNodeInOverlay(next, item.node, item.pos);
+          }
+          return next;
+        },
+        `Split into ${createdNodes.length} parallel tasks.`,
+        true
+      );
+      setSplitDrafts(null);
+      setSelectedIds(createdNodes.map((c) => c.node.id));
+    },
+    [
+      activeRepo.nodes.length,
+      activeRepo.repoId,
+      commitOverlay,
+      onDispatchWorkStep,
+      overlay.positions,
+      positionedById,
+      selectedAgent,
+    ]
+  );
+
+  const handleSendDeepChat = useCallback(
+    (node: WorkNode) => {
+      const msg = deepChatDraft.trim();
+      if (!msg) return;
+      const sender = onSendNodeChat ?? onAnswerWorkStep;
+      const convId = sender(node, msg);
+      commitOverlay(
+        (prev) =>
+          patchWorkNodeInOverlay(prev, node.id, {
+            status: 'running',
+            step: 'do',
+            needsYouQuestion: null,
+            conversationId: node.conversationId ?? convId,
+            updatedMinutesAgo: 0,
+          }),
+        undefined,
+        false
+      );
+      setDeepChatDraft('');
+    },
+    [commitOverlay, deepChatDraft, onAnswerWorkStep, onSendNodeChat]
+  );
+
   const handleDockKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === 'Enter' && e.altKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        handlePinNote();
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         handleSubmitDock();
       }
     },
-    [handleSubmitDock]
+    [handlePinNote, handleSubmitDock]
   );
 
   // --- Rail Selection Handlers ---
@@ -855,10 +1481,127 @@ export function WorkGraphWorkspace({
   const handleSelectRepo = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setSelectedIds([]);
+    setZoomRootId(null);
     setInspectedNodeId(null);
     setPendingSpawn(null);
     setMobileRailOpen(false);
   }, []);
+
+  const handleAiSimplifyRepo = useCallback(async () => {
+    if (activeRepo.nodes.length === 0 || assistBusy) return;
+    setAssistBusy('simplify');
+    try {
+      const res = await apiFetch('/api/rat/assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'simplify',
+          nodes: activeRepo.nodes.slice(0, 20).map((n) => ({
+            id: n.id,
+            title: n.title,
+            summary: n.summary,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        engine?: string;
+        updates?: Array<{ id: string; title?: string; summary?: string }>;
+      };
+      if (data.ok && Array.isArray(data.updates) && data.updates.length > 0) {
+        commitOverlay(
+          (prev) => {
+            let next = prev;
+            for (const u of data.updates!) {
+              next = patchWorkNodeInOverlay(next, u.id, {
+                ...(u.title ? { title: u.title } : {}),
+                ...(u.summary ? { summary: u.summary } : {}),
+              });
+            }
+            return next;
+          },
+          `Simplified ${data.updates.length} nodes (${data.engine || 'local'}).`,
+          true
+        );
+      }
+    } catch {
+      showToast('Simplify failed — check core connection.');
+    } finally {
+      setAssistBusy(null);
+    }
+  }, [activeRepo.nodes, assistBusy, commitOverlay, showToast]);
+
+  const handleAiSplitNode = useCallback(
+    async (node: WorkNode) => {
+      if (assistBusy) return;
+      setAssistBusy('split');
+      try {
+        const res = await apiFetch('/api/rat/assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'split',
+            title: node.title,
+            text: node.rawInput || node.summary,
+            files: node.files.map((f) => f.path),
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          engine?: string;
+          subtasks?: SubtaskDraft[];
+        };
+        if (data.ok && Array.isArray(data.subtasks) && data.subtasks.length > 0) {
+          setSplitDrafts(data.subtasks);
+          setInspectedNodeId(node.id);
+          setInspectorTab('checkpoint');
+          showToast(`Drafted ${data.subtasks.length} subtasks (${data.engine || 'local'}).`);
+        }
+      } catch {
+        showToast('AI Split failed — using local split.');
+      } finally {
+        setAssistBusy(null);
+      }
+    },
+    [assistBusy, showToast]
+  );
+
+  const handleSmartHandoff = useCallback(
+    async (node: WorkNode) => {
+      if (assistBusy) return;
+      setAssistBusy('handoff');
+      try {
+        const res = await apiFetch('/api/rat/assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'handoff',
+            title: node.title,
+            text: node.summary,
+            files: node.files.map((f) => f.path),
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          engine?: string;
+          handoff?: string;
+        };
+        if (data.ok && data.handoff) {
+          setSelectedIds([node.id]);
+          setPendingSpawn(null);
+          setInspectedNodeId(null);
+          setPromptDraft(data.handoff);
+          showToast(`Prepared 3-line handoff (${data.engine || 'local'}).`);
+          window.setTimeout(() => promptInputRef.current?.focus(), 30);
+        }
+      } catch {
+        showToast('Smart handoff failed.');
+      } finally {
+        setAssistBusy(null);
+      }
+    },
+    [assistBusy, showToast]
+  );
 
   const handleJumpToWaitingNode = useCallback(
     (repoId: string, nodeId: string) => {
@@ -895,6 +1638,41 @@ export function WorkGraphWorkspace({
     return promptDraft.replace(/\r\n/g, '\n').trim().split('\n').length;
   }, [promptDraft]);
 
+  // Load live `rat status` / `rat history` via existing allowlisted /api/rat/exec
+  const loadExecTab = useCallback(async (cmd: 'status' | 'history') => {
+    setExecCache((prev) => ({ ...prev, [cmd]: { text: prev[cmd]?.text ?? '', loading: true } }));
+    try {
+      const res = await apiFetch('/api/rat/exec', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: cmd, args: cmd === 'history' ? ['--limit', '8'] : [] }),
+      });
+      const data = (await res.json()) as { ok?: boolean; stdout?: string; stderr?: string; error?: string };
+      const text = (data.stdout || data.stderr || data.error || 'No output').trim();
+      setExecCache((prev) => ({ ...prev, [cmd]: { text, loading: false } }));
+    } catch {
+      setExecCache((prev) => ({ ...prev, [cmd]: { text: 'Failed to reach RAT core.', loading: false } }));
+    }
+  }, []);
+
+  const searchHits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as WaitingNodeItem[];
+    const hits: WaitingNodeItem[] = [];
+    for (const repo of workspace.repos) {
+      for (const node of repo.nodes) {
+        if (
+          node.title.toLowerCase().includes(q) ||
+          node.summary.toLowerCase().includes(q) ||
+          repo.repoId.toLowerCase().includes(q)
+        ) {
+          hits.push({ repoId: repo.repoId, node });
+        }
+      }
+    }
+    return hits.slice(0, 8);
+  }, [searchQuery, workspace.repos]);
+
   // --- Single 196px Left Rail ---
 
   const renderLeftRail = () => (
@@ -902,12 +1680,53 @@ export function WorkGraphWorkspace({
       aria-label="Work Graph repositories"
       className="relative flex h-full w-[196px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink)] select-none"
     >
-      <div className="flex items-baseline justify-between px-3.5 pt-4 pb-2.5">
+      <div className="flex items-baseline justify-between px-3.5 pt-4 pb-2">
         <span className="font-editorial text-[15.5px] font-medium tracking-[-0.01em] text-[var(--ink)]">
           Work Graph
         </span>
         {workspace.source === 'sample' && (
           <span className="text-[11px] text-[var(--muted)]">Sample</span>
+        )}
+      </div>
+
+      {/* Cross-repo quick search (/switch · /search) */}
+      <div className="px-2.5 pb-2">
+        <input
+          type="search"
+          aria-label="Search nodes across repositories"
+          data-testid="rail-search-input"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search… (/switch)"
+          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+        />
+        {searchQuery.trim() && (
+          <div className="mt-1 space-y-0.5 max-h-40 overflow-y-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-1">
+            {searchHits.length === 0 ? (
+              <div className="px-2 py-1 text-[11px] text-[var(--muted)]">No matches</div>
+            ) : (
+              searchHits.map(({ repoId, node }) => (
+                <button
+                  key={`${repoId}:${node.id}`}
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    handleJumpToWaitingNode(repoId, node.id);
+                    setInspectedNodeId(node.id);
+                    setInspectorTab('chat');
+                  }}
+                  className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
+                >
+                  <span className="truncate text-[11.5px] font-medium text-[var(--ink)]">
+                    {node.title}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-[var(--muted)]">
+                    {repoId}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
         )}
       </div>
 
@@ -991,8 +1810,66 @@ export function WorkGraphWorkspace({
         })}
       </nav>
 
-      {/* Bottom of Rail: Harness Stats Popover + Legacy chats + Settings */}
-      <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-0.5 text-[12px]">
+      {/* Bottom of Rail: Live Chat Vitals + Harness Stats Popover + Legacy chats + Settings */}
+      <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
+        {/* Chat Vitals (0 tokens, reads /api/rat/vitals) */}
+        <div
+          data-testid="rail-chat-vitals"
+          className="rounded-[6px] border border-[var(--border)]/80 bg-[var(--bg)] px-2 py-1.5 space-y-1.5"
+        >
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between gap-1 text-[10.5px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              <span className="whitespace-nowrap">Chat vitals</span>
+              {onRefreshVitals && (
+                <button
+                  type="button"
+                  title="Refresh chat vitals (0 tokens)"
+                  onClick={onRefreshVitals}
+                  className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  ↻
+                </button>
+              )}
+            </div>
+            {(vitals?.fiveHourLeft || vitals?.sevenDayLeft) && (
+              <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums text-[var(--muted)] whitespace-nowrap">
+                {vitals?.fiveHourLeft && <span>5h {vitals.fiveHourLeft}</span>}
+                {vitals?.sevenDayLeft && <span>7d {vitals.sevenDayLeft}</span>}
+              </div>
+            )}
+          </div>
+
+          {vitals?.sessions && vitals.sessions.length > 0 ? (
+            <div className="space-y-1">
+              {vitals.sessions.map((s) => (
+                <div key={s.source} className="space-y-0.5">
+                  <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums">
+                    <span className="text-[var(--ink-secondary)]">
+                      {s.source === 'claude' ? 'Claude' : 'Agy'} · {Math.round(s.remainingPct)}%
+                    </span>
+                    <span className="text-[var(--muted)]">
+                      c{s.compactions} f{s.corrections}
+                    </span>
+                  </div>
+                  <div className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--border)]/70">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.max(4, Math.min(100, s.remainingPct))}%`,
+                        backgroundColor: vitalColor(s.level),
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="font-mono text-[10.5px] text-[var(--muted)]">
+              {vitals?.available === false ? 'Core offline' : 'No active logs'}
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           data-testid="harness-stats-toggle"
@@ -1009,13 +1886,29 @@ export function WorkGraphWorkspace({
         {harnessOpen && (
           <div
             role="dialog"
-            aria-label="Harness loop statistics"
-            className="absolute bottom-[106px] left-2.5 z-40 w-[264px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[12px] text-[var(--ink)]"
+            aria-label="Terminal diagnostics (status, history, loops)"
+            className="absolute bottom-[106px] left-2.5 z-40 w-[340px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[12px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium">
-                Harness loop ({workspace.totalCounts.turns} turns)
-              </span>
+              <div className="inline-flex rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
+                {(['loops', 'status', 'history'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      setHarnessTab(tab);
+                      if (tab === 'status' || tab === 'history') void loadExecTab(tab);
+                    }}
+                    className={`rounded-[4px] px-2 py-0.5 capitalize cursor-pointer ${
+                      harnessTab === tab
+                        ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={() => setHarnessOpen(false)}
@@ -1024,41 +1917,52 @@ export function WorkGraphWorkspace({
                 ×
               </button>
             </div>
-            <div className="mt-2 grid grid-cols-5 gap-1 border-y border-[var(--border)] py-2 text-center font-mono text-[11px] tabular-nums">
-              <div>
-                <div className="text-[var(--muted)]">Do</div>
-                <div className="font-medium text-[var(--ink)]">
-                  {workspace.totalCounts.turns}
+
+            {harnessTab === 'loops' ? (
+              <>
+                <div className="mt-2 grid grid-cols-5 gap-1 border-y border-[var(--border)] py-2 text-center font-mono text-[11px] tabular-nums">
+                  <div>
+                    <div className="text-[var(--muted)]">Do</div>
+                    <div className="font-medium text-[var(--ink)]">
+                      {workspace.totalCounts.turns}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Rules</div>
+                    <div className="font-medium text-[var(--ink)]">
+                      {workspace.totalCounts.toRules}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Check</div>
+                    <div className="font-medium text-[var(--ink)]">
+                      {workspace.totalCounts.toCheck}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Prove</div>
+                    <div className="font-medium text-[var(--ink)]">
+                      {workspace.totalCounts.proven}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">You</div>
+                    <div className="font-medium text-[var(--accent)]">
+                      {waitingItems.length}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div className="text-[var(--muted)]">Rules</div>
-                <div className="font-medium text-[var(--ink)]">
-                  {workspace.totalCounts.toRules}
-                </div>
-              </div>
-              <div>
-                <div className="text-[var(--muted)]">Check</div>
-                <div className="font-medium text-[var(--ink)]">
-                  {workspace.totalCounts.toCheck}
-                </div>
-              </div>
-              <div>
-                <div className="text-[var(--muted)]">Prove</div>
-                <div className="font-medium text-[var(--ink)]">
-                  {workspace.totalCounts.proven}
-                </div>
-              </div>
-              <div>
-                <div className="text-[var(--muted)]">You</div>
-                <div className="font-medium text-[var(--accent)]">
-                  {waitingItems.length}
-                </div>
-              </div>
-            </div>
-            <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
-              {harnessSummary}
-            </p>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                  {harnessSummary}
+                </p>
+              </>
+            ) : (
+              <pre className="mt-2 max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2 font-mono text-[10.5px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
+                {execCache[harnessTab]?.loading
+                  ? `Running rat ${harnessTab}…`
+                  : execCache[harnessTab]?.text || `No ${harnessTab} data yet.`}
+              </pre>
+            )}
           </div>
         )}
 
@@ -1122,10 +2026,10 @@ export function WorkGraphWorkspace({
           }}
           className="relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
         >
-          {/* Quiet Top-Left Canvas Title (Mobile Menu + Repo Title) */}
+          {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 left-4 z-20 flex items-center gap-2.5"
+            className="pointer-events-auto absolute top-3.5 left-4 z-20 flex flex-wrap items-center gap-1.5"
           >
             <button
               type="button"
@@ -1135,24 +2039,99 @@ export function WorkGraphWorkspace({
             >
               Repos
             </button>
-            <h1 className="font-editorial text-[19px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <button
+              type="button"
+              onClick={() => setZoomRootId(null)}
+              className={`font-editorial text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+                zoomBreadcrumb.length > 0
+                  ? 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  : 'text-[var(--ink)]'
+              }`}
+            >
               {activeRepo.repoId}
-            </h1>
-            <span className="hidden sm:inline font-mono text-[11.5px] tabular-nums text-[var(--muted)]">
-              {activeRepo.nodes.length} nodes
+            </button>
+            {zoomBreadcrumb.map((crumb, idx) => (
+              <span key={crumb.id} className="inline-flex items-center gap-1.5">
+                <span className="text-[var(--muted)]">/</span>
+                <button
+                  type="button"
+                  onClick={() => setZoomRootId(crumb.id)}
+                  className={`max-w-[160px] truncate text-[13.5px] cursor-pointer ${
+                    idx === zoomBreadcrumb.length - 1
+                      ? 'font-medium text-[var(--ink)]'
+                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {crumb.title}
+                </button>
+              </span>
+            ))}
+            <span className="hidden sm:inline font-mono text-[11.5px] tabular-nums text-[var(--muted)] ml-1">
+              {visibleRepoNodes.length} nodes
             </span>
           </div>
 
-          {/* Quiet Top-Right Canvas Pill Bar (Tidy · Fit · 100%) */}
+          {/* Quiet Top-Right Canvas Pill Bar (Refresh · Collapse done · Tidy · Fit · 100%) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 right-4 z-20 flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[12px] text-[var(--ink-secondary)]"
+            className="pointer-events-auto absolute top-3.5 right-4 z-20 flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]"
           >
+            <button
+              type="button"
+              data-testid="canvas-live-toggle"
+              aria-pressed={liveWatch}
+              onClick={() => setLiveWatch((v) => !v)}
+              title="Auto-reload live changes every 5s while visible (0 tokens)"
+              className={`px-2.5 py-1 rounded-l-[7px] whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
+                liveWatch
+                  ? 'text-[#2E6B4E] dark:text-[#58A87F] font-medium'
+                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  liveWatch ? 'bg-[#2E6B4E] dark:bg-[#58A87F]' : 'bg-[var(--muted)]/50'
+                }`}
+                aria-hidden="true"
+              />
+              Live
+            </button>
+            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-refresh-btn"
+              onClick={onRefresh}
+              title="Refresh live data from terminal (0 tokens)"
+              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+            >
+              {loading ? '…' : '↻'}
+            </button>
+            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-simplify-btn"
+              disabled={assistBusy === 'simplify'}
+              onClick={() => void handleAiSimplifyRepo()}
+              title="Opt-in: simplify titles & summaries (uses local Ollama / Gemini flash, fallback local 0 tok)"
+              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer disabled:opacity-45"
+            >
+              {assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify'}
+            </button>
+            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-collapse-btn"
+              onClick={handleCollapseOrExpand}
+              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+            >
+              {activeRepoHasCollapsed ? 'Expand done' : 'Collapse done'}
+            </button>
+            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
             <button
               type="button"
               data-testid="canvas-tidy-btn"
               onClick={handleTidy}
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] rounded-l-[6px] whitespace-nowrap cursor-pointer"
+              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
             >
               Tidy
             </button>
@@ -1216,22 +2195,111 @@ export function WorkGraphWorkspace({
                 </marker>
               </defs>
 
-              {layout.edges.map((edge) => {
+              {layout.edges.map((edge: LayoutEdge) => {
+                const isShared = edge.kind === 'shared_file';
+                const isQueued = edge.kind === 'queued';
+                const isEdgeSelected = selectedEdgeId === edge.id;
                 const hasSelection = validSelectedIds.length > 0;
                 const isLineage = lineage.edgeIds.has(edge.id);
+                const stroke = isShared
+                  ? 'var(--warning)'
+                  : isEdgeSelected
+                    ? 'var(--danger)'
+                    : isLineage
+                      ? 'var(--accent)'
+                      : 'var(--muted)';
+                const strokeOpacity = isShared
+                  ? 0.85
+                  : hasSelection
+                    ? isLineage
+                      ? 0.95
+                      : 0.24
+                    : 0.55;
+                const dash = isShared ? '3 3' : isQueued ? '5 4' : undefined;
+
                 return (
-                  <path
-                    key={edge.id}
-                    data-testid={edge.id}
-                    d={edge.path}
-                    fill="none"
-                    stroke={isLineage ? 'var(--accent)' : 'var(--muted)'}
-                    strokeOpacity={hasSelection ? (isLineage ? 0.95 : 0.24) : 0.55}
-                    strokeWidth={isLineage ? 2 : 1.4}
-                    markerEnd={
-                      isLineage ? 'url(#wg-arrow-active)' : 'url(#wg-arrow-default)'
-                    }
-                  />
+                  <g key={edge.id}>
+                    <path
+                      data-testid={edge.id}
+                      d={edge.path}
+                      fill="none"
+                      stroke={stroke}
+                      strokeOpacity={strokeOpacity}
+                      strokeWidth={isEdgeSelected ? 2.4 : isLineage ? 2 : isShared ? 1.5 : 1.4}
+                      strokeDasharray={dash}
+                      markerEnd={
+                        isShared
+                          ? undefined
+                          : isLineage
+                            ? 'url(#wg-arrow-active)'
+                            : 'url(#wg-arrow-default)'
+                      }
+                    />
+                    {!isShared && (
+                      <path
+                        d={edge.path}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={14}
+                        className="pointer-events-auto cursor-pointer"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setSelectedIds([]);
+                          setSelectedEdgeId((cur) => (cur === edge.id ? null : edge.id));
+                        }}
+                      />
+                    )}
+                    {isShared && edge.label && edge.midX !== undefined && edge.midY !== undefined && (
+                      <g transform={`translate(${edge.midX}, ${edge.midY})`}>
+                        <rect
+                          x={-Math.max(24, edge.label.length * 3.8 + 8)}
+                          y={-9}
+                          width={Math.max(48, edge.label.length * 7.6 + 16)}
+                          height={18}
+                          rx={4}
+                          fill="var(--bg)"
+                          stroke="var(--warning)"
+                          strokeWidth={0.9}
+                          strokeOpacity={0.65}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="var(--warning)"
+                          fontSize={10.5}
+                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        >
+                          {edge.label}
+                        </text>
+                      </g>
+                    )}
+                    {isEdgeSelected && !isShared && edge.midX !== undefined && edge.midY !== undefined && (
+                      <g
+                        transform={`translate(${edge.midX}, ${edge.midY})`}
+                        className="pointer-events-auto cursor-pointer"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          commitOverlay(
+                            (prev) => unlinkNodesInOverlay(prev, edge.fromId, edge.toId),
+                            'Removed connection.',
+                            true
+                          );
+                          setSelectedEdgeId(null);
+                        }}
+                      >
+                        <circle r={9} fill="var(--bg)" stroke="var(--danger)" strokeWidth={1.4} />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="var(--danger)"
+                          fontSize={12}
+                          fontWeight="600"
+                        >
+                          ×
+                        </text>
+                      </g>
+                    )}
+                  </g>
                 );
               })}
 
@@ -1279,6 +2347,7 @@ export function WorkGraphWorkspace({
               const { node } = p;
               const isSelected = validSelectedIds.includes(node.id);
               const isWireTarget = wireDrag?.hoverTargetId === node.id;
+              const isSettled = isSettledStatus(node.status);
               const dimmed =
                 validSelectedIds.length > 0 && !lineage.nodeIds.has(node.id);
 
@@ -1288,7 +2357,7 @@ export function WorkGraphWorkspace({
                   role="button"
                   tabIndex={0}
                   data-testid={`graph-node-${node.id}`}
-                  aria-label={`${node.title}, ${WORK_STEP_LABELS[node.step]}, ${node.agent}`}
+                  aria-label={`${node.title}, ${formatNodeStatusLabel(node)}, ${node.agent}`}
                   aria-pressed={isSelected}
                   onPointerDown={(e) => handleNodePointerDown(e, p)}
                   onClick={(e) => handleNodeClick(e, node.id)}
@@ -1298,6 +2367,7 @@ export function WorkGraphWorkspace({
                       e.preventDefault();
                       setSelectedIds([node.id]);
                       setInspectedNodeId(node.id);
+                      setInspectorTab(node.status === 'pinned' ? 'checkpoint' : 'chat');
                     } else if (e.key === ' ') {
                       e.preventDefault();
                       setSelectedIds([node.id]);
@@ -1307,11 +2377,16 @@ export function WorkGraphWorkspace({
                     transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
                     width: NODE_WIDTH,
                     height: NODE_HEIGHT,
-                    opacity: dimmed ? 0.48 : 1,
+                    opacity: dimmed ? 0.45 : 1,
+                    boxShadow: node.isCollapsedStack
+                      ? '4px 4px 0 -1px var(--bg-subtle), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--bg-subtle), 8px 8px 0 0 var(--border)'
+                      : undefined,
                   }}
-                  className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[8px] bg-[var(--bg)] px-3.5 py-2.5 text-left select-none transition-opacity cursor-pointer ${statusChipBorder(
-                    node.status
-                  )} ${
+                  className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
+                    isSettled
+                      ? 'bg-[var(--bg-subtle)]/90'
+                      : 'bg-white dark:bg-[#22211E] shadow-[0_1px_4px_rgba(20,20,19,0.06)]'
+                  } ${statusChipBorder(node.status)} ${
                     isSelected
                       ? 'ring-2 ring-[var(--ink)]'
                       : isWireTarget
@@ -1345,17 +2420,20 @@ export function WorkGraphWorkspace({
                     }`}
                   />
 
-                  {/* Top Micro-Line (11px tabular mono): dot + loop stage + agent */}
+                  {/* Top Micro-Line (11px tabular mono): semantic status label + agent */}
                   <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className="h-[6px] w-[6px] shrink-0 rounded-full"
-                        style={{ backgroundColor: statusDotColor(node.status) }}
-                        aria-hidden="true"
-                      />
-                      <span className="text-[var(--ink-secondary)]">
-                        {WORK_STEP_LABELS[node.step]}
-                      </span>
+                    <span
+                      className={
+                        node.status === 'needs_you'
+                          ? 'font-medium text-[var(--accent)]'
+                          : node.status === 'red'
+                            ? 'font-medium text-[var(--danger)]'
+                            : node.status === 'proven'
+                              ? 'text-[#2E6B4E] dark:text-[#58A87F]'
+                              : 'text-[var(--ink-secondary)]'
+                      }
+                    >
+                      {formatNodeStatusLabel(node)}
                     </span>
                     <span>{node.agent}</span>
                   </div>
@@ -1365,9 +2443,14 @@ export function WorkGraphWorkspace({
                     {node.title}
                   </div>
 
-                  {/* Bottom Micro-Line (11px mono --muted): compact outcome / evidence */}
-                  <div className="truncate font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                    {formatNodeEvidence(node)}
+                  {/* Bottom Micro-Line (11px mono --muted): compact outcome / evidence + subtask count */}
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                    <span className="truncate">{formatNodeEvidence(node)}</span>
+                    {(childCountById.get(node.id) ?? 0) > 0 && (
+                      <span className="shrink-0 text-[var(--ink-secondary)]">
+                        {childCountById.get(node.id)}↘
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -1474,8 +2557,30 @@ export function WorkGraphWorkspace({
                     <div className="flex shrink-0 items-center gap-2.5">
                       <button
                         type="button"
+                        data-testid="dock-split-btn"
+                        onClick={() => handleOpenSplitForNode(selectedNodes[0])}
+                        className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Split
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="dock-chat-btn"
+                        onClick={() => {
+                          setInspectedNodeId(selectedNodes[0].id);
+                          setInspectorTab('chat');
+                        }}
+                        className="text-[11.5px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Deep chat
+                      </button>
+                      <button
+                        type="button"
                         data-testid="dock-inspect-btn"
-                        onClick={() => setInspectedNodeId(selectedNodes[0].id)}
+                        onClick={() => {
+                          setInspectedNodeId(selectedNodes[0].id);
+                          setInspectorTab('checkpoint');
+                        }}
                         className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
                       >
                         Inspect
@@ -1543,16 +2648,42 @@ export function WorkGraphWorkspace({
                 )}
 
                 {!singleSelectedNeedsYou && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedAgent((a) => (a === 'claude' ? 'agy' : 'claude'))
-                    }
-                    title="Switch agent"
-                    className="shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 font-mono text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    {selectedAgent}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedMode((m) => (m === 'build' ? 'plan' : m === 'plan' ? 'ask' : 'build'))
+                      }
+                      title="Switch mode (/build · /plan · /ask)"
+                      className={`shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1.5 font-mono text-[11.5px] cursor-pointer ${
+                        selectedMode === 'build'
+                          ? 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                          : 'bg-[var(--accent-subtle)] text-[var(--accent)] border-[var(--accent)]/40'
+                      }`}
+                    >
+                      /{selectedMode}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedAgent((a) => (a === 'claude' ? 'agy' : 'claude'))
+                      }
+                      title="Switch agent"
+                      className="shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 font-mono text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      {selectedAgent}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="dock-pin-btn"
+                      disabled={!promptDraft.trim()}
+                      onClick={handlePinNote}
+                      title="Save to graph as context without running a model (0 tokens · Alt+Enter)"
+                      className="shrink-0 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 whitespace-nowrap cursor-pointer"
+                    >
+                      Pin note
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -1570,14 +2701,16 @@ export function WorkGraphWorkspace({
         </div>
       </div>
 
-      {/* LangGraph-Studio Style Slide-Over Inspector (340px, Double-Click / Inspect Only) */}
+      {/* Slide-Over Inspector: Checkpoint OR Deep Chat (Double-Click / Deep chat / Inspect) */}
       {inspectedNode && (
         <aside
-          aria-label="Node checkpoint inspector"
+          aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
           data-testid="node-inspector-sheet"
-          className="fixed inset-y-0 right-0 z-40 flex h-full w-full max-w-[340px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static md:w-[340px]"
+          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static ${
+            inspectorTab === 'chat' ? 'max-w-[520px] md:w-[500px]' : 'max-w-[360px] md:w-[348px]'
+          }`}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3.5">
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
                 <span
@@ -1585,6 +2718,8 @@ export function WorkGraphWorkspace({
                   style={{ backgroundColor: statusDotColor(inspectedNode.status) }}
                   aria-hidden="true"
                 />
+                <span>{formatNodeStatusLabel(inspectedNode)}</span>
+                <span>·</span>
                 <span>{inspectedNode.agent}</span>
                 <span>·</span>
                 <span>{formatShortAge(inspectedNode.updatedMinutesAgo)}</span>
@@ -1592,131 +2727,495 @@ export function WorkGraphWorkspace({
               <h2 className="mt-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
                 {inspectedNode.title}
               </h2>
+              <div className="mt-2 inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  data-testid="inspector-tab-checkpoint"
+                  onClick={() => setInspectorTab('checkpoint')}
+                  className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
+                    inspectorTab === 'checkpoint'
+                      ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
+                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  Checkpoint
+                </button>
+                <button
+                  type="button"
+                  data-testid="inspector-tab-chat"
+                  onClick={() => setInspectorTab('chat')}
+                  className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
+                    inspectorTab === 'chat'
+                      ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
+                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  Deep chat
+                </button>
+              </div>
             </div>
             <button
               type="button"
               aria-label="Close inspector"
               data-testid="inspector-close-btn"
-              onClick={() => setInspectedNodeId(null)}
+              onClick={() => {
+                setInspectedNodeId(null);
+                setSplitDrafts(null);
+              }}
               className="shrink-0 rounded-[5px] px-2 py-0.5 text-[15px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
             >
               ×
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
-            {/* Loop Path */}
-            <div>
-              <div className="text-[11px] font-medium text-[var(--muted)]">Loop path</div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
-                {WORK_STEPS.map((s: Step, idx: number) => {
-                  const isCurrent = s === inspectedNode.step;
-                  const passed =
-                    WORK_STEPS.indexOf(s) < WORK_STEPS.indexOf(inspectedNode.step) ||
-                    inspectedNode.status === 'proven' ||
-                    inspectedNode.status === 'done';
-                  return (
-                    <span key={s} className="inline-flex items-center gap-1.5">
-                      {idx > 0 && <span className="text-[var(--muted)]">→</span>}
-                      <span
-                        className={
-                          isCurrent
-                            ? 'font-semibold text-[var(--accent)]'
-                            : passed
-                              ? 'text-[var(--ink)]'
-                              : 'text-[var(--muted)]'
-                        }
-                      >
-                        {WORK_STEP_LABELS[s]}
-                      </span>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Full Outcome Summary */}
-            <div>
-              <div className="text-[11px] font-medium text-[var(--muted)]">
-                Outcome summary
-              </div>
-              <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
-                {inspectedNode.summary}
-              </p>
-            </div>
-
-            {/* Touched Files & DiffPreview */}
-            {(inspectedNode.files.length > 0 || inspectedNode.diff) && (
-              <div className="space-y-2">
-                <div className="text-[11px] font-medium text-[var(--muted)]">
-                  Touched files
+          {inspectorTab === 'chat' ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4 text-[13.5px]">
+                {/* Distilled context header */}
+                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[12.5px] text-[var(--ink-secondary)]">
+                  <div className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                    Current outcome
+                  </div>
+                  <p className="mt-1 leading-relaxed">{inspectedNode.summary}</p>
                 </div>
-                {inspectedNode.files.length > 0 && (
-                  <ul className="space-y-1 font-mono text-[12px] tabular-nums text-[var(--ink-secondary)]">
-                    {inspectedNode.files.map((f) => (
-                      <li key={f.path} className="truncate">
-                        {formatFileStat(f)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {inspectedNode.diff && <DiffPreview diff={inspectedNode.diff} />}
+
+                {/* Full conversation thread (local or fetched live from /api/rat/chat) */}
+                {(() => {
+                  const cached = loadedLogs[inspectedNode.id];
+                  const messages =
+                    inspectedNode.rawLog && inspectedNode.rawLog.length > 0
+                      ? inspectedNode.rawLog
+                      : cached?.messages ?? [];
+                  const effectiveDiff = inspectedNode.diff || cached?.latestDiff;
+
+                  if (cached?.loading) {
+                    return (
+                      <p className="text-[12.5px] text-[var(--muted)]">
+                        Loading conversation from terminal logs…
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <>
+                      {messages.length > 0 ? (
+                        messages.map((entry) => {
+                          const isLongPaste =
+                            entry.role === 'user' &&
+                            entry.content.replace(/\r\n/g, '\n').trim().split('\n').length >= 5;
+                          const pasteLines = isLongPaste
+                            ? entry.content.replace(/\r\n/g, '\n').trim().split('\n').length
+                            : 0;
+                          const diffLines =
+                            entry.diff && entry.diff.trim() ? entry.diff.split('\n').length : 0;
+
+                          if (entry.role === 'user') {
+                            return (
+                              <div
+                                key={entry.id}
+                                className="ml-8 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border)]/80 px-3.5 py-2.5 text-[var(--ink)]"
+                              >
+                                <div className="mb-1 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                                  You
+                                </div>
+                                {isLongPaste ? (
+                                  <details>
+                                    <summary className="cursor-pointer text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+                                      <span className="font-mono text-[11px] text-[var(--muted)]">
+                                        Pasted · {pasteLines} lines —{' '}
+                                      </span>
+                                      {deriveCleanNodeTitle(entry.content, 'Long note')}
+                                    </summary>
+                                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[11.5px] text-[var(--ink-secondary)]">
+                                      {entry.content}
+                                    </pre>
+                                  </details>
+                                ) : (
+                                  <MarkdownPreview content={entry.content} />
+                                )}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div key={entry.id} className="py-1 space-y-2">
+                              {/* Progressive-disclosure 1-line turn trace (A default, B on click) */}
+                              <details className="group">
+                                <summary className="flex cursor-pointer list-none items-center gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/60 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--muted)] hover:border-[var(--ink-secondary)]/40 hover:text-[var(--ink)]">
+                                  <span className="transition-transform group-open:rotate-90">▸</span>
+                                  <span>{entry.agent || inspectedNode.agent}</span>
+                                  {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k tok</span> : null}
+                                  {entry.checkPassed === true && (
+                                    <span className="text-[#2E6B4E] dark:text-[#58A87F]">· check ✓</span>
+                                  )}
+                                  {entry.checkPassed === false && (
+                                    <span className="text-[var(--danger)]">· check ✕</span>
+                                  )}
+                                  {diffLines > 0 && <span>· Diff {diffLines}L</span>}
+                                </summary>
+                                {diffLines > 0 && entry.diff && (
+                                  <div className="mt-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2">
+                                    <DiffPreview diff={entry.diff} />
+                                  </div>
+                                )}
+                              </details>
+                              {entry.content && <MarkdownPreview content={entry.content} />}
+                            </div>
+                          );
+                        })
+                      ) : inspectedNode.rawInput ? (
+                        <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3">
+                          <div className="mb-1 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                            Initial input
+                          </div>
+                          <pre className="whitespace-pre-wrap font-mono text-[12px] text-[var(--ink-secondary)]">
+                            {inspectedNode.rawInput}
+                          </pre>
+                        </div>
+                      ) : (
+                        <p className="text-[12.5px] text-[var(--muted)]">
+                          No messages recorded yet. Type below to start chatting on this node.
+                        </p>
+                      )}
+
+                      {effectiveDiff && !messages.some((m) => m.diff && m.diff.trim()) && (
+                        <div className="pt-2">
+                          <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                            Latest diff
+                          </div>
+                          <DiffPreview diff={effectiveDiff} />
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
-            )}
 
-            {/* Fork from Checkpoint Action */}
-            <div className="border-t border-[var(--border)] pt-3.5">
-              <button
-                type="button"
-                data-testid="inspector-fork-btn"
-                onClick={() => {
-                  setSelectedIds([inspectedNode.id]);
-                  setPendingSpawn(null);
-                  setInspectedNodeId(null);
-                  window.setTimeout(() => promptInputRef.current?.focus(), 20);
-                }}
-                className="w-full rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-              >
-                Fork from this checkpoint
-              </button>
-            </div>
-
-            {/* Collapsed Raw Transcript / Pasted Input */}
-            <details className="border-t border-[var(--border)] pt-3">
-              <summary className="cursor-pointer text-[12px] font-medium text-[var(--muted)] hover:text-[var(--ink)]">
-                Raw transcript / pasted input
-              </summary>
-              <div className="mt-2.5 space-y-2.5 text-[12px]">
-                {inspectedNode.rawInput && (
-                  <pre className="max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 whitespace-pre-wrap font-mono text-[11.5px] text-[var(--ink-secondary)]">
-                    {inspectedNode.rawInput}
-                  </pre>
-                )}
-                {inspectedNode.rawLog && inspectedNode.rawLog.length > 0 ? (
-                  inspectedNode.rawLog.map((entry) => (
-                    <div key={entry.id} className="text-[var(--ink-secondary)]">
-                      <span className="font-mono text-[11px] text-[var(--muted)]">
-                        {entry.role === 'user' ? 'you' : entry.agent || inspectedNode.agent}:{' '}
+              <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] p-3 space-y-2">
+                {/* Q1=A: Suggest clean 3-line handoff branch when session context is yellow/red */}
+                {(() => {
+                  const highVital = vitals?.sessions?.find(
+                    (s) =>
+                      (inspectedNode.agent.toLowerCase().includes('claude') && s.source === 'claude' && s.level !== 'green') ||
+                      (inspectedNode.agent.toLowerCase().includes('agy') && s.source === 'antigravity' && s.level !== 'green')
+                  );
+                  if (!highVital) return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-[var(--warning)]/40 bg-[var(--accent-subtle)]/60 px-2.5 py-1.5 text-[11.5px]">
+                      <span className="text-[var(--ink-secondary)]">
+                        Context <span className="font-mono font-medium text-[var(--warning)]">{Math.round(highVital.contextPct)}%</span> used
+                        {highVital.compactions > 0 ? ` · ${highVital.compactions} comp` : ''}
                       </span>
-                      <span className="whitespace-pre-wrap">{entry.content}</span>
+                      <button
+                        type="button"
+                        data-testid="deep-chat-branch-handoff"
+                        disabled={assistBusy === 'handoff'}
+                        onClick={() => void handleSmartHandoff(inspectedNode)}
+                        className="font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-45"
+                      >
+                        {assistBusy === 'handoff'
+                          ? 'Summarizing…'
+                          : 'Smart handoff to fresh node →'}
+                      </button>
                     </div>
-                  ))
-                ) : !inspectedNode.rawInput ? (
-                  <p className="text-[var(--muted)]">No raw transcript captured yet.</p>
-                ) : null}
-
-                {inspectedNode.conversationId && (
+                  );
+                })()}
+                <div className="flex items-end gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2">
+                  <textarea
+                    rows={2}
+                    aria-label={`Deep chat message for ${inspectedNode.title}`}
+                    data-testid="deep-chat-input"
+                    value={deepChatDraft}
+                    onChange={(e) => setDeepChatDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleSendDeepChat(inspectedNode);
+                      }
+                    }}
+                    placeholder={`Continue chatting on "${inspectedNode.title}"…`}
+                    className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+                  />
                   <button
                     type="button"
-                    onClick={() => onOpenRawLog(inspectedNode)}
-                    className="text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+                    data-testid="deep-chat-send-btn"
+                    disabled={!deepChatDraft.trim()}
+                    onClick={() => handleSendDeepChat(inspectedNode)}
+                    className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 cursor-pointer"
                   >
-                    Open legacy thread ↗
+                    Send
                   </button>
-                )}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--muted)]">
+                  <span>Enter to send · Shift+Enter newline</span>
+                  {inspectedNode.conversationId && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRawLog(inspectedNode)}
+                      className="text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Open full thread ↗
+                    </button>
+                  )}
+                </div>
               </div>
-            </details>
-          </div>
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
+              {/* Loop Path */}
+              <div>
+                <div className="text-[11px] font-medium text-[var(--muted)]">Loop path</div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
+                  {WORK_STEPS.map((s: Step, idx: number) => {
+                    const isCurrent = s === inspectedNode.step;
+                    const passed =
+                      WORK_STEPS.indexOf(s) < WORK_STEPS.indexOf(inspectedNode.step) ||
+                      inspectedNode.status === 'proven' ||
+                      inspectedNode.status === 'done';
+                    return (
+                      <span key={s} className="inline-flex items-center gap-1.5">
+                        {idx > 0 && <span className="text-[var(--muted)]">→</span>}
+                        <span
+                          className={
+                            isCurrent && !isSettledStatus(inspectedNode.status)
+                              ? 'font-semibold text-[var(--accent)]'
+                              : passed
+                                ? 'text-[var(--ink)]'
+                                : 'text-[var(--muted)]'
+                          }
+                        >
+                          {WORK_STEP_LABELS[s]}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Full Outcome Summary */}
+              <div>
+                <div className="text-[11px] font-medium text-[var(--muted)]">
+                  Outcome summary
+                </div>
+                <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
+                  {inspectedNode.summary}
+                </p>
+              </div>
+
+              {/* Touched Files & DiffPreview */}
+              {(inspectedNode.files.length > 0 || inspectedNode.diff) && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-[var(--muted)]">
+                    Touched files
+                  </div>
+                  {inspectedNode.files.length > 0 && (
+                    <ul className="space-y-1 font-mono text-[12px] tabular-nums text-[var(--ink-secondary)]">
+                      {inspectedNode.files.map((f) => (
+                        <li key={f.path} className="truncate">
+                          {formatFileStat(f)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {inspectedNode.diff && <DiffPreview diff={inspectedNode.diff} />}
+                </div>
+              )}
+
+              {/* Split into Parallel Tasks (0-token preview) */}
+              {splitDrafts && (
+                <div
+                  data-testid="split-tasks-panel"
+                  className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11.5px] font-medium text-[var(--ink)]">
+                      Split into parallel tasks (0 tok preview)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSplitDrafts(null)}
+                      className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {splitDrafts.map((draft, idx) => (
+                      <div key={idx} className="flex items-start gap-1.5">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <input
+                            type="text"
+                            aria-label={`Subtask ${idx + 1} title`}
+                            value={draft.title}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSplitDrafts((prev) =>
+                                prev
+                                  ? prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
+                                  : prev
+                              );
+                            }}
+                            placeholder="Subtask title"
+                            className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                          />
+                          <input
+                            type="text"
+                            aria-label={`Subtask ${idx + 1} prompt`}
+                            value={draft.prompt}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSplitDrafts((prev) =>
+                                prev
+                                  ? prev.map((item, i) => (i === idx ? { ...item, prompt: val } : item))
+                                  : prev
+                              );
+                            }}
+                            placeholder="Prompt sent to worker"
+                            className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Remove subtask"
+                          onClick={() =>
+                            setSplitDrafts((prev) =>
+                              prev ? prev.filter((_, i) => i !== idx) : prev
+                            )
+                          }
+                          className="mt-1 px-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSplitDrafts((prev) => [
+                          ...(prev ?? []),
+                          { title: 'New subtask', prompt: '' },
+                        ])
+                      }
+                      className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      + Add task
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="spawn-split-btn"
+                      onClick={() => handleSpawnSplitTasks(inspectedNode, splitDrafts)}
+                      className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                    >
+                      Spawn {splitDrafts.length} tasks
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Actions: Fork / Split / Delete */}
+              <div className="space-y-2 border-t border-[var(--border)] pt-3.5">
+                <button
+                  type="button"
+                  data-testid="inspector-fork-btn"
+                  onClick={() => {
+                    setSelectedIds([inspectedNode.id]);
+                    setPendingSpawn(null);
+                    setInspectedNodeId(null);
+                    window.setTimeout(() => promptInputRef.current?.focus(), 20);
+                  }}
+                  className="w-full rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                >
+                  Fork from this checkpoint
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="inspector-split-btn"
+                    onClick={() => handleOpenSplitForNode(inspectedNode)}
+                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    Split tasks
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inspector-ai-split-btn"
+                    disabled={assistBusy === 'split'}
+                    onClick={() => void handleAiSplitNode(inspectedNode)}
+                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-45"
+                  >
+                    {assistBusy === 'split' ? 'Splitting…' : 'AI Split'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="inspector-zoom-btn"
+                    onClick={() => {
+                      setZoomRootId(inspectedNode.id);
+                      setSelectedIds([inspectedNode.id]);
+                    }}
+                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    Zoom subtree ↘
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inspector-delete-btn"
+                    onClick={() => {
+                      commitOverlay(
+                        (prev) => removeNodeInOverlay(prev, inspectedNode.id),
+                        `Removed "${inspectedNode.title}".`,
+                        true
+                      );
+                      setSelectedIds((prev) => prev.filter((id) => id !== inspectedNode.id));
+                      setInspectedNodeId(null);
+                    }}
+                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+                  >
+                    Delete node
+                  </button>
+                </div>
+              </div>
+
+              {/* Collapsed Raw Transcript / Pasted Input */}
+              <details className="border-t border-[var(--border)] pt-3">
+                <summary className="cursor-pointer text-[12px] font-medium text-[var(--muted)] hover:text-[var(--ink)]">
+                  Raw transcript / pasted input
+                </summary>
+                <div className="mt-2.5 space-y-2.5 text-[12px]">
+                  {inspectedNode.rawInput && (
+                    <pre className="max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 whitespace-pre-wrap font-mono text-[11.5px] text-[var(--ink-secondary)]">
+                      {inspectedNode.rawInput}
+                    </pre>
+                  )}
+                  {inspectedNode.rawLog && inspectedNode.rawLog.length > 0 ? (
+                    inspectedNode.rawLog.map((entry) => (
+                      <div key={entry.id} className="text-[var(--ink-secondary)]">
+                        <span className="font-mono text-[11px] text-[var(--muted)]">
+                          {entry.role === 'user' ? 'you' : entry.agent || inspectedNode.agent}:{' '}
+                        </span>
+                        <span className="whitespace-pre-wrap">{entry.content}</span>
+                      </div>
+                    ))
+                  ) : !inspectedNode.rawInput ? (
+                    <p className="text-[var(--muted)]">No raw transcript captured yet.</p>
+                  ) : null}
+
+                  {inspectedNode.conversationId && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRawLog(inspectedNode)}
+                      className="text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Open legacy thread ↗
+                    </button>
+                  )}
+                </div>
+              </details>
+            </div>
+          )}
         </aside>
       )}
 

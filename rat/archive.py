@@ -1,0 +1,673 @@
+"""Read-only live archive reader giving RAT access to accumulated logs, chats, and docs.
+
+Reads directly from source locations (no copying into the git repo):
+  - `claude`:      `$CLAUDE_CONFIG_DIR/projects/**/*.jsonl` (or `~/.claude/projects`)
+  - `antigravity`: `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`
+  - `rat_state`:   `load_config().state_dir` logs, sessions, trees, jobs, evals
+  - `docs`:        repository `docs/**/*.md`, `ARCHITECTURE.md`, `README.md`
+
+Curation state (`visibility`, `work_status`, `binned_ids`) lives in `<rat_state>/archive_state.json`
+via `rat.archive_state` — external files are never modified or deleted.
+
+Safety guarantees:
+  - Strictly read-only on all archived source files.
+  - Never reads `.env*` or paths escaping the source root (including via symlinks).
+  - Redacts detected API keys/tokens via `rat.secret_guard` before returning text.
+  - Excludes all `binned` entries across summary, list, search, and read.
+  - Zero LLM token cost.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Sequence
+
+from rat.archive_state import (
+    ARCHIVE_STATE_FILENAME,
+    ArchiveContext,
+    ArchiveState,
+    ArchiveTier,
+    Visibility,
+    WorkStatus,
+    bin_archive_item,
+    build_context,
+    canonical_archive_key,
+    load_archive_state,
+    score_and_classify_archive_item,
+    unbin_archive_item,
+    update_archive_item,
+)
+from rat.config import load_config
+from rat.secret_guard import find_secrets, redact
+
+ArchiveSource = Literal["claude", "antigravity", "rat_state", "docs"]
+ALL_SOURCES: tuple[ArchiveSource, ...] = ("claude", "antigravity", "rat_state", "docs")
+
+_MAX_READ_FILE_BYTES = 4 * 1024 * 1024  # cap single-file search/read slice at 4 MB
+_DEFAULT_LIMIT = 25
+_MAX_LIMIT = 200
+_DEFAULT_MAX_CHARS = 8000
+_MAX_CHARS_CAP = 50000
+_RAT_STATE_SUBDIRS = ("sessions", "trees", "jobs", "evals")
+_RAT_STATE_EXTS = {".jsonl", ".log", ".json", ".md", ".txt"}
+_INTERNAL_STATE_FILES = {ARCHIVE_STATE_FILENAME, f".{ARCHIVE_STATE_FILENAME}.lock"}
+
+
+@dataclass(frozen=True)
+class ArchiveRoots:
+    claude: Path
+    antigravity: Path
+    rat_state: Path
+    docs: Path
+
+
+@dataclass(frozen=True)
+class ArchiveEntry:
+    source: ArchiveSource
+    id: str
+    size: int
+    mtime: float
+    updated_at: str
+    key: str = ""
+    title: str = ""
+    visibility: Visibility = "shelved"
+    work_status: WorkStatus = "open"
+    score: float = 0.0
+    tier: ArchiveTier = "deep_background"
+    related_node_id: str | None = None
+    repo: str | None = None
+
+
+@dataclass(frozen=True)
+class ArchiveHit:
+    source: ArchiveSource
+    id: str
+    line: int
+    snippet: str
+    updated_at: str
+    key: str = ""
+    visibility: Visibility = "shelved"
+    work_status: WorkStatus = "open"
+    score: float = 0.0
+    tier: ArchiveTier = "deep_background"
+    related_node_id: str | None = None
+
+
+def default_roots(repo_root: Path | None = None) -> ArchiveRoots:
+    claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+    agy_home = Path.home() / ".gemini" / "antigravity" / "brain"
+    state_dir = load_config().state_dir
+    repo = (repo_root or Path.cwd()).resolve()
+    return ArchiveRoots(
+        claude=claude_home / "projects",
+        antigravity=agy_home,
+        rat_state=state_dir,
+        docs=repo,
+    )
+
+
+def _iso_utc(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+def _is_env_or_hidden_secret(path: Path) -> bool:
+    name = path.name.lower()
+    return (
+        name == ".env"
+        or name.startswith(".env.")
+        or name.endswith(".pem")
+        or name.endswith(".key")
+        or name.endswith(".lock")
+        or ".tmp." in name
+    )
+
+
+def _safe_redact(text: str) -> str:
+    if not text:
+        return ""
+    found = find_secrets(text)
+    return redact(text, found) if found else text
+
+
+def _root_for(source: ArchiveSource, roots: ArchiveRoots) -> Path:
+    return getattr(roots, source)
+
+
+def _iter_source_files(source: ArchiveSource, roots: ArchiveRoots) -> list[Path]:
+    root = _root_for(source, roots)
+    if not root.exists():
+        return []
+    files: list[Path] = []
+    if source == "claude":
+        files.extend(p for p in root.rglob("*.jsonl") if p.is_file() and not _is_env_or_hidden_secret(p))
+    elif source == "antigravity":
+        files.extend(
+            p for p in root.glob("*/.system_generated/logs/transcript.jsonl")
+            if p.is_file()
+        )
+    elif source == "rat_state":
+        for p in root.iterdir():
+            if (
+                p.is_file()
+                and p.name not in _INTERNAL_STATE_FILES
+                and p.suffix.lower() in _RAT_STATE_EXTS
+                and not _is_env_or_hidden_secret(p)
+            ):
+                files.append(p)
+        for sub in _RAT_STATE_SUBDIRS:
+            sub_dir = root / sub
+            if sub_dir.is_dir():
+                for p in sub_dir.rglob("*"):
+                    if p.is_file() and p.suffix.lower() in _RAT_STATE_EXTS and not _is_env_or_hidden_secret(p):
+                        files.append(p)
+    elif source == "docs":
+        for name in ("README.md", "ARCHITECTURE.md"):
+            p = root / name
+            if p.is_file():
+                files.append(p)
+        docs_dir = root / "docs"
+        if docs_dir.is_dir():
+            for p in docs_dir.rglob("*.md"):
+                if p.is_file() and not _is_env_or_hidden_secret(p):
+                    files.append(p)
+    return files
+
+
+def _entry_id(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _parse_sources(source: str | None) -> tuple[ArchiveSource, ...]:
+    if not source or source == "all":
+        return ALL_SOURCES
+    if source not in ALL_SOURCES:
+        raise ValueError(f"Unknown archive source: {source}")
+    return (source,)  # type: ignore[return-value]
+
+
+def _resolve_entry_path(source: ArchiveSource, entry_id: str, roots: ArchiveRoots) -> Path:
+    if not entry_id or "\x00" in entry_id:
+        raise ValueError("Invalid entry id.")
+    rel = Path(entry_id)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError("Entry id escapes archive root.")
+    root = _root_for(source, roots).resolve()
+    target = (root / rel).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Entry id escapes archive root.") from exc
+    if _is_env_or_hidden_secret(target) or target.name in _INTERNAL_STATE_FILES:
+        raise ValueError("Refusing to read secret/env file.")
+    if not target.is_file():
+        raise FileNotFoundError(f"Archive entry not found: {source}/{entry_id}")
+    return target
+
+
+def _extract_light_title(source: ArchiveSource, entry_id: str, path: Path) -> str:
+    """Fast 0-token title preview from the first ~2 KB of a file, redacted."""
+    if source == "docs":
+        try:
+            with path.open("r", encoding="utf-8", errors="ignore") as fh:
+                for _ in range(10):
+                    ln = fh.readline()
+                    if not ln:
+                        break
+                    s = ln.strip().lstrip("#").strip()
+                    if s:
+                        return _safe_redact(s[:96])
+        except OSError:
+            pass
+        return Path(entry_id).name
+    if path.suffix.lower() == ".jsonl":
+        try:
+            with path.open("r", encoding="utf-8", errors="ignore") as fh:
+                for _ in range(8):
+                    ln = fh.readline()
+                    if not ln:
+                        break
+                    if len(ln) > 16384:
+                        ln = ln[:16384]
+                    try:
+                        obj = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    for field_key in ("prompt", "text", "goal", "note"):
+                        val = obj.get(field_key)
+                        if isinstance(val, str) and val.strip():
+                            first = next(
+                                (x.strip() for x in val.splitlines() if x.strip() and not x.strip().lower().startswith(("[pasted", "<pasted"))),
+                                "",
+                            )
+                            if first:
+                                return _safe_redact(first[:96])
+                    msg = obj.get("message")
+                    if isinstance(msg, dict) and msg.get("role") == "user":
+                        c = msg.get("content")
+                        if isinstance(c, str) and c.strip():
+                            return _safe_redact(c.strip().splitlines()[0][:96])
+        except OSError:
+            pass
+    return Path(entry_id).stem
+
+
+def _infer_repo_from_entry(source: ArchiveSource, entry_id: str) -> str | None:
+    parts = Path(entry_id).parts
+    if source == "rat_state" and len(parts) >= 2 and parts[0] == "sessions":
+        slug = parts[1]
+        prefix, sep, tail = slug.rpartition("_")
+        if sep and len(tail) == 8 and prefix:
+            return prefix
+    if source == "claude" and len(parts) >= 2:
+        proj_slug = parts[0]
+        # Claude Code encodes `/Users/foo/Documents/Github/my-repo` as `-Users-foo-Documents-Github-my-repo`
+        marker = "-Github-"
+        if marker in proj_slug:
+            return proj_slug.split(marker, 1)[1]
+        return proj_slug
+    return None
+
+
+def _state_for_roots(roots: ArchiveRoots, state: ArchiveState | None = None) -> ArchiveState:
+    return state if state is not None else load_archive_state(roots.rat_state)
+
+
+def archive_summary(roots: ArchiveRoots | None = None, *, state: ArchiveState | None = None) -> dict:
+    r = roots or default_roots()
+    st = _state_for_roots(r, state)
+    sources: dict[str, dict] = {}
+    shelved_count = 0
+    for src in ALL_SOURCES:
+        root = _root_for(src, r)
+        files = _iter_source_files(src, r)
+        total_bytes = 0
+        newest_mtime = 0.0
+        kept_count = 0
+        for p in files:
+            eid = _entry_id(p, root)
+            key = canonical_archive_key(src, eid)
+            if st.is_binned(key):
+                continue
+            try:
+                fstat = p.stat()
+            except OSError:
+                continue
+            kept_count += 1
+            meta = st.get_meta(key)
+            if meta.visibility == "shelved":
+                shelved_count += 1
+            total_bytes += fstat.st_size
+            if fstat.st_mtime > newest_mtime:
+                newest_mtime = fstat.st_mtime
+        sources[src] = {
+            "count": kept_count,
+            "bytes": total_bytes,
+            "newestAt": _iso_utc(newest_mtime) if newest_mtime else None,
+            "root": str(root),
+        }
+    return {
+        "available": True,
+        "mode": "live-read-only",
+        "sources": sources,
+        "binnedCount": len(st.binned_ids),
+        "shelvedCount": shelved_count,
+    }
+
+
+def list_entries(
+    source: str | None = None,
+    query: str = "",
+    limit: int = _DEFAULT_LIMIT,
+    roots: ArchiveRoots | None = None,
+    *,
+    context: ArchiveContext | None = None,
+    visibility: str | None = None,
+    work_status: str | None = None,
+    include_deep_background: bool = True,
+    state: ArchiveState | None = None,
+    now: float | None = None,
+) -> list[ArchiveEntry]:
+    r = roots or default_roots()
+    st = _state_for_roots(r, state)
+    cap = max(1, min(int(limit), _MAX_LIMIT))
+    needle = query.strip().lower()
+    want_vis = visibility.strip().lower() if visibility else ""
+    want_ws = work_status.strip().lower() if work_status else ""
+
+    items: list[ArchiveEntry] = []
+    for src in _parse_sources(source):
+        root = _root_for(src, r)
+        for p in _iter_source_files(src, r):
+            eid = _entry_id(p, root)
+            key = canonical_archive_key(src, eid)
+            if st.is_binned(key):
+                continue
+            meta = st.get_meta(key)
+            if want_vis and meta.visibility != want_vis:
+                continue
+            if want_ws and meta.work_status != want_ws:
+                continue
+            try:
+                fstat = p.stat()
+            except OSError:
+                continue
+            title = meta.title or _extract_light_title(src, eid, p)
+            inferred_repo = meta.repo or _infer_repo_from_entry(src, eid)
+            if needle and needle not in eid.lower() and needle not in title.lower() and needle not in (inferred_repo or "").lower():
+                continue
+            eff_meta = meta if meta.repo else type(meta)(
+                visibility=meta.visibility,
+                work_status=meta.work_status,
+                related_node_id=meta.related_node_id,
+                repo=inferred_repo,
+                title=title,
+                updated_at=meta.updated_at,
+            )
+            score, tier, _ = score_and_classify_archive_item(
+                entry_id=eid,
+                mtime=fstat.st_mtime,
+                meta=eff_meta,
+                title=title,
+                context=context,
+                now=now,
+            )
+            if not include_deep_background and tier == "deep_background":
+                continue
+            items.append(
+                ArchiveEntry(
+                    source=src,
+                    id=eid,
+                    size=fstat.st_size,
+                    mtime=fstat.st_mtime,
+                    updated_at=_iso_utc(fstat.st_mtime),
+                    key=key,
+                    title=title,
+                    visibility=meta.visibility,
+                    work_status=meta.work_status,
+                    score=score,
+                    tier=tier,
+                    related_node_id=meta.related_node_id,
+                    repo=inferred_repo,
+                )
+            )
+    items.sort(key=lambda e: (e.score, e.mtime), reverse=True)
+    return items[:cap]
+
+
+def search_archive(
+    query: str,
+    source: str | None = None,
+    limit: int = _DEFAULT_LIMIT,
+    max_snippet: int = 240,
+    roots: ArchiveRoots | None = None,
+    *,
+    context: ArchiveContext | None = None,
+    include_deep_background: bool = True,
+    state: ArchiveState | None = None,
+    now: float | None = None,
+) -> list[ArchiveHit]:
+    needle = query.strip().lower()
+    if not needle:
+        return []
+    r = roots or default_roots()
+    st = _state_for_roots(r, state)
+    cap = max(1, min(int(limit), _MAX_LIMIT))
+    snip_cap = max(60, min(int(max_snippet), 600))
+    eff_ctx = context or build_context(query=query)
+
+    # Pre-score file candidates so open/paused & context-linked files are scanned before stale/done ones
+    candidates: list[tuple[float, float, ArchiveSource, Path, Path, str]] = []
+    for src in _parse_sources(source):
+        root = _root_for(src, r)
+        for p in _iter_source_files(src, r):
+            eid = _entry_id(p, root)
+            key = canonical_archive_key(src, eid)
+            if st.is_binned(key):
+                continue
+            try:
+                fstat = p.stat()
+            except OSError:
+                continue
+            meta = st.get_meta(key)
+            pre_score, _, _ = score_and_classify_archive_item(
+                entry_id=eid,
+                mtime=fstat.st_mtime,
+                meta=meta,
+                context=eff_ctx,
+                now=now,
+            )
+            candidates.append((pre_score, fstat.st_mtime, src, root, p, key))
+    candidates.sort(key=lambda t: (t[0], t[1]), reverse=True)
+
+    hits: list[ArchiveHit] = []
+    scan_cap = cap * 3
+    for _pre, mtime, src, root, p, key in candidates:
+        if len(hits) >= scan_cap:
+            break
+        try:
+            with p.open("rb") as f:
+                size = p.stat().st_size
+                if size > _MAX_READ_FILE_BYTES:
+                    f.seek(size - _MAX_READ_FILE_BYTES)
+                raw = f.read().decode("utf-8", errors="ignore")
+        except OSError:
+            continue
+        eid = _entry_id(p, root)
+        meta = st.get_meta(key)
+        inferred_repo = meta.repo or _infer_repo_from_entry(src, eid)
+        eff_meta = meta if meta.repo else type(meta)(
+            visibility=meta.visibility,
+            work_status=meta.work_status,
+            related_node_id=meta.related_node_id,
+            repo=inferred_repo,
+            title=meta.title,
+            updated_at=meta.updated_at,
+        )
+        for idx, line in enumerate(raw.splitlines(), start=1):
+            pos = line.lower().find(needle)
+            if pos == -1:
+                continue
+            start = max(0, pos - snip_cap // 3)
+            end = min(len(line), pos + len(needle) + (snip_cap * 2) // 3)
+            snippet = _safe_redact(line[start:end].strip())
+            score, tier, _ = score_and_classify_archive_item(
+                entry_id=eid,
+                mtime=mtime,
+                meta=eff_meta,
+                snippet=snippet,
+                context=eff_ctx,
+                now=now,
+            )
+            if not include_deep_background and tier == "deep_background":
+                continue
+            hits.append(
+                ArchiveHit(
+                    source=src,
+                    id=eid,
+                    line=idx,
+                    snippet=snippet,
+                    updated_at=_iso_utc(mtime),
+                    key=key,
+                    visibility=meta.visibility,
+                    work_status=meta.work_status,
+                    score=score,
+                    tier=tier,
+                    related_node_id=meta.related_node_id,
+                )
+            )
+            if len(hits) >= scan_cap:
+                break
+
+    hits.sort(key=lambda h: (h.score, h.updated_at), reverse=True)
+    return hits[:cap]
+
+
+def read_entry(
+    source: ArchiveSource,
+    entry_id: str,
+    *,
+    max_chars: int = _DEFAULT_MAX_CHARS,
+    tail: bool = True,
+    roots: ArchiveRoots | None = None,
+    state: ArchiveState | None = None,
+) -> dict:
+    r = roots or default_roots()
+    if source not in ALL_SOURCES:
+        raise ValueError(f"Unknown archive source: {source}")
+    st = _state_for_roots(r, state)
+    key = canonical_archive_key(source, entry_id)
+    if st.is_binned(key):
+        raise ValueError(f"Archive entry is binned: {key}")
+    path = _resolve_entry_path(source, entry_id, r)
+    meta = st.get_meta(key)
+    cap = max(200, min(int(max_chars), _MAX_CHARS_CAP))
+    fstat = path.stat()
+    truncated = False
+    with path.open("rb") as f:
+        if fstat.st_size > cap * 4:
+            truncated = True
+            if tail:
+                f.seek(max(0, fstat.st_size - cap * 4))
+        text = f.read(cap * 4).decode("utf-8", errors="ignore")
+    if len(text) > cap:
+        truncated = True
+        text = text[-cap:] if tail else text[:cap]
+    return {
+        "source": source,
+        "id": entry_id,
+        "key": key,
+        "visibility": meta.visibility,
+        "workStatus": meta.work_status,
+        "relatedNodeId": meta.related_node_id,
+        "size": fstat.st_size,
+        "updatedAt": _iso_utc(fstat.st_mtime),
+        "truncated": truncated,
+        "tail": tail,
+        "content": _safe_redact(text),
+    }
+
+
+def set_archive_entry_state(
+    key: str,
+    *,
+    visibility: str | None = None,
+    work_status: str | None = None,
+    related_node_id: str | None = None,
+    clear_related_node: bool = False,
+    repo: str | None = None,
+    title: str | None = None,
+    roots: ArchiveRoots | None = None,
+) -> dict:
+    r = roots or default_roots()
+    updated = update_archive_item(
+        r.rat_state,
+        key,
+        visibility=visibility,
+        work_status=work_status,
+        related_node_id=related_node_id,
+        clear_related_node=clear_related_node,
+        repo=repo,
+        title=title,
+    )
+    return {"key": key, **asdict(updated)}
+
+
+def bin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
+    r = roots or default_roots()
+    st = bin_archive_item(r.rat_state, key)
+    return {"key": key, "binned": True, "binnedCount": len(st.binned_ids)}
+
+
+def unbin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
+    r = roots or default_roots()
+    st = unbin_archive_item(r.rat_state, key)
+    meta = st.get_meta(key)
+    return {
+        "key": key,
+        "binned": False,
+        "visibility": meta.visibility,
+        "work_status": meta.work_status,
+        "binnedCount": len(st.binned_ids),
+    }
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="RAT read-only live archive reader")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("summary", help="Show counts and sizes per archive source")
+
+    p_list = sub.add_parser("list", help="List archive entries ranked by status & relevance")
+    p_list.add_argument("--source", default="all")
+    p_list.add_argument("--query", default="")
+    p_list.add_argument("--context", default="")
+    p_list.add_argument("--repo", default="")
+    p_list.add_argument("--node-id", default="")
+    p_list.add_argument("--limit", type=int, default=_DEFAULT_LIMIT)
+
+    p_search = sub.add_parser("search", help="Search live across archive sources")
+    p_search.add_argument("query")
+    p_search.add_argument("--source", default="all")
+    p_search.add_argument("--context", default="")
+    p_search.add_argument("--repo", default="")
+    p_search.add_argument("--node-id", default="")
+    p_search.add_argument("--limit", type=int, default=_DEFAULT_LIMIT)
+
+    p_read = sub.add_parser("read", help="Read one redacted archive entry")
+    p_read.add_argument("source", choices=ALL_SOURCES)
+    p_read.add_argument("entry_id")
+    p_read.add_argument("--max-chars", type=int, default=_DEFAULT_MAX_CHARS)
+    p_read.add_argument("--head", action="store_true")
+
+    p_set = sub.add_parser("set-state", help="Update visibility or work_status for an archive key")
+    p_set.add_argument("key")
+    p_set.add_argument("--visibility", choices=("active", "shelved"))
+    p_set.add_argument("--work-status", choices=("open", "paused", "done", "abandoned"))
+    p_set.add_argument("--related-node")
+    p_set.add_argument("--repo")
+
+    p_bin = sub.add_parser("bin", help="Hide an archive key via tombstone list")
+    p_bin.add_argument("key")
+
+    p_unbin = sub.add_parser("unbin", help="Restore a binned archive key")
+    p_unbin.add_argument("key")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "summary":
+        print(json.dumps(archive_summary(), ensure_ascii=False))
+    elif args.cmd == "list":
+        ctx = build_context(query=args.context, repo=args.repo, node_id=args.node_id)
+        rows = [asdict(e) for e in list_entries(args.source, args.query, args.limit, context=ctx)]
+        print(json.dumps({"available": True, "entries": rows}, ensure_ascii=False))
+    elif args.cmd == "search":
+        ctx = build_context(query=args.context or args.query, repo=args.repo, node_id=args.node_id)
+        hits = [asdict(h) for h in search_archive(args.query, args.source, args.limit, context=ctx)]
+        print(json.dumps({"available": True, "hits": hits}, ensure_ascii=False))
+    elif args.cmd == "read":
+        data = read_entry(args.source, args.entry_id, max_chars=args.max_chars, tail=not args.head)
+        print(json.dumps({"available": True, **data}, ensure_ascii=False))
+    elif args.cmd == "set-state":
+        res = set_archive_entry_state(
+            args.key,
+            visibility=args.visibility,
+            work_status=args.work_status,
+            related_node_id=args.related_node,
+            repo=args.repo,
+        )
+        print(json.dumps({"ok": True, **res}, ensure_ascii=False))
+    elif args.cmd == "bin":
+        print(json.dumps({"ok": True, **bin_entry(args.key)}, ensure_ascii=False))
+    elif args.cmd == "unbin":
+        print(json.dumps({"ok": True, **unbin_entry(args.key)}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())

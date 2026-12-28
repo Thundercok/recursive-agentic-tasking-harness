@@ -12,7 +12,18 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from rat.ask import parse_ask
-from rat.board import _live_nodes, group_projects_by_repo, known_projects, main_repo_root
+from rat.board import (
+    _RENAMED_REPOS,
+    _live_nodes,
+    extra_session_dirs_for_repo,
+    group_projects_by_repo,
+    known_projects,
+    last_flow_in_session_dir,
+    list_chats_in_session_dir,
+    load_turns_in_session_dir,
+    main_repo_root,
+    resolve_moved_repo,
+)
 from rat.coupling import WINDOW_HOURS, epoch
 from rat.lanes import canonical
 from rat.store import ChatMeta, WakeupState, WorkspaceStore
@@ -51,12 +62,12 @@ def empty_counts() -> dict[str, int]:
     }
 
 
-def count_flows(store: WorkspaceStore, project_dirs: Iterable[Path]) -> dict[str, int]:
+def count_flows(store: WorkspaceStore, project_dirs: Iterable[Path], extra_session_dirs: Iterable[Path] = ()) -> dict[str, int]:
     """Count turns and step transitions across `flows.log` for every directory belonging to one repo."""
     counts = empty_counts()
     seen_files: set[Path] = set()
-    for p in project_dirs:
-        fp = store.flow_file(p)
+    flow_files = [*(store.flow_file(p) for p in project_dirs), *((s / "flows.log") for s in extra_session_dirs)]
+    for fp in flow_files:
         if fp in seen_files or not fp.is_file():
             continue
         seen_files.add(fp)
@@ -132,25 +143,35 @@ def _project_line(
     member_dirs: list[Path],
     all_running: list,
     now: float,
+    *,
+    include_all_archived: bool = False,
 ) -> dict:
     member_strs = {str(p) for p in member_dirs}
-    cutoff = now - ARCHIVED_WINDOW_SECONDS
+    cutoff = 0.0 if include_all_archived else (now - ARCHIVED_WINDOW_SECONDS)
 
-    # Merge active chats + archived chats active in the last 24h across main repo & worktrees.
-    by_id: dict[str, tuple[ChatMeta, Path]] = {}
+    # Merge active chats + archived chats across main repo, worktrees, and renamed/moved session dirs.
+    by_id: dict[str, tuple[ChatMeta, Path, bool, Path | None]] = {}
     for p in member_dirs:
         for c in store.list_chats(p, include_archived=False):
             prev = by_id.get(c.chat_id)
             if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-                by_id[c.chat_id] = (c, p)
+                by_id[c.chat_id] = (c, p, False, None)
         for c in store.list_archived_chats(p):
             if epoch(c.updated_at) < cutoff:
                 continue
             prev = by_id.get(c.chat_id)
             if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-                by_id[c.chat_id] = (c, p)
+                by_id[c.chat_id] = (c, p, True, None)
+    extra_sdirs = extra_session_dirs_for_repo(store, main_root, member_dirs) if include_all_archived else []
+    if include_all_archived:
+        for sdir in extra_sdirs:
+            for c, is_arch in list_chats_in_session_dir(store, sdir):
+                prev = by_id.get(c.chat_id)
+                if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
+                    by_id[c.chat_id] = (c, main_root, is_arch, sdir)
 
-    ordered = sorted(by_id.values(), key=lambda pair: epoch(pair[0].updated_at), reverse=True)[:MAX_JOBS_PER_REPO]
+    max_jobs = 80 if include_all_archived else MAX_JOBS_PER_REPO
+    ordered = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)[:max_jobs]
 
     running = {
         s.chat_id: s
@@ -177,10 +198,18 @@ def _project_line(
     queued_set = {cid for cid in queued_ids if cid and cid not in running}
 
     jobs: list[dict] = []
-    for c, chat_dir in ordered:
+    for c, chat_dir, is_arch, raw_sdir in ordered:
         cid = c.chat_id
-        flow = store.last_flow(chat_dir, cid) or {}
-        title = c.title or cid[:8]
+        flow = (last_flow_in_session_dir(raw_sdir, cid) if raw_sdir is not None else store.last_flow(chat_dir, cid)) or {}
+        raw_title = (c.title or "").strip()
+        if not raw_title or raw_title.lower().startswith(("[pasted", "<pasted")):
+            clean_last = next(
+                (ln.strip() for ln in (c.last_line or "").splitlines()
+                 if ln.strip() and not ln.strip().lower().startswith(("[pasted", "<pasted"))),
+                "",
+            )
+            raw_title = (clean_last or cid[:8])[:72]
+        title = raw_title or cid[:8]
         agent = " · ".join(x for x in (canonical(c.last_agent) if c.last_agent else "", c.last_model) if x) or "rat"
         updated_min = max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0
         summary = (c.last_line or "").strip() or title
@@ -214,8 +243,8 @@ def _project_line(
                 "summary": summary,
                 "minutes": updated_min,
             }
-        elif c.asks:
-            last = store.load_turns(chat_dir, chat_id=cid, limit=1)
+        elif c.asks and not is_arch:
+            last = load_turns_in_session_dir(raw_sdir, cid, limit=1) if raw_sdir is not None else store.load_turns(chat_dir, chat_id=cid, limit=1)
             ask = parse_ask(last[-1].response)[1] if last else None
             job = {
                 "id": cid,
@@ -253,11 +282,13 @@ def _project_line(
                 "summary": summary,
                 "minutes": updated_min,
             }
+        if is_arch:
+            job["archived"] = True
         jobs.append(job)
 
     return {
         "project": main_root.name,
-        "counts": count_flows(store, member_dirs),
+        "counts": count_flows(store, member_dirs, extra_sdirs),
         "jobs": jobs,
     }
 
@@ -267,6 +298,8 @@ def line(
     state: WakeupState | None = None,
     now: float | None = None,
     fallback: Path | None = None,
+    *,
+    include_all_archived: bool = False,
 ) -> dict:
     """Build the full `LineData` payload across all repos RAT knows, grouped by main repo root."""
     state = state or store.load_state()
@@ -278,17 +311,78 @@ def line(
         for q in (state.queued_messages or [])
         if q.get("project")
     )
-    paths = known_projects(state, fallback=fallback, extra=extra_dirs)
-    groups = group_projects_by_repo(paths)
+    raw_paths = known_projects(state, fallback=fallback, extra=extra_dirs)
+    if include_all_archived:
+        resolved_paths: list[Path] = []
+        seen_resolved: set[Path] = set()
+        for p in raw_paths:
+            rp = resolve_moved_repo(p)
+            if rp not in seen_resolved:
+                seen_resolved.add(rp)
+                resolved_paths.append(rp)
+        github_bases = {main_repo_root(p).parent for p in resolved_paths if p.is_dir() and main_repo_root(p).parent.name == "Github"}
+        for base in github_bases:
+            if base.is_dir():
+                for child in sorted(base.iterdir()):
+                    if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():
+                        rc = child.resolve()
+                        if rc not in seen_resolved:
+                            seen_resolved.add(rc)
+                            resolved_paths.append(rc)
+        groups = group_projects_by_repo(resolved_paths)
+        known_repo_names = {root.name.lower() for root in groups}
+        # Also include any session slug folder in sessions_dir that fell off recent_projects or whose repo moved/archived.
+        if store.cfg.sessions_dir.is_dir():
+            for sdir in sorted(store.cfg.sessions_dir.iterdir()):
+                if not sdir.is_dir():
+                    continue
+                prefix, sep, tail = sdir.name.rpartition("_")
+                if not (sep and len(tail) == 8):
+                    continue
+                if not any(f for f in sdir.glob("*.jsonl") if not f.name.endswith(".inbox.jsonl")):
+                    continue
+                canon = _RENAMED_REPOS.get(prefix, prefix)
+                if canon.lower() in known_repo_names:
+                    continue
+                # Skip worktree slug names if they already belong to a known repo's member_dirs
+                if any(store._project_dir(m) == sdir for members in groups.values() for m in members):
+                    continue
+                found_disk: Path | None = None
+                for base in github_bases:
+                    for cand in (base / canon, base / "_archive" / canon):
+                        if cand.is_dir():
+                            found_disk = cand.resolve()
+                            break
+                    if found_disk is not None:
+                        break
+                vroot = found_disk if found_disk is not None else Path(f"/archived-session/{canon}")
+                groups.setdefault(vroot, [vroot])
+                known_repo_names.add(canon.lower())
+    else:
+        groups = group_projects_by_repo(raw_paths)
     fallback_root = main_repo_root(fallback) if fallback is not None else None
 
     projects: list[dict] = []
+    seen_names: set[str] = set()
     for main_root, member_dirs in groups.items():
-        if not main_root.is_dir() and not any(p.is_dir() for p in member_dirs):
+        if main_root.name.lower() in seen_names:
             continue
-        proj = _project_line(store, state, main_root, member_dirs, all_running, now)
-        if proj["counts"]["turns"] > 0 or proj["jobs"] or main_root == fallback_root:
+        has_dir = main_root.is_dir() or any(p.is_dir() for p in member_dirs)
+        has_saved_sessions = include_all_archived and (
+            any(store._project_dir(p).is_dir() for p in member_dirs)
+            or bool(extra_session_dirs_for_repo(store, main_root, member_dirs))
+        )
+        if not has_dir and not has_saved_sessions:
+            continue
+        proj = _project_line(
+            store, state, main_root, member_dirs, all_running, now,
+            include_all_archived=include_all_archived,
+        )
+        if proj["counts"]["turns"] > 0 or proj["jobs"] or main_root == fallback_root or (
+            include_all_archived and has_dir and (main_root / ".git").exists()
+        ):
             projects.append(proj)
+            seen_names.add(main_root.name.lower())
 
     return {
         "available": True,

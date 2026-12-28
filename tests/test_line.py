@@ -126,3 +126,10 @@ def test_line_groups_worktrees_and_includes_recent_archived_chats(tmp_path: Path
     b = board(store, main_repo, sessions.state)
     b_ids = {s["id"] for s in b["sessions"]}
     assert {"c-run", "c-wt-q"} <= b_ids
+
+    # With include_all_archived=True, older archived chats (>24h) are also surfaced
+    res_all = line(store, sessions.state, now=time.time(), include_all_archived=True)
+    all_ids = {j["id"] for j in res_all["projects"][0]["jobs"]}
+    assert {"c-run", "c-wt-q", "c-arch-new", "c-arch-old"} == all_ids
+    by_all = {j["id"]: j for j in res_all["projects"][0]["jobs"]}
+    assert by_all["c-arch-old"]["archived"] is True

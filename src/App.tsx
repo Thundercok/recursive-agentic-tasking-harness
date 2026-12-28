@@ -55,7 +55,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
-import { WorkGraphWorkspace } from './components/WorkGraphWorkspace';
+import { WorkGraphWorkspace, type ChatVitalsPayload } from './components/WorkGraphWorkspace';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
 import type {
   BoardProjectPayload,
@@ -105,6 +105,7 @@ function RatApp() {
   );
   const [lineData, setLineData] = useState<LineData>(SAMPLE_LINE_DATA);
   const [boardPayloads, setBoardPayloads] = useState<BoardProjectPayload[]>([]);
+  const [chatVitals, setChatVitals] = useState<ChatVitalsPayload | null>(null);
   const [lineIsSample, setLineIsSample] = useState(true);
   const [lineLoading, setLineLoading] = useState(false);
   const [focusNewProject, setFocusNewProject] = useState(false);
@@ -305,8 +306,20 @@ function RatApp() {
     };
   }, []);
 
+  const refreshVitals = useCallback(async () => {
+    try {
+      const vr = await apiFetch('/api/rat/vitals');
+      if (!vr.ok) return;
+      const vdata = (await vr.json()) as ChatVitalsPayload;
+      setChatVitals(vdata);
+    } catch {
+      // Keep previous vitals silently when core is temporarily unreachable.
+    }
+  }, []);
+
   const refreshLineData = useCallback(async () => {
     setLineLoading(true);
+    void refreshVitals();
     try {
       const res = await apiFetch('/api/rat/line');
       if (!res.ok) {
@@ -1383,12 +1396,14 @@ function RatApp() {
             />
           </main>
         ) : lineOpen ? (
-          /* Editorial Vertical DAG Work Graph Workspace */
+          /* Interactive 2D Work Graph Workspace */
           <WorkGraphWorkspace
             lineData={lineData}
             boardPayloads={boardPayloads}
             conversations={workspace.conversations}
             projects={workspace.projects}
+            vitals={chatVitals}
+            onRefreshVitals={() => void refreshVitals()}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
@@ -1396,6 +1411,7 @@ function RatApp() {
             onRefresh={() => void refreshLineData()}
             onDispatchWorkStep={handleDispatchWorkStep}
             onAnswerWorkStep={handleAnswerWorkStep}
+            onSendNodeChat={handleAnswerWorkStep}
             onOpenRawLog={handleOpenRawLogFromGraph}
             onOpenLegacyRuns={() => {
               setLineOpen(false);

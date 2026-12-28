@@ -160,8 +160,19 @@ def _extract_claude_user_text(entry: dict) -> str:
     return ""
 
 
-def inspect_claude_session(jsonl_path: Path, context_limit: int = 200_000) -> SessionVitals:
+_CLAUDE_1M_MARKERS = ("1m", "opus-4-6", "opus-4.6", "opus-5", "sonnet-4-6", "sonnet-4.6", "sonnet-5")
+
+
+def _infer_claude_context_limit(model_name: str, observed_tokens: int) -> int:
+    low = (model_name or "").lower()
+    if any(m in low for m in _CLAUDE_1M_MARKERS) or observed_tokens > 200_000:
+        return 1_000_000
+    return 200_000
+
+
+def inspect_claude_session(jsonl_path: Path, context_limit: int | None = None) -> SessionVitals:
     latest_ctx = 0
+    latest_model = ""
     compactions = 0
     corrections = 0
     saw_assistant = False
@@ -184,6 +195,8 @@ def inspect_claude_session(jsonl_path: Path, context_limit: int = 200_000) -> Se
             role = msg.get("role")
             if role == "assistant":
                 saw_assistant = True
+                if isinstance(msg.get("model"), str) and msg["model"]:
+                    latest_model = msg["model"]
                 usage = msg.get("usage")
                 if isinstance(usage, dict):
                     ctx = sum(
@@ -198,12 +211,13 @@ def inspect_claude_session(jsonl_path: Path, context_limit: int = 200_000) -> Se
                 if utext and is_correction(utext):
                     corrections += 1
 
-    pct = min(100.0, (latest_ctx / max(1, context_limit)) * 100.0)
+    eff_limit = context_limit if context_limit is not None else _infer_claude_context_limit(latest_model, latest_ctx)
+    pct = min(100.0, (latest_ctx / max(1, eff_limit)) * 100.0)
     rem = max(0.0, 100.0 - pct)
     return SessionVitals(
         source="claude",
         context_tokens=latest_ctx,
-        context_limit=context_limit,
+        context_limit=eff_limit,
         context_pct=round(pct, 1),
         remaining_pct=round(rem, 1),
         compactions=compactions,
@@ -269,7 +283,7 @@ def inspect_session(jsonl_path: Path, context_limit: int | None = None) -> Sessi
             continue
         if isinstance(obj, dict) and obj.get("type") in ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC"):
             return inspect_antigravity_session(jsonl_path, context_limit or 640_000)
-    return inspect_claude_session(jsonl_path, context_limit or 200_000)
+    return inspect_claude_session(jsonl_path, context_limit)
 
 
 def find_latest_sessions() -> dict[SessionSource, Path | None]:

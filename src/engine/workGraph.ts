@@ -22,7 +22,8 @@ export type WorkNodeStatus =
   | 'needs_you'
   | 'red'
   | 'proven'
-  | 'done';
+  | 'done'
+  | 'pinned';
 
 export interface TouchedFileStat {
   path: string;
@@ -41,6 +42,9 @@ export interface RawLogEntry {
   role: 'user' | 'assistant';
   content: string;
   agent?: string;
+  diff?: string;
+  tokens?: number | null;
+  checkPassed?: boolean | null;
 }
 
 export interface WorkNode {
@@ -56,11 +60,14 @@ export interface WorkNode {
   waitsFor?: string;
   sharedFile?: string;
   needsYouQuestion?: string;
+  offersGoOnOrder?: boolean;
   quickActions?: QuickActionOption[];
   diff?: string;
   rawInput?: string;
   rawLog?: RawLogEntry[];
   conversationId?: string;
+  isCollapsedStack?: boolean;
+  stackedNodeIds?: string[];
   updatedMinutesAgo: number;
   createdOrder: number;
 }
@@ -77,6 +84,32 @@ export interface WorkGraphWorkspaceData {
   totalCounts: LineCounts;
 }
 
+export interface BoardSessionRecord {
+  id: string;
+  title: string;
+  agent: string;
+  status: 'running' | 'queued' | 'needs_you' | 'failed' | 'proven' | 'done';
+  loopPath?: string[];
+  activeNode?: string;
+  queueRank?: number;
+  queuedBehindId?: string;
+  touchedFiles?: string[];
+  importedFiles?: string[];
+  settled?: string;
+  needsYouQuestion?: string;
+  needsYouOptions?: string[];
+  needsYouRecommended?: number | null;
+  offersGoOnOrder?: boolean;
+  updatedAtMinutesAgo?: number;
+}
+
+export interface BoardCouplingRecord {
+  fromId: string;
+  toId: string;
+  kind: string;
+  sharedFiles: string[];
+}
+
 export interface BoardTaskRecord {
   id?: string;
   title?: string;
@@ -91,6 +124,9 @@ export interface BoardTaskRecord {
 export interface BoardProjectPayload {
   available?: boolean;
   project?: string;
+  windowHours?: number;
+  sessions?: BoardSessionRecord[];
+  couplings?: BoardCouplingRecord[];
   tasks?: BoardTaskRecord[];
   active?: BoardTaskRecord[];
   done?: BoardTaskRecord[];
@@ -131,6 +167,9 @@ export interface WorkGraphOverlay {
   updatedAt?: string;
   addedNodes: WorkNode[];
   addedEdges: CustomEdge[];
+  removedEdges?: CustomEdge[];
+  removedNodeIds?: string[];
+  collapsedGroups?: string[][];
   nodePatches: Record<string, WorkNodePatch>;
   positions: Record<string, NodePosition>;
 }
@@ -150,13 +189,16 @@ export interface LayoutEdge {
   id: string;
   fromId: string;
   toId: string;
-  kind: 'flow' | 'shared_file';
+  kind: 'flow' | 'queued' | 'shared_file';
   label?: string;
   x1: number;
   y1: number;
   x2: number;
   y2: number;
   path: string;
+  midX?: number;
+  midY?: number;
+  userAdded?: boolean;
 }
 
 export interface DagLayoutResult {
@@ -195,12 +237,15 @@ export function hasWorkGraphOverlayChanges(overlay?: WorkGraphOverlay | null): b
   return (
     overlay.addedNodes.length > 0 ||
     overlay.addedEdges.length > 0 ||
+    (overlay.removedEdges?.length ?? 0) > 0 ||
+    (overlay.removedNodeIds?.length ?? 0) > 0 ||
+    (overlay.collapsedGroups?.length ?? 0) > 0 ||
     Object.keys(overlay.nodePatches).length > 0 ||
     Object.keys(overlay.positions).length > 0
   );
 }
 
-const WORK_NODE_STATUSES = new Set<WorkNodeStatus>(['running', 'queued', 'needs_you', 'red', 'proven', 'done']);
+const WORK_NODE_STATUSES = new Set<WorkNodeStatus>(['running', 'queued', 'needs_you', 'red', 'proven', 'done', 'pinned']);
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -302,11 +347,32 @@ export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null
     }
   }
 
+  const removedEdges: CustomEdge[] = Array.isArray(obj.removedEdges)
+    ? obj.removedEdges.filter((e): e is CustomEdge => {
+        if (!e || typeof e !== 'object') return false;
+        const rec = e as Record<string, unknown>;
+        return typeof rec.fromId === 'string' && typeof rec.toId === 'string';
+      })
+    : [];
+
+  const removedNodeIds: string[] = Array.isArray(obj.removedNodeIds)
+    ? obj.removedNodeIds.filter((id): id is string => typeof id === 'string')
+    : [];
+
+  const collapsedGroups: string[][] = Array.isArray(obj.collapsedGroups)
+    ? obj.collapsedGroups
+        .filter((g): g is string[] => Array.isArray(g) && g.every((id) => typeof id === 'string'))
+        .filter((g) => g.length >= 2)
+    : [];
+
   return {
     version: WORK_GRAPH_OVERLAY_VERSION,
     ...(typeof obj.updatedAt === 'string' && obj.updatedAt ? { updatedAt: obj.updatedAt } : {}),
     addedNodes,
     addedEdges,
+    ...(removedEdges.length > 0 ? { removedEdges } : {}),
+    ...(removedNodeIds.length > 0 ? { removedNodeIds } : {}),
+    ...(collapsedGroups.length > 0 ? { collapsedGroups } : {}),
     nodePatches,
     positions,
   };
@@ -566,6 +632,240 @@ export function linkNodesInOverlay(
 // Left-to-Right 2D DAG Auto-Layout (Sugiyama Rank + Barycenter + Zero Overlap)
 // ---------------------------------------------------------------------------
 
+export interface SubtaskDraft {
+  title: string;
+  prompt: string;
+}
+
+/**
+ * Zero-token local task splitter: turns a multi-bullet/numbered/semicolon-separated
+ * task or summary into 2–5 parallel child work steps ready to spawn on the DAG.
+ */
+export function splitTaskIntoSubtasks(rawText: string, maxTasks = 5): SubtaskDraft[] {
+  const cleaned = stripCodeFences(rawText).trim();
+  if (!cleaned) return [];
+
+  const lines = cleaned
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !FILLER_PREFIX_RE.test(l));
+
+  const bulletItems = lines
+    .filter((l) => /^(?:[-*•]|\d+[.)])\s+/.test(l))
+    .map((l) => cleanLineForProse(l))
+    .filter((l) => l.length >= 6);
+
+  if (bulletItems.length >= 2) {
+    return bulletItems.slice(0, maxTasks).map((item) => ({
+      title: deriveCleanNodeTitle(item),
+      prompt: item,
+    }));
+  }
+
+  // Fallback: split sentences / clauses joined by semicolons or "and" / "và"
+  const clauses = cleaned
+    .split(/[;\n]+|(?:\s+(?:and|also|plus|và|đồng thời)\s+)/i)
+    .map((s) => cleanLineForProse(s))
+    .filter((s) => s.length >= 8 && !CHATTY_LINE_RE.test(s));
+
+  if (clauses.length >= 2) {
+    return clauses.slice(0, maxTasks).map((item) => ({
+      title: deriveCleanNodeTitle(item),
+      prompt: item,
+    }));
+  }
+
+  // Final sensible 2-step engineering split (zero tokens)
+  const baseTitle = deriveCleanNodeTitle(cleaned, 'task');
+  return [
+    {
+      title: `Implement: ${baseTitle}`.slice(0, 52),
+      prompt: `Implement the core change for: ${cleaned}`,
+    },
+    {
+      title: `Verify & test: ${baseTitle}`.slice(0, 52),
+      prompt: `Add focused tests and verify the change for: ${cleaned}`,
+    },
+  ];
+}
+
+export function isSettledStatus(status: WorkNodeStatus): boolean {
+  return status === 'proven' || status === 'done' || status === 'pinned';
+}
+
+export function formatNodeStatusLabel(node: WorkNode): string {
+  switch (node.status) {
+    case 'proven':
+      return '✓ Proven';
+    case 'done':
+      return '✓ Done';
+    case 'pinned':
+      return '◆ Note · 0 tok';
+    case 'needs_you':
+      return '● Needs you';
+    case 'queued':
+      return '◌ Queued';
+    case 'red':
+      return '✕ Red check';
+    case 'running':
+      return `● ${WORK_STEP_LABELS[node.step === 'you' ? 'do' : node.step]}`;
+  }
+}
+
+export interface NodeCollapseResult {
+  nodes: WorkNode[];
+  stackToMembers: Record<string, string[]>;
+}
+
+/**
+ * Finds contiguous upstream settled (`proven` | `done` | `pinned`) chains in a repo
+ * so the user can collapse months of history into one stacked chip per group.
+ */
+export function findCollapsibleSettledGroups(nodes: readonly WorkNode[]): string[][] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const settledIds = new Set(nodes.filter((n) => isSettledStatus(n.status)).map((n) => n.id));
+  if (settledIds.size < 2) return [];
+
+  // Only consider settled nodes that have NO active/unsettled ancestors
+  const hasActiveAncestor = new Map<string, boolean>();
+  const visiting = new Set<string>();
+  const check = (id: string): boolean => {
+    if (hasActiveAncestor.has(id)) return hasActiveAncestor.get(id)!;
+    if (visiting.has(id)) return false;
+    visiting.add(id);
+    const n = byId.get(id);
+    let bad = false;
+    if (n) {
+      for (const pid of n.parentIds) {
+        if (!byId.has(pid)) continue;
+        if (!settledIds.has(pid) || check(pid)) {
+          bad = true;
+          break;
+        }
+      }
+    }
+    visiting.delete(id);
+    hasActiveAncestor.set(id, bad);
+    return bad;
+  };
+
+  const eligible = new Set<string>();
+  for (const id of settledIds) {
+    if (!check(id)) eligible.add(id);
+  }
+  if (eligible.size < 2) return [];
+
+  // Connected components among eligible settled nodes
+  const adj = new Map<string, Set<string>>();
+  for (const id of eligible) adj.set(id, new Set());
+  for (const id of eligible) {
+    const n = byId.get(id)!;
+    for (const pid of n.parentIds) {
+      if (eligible.has(pid)) {
+        adj.get(id)!.add(pid);
+        adj.get(pid)!.add(id);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const groups: string[][] = [];
+  for (const id of eligible) {
+    if (seen.has(id)) continue;
+    const comp: string[] = [];
+    const stack = [id];
+    while (stack.length > 0) {
+      const curr = stack.pop()!;
+      if (seen.has(curr)) continue;
+      seen.add(curr);
+      comp.push(curr);
+      for (const nxt of adj.get(curr) ?? []) {
+        if (!seen.has(nxt)) stack.push(nxt);
+      }
+    }
+    if (comp.length >= 2) groups.push(comp);
+  }
+  return groups;
+}
+
+export function applyCollapsedGroups(
+  nodes: readonly WorkNode[],
+  collapsedGroups: readonly string[][]
+): NodeCollapseResult {
+  if (!collapsedGroups.length) {
+    return { nodes: [...nodes], stackToMembers: {} };
+  }
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const memberToStack = new Map<string, string>();
+  const stackNodes: WorkNode[] = [];
+  const stackToMembers: Record<string, string[]> = {};
+
+  collapsedGroups.forEach((rawIds, idx) => {
+    const validIds = rawIds.filter((id) => byId.has(id));
+    if (validIds.length < 2) return;
+    const memberSet = new Set(validIds);
+    const stackId = `stack-${idx}-${validIds.slice().sort().join('_').slice(0, 24)}`;
+    stackToMembers[stackId] = validIds;
+    for (const id of validIds) memberToStack.set(id, stackId);
+
+    const members = validIds.map((id) => byId.get(id)!);
+    const fileMap = new Map<string, TouchedFileStat>();
+    const extParents = new Set<string>();
+    let totalAdded = 0;
+    let totalRemoved = 0;
+
+    for (const m of members) {
+      for (const pid of m.parentIds) {
+        if (!memberSet.has(pid) && byId.has(pid)) extParents.add(pid);
+      }
+      for (const f of m.files) {
+        if (!fileMap.has(f.path)) fileMap.set(f.path, f);
+        totalAdded += f.added ?? 0;
+        totalRemoved += f.removed ?? 0;
+      }
+    }
+
+    const allProven = members.every((m) => m.status === 'proven');
+    const summaryBits = members.map((m) => m.title).slice(0, 4).join(' · ');
+    const diffText =
+      totalAdded > 0 || totalRemoved > 0 ? ` · +${totalAdded} −${totalRemoved}` : '';
+
+    stackNodes.push({
+      id: stackId,
+      repoId: members[0].repoId,
+      parentIds: Array.from(extParents),
+      title: `${members.length} settled steps ▸`,
+      summary: `${summaryBits}. Click to expand on canvas.${fileMap.size ? ` (${fileMap.size} files${diffText})` : ''}`,
+      status: allProven ? 'proven' : 'done',
+      step: 'you',
+      agent: members[0].agent,
+      files: Array.from(fileMap.values()),
+      isCollapsedStack: true,
+      stackedNodeIds: validIds,
+      updatedMinutesAgo: Math.max(...members.map((m) => m.updatedMinutesAgo)),
+      createdOrder: Math.min(...members.map((m) => m.createdOrder)),
+    });
+  });
+
+  if (stackNodes.length === 0) {
+    return { nodes: [...nodes], stackToMembers: {} };
+  }
+
+  const visibleNodes: WorkNode[] = [
+    ...stackNodes,
+    ...nodes
+      .filter((n) => !memberToStack.has(n.id))
+      .map((n) => {
+        const remapped = Array.from(
+          new Set(n.parentIds.map((pid) => memberToStack.get(pid) ?? pid))
+        );
+        return { ...n, parentIds: remapped };
+      }),
+  ];
+
+  return { nodes: visibleNodes, stackToMembers };
+}
+
 export function buildBezierPath(
   x1: number,
   y1: number,
@@ -577,9 +877,53 @@ export function buildBezierPath(
   return `M ${x1},${y1} C ${x1 + offset},${y1} ${x2 - offset},${y2} ${x2},${y2}`;
 }
 
+function buildSharedFileArcPath(
+  a: PositionedNode,
+  b: PositionedNode
+): { path: string; x1: number; y1: number; x2: number; y2: number; midX: number; midY: number } {
+  const sameCol = Math.abs(a.x - b.x) < NODE_WIDTH * 0.5;
+  if (sameCol) {
+    const upper = a.y <= b.y ? a : b;
+    const lower = a.y <= b.y ? b : a;
+    const x1 = upper.x + Math.round(upper.width / 2);
+    const y1 = upper.y + upper.height;
+    const x2 = lower.x + Math.round(lower.width / 2);
+    const y2 = lower.y;
+    const curveOffset = Math.max(26, Math.round(Math.abs(y2 - y1) * 0.35));
+    const cx = Math.max(x1, x2) + curveOffset;
+    return {
+      path: `M ${x1},${y1} Q ${cx},${Math.round((y1 + y2) / 2)} ${x2},${y2}`,
+      x1,
+      y1,
+      x2,
+      y2,
+      midX: Math.round((x1 + x2 + 2 * cx) / 4),
+      midY: Math.round((y1 + y2) / 2),
+    };
+  }
+  const left = a.x <= b.x ? a : b;
+  const right = a.x <= b.x ? b : a;
+  const x1 = left.x + Math.round(left.width / 2);
+  const y1 = left.y;
+  const x2 = right.x + Math.round(right.width / 2);
+  const y2 = right.y;
+  const arcY = Math.min(y1, y2) - 34;
+  return {
+    path: `M ${x1},${y1} Q ${Math.round((x1 + x2) / 2)},${arcY} ${x2},${y2}`,
+    x1,
+    y1,
+    x2,
+    y2,
+    midX: Math.round((x1 + x2) / 2),
+    midY: Math.round((y1 + y2 + 2 * arcY) / 4),
+  };
+}
+
 export function computeDagLayout(
   nodes: readonly WorkNode[],
-  customPositions: Readonly<Record<string, NodePosition>> = {}
+  customPositions: Readonly<Record<string, NodePosition>> = {},
+  userEdgeKeys: ReadonlySet<string> = new Set(),
+  explicitCouplings: readonly BoardCouplingRecord[] = []
 ): DagLayoutResult {
   if (nodes.length === 0) {
     return {
@@ -707,14 +1051,22 @@ export function computeDagLayout(
     }
   }
 
-  const positioned: PositionedNode[] = nodes.map((n) => {
+  const hasAnyEdges = nodes.some((n) =>
+    n.parentIds.some((pid) => pid !== n.id && byId.has(pid))
+  );
+  const useRootGrid = !hasAnyEdges && nodes.length >= 4;
+  const gridCols = nodes.length >= 7 ? 3 : 2;
+
+  const positioned: PositionedNode[] = nodes.map((n, idx) => {
     const d = depthMemo.get(n.id) ?? 0;
     const custom = customPositions[n.id];
+    const gridX = (idx % gridCols) * (NODE_WIDTH + 34) + 56;
+    const gridY = Math.floor(idx / gridCols) * (NODE_HEIGHT + 30) + 72;
     return {
       node: n,
-      depth: d,
-      x: custom ? custom.x : d * RANK_STEP_X + 64,
-      y: custom ? custom.y : (autoY.get(n.id) ?? 0) + shiftY,
+      depth: useRootGrid ? idx % gridCols : d,
+      x: custom ? custom.x : useRootGrid ? gridX : d * RANK_STEP_X + 64,
+      y: custom ? custom.y : useRootGrid ? gridY : (autoY.get(n.id) ?? 0) + shiftY,
       width: NODE_WIDTH,
       height: NODE_HEIGHT,
       hasIncoming: incomingSet.has(n.id),
@@ -724,7 +1076,7 @@ export function computeDagLayout(
 
   const posById = new Map<string, PositionedNode>(positioned.map((p) => [p.node.id, p]));
 
-  // Directed parent -> child cubic Bezier edges
+  // Directed parent -> child cubic Bezier edges (flow vs queued)
   const edges: LayoutEdge[] = [];
   for (const child of positioned) {
     for (const pid of child.node.parentIds) {
@@ -734,17 +1086,79 @@ export function computeDagLayout(
       const y1 = parent.y + Math.round(parent.height / 2);
       const x2 = child.x;
       const y2 = child.y + Math.round(child.height / 2);
+      const isQueuedEdge =
+        child.node.status === 'queued' &&
+        Boolean(
+          child.node.waitsFor &&
+            parent.node.title.toLowerCase().includes(child.node.waitsFor.toLowerCase().slice(0, 12))
+        );
+      const edgeKey = `${parent.node.id}->${child.node.id}`;
       edges.push({
-        id: `edge:${parent.node.id}->${child.node.id}`,
+        id: `edge:${edgeKey}`,
         fromId: parent.node.id,
         toId: child.node.id,
-        kind: 'flow',
+        kind: isQueuedEdge ? 'queued' : 'flow',
+        label: isQueuedEdge ? 'waits' : undefined,
         x1,
         y1,
         x2,
         y2,
         path: buildBezierPath(x1, y1, x2, y2),
+        midX: Math.round((x1 + x2) / 2),
+        midY: Math.round((y1 + y2) / 2),
+        userAdded: userEdgeKeys.has(edgeKey),
       });
+    }
+  }
+
+  // Cross-branch shared_file collision arcs between concurrent active nodes (capped at 4 to stay crisp)
+  const pairSeen = new Set<string>();
+  let sharedCount = 0;
+  const addSharedArc = (idA: string, idB: string, filePath: string) => {
+    if (sharedCount >= 4) return;
+    const a = posById.get(idA);
+    const b = posById.get(idB);
+    if (!a || !b || idA === idB) return;
+    if (isSettledStatus(a.node.status) || isSettledStatus(b.node.status)) return;
+    const key = idA < idB ? `${idA}<>${idB}` : `${idB}<>${idA}`;
+    if (pairSeen.has(key)) return;
+    pairSeen.add(key);
+    sharedCount += 1;
+    const arc = buildSharedFileArcPath(a, b);
+    const baseName = filePath.split('/').pop() || filePath;
+    edges.push({
+      id: `shared:${key}`,
+      fromId: idA,
+      toId: idB,
+      kind: 'shared_file',
+      label: baseName,
+      ...arc,
+    });
+  };
+
+  for (const c of explicitCouplings) {
+    if (c.sharedFiles.length > 0) {
+      addSharedArc(c.fromId, c.toId, c.sharedFiles[0]);
+    }
+  }
+
+  const fileOwners = new Map<string, string[]>();
+  for (const p of positioned) {
+    if (isSettledStatus(p.node.status)) continue;
+    const candidateFiles = new Set<string>(p.node.files.map((f) => f.path));
+    if (p.node.sharedFile) candidateFiles.add(p.node.sharedFile);
+    for (const fp of candidateFiles) {
+      const list = fileOwners.get(fp) ?? [];
+      if (!list.includes(p.node.id)) list.push(p.node.id);
+      fileOwners.set(fp, list);
+    }
+  }
+  for (const [fp, owners] of fileOwners.entries()) {
+    if (owners.length < 2) continue;
+    for (let i = 0; i < owners.length; i += 1) {
+      for (let j = i + 1; j < owners.length; j += 1) {
+        addSharedArc(owners[i], owners[j], fp);
+      }
     }
   }
 
@@ -853,6 +1267,14 @@ export function formatFileStat(file: TouchedFileStat): string {
 }
 
 export function formatNodeEvidence(node: WorkNode): string {
+  if (node.isCollapsedStack) {
+    return `${node.files.length} ${node.files.length === 1 ? 'file' : 'files'} · click to expand`;
+  }
+  if (node.status === 'pinned') {
+    return node.files.length > 0
+      ? `Context pinned · ${node.files.length} ${node.files.length === 1 ? 'file' : 'files'}`
+      : `Context pinned · ${formatShortAge(node.updatedMinutesAgo)}`;
+  }
   if (node.status === 'needs_you') {
     return node.sharedFile ? `Needs answer · shared ${node.sharedFile}` : 'Waiting for your answer';
   }
@@ -955,6 +1377,84 @@ export function clearRepoPositionsInOverlay(
   return {
     ...overlay,
     positions: nextPositions,
+  };
+}
+
+export function unlinkNodesInOverlay(
+  overlay: WorkGraphOverlay,
+  fromId: string,
+  toId: string
+): WorkGraphOverlay {
+  const nextAdded = overlay.addedEdges.filter(
+    (e) => !(e.fromId === fromId && e.toId === toId)
+  );
+  const prevRemoved = overlay.removedEdges ?? [];
+  const alreadyRemoved = prevRemoved.some(
+    (e) => e.fromId === fromId && e.toId === toId
+  );
+  const nextRemoved = alreadyRemoved
+    ? prevRemoved
+    : [...prevRemoved, { fromId, toId }];
+  return {
+    ...overlay,
+    addedEdges: nextAdded,
+    removedEdges: nextRemoved,
+  };
+}
+
+export function removeNodeInOverlay(
+  overlay: WorkGraphOverlay,
+  nodeId: string
+): WorkGraphOverlay {
+  const isAdded = overlay.addedNodes.some((n) => n.id === nodeId);
+  const nextAddedNodes = isAdded
+    ? overlay.addedNodes.filter((n) => n.id !== nodeId)
+    : overlay.addedNodes;
+  const prevRemoved = overlay.removedNodeIds ?? [];
+  const nextRemovedNodes = isAdded || prevRemoved.includes(nodeId)
+    ? prevRemoved
+    : [...prevRemoved, nodeId];
+  const nextAddedEdges = overlay.addedEdges.filter(
+    (e) => e.fromId !== nodeId && e.toId !== nodeId
+  );
+  const nextPositions = { ...overlay.positions };
+  delete nextPositions[nodeId];
+  return {
+    ...overlay,
+    addedNodes: nextAddedNodes,
+    removedNodeIds: nextRemovedNodes,
+    addedEdges: nextAddedEdges,
+    positions: nextPositions,
+  };
+}
+
+export function collapseGroupsInOverlay(
+  overlay: WorkGraphOverlay,
+  newGroups: readonly string[][]
+): WorkGraphOverlay {
+  const existing = overlay.collapsedGroups ?? [];
+  const usedIds = new Set(existing.flat());
+  const toAdd = newGroups.filter(
+    (g) => g.length >= 2 && g.every((id) => !usedIds.has(id))
+  );
+  if (toAdd.length === 0) return overlay;
+  return {
+    ...overlay,
+    collapsedGroups: [...existing, ...toAdd],
+  };
+}
+
+export function expandStackInOverlay(
+  overlay: WorkGraphOverlay,
+  memberIds: readonly string[]
+): WorkGraphOverlay {
+  const targetSet = new Set(memberIds);
+  const nextGroups = (overlay.collapsedGroups ?? []).filter(
+    (g) => !g.every((id) => targetSet.has(id))
+  );
+  return {
+    ...overlay,
+    collapsedGroups: nextGroups,
   };
 }
 
@@ -1082,7 +1582,11 @@ export function buildWorkGraphWorkspace(params: {
   const hasLiveJobs = lineData.projects.some((p) => (p.jobs?.length ?? 0) > 0);
   const hasLiveBoardTasks = boardPayloads.some(
     (b) =>
-      (b.tasks?.length ?? 0) + (b.active?.length ?? 0) + (b.done?.length ?? 0) > 0
+      (b.sessions?.length ?? 0) +
+        (b.tasks?.length ?? 0) +
+        (b.active?.length ?? 0) +
+        (b.done?.length ?? 0) >
+      0
   );
   const useLive =
     liveAvailable && lineData.projects.length > 0 && (hasLiveJobs || hasLiveBoardTasks);
@@ -1097,6 +1601,13 @@ export function buildWorkGraphWorkspace(params: {
 
     baseRepos = lineData.projects.map((lp) => {
       const board = boardByProject.get(lp.project);
+      const boardSessions = board?.sessions ?? [];
+      const boardCouplings = board?.couplings ?? [];
+      const sessionById = new Map(boardSessions.map((s) => [s.id, s]));
+      const sessionByTitle = new Map(
+        boardSessions.map((s) => [s.title.trim().toLowerCase(), s])
+      );
+
       const boardTasks = [
         ...(board?.tasks ?? []),
         ...(board?.active ?? []),
@@ -1109,6 +1620,9 @@ export function buildWorkGraphWorkspace(params: {
       }
 
       const nodes: WorkNode[] = lp.jobs.map((job, idx) => {
+        const sMatch =
+          sessionById.get(job.id) ??
+          sessionByTitle.get(job.title.trim().toLowerCase());
         const boardMatch = boardByTitle.get(job.title.trim().toLowerCase());
         const convMatch = conversations.find(
           (c) =>
@@ -1116,8 +1630,109 @@ export function buildWorkGraphWorkspace(params: {
             (c.id === job.id ||
               (job.title.trim() !== '' && c.title.toLowerCase().includes(job.title.toLowerCase())))
         );
-        return mapLineJobToWorkNode(job, idx, boardMatch?.files, convMatch);
+        const mapped = mapLineJobToWorkNode(
+          job,
+          idx,
+          sMatch?.touchedFiles ?? boardMatch?.files,
+          convMatch
+        );
+        if (sMatch) {
+          if (sMatch.title && !sMatch.title.toLowerCase().startsWith('[pasted')) {
+            mapped.title = deriveCleanNodeTitle(sMatch.title, mapped.title);
+          } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
+            mapped.title = deriveCleanNodeTitle(
+              sMatch.needsYouQuestion || job.question || sMatch.settled || job.summary || mapped.title
+            );
+          }
+          if (sMatch.status === 'failed') mapped.status = 'red';
+          else if (sMatch.status === 'proven') mapped.status = 'proven';
+          if (sMatch.needsYouQuestion && !mapped.needsYouQuestion) {
+            mapped.needsYouQuestion = sMatch.needsYouQuestion;
+          }
+          if (Array.isArray(sMatch.needsYouOptions) && sMatch.needsYouOptions.length > 0) {
+            const realOpts: QuickActionOption[] = sMatch.needsYouOptions
+              .slice(0, 2)
+              .map((label, i) => ({
+                key: (i === 0 ? '1' : '2') as '1' | '2',
+                label: label.length > 48 ? `${label.slice(0, 45).trim()}…` : label,
+                prompt: String(i + 1),
+              }));
+            if (sMatch.offersGoOnOrder !== false) {
+              realOpts.push({ key: '0', label: 'Go on until proven', prompt: '0' });
+            }
+            mapped.quickActions = realOpts;
+          }
+          if (typeof sMatch.offersGoOnOrder === 'boolean') {
+            mapped.offersGoOnOrder = sMatch.offersGoOnOrder;
+            if (!sMatch.offersGoOnOrder && mapped.quickActions) {
+              mapped.quickActions = mapped.quickActions.filter((a) => a.key !== '0');
+            }
+          }
+          if (sMatch.queuedBehindId && !mapped.parentIds.includes(sMatch.queuedBehindId)) {
+            mapped.parentIds.push(sMatch.queuedBehindId);
+          }
+          if (sMatch.settled && (!mapped.summary || mapped.summary === 'Working in repository.')) {
+            mapped.summary = sMatch.settled;
+          }
+        } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
+          mapped.title = deriveCleanNodeTitle(job.question || job.summary || mapped.title);
+        }
+        return mapped;
       });
+
+      // Add any live board sessions not already present in lineData.jobs
+      const existingNodeIds = new Set(nodes.map((n) => n.id));
+      for (const s of boardSessions) {
+        if (existingNodeIds.has(s.id)) continue;
+        const st: WorkNodeStatus =
+          s.status === 'failed'
+            ? 'red'
+            : s.status === 'needs_you'
+              ? 'needs_you'
+              : s.status === 'queued'
+                ? 'queued'
+                : s.status === 'proven'
+                  ? 'proven'
+                  : s.status === 'done'
+                    ? 'done'
+                    : 'running';
+        const lastStep = (s.activeNode || s.loopPath?.[s.loopPath.length - 1] || 'do') as Step;
+        nodes.push({
+          id: s.id,
+          repoId: lp.project,
+          parentIds: s.queuedBehindId ? [s.queuedBehindId] : [],
+          title: deriveCleanNodeTitle(s.title),
+          summary: s.settled || s.needsYouQuestion || 'Active session.',
+          status: st,
+          step: WORK_STEPS.includes(lastStep) ? lastStep : 'do',
+          agent: s.agent || 'claude',
+          files: (s.touchedFiles ?? []).map((p) => ({ path: p })),
+          needsYouQuestion: s.needsYouQuestion,
+          offersGoOnOrder: s.offersGoOnOrder,
+          quickActions:
+            st === 'needs_you'
+              ? [
+                  { key: '1', label: 'Option 1', prompt: '1' },
+                  { key: '2', label: 'Option 2', prompt: '2' },
+                  ...(s.offersGoOnOrder === false
+                    ? []
+                    : [{ key: '0' as const, label: 'Go on until proven', prompt: '0' }]),
+                ]
+              : undefined,
+          updatedMinutesAgo: s.updatedAtMinutesAgo ?? 0,
+          createdOrder: nodes.length,
+        });
+      }
+
+      // Apply explicit board couplings as sharedFile hints
+      for (const c of boardCouplings) {
+        const shared = c.sharedFiles[0];
+        if (!shared) continue;
+        const fromNode = nodes.find((n) => n.id === c.fromId);
+        const toNode = nodes.find((n) => n.id === c.toId);
+        if (fromNode && !fromNode.sharedFile) fromNode.sharedFile = shared;
+        if (toNode && !toNode.sharedFile) toNode.sharedFile = shared;
+      }
 
       // Link queued jobs directly downstream of the job they wait for
       const byTitleLower = new Map(nodes.map((n) => [n.title.toLowerCase(), n.id]));
@@ -1212,10 +1827,17 @@ export function buildWorkGraphWorkspace(params: {
     }
   }
 
+  const removedNodeSet = new Set(activeOverlay.removedNodeIds ?? []);
+  const removedEdgeKeys = new Set(
+    (activeOverlay.removedEdges ?? []).map((e) => `${e.fromId}->${e.toId}`)
+  );
+  const convById = new Map(conversations.map((c) => [c.id, c]));
+
   const finalRepos = baseRepos.map((repo) => {
-    const patchedNodes: WorkNode[] = repo.nodes.map((node) => {
+    const visibleNodes = repo.nodes.filter((n) => !removedNodeSet.has(n.id));
+    const patchedNodes: WorkNode[] = visibleNodes.map((node) => {
       const patch = activeOverlay.nodePatches[node.id];
-      const base = patch
+      const base: WorkNode = patch
         ? {
             ...node,
             ...(patch.title !== undefined ? { title: patch.title } : {}),
@@ -1234,16 +1856,57 @@ export function buildWorkGraphWorkspace(params: {
               ? { updatedMinutesAgo: patch.updatedMinutesAgo }
               : {}),
           }
-        : node;
+        : { ...node };
 
-      // Apply user-wired port-to-port edges cleanly
+      // Live conversation sync for ALL nodes (including spawned addedNodes)
+      if (base.conversationId && base.status !== 'pinned') {
+        const conv = convById.get(base.conversationId);
+        if (conv && conv.messages.length > 0) {
+          base.rawLog = conv.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            agent: m.execution?.agent,
+          }));
+          const isStreaming = conv.messages.some((m) => m.streaming);
+          const lastAssistant = [...conv.messages]
+            .reverse()
+            .find((m) => m.role === 'assistant');
+          if (isStreaming) {
+            base.status = 'running';
+          } else if (lastAssistant?.error) {
+            base.status = 'red';
+            base.summary = deriveDistilledSummary(
+              lastAssistant.error || lastAssistant.content || base.summary
+            );
+          } else if (lastAssistant && base.status === 'running') {
+            const text = lastAssistant.content || '';
+            const askMatch = /<ask>([\s\S]*?)<\/ask>/i.exec(text);
+            if (askMatch) {
+              base.status = 'needs_you';
+              base.step = 'you';
+              base.needsYouQuestion = askMatch[1].trim().slice(0, 220);
+            } else {
+              base.status =
+                lastAssistant.execution?.verification?.status === 'verified' ? 'proven' : 'done';
+              base.step = 'you';
+              const distilled = deriveDistilledSummary(text);
+              if (distilled) base.summary = distilled;
+            }
+          }
+        }
+      }
+
+      // Apply user-wired port-to-port edges & filter removed edges
       const extraParents = activeOverlay.addedEdges
         .filter((e) => e.toId === base.id)
         .map((e) => e.fromId);
-      if (extraParents.length === 0) return base;
+      const mergedParents = Array.from(new Set([...base.parentIds, ...extraParents])).filter(
+        (pid) => !removedNodeSet.has(pid) && !removedEdgeKeys.has(`${pid}->${base.id}`)
+      );
       return {
         ...base,
-        parentIds: Array.from(new Set([...base.parentIds, ...extraParents])),
+        parentIds: mergedParents,
       };
     });
 

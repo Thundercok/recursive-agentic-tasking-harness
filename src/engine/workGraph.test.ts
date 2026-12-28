@@ -2,20 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   addWorkNodeInOverlay,
+  applyCollapsedGroups,
   buildWorkGraphWorkspace,
   buildWorkNodeHandoffPrompt,
+  collapseGroupsInOverlay,
   computeDagLayout,
   computeLineageSet,
   createEmptyWorkGraphOverlay,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
+  expandStackInOverlay,
+  findCollapsibleSettledGroups,
+  formatNodeStatusLabel,
   getWaitingNodesAcrossRepos,
   linkNodesInOverlay,
   NODE_HEIGHT,
   NODE_WIDTH,
   normalizeWorkGraphOverlay,
   RANK_STEP_X,
+  removeNodeInOverlay,
+  splitTaskIntoSubtasks,
+  unlinkNodesInOverlay,
   wouldCreateCycle,
+  type BoardProjectPayload,
   type WorkNode,
 } from './workGraph';
 import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
@@ -255,4 +264,161 @@ test('lineage highlighting, waiting triage, live ingestion, and backup overlay r
     assert.deepEqual(restored.workGraphOverlay?.positions['custom-1'], { x: 960, y: 120 });
   }
   assert.equal(normalizeWorkGraphOverlay({ version: 1 }), null);
+});
+
+test('real /api/rat/board schema maps sessions, couplings, queued edges, and shared_file arcs', () => {
+  const boardPayload: BoardProjectPayload = {
+    available: true,
+    project: 'rat',
+    windowHours: 24,
+    sessions: [
+      {
+        id: 's1',
+        title: 'Fix retry timeout',
+        agent: 'claude',
+        status: 'running',
+        activeNode: 'check',
+        touchedFiles: ['rat/cli.py'],
+        updatedAtMinutesAgo: 2,
+      },
+      {
+        id: 's2',
+        title: 'Audit exit codes',
+        agent: 'agy',
+        status: 'running',
+        activeNode: 'do',
+        touchedFiles: ['rat/cli.py'],
+        updatedAtMinutesAgo: 3,
+      },
+      {
+        id: 's3',
+        title: 'Update queue docs',
+        agent: 'claude',
+        status: 'queued',
+        queuedBehindId: 's1',
+        updatedAtMinutesAgo: 4,
+      },
+    ],
+    couplings: [
+      { fromId: 's1', toId: 's2', kind: 'same_file', sharedFiles: ['rat/cli.py'] },
+    ],
+  };
+
+  const ws = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: {
+      available: true,
+      projects: [{ project: 'rat', counts: emptyCounts(), jobs: [] }],
+    },
+    boardPayloads: [boardPayload],
+    liveAvailable: true,
+  });
+
+  assert.equal(ws.source, 'live');
+  const ratNodes = ws.repos[0].nodes;
+  assert.equal(ratNodes.length, 3);
+  const s3 = ratNodes.find((n) => n.id === 's3')!;
+  assert.deepEqual(s3.parentIds, ['s1']);
+
+  const layout = computeDagLayout(ratNodes, {}, new Set(), boardPayload.couplings);
+  const sharedArc = layout.edges.find((e) => e.kind === 'shared_file');
+  assert.ok(sharedArc, 'Expected shared_file collision arc');
+  assert.equal(sharedArc.label, 'cli.py');
+});
+
+test('pinned 0-token notes, live conversation sync, subtask splitting, collapse/expand, and unlink/delete work cleanly', () => {
+  // Status labels never show "• You" on settled nodes
+  assert.equal(formatNodeStatusLabel(makeNode('p1', [], 0, { status: 'proven' })), '✓ Proven');
+  assert.equal(formatNodeStatusLabel(makeNode('d1', [], 0, { status: 'done' })), '✓ Done');
+  assert.equal(formatNodeStatusLabel(makeNode('n1', [], 0, { status: 'pinned' })), '◆ Note · 0 tok');
+  assert.equal(formatNodeStatusLabel(makeNode('y1', [], 0, { status: 'needs_you' })), '● Needs you');
+
+  // Split tasks produces clean subtasks locally (0 tokens)
+  const subtasks = splitTaskIntoSubtasks('- Split exit 124 policy\n- Add clock injection tests\n- Update CLI docs');
+  assert.equal(subtasks.length, 3);
+  assert.ok(subtasks[0].title.includes('Split exit 124'));
+
+  // Pinned note passes distilled summary into handoff prompt
+  const note = makeNode('note-1', [], 0, {
+    status: 'pinned',
+    title: 'External design note',
+    summary: 'Keep retry policy pure with injectable sleep.',
+  });
+  const handoff = buildWorkNodeHandoffPrompt({
+    repoId: 'rat',
+    prompt: 'Implement RetryPolicy',
+    parents: [note],
+  });
+  assert.ok(handoff.includes('Keep retry policy pure with injectable sleep.'));
+
+  // Live conversation sync transitions addedNodes from running -> done
+  let overlay = createEmptyWorkGraphOverlay();
+  const spawned = makeNode('added-1', [], 1, {
+    status: 'running',
+    step: 'do',
+    conversationId: 'conv-live-1',
+  });
+  overlay = addWorkNodeInOverlay(overlay, spawned);
+  const ws = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: { available: false, projects: [] },
+    liveAvailable: false,
+    overlay,
+    conversations: [
+      {
+        id: 'conv-live-1',
+        projectId: 'p-rat',
+        title: 'Spawned task',
+        archived: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: [
+          { id: 'm1', role: 'user', content: 'Do it', createdAt: new Date().toISOString() },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'Finished updating retry policy and all tests pass.',
+            createdAt: new Date().toISOString(),
+            streaming: false,
+            execution: {
+              agent: 'claude',
+              routeKind: 'manual',
+              escalated: false,
+              stage: 'completed',
+              processStatus: 'ok',
+              exitCode: 0,
+              verification: { status: 'verified', label: 'Verified' },
+              steps: [],
+              diff: '',
+              stdout: '',
+              stderr: '',
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const synced = ws.repos.find((r) => r.repoId === 'rat')!.nodes.find((n) => n.id === 'added-1')!;
+  assert.equal(synced.status, 'proven');
+  assert.ok(synced.summary.includes('Finished updating retry policy'));
+
+  // Collapse & expand upstream settled chains
+  const ratNodes = ws.repos.find((r) => r.repoId === 'rat')!.nodes;
+  const groups = findCollapsibleSettledGroups(ratNodes);
+  assert.ok(groups.length >= 1);
+  const collapsed = applyCollapsedGroups(ratNodes, groups);
+  assert.ok(collapsed.nodes.some((n) => n.isCollapsedStack));
+  const cOverlay = collapseGroupsInOverlay(overlay, groups);
+  const eOverlay = expandStackInOverlay(cOverlay, groups[0]);
+  assert.equal((eOverlay.collapsedGroups ?? []).length, groups.length - 1);
+
+  // Unlink & delete
+  const unlinked = unlinkNodesInOverlay(
+    { ...createEmptyWorkGraphOverlay(), addedEdges: [{ fromId: 'a', toId: 'b' }] },
+    'a',
+    'b'
+  );
+  assert.equal(unlinked.addedEdges.length, 0);
+  const removed = removeNodeInOverlay(overlay, 'added-1');
+  assert.equal(removed.addedNodes.length, 0);
 });

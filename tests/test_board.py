@@ -16,7 +16,7 @@ from rat.turn_spec import TurnSpec, spec_path_for, write_pid_file
 
 # src/engine/workspaceBoard.ts
 REQUIRED = {"id", "title", "agent", "status", "loopPath", "touchedFiles", "importedFiles", "settled", "updatedAtMinutesAgo"}
-OPTIONAL = {"activeNode", "queuedBehindId", "queueRank", "needsYouQuestion", "offersGoOnOrder"}
+OPTIONAL = {"activeNode", "queuedBehindId", "queueRank", "needsYouQuestion", "needsYouOptions", "needsYouRecommended", "offersGoOnOrder", "archived"}
 
 
 class World:
@@ -115,3 +115,38 @@ def test_which_project(tmp_path: Path):
     assert find_project(state, "web", web) == web.resolve()  # the web app's own folder
     assert find_project(state, "gone", web) is None and find_project(state, "/etc", web) is None  # not RAT's
     assert find_project(WakeupState(), "", web) == web.resolve()
+
+
+def test_board_recovers_archived_and_renamed_repo_sessions(tmp_path: Path):
+    old_repo = (tmp_path / "aio-messenger-cli").resolve()
+    new_repo = (tmp_path / "discrete-messenger").resolve()
+    old_repo.mkdir()
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    sessions = SessionManager(store)
+
+    # Save and archive a chat under the old repo name before it gets renamed on disk
+    diff = "diff --git a/src/crypto.rs b/src/crypto.rs\n--- a/src/crypto.rs\n+++ b/src/crypto.rs\n@@ -1 +1 @@\n+x\n"
+    store.append_turn(
+        old_repo,
+        SessionTurn.make("claude_code", "<pasted id=1>\nVerify ratchet key rotation", "Ratchet keys verified.", "verified", diff=diff, model="opus"),
+        chat_id="c-old1",
+    )
+    store.append_flow(old_repo, "c-old1", FlowResult("proven", "", (Step("do", True, "ok"), Step("prove", True, "ok")), True, False, "proven"), tokens=50, check_seconds=1.0)
+    store.archive_chat(old_repo, "c-old1", sessions.state)
+
+    # Rename directory on disk -> old_repo no longer exists, new_repo does
+    old_repo.rename(new_repo)
+    sessions.state.recent_projects = [str(old_repo)]
+
+    found = find_project(sessions.state, "discrete-messenger", allow_archived_slugs=True, store=store)
+    assert found == new_repo
+    got = board(store, found, sessions.state, include_archived=True)
+    by_id = {s["id"]: s for s in got["sessions"] if s["id"] == "c-old1"}
+    assert "c-old1" in by_id
+    s = by_id["c-old1"]
+    assert REQUIRED <= set(s) <= REQUIRED | OPTIONAL
+    assert s["archived"] is True
+    assert s["status"] == "proven"
+    assert s["agent"] == "claude · opus"
+    assert s["touchedFiles"] == ["src/crypto.rs"]
+    assert not s["title"].lower().startswith("<pasted")

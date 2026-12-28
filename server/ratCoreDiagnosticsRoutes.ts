@@ -420,24 +420,26 @@ export function registerRatCoreDiagnosticsRoutes(
   // BoardSession and SessionCoupling.
   app.get('/api/rat/board', async (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
+    const archived = req.query.archived === '1' || req.query.archived === 'true';
     const script = [
       'import json, sys',
       'from pathlib import Path',
       'from rat.board import board, find_project',
       'from rat.config import load_config',
-      'from rat.worktree import read_diff',
       'from rat.store import WorkspaceStore',
-      'wanted = json.loads(sys.stdin.read() or "{}").get("project") or ""',
+      'inp = json.loads(sys.stdin.read() or "{}")',
+      'wanted = str(inp.get("project") or "")',
+      'inc_arch = bool(inp.get("archived"))',
       'store = WorkspaceStore(load_config())',
       'state = store.load_state()',
-      'found = find_project(state, wanted, Path("."))',
+      'found = find_project(state, wanted, Path("."), allow_archived_slugs=inc_arch, store=store if inc_arch else None)',
       'if found is None:',
       '    print(json.dumps({"available": False, "reason": f"RAT has not worked in a project named {wanted!r}.",',
       '                      "project": wanted, "sessions": [], "couplings": []}, ensure_ascii=False))',
       'else:',
-      '    print(json.dumps(board(store, found, state), ensure_ascii=False))',
+      '    print(json.dumps(board(store, found, state, include_archived=inc_arch), ensure_ascii=False))',
     ].join('\n');
-    const result = await runRatCorePython(script, { project }, 8000);
+    const result = await runRatCorePython(script, { project, archived }, 8000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, project, sessions: [], couplings: [] });
       return;
@@ -447,23 +449,601 @@ export function registerRatCoreDiagnosticsRoutes(
 
   // Five-step process line across all repos RAT knows (grouped by main repo root, including worktrees).
   // Matches `LineData` in src/engine/line.ts.
-  app.get('/api/rat/line', async (_req, res) => {
+  app.get('/api/rat/line', async (req, res) => {
+    const archived = req.query.archived === '1' || req.query.archived === 'true';
     const script = [
-      'import json',
+      'import json, sys',
       'from pathlib import Path',
       'from rat.config import load_config',
       'from rat.line import line',
       'from rat.store import WorkspaceStore',
+      'inp = json.loads(sys.stdin.read() or "{}")',
       'store = WorkspaceStore(load_config())',
       'state = store.load_state()',
-      'print(json.dumps(line(store, state, fallback=Path(".")), ensure_ascii=False))',
+      'print(json.dumps(line(store, state, fallback=Path("."), include_all_archived=bool(inp.get("archived"))), ensure_ascii=False))',
     ].join('\n');
-    const result = await runRatCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, { archived }, 8000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, projects: [] });
       return;
     }
     res.json(result.data);
+  });
+
+  // Live session health ("chat vitals") for Claude Code & Antigravity + cached 5h/7d quotas. 0 tokens.
+  app.get('/api/rat/vitals', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session, _read_cached_limits',
+      'latest = find_latest_sessions()',
+      'sessions = []',
+      'for src, path in latest.items():',
+      '    if path is None:',
+      '        continue',
+      '    try:',
+      '        v = inspect_claude_session(path) if src == "claude" else inspect_antigravity_session(path)',
+      '        sessions.append({',
+      '            "source": v.source,',
+      '            "contextTokens": v.context_tokens,',
+      '            "contextLimit": v.context_limit,',
+      '            "contextPct": v.context_pct,',
+      '            "remainingPct": v.remaining_pct,',
+      '            "compactions": v.compactions,',
+      '            "corrections": v.corrections,',
+      '            "level": v.level,',
+      '        })',
+      '    except Exception:',
+      '        continue',
+      'h5, d7 = _read_cached_limits()',
+      'print(json.dumps({"available": True, "sessions": sessions, "fiveHourLeft": h5, "sevenDayLeft": d7}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 6000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, sessions: [], fiveHourLeft: null, sevenDayLeft: null });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // Live read-only archive over Claude Code chats, Antigravity transcripts, RAT state logs, and repo docs.
+  const parseQueryFiles = (raw: unknown): string[] => {
+    if (Array.isArray(raw)) {
+      return raw
+        .flatMap((x) => (typeof x === 'string' ? x.split(',') : []))
+        .map((s) => s.trim().slice(0, 260))
+        .filter(Boolean)
+        .slice(0, 24);
+    }
+    if (typeof raw === 'string') {
+      return raw
+        .split(',')
+        .map((s) => s.trim().slice(0, 260))
+        .filter(Boolean)
+        .slice(0, 24);
+    }
+    return [];
+  };
+
+  app.get('/api/rat/archive', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.archive import archive_summary',
+      'print(json.dumps(archive_summary(), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, sources: {}, binnedCount: 0, shelvedCount: 0 });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.get('/api/rat/archive/entries', async (req, res) => {
+    const source = typeof req.query.source === 'string' ? req.query.source.slice(0, 32) : 'all';
+    const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 400) : '';
+    const context = typeof req.query.context === 'string' ? req.query.context.slice(0, 1000) : '';
+    const repo = typeof req.query.repo === 'string' ? req.query.repo.slice(0, 200) : '';
+    const nodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
+    const visibility = typeof req.query.visibility === 'string' ? req.query.visibility.slice(0, 24) : '';
+    const workStatus = typeof req.query.workStatus === 'string' ? req.query.workStatus.slice(0, 24) : '';
+    const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
+    const files = parseQueryFiles(req.query.files);
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 25, 200));
+    const script = [
+      'import json, sys',
+      'from dataclasses import asdict',
+      'from rat.archive import list_entries',
+      'from rat.archive_state import build_context',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'try:',
+      '    ctx = build_context(',
+      '        query=str(p.get("context") or ""),',
+      '        repo=str(p.get("repo") or ""),',
+      '        node_id=str(p.get("nodeId") or ""),',
+      '        files=p.get("files") if isinstance(p.get("files"), list) else (),',
+      '    )',
+      '    rows = [asdict(e) for e in list_entries(',
+      '        p.get("source"),',
+      '        str(p.get("q") or ""),',
+      '        int(p.get("limit") or 25),',
+      '        context=ctx,',
+      '        visibility=str(p.get("visibility") or "") or None,',
+      '        work_status=str(p.get("workStatus") or "") or None,',
+      '        include_deep_background=bool(p.get("includeDeep", True)),',
+      '    )]',
+      '    print(json.dumps({"available": True, "entries": rows}, ensure_ascii=False))',
+      'except ValueError as exc:',
+      '    print(json.dumps({"available": False, "error": str(exc), "entries": []}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(
+      script,
+      { source, q: query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit },
+      8000
+    );
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, entries: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.get('/api/rat/archive/search', async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 400) : '';
+    if (!query) {
+      res.status(400).json({ available: false, error: 'Missing query parameter q.', hits: [] });
+      return;
+    }
+    const source = typeof req.query.source === 'string' ? req.query.source.slice(0, 32) : 'all';
+    const context = typeof req.query.context === 'string' ? req.query.context.slice(0, 1000) : '';
+    const repo = typeof req.query.repo === 'string' ? req.query.repo.slice(0, 200) : '';
+    const nodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
+    const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
+    const files = parseQueryFiles(req.query.files);
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 25, 200));
+    const script = [
+      'import json, sys',
+      'from dataclasses import asdict',
+      'from rat.archive import search_archive',
+      'from rat.archive_state import build_context',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'try:',
+      '    ctx = build_context(',
+      '        query=str(p.get("context") or p.get("q") or ""),',
+      '        repo=str(p.get("repo") or ""),',
+      '        node_id=str(p.get("nodeId") or ""),',
+      '        files=p.get("files") if isinstance(p.get("files"), list) else (),',
+      '    )',
+      '    hits = [asdict(h) for h in search_archive(',
+      '        str(p["q"]),',
+      '        p.get("source"),',
+      '        int(p.get("limit") or 25),',
+      '        context=ctx,',
+      '        include_deep_background=bool(p.get("includeDeep", True)),',
+      '    )]',
+      '    print(json.dumps({"available": True, "hits": hits}, ensure_ascii=False))',
+      'except ValueError as exc:',
+      '    print(json.dumps({"available": False, "error": str(exc), "hits": []}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(
+      script,
+      { q: query, source, context, repo, nodeId, files, includeDeep, limit },
+      12000
+    );
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, hits: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.get('/api/rat/archive/read', async (req, res) => {
+    const source = typeof req.query.source === 'string' ? req.query.source : '';
+    const entryId = typeof req.query.id === 'string' ? req.query.id : '';
+    const maxChars = Math.max(200, Math.min(Number(req.query.maxChars) || 8000, 50000));
+    const tail = req.query.tail !== '0' && req.query.tail !== 'false';
+    if (!source || !entryId) {
+      res.status(400).json({ available: false, error: 'Missing source or id parameter.' });
+      return;
+    }
+    const script = [
+      'import json, sys',
+      'from rat.archive import read_entry',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'try:',
+      '    data = read_entry(p["source"], p["id"], max_chars=p.get("maxChars", 8000), tail=bool(p.get("tail", True)))',
+      '    print(json.dumps({"available": True, **data}, ensure_ascii=False))',
+      'except (ValueError, FileNotFoundError) as exc:',
+      '    print(json.dumps({"available": False, "error": str(exc)}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { source, id: entryId, maxChars, tail }, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.get('/api/rat/archive/state', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.archive_state import load_archive_state',
+      'from rat.config import load_config',
+      'st = load_archive_state(load_config().state_dir).to_dict()',
+      'print(json.dumps({"available": True, "items": st["items"], "binnedIds": st["binned_ids"]}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 6000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, items: {}, binnedIds: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  const handleArchiveMutation = async (
+    rawBody: unknown,
+    forcedAction?: 'bin' | 'unbin'
+  ): Promise<{ status: number; payload: Record<string, unknown> }> => {
+    const body = (rawBody ?? {}) as {
+      key?: unknown;
+      visibility?: unknown;
+      workStatus?: unknown;
+      work_status?: unknown;
+      action?: unknown;
+      relatedNodeId?: unknown;
+      related_node_id?: unknown;
+      repo?: unknown;
+      title?: unknown;
+    };
+    const key = typeof body.key === 'string' ? body.key.trim() : '';
+    if (!key || !key.includes(':') || key.length > 512 || key.includes('\0')) {
+      return { status: 400, payload: { ok: false, error: 'key must be a valid "<source>:<id>" string.' } };
+    }
+    const action =
+      forcedAction ??
+      (body.action === 'bin' || body.action === 'unbin' ? body.action : undefined);
+    if (body.action !== undefined && action === undefined) {
+      return { status: 400, payload: { ok: false, error: 'action must be "bin" or "unbin".' } };
+    }
+
+    const rawVis = typeof body.visibility === 'string' ? body.visibility.trim().toLowerCase() : undefined;
+    if (rawVis !== undefined && rawVis !== 'active' && rawVis !== 'shelved') {
+      return { status: 400, payload: { ok: false, error: 'visibility must be "active" or "shelved".' } };
+    }
+    const rawWsVal = body.workStatus !== undefined ? body.workStatus : body.work_status;
+    const rawWs = typeof rawWsVal === 'string' ? rawWsVal.trim().toLowerCase() : undefined;
+    if (
+      rawWs !== undefined &&
+      rawWs !== 'open' &&
+      rawWs !== 'paused' &&
+      rawWs !== 'done' &&
+      rawWs !== 'abandoned'
+    ) {
+      return {
+        status: 400,
+        payload: { ok: false, error: 'workStatus must be "open", "paused", "done", or "abandoned".' },
+      };
+    }
+
+    const relVal = body.relatedNodeId !== undefined ? body.relatedNodeId : body.related_node_id;
+    const clearRelated = relVal === null;
+    const relatedNodeId = typeof relVal === 'string' ? relVal.trim().slice(0, 128) : undefined;
+    const repo = typeof body.repo === 'string' ? body.repo.trim().slice(0, 200) : undefined;
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : undefined;
+
+    const script = [
+      'import json, sys',
+      'from rat.archive import bin_entry, set_archive_entry_state, unbin_entry',
+      'from rat.archive_state import load_archive_state',
+      'from rat.config import load_config',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'key = str(p["key"])',
+      'act = p.get("action")',
+      'out = {}',
+      'if p.get("hasMetaUpdate"):',
+      '    out.update(set_archive_entry_state(',
+      '        key,',
+      '        visibility=p.get("visibility"),',
+      '        work_status=p.get("workStatus"),',
+      '        related_node_id=p.get("relatedNodeId"),',
+      '        clear_related_node=bool(p.get("clearRelated")),',
+      '        repo=p.get("repo"),',
+      '        title=p.get("title"),',
+      '    ))',
+      'if act == "bin":',
+      '    out.update(bin_entry(key))',
+      'elif act == "unbin":',
+      '    out.update(unbin_entry(key))',
+      'st = load_archive_state(load_config().state_dir).to_dict()',
+      'print(json.dumps({"ok": True, **out, "items": st["items"], "binnedIds": st["binned_ids"]}, ensure_ascii=False))',
+    ].join('\n');
+
+    const hasMetaUpdate =
+      rawVis !== undefined ||
+      rawWs !== undefined ||
+      clearRelated ||
+      relatedNodeId !== undefined ||
+      repo !== undefined ||
+      title !== undefined;
+
+    if (!hasMetaUpdate && !action) {
+      return {
+        status: 400,
+        payload: { ok: false, error: 'Provide at least one of visibility, workStatus, action, relatedNodeId, repo, or title.' },
+      };
+    }
+
+    const result = await runRatCorePython(
+      script,
+      {
+        key,
+        action,
+        hasMetaUpdate,
+        visibility: rawVis,
+        workStatus: rawWs,
+        relatedNodeId,
+        clearRelated,
+        repo,
+        title,
+      },
+      6000
+    );
+    if (!result.ok) {
+      return { status: 503, payload: { ok: false, error: result.reason } };
+    }
+    return { status: 200, payload: result.data as Record<string, unknown> };
+  };
+
+  app.post('/api/rat/archive/state', async (req, res) => {
+    const out = await handleArchiveMutation(req.body);
+    res.status(out.status).json(out.payload);
+  });
+
+  app.post('/api/rat/archive/bin', async (req, res) => {
+    const out = await handleArchiveMutation(req.body, 'bin');
+    res.status(out.status).json(out.payload);
+  });
+
+  app.post('/api/rat/archive/unbin', async (req, res) => {
+    const out = await handleArchiveMutation(req.body, 'unbin');
+    res.status(out.status).json(out.payload);
+  });
+
+  // Load real terminal chat turns + latest diff for a node inside Work Graph (0 tokens).
+  app.get('/api/rat/chat', async (req, res) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
+    const chatId = typeof req.query.chatId === 'string' ? req.query.chatId.slice(0, 128) : '';
+    if (!chatId) {
+      res.status(400).json({ available: false, reason: 'chatId is required.', messages: [] });
+      return;
+    }
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.ask import hide_ask',
+      'from rat.board import extra_session_dirs_for_repo, find_project, load_turns_in_session_dir, repo_member_dirs',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'from rat.worktree import read_diff',
+      'inp = json.loads(sys.stdin.read() or "{}")',
+      'wanted = str(inp.get("project") or "")',
+      'cid = str(inp.get("chatId") or "")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None:',
+      '    print(json.dumps({"available": False, "reason": "Project not found.", "messages": []}))',
+      '    raise SystemExit(0)',
+      'main_root, members = repo_member_dirs(found, state)',
+      'turns = []',
+      'for mdir in members:',
+      '    if mdir.is_dir():',
+      '        ts = store.load_turns(mdir, chat_id=cid, limit=40)',
+      '        if ts:',
+      '            turns = ts',
+      '            break',
+      'if not turns:',
+      '    for sdir in extra_session_dirs_for_repo(store, main_root, members):',
+      '        ts = load_turns_in_session_dir(sdir, cid, limit=40)',
+      '        if ts:',
+      '            turns = ts',
+      '            break',
+      'raw_base = cfg.raw_dir.resolve()',
+      'def _resolve_turn_diff(t):',
+      '    d = t.diff or ""',
+      '    if "[diff cut: whole diff in " in d:',
+      '        idx = d.rfind("[diff cut: whole diff in ")',
+      '        pstr = d[idx + len("[diff cut: whole diff in "):].rstrip("]\\r\\n ")',
+      '        pp = Path(pstr).resolve() if pstr else None',
+      '        if pp and str(pp).startswith(str(raw_base) + "/") and pp.is_file():',
+      '            try:',
+      '                return pp.read_text(encoding="utf-8", errors="ignore")',
+      '            except OSError:',
+      '                pass',
+      '    return d',
+      'msgs = []',
+      'resolved_diffs = []',
+      'for idx, t in enumerate(turns):',
+      '    if t.prompt:',
+      '        msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "content": t.prompt[:12000], "timestamp": t.timestamp})',
+      '    resp_body, _ = hide_ask(t.response or "")',
+      '    tdiff = _resolve_turn_diff(t)',
+      '    if tdiff.strip():',
+      '        resolved_diffs.append(tdiff)',
+      '    if resp_body or tdiff:',
+      '        msgs.append({',
+      '            "id": f"{cid}-a-{idx}",',
+      '            "role": "assistant",',
+      '            "content": resp_body[:16000],',
+      '            "agent": t.agent or "claude",',
+      '            "model": t.model or "",',
+      '            "diff": tdiff[:40000],',
+      '            "tokens": t.tokens,',
+      '            "checkPassed": t.check_passed,',
+      '            "verdict": t.verdict,',
+      '            "timestamp": t.timestamp,',
+      '        })',
+      'latest_diff = resolved_diffs[-1] if resolved_diffs else ""',
+      'print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000]}, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { project, chatId }, 8000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, messages: [], latestDiff: '' });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // Opt-in AI Assist for Work Graph (split, simplify, handoff). Only runs when the user clicks a button.
+  // Prefers cheap local Ollama or configured Gemini key; falls back cleanly to 0-token local rules.
+  app.post('/api/rat/assist', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      mode?: unknown;
+      title?: unknown;
+      text?: unknown;
+      nodes?: unknown;
+      files?: unknown;
+    };
+    const mode = body.mode === 'split' || body.mode === 'simplify' || body.mode === 'handoff' ? body.mode : '';
+    if (!mode) {
+      res.status(400).json({ ok: false, error: 'mode must be split, simplify, or handoff.' });
+      return;
+    }
+
+    const title = typeof body.title === 'string' ? body.title.slice(0, 200) : '';
+    const text = typeof body.text === 'string' ? body.text.slice(0, 6000) : '';
+    const files = Array.isArray(body.files)
+      ? body.files.filter((f): f is string => typeof f === 'string').slice(0, 12)
+      : [];
+    const nodes = Array.isArray(body.nodes)
+      ? body.nodes
+          .slice(0, 24)
+          .map((n) => {
+            const o = (n ?? {}) as Record<string, unknown>;
+            return {
+              id: String(o.id || ''),
+              title: String(o.title || '').slice(0, 160),
+              summary: String(o.summary || '').slice(0, 400),
+            };
+          })
+          .filter((n) => n.id)
+      : [];
+
+    const geminiKey = getGeminiApiKey();
+    const askLlm = async (prompt: string): Promise<{ text: string; engine: string } | null> => {
+      // 1. Try local Ollama first (0 cloud quota!)
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 8000);
+        const r = await fetch('http://127.0.0.1:11434/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false, format: 'json' }),
+          signal: ctl.signal,
+        });
+        clearTimeout(t);
+        if (r.ok) {
+          const data = (await r.json()) as { response?: string };
+          if (data.response && data.response.trim()) return { text: data.response.trim(), engine: 'ollama' };
+        }
+      } catch {
+        // Ollama not running or model missing — fall through
+      }
+
+      // 2. Try cheap Gemini flash when API key is configured
+      if (geminiKey) {
+        try {
+          const { getAiClient } = await import('./gemini.ts');
+          const ai = getAiClient();
+          const resp = await ai.models.generateContent({
+            model: MODEL,
+            contents: prompt,
+            config: { responseMimeType: 'application/json' },
+          });
+          const out = resp.text?.trim();
+          if (out) return { text: out, engine: MODEL };
+        } catch {
+          // Fall back cleanly to deterministic local result
+        }
+      }
+      return null;
+    };
+
+    try {
+      if (mode === 'split') {
+        const llm = await askLlm(
+          `Break this software task into 2 to 4 concrete, independent child subtasks. Return ONLY JSON: {"subtasks":[{"title":"max 6 words","prompt":"clear actionable prompt"}]}.\nTask: ${title}\nDetails: ${text}\nFiles: ${files.join(', ')}`
+        );
+        if (llm) {
+          const parsed = JSON.parse(llm.text) as { subtasks?: Array<{ title?: string; prompt?: string }> };
+          const subtasks = (parsed.subtasks ?? [])
+            .filter((s) => s && typeof s.title === 'string' && typeof s.prompt === 'string')
+            .slice(0, 5)
+            .map((s) => ({ title: s.title!.trim().slice(0, 54), prompt: s.prompt!.trim() }));
+          if (subtasks.length >= 2) {
+            res.json({ ok: true, engine: llm.engine, subtasks });
+            return;
+          }
+        }
+        // Deterministic 0-token fallback
+        const lines = text
+          .split(/\n+/)
+          .map((l) => l.replace(/^[-*•\d.)]+\s*/, '').trim())
+          .filter((l) => l.length >= 8);
+        const fallback =
+          lines.length >= 2
+            ? lines.slice(0, 4).map((l) => ({ title: l.slice(0, 48), prompt: l }))
+            : [
+                { title: `Core: ${title}`.slice(0, 48), prompt: `Implement the core change for: ${title}. ${text}`.trim() },
+                { title: `Tests: ${title}`.slice(0, 48), prompt: `Add targeted tests and verify: ${title}.` },
+              ];
+        res.json({ ok: true, engine: 'local', subtasks: fallback });
+        return;
+      }
+
+      if (mode === 'simplify') {
+        const llm = await askLlm(
+          `Shorten each task title to 3-6 plain words and summary to 1 concise sentence. Return ONLY JSON: {"updates":[{"id":"...","title":"...","summary":"..."}]}.\nItems: ${JSON.stringify(nodes)}`
+        );
+        if (llm) {
+          const parsed = JSON.parse(llm.text) as { updates?: Array<{ id?: string; title?: string; summary?: string }> };
+          const updates = (parsed.updates ?? []).filter(
+            (u) => u && typeof u.id === 'string' && (typeof u.title === 'string' || typeof u.summary === 'string')
+          );
+          if (updates.length > 0) {
+            res.json({ ok: true, engine: llm.engine, updates });
+            return;
+          }
+        }
+        const updates = nodes.map((n) => ({
+          id: n.id,
+          title: n.title.replace(/^\[pasted[^\]]*\]\s*/i, '').split(/\s+/).slice(0, 6).join(' '),
+          summary: n.summary.split(/(?<=[.!?])\s+/)[0]?.slice(0, 160) || n.summary.slice(0, 160),
+        }));
+        res.json({ ok: true, engine: 'local', updates });
+        return;
+      }
+
+      // mode === 'handoff'
+      const llm = await askLlm(
+        `Write a crisp 3-line handoff note (Done / Left / Watch out) for the next fresh agent session. Return ONLY JSON: {"handoff":"..."}.\nTask: ${title}\nContext: ${text}\nFiles: ${files.join(', ')}`
+      );
+      if (llm) {
+        const parsed = JSON.parse(llm.text) as { handoff?: string };
+        if (parsed.handoff && parsed.handoff.trim()) {
+          res.json({ ok: true, engine: llm.engine, handoff: parsed.handoff.trim() });
+          return;
+        }
+      }
+      const handoff = [
+        `Done: ${title}`,
+        `Context: ${text.split(/\n+/)[0]?.slice(0, 180) || 'Continuing from parent checkpoint.'}`,
+        files.length ? `Watch files: ${files.slice(0, 5).join(', ')}` : 'Watch: verify with project check.',
+      ].join('\n');
+      res.json({ ok: true, engine: 'local', handoff });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Assist failed' });
+    }
   });
 
   // 6. Answer a blocked needs_you question on a saved /tree run
