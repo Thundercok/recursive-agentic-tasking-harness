@@ -17,6 +17,9 @@ from rat.vitals import inspect_claude_session, is_correction
     "Show a 'try again' button when upload fails",
     "Hãy sửa lại tiêu đề trang chủ cho đẹp hơn",
     "Không dùng thư viện ngoài nhé",
+    "try again",  # alone it asks for the same run again, after a crash or a used-up limit
+    "Try again.",
+    "ok, try again please",
 ])
 def test_ordinary_requests_are_not_corrections(text: str) -> None:
     assert is_correction(text) is False
@@ -28,6 +31,7 @@ def test_ordinary_requests_are_not_corrections(text: str) -> None:
     "Cảm ơn nhưng van sai roi",
     "Không đúng đâu, sửa lại",
     "That's wrong, try again",
+    "still red, try again",
     "not what i'd want",
     "you broke the build",
     "I said use tabs",

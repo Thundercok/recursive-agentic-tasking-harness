@@ -108,9 +108,15 @@ def estimate_tokens(text: str) -> int:
     return total
 
 
+# Said alone it means "run it again": in the user's own chats it nearly always follows a crash or a used-up limit.
+_ONLY_RETRY = re.compile(r"\W*(?:(?:ok|okay|yes|please|pls)\W+)*try again(?:\W+(?:please|pls|now))*\W*")
+
+
 def is_correction(text: str) -> bool:
     """Return True if the user is telling the assistant its previous answer was wrong."""
     low = unicodedata.normalize("NFC", text).lower().replace("’", "'")
+    if _ONLY_RETRY.fullmatch(low):
+        return False
     # Plain (accent-free) phrases are matched on the text as typed, so "không dùng" never reads as "khong dung".
     return bool(_EN_RE.search(low) or _VI_ACCENTED_RE.search(low) or _VI_PLAIN_RE.search(low))
 
