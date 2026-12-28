@@ -2528,10 +2528,16 @@ export function WorkGraphWorkspace({
     return fallbackProjectMap;
   }, [activeRepo.repoId, fallbackProjectMap, projectMapByRepo]);
 
+  const projectMapInFlightRef = useRef<Set<string>>(new Set());
+  const projectMapCacheRef = useRef<Record<string, ProjectMapPayload>>({});
+  projectMapCacheRef.current = projectMapByRepo;
+
   const fetchProjectMap = useCallback(
     async (repoId: string, force = false) => {
       if (!liveAvailable) return;
-      if (!force && projectMapByRepo[repoId]?.source === 'live') return;
+      if (projectMapInFlightRef.current.has(repoId)) return;
+      if (!force && projectMapCacheRef.current[repoId]) return;
+      projectMapInFlightRef.current.add(repoId);
       setProjectMapLoading(true);
       try {
         const res = await apiFetch(
@@ -2546,10 +2552,11 @@ export function WorkGraphWorkspace({
       } catch {
         // Offline / sample fallback stays active seamlessly
       } finally {
+        projectMapInFlightRef.current.delete(repoId);
         setProjectMapLoading(false);
       }
     },
-    [liveAvailable, projectMapByRepo]
+    [liveAvailable]
   );
 
   // Zero-token Project Map scan only when user opens Project Map or Quick Switcher in live mode
@@ -3479,7 +3486,7 @@ export function WorkGraphWorkspace({
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center"
           >
-            <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-[2px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
+            <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
               <button
                 type="button"
                 data-testid="canvas-fit-btn"
@@ -3679,10 +3686,10 @@ export function WorkGraphWorkspace({
                 : ''
             }`}
           >
-            {/* SVG Cubic Bezier Edge Layer Underneath Nodes */}
+            {/* SVG Cubic Bezier Edge Layer Underneath Nodes (tight bounds to avoid 48M px Retina GPU raster) */}
             <svg
-              width={Math.max(4000, layout.bounds.maxX + 1200)}
-              height={Math.max(3000, layout.bounds.maxY + 1200)}
+              width={Math.max(800, Math.round(layout.bounds.maxX - Math.min(0, layout.bounds.minX) + 320))}
+              height={Math.max(600, Math.round(layout.bounds.maxY - Math.min(0, layout.bounds.minY) + 320))}
               className="pointer-events-none absolute top-0 left-0 overflow-visible"
               aria-hidden="true"
             >
