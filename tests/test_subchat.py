@@ -69,10 +69,14 @@ def test_sub_command_starts_subchat_with_task_only(tmp_path, monkeypatch):
     assert "Job: run the tests" in prompt and "[SUBCHAT]" in prompt
     assert cfg.agent == "claude" and cfg.model == "opus" and cfg.effort == "low"
 
-    # /sub from inside a subchat goes to the top parent (one level deep).
+    # /sub from inside a subchat goes under it, down to the third level.
     ctx.chat_id = cid
     _cmd_sub("/sub second job", ctx)
-    assert subchat.parent_of(store, proj, submitted[-1][0]) == "c-main"
+    deepest = submitted[-1][0]
+    assert subchat.parent_of(store, proj, deepest) == cid
+    ctx.chat_id = deepest
+    _cmd_sub("/sub third job", ctx)
+    assert subchat.parent_of(store, proj, submitted[-1][0]) == cid
 
 
 def test_sub_prefers_cheap_lane_when_agy_installed(tmp_path, monkeypatch):

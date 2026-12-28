@@ -165,7 +165,7 @@ def prepare_turn_context(
     base_ctx = chat_health.last_tokens
     session_state = store.get_session_state(workdir, chat_id=chat_id)
     ledger_state_block = render_state_block(session_state, workdir.name)
-    parent_id = subchat.parent_of(store, workdir, chat_id)
+    parent_id = subchat.notes_from(store, workdir, chat_id)
     if parent_id:
         # A subchat sees its parent's project notes, never the parent's conversation.
         parent_state = store.get_session_state(workdir, chat_id=parent_id)
@@ -218,9 +218,9 @@ def prepare_turn_context(
     if glob_instructions:
         proj_instructions = f"{glob_instructions}\n\n{proj_instructions}".strip()
     if not lean and mode == "build":
-        from rat import jobs
-
-        hint = jobs.prompt_hint()  # how to hand off a long command; empty outside a chat turn
+        from rat import children, jobs
+        # How to hand off a long command and parts of the job; empty outside a chat turn.
+        hint = "\n\n".join(filter(None, (jobs.prompt_hint(), children.prompt_hint(store, workdir, chat_id))))
         if hint:
             proj_instructions = f"{proj_instructions.strip()}\n\n{hint}" if proj_instructions.strip() else hint
     dedup_history_saved = 0

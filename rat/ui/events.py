@@ -20,6 +20,7 @@ from rat.engine import WakeupEngine, _plain_stdout_fallback
 from rat.runtime import (
     AutoContinueEvent,
     ExecutionManager,
+    ChatNote,
     JobEvent,
     ParagraphEvent,
     RouteEvent,
@@ -30,6 +31,8 @@ from rat.runtime import (
     TurnFinishedEvent,
     TurnStartedEvent,
 )
+from rat.children import by_agent
+from rat.subchat import load_links
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask, reply_preview
 from rat.order import offers_order
 from rat.session import SessionManager, session_key
@@ -245,6 +248,12 @@ class ShellEventView:
                 if is_active:
                     write_fn(line)
 
+            elif isinstance(ev, ChatNote):
+                line = f"\n  {C_MUTED}{ev.text}{RESET}"
+                self._record(ev.session_key, line)
+                if is_active:
+                    write_fn(line)
+
             elif isinstance(ev, TaskEvent):
                 tasks = self.__dict__.setdefault("task_activity", {}).setdefault(ev.session_key, {})
                 tasks[ev.goal] = ev
@@ -338,6 +347,8 @@ class ShellEventView:
                     if not ev.cancelled and not self.engine.store.is_archived(ev.project_dir, ev.chat_id):
                         label = f"{ev.project_dir.name}/{ev.title[:28]}"
                         kind = _finish_kind(ev, asks=ev.session_key in self.pending_ask)
+                        if kind == "done" and by_agent(load_links(self.engine.store, ev.project_dir).get(ev.chat_id)):
+                            continue  # its result goes to the chat that opened it, not to the user
                         self.sessions.mark_unread(ev.project_dir, ev.chat_id, True, label=label, kind=kind)
                         self.unread_finished[ev.session_key] = ev
                         tag = "failed" if ev.error else "ready"

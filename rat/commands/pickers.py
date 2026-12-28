@@ -183,13 +183,19 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
     (list_all_sessions sorts them). `by_key` is filled with each row's SessionSummary."""
     import shutil
 
+    from rat.subchat import ancestors, load_links
     from rat.ui.blocks import _fit_plain
     from rat.ui.theme import _vis_len
 
     cur_skey = session_key(ctx.cwd, ctx.chat_id)
     room = min(shutil.get_terminal_size((80, 24)).columns, 100) - 5  # the list draws 4 columns before each row
     items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
+    links: dict[Path, dict[str, dict]] = {}
     for s in ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses()):
+        if s.project_dir not in links:
+            links[s.project_dir] = load_links(ctx.engine.store, s.project_dir)
+        link = links[s.project_dir].get(s.chat_id, {})
+        pad = "  " * len(ancestors(links[s.project_dir], s.chat_id))
         if by_key is not None:
             by_key[s.session_key] = s
         mark = "▸ " if s.session_key == cur_skey else "  "
@@ -198,11 +204,13 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
         last = s.last_line or ("(no reply yet)" if s.status != "working" else (s.live_detail or "working…"))
         if s.queued_count:
             last = f"{s.queued_count} queued · {last}"
-        used = 2 + 7 + 3 + _vis_len(proj) + 3 + _vis_len(title) + 3
+        if link.get("status") == "waiting" and s.status != "working":
+            last = "waits its turn"
+        used = 2 + 7 + 3 + _vis_len(proj) + 3 + len(pad) + _vis_len(title) + 3
         last = _fit_plain(" ".join(last.split()), max(8, room - used))
         items.append((
             s.session_key,
-            f"{mark}{_STATUS_WORD[s.status]}{s.status:<7}{RESET}{C_MUTED} · {proj} / {RESET}{title}"
+            f"{mark}{_STATUS_WORD[s.status]}{s.status:<7}{RESET}{C_MUTED} · {proj} / {RESET}{pad}{title}"
             f"{C_MUTED} · {last}{RESET}",
         ))
     arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)

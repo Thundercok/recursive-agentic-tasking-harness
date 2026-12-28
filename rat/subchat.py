@@ -121,6 +121,23 @@ def create_brainstorm_chat(store, project_dir: Path, parent_id: str, topic: str)
     return bid
 
 
+def ancestors(links: dict[str, dict], chat_id: str) -> list[str]:
+    """The chat above this one, the one above that, up to the chat the user types in."""
+    out: list[str] = []
+    while (above := str(links.get(chat_id, {}).get("parent") or "")) and above not in out:
+        out.append(above)
+        chat_id = above
+    return out
+
+
+def notes_from(store, project_dir: Path, chat_id: str) -> str | None:
+    """The nearest chat above with project notes: a grandchild needs those of the chat the user types in."""
+    links = load_links(store, project_dir)
+    if links.get(chat_id, {}).get("kind") == "brainstorm":
+        return None
+    return next((c for c in ancestors(links, chat_id) if not store.get_session_state(project_dir, chat_id=c).is_empty()), None)
+
+
 def set_status(store, project_dir: Path, sub_id: str, status: str) -> None:
     with file_lock(_links_file(store, project_dir)):
         links = load_links(store, project_dir)
