@@ -491,6 +491,79 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  // Live quota sync for both Antigravity (`agy -p /usage`) and Claude (`claude -p ok`), returning fresh turns left.
+  app.post('/api/rat/vitals/sync', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'from rat.agy_usage import sync_claude_to_store, sync_to_store',
+      'from rat.turns_left import turns_left',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'synced = {}',
+      'errors = {}',
+      'try:',
+      '    synced.update({k: list(v) for k, v in sync_to_store(store, timeout=20.0).items()})',
+      'except Exception as exc:',
+      '    errors["agy"] = str(exc) or type(exc).__name__',
+      'try:',
+      '    c_res = sync_claude_to_store(store, timeout=30.0)',
+      '    if c_res is not None:',
+      '        synced["claude"] = list(c_res)',
+      'except Exception as exc:',
+      '    errors["claude"] = str(exc) or type(exc).__name__',
+      'print(json.dumps({"available": True, "synced": synced, "syncError": errors or None, "usage": turns_left(store, cfg)}))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 40000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, usage: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // Save a pasted/dropped image from the Web Desk dock into RAT's images folder (reuses `rat.images.keep`).
+  app.post('/api/rat/images', async (req, res) => {
+    const body = (req.body ?? {}) as { dataUrl?: unknown; filename?: unknown };
+    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+    const match = /^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ ok: false, error: 'Unsupported or missing image data URL.' });
+      return;
+    }
+    const rawExt = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const b64 = match[2].replace(/\s+/g, '');
+    if (b64.length > 14_000_000) {
+      res.status(413).json({ ok: false, error: 'Image is too large (max 10 MB).' });
+      return;
+    }
+    const script = [
+      'import base64, json, sys, tempfile',
+      'from pathlib import Path',
+      'from rat.config import load_config',
+      'from rat.images import keep',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'ext = str(payload.get("ext") or "png")',
+      'data = base64.b64decode(str(payload.get("b64") or ""))',
+      'cfg = load_config()',
+      'with tempfile.TemporaryDirectory() as tmp:',
+      '    src = Path(tmp) / f"upload.{ext}"',
+      '    src.write_bytes(data)',
+      '    kept = keep(src, cfg.state_dir / "images")',
+      'if kept is None:',
+      '    print(json.dumps({"ok": False, "error": "Image could not be validated."}))',
+      'else:',
+      '    print(json.dumps({"ok": True, "path": str(kept), "name": kept.name}))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { ext: rawExt, b64 }, 10000);
+    if (!result.ok) {
+      res.status(500).json({ ok: false, error: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
   // Live read-only archive over Claude Code chats, Antigravity transcripts, RAT state logs, and repo docs.
   const parseQueryFiles = (raw: unknown): string[] => {
     if (Array.isArray(raw)) {
@@ -792,6 +865,133 @@ export function registerRatCoreDiagnosticsRoutes(
   app.post('/api/rat/archive/unbin', async (req, res) => {
     const out = await handleArchiveMutation(req.body, 'unbin');
     res.status(out.status).json(out.payload);
+  });
+
+  // Permanent delete for a harness conversation (Antigravity, Claude Code, or RAT state). Requires confirm: true.
+  app.post('/api/rat/archive/delete', async (req, res) => {
+    const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown };
+    if (body.confirm !== true) {
+      res.status(400).json({ ok: false, error: 'Deletion requires confirm: true.' });
+      return;
+    }
+    const key = typeof body.key === 'string' ? body.key.trim() : '';
+    const sep = key.indexOf(':');
+    if (sep <= 0) {
+      res.status(400).json({ ok: false, error: 'Valid archive key (<source>:<id>) is required.' });
+      return;
+    }
+    const source = key.slice(0, sep);
+    const entryId = key.slice(sep + 1);
+    if (source !== 'claude' && source !== 'antigravity' && source !== 'rat_state') {
+      res.status(400).json({ ok: false, error: `Refusing to delete source "${source}".` });
+      return;
+    }
+    const script = [
+      'import json, shutil, sys',
+      'from pathlib import Path',
+      'from rat.archive import _resolve_entry_path, _root_for, bin_entry, default_roots',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'source = str(payload.get("source") or "")',
+      'entry_id = str(payload.get("entryId") or "")',
+      'roots = default_roots()',
+      'root = _root_for(source, roots).resolve()',
+      'target = _resolve_entry_path(source, entry_id, roots).resolve()',
+      'try:',
+      '    target.relative_to(root)',
+      'except ValueError:',
+      '    print(json.dumps({"ok": False, "error": "Target escapes allowed harness root."}))',
+      '    sys.exit(0)',
+      'if not target.exists():',
+      '    print(json.dumps({"ok": False, "error": "Conversation not found on disk."}))',
+      '    sys.exit(0)',
+      '# For Antigravity brain transcripts, delete the whole conversation folder under brain/.',
+      'if source == "antigravity":',
+      '    conv_dir = root / entry_id.split("/", 1)[0]',
+      '    if conv_dir.is_dir() and conv_dir.resolve() != root:',
+      '        shutil.rmtree(conv_dir)',
+      '        deleted = str(conv_dir)',
+      '    else:',
+      '        target.unlink()',
+      '        deleted = str(target)',
+      'elif target.is_dir():',
+      '    shutil.rmtree(target)',
+      '    deleted = str(target)',
+      'else:',
+      '    target.unlink()',
+      '    deleted = str(target)',
+      'try:',
+      '    bin_entry(f"{source}:{entry_id}", roots=roots)',
+      'except Exception:',
+      '    pass',
+      'print(json.dumps({"ok": True, "deleted": deleted}))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { source, entryId }, 10000);
+    if (!result.ok) {
+      res.status(503).json({ ok: false, error: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // Server-side metadata for Desk chat titles, pinned chats, pinned plates, and hidden plates.
+  app.get('/api/rat/chat/meta', async (_req, res) => {
+    const script = [
+      'import json',
+      'from rat.config import load_config',
+      'p = load_config().state_dir / "desk_meta.json"',
+      'if not p.is_file():',
+      '    print(json.dumps({"titles": {}, "pinnedChats": [], "pinnedPlates": [], "hiddenPlates": []}))',
+      'else:',
+      '    try:',
+      '        d = json.loads(p.read_text(encoding="utf-8"))',
+      '    except Exception:',
+      '        d = {}',
+      '    print(json.dumps({',
+      '        "titles": d.get("titles") if isinstance(d.get("titles"), dict) else {},',
+      '        "pinnedChats": d.get("pinnedChats") if isinstance(d.get("pinnedChats"), list) else [],',
+      '        "pinnedPlates": d.get("pinnedPlates") if isinstance(d.get("pinnedPlates"), list) else [],',
+      '        "hiddenPlates": d.get("hiddenPlates") if isinstance(d.get("hiddenPlates"), list) else [],',
+      '    }))',
+    ].join('\n');
+    const result = await runRatCorePython(script, {}, 6000);
+    if (!result.ok) {
+      res.json({ titles: {}, pinnedChats: [], pinnedPlates: [], hiddenPlates: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  app.post('/api/rat/chat/meta', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      titles?: Record<string, string>;
+      pinnedChats?: string[];
+      pinnedPlates?: string[];
+      hiddenPlates?: string[];
+    };
+    const script = [
+      'import json, sys',
+      'from rat.config import load_config',
+      'from rat.store import atomic_write_json',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'p = load_config().state_dir / "desk_meta.json"',
+      'cur = {}',
+      'if p.is_file():',
+      '    try:',
+      '        cur = json.loads(p.read_text(encoding="utf-8")) or {}',
+      '    except Exception:',
+      '        cur = {}',
+      'for k in ("titles", "pinnedChats", "pinnedPlates", "hiddenPlates"):',
+      '    if k in payload and payload[k] is not None:',
+      '        cur[k] = payload[k]',
+      'atomic_write_json(p, cur)',
+      'print(json.dumps({"ok": True, **cur}))',
+    ].join('\n');
+    const result = await runRatCorePython(script, body, 6000);
+    if (!result.ok) {
+      res.status(503).json({ ok: false, error: result.reason });
+      return;
+    }
+    res.json(result.data);
   });
 
   // Load real terminal chat turns + latest diff for a node inside Work Graph (0 tokens).

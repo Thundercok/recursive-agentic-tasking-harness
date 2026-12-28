@@ -28,18 +28,28 @@ _LAST_ATTEMPT_TS = 0.0
 
 
 def parse_reset_time(text: str | None) -> int | None:
-    """Epoch seconds for a reset column like "2026-12-13 11:02 +07"; None when absent or in another format."""
-    m = _RESET.match((text or "").strip())
-    if not m:
+    """Epoch seconds for a reset column like "2026-12-13 11:02 +07" or ISO-8601 "2027-01-03T04:02:53Z"; None when absent."""
+    raw = (text or "").strip()
+    if not raw:
         return None
-    year, month, day, hour, minute, sign, off_h, off_m = m.groups()
-    offset = timedelta(hours=int(off_h), minutes=int(off_m or 0))
+    m = _RESET.match(raw)
+    if m:
+        year, month, day, hour, minute, sign, off_h, off_m = m.groups()
+        offset = timedelta(hours=int(off_h), minutes=int(off_m or 0))
+        try:
+            local = datetime(int(year), int(month), int(day), int(hour), int(minute),
+                             tzinfo=timezone(-offset if sign == "-" else offset))
+        except ValueError:
+            return None
+        return int(local.timestamp())
     try:
-        local = datetime(int(year), int(month), int(day), int(hour), int(minute),
-                         tzinfo=timezone(-offset if sign == "-" else offset))
+        iso = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            return None
+        return int(dt.timestamp())
     except ValueError:
         return None
-    return int(local.timestamp())
 
 
 def parse_usage(text: str) -> dict[str, dict[str, int | None]]:

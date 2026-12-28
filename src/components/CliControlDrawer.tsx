@@ -110,6 +110,7 @@ interface CliControlDrawerProps {
   onChangeModel: (model: string) => void;
   onRunSlashCommand: (rawCmd: string) => Promise<void> | void;
   onLaunchRace: (laneA: CliLane, laneB: CliLane, prompt: string) => void;
+  onUntangle?: () => void;
 }
 
 function fmtNum(n: number | null | undefined): string {
@@ -133,6 +134,7 @@ export function CliControlDrawer({
   onChangeModel,
   onRunSlashCommand,
   onLaunchRace,
+  onUntangle,
 }: CliControlDrawerProps) {
   const [tab, setTab] = useState<CliDrawerTab>(initialTab);
   const [status, setStatus] = useState<CliStatusSnapshot | null>(null);
@@ -209,34 +211,38 @@ export function CliControlDrawer({
       className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[540px] flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-12px_0_32px_rgba(20,20,19,0.12)]"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+      <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
-            <span className="text-[var(--ink)] font-medium">RAT CLI</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeMode}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeLane}</span>
-            <span aria-hidden="true">·</span>
-            <span>effort:{activeEffort}</span>
-          </div>
-          <h2 className="mt-0.5 font-editorial text-[19px] font-normal tracking-[-0.01em] text-[var(--ink)]">
-            CLI Controls &amp; Diagnostics
+          <h2 className="font-editorial text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            Controls
           </h2>
         </div>
         <div className="flex items-center gap-1.5">
+          {onUntangle && (
+            <button
+              type="button"
+              data-testid="cli-untangle-btn"
+              onClick={() => {
+                onClose();
+                onUntangle();
+              }}
+              className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+            >
+              Untangle graph
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void refreshState()}
             disabled={loading}
-            className="rounded-[6px] border border-[var(--border)] px-2 py-1 font-mono text-[11px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
+            className="rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
           >
-            {loading ? '…' : 'Refresh'}
+            {loading ? '…' : '↻'}
           </button>
           <button
             type="button"
             data-testid="cli-drawer-close"
-            aria-label="Close CLI Control Center"
+            aria-label="Close Controls"
             onClick={onClose}
             className="rounded-[6px] px-2 py-1 text-[16px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
           >
@@ -249,10 +255,10 @@ export function CliControlDrawer({
       <div className="flex items-center gap-1 border-b border-[var(--border)] bg-[var(--bg-subtle)]/60 px-4 py-2">
         {(
           [
-            { id: 'session', label: 'Session & Diet' },
-            { id: 'routing', label: 'Routing & Race' },
-            { id: 'diagnostics', label: 'Quotas & Env' },
-            { id: 'console', label: 'Slash Console' },
+            { id: 'session', label: 'Session' },
+            { id: 'routing', label: 'Models & Race' },
+            { id: 'diagnostics', label: 'Status' },
+            { id: 'console', label: 'Console' },
           ] as const
         ).map((item) => (
           <button

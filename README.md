@@ -1,148 +1,279 @@
-# RAT: Recursive Agentic Tasking
+# RAT — Recursive Agentic Tasking
 
-RAT takes a prompt, picks an agent CLI for it, runs the task and verifies the result. In the shell, when the project check you set with `/check <command>` fails after a turn, the agent gets one more turn to fix it.
-A task can spawn sub-tasks.
+**One local-first harness to route, run, verify, and track coding-agent CLIs across all your repos.**
 
-- **Route.** Fixed rules pick the lane (`RAT_ORDER`, quota floors, lane health). A Thompson-sampling bandit (`rat/learned_router.py`) learns from every turn but by default only logs the lane it would have picked (`shadow`); it routes only after `rat router learned` or `RAT_ROUTER=learned`.
-- **Run.** Adapters for Claude Code, Antigravity and Ollama (routed automatically) and the Gemini CLI (pin it with `--agent gemini`). Codex is a placeholder and cannot run tasks yet. In a git repo, agents can race in parallel worktrees.
-- **Verify.** A rule-based verifier (`rat/verifier.py`) checks the agent's claims against its raw output and the git diff: a test-pass claim needs a passing test run in the log, a named file must be in the diff, a cited number must appear in the log. `verified` means nothing was contradicted, not that tests ran; tests gate a result only when you set a project check (`/check <command>`, shell turns only). In a race, the best-scored verdict wins.
-- **Track.** Chats are kept per project; quota readings, the run log and the router's stats are kept once for all projects.
+RAT takes a task, picks an agent lane (`agy`, `claude`, `ollama`, or pinned `gemini`), executes it with automatic isolation and token guards, checks the result against real tests and rules, and remembers every chat, cost, and quota reading in one place.
 
-Two front ends share the same Python package `rat`:
+- **Verified by code, not vibes.** Every build turn walks a deterministic turn graph (`rat/flow.py`): rule check → project check → proof on the old code → bounded automatic fix.
+- **Built for multi-project chaos.** Detached turn hosts survive `/reload` and crashes; `^O` sorts every chat across repos by *what needs you*; cross-chat search reaches RAT, Claude Code, and Antigravity.
+- **Token-frugal by default.** Disk-backed resume deduplication, a Claude `PreToolUse` context-bomb shield, automatic thread rotation, `0`-token next-action Enter, and local Ollama triage.
+- **Three front ends, one Python core (`rat`).** Use it in your terminal, in the Web Desk (desktop or phone PWA over Tailscale), or as a native macOS app.
 
-| Front end | Start |
-|---|---|
-| Terminal shell | `uv sync`, `tools/install_rat.sh`, then `rat` (see [Install](#install)) |
-| Web Desk (React + Express) | `bun install && bun run dev`, then open http://127.0.0.1:3000 (see [Web Desk](#web-desk)) |
+```text
+  prompt ──► route ──► do ──► rules ──► check ──► prove ──► proven ✓
+                       │        │         │         │
+                       ▼        ▼         ▼         ▼
+                    continue   fix      fix     add_test
+```
+
+---
+
+## Ways to Run RAT
+
+| Front end | Start | Best for |
+| :--- | :--- | :--- |
+| **Terminal shell** | `uv sync && tools/install_rat.sh && rat` | Daily keyboard-driven work across repos, live streaming, `^O` inbox |
+| **Web Desk (local)** | `bun install && bun run dev` → `http://127.0.0.1:3000` | Unified Work Graph & Project Map canvas, `/tree` live view, vitals, branch merge |
+| **macOS Desktop App** | `tools/build_desktop_app.sh` → `/Applications/RAT Desk.app` | One-click launch from Spotlight (`Cmd+Space`) or `rat-desk` |
+| **Mobile Web Desk (PWA)** | `tools/start_mobile.sh` (over Tailscale) | Checking runs, answering questions, and starting turns from your phone |
+
+---
+
+## Requirements & Supported Agent CLIs
+
+You need **Python 3.11+**, [uv](https://docs.astral.sh/uv/), and **git**. For the Web Desk / Desktop App, you also need **Bun** (or Node.js).
+
+RAT does **not** bundle any agent. Install at least one CLI below and sign in using its own docs:
+
+| Lane(s) | CLI on `PATH` | Routing | Notes |
+| :--- | :--- | :--- | :--- |
+| `agy-claude`, `agy-gemini`, `agy-orch`, `agy-cheap` | `agy` (Antigravity) | Auto | Quota-tracked; supports warm sessions |
+| `claude` | `claude` (Claude Code) | Auto | Default unpinned model is `haiku`; live steering via `stream-json`; `PreToolUse` context guard |
+| `ollama` | `ollama` | Auto | Local, `0` quota; pull first: `ollama pull qwen3:4b-instruct` |
+| `gemini` | `gemini` (Gemini CLI) | Manual pin | Needs `GEMINI_API_KEY`; use `rat run --agent gemini ...` |
+| `codex` | `codex` | — | Placeholder adapter, not implemented yet |
+
+Default routing order (`RAT_ORDER`): `agy-claude,agy-gemini,agy-orch,claude,ollama`. A Thompson-sampling bandit (`rat/learned_router.py`) logs outcomes in `shadow` mode by default; turn it on with `rat router learned` (or `RAT_ROUTER=learned`).
+
+---
 
 ## Install
 
-You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/) and git.
-RAT does not bundle any agent: install at least one agent CLI and sign in to it the way its own docs say.
-
-| Lane(s) | CLI on PATH | Notes |
-|---|---|---|
-| `agy-claude`, `agy-gemini`, `agy-orch`, `agy-cheap` | `agy` (Antigravity) | routed automatically |
-| `claude` | `claude` (Claude Code) | routed automatically |
-| `ollama` | `ollama` | local, no quota; pull the model first: `ollama pull qwen3:4b-instruct` |
-| `gemini` | `gemini` (Gemini CLI) | not routed automatically; needs `GEMINI_API_KEY`; use `rat run --agent gemini ...` |
-| `codex` | `codex` | placeholder, not implemented |
-
-Then, from this checkout:
+From this checkout:
 
 ```sh
-uv sync                    # creates .venv with rat's packages; the installer needs it
-tools/install_rat.sh       # writes ~/.local/bin/rat (RAT_BIN_DIR changes where)
-rat status                 # which agent CLIs rat found, and where it will route
+uv sync                    # creates .venv with rat's Python dependencies
+tools/install_rat.sh       # installs launcher at ~/.local/bin/rat (override with RAT_BIN_DIR)
+rat status                 # verify detected CLIs, quota bars, and default route
 ```
 
-If `install_rat.sh` prints `add to PATH`, run the `export` line it shows (and add it to your shell's rc file).
-Without the launcher, run `uv run rat ...` (or `uv run python -m rat ...`) from the checkout instead of `rat ...`.
-To remove the launcher: `tools/install_rat.sh --uninstall` (see [Uninstall and reset](#uninstall-and-reset)).
+If `install_rat.sh` prints an `add to PATH` line, add it to your shell rc file. Without the launcher, run `uv run rat ...` (or `uv run python -m rat ...`) from the checkout.
 
-## Quick start
+---
+
+## Quick Start (CLI)
 
 ```sh
-rat                          # the interactive shell in the current folder (/? lists commands)
-rat -p myproject             # the shell in a project folder, or a project under ~/Documents/Github or ~/Projects
-rat "explain this repo"      # one task, answer printed (free text is `rat run ...`)
-rat -p myproject "add tests" # one task in that project
+rat                          # interactive shell in current folder (/help lists commands)
+rat -p myproject             # open shell in a project folder or known repo name
+rat "explain this repo"      # one-shot task (free text runs `rat run ...`)
+rat -p myproject "add tests" # one-shot task inside that project
 rat run --agent claude "fix the failing test"
-git diff | rat run "review this diff"   # piped stdin is added to the task
-rat history                  # recent runs and their verdicts
-rat job run -- <command>     # a long command that outlives the turn; rat job list shows exit codes and logs
-rat --help                   # every command; rat run --help for its options
+git diff | rat run "review this diff"    # piped stdin is appended to the task
+rat tree "refactor auth module"          # try directly; if check fails, plan & run leaves in parallel
+rat history                  # recent runs and verdicts
+rat vitals                   # context health across Claude Code + Antigravity sessions
+rat efficiency               # calls, tokens (actual vs estimated), retries, route reasons
+rat clean                    # preview old raw logs, backups, and cache_dedup files (--yes deletes)
+rat --help                   # full CLI reference
 ```
 
-Where a task runs:
+### Every CLI Subcommand
 
-- `rat run` inside a git repo works in a throwaway worktree (`.rat_worktrees/`), so your files do not change. When the agent changed something, rat prints the changed files, the command that applies them and the one that removes the worktree afterwards (the worktree has a detached HEAD, so no branch is left behind). Outside a git repo, or with `--no-worktree`, the agent edits the folder directly.
-- `rat run` does not run the project check or hooks; shell turns do.
-- `rat run` stops a task after `--timeout`; the message says so and how to give it longer.
-- In the shell, `/ps` lists working chats and the processes rat started.
-- In the shell, turns edit the project folder directly. One build turn at a time per repo: a second one waits in the queue and starts by itself. Turns that only read run at once, and `/bg <prompt>` runs beside the others in its own worktree.
-- When another chat changed a file this turn is about in the last 24 hours, or a file one import away from it, the agent is told in one line.
+| Command | What it does |
+| :--- | :--- |
+| `rat` / `rat shell` | Open the interactive terminal shell (default) |
+| `rat run [opts] "<task>"` | Run a one-shot routed or raced task (isolated worktree in git repos) |
+| `rat tree "<goal>"` | Try directly; if the project check fails, split into steps and run leaves in parallel worktrees |
+| `rat status` | Show runtimes, weekly/5h quota bars, and default route |
+| `rat vitals` | Show Claude Code + Antigravity session context vitals |
+| `rat efficiency` | Calls, actual vs estimated tokens, retries, and why each lane was picked |
+| `rat router ...` | Learned router stats, order, mode (`order` / `shadow` / `learned`), and fit |
+| `rat history` | Show recent runs and verdicts across all projects |
+| `rat quota ...` | View or calibrate Antigravity/Claude lane quota |
+| `rat evolve` | Analyze `runlog.jsonl` + corrections and propose a regression-gated improvement |
+| `rat job run\|list\|cancel` | Long-running commands that outlive a turn and report back to their chat |
+| `rat eval ...` | Benchmark bug-fix tasks in `evals/tasks` across variants |
+| `rat slim-chats` | Move oversized (>2 MB) diffs from old chat files into `raw/` patches |
+| `rat clean [--days N] [--yes]` | Remove old raw logs, backups, and `cache_dedup` files (dry-run by default) |
 
-## Settings and files
+### Where Tasks Edit Files
 
-Settings are environment variables; [docs/CONFIG.md](docs/CONFIG.md) lists all of them, with what the common ones do.
-A value rat cannot use (a typo in `RAT_ORDER`, `RAT_CHAT_CAP=abc`) is reported on stderr and the default is used.
+- **`rat run` / races** inside a git repo run in a detached throwaway worktree (`.rat_worktrees/`). When edits exist, RAT prints the changed files, the `git ... | git apply` command to apply them, and the `worktree remove` command. Outside a repo or with `--no-worktree`, it edits directly.
+- **Shell turns** edit the project folder directly — **one build turn at a time per repo**. A second build turn queues automatically; read-only turns run immediately, and `/bg <prompt>` runs in its own worktree.
+- **Cross-chat coupling awareness:** if another chat modified the same file (or one import away) in the last 24 hours, RAT tells the agent in one line.
+- **`rat run`** does not run the project check or hooks; **shell turns** do.
 
-| What | Where |
-|---|---|
-| State: chats, run log, quota readings, router | `~/.local/state/rat` (`RAT_STATE_DIR`; use an absolute path) |
-| rat's own warnings | `<state dir>/rat.log` (`RAT_DEBUG=1` also prints them) |
-| Keys for one project's agents (`/env set` in the shell) | `<project>/.env`, mode 600, added to `.gitignore` |
-| Web Desk settings | `.env` and `.env.local` in this checkout (start from `.env.example`) |
+---
 
-Files rat reads from a project, all optional:
+## Terminal Shell Highlights
 
-| File | What it is for |
-|---|---|
-| `RAT.md`, `.rat/instructions.md` or `AGENTS.md` | Standing instructions added to the shell's prompts in that project (the first file found, up to 2400 characters). |
-| `~/.rat/instructions.md` | Not in a project: standing instructions for every project, added before the project's own (up to 1200 characters). |
-| `.rat/hooks.json` | Shell commands run after a turn, e.g. `{"on_turn_complete": [{"cmd": "make lint", "when": "changed"}]}`; the events are `on_turn_complete`, `before_apply` and `on_verify_fail`, and a hook gets `RAT_AGENT`, `RAT_VERDICT` and `RAT_HOOK_EVENT`. |
-| `.mcp.json` | The only MCP servers Claude turns load (`RAT_CLAUDE_MCP=1` loads yours too). |
+### Everyday Commands (`/help`)
 
-## Web Desk
+| Command | Action |
+| :--- | :--- |
+| `/run <task>` | Run one build turn (same as `/build <task>`) |
+| `/tree <goal>` | Try directly; if check fails, plan once and run steps live (`--split`, `resume <id>`, `list`) |
+| `/diff` / `/undo` | Inspect or revert the last turn's changes |
+| `/retry` | Re-run the last prompt (`/r`) |
+| `/budget <cap>` | Set chat token cap (`/budget 200k · off · mode ask\|downgrade\|block`) |
+| `/model` / `/agent` | Pick model, lane, mode, or effort |
+| `/switch` (`^O`) | Jump across every project's chats, sorted by *asks → error → unread → working → ready* |
+| `/settings` | Inspect this chat's active settings and the command that changes each |
+| `/help [all \| <word>]` | Show everyday 10, all 42 listed commands, or search unlisted commands |
+
+### Keys & Power Moves
+
+- **`⇧Tab`** cycles mode (`auto`, `build`, `plan`, `architect`, `ask`).
+- **`^O`** opens the needs-you chat switcher across all projects.
+- **`0` at a question box (`<ask>`)** starts a **go-on order** (`go on until done, max 300k`) so RAT keeps taking safe steps inside your limits (max 3 go-ons) and comes back once done or when it needs your yes.
+- **`Enter` on an empty prompt** triggers the predicted *one next thing* (0 tokens, learned from your habits).
+- **`^V` (or drag-and-drop)** pastes a screenshot/image directly into your prompt; pasted tasks are titled by their first line.
+- **`@file`** attaches files (with Tab completion and surgical slicing); **`!cmd`** runs a shell command; **`^X^E`** opens `$EDITOR`; **`^C`** stops a running turn.
+
+<details>
+<summary><b>All 42 Listed Slash Commands</b></summary>
+
+| Category | Commands |
+| :--- | :--- |
+| **Turn (12)** | `/run`, `/plan`, `/ask`, `/retry`, `/cancel`, `/queue`, `/diff`, `/undo`, `/apply`, `/why`, `/check`, `/tree` |
+| **Verify & rules (2)** | `/graph` (`map` prints the full edge table), `/correct` (`<text>`, `list`, `rm N`) |
+| **Chats (9)** | `/switch`, `/new`, `/archive`, `/unarchive`, `/rename`, `/log`, `/search` (also searches Claude Code & Antigravity), `/handoff`, `/rewind` |
+| **Model & quota (8)** | `/agent`, `/model`, `/effort`, `/ladder`, `/quota`, `/cost`, `/budget`, `/allow` |
+| **Project (3)** | `/p`, `/env`, `/open` |
+| **Shell (8)** | `/ps`, `/settings`, `/status`, `/notify`, `/reload` (keeps running turns alive!), `/clear`, `/help`, `/quit` |
+
+Many legacy/niche commands (`/bg`, `/race`, `/sub`, `/trim`, `/doctor`, `/recall`, `/gh`, `/router`, `/skills`, `/state`, `/sleep`, etc.) remain available when typed and searchable via `/help <word>`. Retired commands (`/turbo`, `/bench`, `/split`, `/verify`, `/commit`, `/review`, etc.) print what to use instead and spend zero tokens.
+
+</details>
+
+---
+
+## How Verification, Rules & Token Saving Work
+
+- **Turn Graph (`rat/flow.py`, `rat/turn_flow.py`):** Code—not the model—chooses the next step after every attempt. Possible endings: `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, or `answered`. View the path with `/graph` or summarize history with `uv run python tools/flow_report.py`.
+- **Verifier (`rat/verifier.py`):** Checks claims in the reply against stdout and the git diff. `verified` means nothing was contradicted—not that tests ran. Real test gating happens via the project check (`/check`).
+- **Auto-Check & Proof:** When a repo has a runnable check (`rat/check_finder.py`), build turns run it (unless `/check off` or consistently >120 s) and ignore pre-existing red tests. For fast checks (<30 s), `rat/proof.py` re-runs changed tests on the old code to prove they fail without your fix.
+- **Deterministic Rules (`.rat/rules.json`):** Pattern and import bans checked on every added line of a turn. `/correct <what was wrong>` turns a correction into a rule (verified to match the diff before saving).
+- **Token Diet:**
+  - **Context-bomb shield (`rat/context_guard.py`):** Claude `PreToolUse` hook blocks unwindowed `Read` or `cat` of files >64 KB (>32 KB for `.jsonl` and lockfiles).
+  - **Persistent resume dedup:** `cache_dedup/` remembers sent instructions, ledger state, and radar symbols across detached `turn_host` processes.
+  - **Quiet warm threads & rotation:** Skips speculative Repo Radar on short steering turns (`<48` chars) and rotates stale/bloated threads (`RAT_ROTATE_TOKENS`, `RAT_CACHE_TTL_SECONDS`, `RAT_FAIL_STREAK`).
+  - **Zero-token helpers:** Local command intercepts, `0`-token next-action prediction, and `ollama` summaries/handoffs.
+
+---
+
+## Web Desk, Desktop App & Mobile
 
 ```sh
-uv sync                     # the Web Desk runs `python -m rat` from .venv
+uv sync        # Web Desk invokes `python -m rat` from .venv
 bun install
-bun run dev                 # http://127.0.0.1:3000
+bun run dev    # http://127.0.0.1:3000
 ```
 
-- `PORT` and `HOST` change the address. It binds to loopback by default, because the API can run agents and edit files.
-- Reaching it from another machine or a tunnel: set `RAT_API_TOKEN` to a long random value first, then open the desk once as `http://<host>:<port>/#token=<that value>` (the browser remembers it). Without a token, the server refuses to start on a `HOST` off loopback (Cloud Run included); `RAT_ALLOW_NO_TOKEN=1` starts it anyway, with a warning.
-- Reaching it from your phone over Tailscale: `tools/start_mobile.sh` binds to your Tailscale IP, saves a `RAT_API_TOKEN` in `.env.local`, keeps the Mac awake with `caffeinate`, and prints a one-tap link (and QR code when `qrencode` is installed).
-- No agent CLI or API key yet? `RAT_STUB_MODE=1 bun run dev` answers with simulated replies, so you can try the interface.
-- With `GEMINI_API_KEY` set (in the environment or `.env`), chat streams from Gemini; without it, chat runs your local agent through rat.
-- For a built bundle: `bun run build`, then `NODE_ENV=production bun run start`.
+For a production build:
+
+```sh
+bun run build
+NODE_ENV=production bun run start
+```
+
+What's inside the Web Desk:
+- **Unified Work Graph & Project Map canvas:** See repos, capability dependencies (AST import edges + diff-tied chats), and active work threads on one pannable canvas.
+- **Live `/tree` control:** Inspect step graphs, answer pending questions, edit queued steps, and pause or cancel runs started in a terminal.
+- **Vitals, Health & Energy:** Per-chat health bars, turns left, what the next message will run with, and one-click *Run* for the predicted next action when the prompt box is empty.
+- **Deep Archive & Anti-Clutter:** Shelved/binned archive state, ranking, and search across chats.
+- **CLI State Diagnostics & Branch Merge panel:** Inspect live `rat` state and resolve branch merges from the UI.
+- **Stubs mode:** Try the UI with zero CLIs or API keys via `RAT_STUB_MODE=1 bun run dev`.
+
+### macOS Desktop App
+
+```sh
+tools/build_desktop_app.sh
+```
+
+Builds `dist-web/`, packages `/Applications/RAT Desk.app` (searchable in Spotlight), and installs `~/.local/bin/rat-desk`.
+
+### Remote & Mobile Access (Tailscale)
+
+- The server binds to `127.0.0.1` by default and **refuses to start off loopback without `RAT_API_TOKEN`** (override only intentionally with `RAT_ALLOW_NO_TOKEN=1`).
+- Run **`tools/start_mobile.sh`** to bind to your Tailscale IPv4 address, generate/persist `RAT_API_TOKEN` in `.env.local` (mode `600`), keep your Mac awake with `caffeinate`, and print a one-tap link + QR code (with `qrencode`).
+- Opening `http://<host>:<port>/#token=<RAT_API_TOKEN>` once saves the token in `localStorage` so mobile reloads stay signed in. Add the page to your phone's Home Screen for a standalone PWA experience.
+
+---
+
+## Configuration & Files
+
+All settings are environment variables—see the generated reference in **[docs/CONFIG.md](docs/CONFIG.md)**. Invalid values are reported on `stderr` and fall back to defaults.
+
+| What | Location |
+| :--- | :--- |
+| State (chats, run log, quotas, router, trees, jobs) | `~/.local/state/rat` (`RAT_STATE_DIR`) |
+| Internal warnings | `<state dir>/rat.log` (`RAT_DEBUG=1` also prints to `stderr`) |
+| Per-project agent keys (`/env set`) | `<project>/.env` (mode `600`, added to `.gitignore`) |
+| Web Desk settings | `.env` and `.env.local` (start from `.env.example`) |
+
+Optional per-project files read by RAT:
+
+| File | Purpose |
+| :--- | :--- |
+| `RAT.md`, `.rat/instructions.md`, or `AGENTS.md` | Standing project instructions (first found, up to 2,400 chars) |
+| `~/.rat/instructions.md` | Global instructions for every project (up to 1,200 chars) |
+| `.rat/rules.json` | Deterministic pattern/import rules checked on added lines |
+| `.rat/hooks.json` | Shell hooks for `on_turn_complete`, `before_apply`, `on_verify_fail` |
+| `.mcp.json` | The only MCP servers Claude turns load (`RAT_CLAUDE_MCP=1` loads yours too) |
+
+---
 
 ## Troubleshooting
 
-| You see | Do this |
-|---|---|
-| `rat: command not found` after installing | Add the launcher's folder to PATH: the `export PATH=...` line `install_rat.sh` printed. |
-| `ModuleNotFoundError: No module named 'rich'` | `uv sync` in the checkout, then run `tools/install_rat.sh` again so the launcher uses `.venv`. |
-| `no agent CLI that rat routes to is on PATH` | Install `agy`, `claude` or `ollama` (table above) and check with `rat status`. |
-| `No supported agent CLI found on PATH` in the shell or Web Desk | Same as above. If you set `RAT_ORDER`, check it names lanes from the table. |
-| `no key` next to `gemini` in `rat status` | Export `GEMINI_API_KEY`, or ignore it: the gemini lane is only used when pinned. |
-| `can't write the state folder` | Fix that folder's permissions, or set `RAT_STATE_DIR` to a folder you can write. |
-| An agent's edits are not in your files after `rat run` | They are in the worktree rat printed; run the `git ... | git apply` line it showed. |
-| Web Desk page is `Cannot GET /` or never loads | Something else may hold the port: try `PORT=3100 bun run dev`. |
+| Symptom | Fix |
+| :--- | :--- |
+| `rat: command not found` | Add the folder printed by `tools/install_rat.sh` to `PATH`. |
+| `ModuleNotFoundError: No module named 'rich'` | Run `uv sync` in the checkout, then re-run `tools/install_rat.sh`. |
+| `no agent CLI that rat routes to is on PATH` | Install `agy`, `claude`, or `ollama` and verify with `rat status`. |
+| `no key` next to `gemini` in `rat status` | Export `GEMINI_API_KEY`, or ignore (only used when pinned). |
+| Server refuses to start off loopback | Set `RAT_API_TOKEN` (or use `tools/start_mobile.sh`). |
+| Edits missing after `rat run` | They live in the detached worktree printed by RAT; run the shown `git ... \| git apply` line. |
+| Port 3000 already in use | Try `PORT=3100 bun run dev`. |
 
-## Uninstall and reset
+---
 
-| To | Do |
-|---|---|
-| Remove the `rat` command | `tools/install_rat.sh --uninstall` (it removes only its own launcher). |
-| Start over with no chats, run log, quota readings or router stats | Delete the state folder, `~/.local/state/rat` (or your `RAT_STATE_DIR`). |
-| Forget one project's chats | Delete its folder under `<state dir>/sessions/` (the shell's `/chats` archives one chat at a time). |
-| Remove worktrees a `rat run` kept | Run the `git ... worktree remove ...` line it printed. For all of them: delete `.rat_worktrees/` and run `git worktree prune` (worktrees from older rat versions also left a `rat-task/...` branch: `git branch -D` it). |
-| Remove everything | The above, then delete this checkout. |
+## Uninstall & Reset
+
+| Goal | Command / Action |
+| :--- | :--- |
+| Remove `rat` launcher | `tools/install_rat.sh --uninstall` |
+| Wipe all state (chats, run log, quotas, router) | Delete `~/.local/state/rat` (or `$RAT_STATE_DIR`) |
+| Reclaim disk from old raw logs & caches | `rat clean` (dry-run), then `rat clean --yes` |
+| Remove leftover `rat run` worktrees | Delete `.rat_worktrees/` and run `git worktree prune` |
+
+---
 
 ## Develop
 
 ```sh
-uv sync                      # rich, prompt-toolkit, jsonschema, pillow, pytest
-uv run python -m pytest -q        # whole suite, one process (same as CI)
-uv run python tools/gen_config_doc.py --check   # docs/CONFIG.md is current
-uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811,F841,B006,B007,B012,B023,B904 rat tests   # the lint CI runs
+# Python checks (same as CI)
+uv sync
+uv run python -m pytest -q
+uv run python tools/gen_config_doc.py --check
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811,F841,B006,B007,B012,B023,B904 rat tests
+
+# Web Desk checks
 bun run lint && bun run test && bun run build
+
+# Parallel check script & scoreboard
+./tools/check.sh
+uv run --no-sync python tools/scoreboard.py
 ```
 
-CI (`.github/workflows/ci.yml`) is for milestones; day to day, run the local commands above.
-If you add or rename a `RAT_*` variable, run `uv run python tools/gen_config_doc.py` to refresh `docs/CONFIG.md`; CI fails when it is stale.
-To describe a setting there, add it to `WHAT` in that script.
+If you add or rename a `RAT_*` variable, run `uv run python tools/gen_config_doc.py` to refresh `docs/CONFIG.md` (CI fails when stale).
 
-## Status
+## Docs & Status
 
-Extracted from the Agent-P repo with history on 2026-12-15 (`rat_core` renamed to `rat`).
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the current repository layout and execution flow.
-Failed experiments and dropped routes: [EXPERIMENTS](docs/EXPERIMENTS.md).
-Other docs: [CONFIG](docs/CONFIG.md), [HARNESS_PLAN](docs/HARNESS_PLAN.md), [RESOURCE_POLICY](docs/RESOURCE_POLICY.md), [CONTRACT](docs/CONTRACT.md), [BACKLOG](docs/BACKLOG.md).
+- [ARCHITECTURE.md](ARCHITECTURE.md) — module layout, execution flow, turn graph, `/tree`, state files
+- [docs/CONFIG.md](docs/CONFIG.md) — complete environment variable reference
+- [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) — measured costs, failed routes, and empirical decisions
+- [docs/HARNESS_PLAN.md](docs/HARNESS_PLAN.md) · [docs/RESOURCE_POLICY.md](docs/RESOURCE_POLICY.md) · [docs/CONTRACT.md](docs/CONTRACT.md) · [docs/BACKLOG.md](docs/BACKLOG.md)
 
-MIT license.
-
-Made by Huỳnh Nhật Huy.
+MIT License · Made by Huỳnh Nhật Huy.

@@ -169,6 +169,10 @@ import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import { UsageCard } from './UsageCard';
 import { ChatHealthBars } from './ChatHealthBars';
 import { SetupLine } from './SetupLine';
+import { WeaponWheel } from './WeaponWheel';
+import { ContextMenu, type ContextMenuState } from './ContextMenu';
+import { GithubMetaMap } from './GithubMetaMap';
+import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
 import type { ChatHealth, UsagePool } from '../engine/usage';
 import type { TurnSetup } from '../engine/turnSetup';
 
@@ -191,8 +195,8 @@ export interface WorkGraphWorkspaceProps {
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
   onDispatchWorkStep: (params: DispatchWorkStep) => string;
-  onAnswerWorkStep: (node: WorkNode, reply: string) => string;
-  onSendNodeChat?: (node: WorkNode, message: string) => string;
+  onAnswerWorkStep: (node: WorkNode, reply: string, lane?: Pick<RepoTurnRequest, 'agent' | 'mode' | 'effort' | 'model'>) => string;
+  onSendNodeChat?: (node: WorkNode, message: string, lane?: Pick<RepoTurnRequest, 'agent' | 'mode' | 'effort' | 'model'>) => string;
   onOpenRawLog: (node: WorkNode) => void;
   onOpenLegacyRuns: () => void;
   onOpenSettings: () => void;
@@ -248,6 +252,26 @@ function statusChipBorder(status: WorkNode['status']): string {
   if (status === 'red') return 'border-[1.5px] border-[var(--danger)]';
   if (status === 'pinned') return 'border border-dashed border-[var(--ink-secondary)]/55';
   return 'border border-[var(--border)]';
+}
+
+const DEEP_CHAT_SCALE = 1.32;
+const DEEP_CHAT_CARD_W = Math.round(NODE_WIDTH * DEEP_CHAT_SCALE); // 327
+const DEEP_CHAT_CARD_H = Math.round(NODE_HEIGHT * DEEP_CHAT_SCALE); // 121
+const DEEP_CHAT_COL_W = 680;
+const DEEP_CHAT_GAP = 116;
+
+function computeDeepChatStage(viewportWidth: number, viewportHeight: number) {
+  const totalW = DEEP_CHAT_COL_W + DEEP_CHAT_GAP + DEEP_CHAT_CARD_W;
+  const fitsComfortably = viewportWidth >= totalW + 48;
+  const sideMargin = Math.max(24, Math.round((viewportWidth - totalW) / 2));
+  const cardTop = Math.round(Math.max(165, Math.min(290, viewportHeight * 0.28)));
+  const panelTop = cardTop + DEEP_CHAT_CARD_H + 12;
+  const chatWidth = fitsComfortably
+    ? DEEP_CHAT_COL_W
+    : Math.max(420, viewportWidth - DEEP_CHAT_CARD_W - 96);
+  const rightInset = fitsComfortably ? sideMargin : 24;
+  const chatLeft = fitsComfortably ? sideMargin : 24;
+  return { cardTop, panelTop, chatLeft, chatWidth, rightInset };
 }
 
 export function WorkGraphWorkspace({
@@ -328,7 +352,6 @@ export function WorkGraphWorkspace({
     Record<string, { content: string; loading?: boolean }>
   >({});
   const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
-  const [deepChatDraft, setDeepChatDraft] = useState('');
   const [liveWatch, setLiveWatch] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
   const [minimapVisible, setMinimapVisible] = useState(false);
@@ -343,11 +366,318 @@ export function WorkGraphWorkspace({
   const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
+  const [loadoutOpen, setLoadoutOpen] = useState(false);
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [pinnedChats, setPinnedChats] = useState<string[]>([]);
+  const [pinnedPlates, setPinnedPlates] = useState<string[]>([]);
+  const [plateTitles, setPlateTitles] = useState<Record<string, string>>({});
+  const [githubExpanded, setGithubExpanded] = useState(true);
+  const [showQuietPlates, setShowQuietPlates] = useState(false);
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
+  const [hiddenRepos, setHiddenRepos] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('rat_hidden_repos');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showHiddenRepos, setShowHiddenRepos] = useState(false);
+  const commitOverlayRef = useRef<(updater: (prev: WorkGraphOverlay) => WorkGraphOverlay, toastMessage?: string, allowUndo?: boolean) => void>(() => {});
+  const handleBinNodeRef = useRef<(node: WorkNode) => void>(() => {});
+  const handlePinNoteRef = useRef<() => void>(() => {});
+
+  const persistDeskMeta = useCallback(
+    (patch: {
+      titles?: Record<string, string>;
+      pinnedChats?: string[];
+      pinnedPlates?: string[];
+      hiddenPlates?: string[];
+    }) => {
+      void apiFetch('/api/rat/chat/meta', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiFetch('/api/rat/chat/meta')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            titles?: Record<string, string>;
+            pinnedChats?: string[];
+            pinnedPlates?: string[];
+            hiddenPlates?: string[];
+          } | null
+        ) => {
+          if (cancelled || !d) return;
+          if (d.titles && typeof d.titles === 'object') setPlateTitles(d.titles);
+          if (Array.isArray(d.pinnedChats)) setPinnedChats(d.pinnedChats);
+          if (Array.isArray(d.pinnedPlates)) setPinnedPlates(d.pinnedPlates);
+          if (Array.isArray(d.hiddenPlates)) setHiddenRepos(d.hiddenPlates);
+        }
+      )
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleHideRepo = useCallback(
+    (repoId: string, hide: boolean) => {
+      setHiddenRepos((prev) => {
+        const next = hide ? Array.from(new Set([...prev, repoId])) : prev.filter((id) => id !== repoId);
+        try {
+          window.localStorage.setItem('rat_hidden_repos', JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        persistDeskMeta({ hiddenPlates: next });
+        return next;
+      });
+    },
+    [persistDeskMeta]
+  );
+
+  const togglePinPlate = useCallback(
+    (repoId: string) => {
+      setPinnedPlates((prev) => {
+        const next = prev.includes(repoId) ? prev.filter((id) => id !== repoId) : [repoId, ...prev];
+        persistDeskMeta({ pinnedPlates: next });
+        return next;
+      });
+    },
+    [persistDeskMeta]
+  );
+
+  const togglePinChat = useCallback(
+    (nodeId: string) => {
+      setPinnedChats((prev) => {
+        const next = prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [nodeId, ...prev];
+        persistDeskMeta({ pinnedChats: next });
+        return next;
+      });
+    },
+    [persistDeskMeta]
+  );
+
+  const renamePlate = useCallback(
+    (repoId: string, currentName: string) => {
+      const nextName = window.prompt('Rename plate:', currentName)?.trim();
+      if (!nextName) return;
+      setPlateTitles((prev) => {
+        const next = { ...prev, [repoId]: nextName };
+        persistDeskMeta({ titles: next });
+        return next;
+      });
+      showToast(`Renamed plate to "${nextName}".`);
+    },
+    [persistDeskMeta]
+  );
+
+  const deletePlate = useCallback(
+    (repoId: string, displayName: string, nodes: readonly WorkNode[]) => {
+      const ok = window.confirm(
+        `Delete plate "${displayName}" from your Desk?\n\nAll ${nodes.length} chat(s) in this plate will be binned/removed from the Desk (your git repo files on disk stay untouched).`
+      );
+      if (!ok) return;
+      for (const n of nodes) {
+        handleBinNodeRef.current(n);
+        if (n.conversationId) {
+          const key = n.conversationId.includes(':')
+            ? n.conversationId
+            : `rat_state:${n.conversationId}`;
+          void apiFetch('/api/rat/archive/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key, confirm: true }),
+          }).catch(() => {});
+        }
+      }
+      setHiddenRepos((prev) => {
+        const next = Array.from(new Set([...prev, repoId]));
+        try {
+          window.localStorage.setItem('rat_hidden_repos', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        persistDeskMeta({ hiddenPlates: next });
+        return next;
+      });
+      setPinnedPlates((prev) => {
+        const next = prev.filter((id) => id !== repoId);
+        persistDeskMeta({ pinnedPlates: next });
+        return next;
+      });
+      if (activeRepoIdRef.current === repoId) {
+        const fallback = workspace.repos.find((r) => r.repoId !== repoId && !hiddenRepos.includes(r.repoId));
+        if (fallback) setActiveRepoId(fallback.repoId);
+      }
+      showToast(`Deleted plate "${displayName}".`);
+    },
+    [hiddenRepos, persistDeskMeta, workspace.repos]
+  );
+
+  const renameNode = useCallback(
+    (node: WorkNode) => {
+      const nextTitle = window.prompt('Rename chat:', node.title)?.trim();
+      if (!nextTitle || nextTitle === node.title) return;
+      commitOverlayRef.current(
+        (prev) => patchWorkNodeInOverlay(prev, node.id, { title: nextTitle }),
+        `Renamed to "${nextTitle}".`,
+        true
+      );
+    },
+    []
+  );
+
+  const buildNodeMarkdown = useCallback(
+    (node: WorkNode) => {
+      const loaded = loadedLogs[node.id]?.messages;
+      const msgs = loaded && loaded.length > 0 ? loaded : node.rawLog ?? [];
+      const header = `# ${node.title}\n\n- Repo: ${node.repoId}\n- Agent: ${node.agent}\n- Status: ${node.status}\n\n---\n\n`;
+      const body = msgs
+        .map((m) => `### ${m.role === 'user' ? 'You' : (m as { agent?: string }).agent || node.agent}\n\n${m.content}\n`)
+        .join('\n');
+      return header + body;
+    },
+    [loadedLogs]
+  );
+
+  const copyNodeMarkdown = useCallback(
+    (node: WorkNode) => {
+      const md = buildNodeMarkdown(node);
+      void navigator.clipboard
+        ?.writeText(md)
+        .then(() => showToast('Copied chat as Markdown.'))
+        .catch(() => showToast('Could not access clipboard.'));
+    },
+    [buildNodeMarkdown]
+  );
+
+  const exportNodeMarkdown = useCallback(
+    (node: WorkNode) => {
+      const md = buildNodeMarkdown(node);
+      const slug = node.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || node.id;
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${slug}.md`);
+    },
+    [buildNodeMarkdown]
+  );
+
+  const moveNodeToPlate = useCallback(
+    (node: WorkNode) => {
+      const candidates = workspace.repos
+        .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')
+        .map((r) => r.repoId);
+      const target = window
+        .prompt(`Move "${node.title}" to which plate?\n\nAvailable: ${candidates.slice(0, 12).join(', ')}`, candidates[0] || '')
+        ?.trim();
+      if (!target) return;
+      if (!workspace.repos.some((r) => r.repoId === target)) {
+        showToast(`Plate "${target}" not found.`);
+        return;
+      }
+      const movedNode: WorkNode = { ...node, repoId: target, parentIds: [] };
+      handleBinNodeRef.current(node);
+      commitOverlayRef.current(
+        (prev) => addWorkNodeInOverlay(prev, movedNode),
+        `Moved "${node.title}" → ${target}.`,
+        true
+      );
+      setActiveRepoId(target);
+    },
+    [workspace.repos]
+  );
+
+  const hardDeleteNode = useCallback(
+    (node: WorkNode) => {
+      const ok = window.confirm(
+        `Delete "${node.title}"?\n\nThis removes the conversation from your Desk and (if backed by a harness file) deletes it permanently from disk.`
+      );
+      if (!ok) return;
+      handleBinNodeRef.current(node);
+      if (inspectedNodeId === node.id) setInspectedNodeId(null);
+      const key = node.archiveKey ?? (node.conversationId?.includes(':')
+        ? node.conversationId
+        : node.conversationId
+          ? `rat_state:${node.conversationId}`
+          : null);
+      if (key) {
+        void apiFetch('/api/rat/archive/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, confirm: true }),
+        }).catch(() => {});
+      }
+      showToast(`Deleted "${node.title}".`);
+    },
+    [inspectedNodeId]
+  );
+  const [wheelAnchor, setWheelAnchor] = useState<{ x: number; y: number } | null>(null);
+  const cursorPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dockImages, setDockImages] = useState<Array<{ path: string; name: string; preview: string }>>([]);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const dockImageInputRef = useRef<HTMLInputElement>(null);
   const [promptDraft, setPromptDraft] = useState('');
-  const [selectedAgent, setSelectedAgent] = useState<CliLane>('claude');
-  const [selectedMode, setSelectedMode] = useState<CliMode>('build');
-  const [selectedEffort, setSelectedEffort] = useState<CliEffort>('high');
-  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [selectedAgent, setSelectedAgent] = useState<CliLane>(() => {
+    try {
+      const saved = window.localStorage.getItem('rat_selected_agent');
+      if (saved) return saved as CliLane;
+    } catch {
+      // ignore
+    }
+    return 'agy-gemini';
+  });
+  const [selectedMode, setSelectedMode] = useState<CliMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('rat_selected_mode');
+      if (saved) return saved as CliMode;
+    } catch {
+      // ignore
+    }
+    return 'build';
+  });
+  const [selectedEffort, setSelectedEffort] = useState<CliEffort>(() => {
+    try {
+      const saved = window.localStorage.getItem('rat_selected_effort');
+      if (saved) return saved as CliEffort;
+    } catch {
+      // ignore
+    }
+    return 'high';
+  });
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('rat_selected_model') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('rat_selected_agent', selectedAgent);
+      window.localStorage.setItem('rat_selected_mode', selectedMode);
+      window.localStorage.setItem('rat_selected_effort', selectedEffort);
+      window.localStorage.setItem('rat_selected_model', selectedModel);
+    } catch {
+      // ignore
+    }
+  }, [selectedAgent, selectedMode, selectedEffort, selectedModel]);
   // What the dock shows is what a new step runs with
   const laneSettings = useMemo(
     () => ({ agent: selectedAgent, mode: selectedMode, effort: selectedEffort, model: selectedModel || undefined }),
@@ -376,6 +706,8 @@ export function WorkGraphWorkspace({
   const [transform, setTransform] = useState<ViewportTransform>({ x: 36, y: 48, scale: 1 });
   const transformRef = useRef<ViewportTransform>(transform);
   transformRef.current = transform;
+  const cameraLockedRef = useRef(false);
+  cameraLockedRef.current = Boolean(inspectedNodeId && inspectorTab === 'chat');
   const worldLayerRef = useRef<HTMLDivElement | null>(null);
   const rafSchedulerRef = useRef<RafTransformScheduler | null>(null);
   const nodeDragRafRef = useRef<number | null>(null);
@@ -394,7 +726,6 @@ export function WorkGraphWorkspace({
   );
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const deepChatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const cameraAnimTimerRef = useRef<number | null>(null);
   const prevInspectedNodeIdRef = useRef<string | null>(null);
@@ -1115,6 +1446,9 @@ export function WorkGraphWorkspace({
     [activeRepo.repoId, inspectedShelvedKey, mutateArchive]
   );
 
+  commitOverlayRef.current = commitOverlay;
+  handleBinNodeRef.current = handleBinNode;
+
   const handleMarkShelvedDone = useCallback(
     (item: ShelvedDisplayItem) => {
       const prevWs = item.workStatus;
@@ -1221,7 +1555,7 @@ export function WorkGraphWorkspace({
       if (!el || !pos) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
-      const next = computeFocusNodeTransform({
+      const rawNext = computeFocusNodeTransform({
         nodeX: pos.x,
         nodeY: pos.y,
         nodeWidth: pos.width,
@@ -1230,10 +1564,23 @@ export function WorkGraphWorkspace({
         viewportHeight: rect.height,
         bottomInset: 0,
       });
+      // When Deep chat is open, frame the REAL live graph node + chat column together
+      // as one centered hero pair (like inspecting a selected character next to dialogue).
+      const next =
+        inspectorTab === 'chat'
+          ? (() => {
+              const stage = computeDeepChatStage(rect.width, rect.height);
+              return {
+                scale: DEEP_CHAT_SCALE,
+                x: Math.round(rect.width - stage.rightInset - (pos.x + pos.width) * DEEP_CHAT_SCALE),
+                y: Math.round(stage.cardTop - pos.y * DEEP_CHAT_SCALE),
+              };
+            })()
+          : rawNext;
       triggerCameraAnimation();
       commitTransform(next);
     },
-    [commitTransform, triggerCameraAnimation]
+    [commitTransform, inspectorTab, triggerCameraAnimation]
   );
 
   const unifiedLayoutRef = useRef(unifiedLayout);
@@ -1327,7 +1674,7 @@ export function WorkGraphWorkspace({
             typeof window !== 'undefined' &&
             window.matchMedia?.('(pointer: fine)').matches
           ) {
-            deepChatInputRef.current?.focus({ preventScroll: true });
+            promptInputRef.current?.focus({ preventScroll: true });
           }
         });
       });
@@ -1394,6 +1741,14 @@ export function WorkGraphWorkspace({
     return () => window.cancelAnimationFrame(raf);
   }, [canvasViewMode]);
 
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      cursorPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener('mousemove', onMove, { passive: true });
+    return () => window.removeEventListener('mousemove', onMove);
+  }, []);
+
   // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1403,12 +1758,25 @@ export function WorkGraphWorkspace({
         return;
       }
 
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN') {
+        e.preventDefault();
+        handleUntangleGraphRef.current();
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const inInput =
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'INPUT' ||
         target?.tagName === 'SELECT' ||
         target?.isContentEditable;
+
+      if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'q' || e.key === 'Q' || e.key === '`')) {
+        e.preventDefault();
+        setWheelAnchor(cursorPosRef.current.x || cursorPosRef.current.y ? { ...cursorPosRef.current } : null);
+        setLoadoutOpen((prev) => !prev);
+        return;
+      }
 
       if (e.key === 'Escape') {
         if (quickSwitcherOpen) {
@@ -1491,7 +1859,7 @@ export function WorkGraphWorkspace({
           const match = actions.find((a) => a.key === e.key);
           if (match) {
             e.preventDefault();
-            const convId = onAnswerWorkStep(cur, match.prompt);
+            const convId = onAnswerWorkStep(cur, match.prompt, laneSettings);
             const nextWaiting = pickNextAfterResolve(waitingItems, cur.id);
             const wasInspecting = inspectedNodeId === cur.id;
             commitOverlay(
@@ -1605,6 +1973,7 @@ export function WorkGraphWorkspace({
     quickSwitcherOpen,
     inspectedNodeId,
     inspectedShelvedKey,
+    laneSettings,
     layout.nodes,
     nodeById,
     onAnswerWorkStep,
@@ -1643,6 +2012,7 @@ export function WorkGraphWorkspace({
 
     const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (cameraLockedRef.current) return;
       cancelCameraAnimation();
       const rect = el.getBoundingClientRect();
       if (!rect.width && !rect.height) return;
@@ -1681,6 +2051,7 @@ export function WorkGraphWorkspace({
   const handleCanvasPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (cameraLockedRef.current) return;
       cancelCameraAnimation();
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -1792,6 +2163,7 @@ export function WorkGraphWorkspace({
       }
 
       if (pinchStartRef.current && activePointersRef.current.size === 2) {
+        if (cameraLockedRef.current) return;
         const pts = Array.from(activePointersRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
@@ -1812,6 +2184,7 @@ export function WorkGraphWorkspace({
 
       // 4. Hardware-accelerated empty canvas pan (coalesced via rAF)
       if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
+        if (cameraLockedRef.current) return;
         const pan = panDragRef.current;
         const dx = e.clientX - pan.startClientX;
         const dy = e.clientY - pan.startClientY;
@@ -2130,7 +2503,7 @@ export function WorkGraphWorkspace({
     (node: WorkNode, answer: string) => {
       const trimmed = answer.trim();
       if (!trimmed) return;
-      const convId = onAnswerWorkStep(node, trimmed);
+      const convId = onAnswerWorkStep(node, trimmed, laneSettings);
       const nextWaiting = pickNextAfterResolve(waitingItems, node.id);
       const wasInspecting = inspectedNodeId === node.id;
       commitOverlay(
@@ -2162,6 +2535,7 @@ export function WorkGraphWorkspace({
       commitOverlay,
       handleOpenTriageItem,
       inspectedNodeId,
+      laneSettings,
       onAnswerWorkStep,
       waitingItems,
     ]
@@ -2170,14 +2544,83 @@ export function WorkGraphWorkspace({
   const runSlashRef = useRef<(cmd: string) => Promise<void> | void>(() => {});
   const dockSlashSuggestionsRef = useRef<WorkGraphCliCommandDef[]>([]);
 
+  const handleAttachDockImages = useCallback(async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith('image/'));
+    if (imgs.length === 0) return;
+    setUploadingImage(true);
+    try {
+      for (const file of imgs) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Could not read image.'));
+          reader.readAsDataURL(file);
+        });
+        const res = await apiFetch('/api/rat/images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl, filename: file.name || 'pasted.png' }),
+        });
+        const data = (await res.json()) as { ok?: boolean; path?: string; name?: string; error?: string };
+        if (!res.ok || !data.ok || !data.path) {
+          showToast(data.error || 'Could not attach image.');
+          continue;
+        }
+        setDockImages((prev) => [
+          ...prev,
+          { path: data.path!, name: data.name || file.name || 'image', preview: dataUrl },
+        ]);
+      }
+    } catch {
+      showToast('Could not attach image.');
+    } finally {
+      setUploadingImage(false);
+    }
+  }, []);
+
   const handleSubmitDock = useCallback(() => {
-    const raw = promptDraft.trim();
+    const text = promptDraft.trim();
+    const imgPrefix = dockImages.map((img) => img.path).join('\n');
+    const raw = [imgPrefix, text].filter(Boolean).join('\n\n');
     if (!raw) return;
 
+    // In Inbox, pressing Run/Enter saves a quick note directly unless it's a /slash command or replying to an open Deep chat.
+    if (
+      activeRepo.repoId === '_inbox' &&
+      dockImages.length === 0 &&
+      !text.startsWith('/') &&
+      !singleSelectedNeedsYou &&
+      !(inspectedNode && inspectorTab === 'chat')
+    ) {
+      handlePinNoteRef.current();
+      return;
+    }
+
     // Intercept RAT CLI slash commands (/build, /plan, /effort, /agent, /race, /group, /autogroup, /merge, /quota, /diet, /lean, /doctor, /handoff, /trim, /undo, etc.)
-    if (raw.startsWith('/')) {
+    if (text.startsWith('/') && dockImages.length === 0) {
       setPromptDraft('');
-      void runSlashRef.current(raw);
+      void runSlashRef.current(text);
+      return;
+    }
+
+    // Universal single input box: when a Deep chat is open, send straight into that conversation using the currently selected lane/model.
+    if (inspectedNode && inspectorTab === 'chat') {
+      const sender = onSendNodeChat ?? onAnswerWorkStep;
+      const convId = sender(inspectedNode, raw, laneSettings);
+      commitOverlay(
+        (prev) =>
+          patchWorkNodeInOverlay(prev, inspectedNode.id, {
+            status: 'running',
+            step: 'do',
+            needsYouQuestion: null,
+            conversationId: inspectedNode.conversationId ?? convId,
+            updatedMinutesAgo: 0,
+          }),
+        undefined,
+        false
+      );
+      setPromptDraft('');
+      setDockImages([]);
       return;
     }
 
@@ -2257,15 +2700,21 @@ export function WorkGraphWorkspace({
     );
 
     setPromptDraft('');
+    setDockImages([]);
     setPendingSpawn(null);
     setSelectedIds([newId]);
   }, [
     activeRepo.nodes.length,
     activeRepo.repoId,
     commitOverlay,
+    dockImages,
     handleResolveNeedsYou,
+    inspectedNode,
+    inspectorTab,
     laneSettings,
+    onAnswerWorkStep,
     onDispatchWorkStep,
+    onSendNodeChat,
     overlay.positions,
     pendingSpawn,
     positionedById,
@@ -2274,6 +2723,136 @@ export function WorkGraphWorkspace({
     selectedNodes,
     singleSelectedNeedsYou,
   ]);
+
+  const applyGraphChatActions = useCallback(
+    (actions: readonly GraphChatAction[]) => {
+      if (actions.length === 0) return;
+      let applied = 0;
+      commitOverlay(
+        (prev) => {
+          let next = prev;
+          for (const act of actions) {
+            if (act.action === 'group') {
+              const validIds = act.nodeIds.filter((id) => activeRepo.nodes.some((n) => n.id === id));
+              if (validIds.length > 0) {
+                next = createGroupInOverlay(next, activeRepo.repoId, validIds, {
+                  title: act.title,
+                  repoNodes: activeRepo.nodes,
+                }).overlay;
+                // Clear stale positions so the new group lays out cleanly.
+                const cleaned = { ...(next.positions ?? {}) };
+                for (const id of validIds) delete cleaned[id];
+                next = { ...next, positions: cleaned };
+                applied += 1;
+              }
+            } else if (act.action === 'rename') {
+              next = patchWorkNodeInOverlay(next, act.nodeId, { title: act.title });
+              applied += 1;
+            } else if (act.action === 'done') {
+              next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'done' });
+              applied += 1;
+            } else if (act.action === 'reopen') {
+              next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'running' });
+              applied += 1;
+            } else if (act.action === 'bin') {
+              const target = activeRepo.nodes.find((n) => n.id === act.nodeId);
+              if (target) {
+                handleBinNodeRef.current(target);
+                applied += 1;
+              }
+            } else if (act.action === 'shelve') {
+              const target = activeRepo.nodes.find((n) => n.id === act.nodeId);
+              if (target) {
+                handleShelveNode(target);
+                applied += 1;
+              }
+            }
+          }
+          return next;
+        },
+        applied > 0 ? `Applied ${applied} graph change(s).` : 'No matching nodes to update.',
+        true
+      );
+    },
+    [activeRepo.nodes, activeRepo.repoId, commitOverlay, handleShelveNode]
+  );
+
+  const handleUntangleGraph = useCallback(() => {
+    const waitingLines = waitingItems.slice(0, 12).map(
+      (item, i) =>
+        `${i + 1}. [id=${item.node.id}] [${item.repoId}] ${item.node.title}${item.node.needsYouQuestion ? ` — "${item.node.needsYouQuestion}"` : ''}`
+    );
+    const activeLines = activeRepo.nodes
+      .filter((n) => n.status !== 'done')
+      .slice(0, 16)
+      .map((n, i) => {
+        const files = (n.files ?? []).slice(0, 2).join(', ');
+        return `${i + 1}. [id=${n.id}] (${n.status}) ${n.title}${files ? ` · files: ${files}` : ''}`;
+      });
+    const prompt = [
+      `Help me untangle "${activeRepo.repoId}" and organize the graph cleanly (prefer grouping by folder or clear responsibility like Model / View / Controller when requested).`,
+      waitingLines.length > 0
+        ? `\nWaiting on me:\n${waitingLines.join('\n')}`
+        : '\nWaiting on me: none.',
+      activeLines.length > 0
+        ? `\nOpen nodes in ${activeRepo.repoId}:\n${activeLines.join('\n')}`
+        : '',
+      '\nExplain briefly what to clear first. When proposing canvas updates, include a fenced ```rat-graph JSON array using only valid node IDs above:',
+      '```rat-graph',
+      '[{"action":"group","title":"Folder or Layer","nodeIds":["id1","id2"]},{"action":"done","nodeId":"id3"}]',
+      '```',
+      'Supported actions: group (title, nodeIds), rename (nodeId, title), done (nodeId), reopen (nodeId), shelve (nodeId), bin (nodeId).',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const title = `Next & untangle · ${activeRepo.repoId}`;
+    const newId = newChatId();
+    const convId = onDispatchWorkStep({
+      repoId: activeRepo.repoId,
+      chatId: newId,
+      title,
+      prompt,
+      beside: [],
+      ...laneSettings,
+    });
+    const newNode: WorkNode = {
+      id: newId,
+      repoId: activeRepo.repoId,
+      parentIds: [],
+      title,
+      summary: 'Untangling stuck nodes and proposing graph cleanup.',
+      status: 'running',
+      step: 'do',
+      agent: selectedAgent,
+      files: [],
+      rawInput: prompt,
+      rawLog: [{ id: `lg-${newId}`, role: 'user', content: prompt }],
+      conversationId: convId,
+      updatedMinutesAgo: 0,
+      createdOrder: activeRepo.nodes.length + 1,
+    };
+    commitOverlay(
+      (prev) => addWorkNodeInOverlay(prev, newNode),
+      'Started untangle chat.',
+      true
+    );
+    setSelectedIds([newId]);
+    setInspectedNodeId(newId);
+    setInspectorTab('chat');
+  }, [
+    activeRepo.nodes,
+    activeRepo.repoId,
+    commitOverlay,
+    laneSettings,
+    onDispatchWorkStep,
+    overlay.positions,
+    positionedById,
+    selectedAgent,
+    waitingItems,
+  ]);
+  const handleUntangleGraphRef = useRef(handleUntangleGraph);
+  handleUntangleGraphRef.current = handleUntangleGraph;
 
   const handlePinNote = useCallback(() => {
     const raw = promptDraft.trim();
@@ -2330,6 +2909,7 @@ export function WorkGraphWorkspace({
     promptDraft,
     selectedNodes,
   ]);
+  handlePinNoteRef.current = handlePinNote;
 
   const handleOpenSplitForNode = useCallback(
     (node: WorkNode) => {
@@ -2418,34 +2998,6 @@ export function WorkGraphWorkspace({
       positionedById,
       selectedAgent,
     ]
-  );
-
-  const handleSendDeepChat = useCallback(
-    (node: WorkNode) => {
-      const msg = deepChatDraft.trim();
-      if (!msg) return;
-      if (msg.startsWith('/')) {
-        setDeepChatDraft('');
-        void runSlashRef.current(msg);
-        return;
-      }
-      const sender = onSendNodeChat ?? onAnswerWorkStep;
-      const convId = sender(node, msg);
-      commitOverlay(
-        (prev) =>
-          patchWorkNodeInOverlay(prev, node.id, {
-            status: 'running',
-            step: 'do',
-            needsYouQuestion: null,
-            conversationId: node.conversationId ?? convId,
-            updatedMinutesAgo: 0,
-          }),
-        undefined,
-        false
-      );
-      setDeepChatDraft('');
-    },
-    [commitOverlay, deepChatDraft, onAnswerWorkStep, onSendNodeChat]
   );
 
   const adjacentNodes = useMemo(
@@ -2632,6 +3184,11 @@ export function WorkGraphWorkspace({
       : nextRepo?.nodes.some((n) => n.id === nextAction.chatId))
       ? nextAction.chatId
       : null);
+  const isReplyingInDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
+  const deepChatStage = useMemo(
+    () => computeDeepChatStage(canvasSize.width, canvasSize.height),
+    [canvasSize.width, canvasSize.height]
+  );
   const dockButton = describeDockButton({
     draft: promptDraft,
     questionNodeId: singleSelectedNeedsYou?.id ?? null,
@@ -2642,14 +3199,17 @@ export function WorkGraphWorkspace({
     confirmingKey: confirmingPushKey,
     busy: next.busy,
   });
-  const confirmingPush = dockButton.click === 'do' && nextAction?.kind === 'push' ? nextAction : null;
+  const confirmingPush =
+    !isReplyingInDeepChat && dockButton.click === 'do' && nextAction?.kind === 'push'
+      ? nextAction
+      : null;
 
   useEffect(() => {
     setConfirmingPushKey(null);
   }, [activeRepo.repoId, next.action?.key, promptDraft]);
 
   const handleDockButton = () => {
-    if (dockButton.click === 'send') {
+    if (isReplyingInDeepChat || dockButton.click === 'send') {
       handleSubmitDock();
       return;
     }
@@ -3256,7 +3816,7 @@ export function WorkGraphWorkspace({
         }
         const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
         const sender = onSendNodeChat ?? onAnswerWorkStep;
-        const convId = sender(focusedNode, retryMsg);
+        const convId = sender(focusedNode, retryMsg, laneSettings);
         commitOverlay(
           (prev) =>
             patchWorkNodeInOverlay(prev, focusedNode.id, {
@@ -3278,7 +3838,7 @@ export function WorkGraphWorkspace({
           return;
         }
         const sender = onSendNodeChat ?? onAnswerWorkStep;
-        sender(focusedNode, `[STEER] ${rawArg}`);
+        sender(focusedNode, `[STEER] ${rawArg}`, laneSettings);
         showToast(`Steered "${focusedNode.title}".`);
         appendCliLog(rawInput, `Sent steering instruction to "${focusedNode.title}"`, rawArg);
         return;
@@ -3499,6 +4059,7 @@ export function WorkGraphWorkspace({
       handleShelveNode,
       handleSmartHandoff,
       inspectedNode,
+      laneSettings,
       loadExecTab,
       onAnswerWorkStep,
       onChangeOverlay,
@@ -4065,16 +4626,15 @@ export function WorkGraphWorkspace({
       {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes + 1-click Triage flow) */}
       <div className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
         <span>Waiting on you</span>
-        {waitingItems.length > 0 && (
-          <button
-            type="button"
-            data-testid="rail-triage-btn"
-            onClick={() => handleOpenTriageItem(triageQueue.current ?? waitingItems[0])}
-            className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-          >
-            Triage ({waitingItems.length})
-          </button>
-        )}
+        <button
+          type="button"
+          data-testid="rail-triage-btn"
+          title="Ask the model to untangle and update the graph (Alt+N)"
+          onClick={handleUntangleGraph}
+          className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+        >
+          {waitingItems.length > 0 ? `Untangle (${waitingItems.length})` : 'Untangle'}
+        </button>
       </div>
       <div className="px-2 pb-2 space-y-0.5">
         {waitingItems.length === 0 ? (
@@ -4111,52 +4671,325 @@ export function WorkGraphWorkspace({
         )}
       </div>
 
-      {/* Repositories List */}
-      <div className="mt-1 border-t border-[var(--border)]/70 px-3.5 pt-3 pb-1 text-[11px] font-medium text-[var(--muted)]">
-        Repositories
-      </div>
-      <nav
-        aria-label="Repositories"
-        className="min-h-0 flex-1 overflow-y-auto px-2 space-y-0.5"
-      >
-        {workspace.repos.map((repo) => {
-          const isCurrent = activeRepo.repoId === repo.repoId;
-          const fgStats = foregroundCountByRepo.get(repo.repoId);
-          const hasNeedsYou = fgStats?.hasNeedsYou ?? false;
-          const fgCount = fgStats?.count ?? repo.nodes.length;
+      {/* Recursive Tree: Inbox (no-project notes) + Github ▸ active plates ▸ quiet folded */}
+      <nav aria-label="Workspace tree" className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-2 space-y-0.5">
+        {(() => {
+          const inboxRepo = workspace.repos.find((r) => r.repoId === '_inbox');
+          if (!inboxRepo || (hiddenRepos.includes('_inbox') && !showHiddenRepos)) return null;
+          const isCurrent = activeRepo.repoId === '_inbox';
+          const displayName = plateTitles['_inbox'] || 'Inbox';
+          const fgCount = foregroundCountByRepo.get('_inbox')?.count ?? inboxRepo.nodes.length;
           return (
             <button
-              key={repo.repoId}
               type="button"
-              data-testid={`rail-repo-${repo.repoId}`}
-              onClick={() => handleSelectRepo(repo.repoId)}
+              data-testid="rail-repo-_inbox"
+              onClick={() => handleSelectRepo('_inbox')}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  header: displayName,
+                  items: [
+                    { id: 'open', label: 'Open Inbox', onSelect: () => handleSelectRepo('_inbox') },
+                    { id: 'rename', label: 'Rename', onSelect: () => renamePlate('_inbox', displayName) },
+                    { id: 'hide', label: 'Hide', dividerBefore: true, onSelect: () => toggleHideRepo('_inbox', true) },
+                  ],
+                });
+              }}
               className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer ${
                 isCurrent
                   ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)]'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
               }`}
             >
-              <span className="min-w-0 truncate">{repo.repoId}</span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                {hasNeedsYou && (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
-                    title="Needs your answer"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                  {fgCount}
-                </span>
+              <span className="truncate">
+                {displayName}
+                <span className="ml-1.5 text-[10px] font-normal text-[var(--muted)]">notes</span>
               </span>
+              {fgCount > 0 && (
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">{fgCount}</span>
+              )}
             </button>
           );
-        })}
+        })()}
+
+        {(() => {
+          const allPlates = workspace.repos
+            .filter(
+              (repo) =>
+                repo.repoId !== '_inbox' &&
+                repo.repoId !== 'Github' &&
+                (showHiddenRepos || !hiddenRepos.includes(repo.repoId))
+            )
+            .slice()
+            .sort((a, b) => Number(pinnedPlates.includes(b.repoId)) - Number(pinnedPlates.includes(a.repoId)));
+
+          const activePlates = allPlates.filter((repo) => {
+            const c = foregroundCountByRepo.get(repo.repoId)?.count ?? repo.nodes.length;
+            return c > 0 || pinnedPlates.includes(repo.repoId) || activeRepo.repoId === repo.repoId;
+          });
+          const quietPlates = allPlates.filter((repo) => !activePlates.includes(repo));
+          const isRootCurrent = activeRepo.repoId === 'Github';
+          const rootLabel = plateTitles['Github'] || 'Github';
+
+          const renderPlateRow = (repo: (typeof allPlates)[number]) => {
+            const isCurrent = activeRepo.repoId === repo.repoId;
+            const isHidden = hiddenRepos.includes(repo.repoId);
+            const isPinned = pinnedPlates.includes(repo.repoId);
+            const displayName = plateTitles[repo.repoId] || repo.repoId;
+            const fgStats = foregroundCountByRepo.get(repo.repoId);
+            const hasNeedsYou = fgStats?.hasNeedsYou ?? false;
+            const fgCount = fgStats?.count ?? repo.nodes.length;
+            return (
+              <div key={repo.repoId}>
+                <div
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: displayName,
+                      items: [
+                        { id: 'open', label: 'Open plate', onSelect: () => handleSelectRepo(repo.repoId) },
+                        { id: 'pin', label: isPinned ? 'Unpin plate' : 'Pin plate', onSelect: () => togglePinPlate(repo.repoId) },
+                        { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repo.repoId, displayName) },
+                        {
+                          id: 'untangle',
+                          label: 'Untangle graph',
+                          shortcut: '⌥N',
+                          dividerBefore: true,
+                          onSelect: () => {
+                            handleSelectRepo(repo.repoId);
+                            setTimeout(() => handleUntangleGraphRef.current(), 0);
+                          },
+                        },
+                        {
+                          id: 'toggle-hide',
+                          label: isHidden ? 'Restore to list' : 'Hide from list',
+                          dividerBefore: true,
+                          onSelect: () => {
+                            toggleHideRepo(repo.repoId, !isHidden);
+                            if (!isHidden) showToast(`Hidden "${displayName}" (click Hidden to restore).`);
+                          },
+                        },
+                        {
+                          id: 'delete-plate',
+                          label: 'Delete plate…',
+                          danger: true,
+                          onSelect: () => deletePlate(repo.repoId, displayName, repo.nodes),
+                        },
+                      ],
+                    });
+                  }}
+                  className={`group flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12px] transition-colors ${
+                    isCurrent
+                      ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
+                  } ${isHidden ? 'opacity-45' : ''}`}
+                >
+                  {hasNeedsYou ? (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" title="Needs you" />
+                  ) : isPinned ? (
+                    <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--ink-secondary)]" title="Pinned" />
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid={`rail-repo-${repo.repoId}`}
+                    onClick={() => handleSelectRepo(repo.repoId)}
+                    className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                  >
+                    {displayName}
+                  </button>
+                  <span className="flex shrink-0 items-center">
+                    {fgCount > 0 && (
+                      <span className="font-mono text-[10px] tabular-nums text-[var(--muted)] group-hover:hidden">
+                        {fgCount}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`rail-repo-hide-${repo.repoId}`}
+                      aria-label={isHidden ? `Restore ${repo.repoId}` : `Remove ${repo.repoId} from list`}
+                      title={isHidden ? 'Restore plate' : 'Hide plate'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleHideRepo(repo.repoId, !isHidden);
+                      }}
+                      className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded text-[11px] text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
+                    >
+                      {isHidden ? '↺' : '×'}
+                    </button>
+                  </span>
+                </div>
+
+                {/* Active plate's chats nested directly underneath (binned/deleted chats excluded) */}
+                {isCurrent && (() => {
+                  const fg = classifiedByRepo.get(repo.repoId)?.foregroundNodes ?? repo.nodes;
+                  const visibleChats = fg
+                    .slice()
+                    .sort((a, b) => Number(pinnedChats.includes(b.id)) - Number(pinnedChats.includes(a.id)))
+                    .slice(0, 12);
+                  if (visibleChats.length === 0) return null;
+                  return (
+                  <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border)]/80 pl-2">
+                    {visibleChats.map((chat) => {
+                        const isChatOpen = inspectedNode?.id === chat.id;
+                        return (
+                          <button
+                            key={chat.id}
+                            type="button"
+                            data-testid={`rail-chat-${chat.id}`}
+                            onClick={() => {
+                              setSelectedIds([chat.id]);
+                              setInspectedNodeId(chat.id);
+                              setInspectorTab(chat.status === 'pinned' ? 'checkpoint' : 'chat');
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setContextMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                header: chat.title,
+                                items: [
+                                  { id: 'open', label: 'Open chat', onSelect: () => { setSelectedIds([chat.id]); setInspectedNodeId(chat.id); setInspectorTab('chat'); } },
+                                  { id: 'pin', label: pinnedChats.includes(chat.id) ? 'Unpin' : 'Pin', onSelect: () => togglePinChat(chat.id) },
+                                  { id: 'rename', label: 'Rename', onSelect: () => renameNode(chat) },
+                                  { id: 'bin', label: 'Bin', dividerBefore: true, onSelect: () => handleBinNode(chat) },
+                                  { id: 'delete', label: 'Delete permanently…', danger: true, onSelect: () => hardDeleteNode(chat) },
+                                ],
+                              });
+                            }}
+                            className={`flex w-full items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 text-left text-[11.5px] transition-colors cursor-pointer ${
+                              isChatOpen
+                                ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                                : 'text-[var(--muted)] hover:bg-[var(--bg-hover)]/50 hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: statusDotColor(chat.status) }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                  );
+                })()}
+              </div>
+            );
+          };
+
+          return (
+            <div className="pt-1">
+              <div
+                className={`flex items-center gap-1 rounded-[6px] px-1 py-1 text-[12.5px] transition-colors ${
+                  isRootCurrent
+                    ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label={githubExpanded ? 'Collapse Github plates' : 'Expand Github plates'}
+                  onClick={() => setGithubExpanded((v) => !v)}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center text-[10px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  {githubExpanded ? '▾' : '▸'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="rail-repo-Github"
+                  onClick={() => handleSelectRepo('Github')}
+                  className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                >
+                  {rootLabel}
+                </button>
+                <span className="pr-1 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+                  {allPlates.length}
+                </span>
+              </div>
+
+              {githubExpanded && (
+                <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border)] pl-2">
+                  {activePlates.map(renderPlateRow)}
+                  {quietPlates.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowQuietPlates((v) => !v)}
+                        className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        <span>{showQuietPlates ? '▾' : '▸'}</span>
+                        <span>Quiet ({quietPlates.length})</span>
+                      </button>
+                      {showQuietPlates && quietPlates.map(renderPlateRow)}
+                    </>
+                  )}
+                  {hiddenRepos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHiddenRepos((v) => !v)}
+                      className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span>{showHiddenRepos ? 'Hide hidden' : `Hidden (${hiddenRepos.length})`}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* All archived / shelved conversations (Antigravity, Claude Code, RAT) — always accessible */}
+              {effectiveArchiveEntries.length > 0 && (() => {
+                const scoped = activeRepo.repoId === 'Github'
+                  ? effectiveArchiveEntries
+                  : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
+                if (scoped.length === 0) return null;
+                return (
+                  <div className="mt-2 border-t border-[var(--border)]/60 pt-1.5">
+                    <button
+                      type="button"
+                      data-testid="rail-archived-toggle"
+                      onClick={() => setShowArchivedChats((v) => !v)}
+                      className="flex w-full items-center justify-between rounded-[6px] px-2 py-1 text-left text-[11px] font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span>{showArchivedChats ? '▾' : '▸'} Archived ({scoped.length})</span>
+                    </button>
+                    {showArchivedChats && (
+                      <div className="ml-2 mt-0.5 max-h-48 space-y-0.5 overflow-y-auto border-l border-[var(--border)] pl-2">
+                        {scoped.slice(0, 60).map((entry) => (
+                          <button
+                            key={entry.key}
+                            type="button"
+                            title={`${entry.source} · ${entry.title}`}
+                            onClick={() => {
+                              setInspectedNodeId(null);
+                              setInspectedShelvedKey(entry.key);
+                            }}
+                            className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            <span className="min-w-0 flex-1 truncate">{entry.title || entry.id}</span>
+                            <span className="shrink-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                              {entry.source === 'antigravity' ? 'agy' : entry.source === 'claude' ? 'cl' : 'rat'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          );
+        })()}
       </nav>
 
       {/* Bottom of Rail: Turns left + Harness Stats Popover + Legacy chats + Settings */}
       <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
-        <UsageCard pools={usage} onRefresh={onRefreshUsage} />
+        <UsageCard pools={usage} activePool={selectedAgent} onRefresh={onRefreshUsage} />
 
         {/* Subtle Binned (N) recovery list (hidden from canvas & search, reversible anytime) */}
         {binnedItems.length > 0 && (
@@ -4348,7 +5181,7 @@ export function WorkGraphWorkspace({
         isResizingSplit ? 'select-none cursor-col-resize' : ''
       }`}
     >
-      {/* Desktop Single 196px Left Rail */}
+      {/* Desktop Single Left Rail (stays visible for spatial calm) */}
       <div className="hidden h-full md:flex">{renderLeftRail()}</div>
 
       {/* Mobile Slide-Over Rail (< 768px) */}
@@ -4367,11 +5200,90 @@ export function WorkGraphWorkspace({
       )}
 
       {/* Full-Bleed 2D Interactive Dot-Grid Canvas */}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden md:order-2">
+        {activeRepo.repoId === 'Github' && (
+          <GithubMetaMap
+            title={plateTitles['Github'] || 'Github'}
+            repos={workspace.repos
+              .filter((r) => r.repoId !== 'Github' && r.repoId !== '_inbox' && !hiddenRepos.includes(r.repoId))
+              .map((repo) => {
+                const fg = foregroundCountByRepo.get(repo.repoId);
+                return {
+                  repoId: repo.repoId,
+                  displayName: plateTitles[repo.repoId] || repo.repoId,
+                  nodes: repo.nodes,
+                  activeCount: fg?.count ?? repo.nodes.length,
+                  needsYou: fg?.hasNeedsYou ?? false,
+                  pinned: pinnedPlates.includes(repo.repoId),
+                  agents: Array.from(new Set(repo.nodes.map((n) => n.agent).filter(Boolean))) as string[],
+                };
+              })}
+            onOpenRepo={(repoId) => handleSelectRepo(repoId)}
+            onContextMenuRepo={(e, repo) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                header: repo.displayName,
+                items: [
+                  { id: 'open', label: 'Open plate', onSelect: () => handleSelectRepo(repo.repoId) },
+                  { id: 'pin', label: pinnedPlates.includes(repo.repoId) ? 'Unpin' : 'Pin', onSelect: () => togglePinPlate(repo.repoId) },
+                  { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repo.repoId, repo.displayName) },
+                  { id: 'hide', label: 'Hide from list', dividerBefore: true, onSelect: () => toggleHideRepo(repo.repoId, true) },
+                  { id: 'delete', label: 'Delete plate…', danger: true, onSelect: () => deletePlate(repo.repoId, repo.displayName, repo.nodes) },
+                ],
+              });
+            }}
+          />
+        )}
         <div
           ref={canvasRef}
           data-testid="work-graph-canvas"
           onPointerDown={handleCanvasPointerDown}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const cx = e.clientX;
+            const cy = e.clientY;
+            setContextMenu({
+              x: cx,
+              y: cy,
+              header: activeRepo.repoId,
+              items: [
+                {
+                  id: 'wheel',
+                  label: 'Radial menu',
+                  shortcut: 'Q',
+                  onSelect: () => {
+                    setWheelAnchor({ x: cx, y: cy });
+                    setLoadoutOpen(true);
+                  },
+                },
+                {
+                  id: 'untangle',
+                  label: 'Untangle graph',
+                  shortcut: '⌥N',
+                  onSelect: () => handleUntangleGraph(),
+                },
+                {
+                  id: 'autogroup',
+                  label: 'Group by folder',
+                  onSelect: () => void runSlashRef.current('/autogroup'),
+                },
+                {
+                  id: 'sync',
+                  label: 'Sync quota',
+                  dividerBefore: true,
+                  onSelect: () => onRefreshUsage?.(),
+                },
+                {
+                  id: 'fit',
+                  label: 'Fit graph',
+                  onSelect: () => fitGraphToViewport(layout.bounds, true),
+                },
+              ],
+            });
+          }}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
@@ -4750,8 +5662,9 @@ export function WorkGraphWorkspace({
                     transform: `translate3d(${frame.x}px, ${frame.y}px, 0)`,
                     width: frame.width,
                     height: frame.height,
+                    opacity: inspectedNode && inspectorTab === 'chat' ? 0.22 : 1,
                   }}
-                  className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border border-dashed ${toneClass}`}
+                  className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border border-dashed transition-opacity duration-200 ${toneClass}`}
                 >
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
@@ -4847,14 +5760,20 @@ export function WorkGraphWorkspace({
               );
             })}
             {unifiedLayout && (
-              <AreaLayer
-                layout={unifiedLayout}
-                selectedAreaId={selectedDomainId}
-                activeAreaId={
-                  inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null
-                }
-                onSelectArea={handleSelectDomain}
-              />
+              <div
+                className={`transition-opacity duration-200 ${
+                  inspectedNode && inspectorTab === 'chat' ? 'opacity-[0.16]' : 'opacity-100'
+                }`}
+              >
+                <AreaLayer
+                  layout={unifiedLayout}
+                  selectedAreaId={selectedDomainId}
+                  activeAreaId={
+                    inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null
+                  }
+                  onSelectArea={handleSelectDomain}
+                />
+              </div>
             )}
 
             {/* SVG Cubic Bezier Edge Layer Underneath Nodes (tight bounds to avoid 48M px Retina GPU raster) */}
@@ -4915,7 +5834,8 @@ export function WorkGraphWorkspace({
                 const isShared = edge.kind === 'shared_file';
                 const isQueued = edge.kind === 'queued';
                 const isEdgeSelected = selectedEdgeId === edge.id;
-                const hasSelection = isReading;
+                const inDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
+                const hasSelection = isReading || inDeepChat;
                 const isLineage = lineage.edgeIds.has(edge.id);
                 const isSharedOnLineage =
                   isShared &&
@@ -4996,7 +5916,16 @@ export function WorkGraphWorkspace({
                         }}
                       />
                     )}
-                    {isShared && edge.label && !edge.labelHidden && edge.midX !== undefined && edge.midY !== undefined && (
+                    {isShared && edge.label && !edge.labelHidden && edge.midX !== undefined && edge.midY !== undefined && (() => {
+                      const displayLabel =
+                        edge.label.length > 18 ? `${edge.label.slice(0, 15)}…` : edge.label;
+                      const pillW = Math.max(50, displayLabel.length * 6.4 + 16);
+                      const isActive = Boolean(
+                        activeCollision &&
+                          ((activeCollision.fromId === edge.fromId && activeCollision.toId === edge.toId) ||
+                            (activeCollision.fromId === edge.toId && activeCollision.toId === edge.fromId))
+                      );
+                      return (
                       <g
                         role="button"
                         tabIndex={0}
@@ -5025,41 +5954,31 @@ export function WorkGraphWorkspace({
                           }
                         }}
                       >
+                        <title>{edge.label}</title>
                         <rect
-                          x={-Math.max(28, edge.label.length * 3.7 + 12)}
-                          y={-11}
-                          width={Math.max(56, edge.label.length * 7.4 + 24)}
-                          height={22}
-                          rx={11}
-                          fill={
-                            activeCollision &&
-                            ((activeCollision.fromId === edge.fromId && activeCollision.toId === edge.toId) ||
-                              (activeCollision.fromId === edge.toId && activeCollision.toId === edge.fromId))
-                              ? 'var(--accent-subtle)'
-                              : 'var(--bg)'
-                          }
+                          x={-pillW / 2}
+                          y={-9}
+                          width={pillW}
+                          height={18}
+                          rx={9}
+                          fill={isActive ? 'var(--accent-subtle)' : 'var(--bg)'}
                           stroke="var(--warning)"
-                          strokeWidth={
-                            activeCollision &&
-                            ((activeCollision.fromId === edge.fromId && activeCollision.toId === edge.toId) ||
-                              (activeCollision.fromId === edge.toId && activeCollision.toId === edge.fromId))
-                              ? 1.8
-                              : 1.15
-                          }
-                          strokeOpacity={0.9}
+                          strokeWidth={isActive ? 1.8 : 1.15}
+                          strokeOpacity={0.95}
                         />
                         <text
                           textAnchor="middle"
                           dominantBaseline="central"
                           fill="var(--warning)"
-                          fontSize={10.5}
+                          fontSize={9.5}
                           fontWeight="600"
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                         >
-                          {edge.label}
+                          {displayLabel}
                         </text>
                       </g>
-                    )}
+                      );
+                    })()}
                     {isEdgeSelected && !isShared && edge.midX !== undefined && edge.midY !== undefined && (
                       <g
                         transform={`translate(${edge.midX}, ${edge.midY})`}
@@ -5135,8 +6054,11 @@ export function WorkGraphWorkspace({
               const isSelected = validSelectedIds.includes(node.id);
               const isWireTarget = wireDrag?.hoverTargetId === node.id;
               const isSettled = isSettledStatus(node.status);
+              const isChatTarget = inspectedNode?.id === node.id && inspectorTab === 'chat';
               const dimmed =
-                isReading && !lineage.nodeIds.has(node.id);
+                inspectedNode && inspectorTab === 'chat'
+                  ? !isChatTarget && !lineage.nodeIds.has(node.id)
+                  : isReading && !lineage.nodeIds.has(node.id);
 
               return (
                 <div
@@ -5149,6 +6071,93 @@ export function WorkGraphWorkspace({
                   onPointerDown={(e) => handleNodePointerDown(e, p)}
                   onClick={(e) => handleNodeClick(e, node.id)}
                   onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSelectedIds([node.id]);
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: node.title,
+                      items: [
+                        {
+                          id: 'chat',
+                          label: 'Open chat',
+                          onSelect: () => {
+                            setInspectedNodeId(node.id);
+                            setInspectorTab('chat');
+                          },
+                        },
+                        {
+                          id: 'raw',
+                          label: 'Open full thread',
+                          disabled: !node.conversationId,
+                          onSelect: () => onOpenRawLog(node),
+                        },
+                        {
+                          id: 'pin',
+                          label: pinnedChats.includes(node.id) ? 'Unpin chat' : 'Pin chat',
+                          onSelect: () => togglePinChat(node.id),
+                        },
+                        {
+                          id: 'rename',
+                          label: 'Rename',
+                          onSelect: () => renameNode(node),
+                        },
+                        {
+                          id: 'copy',
+                          label: 'Copy markdown',
+                          onSelect: () => copyNodeMarkdown(node),
+                        },
+                        {
+                          id: 'export',
+                          label: 'Export .md',
+                          onSelect: () => exportNodeMarkdown(node),
+                        },
+                        {
+                          id: 'done',
+                          label: node.status === 'done' ? 'Reopen step' : 'Mark done',
+                          dividerBefore: true,
+                          onSelect: () => {
+                            commitOverlay(
+                              (prev) =>
+                                patchWorkNodeInOverlay(prev, node.id, {
+                                  status: node.status === 'done' ? 'running' : 'done',
+                                }),
+                              node.status === 'done' ? 'Reopened step.' : 'Marked done.',
+                              true
+                            );
+                          },
+                        },
+                        {
+                          id: 'shelve',
+                          label: 'Shelve',
+                          onSelect: () => handleShelveNode(node),
+                        },
+                        ...(activeRepo.repoId === '_inbox'
+                          ? [
+                              {
+                                id: 'move-plate',
+                                label: 'Move to plate…',
+                                onSelect: () => moveNodeToPlate(node),
+                              },
+                            ]
+                          : []),
+                        {
+                          id: 'bin',
+                          label: 'Bin (soft)',
+                          dividerBefore: true,
+                          onSelect: () => handleBinNode(node),
+                        },
+                        {
+                          id: 'delete',
+                          label: 'Delete permanently…',
+                          danger: true,
+                          onSelect: () => hardDeleteNode(node),
+                        },
+                      ],
+                    });
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -5164,10 +6173,13 @@ export function WorkGraphWorkspace({
                     transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
                     width: NODE_WIDTH,
                     height: NODE_HEIGHT,
-                    opacity: dimmed ? 0.45 : 1,
-                    boxShadow: node.isCollapsedStack
-                      ? '4px 4px 0 -1px var(--bg-subtle), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--bg-subtle), 8px 8px 0 0 var(--border)'
-                      : undefined,
+                    opacity: dimmed ? (inspectedNode && inspectorTab === 'chat' ? 0.16 : 0.36) : 1,
+                    pointerEvents: undefined,
+                    boxShadow: isChatTarget
+                      ? '0 0 0 2px var(--accent), 0 10px 28px rgba(20, 20, 19, 0.14)'
+                      : node.isCollapsedStack
+                        ? '4px 4px 0 -1px var(--bg-subtle), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--bg-subtle), 8px 8px 0 0 var(--border)'
+                        : undefined,
                   }}
                   className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
                     isSettled
@@ -5254,8 +6266,9 @@ export function WorkGraphWorkspace({
                   key={`ghost-${p.node.id}`}
                   style={{
                     transform: `translate3d(${p.x}px, ${p.y + NODE_HEIGHT + 5}px, 0)`,
+                    opacity: inspectedNode && inspectorTab === 'chat' ? 0.16 : 1,
                   }}
-                  className="pointer-events-auto absolute top-0 left-0 z-20"
+                  className="pointer-events-auto absolute top-0 left-0 z-20 transition-opacity duration-200"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -5315,11 +6328,20 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Floating Bottom Prompt Dock (hidden while right pane inspector, collision resolver, merge panel, or domain inspector is open) */}
-          {!inspectedNode && !resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
+          {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for Checkpoint inspector, collision resolver, merge panel, or domain inspector) */}
+          {(!inspectedNode || inspectorTab === 'chat') && !resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:px-5"
+            style={
+              isReplyingInDeepChat && canvasSize.width >= 768
+                ? { left: `${220 + deepChatStage.chatLeft}px`, width: `${deepChatStage.chatWidth}px`, right: 'auto' }
+                : undefined
+            }
+            className={`pointer-events-none fixed bottom-4 z-40 flex justify-center ${
+              isReplyingInDeepChat && canvasSize.width >= 768
+                ? 'px-0'
+                : 'inset-x-0 px-3 sm:px-5 md:left-[220px]'
+            }`}
           >
             <div
               data-testid="floating-prompt-dock"
@@ -5345,7 +6367,38 @@ export function WorkGraphWorkspace({
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
               {/* Context Header Strip inside top of dock */}
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
-                {singleSelectedNeedsYou ? (
+                {inspectedNode && inspectorTab === 'chat' ? (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="text-[var(--muted)]">Replying to</span>{' '}
+                      <span className="font-medium text-[var(--ink)]">
+                        {inspectedNode.title}
+                      </span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      {inspectedNode.conversationId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRawLog(inspectedNode)}
+                          className="text-[11.5px] text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          Open full thread ↗
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Close chat"
+                        onClick={() => {
+                          setInspectedNodeId(null);
+                          setSplitDrafts(null);
+                        }}
+                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </>
+                ) : singleSelectedNeedsYou ? (
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="min-w-0 font-medium text-[var(--accent)] [overflow-wrap:anywhere]">
@@ -5513,26 +6566,101 @@ export function WorkGraphWorkspace({
                 )}
               </div>
 
+              {dockImages.length > 0 && (
+                <div data-testid="dock-image-strip" className="flex flex-wrap items-center gap-2 pb-1">
+                  {dockImages.map((img, idx) => (
+                    <div
+                      key={`${img.path}-${idx}`}
+                      className="group relative flex items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-1 pr-2 text-[11px] text-[var(--ink-secondary)]"
+                    >
+                      <img src={img.preview} alt={img.name} className="h-8 w-8 rounded-[4px] object-cover" />
+                      <span className="max-w-[120px] truncate">{img.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${img.name}`}
+                        onClick={() => setDockImages((prev) => prev.filter((_, i) => i !== idx))}
+                        className="ml-0.5 rounded px-1 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {/* Single Prompt Textarea + Agent Toggle + Send */}
               <div className="flex items-end gap-2">
+                <input
+                  ref={dockImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length > 0) void handleAttachDockImages(files);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  data-testid="dock-image-btn"
+                  disabled={uploadingImage}
+                  onClick={() => dockImageInputRef.current?.click()}
+                  title="Attach or paste image (Cmd+V)"
+                  aria-label="Attach image"
+                  className="mb-0.5 flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[7px] border border-[var(--border)] text-[14px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer"
+                >
+                  {uploadingImage ? '…' : '+'}
+                </button>
+
                 <textarea
                   ref={promptInputRef}
                   rows={1}
                   aria-label={
-                    singleSelectedNeedsYou
-                      ? `Reply to ${singleSelectedNeedsYou.title}`
-                      : selectedNodes.length > 1
-                        ? 'Prompt to merge selected branches'
-                        : selectedNodes.length === 1
-                          ? `Branch next step from ${selectedNodes[0].title}`
-                          : `New root step in ${activeRepo.repoId}`
+                    inspectedNode && inspectorTab === 'chat'
+                      ? `Reply to ${inspectedNode.title}`
+                      : singleSelectedNeedsYou
+                        ? `Reply to ${singleSelectedNeedsYou.title}`
+                        : selectedNodes.length > 1
+                          ? 'Prompt to merge selected branches'
+                          : selectedNodes.length === 1
+                            ? `Branch next step from ${selectedNodes[0].title}`
+                            : `New root step in ${activeRepo.repoId}`
                   }
                   data-testid="dock-prompt-input"
                   value={promptDraft}
                   onChange={(e) => setPromptDraft(e.target.value)}
                   onKeyDown={handleDockKeyDown}
+                  onPaste={(e) => {
+                    const files: File[] = [];
+                    for (const item of Array.from(e.clipboardData?.items ?? [])) {
+                      if (item.type.startsWith('image/')) {
+                        const f = item.getAsFile();
+                        if (f) files.push(f);
+                      }
+                    }
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      void handleAttachDockImages(files);
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.type.startsWith('image/'))) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      void handleAttachDockImages(files);
+                    }
+                  }}
                   placeholder={
-                    confirmingPush
+                    inspectedNode && inspectorTab === 'chat'
+                      ? `Reply to "${inspectedNode.title}"…`
+                      : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter để chạy, Esc để thôi`
                       : singleSelectedNeedsYou
                       ? 'Reply or pick 1 / 2 / 0 above…'
@@ -5553,46 +6681,50 @@ export function WorkGraphWorkspace({
                   </span>
                 )}
 
-                {!singleSelectedNeedsYou && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="dock-pin-btn"
-                      disabled={!promptDraft.trim()}
-                      onClick={handlePinNote}
-                      title="Save to graph as context without running a model (0 tokens · Alt+Enter)"
-                      className="shrink-0 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 whitespace-nowrap cursor-pointer"
-                    >
-                      Pin note
-                    </button>
-                  </>
-                )}
-
                 <button
                   type="button"
                   data-testid="dock-send-btn"
-                  disabled={dockButton.disabled}
-                  title={dockButton.title}
+                  disabled={
+                    isReplyingInDeepChat
+                      ? !promptDraft.trim() && dockImages.length === 0
+                      : dockButton.disabled
+                  }
+                  title={isReplyingInDeepChat ? 'Send message (Enter)' : dockButton.title}
                   onClick={handleDockButton}
                   className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 whitespace-nowrap cursor-pointer"
                 >
-                  {dockButton.label}
+                  {isReplyingInDeepChat ? 'Send' : dockButton.label}
                 </button>
               </div>
-              {singleSelectedNeedsYou ? (
-                <SetupLine setup={loadedLogs[singleSelectedNeedsYou.id]?.setup ?? null} />
-              ) : (
-                <SetupLine
-                  setup={{ agent: selectedAgent, model: selectedModel, mode: selectedMode, effort: selectedEffort }}
-                  onNextMode={() =>
-                    setSelectedMode((m) => CLI_MODES[(CLI_MODES.indexOf(m) + 1) % CLI_MODES.length])
-                  }
-                  onChange={() => {
-                    setCliDrawerTab('routing');
-                    setCliDrawerOpen(true);
-                  }}
-                />
-              )}
+              <div className="flex items-center justify-between gap-2">
+                {singleSelectedNeedsYou && !isReplyingInDeepChat ? (
+                  <SetupLine setup={loadedLogs[singleSelectedNeedsYou.id]?.setup ?? null} />
+                ) : (
+                  <div className="relative min-w-0">
+                    <SetupLine
+                      setup={{ agent: selectedAgent, model: selectedModel, mode: selectedMode, effort: selectedEffort }}
+                      onNextMode={() =>
+                        setSelectedMode((m) => CLI_MODES[(CLI_MODES.indexOf(m) + 1) % CLI_MODES.length])
+                      }
+                      onChange={() => {
+                        setWheelAnchor(cursorPosRef.current.x || cursorPosRef.current.y ? { ...cursorPosRef.current } : null);
+                        setLoadoutOpen(true);
+                      }}
+                    />
+                  </div>
+                )}
+                {!singleSelectedNeedsYou && !isReplyingInDeepChat && promptDraft.trim() && (
+                  <button
+                    type="button"
+                    data-testid="dock-pin-btn"
+                    onClick={handlePinNote}
+                    title="Save to graph as context without running a model (Alt+Enter)"
+                    className="shrink-0 mt-2 text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                  >
+                    Pin note
+                  </button>
+                )}
+              </div>
               </div>
             </div>
           </div>
@@ -5657,8 +6789,8 @@ export function WorkGraphWorkspace({
         </div>
       </div>
 
-      {/* Draggable Split Divider (Desktop >= md) */}
-      {(inspectedNode || resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
+      {/* Draggable Split Divider (Desktop >= md, hidden during centered floating Deep Chat) */}
+      {((inspectedNode && inspectorTab !== 'chat') || resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
         <div
           role="separator"
           tabIndex={0}
@@ -5694,58 +6826,87 @@ export function WorkGraphWorkspace({
         </div>
       )}
 
-      {/* Slide-Over Focus Panel: Generous Deep Chat OR Checkpoint Inspector */}
+      {/* Centered Floating Deep Chat seamlessly over live Work Graph OR Checkpoint Side Panel */}
       {inspectedNode && (
         <aside
+          key={inspectedNode.id}
           ref={inspectorAsideRef}
           aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
           data-testid="node-inspector-sheet"
+          className={
+            inspectorTab === 'chat'
+              ? 'rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start'
+              : `fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static md:z-10 md:border-l-0 ${
+                  customChatWidthPx
+                    ? 'max-w-[920px] md:w-[var(--wg-chat-w)]'
+                    : inspectedNode.status === 'needs_you' ||
+                        Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
+                      ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
+                      : 'max-w-[440px] md:w-[38%]'
+                }`
+          }
           style={
-            customChatWidthPx
+            inspectorTab !== 'chat' && customChatWidthPx
               ? ({ '--wg-chat-w': `${customChatWidthPx}px` } as CSSProperties)
               : undefined
           }
-          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static md:z-10 md:border-l-0 ${
-            customChatWidthPx
-              ? 'max-w-[920px] md:w-[var(--wg-chat-w)]'
-              : inspectorTab === 'chat'
-                ? 'max-w-[820px] md:w-[52%] lg:w-[56%] xl:w-[58%]'
-                : inspectedNode.status === 'needs_you' ||
-                    Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
-                  ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
-                  : 'max-w-[440px] md:w-[38%]'
-          }`}
         >
           <div
-            className={`flex items-start justify-between gap-3 border-b border-[var(--border)] ${
-              inspectorTab === 'chat' ? 'px-6 py-3.5' : 'px-4 py-3'
-            }`}
+            className={
+              inspectorTab === 'chat'
+                ? 'pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0'
+                : 'flex min-h-0 flex-1 flex-col'
+            }
+            style={
+              inspectorTab === 'chat'
+                ? {
+                    ...(canvasSize.width >= 768
+                      ? {
+                          left: `${220 + deepChatStage.chatLeft - 28}px`,
+                          width: `${deepChatStage.chatWidth + 56}px`,
+                        }
+                      : {}),
+                    background:
+                      'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+                  }
+                : undefined
+            }
           >
+          <div
+            className={
+              inspectorTab === 'chat'
+                ? 'mx-auto flex w-full max-w-[680px] shrink-0 items-center justify-between px-6 pt-3 pb-2'
+                : 'border-b border-[var(--border)] px-4 py-3'
+            }
+          >
+            <div className="flex w-full items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
-                <span style={{ color: statusDotColor(inspectedNode.status) }}>
-                  {formatNodeStatusLabel(inspectedNode)}
-                </span>
-                <span>·</span>
-                <span>{inspectedNode.agent}</span>
-                <span>·</span>
-                <span>{formatShortAge(inspectedNode.updatedMinutesAgo)}</span>
-              </div>
+              {inspectorTab !== 'chat' && (
+                <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
+                  <span style={{ color: statusDotColor(inspectedNode.status) }}>
+                    {formatNodeStatusLabel(inspectedNode)}
+                  </span>
+                  <span>·</span>
+                  <span>{inspectedNode.agent}</span>
+                  <span>·</span>
+                  <span>{formatShortAge(inspectedNode.updatedMinutesAgo)}</span>
+                </div>
+              )}
               <h2
-                className={`mt-1 font-medium leading-snug text-[var(--ink)] ${
-                  inspectorTab === 'chat' ? 'text-[16px]' : 'text-[15px]'
-                }`}
+                className="mt-1 truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
               >
                 {inspectedNode.title}
               </h2>
               {(() => {
                 const health = loadedLogs[inspectedNode.id]?.health;
                 return health ? (
-                  <ChatHealthBars
-                    health={health}
-                    busy={assistBusy === 'handoff'}
-                    onFreshChat={() => void handleSmartHandoff(inspectedNode)}
-                  />
+                  <div className={inspectorTab === 'chat' ? 'md:hidden' : ''}>
+                    <ChatHealthBars
+                      health={health}
+                      busy={assistBusy === 'handoff'}
+                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                    />
+                  </div>
                 ) : null;
               })()}
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -5777,59 +6938,41 @@ export function WorkGraphWorkspace({
                 </div>
 
                 {!inspectedNode.isCollapsedStack && (
-                  <div className="flex flex-wrap items-center gap-1 text-[11.5px]">
-                    <button
-                      type="button"
-                      data-testid="inspector-retry-btn"
-                      onClick={() => void handleRunSlashCommand('/retry')}
-                      title="Retry this step (/retry)"
-                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="inspector-handoff-btn"
-                      onClick={() => void handleSmartHandoff(inspectedNode)}
-                      title="Prepare 3-line context handoff (/handoff)"
-                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      Handoff
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="inspector-shelve-btn"
-                      onClick={() => handleShelveNode(inspectedNode)}
-                      title="Move off-canvas without marking done"
-                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      Shelve
-                    </button>
-                    {!isSettledStatus(inspectedNode.status) && (
-                      <button
-                        type="button"
-                        data-testid="inspector-done-btn"
-                        onClick={() => handleMarkNodeDone(inspectedNode)}
-                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[#2E6B4E] dark:text-[#58A87F] hover:border-[#2E6B4E] cursor-pointer"
-                      >
-                        Mark done
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      data-testid="inspector-bin-btn"
-                      onClick={() => handleBinNode(inspectedNode)}
-                      title="Hide from canvas and search (reversible via Undo or Binned)"
-                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
-                    >
-                      Bin
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    aria-label="More chat actions"
+                    data-testid="inspector-more-btn"
+                    onClick={(e) => {
+                      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                      setContextMenu({
+                        x: r.left,
+                        y: r.bottom + 4,
+                        header: inspectedNode.title,
+                        items: [
+                          { id: 'retry', label: 'Retry step', onSelect: () => void handleRunSlashCommand('/retry') },
+                          { id: 'handoff', label: 'Handoff context', onSelect: () => void handleSmartHandoff(inspectedNode) },
+                          { id: 'pin', label: pinnedChats.includes(inspectedNode.id) ? 'Unpin chat' : 'Pin chat', dividerBefore: true, onSelect: () => togglePinChat(inspectedNode.id) },
+                          { id: 'rename', label: 'Rename', onSelect: () => renameNode(inspectedNode) },
+                          { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(inspectedNode) },
+                          { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(inspectedNode) },
+                          ...(!isSettledStatus(inspectedNode.status)
+                            ? [{ id: 'done', label: 'Mark done', dividerBefore: true, onSelect: () => handleMarkNodeDone(inspectedNode) }]
+                            : []),
+                          { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(inspectedNode.status), onSelect: () => handleShelveNode(inspectedNode) },
+                          { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(inspectedNode) },
+                          { id: 'delete', label: 'Delete permanently…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(inspectedNode) },
+                        ],
+                      });
+                    }}
+                    className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    ⋯
+                  </button>
                 )}
               </div>
 
-              {/* Clickable Parent & Child Spatial Jump Strip */}
-              {(adjacentNodes.parents.length > 0 || adjacentNodes.children.length > 0) && (
+              {/* Clickable Parent & Child Spatial Jump Strip (Checkpoint tab only to keep floating chat compact) */}
+              {inspectorTab !== 'chat' && (adjacentNodes.parents.length > 0 || adjacentNodes.children.length > 0) && (
                 <div
                   data-testid="inspector-adjacent-nav"
                   aria-label="Adjacent graph steps"
@@ -5878,6 +7021,17 @@ export function WorkGraphWorkspace({
                 </div>
               )}
             </div>
+            {inspectorTab === 'chat' && (
+              <button
+                type="button"
+                aria-label={chatExpanded ? 'Shrink chat height' : 'Expand chat height'}
+                title={chatExpanded ? 'Shrink (44vh)' : 'Expand for long logs (78vh)'}
+                onClick={() => setChatExpanded((v) => !v)}
+                className="shrink-0 rounded-[5px] px-2 py-0.5 text-[13px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                {chatExpanded ? '⤡' : '⤢'}
+              </button>
+            )}
             <button
               type="button"
               aria-label="Close inspector"
@@ -5890,19 +7044,14 @@ export function WorkGraphWorkspace({
             >
               ×
             </button>
+            </div>
           </div>
 
           {inspectorTab === 'chat' ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-[14px] leading-relaxed">
-                <div className="mx-auto w-full max-w-[680px] space-y-5">
-                {/* Distilled context header */}
-                <div className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 text-[13px] text-[var(--ink-secondary)]">
-                  <div className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
-                    Current outcome
-                  </div>
-                  <p className="mt-1 leading-relaxed">{inspectedNode.summary}</p>
-                </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-36 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="mx-auto w-full max-w-[680px] space-y-3.5">
+                {/* Summary only in Checkpoint tab — keep Deep chat pure conversation */}
 
                 {/* Full conversation thread (local or fetched live from /api/rat/chat) */}
                 {(() => {
@@ -5938,57 +7087,74 @@ export function WorkGraphWorkspace({
                             return (
                               <div
                                 key={entry.id}
-                                className="group/turn ml-8 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border)]/80 px-3.5 py-2.5 text-[var(--ink)]"
+                                className="group/turn ml-auto flex max-w-[82%] items-end justify-end gap-2 py-0.5"
                               >
-                                <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
-                                  <span>You</span>
-                                  {!inspectedNode.isCollapsedStack && (
-                                    <button
-                                      type="button"
-                                      data-testid={`fork-turn-btn-${entry.id}`}
-                                      onClick={() => handleForkFromTurn(inspectedNode, entry)}
-                                      title="Fork a new child branch from this turn (0 tokens)"
-                                      className="rounded-[5px] px-1.5 py-0.5 font-sans text-[11px] normal-case tracking-normal text-[var(--muted)] opacity-75 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
-                                    >
-                                      ⑂ Fork branch
-                                    </button>
+                                <div className="min-w-0 rounded-[16px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[var(--ink)] shadow-sm">
+                                  <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                                    {!inspectedNode.isCollapsedStack && (
+                                      <button
+                                        type="button"
+                                        data-testid={`fork-turn-btn-${entry.id}`}
+                                        onClick={() => handleForkFromTurn(inspectedNode, entry)}
+                                        title="Fork a new child branch from this turn"
+                                        className="font-sans text-[10px] normal-case tracking-normal opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
+                                      >
+                                        ⑂ Fork
+                                      </button>
+                                    )}
+                                    <span>You</span>
+                                  </div>
+                                  {isLongPaste ? (
+                                    <details>
+                                      <summary className="cursor-pointer text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+                                        <span className="font-mono text-[11px] text-[var(--muted)]">
+                                          Pasted · {pasteLines} lines —{' '}
+                                        </span>
+                                        {deriveCleanNodeTitle(entry.content, 'Long note')}
+                                      </summary>
+                                      <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[11.5px] text-[var(--ink-secondary)]">
+                                        {entry.content}
+                                      </pre>
+                                    </details>
+                                  ) : (
+                                    <MarkdownPreview content={entry.content} />
                                   )}
                                 </div>
-                                {isLongPaste ? (
-                                  <details>
-                                    <summary className="cursor-pointer text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
-                                      <span className="font-mono text-[11px] text-[var(--muted)]">
-                                        Pasted · {pasteLines} lines —{' '}
-                                      </span>
-                                      {deriveCleanNodeTitle(entry.content, 'Long note')}
-                                    </summary>
-                                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[11.5px] text-[var(--ink-secondary)]">
-                                      {entry.content}
-                                    </pre>
-                                  </details>
-                                ) : (
-                                  <MarkdownPreview content={entry.content} />
-                                )}
                               </div>
                             );
                           }
 
+                          const speaker = (entry.agent || inspectedNode.agent || 'agent').toLowerCase();
+                          const speakerGlyph = speaker.includes('gemini')
+                            ? 'G'
+                            : speaker.includes('claude')
+                              ? 'C'
+                              : speaker.includes('ollama')
+                                ? 'L'
+                                : 'R';
+
                           return (
-                            <div key={entry.id} className="group/turn py-1 space-y-2.5">
-                              {/* Progressive-disclosure 1-line turn trace + 1-click Fork Branch */}
-                              <div className="flex items-center gap-2">
+                            <div key={entry.id} className="group/turn mr-auto flex max-w-[88%] items-start gap-2 py-0.5 text-[var(--ink)]">
+                              <span
+                                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 font-mono text-[10px] font-bold text-[var(--accent)]"
+                                aria-hidden="true"
+                              >
+                                {speakerGlyph}
+                              </span>
+                              <div className="min-w-0 flex-1 rounded-[16px] rounded-tl-[4px] border border-[var(--accent)]/30 bg-[var(--bg)] px-3.5 py-2 shadow-sm space-y-1.5">
+                              {/* Quiet inline speaker line (click to expand diff) + hover Fork */}
+                              <div className="flex items-center justify-between gap-2">
                                 <details className="group min-w-0 flex-1">
-                                  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/60 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--muted)] hover:border-[var(--ink-secondary)]/40 hover:text-[var(--ink)]">
-                                    <span className="transition-transform group-open:rotate-90">▸</span>
-                                    <span>{entry.agent || inspectedNode.agent}</span>
-                                    {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k tok</span> : null}
+                                  <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
+                                    <span className="font-semibold text-[var(--accent)]">{entry.agent || inspectedNode.agent}</span>
+                                    {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k</span> : null}
                                     {entry.checkPassed === true && (
-                                      <span className="text-[#2E6B4E] dark:text-[#58A87F]">· check ✓</span>
+                                      <span className="text-[var(--ok)]">· ✓</span>
                                     )}
                                     {entry.checkPassed === false && (
-                                      <span className="text-[var(--danger)]">· check ✕</span>
+                                      <span className="text-[var(--danger)]">· ✕</span>
                                     )}
-                                    {diffLines > 0 && <span>· Diff {diffLines}L</span>}
+                                    {diffLines > 0 && <span>· diff {diffLines}L</span>}
                                   </summary>
                                   {diffLines > 0 && entry.diff && (
                                     <div className="mt-2">
@@ -6006,14 +7172,44 @@ export function WorkGraphWorkspace({
                                     type="button"
                                     data-testid={`fork-turn-btn-${entry.id}`}
                                     onClick={() => handleForkFromTurn(inspectedNode, entry)}
-                                    title="Fork a new child branch from this turn (0 tokens)"
-                                    className="shrink-0 rounded-[6px] border border-[var(--border)]/80 bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--muted)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--accent)] cursor-pointer"
+                                    title="Fork a new child branch from this turn"
+                                    className="shrink-0 text-[10.5px] text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
                                   >
-                                    ⑂ Fork branch
+                                    ⑂ Fork
                                   </button>
                                 )}
                               </div>
                               {entry.content && <MarkdownPreview content={entry.content} />}
+                              {(() => {
+                                const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
+                                if (proposed.length === 0) return null;
+                                return (
+                                  <div
+                                    data-testid="graph-actions-card"
+                                    className="rounded-[9px] border border-[var(--accent)]/40 bg-[var(--bg-subtle)] p-3 text-[12px]"
+                                  >
+                                    <div className="mb-2 flex items-center justify-between gap-2">
+                                      <span className="font-medium text-[var(--ink)]">
+                                        Proposed graph changes ({proposed.length})
+                                      </span>
+                                      <button
+                                        type="button"
+                                        data-testid="apply-graph-actions-btn"
+                                        onClick={() => applyGraphChatActions(proposed)}
+                                        className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                                      >
+                                        Apply to graph
+                                      </button>
+                                    </div>
+                                    <ul className="space-y-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
+                                      {proposed.map((act, i) => (
+                                        <li key={i}>· {summarizeGraphAction(act)}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                );
+                              })()}
+                              </div>
                             </div>
                           );
                         })
@@ -6045,51 +7241,6 @@ export function WorkGraphWorkspace({
                     </>
                   );
                 })()}
-                </div>
-              </div>
-
-              <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-6 py-3.5">
-                <div className="mx-auto w-full max-w-[680px] space-y-2">
-                <div className="flex items-end gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2.5 transition-colors focus-within:border-[var(--ink-secondary)]/60">
-                  <textarea
-                    ref={deepChatInputRef}
-                    rows={2}
-                    aria-label={`Deep chat message for ${inspectedNode.title}`}
-                    data-testid="deep-chat-input"
-                    value={deepChatDraft}
-                    onChange={(e) => setDeepChatDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        handleSendDeepChat(inspectedNode);
-                      }
-                    }}
-                    placeholder={`Continue chatting on "${inspectedNode.title}"…`}
-                    className="max-h-40 min-h-[48px] min-w-0 flex-1 resize-none bg-transparent text-[14px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
-                  />
-                  <button
-                    type="button"
-                    data-testid="deep-chat-send-btn"
-                    disabled={!deepChatDraft.trim()}
-                    onClick={() => handleSendDeepChat(inspectedNode)}
-                    className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 cursor-pointer"
-                  >
-                    Send
-                  </button>
-                </div>
-                <SetupLine setup={loadedLogs[inspectedNode.id]?.setup ?? null} />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--muted)]">
-                  <span>Enter to send · Shift+Enter newline · Esc to return to graph</span>
-                  {inspectedNode.conversationId && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRawLog(inspectedNode)}
-                      className="text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      Open full thread ↗
-                    </button>
-                  )}
-                </div>
                 </div>
               </div>
             </div>
@@ -6347,6 +7498,195 @@ export function WorkGraphWorkspace({
               </details>
             </div>
           )}
+          </div>
+
+          {/* Floating Vitals, Checkpoint & Related Chats chip under the enlarged REAL live graph node card */}
+          {inspectorTab === 'chat' && (
+            <div
+              data-testid="chat-right-focus-panel"
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                top: `${deepChatStage.panelTop}px`,
+                right: `${deepChatStage.rightInset}px`,
+                width: `${DEEP_CHAT_CARD_W}px`,
+                maxHeight: `calc(100vh - ${deepChatStage.panelTop + 20}px)`,
+              }}
+              className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
+            >
+              {/* Compact floating card — shrink-wraps around content (no empty white column) */}
+              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
+                {/* Vitals */}
+                <section className="pb-3">
+                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                    Vitals
+                  </div>
+                  {loadedLogs[inspectedNode.id]?.health ? (
+                    <ChatHealthBars
+                      health={loadedLogs[inspectedNode.id].health!}
+                      busy={assistBusy === 'handoff'}
+                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                    />
+                  ) : (
+                    <p className="text-[11.5px] text-[var(--muted)]">
+                      No vitals recorded yet.
+                    </p>
+                  )}
+                </section>
+
+                {/* Checkpoint */}
+                <section className="py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                      Checkpoint
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInspectorTab('checkpoint')}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Open diff →
+                    </button>
+                  </div>
+                  {!inspectedNode.isCollapsedStack && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleRunSlashCommand('/retry')}
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSmartHandoff(inspectedNode)}
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                      >
+                        Handoff
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyNodeMarkdown(inspectedNode)}
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                      >
+                        Copy .md
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportNodeMarkdown(inspectedNode)}
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                      >
+                        Export
+                      </button>
+                    </div>
+                  )}
+                  {inspectedNode.files.length > 0 && (
+                    <div className="pt-0.5">
+                      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                        Files ({inspectedNode.files.length})
+                      </div>
+                      <ul className="space-y-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
+                        {inspectedNode.files.slice(0, 12).map((f) => (
+                          <li key={f.path} className="truncate" title={f.path}>
+                            {f.path}
+                          </li>
+                        ))}
+                        {inspectedNode.files.length > 12 && (
+                          <li className="text-[var(--muted)]">
+                            +{inspectedNode.files.length - 12} more
+                          </li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+
+                {/* Related chats (direct lineage + sibling chats in same plate for fast in-chat navigation) */}
+                <section className="pt-3">
+                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                    Related chats
+                  </div>
+                  {(() => {
+                    const linkedIds = new Set([
+                      inspectedNode.id,
+                      ...adjacentNodes.parents.map((n) => n.id),
+                      ...adjacentNodes.children.map((n) => n.id),
+                    ]);
+                    const siblings = (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
+                      .filter((n) => !linkedIds.has(n.id))
+                      .slice(0, 6);
+                    if (
+                      adjacentNodes.parents.length === 0 &&
+                      adjacentNodes.children.length === 0 &&
+                      siblings.length === 0
+                    ) {
+                      return <p className="text-[11.5px] text-[var(--muted)]">No other chats in this plate.</p>;
+                    }
+                    return (
+                      <div className="space-y-1">
+                        {adjacentNodes.parents.map((p) => (
+                          <button
+                            key={`side-parent-${p.id}`}
+                            type="button"
+                            onClick={() => handleJumpToAdjacentNode(p)}
+                            className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            <span className="font-mono text-[10.5px] text-[var(--muted)]">←</span>
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: statusDotColor(p.status) }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                          </button>
+                        ))}
+                        {adjacentNodes.children.map((c) => (
+                          <button
+                            key={`side-child-${c.id}`}
+                            type="button"
+                            onClick={() => handleJumpToAdjacentNode(c)}
+                            className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: statusDotColor(c.status) }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                            <span className="font-mono text-[10.5px] text-[var(--muted)]">→</span>
+                          </button>
+                        ))}
+                        {siblings.length > 0 && (
+                          <div className={adjacentNodes.parents.length + adjacentNodes.children.length > 0 ? 'mt-2 border-t border-[var(--border)]/60 pt-2 space-y-0.5' : 'space-y-0.5'}>
+                            {adjacentNodes.parents.length + adjacentNodes.children.length > 0 && (
+                              <div className="mb-1 px-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                                Same plate
+                              </div>
+                            )}
+                            {siblings.map((s) => (
+                              <button
+                                key={`side-sibling-${s.id}`}
+                                type="button"
+                                onClick={() => handleJumpToAdjacentNode(s)}
+                                className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: statusDotColor(s.status) }}
+                                />
+                                <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+                                  {formatShortAge(s.updatedMinutesAgo)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </section>
+              </div>
+            </div>
+          )}
+
         </aside>
       )}
 
@@ -6578,6 +7918,32 @@ export function WorkGraphWorkspace({
         </aside>
       )}
 
+      <WeaponWheel
+        open={loadoutOpen}
+        anchor={wheelAnchor}
+        selectedAgent={selectedAgent}
+        selectedMode={selectedMode}
+        selectedEffort={selectedEffort}
+        pools={usage}
+        onSelectAgent={(agent) => {
+          setSelectedAgent(agent);
+          setSelectedModel('');
+        }}
+        onSelectMode={(mode) => setSelectedMode(mode)}
+        onSelectEffort={(effort) => setSelectedEffort(effort)}
+        onUntangle={handleUntangleGraph}
+        onAutoGroup={() => void runSlashRef.current('/autogroup')}
+        onSyncQuota={() => onRefreshUsage?.()}
+        onFitView={() => fitGraphToViewport(layout.bounds, true)}
+        onClose={() => setLoadoutOpen(false)}
+        onOpenControls={(tab) => {
+          setCliDrawerTab(tab);
+          setCliDrawerOpen(true);
+        }}
+      />
+
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
+
       <WorkGraphQuickSwitcher
         open={quickSwitcherOpen}
         entries={quickJumpEntries}
@@ -6614,6 +7980,7 @@ export function WorkGraphWorkspace({
         }}
         onRunSlashCommand={handleRunSlashCommand}
         onLaunchRace={handleLaunchRace}
+        onUntangle={handleUntangleGraph}
       />
     </div>
   );

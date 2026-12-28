@@ -119,10 +119,13 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     emit("chat_id", {"chatId": chat_id, "workdir": str(folder)})
     sessions = SessionManager(store, state)
     chosen = sessions.get_config(folder, chat_id)  # what the user set for this chat in the terminal
+    eff_agent = text["agent"] or chosen.agent
+    # Do not carry an old agent's model (e.g. Claude's "sonnet") onto a different pinned lane.
+    eff_model = text["model"] or (chosen.model if eff_agent == chosen.agent else None)
     copy = bool(request.get("worktree"))
     turn = ExecutionRequest(
         operation="chat_turn", prompt=prompt, workdir=folder, chat_id=chat_id, state=state,
-        pinned_agent=text["agent"] or chosen.agent, model=text["model"] or chosen.model,
+        pinned_agent=eff_agent, model=eff_model,
         effort=text["effort"] or chosen.effort, mode=resolve_mode(prompt, text["mode"] or chosen.mode), use_worktree=copy,
     )
 

@@ -440,8 +440,12 @@ class QuotaCache:
                 h5_open = now >= h5_reset
             else:
                 h5_open = age_s >= 5 * 3600
-            if week_reset or h5_open:
+            if week_reset:
                 eff_5h = 100.0  # a new week starts with a fresh 5h window too
+            elif eff_7d is not None and eff_7d <= 0:
+                eff_5h = 0.0  # an exhausted week pauses the 5h window; age alone must not refill it to 100%
+            elif h5_open:
+                eff_5h = 100.0
             else:
                 eff_5h = max(0.0, min(100.0, float(base_5h) - (spent / tpp_5h)))
         return eff_7d, eff_5h

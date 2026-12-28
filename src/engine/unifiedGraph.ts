@@ -74,9 +74,9 @@ const AREA_PAD_BOTTOM = 32;
 const GROUP_PAD_X = 22;
 const GROUP_PAD_TOP = 46;
 const GROUP_PAD_BOTTOM = 32;
-const INNER_GAP_X = 44;
-// Leaves room for the "+N shelved" badge that hangs under a step.
-const INNER_GAP_Y = 34;
+const INNER_GAP_X = 52;
+// Leaves room for the "+N shelved" badge and shared-file pills without clipping card borders.
+const INNER_GAP_Y = 48;
 const COL_GAP = 72;
 const ROW_GAP = 26;
 const SHELF_GAP = 12;
