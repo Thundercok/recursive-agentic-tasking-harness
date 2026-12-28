@@ -72,3 +72,12 @@ def _no_real_global_instructions(monkeypatch, tmp_path_factory):
     import rat.turn_context as tc
 
     monkeypatch.setattr(tc, "load_global_instructions", prompt_cache.load_global_instructions)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude_transcripts(monkeypatch, tmp_path_factory):
+    """A test that opens the shell must not start reading the developer's own Claude Code chats."""
+    from rat import claude_log
+
+    empty = tmp_path_factory.mktemp("noclaude")
+    monkeypatch.setattr(claude_log, "claude_home", lambda: empty)

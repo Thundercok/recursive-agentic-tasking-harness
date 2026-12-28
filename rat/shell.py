@@ -28,6 +28,7 @@ from rat.ui.prompter import PromptAction
 from rat.ui.text import diff_stats
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
+from rat.claude_log import learned_push, refresh_in_background
 from rat.order import parse_order
 from rat.rules import Rule, RulesError, add_rule
 from rat.runtime import ExecutionManager
@@ -175,7 +176,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
         and not ordered
         and not ctx.runtime.is_running(skey)
     ):
-        local_hit = detect_local_action(prompt_text)
+        local_hit = detect_local_action(prompt_text) or learned_push(prompt_text, ctx.cwd, ctx.engine.cfg.state_dir)
         if local_hit is not None:
             local_cmd, desc = local_hit
             pick, _ = await inline_select_async(
@@ -606,6 +607,7 @@ async def _run_interactive(ctx: CommandContext) -> int:
 
     restore_parked_on_launch(ctx.engine.cfg.state_dir, ctx.sessions, emit=print)
     await _stale_launch_check(ctx)
+    refresh_in_background(ctx.engine.cfg.state_dir)
 
     while True:
         skey_now = session_key(ctx.cwd, ctx.chat_id)
