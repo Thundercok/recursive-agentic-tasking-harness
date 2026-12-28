@@ -23,6 +23,7 @@ from rat.application import RatApplication
 from rat.execution_contracts import ExecutionRequest
 
 from rat.intent import expand_file_attachments
+from rat.jsonio import read_json_dict
 from rat.session import QueuedMessage, SessionConfig, SessionManager, session_key
 from rat.store import project_slug
 from rat.turn_spec import spec_path_for
@@ -228,6 +229,13 @@ class TurnFinishedEvent:
 
 
 @dataclass(frozen=True)
+class ChatNote:
+    """One faint line RAT tells a chat about the smaller chats it opened."""
+    session_key: str
+    text: str
+
+
+@dataclass(frozen=True)
 class JobEvent:
     """A `rat job` started ("started") or ended ("finished"), so the chat that owns it can say so."""
     session_key: str
@@ -284,6 +292,7 @@ RuntimeEvent = Union[
     AutoContinueEvent,
     TurnFinishedEvent,
     JobEvent,
+    ChatNote,
     TaskEvent,
 ]
 
@@ -419,6 +428,7 @@ class ExecutionManager:
         self._draining = False
         self._jobs_poller: threading.Thread | None = None
         self._announced_jobs: set[str] = set()
+        self._missing_children: set[str] = set()
         # Queued messages that start by themselves once their repo is free. Kept in memory only: after a restart an old
         # message waits for the person, like the rest of the queue.
         self._waiting: set[str] = set()
@@ -436,13 +446,15 @@ class ExecutionManager:
         return [r for r in rows if Path(str(r.get("project") or "")) == project.resolve()]
 
     def chats_with_running_jobs(self) -> set[str]:
-        """Session keys of the chats that started a job still running (they stand by for it)."""
-        from rat import jobs
+        """Session keys of the chats that stand by for a job still running, or for a smaller chat they opened."""
+        from rat import children, jobs
 
+        out: set[str] = set()
+        for fp in self.engine.cfg.sessions_dir.glob("*/_subchats.json"):
+            out |= {f"{fp.parent.name}:{parent}" for parent in children.waiting_parents(read_json_dict(fp))}
         jobs_dir = self.engine.cfg.state_dir / "jobs"
         if not jobs_dir.is_dir():
-            return set()
-        out: set[str] = set()
+            return out
         for r in jobs.running(jobs_dir):
             if int(r.get("owner") or 0) not in (0, os.getpid()) or not r.get("project") or not r.get("chat_id"):
                 continue
@@ -505,6 +517,82 @@ class ExecutionManager:
                 warn("runtime: finished job %s not delivered", record.get("id"))
         return sent
 
+    def running_in(self, project: Path) -> bool:
+        """Is any chat of this project working?"""
+        with self._lock:
+            return any(r.project_dir == project for r in self._runs.values())
+
+    def run_children(self) -> None:
+        """Start the next chat that an agent opened, and wake each chat whose children have all ended."""
+        with self._lock:
+            if self._draining:
+                return
+        for fp in self.engine.cfg.sessions_dir.glob("*/_subchats.json"):
+            try:
+                self._run_children_of(fp)
+            except Exception:
+                warn("runtime: smaller chats of %s not run", fp.parent.name)
+
+    def _run_children_of(self, links_file: Path) -> None:
+        from rat import children, subchat
+
+        store = self.engine.store
+        links = read_json_dict(links_file)
+        project = next((Path(str(link["project"])) for link in links.values()
+                        if children.by_agent(link) and not link.get("told")), None)
+        if project is None or not project.is_dir():
+            return
+        with children.editing(store, project) as links:
+            children.drop_stale(links)
+            children.skip_over_cap(store, project, links)
+            for cid, link in links.items():
+                if children.by_agent(link) and link["status"] == "running" and children.is_mine(link):
+                    self._note_lost(project, cid, link)
+            for cid, link in links.items():
+                if children.by_agent(link) and link["status"] in children.SETTLED and not link.get("noted"):
+                    link["noted"] = True
+                    self._note_child(project, link, link["status"])
+            wake = {p: children.wake_message(links, p) for p in children.finished_parents(links)
+                    if not self.is_running(session_key(project, p))}
+            for parent in wake:
+                for link in links.values():
+                    if children.by_agent(link) and link["parent"] == parent:
+                        link["told"] = True
+                if children.by_agent(links.get(parent)):
+                    links[parent]["status"] = "running"
+            child = None if wake or self.running_in(project) else children.next_waiting(links)
+            if child is not None:
+                links[child]["status"] = "running"
+                self._note_child(project, links[child], "started")
+        for parent, message in wake.items():
+            self.submit(project, parent, message)
+        if child is not None:
+            cfg = self.sessions.get_config(project, links[child]["parent"])
+            cfg = replace(cfg, mode="build") if cfg.mode == AUTO else cfg
+            self.sessions.set_config(project, child, cfg, as_default=False)
+            self.submit(project, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
+
+    def _note_child(self, project: Path, link: dict, how: str) -> None:
+        from rat.children import name_of
+
+        job = name_of(str(link["task"]))[:60]
+        tail = " · ^O to watch" if how == "started" else ""
+        self.event_queue.put(ChatNote(session_key(project, link["parent"]), f"↳ {how}: {job}{tail}"))
+
+    def _note_lost(self, project: Path, chat_id: str, link: dict) -> None:
+        """A child marked running that nothing runs, twice in a row, was lost with its process."""
+        from rat import children, subchat
+
+        skey = session_key(project, chat_id)
+        if self.is_running(skey) or self.sessions.has_queued(skey):
+            self._missing_children.discard(skey)
+        elif skey not in self._missing_children:
+            self._missing_children.add(skey)
+        else:
+            self._missing_children.discard(skey)
+            link.update(status="failed", card=subchat.result_card(chat_id, children.name_of(link["task"])[:60],
+                                                                  "stopped without a result", False))
+
     def start_job_delivery(self) -> None:
         """Poll for finished jobs in the background while this process runs (the shell calls this once)."""
         if self._jobs_poller is not None:
@@ -516,6 +604,7 @@ class ExecutionManager:
                 try:
                     self.announce_started_jobs()
                     self.deliver_finished_jobs()
+                    self.run_children()
                     self.start_waiting_builds()  # a build in another RAT window does not tell this one when it ends
                 except Exception:
                     warn("runtime: job delivery failed")
@@ -811,10 +900,12 @@ class ExecutionManager:
         bypass_budget: bool = False,
     ) -> None:
         """Start the turn where it runs (a host process, or a thread when `hosts` is off) and tail its event file."""
+        from rat import children
         from rat.turn_events import EventReader
         from rat.turn_spec import TurnSpec
 
         skey = session_key(project_dir, chat_id)
+        children.new_request(self.engine.store, project_dir, chat_id, raw_prompt)
         if cfg.mode == AUTO:  # resolved here too, so the run's mode is right before its first event (it decides who waits)
             cfg = replace(cfg, mode=resolve_mode(expanded_prompt, cfg.mode))
         base = self.turns_dir / f"{project_slug(project_dir)}-{chat_id}-{uuid.uuid4().hex[:8]}"
@@ -1339,15 +1430,14 @@ def deliver_subchat_result(
     err_msg: str | None,
     cancelled: bool = False,
 ) -> None:
-    """When a subchat's turn ends, add its short result card to the parent as a turn.
+    """When a subchat's turn ends, add its short result card to the parent as a turn. The result of a chat that an agent
+    opened waits for its siblings instead, and wakes the parent with them (rat.children).
 
     A cancelled subchat gets a card too, or the parent waits for a result that never comes."""
-    from rat import subchat
+    from rat import children, subchat
     from rat.store import SessionTurn
 
     parent_id = subchat.parent_of(store, project_dir, chat_id)
-    if not parent_id:
-        return
     ok = not cancelled and err_msg is None and outcome is not None and outcome.result.exit_code == 0
     text = outcome.response_text if outcome is not None else ""
     head: str | None = None
@@ -1364,6 +1454,8 @@ def deliver_subchat_result(
     else:
         body = text or (err_msg or "")
         card = subchat.result_card(chat_id, title, f"{why}\n\n{body}" if why else body, ok, head=head)
+    if children.turn_ended(store, project_dir, chat_id, ok=ok, cancelled=cancelled, card=card, text=text) or not parent_id:
+        return
     task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")
     store.append_turn(
         project_dir,

@@ -495,14 +495,16 @@ def _cmd_sub(line: str, ctx: CommandContext) -> CommandResult | None:
     from dataclasses import replace
 
     from rat import subchat
+    from rat.children import MAX_LEVELS
 
     task = line[4:].strip()
     if not task:
         print(f"{C_MUTED}  usage: /sub <task>   (runs in a small subchat; result lands here){RESET}")
         return CommandResult()
     store = ctx.engine.store
-    # Subchats stay one level deep: a /sub from a subchat goes to its parent.
-    parent_id = subchat.parent_of(store, ctx.cwd, ctx.chat_id) or ctx.chat_id
+    # Under this chat, or under the one above when this is already the deepest level.
+    above = subchat.ancestors(subchat.load_links(store, ctx.cwd), ctx.chat_id)
+    parent_id = above[0] if len(above) + 1 >= MAX_LEVELS else ctx.chat_id
     store.ensure_chat(ctx.cwd, parent_id)
     sub_id = subchat.create_subchat(store, ctx.cwd, parent_id, task)
     pcfg = ctx.sessions.get_config(ctx.cwd, parent_id)

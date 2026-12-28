@@ -190,6 +190,7 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
     room = min(shutil.get_terminal_size((80, 24)).columns, 100) - 5  # the list draws 4 columns before each row
     items: list[tuple[str, str]] = [("__NEW__", f"  + New chat in {ctx.cwd.name}")]
     for s in ctx.sessions.list_all_sessions(ctx.cwd, ctx.runtime.active_statuses()):
+        pad, link_status = "  " * getattr(s, "level", 0), getattr(s, "link_status", "")
         if by_key is not None:
             by_key[s.session_key] = s
         mark = "▸ " if s.session_key == cur_skey else "  "
@@ -198,11 +199,13 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
         last = s.last_line or ("(no reply yet)" if s.status != "working" else (s.live_detail or "working…"))
         if s.queued_count:
             last = f"{s.queued_count} queued · {last}"
-        used = 2 + 7 + 3 + _vis_len(proj) + 3 + _vis_len(title) + 3
+        if s.status != "working" and link_status in ("waiting", "open"):
+            last = "waits its turn" if link_status == "waiting" else "waits for its smaller chats"
+        used = 2 + 7 + 3 + _vis_len(proj) + 3 + len(pad) + _vis_len(title) + 3
         last = _fit_plain(" ".join(last.split()), max(8, room - used))
         items.append((
             s.session_key,
-            f"{mark}{_STATUS_WORD[s.status]}{s.status:<7}{RESET}{C_MUTED} · {proj} / {RESET}{title}"
+            f"{mark}{_STATUS_WORD[s.status]}{s.status:<7}{RESET}{C_MUTED} · {proj} / {RESET}{pad}{title}"
             f"{C_MUTED} · {last}{RESET}",
         ))
     arch_list = ctx.engine.store.list_archived_chats(ctx.cwd)

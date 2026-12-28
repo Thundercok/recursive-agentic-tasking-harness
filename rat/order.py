@@ -126,10 +126,11 @@ _GO_AHEADS = frozenset({"ok", "okay", "yes", "y", "go", "go on", "go ahead", "ne
 
 
 def _is_rats_own(prompt: str) -> bool:
+    from rat.children import WAKE_HEAD
     from rat.model_ladder import CONTINUE_PROMPT, is_escalated
     from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD, add_test_prompt
 
-    return prompt.startswith((CHECK_FIX_HEAD, RULE_FIX_HEAD, CONTINUE_PROMPT, add_test_prompt())) or is_escalated(prompt)
+    return prompt.startswith((CHECK_FIX_HEAD, RULE_FIX_HEAD, CONTINUE_PROMPT, WAKE_HEAD, add_test_prompt())) or is_escalated(prompt)
 
 
 def goal_of(turns: Sequence[SessionTurn]) -> str:
