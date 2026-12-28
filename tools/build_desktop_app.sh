@@ -93,12 +93,13 @@ if ! is_healthy; then
   # Try direct spawn first (works from Terminal/shell); if macOS TCC blocks unsigned .app from ~/Documents,
   # delegate server start to Terminal so it inherits Documents access cleanly.
   START_CMD="cd '\$ROOT' && NODE_ENV=production PORT='\$PORT' nohup '\$ROOT/node_modules/.bin/tsx' '\$ROOT/server.ts' >>'\$LOG_FILE' 2>&1 &"
-  if [ -r "\$ROOT/server.ts" ] && [ -x "\$ROOT/node_modules/.bin/tsx" ]; then
+  # Read a byte for real: under that block "-r" still says yes, and the server then died with EPERM.
+  if head -c 1 "\$ROOT/server.ts" >/dev/null 2>&1 && head -c 1 "\$ROOT/node_modules/tsx/dist/cli.mjs" >/dev/null 2>&1; then
     (cd "\$ROOT" && NODE_ENV=production PORT="\$PORT" nohup "\$ROOT/node_modules/.bin/tsx" "\$ROOT/server.ts" >>"\$LOG_FILE" 2>&1 &)
   else
     osascript -e "tell application \"Terminal\" to do script \"\$START_CMD\"" >/dev/null 2>&1 || true
   fi
-  for _ in \$(seq 1 40); do
+  for _ in \$(seq 1 80); do
     if is_healthy; then
       break
     fi
