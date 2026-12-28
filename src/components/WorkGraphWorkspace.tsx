@@ -148,7 +148,7 @@ export interface WorkGraphWorkspaceProps {
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
   loading: boolean;
-  onRefresh: () => void;
+  onRefresh: (opts?: { light?: boolean }) => void;
   onDispatchWorkStep: (params: {
     repoId: string;
     title: string;
@@ -293,7 +293,7 @@ export function WorkGraphWorkspace({
   >({});
   const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
   const [deepChatDraft, setDeepChatDraft] = useState('');
-  const [liveWatch, setLiveWatch] = useState(true);
+  const [liveWatch, setLiveWatch] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
   const [minimapVisible, setMinimapVisible] = useState(false);
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
@@ -694,12 +694,13 @@ export function WorkGraphWorkspace({
     [inspectedNodeId, nodeById]
   );
 
-  // 0-token Live Auto-Reload: gently polls line/board/vitals + open node chat every 5s when visible
+  // 0-token Live Auto-Reload: gently polls lightweight line/vitals + open chat every 30s when enabled & visible
   useEffect(() => {
     if (!liveWatch || !liveAvailable) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      onRefresh();
+      if (panDragRef.current || nodeDragRef.current || wireDrag) return;
+      onRefresh({ light: true });
       if (inspectedNode && !inspectedNode.isCollapsedStack && inspectedNode.status !== 'pinned') {
         const targetId = inspectedNode.id;
         const targetRepo = inspectedNode.repoId;
@@ -729,9 +730,9 @@ export function WorkGraphWorkspace({
           }
         })();
       }
-    }, 5000);
+    }, 30000);
     return () => window.clearInterval(id);
-  }, [inspectedNode, liveAvailable, liveWatch, onRefresh]);
+  }, [inspectedNode, liveAvailable, liveWatch, onRefresh, wireDrag]);
 
   // Auto-fetch real terminal chat history (0 tokens) whenever a node drawer opens
   useEffect(() => {
@@ -3052,12 +3053,12 @@ export function WorkGraphWorkspace({
           className="rounded-[6px] border border-[var(--border)]/80 bg-[var(--bg)] px-2 py-1.5 space-y-1.5"
         >
           <div className="space-y-0.5">
-            <div className="flex items-center justify-between gap-1 text-[10.5px] font-medium uppercase tracking-wide text-[var(--muted)]">
-              <span className="whitespace-nowrap">Chat vitals</span>
+            <div className="flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              <span className="whitespace-nowrap">Session ctx</span>
               {onRefreshVitals && (
                 <button
                   type="button"
-                  title="Refresh chat vitals (0 tokens)"
+                  title="Refresh context & quota vitals (0 tokens)"
                   onClick={onRefreshVitals}
                   className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                 >
@@ -3066,7 +3067,11 @@ export function WorkGraphWorkspace({
               )}
             </div>
             {(vitals?.fiveHourLeft || vitals?.sevenDayLeft) && (
-              <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums text-[var(--muted)] whitespace-nowrap">
+              <div
+                title="Cached Claude rate-limit quota (separate from session context below)"
+                className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--muted)] whitespace-nowrap"
+              >
+                <span className="text-[var(--ink-secondary)]">Claude q:</span>
                 {vitals?.fiveHourLeft && <span>5h {vitals.fiveHourLeft}</span>}
                 {vitals?.sevenDayLeft && <span>7d {vitals.sevenDayLeft}</span>}
               </div>
@@ -3075,27 +3080,31 @@ export function WorkGraphWorkspace({
 
           {vitals?.sessions && vitals.sessions.length > 0 ? (
             <div className="space-y-1">
-              {vitals.sessions.map((s) => (
-                <div key={s.source} className="space-y-0.5">
-                  <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums">
-                    <span className="text-[var(--ink-secondary)]">
-                      {s.source === 'claude' ? 'Claude' : 'Agy'} · {Math.round(s.remainingPct)}%
-                    </span>
-                    <span className="text-[var(--muted)]">
-                      c{s.compactions} f{s.corrections}
-                    </span>
+              {vitals.sessions.map((s) => {
+                const usedK = s.contextTokens >= 1000 ? `${Math.round(s.contextTokens / 1000)}k` : `${s.contextTokens}`;
+                const limK = `${Math.round(s.contextLimit / 1000)}k`;
+                return (
+                  <div key={s.source} className="space-y-0.5">
+                    <div className="flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums whitespace-nowrap">
+                      <span className="text-[var(--ink-secondary)] truncate">
+                        {s.source === 'claude' ? 'Claude' : 'Agy'} {usedK}/{limK}
+                      </span>
+                      <span className="shrink-0 text-[var(--muted)]">
+                        {Math.round(s.remainingPct)}% left
+                      </span>
+                    </div>
+                    <div className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--border)]/70">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, s.remainingPct))}%`,
+                          backgroundColor: vitalColor(s.level),
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--border)]/70">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${Math.max(4, Math.min(100, s.remainingPct))}%`,
-                        backgroundColor: vitalColor(s.level),
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="font-mono text-[10.5px] text-[var(--muted)]">
@@ -3994,7 +4003,7 @@ export function WorkGraphWorkspace({
                   {/* Top Micro-Line (11px tabular mono): semantic status label + agent */}
                   <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
                     <span
-                      className={
+                      className={`shrink-0 whitespace-nowrap ${
                         node.status === 'needs_you'
                           ? 'font-medium text-[var(--accent)]'
                           : node.status === 'red'
@@ -4002,11 +4011,11 @@ export function WorkGraphWorkspace({
                             : node.status === 'proven'
                               ? 'text-[#2E6B4E] dark:text-[#58A87F]'
                               : 'text-[var(--ink-secondary)]'
-                      }
+                      }`}
                     >
                       {formatNodeStatusLabel(node)}
                     </span>
-                    <span>{node.agent}</span>
+                    <span className="min-w-0 truncate">{node.agent}</span>
                   </div>
 
                   {/* Middle (13.5px medium, line-clamp-2): clean short title */}

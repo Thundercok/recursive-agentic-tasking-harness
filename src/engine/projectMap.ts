@@ -28,6 +28,12 @@ export interface ProjectMapSubsystem {
   briefUpdatedAt?: string | null;
 }
 
+export interface ProjectMapSmartGroup {
+  name: string;
+  summary: string;
+  chatIds: string[];
+}
+
 export interface ProjectMapPayload {
   available: boolean;
   reason?: string;
@@ -41,6 +47,8 @@ export interface ProjectMapPayload {
   recentCommits: ProjectMapCommit[];
   subsystems: ProjectMapSubsystem[];
   unassignedChats: ProjectMapChatRef[];
+  smartGroups?: ProjectMapSmartGroup[];
+  smartGroupsUpdatedAt?: string | null;
 }
 
 const SUBSYSTEM_LABELS: Record<string, [string, string]> = {
@@ -165,6 +173,20 @@ export function normalizeProjectMapPayload(raw: unknown): ProjectMapPayload | nu
     ? rec.unassignedChats.map(normalizeChatRef).filter((c): c is ProjectMapChatRef => c !== null)
     : [];
 
+  const smartGroups: ProjectMapSmartGroup[] = Array.isArray(rec.smartGroups)
+    ? rec.smartGroups
+        .map((g) => {
+          const go = asRecord(g);
+          if (!go || typeof go.name !== 'string' || !go.name.trim()) return null;
+          return {
+            name: go.name.trim(),
+            summary: typeof go.summary === 'string' ? go.summary.trim() : '',
+            chatIds: Array.isArray(go.chatIds) ? go.chatIds.map(String) : [],
+          };
+        })
+        .filter((g): g is ProjectMapSmartGroup => g !== null && g.chatIds.length > 0)
+    : [];
+
   return {
     available: true,
     source: 'live',
@@ -177,6 +199,8 @@ export function normalizeProjectMapPayload(raw: unknown): ProjectMapPayload | nu
     recentCommits,
     subsystems,
     unassignedChats,
+    smartGroups,
+    smartGroupsUpdatedAt: typeof rec.smartGroupsUpdatedAt === 'string' ? rec.smartGroupsUpdatedAt : null,
   };
 }
 

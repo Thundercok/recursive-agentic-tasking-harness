@@ -117,6 +117,7 @@ function RatApp() {
   const [chatVitals, setChatVitals] = useState<ChatVitalsPayload | null>(null);
   const [lineIsSample, setLineIsSample] = useState(true);
   const [lineLoading, setLineLoading] = useState(false);
+  const refreshInFlightRef = useRef(false);
   const [focusNewProject, setFocusNewProject] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [superviseRunsOpen, setSuperviseRunsOpen] = useState(false);
@@ -356,51 +357,66 @@ function RatApp() {
     }
   }, []);
 
-  const refreshLineData = useCallback(async () => {
-    setLineLoading(true);
+  const refreshLineData = useCallback(async (opts?: { light?: boolean }) => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    const isLight = opts?.light === true;
+    if (!isLight) setLineLoading(true);
     void refreshVitals();
-    void refreshArchiveData();
+    if (!isLight) void refreshArchiveData();
     try {
       const res = await apiFetch('/api/rat/line?archived=1');
       if (!res.ok) {
-        setLineData(SAMPLE_LINE_DATA);
-        setLineIsSample(true);
+        if (!isLight) {
+          setLineData(SAMPLE_LINE_DATA);
+          setLineIsSample(true);
+        }
         return;
       }
       const payload = (await res.json()) as Partial<LineData> & { available?: boolean };
       if (payload && payload.available && Array.isArray(payload.projects)) {
         setLineData({ available: true, projects: payload.projects });
         setLineIsSample(false);
-        const projectNames = payload.projects.map((p) => p.project).slice(0, 20);
-        if (projectNames.length > 0) {
-          const results = await Promise.all(
-            projectNames.map(async (proj) => {
-              try {
-                const br = await apiFetch(
-                  `/api/rat/board?project=${encodeURIComponent(proj)}&archived=1`
-                );
-                if (!br.ok) return null;
-                return (await br.json()) as BoardProjectPayload;
-              } catch {
-                return null;
-              }
-            })
-          );
-          setBoardPayloads(results.filter((x): x is BoardProjectPayload => Boolean(x?.available)));
-        } else {
-          setBoardPayloads([]);
+        // Background ticks skip the heavy multi-repo board fan-out to keep the UI buttery smooth.
+        if (!isLight) {
+          const projectNames = payload.projects.map((p) => p.project).slice(0, 10);
+          const collected: BoardProjectPayload[] = [];
+          const chunkSize = 3;
+          for (let i = 0; i < projectNames.length; i += chunkSize) {
+            const batch = projectNames.slice(i, i + chunkSize);
+            const results = await Promise.all(
+              batch.map(async (proj) => {
+                try {
+                  const br = await apiFetch(
+                    `/api/rat/board?project=${encodeURIComponent(proj)}&archived=1`
+                  );
+                  if (!br.ok) return null;
+                  return (await br.json()) as BoardProjectPayload;
+                } catch {
+                  return null;
+                }
+              })
+            );
+            for (const item of results) {
+              if (item?.available) collected.push(item);
+            }
+          }
+          setBoardPayloads(collected);
         }
-      } else {
+      } else if (!isLight) {
         setLineData(SAMPLE_LINE_DATA);
         setBoardPayloads([]);
         setLineIsSample(true);
       }
     } catch {
-      setLineData(SAMPLE_LINE_DATA);
-      setBoardPayloads([]);
-      setLineIsSample(true);
+      if (!isLight) {
+        setLineData(SAMPLE_LINE_DATA);
+        setBoardPayloads([]);
+        setLineIsSample(true);
+      }
     } finally {
-      setLineLoading(false);
+      refreshInFlightRef.current = false;
+      if (!isLight) setLineLoading(false);
     }
   }, [refreshArchiveData, refreshVitals]);
 
@@ -1502,7 +1518,7 @@ function RatApp() {
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
             loading={lineLoading}
-            onRefresh={() => void refreshLineData()}
+            onRefresh={(opts?: { light?: boolean }) => void refreshLineData(opts)}
             onDispatchWorkStep={handleDispatchWorkStep}
             onAnswerWorkStep={handleAnswerWorkStep}
             onSendNodeChat={handleAnswerWorkStep}

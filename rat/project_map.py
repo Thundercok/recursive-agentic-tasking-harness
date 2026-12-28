@@ -194,12 +194,15 @@ def _project_brief_file(state_dir: Path, repo: Path) -> Path:
 def load_cached_briefs(state_dir: Path, repo: Path) -> dict:
     fp = _project_brief_file(state_dir, repo)
     if not fp.is_file():
-        return {"head": "", "briefs": {}}
+        return {"head": "", "briefs": {}, "groups": [], "groupsUpdatedAt": ""}
     data = read_json_dict(fp)
     briefs = data.get("briefs")
+    groups = data.get("groups")
     return {
         "head": str(data.get("head") or ""),
         "briefs": briefs if isinstance(briefs, dict) else {},
+        "groups": groups if isinstance(groups, list) else [],
+        "groupsUpdatedAt": str(data.get("groupsUpdatedAt") or ""),
     }
 
 
@@ -210,9 +213,53 @@ def save_cached_brief(state_dir: Path, repo: Path, subsystem_id: str, brief: str
     briefs = dict(cur.get("briefs") or {})
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     briefs[subsystem_id] = {"text": brief.strip()[:1200], "updatedAt": now_iso, "head": head}
-    payload = {"head": head, "briefs": briefs}
+    payload = {
+        "head": head,
+        "briefs": briefs,
+        "groups": cur.get("groups") or [],
+        "groupsUpdatedAt": cur.get("groupsUpdatedAt") or "",
+    }
     atomic_write_json(fp, payload)
     return briefs[subsystem_id]
+
+
+def save_cached_groups(state_dir: Path, repo: Path, groups: list[dict], head: str) -> dict:
+    fp = _project_brief_file(state_dir, repo)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    cur = load_cached_briefs(state_dir, repo)
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    payload = {
+        "head": head,
+        "briefs": cur.get("briefs") or {},
+        "groups": groups[:8],
+        "groupsUpdatedAt": now_iso,
+    }
+    atomic_write_json(fp, payload)
+    return {"groups": payload["groups"], "groupsUpdatedAt": now_iso}
+
+
+def _extract_touched_dirs_from_chat(sdir: Path, cid: str, limit: int = 8) -> list[str]:
+    """Read `+++ b/<path>` headers from recent turns of `cid` in `sdir` (0 tokens, fast)."""
+    from rat.store import _parse_turns, tail_lines
+
+    fp = sdir / f"{cid}.jsonl"
+    if not fp.is_file():
+        return []
+    try:
+        lines, _ = tail_lines(fp, limit)
+    except OSError:
+        return []
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for t in _parse_turns(lines):
+        for ln in (t.diff or "").splitlines():
+            if ln.startswith("+++ b/"):
+                rel = ln[6:].strip()
+                parts = Path(rel).parts
+                if parts and parts[0] not in seen:
+                    seen.add(parts[0])
+                    dirs.append(parts[0])
+    return dirs
 
 
 def _collect_rat_chats(
@@ -220,8 +267,8 @@ def _collect_rat_chats(
     state: WakeupState,
     main_root: Path,
     members: list[Path],
-) -> list[tuple[SubsystemChatRef, str]]:
-    out: list[tuple[SubsystemChatRef, str]] = []
+) -> list[tuple[SubsystemChatRef, str, list[str]]]:
+    out: list[tuple[SubsystemChatRef, str, list[str]]] = []
     seen: set[str] = set()
     sdirs: list[tuple[Path, Path | None]] = []
     for m in members:
@@ -248,6 +295,7 @@ def _collect_rat_chats(
             if title.lower().startswith(("[pasted", "<pasted")):
                 title = (meta.last_line or meta.chat_id).strip()
             match_blob = f"{title} {meta.last_line or ''}"
+            touched_dirs = _extract_touched_dirs_from_chat(sdir, meta.chat_id)
             status = "needs_you" if (meta.asks and not is_arch) else ("failed" if meta.failed else "done")
             out.append((
                 SubsystemChatRef(
@@ -260,11 +308,12 @@ def _collect_rat_chats(
                     archived=is_arch,
                 ),
                 match_blob,
+                touched_dirs,
             ))
     return out
 
 
-def _collect_claude_chats(claude_root: Path, repo_name: str, limit: int = 20) -> list[tuple[SubsystemChatRef, str]]:
+def _collect_claude_chats(claude_root: Path, repo_name: str, limit: int = 20) -> list[tuple[SubsystemChatRef, str, list[str]]]:
     if not claude_root.is_dir():
         return []
     wanted_names = {repo_name.lower()}
@@ -286,7 +335,7 @@ def _collect_claude_chats(claude_root: Path, repo_name: str, limit: int = 20) ->
                 except OSError:
                     continue
     files.sort(key=lambda t: t[0], reverse=True)
-    out: list[tuple[SubsystemChatRef, str]] = []
+    out: list[tuple[SubsystemChatRef, str, list[str]]] = []
     for mtime, fp in files[:limit]:
         rel = fp.relative_to(claude_root).as_posix()
         title = _extract_light_title("claude", rel, fp)
@@ -299,6 +348,7 @@ def _collect_claude_chats(claude_root: Path, repo_name: str, limit: int = 20) ->
                 archive_key=f"claude:{rel}",
             ),
             f"{rel} {title}",
+            [],
         ))
     return out
 
@@ -357,9 +407,9 @@ def build_project_map(
             if len(sub.commits) < 4:
                 sub.commits.append(commit)
 
-    # Collect RAT + Claude Code chats and assign them to matching subsystems (or "general" unbucketed bucket)
+    # Collect RAT + Claude Code chats and assign them via real diff touched dirs first, then title/text keywords
     eff_claude = claude_root if claude_root is not None else default_roots(root).claude
-    all_chats: list[tuple[SubsystemChatRef, str]] = [
+    all_chats: list[tuple[SubsystemChatRef, str, list[str]]] = [
         *_collect_rat_chats(eff_store, eff_state, root, members),
         *_collect_claude_chats(eff_claude, root.name, limit=25),
     ]
@@ -367,19 +417,22 @@ def build_project_map(
 
     unmatched: list[SubsystemChatRef] = []
     seen_in_sub: dict[str, set[str]] = defaultdict(set)
-    for chat_ref, blob in all_chats:
-        matched_subs = _match_subsystem(blob, ordered_ids)
+    for chat_ref, blob, touched_dirs in all_chats:
+        matched_subs = [d for d in touched_dirs if d in subsystems_by_id]
         if not matched_subs:
-            if len(unmatched) < 12:
+            matched_subs = _match_subsystem(blob, ordered_ids)
+        if not matched_subs:
+            if len(unmatched) < 16:
                 unmatched.append(chat_ref)
             continue
         for sid in matched_subs[:2]:
-            if chat_ref.archive_key not in seen_in_sub[sid] and len(subsystems_by_id[sid].chats) < 10:
+            if chat_ref.archive_key not in seen_in_sub[sid] and len(subsystems_by_id[sid].chats) < 12:
                 seen_in_sub[sid].add(chat_ref.archive_key)
                 subsystems_by_id[sid].chats.append(chat_ref)
 
     head = _git_head(root)
-    cached = load_cached_briefs(eff_cfg.state_dir, root).get("briefs", {})
+    cache_doc = load_cached_briefs(eff_cfg.state_dir, root)
+    cached = cache_doc.get("briefs", {})
     sub_list: list[dict] = []
     for sid in ordered_ids:
         sub = subsystems_by_id[sid]
@@ -410,4 +463,6 @@ def build_project_map(
         "recentCommits": [asdict(c) for c, _ in raw_commits[:6]],
         "subsystems": sub_list,
         "unassignedChats": [asdict(c) for c in unmatched],
+        "smartGroups": cache_doc.get("groups") or [],
+        "smartGroupsUpdatedAt": cache_doc.get("groupsUpdatedAt") or None,
     }

@@ -1423,4 +1423,156 @@ export function registerRatCoreDiagnosticsRoutes(
       updatedAt: saved.updatedAt || new Date().toISOString(),
     });
   });
+
+  // Opt-in Tier B Smart Chat Grouping: clusters chat titles into 3-6 feature/topic groups & caches on disk.
+  app.post('/api/rat/project-map/group', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      head?: unknown;
+      chats?: unknown;
+    };
+    const project = typeof body.project === 'string' ? body.project.trim().slice(0, 200) : '';
+    const head = typeof body.head === 'string' ? body.head.trim().slice(0, 40) : '';
+    const chats = Array.isArray(body.chats)
+      ? body.chats
+          .slice(0, 40)
+          .map((c) => {
+            const o = (c ?? {}) as Record<string, unknown>;
+            return {
+              id: String(o.id || '').slice(0, 80),
+              title: String(o.title || '').slice(0, 90),
+              source: String(o.source || 'rat').slice(0, 16),
+            };
+          })
+          .filter((c) => c.id && c.title)
+      : [];
+
+    if (!project || chats.length === 0) {
+      res.status(400).json({ ok: false, error: 'project and non-empty chats are required.' });
+      return;
+    }
+
+    const prompt = [
+      `Group these software project chats from "${project}" into 3 to 6 crisp, meaningful feature/workstream clusters so the owner immediately knows what they are working on.`,
+      'Return ONLY JSON: {"groups":[{"name":"2-4 words","summary":"1 short line","chatIds":["..."]}]}.',
+      `Chats: ${JSON.stringify(chats.map((c) => ({ id: c.id, title: c.title })))}`,
+    ].join('\n');
+
+    let groups: Array<{ name: string; summary: string; chatIds: string[] }> = [];
+    let engine = 'local';
+
+    // 1. Prefer local Ollama (0 cloud quota)
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 9000);
+      const r = await fetch('http://127.0.0.1:11434/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false, format: 'json' }),
+        signal: ctl.signal,
+      });
+      clearTimeout(t);
+      if (r.ok) {
+        const data = (await r.json()) as { response?: string };
+        const parsed = data.response ? (JSON.parse(data.response) as { groups?: unknown[] }) : null;
+        if (parsed && Array.isArray(parsed.groups)) {
+          groups = parsed.groups
+            .map((g) => {
+              const o = (g ?? {}) as Record<string, unknown>;
+              return {
+                name: String(o.name || '').trim().slice(0, 48),
+                summary: String(o.summary || '').trim().slice(0, 140),
+                chatIds: Array.isArray(o.chatIds) ? o.chatIds.map(String).slice(0, 20) : [],
+              };
+            })
+            .filter((g) => g.name && g.chatIds.length > 0)
+            .slice(0, 6);
+          if (groups.length > 0) engine = 'ollama';
+        }
+      }
+    } catch {
+      // Fall through to Gemini flash
+    }
+
+    // 2. Gemini flash if configured
+    if (groups.length === 0 && getGeminiApiKey()) {
+      try {
+        const { getAiClient } = await import('./gemini.ts');
+        const resp = await getAiClient().models.generateContent({
+          model: MODEL,
+          contents: prompt,
+          config: { responseMimeType: 'application/json' },
+        });
+        const parsed = resp.text ? (JSON.parse(resp.text) as { groups?: unknown[] }) : null;
+        if (parsed && Array.isArray(parsed.groups)) {
+          groups = parsed.groups
+            .map((g) => {
+              const o = (g ?? {}) as Record<string, unknown>;
+              return {
+                name: String(o.name || '').trim().slice(0, 48),
+                summary: String(o.summary || '').trim().slice(0, 140),
+                chatIds: Array.isArray(o.chatIds) ? o.chatIds.map(String).slice(0, 20) : [],
+              };
+            })
+            .filter((g) => g.name && g.chatIds.length > 0)
+            .slice(0, 6);
+          if (groups.length > 0) engine = MODEL;
+        }
+      } catch {
+        // Fall back deterministically
+      }
+    }
+
+    // 3. Deterministic 0-token fallback bucket by dominant keyword
+    if (groups.length === 0) {
+      const buckets = new Map<string, string[]>();
+      for (const c of chats) {
+        const low = c.title.toLowerCase();
+        const label =
+          /ui|css|canvas|graph|board|map|layout|button|drawer/.test(low)
+            ? 'UI & Work Graph'
+            : /test|check|pytest|verify|lint|red|fail/.test(low)
+              ? 'Tests & Verification'
+              : /quota|vital|token|cost|cache|limit/.test(low)
+                ? 'Quota & Token Diet'
+                : /doc|readme|spec|plan|brief|handoff/.test(low)
+                  ? 'Docs & Planning'
+                  : 'Core & Runtime';
+        buckets.set(label, [...(buckets.get(label) ?? []), c.id]);
+      }
+      groups = Array.from(buckets.entries()).map(([name, chatIds]) => ({
+        name,
+        summary: `${chatIds.length} chat(s) matched by topic keyword.`,
+        chatIds,
+      }));
+    }
+
+    const saveScript = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.board import find_project',
+      'from rat.config import load_config',
+      'from rat.project_map import save_cached_groups',
+      'from rat.store import WorkspaceStore',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, str(p["project"]), Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None or not found.is_dir():',
+      '    print(json.dumps({"ok": False, "error": "Repository not found"}))',
+      'else:',
+      '    saved = save_cached_groups(cfg.state_dir, found, list(p["groups"]), str(p.get("head") or ""))',
+      '    print(json.dumps({"ok": True, **saved}, ensure_ascii=False))',
+    ].join('\n');
+
+    const savedRes = await runRatCorePython(saveScript, { project, groups, head }, 6000);
+    const saved = savedRes.ok ? (savedRes.data as { groupsUpdatedAt?: string }) : {};
+    res.json({
+      ok: true,
+      engine,
+      groups,
+      groupsUpdatedAt: saved.groupsUpdatedAt || new Date().toISOString(),
+    });
+  });
 }
