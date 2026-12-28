@@ -143,7 +143,6 @@ import {
 } from '../engine/capabilityGraph';
 import {
   computeUnifiedGraphLayout,
-  type UnifiedCanvasLens,
   type UnifiedGraphLayout,
 } from '../engine/unifiedGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
@@ -156,6 +155,8 @@ import {
 } from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { DomainInspectorDrawer } from './DomainInspectorDrawer';
+import { AreaLayer } from './AreaLayer';
+import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -233,6 +234,8 @@ interface ToastState {
 }
 
 const DOCK_BOTTOM_INSET = 132;
+/** Below this zoom the 13.5px step titles are too small to read. */
+const READABLE_SCALE = 0.62;
 
 function statusDotColor(status: WorkNode['status']): string {
   switch (status) {
@@ -321,17 +324,20 @@ export function WorkGraphWorkspace({
   );
 
   const [activeRepoId, setActiveRepoId] = useState<string>(
-    () => workspace.repos[0]?.repoId ?? 'rat'
+    () => {
+      const last = readGraphSnapshot()?.activeRepoId;
+      return workspace.repos.find((r) => r.repoId === last)?.repoId ?? workspace.repos[0]?.repoId ?? 'rat';
+    }
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
   const [inspectedShelvedKey, setInspectedShelvedKey] = useState<string | null>(null);
   const [activeCollision, setActiveCollision] = useState<CollisionRef | null>(null);
-  const [canvasLens, setCanvasLens] = useState<UnifiedCanvasLens>('unified');
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
-  const [hoveredDomainId, setHoveredDomainId] = useState<string | null>(null);
-  const [capGraphByRepo, setCapGraphByRepo] = useState<Record<string, CapabilityGraphPayload>>({});
+  const [capGraphByRepo, setCapGraphByRepo] = useState<Record<string, CapabilityGraphPayload>>(
+    () => readGraphSnapshot()?.capability ?? {}
+  );
   const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
   const [briefLoadingId, setBriefLoadingId] = useState<string | null>(null);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
@@ -783,51 +789,41 @@ export function WorkGraphWorkspace({
     if (live && live.available && live.nodes.length > 0) {
       return live;
     }
+    // Real areas are on their way: show the steps alone rather than areas guessed from folder names
+    if (liveAvailable && !live) return { ...fallbackCapabilityGraph, nodes: [], edges: [] };
     return fallbackCapabilityGraph;
-  }, [activeRepo.repoId, capGraphByRepo, fallbackCapabilityGraph]);
+  }, [activeRepo.repoId, capGraphByRepo, fallbackCapabilityGraph, liveAvailable]);
 
-  const dagLayout = useMemo(
+  // Areas and work steps share one layout. A repo without area data yet falls back to steps only.
+  const unifiedLayout = useMemo<UnifiedGraphLayout | null>(
     () =>
-      computeDagLayout(
-        groupedDisplayNodes,
-        mergedPositions,
-        userEdgeKeys,
-        activeBoardCouplings
-      ),
-    [activeBoardCouplings, groupedDisplayNodes, mergedPositions, userEdgeKeys]
-  );
-
-  const unifiedLayout = useMemo<UnifiedGraphLayout | null>(() => {
-    if (canvasLens === 'work' || activeCapabilityGraph.nodes.length === 0) return null;
-    return computeUnifiedGraphLayout({
-      lens: canvasLens,
-      domains: activeCapabilityGraph.nodes,
-      domainEdges: activeCapabilityGraph.edges,
-      workNodes: groupedDisplayNodes,
-      customPositions: mergedPositions,
+      activeCapabilityGraph.nodes.length === 0
+        ? null
+        : computeUnifiedGraphLayout({
+            domains: activeCapabilityGraph.nodes,
+            domainEdges: activeCapabilityGraph.edges,
+            workNodes: groupedDisplayNodes,
+            groups: activeRepoGroups,
+            customPositions: mergedPositions,
+            userEdgeKeys,
+            explicitCouplings: activeBoardCouplings,
+          }),
+    [
+      activeBoardCouplings,
+      activeCapabilityGraph.edges,
+      activeCapabilityGraph.nodes,
+      activeRepoGroups,
+      groupedDisplayNodes,
+      mergedPositions,
       userEdgeKeys,
-      explicitCouplings: activeBoardCouplings,
-    });
-  }, [
-    activeBoardCouplings,
-    activeCapabilityGraph.edges,
-    activeCapabilityGraph.nodes,
-    canvasLens,
-    groupedDisplayNodes,
-    mergedPositions,
-    userEdgeKeys,
-  ]);
+    ]
+  );
 
   const layout = useMemo(
     () =>
-      unifiedLayout
-        ? {
-            nodes: unifiedLayout.nodes,
-            edges: unifiedLayout.edges,
-            bounds: unifiedLayout.bounds,
-          }
-        : dagLayout,
-    [dagLayout, unifiedLayout]
+      unifiedLayout ??
+      computeDagLayout(groupedDisplayNodes, mergedPositions, userEdgeKeys, activeBoardCouplings),
+    [activeBoardCouplings, groupedDisplayNodes, mergedPositions, unifiedLayout, userEdgeKeys]
   );
 
   const selectedDomain = useMemo<CapabilityNode | null>(
@@ -839,11 +835,8 @@ export function WorkGraphWorkspace({
   );
 
   const groupFrames = useMemo(
-    () =>
-      canvasLens === 'work'
-        ? computeCanvasGroupFrames(activeRepoGroups, layout.nodes)
-        : [],
-    [activeRepoGroups, canvasLens, layout.nodes]
+    () => computeCanvasGroupFrames(activeRepoGroups, layout.nodes),
+    [activeRepoGroups, layout.nodes]
   );
 
   const positionedById = useMemo(
@@ -1192,10 +1185,17 @@ export function WorkGraphWorkspace({
     [collapsedView.nodes, layout.edges, validSelectedIds]
   );
 
+  // Other steps fade only while one is open or several are picked, not for a mere highlight
+  const isReading = Boolean(inspectedNodeId) || validSelectedIds.length > 1;
+
   // --- Viewport Fit & Smooth Center Helpers ---
 
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  // Until the user pans or zooms, the camera keeps the graph in view while data arrives.
+  const cameraOwnedByUserRef = useRef(false);
+  const activeRepoIdRef = useRef(activeRepo.repoId);
+  activeRepoIdRef.current = activeRepo.repoId;
 
   const fitGraphToViewport = useCallback(
     (targetBounds = layout.bounds, animate = false) => {
@@ -1240,24 +1240,30 @@ export function WorkGraphWorkspace({
   const unifiedLayoutRef = useRef(unifiedLayout);
   unifiedLayoutRef.current = unifiedLayout;
 
+  // Shows a whole area next to its panel, whatever its size
   const focusOnDomain = useCallback(
-    (domainId: string, customUnified = unifiedLayoutRef.current) => {
+    (domainId: string) => {
+      const region = unifiedLayoutRef.current?.regionById[domainId];
       const el = canvasRef.current;
-      const region = customUnified?.regionById[domainId];
       if (!el || !region) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
-      const next = computeFocusNodeTransform({
-        nodeX: region.x,
-        nodeY: region.y,
-        nodeWidth: region.width,
-        nodeHeight: region.height,
-        viewportWidth: rect.width,
-        viewportHeight: rect.height,
-        bottomInset: 0,
-      });
       triggerCameraAnimation();
-      commitTransform(next);
+      commitTransform(
+        computeResponsiveFitViewport(
+          {
+            minX: region.x,
+            minY: region.y,
+            maxX: region.x + region.width,
+            maxY: region.y + region.height,
+            width: region.width,
+            height: region.height,
+          },
+          rect.width,
+          rect.height,
+          { padding: 32, minScale: 0.24, maxScale: 1.0, bottomInset: 0 }
+        )
+      );
     },
     [commitTransform, triggerCameraAnimation]
   );
@@ -1273,16 +1279,13 @@ export function WorkGraphWorkspace({
       setSelectedEdgeId(null);
       setSelectedIds([]);
       setSelectedDomainId(domainId);
-      if (canvasLens === 'work') {
-        setCanvasLens('unified');
-      }
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
-          focusOnDomain(domainId, unifiedLayoutRef.current);
+          focusOnDomain(domainId);
         });
       });
     },
-    [canvasLens, focusOnDomain]
+    [focusOnDomain]
   );
 
   const centerOnNode = useCallback(
@@ -1350,36 +1353,47 @@ export function WorkGraphWorkspace({
     return undefined;
   }, [fitGraphToViewport, focusOnNode, inspectedNodeId, inspectorTab]);
 
-  // Auto-fit whenever switching repos (and auto-select longest-waiting needs_you node)
+  // Opening a repo: pick the step that has waited longest, so its question is ready in the dock
   useEffect(() => {
+    cameraOwnedByUserRef.current = false;
+    patchGraphSnapshot({ activeRepoId: activeRepo.repoId });
+    if (pendingCenterNodeIdRef.current) return;
     const waiting = activeRepo.nodes
       .filter((n) => n.status === 'needs_you')
       .sort((a, b) => b.updatedMinutesAgo - a.updatedMinutesAgo);
-    if (!pendingCenterNodeIdRef.current && waiting.length > 0) {
-      setSelectedIds([waiting[0].id]);
-    }
+    if (waiting.length > 0) setSelectedIds([waiting[0].id]);
+  }, [activeRepo.repoId]);
+
+  // Frame the graph on open and again whenever its size changes, unless the user moved the camera
+  const { minX, minY, maxX, maxY } = layout.bounds;
+  useEffect(() => {
+    if (inspectedNodeId || selectedDomainId || cameraOwnedByUserRef.current) return;
+    if (nodeDragRef.current || wireDrag) return;
     const raf = window.requestAnimationFrame(() => {
-      if (pendingCenterNodeIdRef.current) {
-        const targetId = pendingCenterNodeIdRef.current;
+      const target = pendingCenterNodeIdRef.current;
+      if (target && layoutRef.current.nodes.some((p) => p.node.id === target)) {
         pendingCenterNodeIdRef.current = null;
-        if (inspectedNodeId === targetId) {
-          focusOnNode(targetId, layout);
-        } else {
-          centerOnNode(targetId, layout);
-        }
-      } else {
-        fitGraphToViewport(layout.bounds);
+        cameraOwnedByUserRef.current = true;
+        centerOnNode(target, layoutRef.current);
+        return;
+      }
+      fitGraphToViewport(layoutRef.current.bounds);
+      // A big graph fitted whole is unreadable: go to the step that needs an answer instead.
+      const waitingId = selectedIds[0];
+      if (transformRef.current.scale < READABLE_SCALE && waitingId) {
+        centerOnNode(waitingId, layoutRef.current);
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [activeRepo.repoId]);
+  }, [activeRepo.repoId, canvasSize.width, canvasSize.height, minX, minY, maxX, maxY]);
 
   useEffect(() => {
+    cameraOwnedByUserRef.current = false;
     const raf = window.requestAnimationFrame(() => {
       fitGraphToViewport(layoutRef.current.bounds, true);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [canvasLens, canvasViewMode]);
+  }, [canvasViewMode]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
@@ -1655,6 +1669,7 @@ export function WorkGraphWorkspace({
         }
       );
       transformRef.current = gesture.nextTransform;
+      cameraOwnedByUserRef.current = true;
       rafSchedulerRef.current?.schedule(gesture.nextTransform);
     };
 
@@ -1791,6 +1806,7 @@ export function WorkGraphWorkspace({
           maxScale: GRAPH_MAX_SCALE,
         });
         transformRef.current = nextTransform;
+        cameraOwnedByUserRef.current = true;
         rafSchedulerRef.current?.schedule(nextTransform);
         return;
       }
@@ -1810,6 +1826,7 @@ export function WorkGraphWorkspace({
             y: Math.round(pan.startTransform.y + dy),
           };
           transformRef.current = nextTransform;
+          cameraOwnedByUserRef.current = true;
           rafSchedulerRef.current?.schedule(nextTransform);
         }
       }
@@ -2030,18 +2047,15 @@ export function WorkGraphWorkspace({
     const nextOverlay = clearRepoPositionsInOverlay(overlay, repoNodeIds);
     setOverlay(nextOverlay);
     onChangeOverlay(nextOverlay);
-    const cleanLayout = computeDagLayout(collapsedView.nodes, {}, userEdgeKeys, activeBoardCouplings);
-    fitGraphToViewport(cleanLayout.bounds);
+    cameraOwnedByUserRef.current = false;
+    window.requestAnimationFrame(() => fitGraphToViewport(layoutRef.current.bounds, true));
     showToast('Tidied graph layout.');
   }, [
-    activeBoardCouplings,
     activeRepo.nodes,
-    collapsedView.nodes,
     fitGraphToViewport,
     onChangeOverlay,
     overlay,
     showToast,
-    userEdgeKeys,
   ]);
 
   const handleCollapseOrExpand = useCallback(() => {
@@ -2629,14 +2643,20 @@ export function WorkGraphWorkspace({
 
   const handleSelectRepo = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
-    setSelectedIds([]);
+    // Clicking the open repo reframes it and keeps the picked step
+    if (repoId === activeRepoIdRef.current) {
+      cameraOwnedByUserRef.current = false;
+      window.requestAnimationFrame(() => fitGraphToViewport(layoutRef.current.bounds, true));
+    } else {
+      setSelectedIds([]);
+    }
     setZoomRootId(null);
     setInspectedNodeId(null);
     setInspectedShelvedKey(null);
     setOpenGhostAnchor(null);
     setPendingSpawn(null);
     setMobileRailOpen(false);
-  }, []);
+  }, [fitGraphToViewport]);
 
   const handleAiSimplifyRepo = useCallback(async () => {
     if (activeRepo.nodes.length === 0 || assistBusy) return;
@@ -2867,7 +2887,6 @@ export function WorkGraphWorkspace({
       `Auto-grouped into ${res.createdGroups.length} cluster${res.createdGroups.length === 1 ? '' : 's'}.`,
       true
     );
-    setCanvasLens('work');
   }, [activeRepo.repoId, commitOverlay, overlay, showToast, visibleRepoNodes]);
 
   const handleOpenBranchMerge = useCallback(
@@ -3447,7 +3466,6 @@ export function WorkGraphWorkspace({
       setActiveCollision(null);
     }
     setSelectedDomainId(null);
-    setHoveredDomainId(null);
   }, [activeRepo.repoId]);
 
   const resolvedCollisionPair = useMemo<CollisionPair | null>(() => {
@@ -3473,30 +3491,41 @@ export function WorkGraphWorkspace({
   projectMapCacheRef.current = projectMapByRepo;
 
   const capGraphInFlightRef = useRef<Set<string>>(new Set());
-  const capGraphCacheRef = useRef<Record<string, CapabilityGraphPayload>>({});
-  capGraphCacheRef.current = capGraphByRepo;
+  // A remembered graph shows at once but is still refreshed once per visit
+  const capGraphFetchedRef = useRef<Set<string>>(new Set());
 
   const fetchCapabilityGraph = useCallback(
     async (repoId: string, force = false) => {
       if (!liveAvailable || !repoId) return;
       if (capGraphInFlightRef.current.has(repoId)) return;
-      if (!force && capGraphCacheRef.current[repoId]) return;
+      if (!force && capGraphFetchedRef.current.has(repoId)) return;
       capGraphInFlightRef.current.add(repoId);
+      capGraphFetchedRef.current.add(repoId);
+      let graph: CapabilityGraphPayload | null = null;
       try {
         const res = await apiFetch(
           `/api/rat/capability-graph?project=${encodeURIComponent(repoId)}`
         );
-        if (!res.ok) return;
-        const data: unknown = await res.json();
-        const normalized = normalizeCapabilityGraphPayload(data);
-        if (normalized && normalized.nodes.length > 0) {
-          setCapGraphByRepo((prev) => ({ ...prev, [repoId]: normalized }));
-        }
+        if (res.ok) graph = normalizeCapabilityGraphPayload(await res.json());
       } catch {
-        // Offline / sample fallback stays active seamlessly
+        // Handled below: no graph means the folder-based areas are used.
       } finally {
         capGraphInFlightRef.current.delete(repoId);
       }
+      if (graph && graph.nodes.length > 0) {
+        const loaded = graph;
+        setCapGraphByRepo((prev) => ({ ...prev, [repoId]: loaded }));
+        patchGraphSnapshot({ capability: { [repoId]: loaded } });
+        return;
+      }
+      setCapGraphByRepo((prev) =>
+        prev[repoId]
+          ? prev
+          : {
+              ...prev,
+              [repoId]: { available: false, source: 'live', project: repoId, head: '', nodes: [], edges: [] },
+            }
+      );
     },
     [liveAvailable]
   );
@@ -3531,6 +3560,29 @@ export function WorkGraphWorkspace({
     if (!liveAvailable) return;
     void fetchCapabilityGraph(activeRepo.repoId, false);
   }, [activeRepo.repoId, fetchCapabilityGraph, liveAvailable]);
+
+  // Load the areas of the other working repos in advance, one at a time, so switching is instant
+  const reposWithWork = workspace.repos
+    .filter((r) => r.nodes.length > 0)
+    .map((r) => r.repoId)
+    .slice(0, 8)
+    .join('\n');
+  useEffect(() => {
+    if (!liveAvailable || !reposWithWork) return;
+    let stopped = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const repoId of reposWithWork.split('\n')) {
+          if (stopped) return;
+          await fetchCapabilityGraph(repoId, false);
+        }
+      })();
+    }, 1500);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [fetchCapabilityGraph, liveAvailable, reposWithWork]);
 
   // Zero-token Project Map brief cache fetch when inspecting a domain or opening Quick Switcher
   useEffect(() => {
@@ -3687,9 +3739,6 @@ export function WorkGraphWorkspace({
         setInspectedShelvedKey(null);
         setActiveCollision(null);
         setSelectedDomainId(null);
-        if (canvasLens === 'architecture') {
-          setCanvasLens('unified');
-        }
         setSelectedIds([entry.nodeId]);
         setInspectedNodeId(entry.nodeId);
         setInspectorTab('chat');
@@ -3704,7 +3753,6 @@ export function WorkGraphWorkspace({
     [
       activeCapabilityGraph.nodes,
       activeRepo.repoId,
-      canvasLens,
       fitGraphToViewport,
       focusOnNode,
       handleOpenCollision,
@@ -3947,9 +3995,9 @@ export function WorkGraphWorkspace({
               activeRepo.repoId === repoId && validSelectedIds.includes(node.id);
             return (
               <button
-                key={node.id}
+                key={`${repoId}:${node.id}`}
                 type="button"
-                data-testid={`waiting-jump-${node.id}`}
+                data-testid={`waiting-jump-${repoId}-${node.id}`}
                 onClick={() => handleOpenTriageItem({ repoId, node })}
                 className={`flex w-full flex-col rounded-[6px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
                   isActive
@@ -4345,20 +4393,22 @@ export function WorkGraphWorkspace({
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 left-4 z-20 flex flex-wrap items-center gap-1.5"
+            className="pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5"
           >
             <button
               type="button"
               data-testid="mobile-workgraph-menu"
               onClick={() => setMobileRailOpen(true)}
-              className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-subtle)] md:hidden cursor-pointer"
+              aria-label={`Repositories, now ${activeRepo.repoId}`}
+              className="max-w-full truncate rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-subtle)] md:hidden cursor-pointer"
             >
-              Repos
+              {activeRepo.repoId} ▾
             </button>
             <button
               type="button"
               onClick={() => setZoomRootId(null)}
-              className={`font-editorial text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              title={activeRepo.repoId}
+              className={`hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -4382,10 +4432,9 @@ export function WorkGraphWorkspace({
                 </button>
               </span>
             ))}
-            <span className="hidden sm:inline font-mono text-[11.5px] tabular-nums text-[var(--muted)] ml-1">
-              {activeCapabilityGraph.nodes.length > 0 && canvasLens !== 'work'
-                ? `${activeCapabilityGraph.nodes.length} areas · ${visibleRepoNodes.length} nodes`
-                : `${visibleRepoNodes.length} nodes`}
+            <span className="ml-1 hidden rounded-[6px] bg-[var(--bg)] font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline">
+              {activeCapabilityGraph.nodes.length > 0 && `${activeCapabilityGraph.nodes.length} areas · `}
+              {`${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
@@ -4420,50 +4469,6 @@ export function WorkGraphWorkspace({
                     {renderGhostPopover(repoAntiClutter.repoGhostItems, 'repo')}
                   </div>
                 )}
-              </div>
-            )}
-            {/* Unified Canvas Lens: Unified (Map + Work) · Map (Architecture) · Work (Task DAG) */}
-            {activeCapabilityGraph.nodes.length > 0 && (
-              <div
-                role="group"
-                aria-label="Graph view lens"
-                data-testid="canvas-lens-switcher"
-                className="ml-1.5 inline-flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/90 p-0.5 text-[11.5px]"
-              >
-                {(
-                  [
-                    { id: 'unified', label: 'Unified', title: 'Architecture domains + active work branches together' },
-                    { id: 'architecture', label: 'Map', title: 'High-altitude subsystem architecture and AST import graph' },
-                    { id: 'work', label: 'Work', title: 'Pure work branch DAG and custom groups' },
-                  ] as const
-                ).map((item) => {
-                  const active = canvasLens === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`canvas-lens-${item.id}`}
-                      aria-pressed={active}
-                      title={item.title}
-                      onClick={() => {
-                        setCanvasLens(item.id);
-                        if (item.id === 'work') {
-                          setSelectedDomainId(null);
-                        }
-                        if (item.id === 'architecture') {
-                          setInspectedNodeId(null);
-                        }
-                      }}
-                      className={`whitespace-nowrap shrink-0 rounded-[5px] px-2 py-0.5 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(20,20,19,0.06)]'
-                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
               </div>
             )}
           </div>
@@ -4651,27 +4656,6 @@ export function WorkGraphWorkspace({
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <span>Tidy layout</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="canvas-menu-lens-cycle-btn"
-                  onClick={() => {
-                    setCanvasMenuOpen(false);
-                    setCanvasLens((prev) =>
-                      prev === 'unified'
-                        ? 'architecture'
-                        : prev === 'architecture'
-                          ? 'work'
-                          : 'unified'
-                    );
-                  }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  <span>Canvas lens</span>
-                  <span className="font-mono text-[11px] text-[var(--muted)] capitalize">
-                    {canvasLens === 'architecture' ? 'Map' : canvasLens}
-                  </span>
                 </button>
                 <div className="my-1 h-px bg-[var(--border)]" />
                 <button
@@ -4865,133 +4849,16 @@ export function WorkGraphWorkspace({
                 </div>
               );
             })}
-            {/* Unified Architectural Domain Regions (Real RAT / Repo Subsystems on the SAME 2D Canvas) */}
-            {unifiedLayout &&
-              unifiedLayout.regions.map((region) => {
-                const { domain } = region;
-                const focusDomainId =
-                  hoveredDomainId ??
-                  selectedDomainId ??
-                  (inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null);
-                const isSelected = selectedDomainId === domain.id;
-                const isConnected =
-                  !focusDomainId ||
-                  Boolean(unifiedLayout.connectedDomainsById[focusDomainId]?.has(domain.id));
-                const isDimmed = Boolean(focusDomainId) && !isConnected;
-                const tierBorder: Record<typeof region.tier, string> = {
-                  surface: 'border-[var(--border)] bg-[var(--bg-subtle)]/50',
-                  orchestration: 'border-[var(--border)] bg-[var(--bg-subtle)]/60',
-                  execution: 'border-[var(--border)] bg-[var(--bg-subtle)]/45',
-                  foundation: 'border-[var(--ink-secondary)]/25 bg-[var(--bg-subtle)]/75',
-                };
-
-                if (!region.isExpanded) {
-                  // Compact Architectural Domain Tile (0 active work nodes in Unified, or all domains in Map lens)
-                  const topSample = domain.files[0] ?? '';
-                  return (
-                    <button
-                      key={`domain-tile-${domain.id}`}
-                      type="button"
-                      data-testid={`unified-domain-${domain.id}`}
-                      aria-pressed={isSelected}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onMouseEnter={() => setHoveredDomainId(domain.id)}
-                      onMouseLeave={() => setHoveredDomainId((cur) => (cur === domain.id ? null : cur))}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectDomain(domain.id);
-                      }}
-                      style={{
-                        transform: `translate3d(${region.x}px, ${region.y}px, 0)`,
-                        width: region.width,
-                        height: region.height,
-                      }}
-                      className={`pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[12px] border px-3.5 py-2.5 text-left transition-[border-color,opacity,background-color] duration-150 cursor-pointer ${
-                        isSelected
-                          ? 'border-[1.5px] border-[var(--accent)] bg-[var(--bg)] shadow-[0_6px_18px_rgba(20,20,19,0.08)]'
-                          : isConnected && focusDomainId
-                            ? 'border-[var(--ink-secondary)]/55 bg-[var(--bg)]'
-                            : 'border-[var(--border)] bg-[var(--bg)]/92 hover:border-[var(--ink-secondary)]'
-                      } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                          {domain.id} · {domain.fileCount} files
-                        </span>
-                        {region.workNodeIds.length > 0 && (
-                          <span
-                            className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
-                              region.needsYouCount > 0
-                                ? 'font-medium text-[var(--accent)]'
-                                : region.redCount > 0
-                                  ? 'font-medium text-[var(--danger)]'
-                                  : 'text-[var(--ink-secondary)]'
-                            }`}
-                          >
-                            {region.workNodeIds.length} work
-                            {region.needsYouCount > 0 ? ` · ${region.needsYouCount} waiting` : ''}
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate text-[13.5px] font-medium leading-snug text-[var(--ink)]">
-                        {domain.label}
-                      </div>
-                      <div className="truncate font-mono text-[10.5px] text-[var(--muted)]">
-                        {topSample || `${domain.fileCount} modules`}
-                        {domain.commits.length > 0 ? ` · ${domain.commits.length} recent` : ''}
-                      </div>
-                    </button>
-                  );
+            {unifiedLayout && (
+              <AreaLayer
+                layout={unifiedLayout}
+                selectedAreaId={selectedDomainId}
+                activeAreaId={
+                  inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null
                 }
-
-                // Expanded Architectural Domain Region enclosing its active Work Graph cards
-                return (
-                  <div
-                    key={`domain-region-${domain.id}`}
-                    data-testid={`unified-domain-${domain.id}`}
-                    style={{
-                      transform: `translate3d(${region.x}px, ${region.y}px, 0)`,
-                      width: region.width,
-                      height: region.height,
-                    }}
-                    className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border transition-[border-color,opacity] duration-150 ${
-                      isSelected
-                        ? 'border-[1.5px] border-[var(--accent)] bg-[var(--accent-subtle)]/25'
-                        : tierBorder[region.tier]
-                    } ${isDimmed ? 'opacity-45' : 'opacity-100'}`}
-                  >
-                    <button
-                      type="button"
-                      data-testid={`unified-domain-header-${domain.id}`}
-                      aria-label={`Inspect ${domain.label} (${domain.fileCount} files)`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onMouseEnter={() => setHoveredDomainId(domain.id)}
-                      onMouseLeave={() => setHoveredDomainId((cur) => (cur === domain.id ? null : cur))}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectDomain(domain.id);
-                      }}
-                      className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-t-[13px] px-3.5 pt-2.5 pb-1.5 text-left hover:bg-[var(--bg)]/60 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex items-baseline gap-1.5">
-                        <span className="truncate text-[12px] font-medium text-[var(--ink)]">
-                          {domain.label}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                          {domain.fileCount}f
-                        </span>
-                      </div>
-                      <span className="shrink-0 font-mono text-[10.5px] text-[var(--muted)]">
-                        {region.needsYouCount > 0
-                          ? `${region.needsYouCount} waiting`
-                          : region.redCount > 0
-                            ? `${region.redCount} red`
-                            : 'Inspect →'}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
+                onSelectArea={handleSelectDomain}
+              />
+            )}
 
             {/* SVG Cubic Bezier Edge Layer Underneath Nodes (tight bounds to avoid 48M px Retina GPU raster) */}
             <svg
@@ -5011,28 +4878,6 @@ export function WorkGraphWorkspace({
                   orient="auto-start-reverse"
                 >
                   <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--ink-secondary)" fillOpacity="0.62" />
-                </marker>
-                <marker
-                  id="wg-arrow-arch"
-                  viewBox="0 0 10 10"
-                  refX="8.5"
-                  refY="5"
-                  markerWidth="5.5"
-                  markerHeight="5.5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 2 L 8.5 5 L 1 8 z" fill="var(--muted)" fillOpacity="0.48" />
-                </marker>
-                <marker
-                  id="wg-arrow-arch-active"
-                  viewBox="0 0 10 10"
-                  refX="8.5"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 2 L 8.5 5 L 1 8 z" fill="var(--accent)" />
                 </marker>
                 <marker
                   id="wg-arrow-queued"
@@ -5069,87 +4914,11 @@ export function WorkGraphWorkspace({
                 </marker>
               </defs>
 
-              {/* Architectural AST Dependency Edges between Capability Domains */}
-              {unifiedLayout &&
-                unifiedLayout.domainEdges.map((dEdge) => {
-                  const focusDomainId =
-                    hoveredDomainId ??
-                    selectedDomainId ??
-                    (inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null);
-                  const isFocused = Boolean(
-                    focusDomainId &&
-                      unifiedLayout.domainEdgeIdsByDomainId[focusDomainId]?.has(dEdge.id)
-                  );
-                  // Keep default canvas super calm: only primary backbone edges unless a domain is hovered/selected
-                  if (!focusDomainId && !dEdge.isPrimary && canvasLens !== 'architecture') {
-                    return null;
-                  }
-                  if (!focusDomainId && !dEdge.isPrimary && dEdge.weight < 5) {
-                    return null;
-                  }
-                  const isOutgoingFromFocus = Boolean(focusDomainId && dEdge.from === focusDomainId);
-                  const stroke = isFocused
-                    ? isOutgoingFromFocus
-                      ? 'var(--accent)'
-                      : 'var(--ink-secondary)'
-                    : 'var(--muted)';
-                  const strokeOpacity = focusDomainId
-                    ? isFocused
-                      ? 0.78
-                      : 0.08
-                    : canvasLens === 'architecture'
-                      ? dEdge.isPrimary
-                        ? 0.42
-                        : 0.2
-                      : 0.24;
-                  return (
-                    <g key={dEdge.id}>
-                      <path
-                        data-testid={dEdge.id}
-                        d={dEdge.path}
-                        fill="none"
-                        stroke={stroke}
-                        strokeOpacity={strokeOpacity}
-                        strokeWidth={isFocused ? Math.max(1.7, dEdge.strokeWidth) : dEdge.strokeWidth}
-                        strokeDasharray={dEdge.isBackEdge ? '4 4' : '2 3'}
-                        markerEnd={
-                          isFocused && isOutgoingFromFocus
-                            ? 'url(#wg-arrow-arch-active)'
-                            : 'url(#wg-arrow-arch)'
-                        }
-                      />
-                      {isFocused && (
-                        <g transform={`translate(${dEdge.midX}, ${dEdge.midY})`}>
-                          <rect
-                            x={-13}
-                            y={-9}
-                            width={26}
-                            height={18}
-                            rx={5}
-                            fill="var(--bg)"
-                            stroke={isOutgoingFromFocus ? 'var(--accent)' : 'var(--border)'}
-                            strokeWidth={1}
-                          />
-                          <text
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize={10}
-                            fontFamily="var(--font-mono)"
-                            fill={isOutgoingFromFocus ? 'var(--accent)' : 'var(--ink-secondary)'}
-                          >
-                            {dEdge.weight}
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  );
-                })}
-
               {layout.edges.map((edge: LayoutEdge) => {
                 const isShared = edge.kind === 'shared_file';
                 const isQueued = edge.kind === 'queued';
                 const isEdgeSelected = selectedEdgeId === edge.id;
-                const hasSelection = validSelectedIds.length > 0;
+                const hasSelection = isReading;
                 const isLineage = lineage.edgeIds.has(edge.id);
                 const isSharedOnLineage =
                   isShared &&
@@ -5230,7 +4999,7 @@ export function WorkGraphWorkspace({
                         }}
                       />
                     )}
-                    {isShared && edge.label && edge.midX !== undefined && edge.midY !== undefined && (
+                    {isShared && edge.label && !edge.labelHidden && edge.midX !== undefined && edge.midY !== undefined && (
                       <g
                         role="button"
                         tabIndex={0}
@@ -5370,7 +5139,7 @@ export function WorkGraphWorkspace({
               const isWireTarget = wireDrag?.hoverTargetId === node.id;
               const isSettled = isSettledStatus(node.status);
               const dimmed =
-                validSelectedIds.length > 0 && !lineage.nodeIds.has(node.id);
+                isReading && !lineage.nodeIds.has(node.id);
 
               return (
                 <div
@@ -5582,7 +5351,7 @@ export function WorkGraphWorkspace({
                 {singleSelectedNeedsYou ? (
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-medium text-[var(--accent)]">
+                      <span className="min-w-0 font-medium text-[var(--accent)] [overflow-wrap:anywhere]">
                         {singleSelectedNeedsYou.title}:{' '}
                         <span className="font-normal text-[var(--ink)]">
                           {singleSelectedNeedsYou.needsYouQuestion ||
@@ -6676,9 +6445,6 @@ export function WorkGraphWorkspace({
           onSelectDomain={(nextId) => handleSelectDomain(nextId)}
           onJumpToWorkNode={(nodeId) => {
             setSelectedDomainId(null);
-            if (canvasLens === 'architecture') {
-              setCanvasLens('unified');
-            }
             if (nodeById.has(nodeId)) {
               setSelectedIds([nodeId]);
               setInspectedNodeId(nodeId);
@@ -6702,12 +6468,9 @@ export function WorkGraphWorkspace({
           }}
           onStartTaskInDomain={(dom) => {
             setSelectedDomainId(null);
-            if (canvasLens === 'architecture') {
-              setCanvasLens('unified');
-            }
             setPromptDraft(`[${dom.label}] `);
             window.requestAnimationFrame(() => {
-              dockInputRef.current?.focus();
+              promptInputRef.current?.focus();
             });
           }}
           onGenerateBrief={(sub) => void handleGenerateSubsystemBrief(sub)}

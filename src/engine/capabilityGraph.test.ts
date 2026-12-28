@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildFallbackCapabilityGraph,
-  computeCapabilityLayout,
   normalizeCapabilityGraphPayload,
 } from './capabilityGraph';
 import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
@@ -65,37 +64,5 @@ describe('capabilityGraph engine (0-token)', () => {
     assert.ok(ecpGraph.nodes.some((n) => n.id === 'ecp/vision'));
     assert.ok(ecpGraph.edges.length >= 6);
     assert.ok(ecpGraph.nodes.every((n) => n.chats.length === 0));
-  });
-
-  it('computes a compact zero-overlap layout with O(1) hover adjacency sets', () => {
-    const ratRepo = SAMPLE_WORK_GRAPH_REPOS.find((r) => r.repoId === 'rat')!;
-    const graph = buildFallbackCapabilityGraph('rat', ratRepo.nodes);
-    const layout = computeCapabilityLayout(graph.nodes, graph.edges);
-
-    assert.equal(layout.nodes.length, graph.nodes.length);
-    assert.equal(layout.edges.length, graph.edges.length);
-
-    // Tight bounded canvas (fits cleanly without horizontal scroll, nowhere near 4000x3000!)
-    assert.ok(layout.width <= 680, `expected compact width <= 680, got ${layout.width}`);
-    assert.ok(layout.height <= 760, `expected compact height <= 760, got ${layout.height}`);
-
-    // Strictly zero overlapping bounding boxes
-    for (let i = 0; i < layout.nodes.length; i++) {
-      for (let j = i + 1; j < layout.nodes.length; j++) {
-        const a = layout.nodes[i];
-        const b = layout.nodes[j];
-        const overlapsX = a.x < b.x + b.width && a.x + a.width > b.x;
-        const overlapsY = a.y < b.y + b.height && a.y + a.height > b.y;
-        assert.equal(
-          overlapsX && overlapsY,
-          false,
-          `nodes ${a.node.id} and ${b.node.id} must not overlap`
-        );
-      }
-    }
-
-    // Adjacency set includes connected dependencies
-    assert.ok(layout.connectedByNodeId.flow.has('store'));
-    assert.ok(layout.edgeIdsByNodeId.flow.has('cap-edge:flow->store'));
   });
 });

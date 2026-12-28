@@ -303,6 +303,8 @@ export interface LayoutEdge {
   toId: string;
   kind: 'flow' | 'queued' | 'shared_file';
   label?: string;
+  /** The same file is already labelled on another link of its chain. */
+  labelHidden?: boolean;
   x1: number;
   y1: number;
   x2: number;

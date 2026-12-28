@@ -1,0 +1,171 @@
+import { memo, useState } from 'react';
+import type { UnifiedDomainRegion, UnifiedGraphLayout } from '../engine/unifiedGraph';
+
+interface AreaLayerProps {
+  layout: UnifiedGraphLayout;
+  /** Area open in the side panel. */
+  selectedAreaId: string | null;
+  /** Area of the step being read; its import lines stay visible. */
+  activeAreaId: string | null;
+  onSelectArea: (areaId: string) => void;
+}
+
+function workSummary(region: UnifiedDomainRegion): { text: string; tone: string } {
+  if (region.needsYouCount > 0) {
+    return { text: `${region.needsYouCount} waiting`, tone: 'font-medium text-[var(--accent)]' };
+  }
+  if (region.redCount > 0) {
+    return { text: `${region.redCount} red`, tone: 'font-medium text-[var(--danger)]' };
+  }
+  const n = region.workNodeIds.length;
+  return { text: n === 0 ? '' : `${n} step${n === 1 ? '' : 's'}`, tone: 'text-[var(--muted)]' };
+}
+
+/**
+ * The repo's areas, drawn behind the work steps on the same canvas.
+ * Hover lives here, so moving the pointer never re-renders the workspace.
+ */
+export const AreaLayer = memo(function AreaLayer({
+  layout,
+  selectedAreaId,
+  activeAreaId,
+  onSelectArea,
+}: AreaLayerProps) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const focusId = hoveredId ?? selectedAreaId ?? activeAreaId;
+  const connected = focusId ? layout.connectedDomainsById[focusId] : undefined;
+  const focusEdges = focusId ? layout.domainEdgeIdsByDomainId[focusId] : undefined;
+  const { bounds } = layout;
+
+  return (
+    <>
+      {/* Lines first, so they pass behind the areas */}
+      <svg
+        width={Math.max(1, Math.round(bounds.maxX))}
+        height={Math.max(1, Math.round(bounds.maxY))}
+        className="pointer-events-none absolute top-0 left-0 overflow-visible"
+        aria-hidden="true"
+      >
+        <defs>
+          {(['muted', 'accent'] as const).map((tone) => (
+            <marker
+              key={tone}
+              id={`area-arrow-${tone}`}
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 1 2 L 8.5 5 L 1 8 z" fill={`var(--${tone})`} fillOpacity={tone === 'muted' ? 0.55 : 1} />
+            </marker>
+          ))}
+        </defs>
+        {layout.domainEdges.map((edge) => {
+          const isFocused = Boolean(focusEdges?.has(edge.id));
+          if (focusId ? !isFocused : !edge.isPrimary) return null;
+          const outgoing = isFocused && edge.from === focusId;
+          return (
+            <path
+              key={edge.id}
+              d={edge.path}
+              fill="none"
+              stroke={outgoing ? 'var(--accent)' : 'var(--muted)'}
+              strokeOpacity={isFocused ? 0.8 : 0.32}
+              strokeWidth={isFocused ? 1.6 : 1.1}
+              markerEnd={`url(#area-arrow-${outgoing ? 'accent' : 'muted'})`}
+            />
+          );
+        })}
+      </svg>
+
+      {layout.regions.map((region) => {
+        const { domain } = region;
+        const isSelected = selectedAreaId === domain.id;
+        const isNear = Boolean(connected?.has(domain.id));
+        const work = workSummary(region);
+        const button = {
+          type: 'button' as const,
+          'aria-label': `Open area ${domain.label}, ${domain.fileCount} files${work.text ? `, ${work.text}` : ''}`,
+          'aria-pressed': isSelected,
+          onPointerDown: (e: React.PointerEvent) => e.stopPropagation(),
+          onPointerEnter: () => setHoveredId(domain.id),
+          onPointerLeave: () => setHoveredId((cur) => (cur === domain.id ? null : cur)),
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onSelectArea(domain.id);
+          },
+        };
+        const place = {
+          transform: `translate3d(${region.x}px, ${region.y}px, 0)`,
+          width: region.width,
+          height: region.height,
+        };
+        const border = isSelected
+          ? 'border-[var(--accent)]'
+          : isNear
+            ? 'border-[var(--ink-secondary)]/50'
+            : 'border-[var(--border)]';
+
+        if (!region.isExpanded) {
+          return (
+            <button
+              key={domain.id}
+              {...button}
+              data-testid={`area-${domain.id}`}
+              style={place}
+              className={`pointer-events-auto absolute top-0 left-0 flex items-center justify-between gap-2 rounded-[8px] border bg-[var(--bg)] px-3 text-left hover:border-[var(--ink-secondary)] cursor-pointer ${border}`}
+            >
+              <span className="truncate text-[12.5px] text-[var(--ink-secondary)]">{domain.label}</span>
+              <span className={`shrink-0 font-mono text-[11px] tabular-nums ${work.tone}`}>
+                {work.text || domain.fileCount}
+              </span>
+            </button>
+          );
+        }
+
+        return (
+          <div
+            key={domain.id}
+            data-testid={`area-${domain.id}`}
+            style={place}
+            className={`pointer-events-none absolute top-0 left-0 rounded-[12px] border bg-[var(--bg-subtle)] ${border}`}
+          >
+            <button
+              {...button}
+              className="pointer-events-auto flex h-[36px] w-full items-center justify-between gap-3 rounded-t-[11px] px-4 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer"
+            >
+              <span className="truncate text-[13px] font-medium text-[var(--ink)]">{domain.label}</span>
+              <span className={`shrink-0 font-mono text-[11px] tabular-nums ${work.tone}`}>{work.text}</span>
+            </button>
+          </div>
+        );
+      })}
+
+      {hoveredId && focusEdges && (
+        <svg width={1} height={1} className="pointer-events-none absolute top-0 left-0 overflow-visible" aria-hidden="true">
+          {layout.domainEdges
+            .filter((edge) => focusEdges.has(edge.id))
+            .map((edge) => (
+              <text
+                key={edge.id}
+                x={edge.midX}
+                y={edge.midY}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={11}
+                fontFamily="var(--font-mono)"
+                fill={edge.from === focusId ? 'var(--accent)' : 'var(--ink-secondary)'}
+                stroke="var(--bg)"
+                strokeWidth={5}
+                paintOrder="stroke"
+              >
+                {edge.weight}
+              </text>
+            ))}
+        </svg>
+      )}
+    </>
+  );
+});
