@@ -3203,15 +3203,29 @@ export function WorkGraphWorkspace({
       }}
     />
   );
-  // A chat opens at its last message, and follows new ones
+  // A chat opens at its last message and stays there while the text or the box below grows, until the user scrolls up
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const openChatId = inspectorTab === 'chat' ? inspectedNode?.id : undefined;
-  const openChatLength =
-    (inspectedNode?.rawLog?.length || (openChatId && loadedLogs[openChatId]?.messages?.length)) ?? 0;
   useLayoutEffect(() => {
     const box = chatScrollRef.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }, [openChatId, openChatLength]);
+    const content = box?.firstElementChild;
+    if (!box || !content) return;
+    let atEnd = true;
+    const onScroll = () => {
+      atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    };
+    const toEnd = () => {
+      if (atEnd) box.scrollTop = box.scrollHeight;
+    };
+    const watch = new ResizeObserver(toEnd);
+    watch.observe(content);
+    box.addEventListener('scroll', onScroll, { passive: true });
+    toEnd();
+    return () => {
+      watch.disconnect();
+      box.removeEventListener('scroll', onScroll);
+    };
+  }, [openChatId]);
   const isReplyingInDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
@@ -7080,7 +7094,7 @@ export function WorkGraphWorkspace({
               <div
                 ref={chatScrollRef}
                 data-testid="deep-chat-scroll"
-                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-48 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-56 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 style={{
                   // The message box floats over the end of the chat: fade out behind it, so no text shows below it
                   maskImage: 'linear-gradient(to bottom, black calc(100% - 130px), transparent calc(100% - 95px))',
