@@ -122,14 +122,14 @@ export function useRuns({
     }
   }, []);
 
-  // Poll tree list every 10s, pausing when tab is hidden and refreshing immediately on return
+  // Poll tree list gently every 60s, pausing when tab is hidden and refreshing immediately on return
   useEffect(() => {
     void fetchTreeList();
     const timer = window.setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
         void fetchTreeList();
       }
-    }, 10000);
+    }, 60000);
     const onVisibility = () => {
       if (!document.hidden) void fetchTreeList();
     };
