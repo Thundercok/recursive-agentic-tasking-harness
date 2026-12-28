@@ -1,14 +1,15 @@
-"""/search and /recall reach the chats the user had in Claude Code itself, not only RAT's own."""
+"""/search and /recall reach the chats the user had in Claude Code and Antigravity, not only RAT's own."""
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from rat import claude_chats, claude_log
+from rat import app_chats, claude_log
 from rat.commands import CommandContext, dispatch_command
 from rat.config import WakeupConfig
 from rat.pastes import collapse
@@ -61,7 +62,7 @@ def _ctx(tmp_path: Path) -> CommandContext:
 def test_a_chat_is_what_was_typed_and_answered(tmp_path: Path, home: Path) -> None:
     ctx = _ctx(tmp_path)
     _write(home, ctx.cwd, CHAT)
-    chat, = claude_chats.chats_of(ctx.cwd)
+    chat, = app_chats.chats_of(ctx.cwd)
     assert (chat.title, chat.chat_id) == ("Fix the zebra parser", SID[:8])
     assert [(x.prompt, x.answer) for x in chat.turns] == [
         ("the zebra parser drops the last stripe", "Fixed in zebra.py: the loop stopped one early."), ("push", "Pushed.")]
@@ -72,7 +73,7 @@ def test_worktrees_count_other_projects_and_rats_own_runs_do_not(tmp_path: Path,
     _write(home, ctx.cwd / ".claude" / "worktrees" / "x", CHAT, sid="aaaaaaaa-1")
     _write(home, ctx.cwd.with_name("my_app2"), CHAT, sid="bbbbbbbb-1")
     _write(home, ctx.cwd, [_typed("[REPLY STYLE: x]", turnOrigin="sdk"), _said("ok")], sid="cccccccc-1")
-    assert [c.chat_id for c in claude_chats.chats_of(ctx.cwd)] == ["aaaaaaaa"]
+    assert [c.chat_id for c in app_chats.chats_of(ctx.cwd)] == ["aaaaaaaa"]
 
 
 def test_search_finds_it_and_says_where_it_was(tmp_path: Path, home: Path, capsys) -> None:
@@ -129,3 +130,72 @@ def test_recall_keeps_what_was_already_typed(tmp_path: Path, home: Path) -> None
     dispatch_command("/recall zebra", ctx)
     draft = ctx.sessions.get_draft(ctx.cwd, ctx.chat_id)
     assert draft.startswith("now do the same for @")
+
+
+AID = "5891b61b-2f64-4a53-9f0f-5bd9a3f2a001"
+
+
+def _antigravity(tmp_path: Path, monkeypatch, workspace: Path, rows: list[dict], *, cid: str = AID, title: str = "Tame the giraffe") -> Path:
+    base = tmp_path / "agy"
+    monkeypatch.setattr(app_chats, "antigravity_home", lambda: base)
+    log = base / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with sqlite3.connect(base / "conversation_summaries.db") as db:
+        db.execute("create table if not exists conversation_summaries (conversation_id text, title text, preview text, workspace_uris text)")
+        db.execute("insert into conversation_summaries values (?,?,?,?)", (cid, title, "a preview", json.dumps([workspace.as_uri()])))
+    return base
+
+
+def _agy(kind: str, content: str) -> dict:
+    return {"type": kind, "source": "MODEL", "created_at": "2026-12-27T10:00:00Z", "content": content}
+
+
+AGY = [
+    _agy("USER_INPUT", "<USER_REQUEST>\nthe giraffe is too tall\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>"),
+    _agy("PLANNER_RESPONSE", "Measuring."), _agy("GENERIC", "tool output spam"), {"type": "PLANNER_RESPONSE", "tool_calls": []},
+    _agy("PLANNER_RESPONSE", "Shortened the neck in giraffe.py."),
+]
+
+
+def test_an_antigravity_chat_is_found_searched_and_recalled(tmp_path: Path, home: Path, monkeypatch, capsys) -> None:
+    ctx = _ctx(tmp_path)  # its folder has a space in the name, which the database writes as %20
+    _antigravity(tmp_path, monkeypatch, ctx.cwd, AGY)
+    _write(home, ctx.cwd, CHAT)
+    assert {(c.source, c.title) for c in app_chats.chats_of(ctx.cwd)} == {
+        ("antigravity", "Tame the giraffe"), ("claude", "Fix the zebra parser")}
+    chat = app_chats.find_chat(ctx.cwd, "giraffe")
+    assert [(x.prompt, x.answer) for x in chat.turns] == [("the giraffe is too tall", "Shortened the neck in giraffe.py.")]
+
+    dispatch_command("/search neck", ctx)
+    out = capsys.readouterr().out
+    assert "Tame the giraffe" in out and "Antigravity · turn 1" in out and f"/recall {AID[:8]} pulls that Antigravity chat" in out
+    dispatch_command(f"/recall {AID[:8]}", ctx)
+    kept = ctx.engine.store.cfg.state_dir / "recalled" / f"{AID[:8]}.md"
+    assert "EARLIER ANTIGRAVITY CHAT" in kept.read_text() and "tool output spam" not in kept.read_text()
+
+
+def test_antigravity_chats_of_other_projects_and_helpers_stay_out(tmp_path: Path, home: Path, monkeypatch) -> None:
+    ctx = _ctx(tmp_path)
+    _antigravity(tmp_path, monkeypatch, ctx.cwd.with_name("my_app2"), AGY)
+    _antigravity(tmp_path, monkeypatch, ctx.cwd, [_agy("PLANNER_RESPONSE", "a helper nobody typed to")], cid="helper-1")
+    _antigravity(tmp_path, monkeypatch, ctx.cwd / ".claude" / "worktrees" / "x", AGY, cid="worktree-1", title="")
+    assert [(c.chat_id, c.title) for c in app_chats.chats_of(ctx.cwd)] == [("worktree", "a preview")]
+
+
+def test_a_damaged_antigravity_database_only_loses_its_own_chats(tmp_path: Path, home: Path, monkeypatch) -> None:
+    ctx = _ctx(tmp_path)
+    base = _antigravity(tmp_path, monkeypatch, ctx.cwd, AGY)
+    _write(home, ctx.cwd, CHAT)
+    (base / "conversation_summaries.db").write_bytes(b"not a database")
+    assert [c.source for c in app_chats.chats_of(ctx.cwd)] == ["claude"]
+
+
+def test_one_long_chat_does_not_fill_the_results(tmp_path: Path, home: Path) -> None:
+    from rat.search import search_history
+
+    ctx = _ctx(tmp_path)
+    _write(home, ctx.cwd, [row for i in range(12) for row in (_typed(f"stripe stripe {i}"), _said("ok"))], sid="aaaaaaaa-1")
+    _write(home, ctx.cwd, CHAT, sid="bbbbbbbb-1")
+    hits = search_history(ctx.engine.store, ctx.cwd, "stripe", limit=5)
+    assert sorted(h.chat_id for h in hits) == ["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"]

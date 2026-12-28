@@ -76,8 +76,9 @@ def _no_real_global_instructions(monkeypatch, tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _no_real_claude_transcripts(monkeypatch, tmp_path_factory):
-    """A test that opens the shell must not start reading the developer's own Claude Code chats."""
-    from rat import claude_log
+    """A test that opens the shell must not start reading the developer's own chats in Claude Code or Antigravity."""
+    from rat import app_chats, claude_log
 
     empty = tmp_path_factory.mktemp("noclaude")
     monkeypatch.setattr(claude_log, "claude_home", lambda: empty)
+    monkeypatch.setattr(app_chats, "antigravity_home", lambda: empty)
