@@ -503,15 +503,32 @@ export function WorkGraphWorkspace({
     [archiveState, overlay, workspace]
   );
 
+  const classifiedByRepo = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof classifyRepoAntiClutter>>();
+    for (const repo of workspace.repos) {
+      map.set(
+        repo.repoId,
+        classifyRepoAntiClutter({
+          repo,
+          archiveEntries: effectiveArchiveEntries,
+          archiveState,
+          overlay,
+        })
+      );
+    }
+    return map;
+  }, [archiveState, effectiveArchiveEntries, overlay, workspace.repos]);
+
   const repoAntiClutter = useMemo(
     () =>
+      classifiedByRepo.get(activeRepo.repoId) ??
       classifyRepoAntiClutter({
         repo: activeRepo,
         archiveEntries: effectiveArchiveEntries,
         archiveState,
         overlay,
       }),
-    [activeRepo, archiveState, effectiveArchiveEntries, overlay]
+    [activeRepo, archiveState, classifiedByRepo, effectiveArchiveEntries, overlay]
   );
 
   const binnedItems = useMemo(
@@ -527,19 +544,13 @@ export function WorkGraphWorkspace({
 
   const allShelvedAcrossRepos = useMemo(() => {
     const map = new Map<string, ShelvedDisplayItem>();
-    for (const repo of workspace.repos) {
-      const classified = classifyRepoAntiClutter({
-        repo,
-        archiveEntries: effectiveArchiveEntries,
-        archiveState,
-        overlay,
-      });
+    for (const classified of classifiedByRepo.values()) {
       for (const item of classified.allShelvedItems) {
         map.set(item.key, item);
       }
     }
     return map;
-  }, [archiveState, effectiveArchiveEntries, overlay, workspace.repos]);
+  }, [classifiedByRepo]);
 
   const inspectedShelvedItem = useMemo(
     () => (inspectedShelvedKey ? allShelvedAcrossRepos.get(inspectedShelvedKey) ?? null : null),
@@ -548,20 +559,14 @@ export function WorkGraphWorkspace({
 
   const foregroundCountByRepo = useMemo(() => {
     const counts = new Map<string, { count: number; hasNeedsYou: boolean }>();
-    for (const repo of workspace.repos) {
-      const classified = classifyRepoAntiClutter({
-        repo,
-        archiveEntries: effectiveArchiveEntries,
-        archiveState,
-        overlay,
-      });
-      counts.set(repo.repoId, {
+    for (const [repoId, classified] of classifiedByRepo.entries()) {
+      counts.set(repoId, {
         count: classified.foregroundNodes.length,
         hasNeedsYou: classified.foregroundNodes.some((n) => n.status === 'needs_you'),
       });
     }
     return counts;
-  }, [archiveState, effectiveArchiveEntries, overlay, workspace.repos]);
+  }, [classifiedByRepo]);
 
   const mergedPositions = useMemo(
     () => ({ ...overlay.positions, ...dragPreviewPos }),
@@ -1084,6 +1089,7 @@ export function WorkGraphWorkspace({
   // Smoothly zoom onto clicked node once the wide chat/inspector layout settles, and glide back to full graph on close
   useEffect(() => {
     const prevId = prevInspectedNodeIdRef.current;
+    if (prevId === inspectedNodeId) return;
     prevInspectedNodeIdRef.current = inspectedNodeId;
 
     if (inspectedNodeId) {
