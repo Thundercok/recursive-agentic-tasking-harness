@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
@@ -67,12 +68,20 @@ import {
   type LayoutEdge,
   type NodePosition,
   type PositionedNode,
+  type RawLogEntry,
   type RepoWorkGraph,
   type ShelvedDisplayItem,
   type SubtaskDraft,
   type WorkGraphOverlay,
   type WorkNode,
 } from '../engine/workGraph';
+import {
+  buildForkedTurnNode,
+  clampSplitChatWidth,
+  getAdjacentNodeLinks,
+  loadSavedSplitChatWidth,
+  saveSplitChatWidth,
+} from '../engine/workGraphFocus';
 import {
   filterRepoNodesForView,
   pickNextAfterResolve,
@@ -82,7 +91,6 @@ import {
 } from '../engine/workGraphTriage';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
-import { DiffPreview } from './DiffPreview';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -288,8 +296,17 @@ export function WorkGraphWorkspace({
   // Canvas viewport transform + live drag preview coordinates
   const [transform, setTransform] = useState<ViewportTransform>({ x: 36, y: 48, scale: 1 });
   const [cameraAnimating, setCameraAnimating] = useState(false);
+  const [customChatWidthPx, setCustomChatWidthPx] = useState<number | null>(() =>
+    loadSavedSplitChatWidth()
+  );
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [dragPreviewPos, setDragPreviewPos] = useState<Record<string, NodePosition>>({});
 
+  const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
+  const inspectorAsideRef = useRef<HTMLElement | null>(null);
+  const splitDragRef = useRef<{ startX: number; startWidth: number; pointerId: number } | null>(
+    null
+  );
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
   const deepChatInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -2062,6 +2079,160 @@ export function WorkGraphWorkspace({
     [commitOverlay, deepChatDraft, onAnswerWorkStep, onSendNodeChat]
   );
 
+  const adjacentNodes = useMemo(
+    () =>
+      inspectedNode
+        ? getAdjacentNodeLinks(activeRepo.nodes, inspectedNode.id)
+        : { parents: [], children: [] },
+    [activeRepo.nodes, inspectedNode]
+  );
+
+  const handleJumpToAdjacentNode = useCallback(
+    (targetNode: WorkNode) => {
+      setSelectedIds([targetNode.id]);
+      setInspectedShelvedKey(null);
+      setInspectedNodeId(targetNode.id);
+      if (targetNode.status === 'pinned') {
+        setInspectorTab('checkpoint');
+      } else if (inspectorTab === 'checkpoint' && targetNode.status !== 'needs_you') {
+        setInspectorTab('chat');
+      }
+    },
+    [inspectorTab]
+  );
+
+  const handleForkFromTurn = useCallback(
+    (parentNode: WorkNode, turn: RawLogEntry) => {
+      const newId = `fork-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      const forkedNode = buildForkedTurnNode({
+        parentNode,
+        turn,
+        newId,
+        createdOrder: activeRepo.nodes.length + 1,
+      });
+
+      let explicitPos: NodePosition | undefined;
+      if (Object.keys(overlay.positions).length > 0) {
+        const parentPos = positionedById.get(parentNode.id);
+        if (parentPos) {
+          const siblingCount = activeRepo.nodes.filter((n) =>
+            n.parentIds.includes(parentNode.id)
+          ).length;
+          explicitPos = {
+            x: parentPos.x + RANK_STEP_X,
+            y: parentPos.y + siblingCount * ROW_STEP_Y,
+          };
+        }
+      }
+
+      commitOverlay(
+        (prev) => addWorkNodeInOverlay(prev, forkedNode, explicitPos),
+        `Forked "${forkedNode.title}" from turn (0 tokens).`,
+        true
+      );
+      setSelectedIds([newId]);
+      setInspectedShelvedKey(null);
+      setInspectedNodeId(newId);
+      setInspectorTab('chat');
+    },
+    [activeRepo.nodes, commitOverlay, overlay.positions, positionedById]
+  );
+
+  const getAvailableSplitWidth = useCallback(() => {
+    const total =
+      workspaceContainerRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+    const railWidth = typeof window !== 'undefined' && window.innerWidth >= 768 ? 196 : 0;
+    return Math.max(660, total - railWidth);
+  }, []);
+
+  const handleSplitPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelCameraAnimation();
+      const currentWidth =
+        inspectorAsideRef.current?.getBoundingClientRect().width ?? customChatWidthPx ?? 640;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      splitDragRef.current = {
+        startX: e.clientX,
+        startWidth: currentWidth,
+        pointerId: e.pointerId,
+      };
+      setIsResizingSplit(true);
+    },
+    [cancelCameraAnimation, customChatWidthPx]
+  );
+
+  const handleSplitPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const deltaLeft = drag.startX - e.clientX;
+      const nextWidth = clampSplitChatWidth(drag.startWidth + deltaLeft, getAvailableSplitWidth());
+      setCustomChatWidthPx(nextWidth);
+    },
+    [getAvailableSplitWidth]
+  );
+
+  const handleSplitPointerUp = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      splitDragRef.current = null;
+      setIsResizingSplit(false);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      const deltaLeft = drag.startX - e.clientX;
+      const finalWidth = clampSplitChatWidth(
+        drag.startWidth + deltaLeft,
+        getAvailableSplitWidth()
+      );
+      setCustomChatWidthPx(finalWidth);
+      saveSplitChatWidth(finalWidth);
+      if (inspectedNodeId) {
+        window.requestAnimationFrame(() => focusOnNode(inspectedNodeId, layoutRef.current));
+      }
+    },
+    [focusOnNode, getAvailableSplitWidth, inspectedNodeId]
+  );
+
+  const handleSplitDoubleClick = useCallback(() => {
+    setCustomChatWidthPx(null);
+    saveSplitChatWidth(null);
+    if (inspectedNodeId) {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => focusOnNode(inspectedNodeId, layoutRef.current));
+      });
+    }
+  }, [focusOnNode, inspectedNodeId]);
+
+  const handleSplitKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home') return;
+      e.preventDefault();
+      if (e.key === 'Home') {
+        handleSplitDoubleClick();
+        return;
+      }
+      const currentWidth =
+        inspectorAsideRef.current?.getBoundingClientRect().width ?? customChatWidthPx ?? 640;
+      const step = e.key === 'ArrowLeft' ? 40 : -40;
+      const nextWidth = clampSplitChatWidth(currentWidth + step, getAvailableSplitWidth());
+      setCustomChatWidthPx(nextWidth);
+      saveSplitChatWidth(nextWidth);
+      if (inspectedNodeId) {
+        window.requestAnimationFrame(() => focusOnNode(inspectedNodeId, layoutRef.current));
+      }
+    },
+    [customChatWidthPx, focusOnNode, getAvailableSplitWidth, handleSplitDoubleClick, inspectedNodeId]
+  );
+
   const handleDockKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
       if (e.key === 'Enter' && e.altKey && !e.nativeEvent.isComposing) {
@@ -2805,7 +2976,12 @@ export function WorkGraphWorkspace({
   );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+    <div
+      ref={workspaceContainerRef}
+      className={`relative flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)] ${
+        isResizingSplit ? 'select-none cursor-col-resize' : ''
+      }`}
+    >
       {/* Desktop Single 196px Left Rail */}
       <div className="hidden h-full md:flex">{renderLeftRail()}</div>
 
@@ -3828,18 +4004,63 @@ export function WorkGraphWorkspace({
         </div>
       </div>
 
+      {/* Draggable Split Divider (Desktop >= md) */}
+      {inspectedNode && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="Resize graph and chat split width"
+          aria-valuenow={customChatWidthPx ?? undefined}
+          data-testid="split-resize-handle"
+          title="Drag to resize · Double-click to reset width"
+          onPointerDown={handleSplitPointerDown}
+          onPointerMove={handleSplitPointerMove}
+          onPointerUp={handleSplitPointerUp}
+          onPointerCancel={handleSplitPointerUp}
+          onDoubleClick={handleSplitDoubleClick}
+          onKeyDown={handleSplitKeyDown}
+          className="group relative z-50 hidden w-[9px] -ml-[4px] -mr-[4px] shrink-0 cursor-col-resize items-center justify-center md:flex"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-full w-px transition-colors ${
+              isResizingSplit
+                ? 'bg-[var(--accent)]'
+                : 'bg-[var(--border)] group-hover:bg-[var(--accent)]/70'
+            }`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1/2 h-9 w-[3px] -translate-y-1/2 rounded-full transition-colors ${
+              isResizingSplit
+                ? 'bg-[var(--accent)]'
+                : 'bg-[var(--border)] group-hover:bg-[var(--accent)]'
+            }`}
+          />
+        </div>
+      )}
+
       {/* Slide-Over Focus Panel: Generous Deep Chat OR Checkpoint Inspector */}
       {inspectedNode && (
         <aside
+          ref={inspectorAsideRef}
           aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
           data-testid="node-inspector-sheet"
-          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static ${
-            inspectorTab === 'chat'
-              ? 'max-w-[820px] md:w-[52%] lg:w-[56%] xl:w-[58%]'
-              : inspectedNode.status === 'needs_you' ||
-                  Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
-                ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
-                : 'max-w-[440px] md:w-[38%]'
+          style={
+            customChatWidthPx
+              ? ({ '--wg-chat-w': `${customChatWidthPx}px` } as CSSProperties)
+              : undefined
+          }
+          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static md:z-10 md:border-l-0 ${
+            customChatWidthPx
+              ? 'max-w-[920px] md:w-[var(--wg-chat-w)]'
+              : inspectorTab === 'chat'
+                ? 'max-w-[820px] md:w-[52%] lg:w-[56%] xl:w-[58%]'
+                : inspectedNode.status === 'needs_you' ||
+                    Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
+                  ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
+                  : 'max-w-[440px] md:w-[38%]'
           }`}
         >
           <div
@@ -3847,7 +4068,7 @@ export function WorkGraphWorkspace({
               inspectorTab === 'chat' ? 'px-6 py-3.5' : 'px-4 py-3'
             }`}
           >
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
                 <span style={{ color: statusDotColor(inspectedNode.status) }}>
                   {formatNodeStatusLabel(inspectedNode)}
@@ -3925,6 +4146,56 @@ export function WorkGraphWorkspace({
                   </div>
                 )}
               </div>
+
+              {/* Clickable Parent & Child Spatial Jump Strip */}
+              {(adjacentNodes.parents.length > 0 || adjacentNodes.children.length > 0) && (
+                <div
+                  data-testid="inspector-adjacent-nav"
+                  aria-label="Adjacent graph steps"
+                  className="mt-2.5 flex flex-wrap items-center gap-1.5"
+                >
+                  {adjacentNodes.parents.map((p) => (
+                    <button
+                      key={`parent-${p.id}`}
+                      type="button"
+                      data-testid={`jump-parent-${p.id}`}
+                      onClick={() => handleJumpToAdjacentNode(p)}
+                      title={`Jump to parent: ${p.title}`}
+                      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--ink-secondary)]/60 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span aria-hidden="true" className="font-mono text-[10.5px] text-[var(--muted)]">
+                        ←
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: statusDotColor(p.status) }}
+                      />
+                      <span className="truncate">{p.title}</span>
+                    </button>
+                  ))}
+                  {adjacentNodes.children.map((c) => (
+                    <button
+                      key={`child-${c.id}`}
+                      type="button"
+                      data-testid={`jump-child-${c.id}`}
+                      onClick={() => handleJumpToAdjacentNode(c)}
+                      title={`Jump to child: ${c.title}`}
+                      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: statusDotColor(c.status) }}
+                      />
+                      <span className="truncate">{c.title}</span>
+                      <span aria-hidden="true" className="font-mono text-[10.5px] text-[var(--muted)]">
+                        →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <button
               type="button"
@@ -3986,10 +4257,21 @@ export function WorkGraphWorkspace({
                             return (
                               <div
                                 key={entry.id}
-                                className="ml-8 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border)]/80 px-3.5 py-2.5 text-[var(--ink)]"
+                                className="group/turn ml-8 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border)]/80 px-3.5 py-2.5 text-[var(--ink)]"
                               >
-                                <div className="mb-1 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
-                                  You
+                                <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                                  <span>You</span>
+                                  {!inspectedNode.isCollapsedStack && (
+                                    <button
+                                      type="button"
+                                      data-testid={`fork-turn-btn-${entry.id}`}
+                                      onClick={() => handleForkFromTurn(inspectedNode, entry)}
+                                      title="Fork a new child branch from this turn (0 tokens)"
+                                      className="rounded-[5px] px-1.5 py-0.5 font-sans text-[11px] normal-case tracking-normal text-[var(--muted)] opacity-75 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
+                                    >
+                                      ⑂ Fork branch
+                                    </button>
+                                  )}
                                 </div>
                                 {isLongPaste ? (
                                   <details>
@@ -4011,27 +4293,45 @@ export function WorkGraphWorkspace({
                           }
 
                           return (
-                            <div key={entry.id} className="py-1 space-y-2">
-                              {/* Progressive-disclosure 1-line turn trace (A default, B on click) */}
-                              <details className="group">
-                                <summary className="flex cursor-pointer list-none items-center gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/60 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--muted)] hover:border-[var(--ink-secondary)]/40 hover:text-[var(--ink)]">
-                                  <span className="transition-transform group-open:rotate-90">▸</span>
-                                  <span>{entry.agent || inspectedNode.agent}</span>
-                                  {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k tok</span> : null}
-                                  {entry.checkPassed === true && (
-                                    <span className="text-[#2E6B4E] dark:text-[#58A87F]">· check ✓</span>
+                            <div key={entry.id} className="group/turn py-1 space-y-2.5">
+                              {/* Progressive-disclosure 1-line turn trace + 1-click Fork Branch */}
+                              <div className="flex items-center gap-2">
+                                <details className="group min-w-0 flex-1">
+                                  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/60 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--muted)] hover:border-[var(--ink-secondary)]/40 hover:text-[var(--ink)]">
+                                    <span className="transition-transform group-open:rotate-90">▸</span>
+                                    <span>{entry.agent || inspectedNode.agent}</span>
+                                    {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k tok</span> : null}
+                                    {entry.checkPassed === true && (
+                                      <span className="text-[#2E6B4E] dark:text-[#58A87F]">· check ✓</span>
+                                    )}
+                                    {entry.checkPassed === false && (
+                                      <span className="text-[var(--danger)]">· check ✕</span>
+                                    )}
+                                    {diffLines > 0 && <span>· Diff {diffLines}L</span>}
+                                  </summary>
+                                  {diffLines > 0 && entry.diff && (
+                                    <div className="mt-2">
+                                      <ExpandableFileDiffs
+                                        nodeId={`${inspectedNode.id}-${entry.id}`}
+                                        files={[]}
+                                        diff={entry.diff}
+                                        autoExpandFirst={true}
+                                      />
+                                    </div>
                                   )}
-                                  {entry.checkPassed === false && (
-                                    <span className="text-[var(--danger)]">· check ✕</span>
-                                  )}
-                                  {diffLines > 0 && <span>· Diff {diffLines}L</span>}
-                                </summary>
-                                {diffLines > 0 && entry.diff && (
-                                  <div className="mt-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2">
-                                    <DiffPreview diff={entry.diff} />
-                                  </div>
+                                </details>
+                                {!inspectedNode.isCollapsedStack && (
+                                  <button
+                                    type="button"
+                                    data-testid={`fork-turn-btn-${entry.id}`}
+                                    onClick={() => handleForkFromTurn(inspectedNode, entry)}
+                                    title="Fork a new child branch from this turn (0 tokens)"
+                                    className="shrink-0 rounded-[6px] border border-[var(--border)]/80 bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--muted)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--accent)] cursor-pointer"
+                                  >
+                                    ⑂ Fork branch
+                                  </button>
                                 )}
-                              </details>
+                              </div>
                               {entry.content && <MarkdownPreview content={entry.content} />}
                             </div>
                           );
@@ -4053,10 +4353,12 @@ export function WorkGraphWorkspace({
 
                       {effectiveDiff && !messages.some((m) => m.diff && m.diff.trim()) && (
                         <div className="pt-2">
-                          <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
-                            Latest diff
-                          </div>
-                          <DiffPreview diff={effectiveDiff} />
+                          <ExpandableFileDiffs
+                            nodeId={`${inspectedNode.id}-chat-diff`}
+                            files={inspectedNode.files}
+                            diff={effectiveDiff}
+                            autoExpandFirst={true}
+                          />
                         </div>
                       )}
                     </>
