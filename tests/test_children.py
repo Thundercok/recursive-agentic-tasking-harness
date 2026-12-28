@@ -71,7 +71,7 @@ def test_children_run_one_at_a_time_and_then_the_parent_goes_on(sh: Shell) -> No
     sh.end(TOP, "opened two")
 
     (cid, prompt), = sh.poll()
-    assert cid == a and "Job: read the pages" in prompt
+    assert cid == a and "Job: read the pages" in prompt and "Do not commit" in prompt
     assert sh.poll() == []  # b waits for a
     sh.end(a, "12 pages read")
     assert [c for c, _ in sh.poll()] == [b]

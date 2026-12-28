@@ -202,10 +202,10 @@ def prompt_hint(store, project: Path, chat_id: str) -> str:
         return ""
     run = f"{shlex.quote(sys.executable)} -m rat.children open -- '<short name>: <job>' '<short name>: <job>'"
     return (
-        "[SMALLER CHATS: when the task has two or more parts that can each be done and checked alone, and together they "
-        f"are too much for one chat, run `{run}`, then end your turn. Each job becomes a chat of its own that knows only "
-        "the job text, so name the files and what done means. They run one after the other in this folder, and you get "
-        "their results in a new message. A task you can finish now needs none.]"
+        "[SMALLER CHATS: before you start, count the parts of the task that have files or tests of their own. With three or "
+        f"more, do not do them in this chat: run `{run}`, then end your turn. Each job becomes a chat of its own that knows "
+        "only the job text, so name the files and what done means. They run one after the other in this folder, and you get "
+        "their results in a new message; then you join the parts and check the whole. With fewer parts, do the work here.]"
     )
 
 

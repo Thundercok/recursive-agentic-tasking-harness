@@ -155,7 +155,8 @@ def subchat_framing(task: str) -> str:
     return (
         "[SUBCHAT] You are a subchat: do only the job below, then stop. "
         "End with a short result: what you found or changed, file paths, and anything left undone. "
-        "Keep the result under 300 words.\n\n"
+        "Keep the result under 300 words. Do not commit and do not ask about it: the chat above does that. "
+        "Ask the user only what you cannot go on without.\n\n"
         f"Job: {task.strip()}"
     )
 
