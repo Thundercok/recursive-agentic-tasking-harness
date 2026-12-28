@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from rat.jsonio import atomic_write_json, read_json_dict
-from rat.worktree import _git
+from rat.worktree import branch_state
 
 FILE = "claude_habits.json"  # {transcript: [mtime, size, {message hash: [turns that ran a tool, of them only a push]}]}
 REFRESH_S = 24 * 3600
@@ -145,23 +145,13 @@ def learned_push(message: str, workdir: Path, state_dir: Path) -> tuple[str, str
     committed and the branch is only ahead. Anything else is the agent's to look at."""
     if not means_push(message, state_dir):
         return None
-    status = _git(workdir, "status", "--porcelain=v2", "--branch")
-    if status.returncode != 0:
+    branch = branch_state(workdir)
+    if branch is None or not branch.only_ahead:
         return None
-    info, dirty = {}, False
-    for line in status.stdout.splitlines():
-        if line.startswith("# branch."):
-            name, _, value = line[len("# branch."):].partition(" ")
-            info[name] = value
-        else:
-            dirty = True
-    ahead, _, behind = info.get("ab", "").partition(" ")
-    if dirty or ahead in ("", "+0") or behind != "-0":
+    if "main" in _words(message).split() and branch.head != "main":
         return None
-    if "main" in _words(message).split() and info.get("head") != "main":
-        return None
-    n = int(ahead)
-    return "!git push", f"run `git push` locally: {n} commit{'' if n == 1 else 's'} to {info.get('upstream')} (0 tok)"
+    n = branch.ahead
+    return "!git push", f"run `git push` locally: {n} commit{'' if n == 1 else 's'} to {branch.upstream} (0 tok)"
 
 
 if __name__ == "__main__":

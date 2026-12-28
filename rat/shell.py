@@ -23,12 +23,14 @@ from rat.commands import (
 from rat.commands.dispatch import dispatch_command_async
 from rat.commands.cmd_env import guard_prompt
 from rat.commands.cmd_session import note_session
+from rat.commands.pickers import open_chat
 from rat.engine import WakeupEngine
 from rat.ui.prompter import PromptAction
 from rat.ui.text import diff_stats
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
 from rat.claude_log import learned_push, refresh_in_background
+from rat.next_action import NextAction, commit_files, commit_message, fix_prompt, read_next
 from rat.order import parse_order
 from rat.rules import Rule, RulesError, add_rule
 from rat.runtime import ExecutionManager
@@ -594,6 +596,29 @@ async def _offer_rule(ctx: CommandContext, skey: str) -> None:
     print(f"{C_OK}  ✓ rule saved in .rat/rules.json{RESET}")
 
 
+async def _do_next(ctx: CommandContext, shown: NextAction) -> None:
+    """Enter on the grey line. The state is read once more: the line may be some seconds old."""
+    store = ctx.engine.store
+    now = await asyncio.to_thread(read_next, store, ctx.sessions, ctx.cwd, ctx.chat_id, ctx.runtime.is_running)
+    if now != shown:
+        print(f"{C_MUTED}  something changed since that line, so nothing was done{RESET}")
+    elif shown.kind == "fix":
+        await _assist_and_submit_async(ctx, await asyncio.to_thread(fix_prompt, store, ctx.cwd))
+    elif shown.kind == "jump":
+        open_chat(ctx, Path(shown.project), shown.chat_id)
+    elif shown.kind == "commit":
+        title = store.get_chat_title(ctx.cwd, ctx.chat_id)
+        message = commit_message(store.load_turns(ctx.cwd, chat_id=ctx.chat_id), title)
+        done, said = await asyncio.to_thread(commit_files, ctx.cwd, shown.files, message)
+        _invalidate_toolbar_cache()
+        if done:
+            n = len(shown.files)
+            print(_fit(f"{C_OK}  ✓ committed {n} file{'' if n == 1 else 's'}{RESET} {C_MUTED}· {said}{RESET}",
+                       shutil.get_terminal_size((100, 24)).columns - 1))
+        else:
+            print(f"{C_WARN}  not committed: {said}{RESET}")
+
+
 async def _run_interactive(ctx: CommandContext) -> int:
     if os.environ.get("RAT_PREWARM", "").strip().lower() in ("1", "true", "yes", "on"):
         from rat.adapters.ollama import prewarm_ollama_async
@@ -638,6 +663,9 @@ async def _run_interactive(ctx: CommandContext) -> int:
             continue
         if action.kind == "clear":
             dispatch_command("/clear", ctx)
+            continue
+        if action.next is not None:
+            await _do_next(ctx, action.next)
             continue
 
         line = action.text.strip()

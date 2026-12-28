@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from rat.ask import Ask, answer_hint
+from rat.next_action import PUSH_LINE, NextAction, Watch, read_next
 from rat.order import offers_order, order_line
 from rat.pastes import PasteBox
 from rat.engine import WakeupEngine
@@ -83,8 +84,9 @@ def _safe_history(path: str):
 
 @dataclass
 class PromptAction:
-    kind: Literal["submit", "switch", "last", "clear", "eof"]
+    kind: Literal["submit", "switch", "last", "clear", "eof", "next"]
     text: str = ""
+    next: NextAction | None = None  # what the grey line offered, for "next"
 
 
 class TerminalPrompter:
@@ -112,6 +114,7 @@ class TerminalPrompter:
         self.pastes = PasteBox()
         self._active_project = Path.cwd().resolve()
         self._active_chat_id = "default"
+        self._watch: Watch | None = None
 
         def _save_draft_and_exit(
             ev, kind: Literal["switch", "last", "clear"]
@@ -161,6 +164,21 @@ class TerminalPrompter:
             ev.current_buffer.text = order_line()
             ev.current_buffer.cursor_position = len(ev.current_buffer.text)
 
+        def _can_do_next() -> bool:
+            buf = self.session.default_buffer
+            return (get_app().current_buffer is buf and not buf.text and not buf.complete_state
+                    and self._watch is not None and self._watch.settled() and self._hint()[1] is not None)
+
+        def _do_next(ev) -> None:
+            action = self._hint()[1]
+            if action is None:
+                return
+            if action.kind == "push":  # it leaves this machine: the user sees the command, and Enter runs it
+                ev.current_buffer.text = PUSH_LINE
+                ev.current_buffer.cursor_position = len(PUSH_LINE)
+            else:
+                ev.app.exit(result=PromptAction(kind="next", next=action))
+
         def _paste(ev) -> None:
             text = ev.data.replace("\r\n", "\n").replace("\r", "\n")
             ev.current_buffer.insert_text(self.pastes.fold(text))
@@ -170,6 +188,7 @@ class TerminalPrompter:
         for _n in range(1, 10):
             _bind_ask_key(_n)
         kb.add("0", filter=Condition(lambda: offers_order(_pending_ask()) and not get_app().current_buffer.text))(_write_order)
+        kb.add("enter", filter=Condition(_can_do_next))(_do_next)
         kb.add("c-c")(_handle_ctrl_c)
         kb.add("s-tab")(_toggle_mode_key)
         kb.add("c-o")(lambda ev: _save_draft_and_exit(ev, "switch"))
@@ -229,6 +248,21 @@ class TerminalPrompter:
 
         app._on_resize = _on_resize  # type: ignore[method-assign]
 
+    def _hint(self) -> tuple[str, NextAction | None]:
+        """The grey text of an empty prompt, and what Enter does there (None: nothing)."""
+        skey = session_key(self._active_project, self._active_chat_id)
+        if self.runtime.is_running(skey):
+            verb = "Enter steers live/queues" if self.runtime.has_live_steer(skey) else "Enter queues"
+            steps = "" if dock.live_steps_enabled() else " · /steps shows steps"
+            return f"Working… {verb} · ^C stops{steps}", None
+        ask = self.view.pending_ask.get(skey)
+        if ask is not None and ask.options:
+            return ask_placeholder(ask), None
+        if self.sessions.get_last_worktree(self._active_project, self._active_chat_id) is not None:
+            return "A background diff is ready: /apply merges it", None
+        action = self._watch.action if self._watch is not None else None
+        return (action.text, action) if action else ("Ask anything · / commands · @ file · ⇧Tab mode", None)
+
     async def prompt_once(self, project_dir: Path, chat_id: str) -> PromptAction:
         from prompt_toolkit.formatted_text import ANSI
         from prompt_toolkit.patch_stdout import patch_stdout
@@ -265,21 +299,9 @@ class TerminalPrompter:
             jl = "".join(f"{C_MUTED}  {_job_line(r)}{RESET}\n" for r in self.runtime.running_jobs(self._active_project, chat_id))
             return ANSI(f"\n{jl}{run + chr(10) if run else ''}{_label()}")
 
-        def _placeholder_text() -> str:
-            if self.runtime.is_running(skey):
-                verb = "Enter steers live/queues" if self.runtime.has_live_steer(skey) else "Enter queues"
-                steps = "" if dock.live_steps_enabled() else " · /steps shows steps"
-                return f"Working… {verb} · ^C stops{steps}"
-            ask = self.view.pending_ask.get(skey)
-            if ask is not None and ask.options:
-                return ask_placeholder(ask)
-            if self.sessions.get_last_worktree(self._active_project, chat_id) is not None:
-                return "A background diff is ready: /apply merges it"
-            return "Ask anything · / commands · @ file · ⇧Tab mode"
-
         def _placeholder_ansi() -> ANSI:
             cols = shutil.get_terminal_size((100, 24)).columns
-            return ANSI(f"{C_FAINT}{fit_placeholder(_placeholder_text(), _label(), cols)}{RESET}")
+            return ANSI(f"{C_FAINT}{fit_placeholder(self._hint()[0], _label(), cols)}{RESET}")
 
         def _toolbar_ansi() -> ANSI:
             cfg = self.sessions.get_config(self._active_project, chat_id)
@@ -303,10 +325,19 @@ class TerminalPrompter:
             sys.stdout.flush()
 
         stop_poll = False
+        project = self._active_project
+        # new for each prompt: what the last line offered may just have been done
+        watch = self._watch = Watch(lambda: read_next(self.engine.store, self.sessions, project, chat_id, self.runtime.is_running))
 
         async def _poll_events() -> None:
             while not stop_poll:
-                if self.view.drain_events(skey, _write):
+                drained = self.view.drain_events(skey, _write)
+                new_action = False
+                if self.runtime.is_running(skey):
+                    watch.forget()
+                else:  # reads again when a turn here ended or the unread chats changed
+                    new_action = watch.tick(tuple(self.sessions.state.unread_sessions or ()))
+                if drained or new_action:
                     try:
                         app = self.session.app
                         if app and app.is_running:

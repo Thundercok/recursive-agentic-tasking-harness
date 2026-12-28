@@ -17,8 +17,11 @@ Three-week seasons with one main project; up to 3 orders in the evening, agents 
 - Parked because the token risk is too high.
 - Pick up when the weekly quota regularly has some left before its reset.
 
-## Enter does the next thing (parked 2026-12-25)
-After a turn, RAT shows one faint line with the next step it expects ("push to main"). Enter does it, typing replaces it, and it stays empty when unsure.
-- The guess comes from the user's own past messages, on this machine, for 0 tokens. Git steps run locally.
-- First test: a small word model on 2,687 past replies was right 55% of the time in its surest 5% (22% by chance). It saw only the agent's text, not the check result or the diff.
-- Small first step: `detect_local_action` in `rat/token_diet.py` knows `git push` but not "push" or "yes, push", which cost an agent turn.
+## Enter does the next thing (built 2026-12-29)
+On an empty prompt the grey line shows the one next thing and Enter does it. Typing replaces it. The rules are in `rat/next_action.py`.
+- Most urgent first: fix a red check, commit this chat's files when the check is green, push a branch that is only ahead, go to a chat that needs you. Otherwise the normal line, and Enter does nothing.
+- It reads state (check result, git, unread chats), never the agent's text. The parked version guessed from that text: a small word model on 2,687 past replies was right 55% of the time in its surest 5% (22% by chance).
+- Only the fix costs tokens. A push takes two Enters: the first writes `!git push`.
+- It offers no commit when the check did not run on exactly these files, or when a file also holds a hand edit or another chat's work.
+- It offers no push when the upstream has another name than the branch (`huy/x` on `origin/main`): a plain `git push` refuses that.
+- Not done: the web app does not use `next_action` yet, and "yes, push" typed as words is still a turn unless `rat/claude_log.py` has learned it.

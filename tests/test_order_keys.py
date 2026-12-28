@@ -40,7 +40,7 @@ def _type(tmp_path: Path, monkeypatch, ask: Ask | None, keys: str) -> tuple[str,
     monkeypatch.setattr(prompter_mod.dock, "_short_chat_title", lambda *a, **k: "chat")
     monkeypatch.setattr(prompter_mod.dock, "running_line", lambda *a: "")
     sessions = SimpleNamespace(get_draft=lambda *a: "", set_draft=lambda *a: None, get_config=lambda *a: SessionConfig(),
-                               get_last_worktree=lambda *a: None)
+                               get_last_worktree=lambda *a: None, state=SimpleNamespace(unread_sessions=[]))
     runtime = SimpleNamespace(running_jobs=lambda *a: [], is_running=lambda k: False)
     view = SimpleNamespace(pending_ask={} if ask is None else {session_key(tmp_path.resolve(), "c"): ask},
                            drain_events=lambda *a: False)

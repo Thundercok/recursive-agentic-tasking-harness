@@ -238,6 +238,37 @@ def _git(
     )
 
 
+@dataclass(frozen=True)
+class BranchState:
+    head: str  # "" when detached
+    upstream: str
+    ahead: int
+    behind: int
+    dirty: bool  # something is not committed; an untracked file counts
+
+    @property
+    def only_ahead(self) -> bool:
+        """A plain push is all there is to do: every change is committed and the upstream has nothing new."""
+        return not self.dirty and self.ahead > 0 and self.behind == 0
+
+
+def branch_state(workdir: Path) -> BranchState | None:
+    """The branch next to its upstream, as git last saw it; None when git cannot tell."""
+    status = _git(workdir, "status", "--porcelain=v2", "--branch")
+    if status.returncode != 0:
+        return None
+    info, dirty = {}, False
+    for line in status.stdout.splitlines():
+        if line.startswith("# branch."):
+            name, _, value = line[len("# branch."):].partition(" ")
+            info[name] = value
+        elif not line.startswith("# "):
+            dirty = True
+    ahead, _, behind = info.get("ab", "+0 -0").partition(" ")
+    head = info.get("head", "")
+    return BranchState("" if head == "(detached)" else head, info.get("upstream", ""), int(ahead), -int(behind), dirty)
+
+
 def git_toplevel(workdir: Path) -> Path | None:
     """The repo's top folder when `workdir` is inside a git work tree (a subfolder too), else None."""
     proc = _git(workdir, "rev-parse", "--show-toplevel")
