@@ -11,6 +11,7 @@ interface ExpandableFileDiffsProps {
   files: readonly TouchedFileStat[];
   diff?: string;
   autoExpandFirst?: boolean;
+  highlightPaths?: readonly string[];
 }
 
 interface MergedFileEntry {
@@ -35,11 +36,21 @@ function lineClass(kind: DiffLineKind): string {
   }
 }
 
+function pathMatchesHighlight(filePath: string, highlightPaths?: readonly string[]): boolean {
+  if (!highlightPaths || highlightPaths.length === 0) return false;
+  const norm = filePath.replace(/^\.?\//, '').toLowerCase();
+  return highlightPaths.some((hp) => {
+    const h = hp.replace(/^\.?\//, '').toLowerCase();
+    return norm === h || norm.endsWith(`/${h}`) || h.endsWith(`/${norm}`);
+  });
+}
+
 export function ExpandableFileDiffs({
   nodeId,
   files,
   diff,
   autoExpandFirst = false,
+  highlightPaths,
 }: ExpandableFileDiffsProps) {
   const sections = useMemo(
     () => splitUnifiedDiffByFile(diff || '', files[0]?.path || 'Changes'),
@@ -88,18 +99,26 @@ export function ExpandableFileDiffs({
     return list;
   }, [files, sections]);
 
+  const highlightKey = highlightPaths ? highlightPaths.join('|') : '';
   const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
   const [wrapLines, setWrapLines] = useState(false);
 
-  // Reset expansion cleanly when switching nodes; auto-expand first diffed file for Needs-you triage
+  // Reset expansion cleanly when switching nodes; auto-expand highlighted colliding files or first diffed file
   useEffect(() => {
-    if (!autoExpandFirst) {
-      setExpandedPaths({});
-      return;
+    const next: Record<string, boolean> = {};
+    if (highlightPaths && highlightPaths.length > 0) {
+      for (const item of merged) {
+        if (pathMatchesHighlight(item.path, highlightPaths)) {
+          next[item.path] = true;
+        }
+      }
     }
-    const firstWithDiff = merged.find((item) => item.section !== null);
-    setExpandedPaths(firstWithDiff ? { [firstWithDiff.path]: true } : {});
-  }, [autoExpandFirst, nodeId, merged.length]);
+    if (autoExpandFirst && Object.keys(next).length === 0) {
+      const firstWithDiff = merged.find((item) => item.section !== null);
+      if (firstWithDiff) next[firstWithDiff.path] = true;
+    }
+    setExpandedPaths(next);
+  }, [autoExpandFirst, highlightKey, nodeId, merged.length]);
 
   if (merged.length === 0) return null;
 
@@ -164,6 +183,7 @@ export function ExpandableFileDiffs({
       <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg)]">
         {merged.map((item) => {
           const isOpen = Boolean(expandedPaths[item.path]);
+          const isHighlighted = pathMatchesHighlight(item.path, highlightPaths);
           const hasPatch = item.section !== null;
           const visibleLines = item.section
             ? item.section.lines.filter(
@@ -185,7 +205,9 @@ export function ExpandableFileDiffs({
                 aria-label={`${isOpen ? 'Collapse' : 'Expand'} diff for ${item.path}`}
                 data-testid={`diff-file-toggle-${item.path}`}
                 onClick={() => togglePath(item.path)}
-                className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer ${
+                  isHighlighted ? 'bg-[var(--warning)]/8' : ''
+                }`}
               >
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-[var(--ink)]">
                   <span
@@ -197,6 +219,11 @@ export function ExpandableFileDiffs({
                     ▸
                   </span>
                   <span className="truncate">{item.path}</span>
+                  {isHighlighted && (
+                    <span className="shrink-0 rounded-[4px] border border-[var(--warning)]/55 px-1 py-0 text-[9.5px] text-[var(--warning)]">
+                      shared
+                    </span>
+                  )}
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
                   {item.added !== undefined && item.added > 0 && (

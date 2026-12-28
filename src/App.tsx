@@ -443,7 +443,13 @@ function RatApp() {
           return;
         }
       }
-      if (isPrimaryModifier(e, onApplePlatform()) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      if (
+        (!lineOpen || settingsOpen) &&
+        isPrimaryModifier(e, onApplePlatform()) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'k'
+      ) {
         e.preventDefault();
         setPaletteScope('all');
         setPaletteOpen((prev) => !prev);
@@ -451,7 +457,7 @@ function RatApp() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen, superviseRunsOpen]);
+  }, [lineOpen, mobileMenuOpen, settingsOpen, superviseRunsOpen]);
 
   const handleSaveApiToken = useCallback(
     (e: FormEvent) => {

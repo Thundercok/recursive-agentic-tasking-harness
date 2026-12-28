@@ -89,12 +89,31 @@ import {
   type CanvasViewMode,
   type WaitingQueueItem,
 } from '../engine/workGraphTriage';
+import {
+  applySubsystemBrief,
+  buildFallbackProjectMap,
+  normalizeProjectMapPayload,
+  type ProjectMapPayload,
+  type ProjectMapSubsystem,
+} from '../engine/projectMap';
+import {
+  buildMergedBranchInOverlay,
+  buildQuickJumpEntries,
+  queueNodeBehindInOverlay,
+  resolveCollisionPair,
+  type CollisionPair,
+  type CollisionRef,
+  type QuickJumpEntry,
+} from '../engine/workGraphQuickJump';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
+import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
 import { NeedsYouTriageCard } from './NeedsYouTriageCard';
+import { ProjectMapPanel } from './ProjectMapPanel';
+import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 
 export interface ChatVitalSession {
   source: 'claude' | 'antigravity';
@@ -260,6 +279,13 @@ export function WorkGraphWorkspace({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
   const [inspectedShelvedKey, setInspectedShelvedKey] = useState<string | null>(null);
+  const [activeCollision, setActiveCollision] = useState<CollisionRef | null>(null);
+  const [projectMapOpen, setProjectMapOpen] = useState(false);
+  const [focusedSubsystemId, setFocusedSubsystemId] = useState<string | null>(null);
+  const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
+  const [projectMapLoading, setProjectMapLoading] = useState(false);
+  const [briefLoadingId, setBriefLoadingId] = useState<string | null>(null);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
   const [loadedArchiveText, setLoadedArchiveText] = useState<
@@ -1125,9 +1151,15 @@ export function WorkGraphWorkspace({
     return () => window.cancelAnimationFrame(raf);
   }, [canvasViewMode]);
 
-  // Global keyboard shortcuts: Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
+  // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const inInput =
         target?.tagName === 'TEXTAREA' ||
@@ -1136,6 +1168,10 @@ export function WorkGraphWorkspace({
         target?.isContentEditable;
 
       if (e.key === 'Escape') {
+        if (quickSwitcherOpen) {
+          setQuickSwitcherOpen(false);
+          return;
+        }
         if (canvasMenuOpen) {
           setCanvasMenuOpen(false);
           return;
@@ -1154,6 +1190,14 @@ export function WorkGraphWorkspace({
         }
         if (splitDrafts) {
           setSplitDrafts(null);
+          return;
+        }
+        if (activeCollision) {
+          setActiveCollision(null);
+          return;
+        }
+        if (projectMapOpen) {
+          setProjectMapOpen(false);
           return;
         }
         if (inspectedShelvedKey) {
@@ -1303,6 +1347,7 @@ export function WorkGraphWorkspace({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeCollision,
     activeRepo.nodes,
     activeRepo.repoId,
     binnedDrawerOpen,
@@ -1313,6 +1358,8 @@ export function WorkGraphWorkspace({
     handleRedo,
     handleUndo,
     harnessOpen,
+    projectMapOpen,
+    quickSwitcherOpen,
     inspectedNodeId,
     inspectedShelvedKey,
     layout.nodes,
@@ -2441,6 +2488,259 @@ export function WorkGraphWorkspace({
     [archiveState, effectiveArchiveEntries, overlay, searchQuery, workspace]
   );
 
+  // Keep right pane mutually exclusive: opening a node inspector closes Collision Resolver & Project Map
+  useEffect(() => {
+    if (inspectedNodeId) {
+      setActiveCollision(null);
+      setProjectMapOpen(false);
+    }
+  }, [inspectedNodeId]);
+
+  const pendingCollisionRef = useRef<CollisionRef | null>(null);
+  useEffect(() => {
+    if (pendingCollisionRef.current) {
+      const next = pendingCollisionRef.current;
+      pendingCollisionRef.current = null;
+      setActiveCollision(next);
+      setSelectedIds([next.fromId, next.toId]);
+    } else {
+      setActiveCollision(null);
+    }
+    setFocusedSubsystemId(null);
+  }, [activeRepo.repoId]);
+
+  const resolvedCollisionPair = useMemo<CollisionPair | null>(() => {
+    if (!activeCollision) return null;
+    return resolveCollisionPair(activeRepo.nodes, activeCollision);
+  }, [activeCollision, activeRepo.nodes]);
+
+  const fallbackProjectMap = useMemo(
+    () => buildFallbackProjectMap(activeRepo),
+    [activeRepo]
+  );
+
+  const effectiveProjectMap = useMemo<ProjectMapPayload>(() => {
+    const cached = projectMapByRepo[activeRepo.repoId];
+    if (cached && cached.available && cached.subsystems.length > 0) {
+      return cached;
+    }
+    return fallbackProjectMap;
+  }, [activeRepo.repoId, fallbackProjectMap, projectMapByRepo]);
+
+  const fetchProjectMap = useCallback(
+    async (repoId: string, force = false) => {
+      if (!liveAvailable) return;
+      if (!force && projectMapByRepo[repoId]?.source === 'live') return;
+      setProjectMapLoading(true);
+      try {
+        const res = await apiFetch(
+          `/api/rat/project-map?project=${encodeURIComponent(repoId)}`
+        );
+        if (!res.ok) return;
+        const data: unknown = await res.json();
+        const normalized = normalizeProjectMapPayload(data);
+        if (normalized) {
+          setProjectMapByRepo((prev) => ({ ...prev, [repoId]: normalized }));
+        }
+      } catch {
+        // Offline / sample fallback stays active seamlessly
+      } finally {
+        setProjectMapLoading(false);
+      }
+    },
+    [liveAvailable, projectMapByRepo]
+  );
+
+  // Zero-token Project Map scan only when user opens Project Map or Quick Switcher in live mode
+  useEffect(() => {
+    if (!liveAvailable) return;
+    if (!projectMapOpen && !quickSwitcherOpen) return;
+    void fetchProjectMap(activeRepo.repoId, false);
+  }, [activeRepo.repoId, fetchProjectMap, liveAvailable, projectMapOpen, quickSwitcherOpen]);
+
+  const handleGenerateSubsystemBrief = useCallback(
+    async (sub: ProjectMapSubsystem) => {
+      setBriefLoadingId(sub.id);
+      const repoId = activeRepo.repoId;
+      try {
+        let text = '';
+        let updatedAt = new Date().toISOString();
+        if (liveAvailable && effectiveProjectMap.source === 'live') {
+          const res = await apiFetch('/api/rat/project-map/brief', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              project: repoId,
+              subsystemId: sub.id,
+              label: sub.label,
+              head: effectiveProjectMap.head,
+              commits: sub.commits,
+              chats: sub.chats,
+              sampleFiles: sub.sampleFiles,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { ok?: boolean; text?: string; updatedAt?: string };
+            if (data.ok && data.text) {
+              text = data.text;
+              if (data.updatedAt) updatedAt = data.updatedAt;
+            }
+          }
+        }
+        if (!text) {
+          const latest = sub.commits[0]?.subject || `Tracks ${sub.fileCount} files in ${sub.id}/.`;
+          text = [
+            `Done: ${latest}`,
+            `Active: ${sub.chats.length} linked branch(es) touching ${sub.sampleFiles.slice(0, 3).join(', ') || `${sub.id}/`}.`,
+            `Next: Click any linked node below to jump straight into its chat.`,
+          ].join('\n');
+        }
+        setProjectMapByRepo((prev) => {
+          const base = prev[repoId] ?? effectiveProjectMap;
+          return {
+            ...prev,
+            [repoId]: applySubsystemBrief(base, sub.id, text, updatedAt),
+          };
+        });
+      } finally {
+        setBriefLoadingId(null);
+      }
+    },
+    [activeRepo.repoId, effectiveProjectMap, liveAvailable]
+  );
+
+  const handleOpenCollision = useCallback(
+    (ref: CollisionRef) => {
+      setCanvasMenuOpen(false);
+      setOpenGhostAnchor(null);
+      setInspectedNodeId(null);
+      setInspectedShelvedKey(null);
+      setProjectMapOpen(false);
+      setSelectedEdgeId(null);
+      setSelectedIds([ref.fromId, ref.toId]);
+      setActiveCollision(ref);
+      // Frame the colliding pair cleanly after the right-pane resize settles
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          focusOnNode(ref.fromId);
+        });
+      });
+    },
+    [focusOnNode]
+  );
+
+  const handleQueueCollisionBehind = useCallback(
+    (firstNode: WorkNode, queuedNode: WorkNode, filePath: string) => {
+      commitOverlay(
+        (prev) => queueNodeBehindInOverlay(prev, activeRepo.nodes, firstNode, queuedNode, filePath),
+        `Queued "${queuedNode.title}" behind "${firstNode.title}" — conflict cleared.`,
+        true
+      );
+      setActiveCollision(null);
+      setSelectedIds([queuedNode.id]);
+    },
+    [activeRepo.nodes, commitOverlay]
+  );
+
+  const handleMergeCollisionBranches = useCallback(
+    (pair: CollisionPair) => {
+      let createdNodeId: string | null = null;
+      commitOverlay(
+        (prev) => {
+          const res = buildMergedBranchInOverlay(
+            prev,
+            activeRepo.repoId,
+            pair.nodeA,
+            pair.nodeB,
+            pair.sharedFiles
+          );
+          createdNodeId = res.mergedNode.id;
+          return res.overlay;
+        },
+        `Created merged branch for ${pair.primaryFile}.`,
+        true
+      );
+      setActiveCollision(null);
+      if (createdNodeId) {
+        const targetId = createdNodeId;
+        setSelectedIds([targetId]);
+        setInspectedNodeId(targetId);
+        setInspectorTab('chat');
+        window.requestAnimationFrame(() => focusOnNode(targetId));
+      }
+    },
+    [activeRepo.repoId, commitOverlay, focusOnNode]
+  );
+
+  const quickJumpEntries = useMemo(
+    () =>
+      buildQuickJumpEntries({
+        repos: workspace.repos,
+        activeRepoId: activeRepo.repoId,
+        projectMap: effectiveProjectMap,
+        activeSharedEdges: layout.edges,
+      }),
+    [activeRepo.repoId, effectiveProjectMap, layout.edges, workspace.repos]
+  );
+
+  const handleSelectQuickJump = useCallback(
+    (entry: QuickJumpEntry) => {
+      setQuickSwitcherOpen(false);
+      setMobileRailOpen(false);
+      setCanvasMenuOpen(false);
+
+      if (entry.kind === 'repo') {
+        setInspectedNodeId(null);
+        setInspectedShelvedKey(null);
+        setActiveCollision(null);
+        if (entry.repoId !== activeRepo.repoId) {
+          setActiveRepoId(entry.repoId);
+        } else {
+          fitGraphToViewport(layout.bounds, true);
+        }
+        return;
+      }
+
+      if (entry.kind === 'subsystem') {
+        setInspectedNodeId(null);
+        setInspectedShelvedKey(null);
+        setActiveCollision(null);
+        setFocusedSubsystemId(entry.subsystemId ?? null);
+        setProjectMapOpen(true);
+        return;
+      }
+
+      if (entry.kind === 'file' && entry.collision) {
+        setInspectedNodeId(null);
+        setInspectedShelvedKey(null);
+        setProjectMapOpen(false);
+        if (entry.repoId !== activeRepo.repoId) {
+          pendingCollisionRef.current = entry.collision;
+          setActiveRepoId(entry.repoId);
+        } else {
+          handleOpenCollision(entry.collision);
+        }
+        return;
+      }
+
+      if (entry.nodeId) {
+        setInspectedShelvedKey(null);
+        setActiveCollision(null);
+        setProjectMapOpen(false);
+        setSelectedIds([entry.nodeId]);
+        setInspectedNodeId(entry.nodeId);
+        setInspectorTab('chat');
+        if (entry.repoId !== activeRepo.repoId) {
+          pendingCenterNodeIdRef.current = entry.nodeId;
+          setActiveRepoId(entry.repoId);
+        } else {
+          focusOnNode(entry.nodeId);
+        }
+      }
+    },
+    [activeRepo.repoId, fitGraphToViewport, focusOnNode, handleOpenCollision, layout.bounds]
+  );
+
   // Reusable inline popover for node-attached and repo-level "+N shelved" ghost badges
   const renderGhostPopover = (items: readonly ShelvedDisplayItem[], anchorKey: string) => (
     <div
@@ -2541,17 +2841,29 @@ export function WorkGraphWorkspace({
         )}
       </div>
 
-      {/* Cross-repo quick search (/switch · /search) */}
+      {/* Cross-repo quick search (/switch · ⌘K) */}
       <div className="px-2.5 pb-2">
-        <input
-          type="search"
-          aria-label="Search nodes across repositories"
-          data-testid="rail-search-input"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search… (/switch)"
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
-        />
+        <div className="relative flex items-center">
+          <input
+            type="search"
+            aria-label="Search nodes across repositories"
+            data-testid="rail-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search… (/switch)"
+            className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-9 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+          />
+          <button
+            type="button"
+            data-testid="rail-quick-jump-btn"
+            title="Quick jump (⌘K)"
+            aria-label="Open quick jump modal"
+            onClick={() => setQuickSwitcherOpen(true)}
+            className="absolute right-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[9.5px] leading-none text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+          >
+            ⌘K
+          </button>
+        </div>
         {searchQuery.trim() && (
           <div
             data-testid="rail-search-results"
@@ -3100,6 +3412,28 @@ export function WorkGraphWorkspace({
                 )}
               </div>
             )}
+            <button
+              type="button"
+              data-testid="canvas-project-map-btn"
+              aria-pressed={projectMapOpen}
+              onClick={() => {
+                if (projectMapOpen) {
+                  setProjectMapOpen(false);
+                } else {
+                  setInspectedNodeId(null);
+                  setInspectedShelvedKey(null);
+                  setActiveCollision(null);
+                  setProjectMapOpen(true);
+                }
+              }}
+              className={`ml-1 whitespace-nowrap rounded-[6px] border px-2 py-0.5 text-[11.5px] transition-colors cursor-pointer ${
+                projectMapOpen
+                  ? 'border-[var(--ink)] bg-[var(--bg-subtle)] font-medium text-[var(--ink)]'
+                  : 'border-[var(--border)] bg-[var(--bg)]/90 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Project map
+            </button>
           </div>
 
           {/* Quiet Top-Right Canvas Bar (Fit · 100% · ⋯) */}
@@ -3256,6 +3590,24 @@ export function WorkGraphWorkspace({
                 >
                   <span>Tidy layout</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-menu-project-map-btn"
+                  onClick={() => {
+                    setCanvasMenuOpen(false);
+                    setInspectedNodeId(null);
+                    setInspectedShelvedKey(null);
+                    setActiveCollision(null);
+                    setProjectMapOpen((v) => !v);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Project map</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">
+                    {projectMapOpen ? 'Open' : ''}
+                  </span>
+                </button>
                 <div className="my-1 h-px bg-[var(--border)]" />
                 <button
                   type="button"
@@ -3398,7 +3750,23 @@ export function WorkGraphWorkspace({
                       className="transition-[stroke,stroke-opacity,stroke-width] duration-150"
                       markerEnd={markerEnd}
                     />
-                    {!isShared && (
+                    {isShared ? (
+                      <path
+                        d={edge.path}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={16}
+                        className="pointer-events-auto cursor-pointer"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          handleOpenCollision({
+                            fromId: edge.fromId,
+                            toId: edge.toId,
+                            filePath: edge.label || '',
+                          });
+                        }}
+                      />
+                    ) : (
                       <path
                         d={edge.path}
                         fill="none"
@@ -3414,27 +3782,62 @@ export function WorkGraphWorkspace({
                     )}
                     {isShared && edge.label && edge.midX !== undefined && edge.midY !== undefined && (
                       <g
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Resolve shared file collision on ${edge.label}`}
+                        data-testid={`shared-edge-pill-${edge.label}`}
                         transform={`translate(${edge.midX}, ${edge.midY})`}
                         opacity={isDimmed ? 0.35 : 1}
-                        className="transition-opacity duration-150"
+                        className="pointer-events-auto cursor-pointer transition-opacity duration-150"
+                        onPointerDown={(ev) => ev.stopPropagation()}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          handleOpenCollision({
+                            fromId: edge.fromId,
+                            toId: edge.toId,
+                            filePath: edge.label || '',
+                          });
+                        }}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter' || ev.key === ' ') {
+                            ev.preventDefault();
+                            handleOpenCollision({
+                              fromId: edge.fromId,
+                              toId: edge.toId,
+                              filePath: edge.label || '',
+                            });
+                          }
+                        }}
                       >
                         <rect
-                          x={-Math.max(26, edge.label.length * 3.7 + 10)}
-                          y={-10}
-                          width={Math.max(52, edge.label.length * 7.4 + 20)}
-                          height={20}
-                          rx={10}
-                          fill="var(--bg)"
+                          x={-Math.max(28, edge.label.length * 3.7 + 12)}
+                          y={-11}
+                          width={Math.max(56, edge.label.length * 7.4 + 24)}
+                          height={22}
+                          rx={11}
+                          fill={
+                            activeCollision &&
+                            ((activeCollision.fromId === edge.fromId && activeCollision.toId === edge.toId) ||
+                              (activeCollision.fromId === edge.toId && activeCollision.toId === edge.fromId))
+                              ? 'var(--accent-subtle)'
+                              : 'var(--bg)'
+                          }
                           stroke="var(--warning)"
-                          strokeWidth={1}
-                          strokeOpacity={0.75}
+                          strokeWidth={
+                            activeCollision &&
+                            ((activeCollision.fromId === edge.fromId && activeCollision.toId === edge.toId) ||
+                              (activeCollision.fromId === edge.toId && activeCollision.toId === edge.fromId))
+                              ? 1.8
+                              : 1.15
+                          }
+                          strokeOpacity={0.9}
                         />
                         <text
                           textAnchor="middle"
                           dominantBaseline="central"
                           fill="var(--warning)"
                           fontSize={10.5}
-                          fontWeight="500"
+                          fontWeight="600"
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                         >
                           {edge.label}
@@ -3696,8 +4099,8 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Floating Bottom Prompt Dock (hidden while focused node chat/inspector owns the right pane) */}
-          {!inspectedNode && (
+          {/* ONE Floating Bottom Prompt Dock (hidden while right pane inspector, collision resolver, or project map is open) */}
+          {!inspectedNode && !resolvedCollisionPair && !projectMapOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:px-5"
@@ -4005,7 +4408,7 @@ export function WorkGraphWorkspace({
       </div>
 
       {/* Draggable Split Divider (Desktop >= md) */}
-      {inspectedNode && (
+      {(inspectedNode || resolvedCollisionPair || projectMapOpen) && (
         <div
           role="separator"
           tabIndex={0}
@@ -4697,7 +5100,47 @@ export function WorkGraphWorkspace({
       )}
 
       {/* Right Preview Drawer for Shelved / Deep-Archive Items */}
-      {!inspectedNode && inspectedShelvedItem && (
+      {!inspectedNode && resolvedCollisionPair && (
+        <CollisionResolverPanel
+          pair={resolvedCollisionPair}
+          diffA={loadedLogs[resolvedCollisionPair.nodeA.id]?.latestDiff}
+          diffB={loadedLogs[resolvedCollisionPair.nodeB.id]?.latestDiff}
+          customWidthPx={customChatWidthPx}
+          onMergeBranches={handleMergeCollisionBranches}
+          onQueueBehind={handleQueueCollisionBehind}
+          onOpenNodeChat={(nodeId) => {
+            setActiveCollision(null);
+            setSelectedIds([nodeId]);
+            setInspectedNodeId(nodeId);
+            setInspectorTab('chat');
+            focusOnNode(nodeId);
+          }}
+          onClose={() => setActiveCollision(null)}
+        />
+      )}
+
+      {!inspectedNode && !resolvedCollisionPair && projectMapOpen && (
+        <ProjectMapPanel
+          projectMap={effectiveProjectMap}
+          loading={projectMapLoading}
+          repoNodes={activeRepo.nodes}
+          focusedSubsystemId={focusedSubsystemId}
+          briefLoadingId={briefLoadingId}
+          customWidthPx={customChatWidthPx}
+          onRefresh={() => void fetchProjectMap(activeRepo.repoId, true)}
+          onGenerateBrief={(sub) => void handleGenerateSubsystemBrief(sub)}
+          onJumpToNode={(nodeId) => {
+            setProjectMapOpen(false);
+            setSelectedIds([nodeId]);
+            setInspectedNodeId(nodeId);
+            setInspectorTab('chat');
+            focusOnNode(nodeId);
+          }}
+          onClose={() => setProjectMapOpen(false)}
+        />
+      )}
+
+      {!inspectedNode && !resolvedCollisionPair && !projectMapOpen && inspectedShelvedItem && (
         <aside
           aria-label="Shelved item preview"
           data-testid="shelved-preview-drawer"
@@ -4825,6 +5268,14 @@ export function WorkGraphWorkspace({
           </div>
         </aside>
       )}
+
+      <WorkGraphQuickSwitcher
+        open={quickSwitcherOpen}
+        entries={quickJumpEntries}
+        activeRepoId={activeRepo.repoId}
+        onSelect={handleSelectQuickJump}
+        onClose={() => setQuickSwitcherOpen(false)}
+      />
     </div>
   );
 }

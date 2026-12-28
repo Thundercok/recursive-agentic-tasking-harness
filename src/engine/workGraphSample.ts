@@ -200,6 +200,7 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         agent: 'claude',
         files: [{ path: 'rat/cli.py', added: 15, removed: 9 }],
         sharedFile: 'rat/cli.py',
+        diff: `--- a/rat/cli.py\n+++ b/rat/cli.py\n@@ -88,6 +88,8 @@ def main(argv: list[str]) -> int:\n     result = run_command(parsed)\n+    if result.usage_error:\n+        return 2\n     if result.rule_failed:\n-        return 1\n+        return 3\n     return result.exit_code`,
         updatedMinutesAgo: 2,
         createdOrder: 4,
       },
