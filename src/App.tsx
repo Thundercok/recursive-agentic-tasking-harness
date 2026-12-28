@@ -326,9 +326,11 @@ function RatApp() {
     };
   }, []);
 
-  const refreshUsage = useCallback(async () => {
+  const refreshUsage = useCallback(async (opts?: { sync?: boolean }) => {
     try {
-      const vr = await apiFetch('/api/rat/vitals');
+      const vr = opts?.sync
+        ? await apiFetch('/api/rat/vitals/sync', { method: 'POST' })
+        : await apiFetch('/api/rat/vitals');
       if (!vr.ok) return;
       const data = (await vr.json()) as { available?: boolean; usage?: UsagePool[] };
       if (data.available && Array.isArray(data.usage)) setUsage(data.usage);
@@ -784,7 +786,16 @@ function RatApp() {
   );
 
   const handleAnswerWorkStep = useCallback(
-    (node: WorkNode, reply: string): string => {
+    (
+      node: WorkNode,
+      reply: string,
+      lane?: {
+        agent?: string;
+        mode?: string;
+        effort?: string;
+        model?: string;
+      }
+    ): string => {
       const trimmed = reply.trim();
       const existingConv = node.conversationId
         ? workspace.conversations.find((c) => c.id === node.conversationId)
@@ -806,6 +817,10 @@ function RatApp() {
         title: node.title,
         prompt: trimmed,
         beside: node.parentIds,
+        ...(lane?.agent ? { agent: lane.agent as Parameters<typeof runStepTurn>[1]['agent'] } : {}),
+        ...(lane?.mode ? { mode: lane.mode as Parameters<typeof runStepTurn>[1]['mode'] } : {}),
+        ...(lane?.effort ? { effort: lane.effort as Parameters<typeof runStepTurn>[1]['effort'] } : {}),
+        ...(lane?.model ? { model: lane.model } : {}),
       });
       return targetConvId;
     },
@@ -1620,7 +1635,7 @@ function RatApp() {
             conversations={workspace.conversations}
             projects={workspace.projects}
             usage={usage}
-            onRefreshUsage={() => void refreshUsage()}
+            onRefreshUsage={() => void refreshUsage({ sync: true })}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}

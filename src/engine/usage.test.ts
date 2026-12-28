@@ -25,15 +25,15 @@ test('turns now are the large number and the week stands beside it', () => {
     name: 'Claude',
     now: '60',
     week: '375',
-    note: 'Turns left · Back at 23:00',
-    label: 'Claude: about 60 turns left now, 375 this week',
+    note: '5h 81% · wk 60% · Back at 23:00',
+    label: 'Claude: about 60 turns left now, 375 this week (5h 81%, wk 60%)',
     cells: 8,
     tone: 'ok',
   });
 });
 
 test('another day is named, and an old reading says so', () => {
-  assert.equal(one({ refillAt: at(29, 9), ageSeconds: 2 * 86400 }).note, 'Turns left · Back at Tue 09:00 · read 2d ago');
+  assert.equal(one({ refillAt: at(29, 9), ageSeconds: 2 * 86400 }).note, '5h 81% · wk 60% · Back at Tue 09:00 · read 2d ago');
 });
 
 test('money shows only past an empty limit, in place of the turns', () => {
@@ -47,12 +47,12 @@ test('money shows only past an empty limit, in place of the turns', () => {
 
 test('without an estimate both numbers are percentages; without a reading nothing is claimed', () => {
   const row = one({ nowTurns: null, weekTurns: null });
-  assert.deepEqual([row.now, row.week, row.note], ['81%', '60%', 'Left · Back at 23:00']);
+  assert.deepEqual([row.now, row.week, row.note], ['81%', '60%', '5h 81% · wk 60% · Back at 23:00']);
   assert.equal(one({ status: 'unsynced', nowPct: null, nowTurns: null }).note, 'Not measured yet');
   assert.deepEqual(usageRows([], now), []);
 });
 
-test('Antigravity is one row, from its limit with more left', () => {
+test('each Antigravity model family shows its own row and status', () => {
   const rows = usageRows(
     [
       pool({}),
@@ -61,7 +61,14 @@ test('Antigravity is one row, from its limit with more left', () => {
     ],
     now
   );
-  assert.deepEqual(rows.map((r) => [r.name, r.now]), [['Claude', '60'], ['Antigravity', '70%']]);
+  assert.deepEqual(
+    rows.map((r) => [r.name, r.now, r.tone]),
+    [
+      ['Claude', '60', 'ok'],
+      ['Antigravity · Gemini', '70%', 'ok'],
+      ['Antigravity · Claude', '0', 'empty'],
+    ]
+  );
 });
 
 test('large estimates are rounded, and a small rest keeps one cell lit', () => {

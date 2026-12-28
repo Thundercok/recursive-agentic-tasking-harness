@@ -95,26 +95,26 @@ function toRow(name: string, p: UsagePool, now: Date): UsageRow {
     : p.weekPct === null
       ? ''
       : `${Math.round(p.weekPct)}%`;
+  const winParts: string[] = [];
+  if (p.fiveHourPct !== null) winParts.push(`5h ${Math.round(p.fiveHourPct)}%`);
+  if (p.weekPct !== null) winParts.push(`wk ${Math.round(p.weekPct)}%`);
   return {
     name,
     now: big,
     week,
-    note: join(inTurns ? 'Turns left' : 'Left', back, age),
-    label: `${name}: about ${big}${inTurns ? ' turns' : ''} left now${week ? `, ${week} this week` : ''}`,
+    note: join(winParts.join(' · ') || (inTurns ? 'Turns left' : 'Left'), back, age),
+    label: `${name}: about ${big}${inTurns ? ' turns' : ''} left now${week ? `, ${week} this week` : ''}${winParts.length ? ` (${winParts.join(', ')})` : ''}`,
     cells: litCells(p.nowPct),
     tone: p.nowPct < 15 || (inTurns && (p.nowTurns ?? 0) <= 10) ? 'low' : 'ok',
   };
 }
 
-/** Two rows at most. Antigravity has a limit per model family; the one with more left speaks for it. */
+/** One row per usage limit so each model family shows its own fuel and refill time. */
 export function usageRows(pools: readonly UsagePool[], now: Date): UsageRow[] {
   const rows: UsageRow[] = [];
-  const claude = pools.find((p) => p.pool === 'claude');
-  if (claude) rows.push(toRow('Claude', claude, now));
-  const agy = pools.filter((p) => p.pool.startsWith('agy-') && p.nowPct !== null);
-  if (agy.length > 0) {
-    const best = agy.reduce((a, b) => ((b.nowPct ?? 0) > (a.nowPct ?? 0) ? b : a));
-    rows.push(toRow('Antigravity', best, now));
+  for (const id of ['claude', 'agy-gemini', 'agy-claude']) {
+    const p = pools.find((x) => x.pool === id);
+    if (p) rows.push(toRow(POOL_NAMES[id] ?? id, p, now));
   }
   return rows;
 }

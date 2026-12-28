@@ -359,9 +359,20 @@ export function autoGroupRepoNodesInOverlay(
     return { overlay, createdGroups: [] };
   }
 
+  // Clear stale dragged positions for auto-grouped nodes so they lay out cleanly inside their new frame.
+  const regroupedIds = new Set<string>();
+  for (const g of createdGroups) {
+    for (const id of g.nodeIds) regroupedIds.add(id);
+  }
+  const nextPositions: typeof overlay.positions = {};
+  for (const [id, pos] of Object.entries(overlay.positions ?? {})) {
+    if (!regroupedIds.has(id)) nextPositions[id] = pos;
+  }
+
   return {
     overlay: {
       ...overlay,
+      positions: nextPositions,
       groups: [...manualGroups, ...createdGroups],
     },
     createdGroups,
