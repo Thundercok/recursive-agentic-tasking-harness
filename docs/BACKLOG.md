@@ -24,4 +24,5 @@ On an empty prompt the grey line shows the one next thing and Enter does it. Typ
 - Only the fix costs tokens. A push takes two Enters: the first writes `!git push`.
 - It offers no commit when the check did not run on exactly these files, or when a file also holds a hand edit or another chat's work.
 - It offers no push when the upstream has another name than the branch (`huy/x` on `origin/main`): a plain `git push` refuses that.
-- Not done: the web app does not use `next_action` yet, and "yes, push" typed as words is still a turn unless `rat/claude_log.py` has learned it.
+- The web app's Run button shows the same thing when its box is empty (`rat/desk_next.py`, `/api/rat/next`). It looks through every repo, the open one first, and skips a branch whose last commit is over a day old.
+- Not done: "yes, push" typed as words is still a turn unless `rat/claude_log.py` has learned it.

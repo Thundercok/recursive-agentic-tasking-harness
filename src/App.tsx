@@ -7,10 +7,13 @@ import {
   setConversationArchived,
   switchProject,
   type WorkspaceConversation,
+  type ConversationMessage,
 } from './engine/workspaceStore';
 import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
 import { SAMPLE_LINE_DATA, type LineData } from './engine/line';
+import type { RepoTurnRequest } from './engine/repoTurn';
+import { useRepoTurns } from './hooks/useRepoTurns';
 import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
 import {
   deriveConversationIdFromRun,
@@ -56,7 +59,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
-import { WorkGraphWorkspace } from './components/WorkGraphWorkspace';
+import { WorkGraphWorkspace, type DispatchWorkStep } from './components/WorkGraphWorkspace';
 import type { UsagePool } from './engine/usage';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
 import {
@@ -64,6 +67,7 @@ import {
   applyArchiveMutationToState,
   createEmptyArchiveState,
   createEmptyWorkGraphOverlay,
+  settleStepInOverlay,
   type ArchiveEntryRecord,
   type ArchiveStateData,
   type ArchiveStateMutation,
@@ -364,7 +368,11 @@ function RatApp() {
   }, []);
 
   const refreshLineData = useCallback(async (opts?: { light?: boolean }) => {
-    if (refreshInFlightRef.current) return;
+    // A timed refresh may be skipped; one after a finished turn may not, or its result stays hidden
+    while (refreshInFlightRef.current) {
+      if (opts?.light) return;
+      await new Promise((r) => window.setTimeout(r, 150));
+    }
     refreshInFlightRef.current = true;
     const isLight = opts?.light === true;
     if (!isLight) setLineLoading(true);
@@ -670,8 +678,78 @@ function RatApp() {
     [handleEnsureConversationForWorkNode, handleSelectRun, runs.runs]
   );
 
+  const startRepoTurn = useRepoTurns();
+
+  // The step's own chat, in its own repo. The conversation here only shows the turn while it runs: once RAT has
+  // saved the turn, the chat on the canvas is the real one and this copy goes away.
+  const runStepTurn = useCallback(
+    async (convId: string, request: RepoTurnRequest) => {
+      const now = new Date().toISOString();
+      const replyId = makeId('msg');
+      const patchReply = (patch: Partial<ConversationMessage>) =>
+        setWorkspace((prev) => ({
+          ...prev,
+          conversations: prev.conversations.map((c) =>
+            c.id === convId
+              ? { ...c, messages: c.messages.map((m) => (m.id === replyId ? { ...m, ...patch } : m)) }
+              : c
+          ),
+        }));
+      setWorkspace((prev) => ({
+        ...prev,
+        conversations: prev.conversations.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                updatedAt: now,
+                messages: [
+                  ...c.messages,
+                  { id: makeId('msg'), role: 'user' as const, content: request.prompt, createdAt: now },
+                  { id: replyId, role: 'assistant' as const, content: 'Starting…', createdAt: now, streaming: true },
+                ],
+              }
+            : c
+        ),
+      }));
+      const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
+      if (!done.saved) {
+        patchReply({ content: done.text || done.error, error: done.error, streaming: false });
+        notify(`${request.title || 'The turn'}: ${done.error}`);
+        return;
+      }
+      await refreshLineData();
+      setWorkspace((prev) => {
+        const conv = prev.conversations.find((c) => c.id === convId);
+        // Another answer to the same step is still running: it cleans up when it ends
+        if (conv?.messages.some((m) => m.streaming && m.id !== replyId)) {
+          return {
+            ...prev,
+            conversations: prev.conversations.map((c) =>
+              c.id === convId
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === replyId ? { ...m, content: done.text, streaming: false } : m
+                    ),
+                  }
+                : c
+            ),
+          };
+        }
+        return {
+          ...prev,
+          conversations: prev.conversations.filter((c) => c.id !== convId),
+          workGraphOverlay: prev.workGraphOverlay
+            ? settleStepInOverlay(prev.workGraphOverlay, request.chatId)
+            : prev.workGraphOverlay,
+        };
+      });
+    },
+    [notify, refreshLineData, setWorkspace, startRepoTurn]
+  );
+
   const handleDispatchWorkStep = useCallback(
-    (params: { repoId: string; title: string; prompt: string; agent: string }): string => {
+    (params: DispatchWorkStep): string => {
       const now = new Date().toISOString();
       const convId = makeId('conv');
       const projectId = activeProject?.id ?? workspace.activeProjectId;
@@ -688,15 +766,21 @@ function RatApp() {
         ...prev,
         conversations: [created, ...prev.conversations],
       }));
-      void turn.handleSendMessage({
-        targetConversationId: convId,
-        conversationMessages: [],
-        overrideInput: params.prompt,
-        clearDraftOnAccept: false,
-      });
+      if (lineIsSample) {
+        // No RAT here: the demo steps can only be chatted about
+        void turn.handleSendMessage({
+          targetConversationId: convId,
+          conversationMessages: [],
+          overrideInput: params.prompt,
+          clearDraftOnAccept: false,
+        });
+        return convId;
+      }
+      const { repoId, ...request } = params;
+      void runStepTurn(convId, { ...request, project: repoId });
       return convId;
     },
-    [activeProject?.id, setWorkspace, turn, workspace.activeProjectId]
+    [activeProject?.id, lineIsSample, runStepTurn, setWorkspace, turn, workspace.activeProjectId]
   );
 
   const handleAnswerWorkStep = useCallback(
@@ -707,15 +791,25 @@ function RatApp() {
         : undefined;
       const targetConvId = existingConv?.id ?? handleEnsureConversationForWorkNode(node);
       if (!trimmed) return targetConvId;
-      void turn.handleSendMessage({
-        targetConversationId: targetConvId,
-        conversationMessages: existingConv ? undefined : [],
-        overrideInput: trimmed,
-        clearDraftOnAccept: false,
+      if (lineIsSample) {
+        void turn.handleSendMessage({
+          targetConversationId: targetConvId,
+          conversationMessages: existingConv ? undefined : [],
+          overrideInput: trimmed,
+          clearDraftOnAccept: false,
+        });
+        return targetConvId;
+      }
+      void runStepTurn(targetConvId, {
+        project: node.repoId,
+        chatId: node.id,
+        title: node.title,
+        prompt: trimmed,
+        beside: node.parentIds,
       });
       return targetConvId;
     },
-    [handleEnsureConversationForWorkNode, turn, workspace.conversations]
+    [handleEnsureConversationForWorkNode, lineIsSample, runStepTurn, turn, workspace.conversations]
   );
 
   const handleChangeWorkGraphOverlay = useCallback(

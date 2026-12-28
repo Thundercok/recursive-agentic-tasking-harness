@@ -1528,6 +1528,23 @@ export function patchWorkNodeInOverlay(
   };
 }
 
+/** The step's real chat has the outcome now: drop what was only assumed while the turn ran. */
+export function settleStepInOverlay(overlay: WorkGraphOverlay, nodeId: string): WorkGraphOverlay {
+  const patch = overlay.nodePatches[nodeId];
+  if (!patch) return overlay;
+  const {
+    status: _status,
+    step: _step,
+    summary: _summary,
+    needsYouQuestion: _question,
+    conversationId: _conversation,
+    updatedMinutesAgo: _age,
+    ...kept
+  } = patch;
+  const { [nodeId]: _gone, ...others } = overlay.nodePatches;
+  return { ...overlay, nodePatches: Object.keys(kept).length > 0 ? { ...others, [nodeId]: kept } : others };
+}
+
 export function setNodePositionInOverlay(
   overlay: WorkGraphOverlay,
   nodeId: string,
@@ -1656,7 +1673,9 @@ function mapLineJobToWorkNode(
   const isFinished = job.state === 'finished';
   const noteLower = (job.note || '').toLowerCase();
   const isProven = isFinished && noteLower.includes('proven');
-  const isRed = !isFinished && (noteLower.includes('red') || noteLower.includes('fix 1'));
+  // The server writes exactly "failed" on a finished job; without board data this is the only sign of it
+  const isFailed = isFinished && noteLower.trim() === 'failed';
+  const isRed = isFailed || (!isFinished && (noteLower.includes('red') || noteLower.includes('fix 1')));
   const status: WorkNodeStatus =
     job.state === 'needs_you'
       ? 'needs_you'
@@ -1664,10 +1683,10 @@ function mapLineJobToWorkNode(
         ? 'queued'
         : isProven
           ? 'proven'
-          : isFinished
-            ? 'done'
-            : isRed
-              ? 'red'
+          : isRed
+            ? 'red'
+            : isFinished
+              ? 'done'
               : 'running';
 
   const waitsFor = extractWaitsFor(job) ?? undefined;
@@ -1937,7 +1956,12 @@ export function buildWorkGraphWorkspace(params: {
 
       // Ingest substantive local conversations matching this repo
       const mappedConvIds = new Set(
-        nodes.map((n) => n.conversationId).filter((id): id is string => Boolean(id))
+        [
+          ...nodes.map((n) => n.conversationId),
+          // already on the canvas as the step they belong to
+          ...activeOverlay.addedNodes.map((n) => n.conversationId),
+          ...Object.values(activeOverlay.nodePatches).map((p) => p.conversationId),
+        ].filter((id): id is string => Boolean(id))
       );
       for (const conv of conversations) {
         if (conv.archived || conv.messages.length === 0 || mappedConvIds.has(conv.id)) continue;
@@ -2008,7 +2032,13 @@ export function buildWorkGraphWorkspace(params: {
       repoMap.set(added.repoId, repo);
       baseRepos.push(repo);
     }
-    if (!repo.nodes.some((n) => n.id === added.id)) {
+    const real = repo.nodes.find((n) => n.id === added.id);
+    if (real) {
+      // RAT has the chat: its state counts, the place the user gave it on the canvas stays
+      real.parentIds = Array.from(new Set([...real.parentIds, ...added.parentIds]));
+      real.conversationId ??= added.conversationId;
+      real.rawInput ??= added.rawInput;
+    } else {
       repo.nodes.push({
         ...added,
         parentIds: [...added.parentIds],

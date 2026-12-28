@@ -10,6 +10,7 @@ import {
   type PythonBridgeProbe,
   type PythonRunnerConfig,
 } from './ratCoreExecutors.ts';
+import { registerNextActionRoutes } from './nextActionRoutes.ts';
 import { registerRatCoreDiagnosticsRoutes } from './ratCoreDiagnosticsRoutes.ts';
 import { registerRatCoreExecutionRoutes } from './ratCoreExecutionRoutes.ts';
 import { registerRatCoreTreeRoutes } from './ratCoreTreeRoutes.ts';
@@ -32,6 +33,7 @@ export function registerRatCoreRoutes(
   executors: ReturnType<typeof createRatCoreExecutors>
 ): void {
   registerRatCoreDiagnosticsRoutes(app, executors);
+  registerNextActionRoutes(app, executors);
   registerRatCoreExecutionRoutes(app, pythonRunner, executors);
   registerRatCoreTreeRoutes(app, pythonRunner, executors);
 }

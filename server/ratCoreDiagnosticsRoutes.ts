@@ -1,11 +1,14 @@
 import type { Express } from 'express';
-import { ALLOWED_RAT_CORE_AGENTS, MODEL, SAFE_TASK_ID_RE } from './env.ts';
+import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_EFFORTS, ALLOWED_RAT_MODES, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { secretRefusal } from './secretGuard.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
 import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
+
+/** An agent may work for a long time; RAT's own limits end a turn long before this. */
+const TURN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 
 export function registerRatCoreDiagnosticsRoutes(
   app: Express,
@@ -1139,6 +1142,8 @@ export function registerRatCoreDiagnosticsRoutes(
       mode?: unknown;
       model?: unknown;
       effort?: unknown;
+      beside?: unknown;
+      worktree?: unknown;
     };
     const project = typeof body.project === 'string' ? body.project.trim().slice(0, 1024) : '';
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -1147,10 +1152,14 @@ export function registerRatCoreDiagnosticsRoutes(
     const rawAgent = typeof body.agent === 'string' ? body.agent.trim().toLowerCase() : '';
     const pinnedAgent =
       rawAgent && rawAgent !== 'auto' && ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : null;
-    const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'build';
-    const mode = rawMode === 'plan' || rawMode === 'ask' || rawMode === 'build' ? rawMode : 'build';
+    const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : '';
+    const mode = ALLOWED_RAT_MODES.has(rawMode) ? rawMode : null;
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 80) : null;
-    const effort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim().slice(0, 20) : null;
+    const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : '';
+    const effort = ALLOWED_RAT_EFFORTS.has(rawEffort) ? rawEffort : null;
+    const beside = Array.isArray(body.beside)
+      ? body.beside.filter((c): c is string => typeof c === 'string').slice(0, 20)
+      : [];
 
     if (!project) {
       res.status(400).json({ ok: false, error: 'project is required.' });
@@ -1183,79 +1192,18 @@ export function registerRatCoreDiagnosticsRoutes(
       if (!res.writableEnded) controller.abort();
     });
 
-    const script = [
-      'import json, shutil, sys, threading',
-      'from pathlib import Path',
-      'from rat.application import RatApplication',
-      'from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs',
-      'from rat.config import load_config',
-      'from rat.engine import WakeupEngine',
-      'from rat.execution_contracts import ExecutionEvent, ExecutionRequest',
-      'from rat.store import WorkspaceStore',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'cfg = load_config()',
-      'store = WorkspaceStore(cfg)',
-      'state = store.load_state()',
-      'found = find_project(state, str(p.get("project") or ""), Path("."), allow_archived_slugs=True, store=store)',
-      'if found is None or not found.is_dir():',
-      '    print(json.dumps({"ok": False, "error": f"Workspace directory not found for project {p.get(\'project\')!r}."}), flush=True)',
-      '    raise SystemExit(0)',
-      'main_root, members = repo_member_dirs(found, state)',
-      'workdir = main_root if main_root.is_dir() else found',
-      'cid = str(p.get("chatId") or "").strip()',
-      'prompt = str(p.get("prompt") or "")',
-      'if cid:',
-      '    target_file = store._chat_file(workdir, cid)',
-      '    if not target_file.is_file():',
-      '        for sdir in extra_session_dirs_for_repo(store, main_root, members):',
-      '            src = sdir / f"{cid}.jsonl"',
-      '            if src.is_file():',
-      '                target_file.parent.mkdir(parents=True, exist_ok=True)',
-      '                shutil.copy2(src, target_file)',
-      '                led = sdir / f"{cid}.ledger.json"',
-      '                if led.is_file():',
-      '                    shutil.copy2(led, store._ledger_file(workdir, cid))',
-      '                break',
-      '    if store.is_archived(workdir, cid):',
-      '        store.unarchive_chat(workdir, cid, state)',
-      '    store.ensure_chat(workdir, cid, prompt)',
-      'else:',
-      '    cid = store.create_chat(workdir, state, title=str(p.get("title") or "") or None)',
-      '    store.ensure_chat(workdir, cid, prompt)',
-      'emit_lock = threading.Lock()',
-      'def emit(ev: ExecutionEvent) -> None:',
-      '    with emit_lock:',
-      '        print("__RAT_EVENT__" + json.dumps(ev.to_dict(), ensure_ascii=False), flush=True)',
-      'emit(ExecutionEvent("chat_id", {"chatId": cid, "workdir": str(workdir)}))',
-      'try:',
-      '    eng = WakeupEngine(cfg)',
-      '    req = ExecutionRequest(',
-      '        operation="chat_turn",',
-      '        prompt=prompt,',
-      '        workdir=workdir,',
-      '        chat_id=cid,',
-      '        state=state,',
-      '        pinned_agent=p.get("pinnedAgent"),',
-      '        model=p.get("model"),',
-      '        effort=p.get("effort"),',
-      '        mode=str(p.get("mode") or "build"),',
-      '        use_worktree=False,',
-      '    )',
-      '    resp = RatApplication(eng).execute(req, on_event=emit)',
-      '    print(json.dumps({"ok": True, "chatId": cid, "workdir": str(workdir), **resp.payload}, ensure_ascii=False), flush=True)',
-      'except Exception as exc:',
-      '    print(json.dumps({"ok": False, "chatId": cid, "error": str(exc) or type(exc).__name__}, ensure_ascii=False), flush=True)',
-    ].join('\n');
+    // Which folder the chat works in, its own settings and the queue per folder are rat/desk_turn.py's
+    const script = 'from rat.desk_turn import main; main()';
 
     const result = await runRatCorePythonStream(
       script,
-      { project, chatId, title, prompt, pinnedAgent, mode, model, effort },
+      { project, chatId, title, prompt, agent: pinnedAgent, mode, model, effort, beside, worktree: body.worktree === true },
       (evt) => {
         const type = typeof evt.type === 'string' ? evt.type : 'progress';
         const data = evt.data && typeof evt.data === 'object' ? evt.data : evt;
         writeSse(type, data);
       },
-      300_000,
+      TURN_TIMEOUT_MS,
       controller.signal
     );
     clearInterval(heartbeat);
