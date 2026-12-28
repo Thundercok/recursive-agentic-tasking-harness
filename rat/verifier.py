@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -355,6 +356,23 @@ def evidence_log(stdout: str, agent_name: str = "", agent_version: str = "") -> 
     return "\n".join(kept)
 
 
+_NOT_IN_DIFF = re.compile(r"file_not_in_diff\((.+?)\): ")
+
+
+def _in_files(fref: str, files: Iterable[str]) -> bool:
+    return any(df == fref or df.endswith(("/" + fref, " " + fref)) or fref.endswith("/" + df) for df in files)
+
+
+def count_whole_turn(report: VerificationReport, turn_diff: str) -> VerificationReport:
+    """The report of a retry, whose text is about the whole turn: files that an earlier attempt changed back it too."""
+    files = _extract_diff_files(turn_diff)
+    left = [c for c in report.unsupported_claims if not ((m := _NOT_IN_DIFF.match(c)) and _in_files(m.group(1), files))]
+    if len(left) == len(report.unsupported_claims):
+        return report
+    return replace(report, unsupported_claims=left, status="verified" if report.status == "low" and not left else report.status,
+                   checks={**report.checks, "files_in_diff": not any(_NOT_IN_DIFF.match(c) for c in left)})
+
+
 def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     """Verify an AgentResult against evidence the agent did not write: tool output, stderr and the git diff.
 
@@ -393,13 +411,13 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 if fref.lower() in _NOT_FILES:
                     continue
                 # A name with a space ("my notes.md") reaches here as its last word ("notes.md").
-                if not any(df == fref or df.endswith(("/" + fref, " " + fref)) or fref.endswith("/" + df)
-                           for df in diff_files):
+                if not _in_files(fref, diff_files):
                     files_checked = False
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
 
-        # (c) Numbers in claim must appear in raw logs
-        for num in _NUMBER_RE.findall(_SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))):
+        # (c) Numbers in claim must appear in raw logs, unless they may come from a picture the user sent
+        for num in () if "[IMAGE: " in prompt else _NUMBER_RE.findall(
+                _SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))):
             if not any(re.search(rf"(?<![0-9.]){re.escape(form)}(?!\d|\.\d)", number_log)
                        for form in dict.fromkeys((num, num.replace(",", "")))):
                 numbers_checked = False
