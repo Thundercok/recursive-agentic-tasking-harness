@@ -50,6 +50,7 @@ export function ProjectMapPanel({
   onClose,
 }: ProjectMapPanelProps) {
   const [selectedSubId, setSelectedSubId] = useState<string | null>(focusedSubsystemId ?? null);
+  const [viewMode, setViewMode] = useState<'overview' | 'detail'>(focusedSubsystemId ? 'detail' : 'overview');
   const [smartGroups, setSmartGroups] = useState<ProjectMapSmartGroup[]>(
     () => projectMap.smartGroups ?? []
   );
@@ -57,7 +58,13 @@ export function ProjectMapPanel({
 
   useEffect(() => {
     setSmartGroups(projectMap.smartGroups ?? []);
-  }, [projectMap.project, projectMap.smartGroups]);
+    setViewMode(focusedSubsystemId ? 'detail' : 'overview');
+  }, [focusedSubsystemId, projectMap.project, projectMap.smartGroups]);
+
+  const maxFileCount = useMemo(
+    () => Math.max(1, ...projectMap.subsystems.map((s) => s.fileCount)),
+    [projectMap.subsystems]
+  );
 
   const handleSmartGroup = async () => {
     if (groupingBusy) return;
@@ -199,76 +206,145 @@ export function ProjectMapPanel({
         </div>
       </div>
 
-      {/* Subsystem Selector Strip */}
+      {/* Visual Repo Map Overview Grid OR Drill-in Subsystem Detail */}
       {projectMap.subsystems.length > 0 ? (
-        <>
-          <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)]/55 px-5 py-2.5">
-            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Repository subsystems">
+        viewMode === 'overview' ? (
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+            {/* Opt-in Smart Topic Groups */}
+            {smartGroups.length > 0 && (
+              <section
+                aria-label="Smart chat topic groups"
+                className="rounded-[10px] border border-[var(--accent)]/30 bg-[var(--accent-subtle)]/35 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wide text-[var(--muted)]">
+                  <span className="text-[var(--accent)]">Smart topic groups</span>
+                  <span>{smartGroups.length} clusters</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {smartGroups.map((grp) => (
+                    <div
+                      key={grp.name}
+                      className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[12.5px] font-medium text-[var(--ink)] truncate">
+                          {grp.name}
+                        </span>
+                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)] shrink-0">
+                          {grp.chatIds.length}
+                        </span>
+                      </div>
+                      {grp.summary && (
+                        <p className="mt-0.5 text-[11px] text-[var(--muted)] line-clamp-2">
+                          {grp.summary}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 2-Column Visual Subsystem Map */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {projectMap.subsystems.map((sub) => {
-                const selected = sub.id === effectiveSelectedId;
-                const linkedCount = (linkedNodesBySub.get(sub.id) ?? []).length;
+                const linkedNodes = linkedNodesBySub.get(sub.id) ?? [];
+                const totalThreads = Math.max(linkedNodes.length, sub.chats.length);
+                const latestCommit = sub.commits[0];
+                const hasNeedsYou =
+                  linkedNodes.some((n) => n.status === 'needs_you') ||
+                  sub.chats.some((c) => c.status === 'needs_you');
+                const hasRed =
+                  linkedNodes.some((n) => n.status === 'red') ||
+                  sub.chats.some((c) => c.status === 'failed');
+                const barPct = Math.max(6, Math.round((sub.fileCount / maxFileCount) * 100));
+
                 return (
                   <button
                     key={sub.id}
                     type="button"
-                    role="tab"
-                    aria-selected={selected}
                     data-testid={`project-map-sub-${sub.id}`}
-                    onClick={() => setSelectedSubId(sub.id)}
-                    className={`flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
-                      selected
-                        ? 'border-[var(--ink)] bg-[var(--bg)] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(20,20,19,0.06)]'
-                        : 'border-[var(--border)] bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg)] hover:text-[var(--ink)]'
-                    }`}
+                    onClick={() => {
+                      setSelectedSubId(sub.id);
+                      setViewMode('detail');
+                    }}
+                    className="group flex flex-col justify-between gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 text-left transition-colors hover:border-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]/55 cursor-pointer"
                   >
-                    <span>{sub.label}</span>
-                    <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                      {sub.fileCount}f{linkedCount > 0 ? ` · ${linkedCount}n` : ''}
-                    </span>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold text-[var(--ink)]">
+                          {(hasNeedsYou || hasRed) && (
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{
+                                backgroundColor: hasRed ? 'var(--danger)' : 'var(--accent)',
+                              }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">{sub.label}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                          {sub.id}/
+                        </span>
+                      </div>
+                      <p className="line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">
+                        {sub.brief || sub.description}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="h-[4px] w-full overflow-hidden rounded-full bg-[var(--border)]/70">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${barPct}%`,
+                            backgroundColor: hasRed
+                              ? 'var(--danger)'
+                              : hasNeedsYou
+                                ? 'var(--accent)'
+                                : 'var(--ink-secondary)',
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                        <span>{sub.fileCount} files</span>
+                        <span>{totalThreads} chats</span>
+                      </div>
+                      {latestCommit && (
+                        <div className="truncate border-t border-[var(--border)]/60 pt-1.5 text-[11px] text-[var(--ink-secondary)]">
+                          <span className="mr-1.5 font-mono text-[10.5px] text-[var(--muted)]">
+                            {latestCommit.hash}
+                          </span>
+                          {latestCommit.subject}
+                        </div>
+                      )}
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
+        ) : (
+        <>
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)]/55 px-5 py-2">
+            <button
+              type="button"
+              onClick={() => setViewMode('overview')}
+              className="text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              ← All areas ({projectMap.subsystems.length})
+            </button>
+            {activeSubsystem && (
+              <span className="font-mono text-[11.5px] text-[var(--muted)]">
+                {activeSubsystem.id}/ · {activeSubsystem.fileCount} files
+              </span>
+            )}
+          </div>
 
           {/* Active Subsystem Detail */}
           {activeSubsystem && (
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-              {/* Opt-in Smart Topic Groups (cached on disk when run) */}
-              {smartGroups.length > 0 && (
-                <section
-                  aria-label="Smart chat topic groups"
-                  className="rounded-[10px] border border-[var(--accent)]/30 bg-[var(--accent-subtle)]/35 p-3 space-y-2"
-                >
-                  <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wide text-[var(--muted)]">
-                    <span className="text-[var(--accent)]">Smart topic groups</span>
-                    <span>{smartGroups.length} clusters</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {smartGroups.map((grp) => (
-                      <div
-                        key={grp.name}
-                        className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2"
-                      >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[12.5px] font-medium text-[var(--ink)] truncate">
-                            {grp.name}
-                          </span>
-                          <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)] shrink-0">
-                            {grp.chatIds.length}
-                          </span>
-                        </div>
-                        {grp.summary && (
-                          <p className="mt-0.5 text-[11px] text-[var(--muted)] line-clamp-2">
-                            {grp.summary}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
               {/* Subsystem Summary + Opt-in Brief */}
               <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)]/45 p-3.5">
                 <div className="flex items-start justify-between gap-3">
@@ -434,6 +510,7 @@ export function ProjectMapPanel({
             </div>
           )}
         </>
+        )
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <p className="text-[13.5px] text-[var(--ink-secondary)]">
