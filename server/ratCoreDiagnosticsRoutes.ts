@@ -470,36 +470,19 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
-  // Live session health ("chat vitals") for Claude Code & Antigravity + cached 5h/7d quotas. 0 tokens.
+  // Turns left per usage limit, with the refill time (rat/turns_left.py). 0 tokens.
   app.get('/api/rat/vitals', async (_req, res) => {
     const script = [
       'import json',
-      'from rat.vitals import find_latest_sessions, inspect_claude_session, inspect_antigravity_session, _read_cached_limits',
-      'latest = find_latest_sessions()',
-      'sessions = []',
-      'for src, path in latest.items():',
-      '    if path is None:',
-      '        continue',
-      '    try:',
-      '        v = inspect_claude_session(path) if src == "claude" else inspect_antigravity_session(path)',
-      '        sessions.append({',
-      '            "source": v.source,',
-      '            "contextTokens": v.context_tokens,',
-      '            "contextLimit": v.context_limit,',
-      '            "contextPct": v.context_pct,',
-      '            "remainingPct": v.remaining_pct,',
-      '            "compactions": v.compactions,',
-      '            "corrections": v.corrections,',
-      '            "level": v.level,',
-      '        })',
-      '    except Exception:',
-      '        continue',
-      'h5, d7 = _read_cached_limits()',
-      'print(json.dumps({"available": True, "sessions": sessions, "fiveHourLeft": h5, "sevenDayLeft": d7}, ensure_ascii=False))',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'from rat.turns_left import turns_left',
+      'cfg = load_config()',
+      'print(json.dumps({"available": True, "usage": turns_left(WorkspaceStore(cfg), cfg)}))',
     ].join('\n');
     const result = await runRatCorePython(script, {}, 6000);
     if (!result.ok) {
-      res.json({ available: false, reason: result.reason, sessions: [], fiveHourLeft: null, sevenDayLeft: null });
+      res.json({ available: false, reason: result.reason, usage: [] });
       return;
     }
     res.json(result.data);
@@ -822,6 +805,8 @@ export function registerRatCoreDiagnosticsRoutes(
       'from rat.ask import hide_ask',
       'from rat.board import extra_session_dirs_for_repo, find_project, load_turns_in_session_dir, repo_member_dirs',
       'from rat.config import load_config',
+      'from rat.health import evaluate_chat_health',
+      'from rat.session import SessionManager',
       'from rat.store import WorkspaceStore',
       'from rat.worktree import read_diff',
       'inp = json.loads(sys.stdin.read() or "{}")',
@@ -835,13 +820,14 @@ export function registerRatCoreDiagnosticsRoutes(
       '    print(json.dumps({"available": False, "reason": "Project not found.", "messages": []}))',
       '    raise SystemExit(0)',
       'main_root, members = repo_member_dirs(found, state)',
-      'turns = []',
-      'for mdir in members:',
-      '    if mdir.is_dir():',
-      '        ts = store.load_turns(mdir, chat_id=cid, limit=40)',
-      '        if ts:',
-      '            turns = ts',
-      '            break',
+      'turns, home = [], main_root',
+      '# Every folder of a repo can hold a chat called "default": the graph shows the one used last, so read that one',
+      'held = [(store._chat_file(m, cid), m) for m in members if m.is_dir()]',
+      'for _, mdir in sorted(((f.stat().st_mtime_ns, m) for f, m in held if f.is_file()), reverse=True):',
+      '    ts = store.load_turns(mdir, chat_id=cid, limit=40)',
+      '    if ts:',
+      '        turns, home = ts, mdir',
+      '        break',
       'if not turns:',
       '    for sdir in extra_session_dirs_for_repo(store, main_root, members):',
       '        ts = load_turns_in_session_dir(sdir, cid, limit=40)',
@@ -884,7 +870,11 @@ export function registerRatCoreDiagnosticsRoutes(
       '            "timestamp": t.timestamp,',
       '        })',
       'latest_diff = resolved_diffs[-1] if resolved_diffs else ""',
-      'print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000]}, ensure_ascii=False))',
+      'own = SessionManager(store, state).get_config(home, cid)',
+      'setup = {"agent": own.agent, "model": own.model, "mode": own.mode, "effort": own.effort}',
+      'health = evaluate_chat_health(turns, cfg.chat_cap_for(turns[-1].agent)) if turns else None',
+      'chat_health = {"level": health.level, "verdict": health.verdict(), "memoryPct": round(health.remaining_pct) if health.tokens_exact else None, "onTrackPct": health.on_track_pct} if health else None',
+      'print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000], "health": chat_health, "setup": setup}, ensure_ascii=False))',
     ].join('\n');
     const result = await runRatCorePython(script, { project, chatId }, 8000);
     if (!result.ok) {

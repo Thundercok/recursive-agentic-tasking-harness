@@ -56,7 +56,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
-import { WorkGraphWorkspace, type ChatVitalsPayload } from './components/WorkGraphWorkspace';
+import { WorkGraphWorkspace } from './components/WorkGraphWorkspace';
+import type { UsagePool } from './engine/usage';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
 import {
   applyArchiveMutationToOverlay,
@@ -117,7 +118,7 @@ function RatApp() {
   const [boardPayloads, setBoardPayloads] = useState<BoardProjectPayload[]>(remembered?.boards ?? []);
   const [archiveState, setArchiveState] = useState<ArchiveStateData>(createEmptyArchiveState);
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryRecord[]>([]);
-  const [chatVitals, setChatVitals] = useState<ChatVitalsPayload | null>(null);
+  const [usage, setUsage] = useState<UsagePool[] | null>(null);
   const [lineIsSample, setLineIsSample] = useState(!remembered?.line);
   // False until the first answer, so sample data is never shown while real data is on its way
   const [lineSettled, setLineSettled] = useState(Boolean(remembered?.line));
@@ -321,14 +322,14 @@ function RatApp() {
     };
   }, []);
 
-  const refreshVitals = useCallback(async () => {
+  const refreshUsage = useCallback(async () => {
     try {
       const vr = await apiFetch('/api/rat/vitals');
       if (!vr.ok) return;
-      const vdata = (await vr.json()) as ChatVitalsPayload;
-      setChatVitals(vdata);
+      const data = (await vr.json()) as { available?: boolean; usage?: UsagePool[] };
+      if (data.available && Array.isArray(data.usage)) setUsage(data.usage);
     } catch {
-      // Keep previous vitals silently when core is temporarily unreachable.
+      // Keep the last reading when core is temporarily unreachable.
     }
   }, []);
 
@@ -367,7 +368,7 @@ function RatApp() {
     refreshInFlightRef.current = true;
     const isLight = opts?.light === true;
     if (!isLight) setLineLoading(true);
-    void refreshVitals();
+    void refreshUsage();
     if (!isLight) void refreshArchiveData();
     try {
       const res = await apiFetch('/api/rat/line?archived=1');
@@ -422,7 +423,7 @@ function RatApp() {
       setLineSettled(true);
       if (!isLight) setLineLoading(false);
     }
-  }, [refreshArchiveData, refreshVitals]);
+  }, [refreshArchiveData, refreshUsage]);
 
   useEffect(() => {
     void refreshLineData();
@@ -1524,8 +1525,8 @@ function RatApp() {
             onMutateArchiveState={handleMutateArchiveState}
             conversations={workspace.conversations}
             projects={workspace.projects}
-            vitals={chatVitals}
-            onRefreshVitals={() => void refreshVitals()}
+            usage={usage}
+            onRefreshUsage={() => void refreshUsage()}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}

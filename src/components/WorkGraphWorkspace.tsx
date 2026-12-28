@@ -163,25 +163,11 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { NeedsYouTriageCard } from './NeedsYouTriageCard';
 import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
-
-export interface ChatVitalSession {
-  source: 'claude' | 'antigravity';
-  contextTokens: number;
-  contextLimit: number;
-  contextPct: number;
-  remainingPct: number;
-  compactions: number;
-  corrections: number;
-  level: 'green' | 'yellow' | 'red';
-}
-
-export interface ChatVitalsPayload {
-  available: boolean;
-  reason?: string;
-  sessions: ChatVitalSession[];
-  fiveHourLeft: string | null;
-  sevenDayLeft: string | null;
-}
+import { UsageCard } from './UsageCard';
+import { ChatHealthBars } from './ChatHealthBars';
+import { SetupLine } from './SetupLine';
+import type { ChatHealth, UsagePool } from '../engine/usage';
+import type { TurnSetup } from '../engine/turnSetup';
 
 export interface WorkGraphWorkspaceProps {
   lineData: LineData;
@@ -191,8 +177,8 @@ export interface WorkGraphWorkspaceProps {
   onMutateArchiveState?: (mutation: ArchiveStateMutation) => void | Promise<void>;
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
-  vitals?: ChatVitalsPayload | null;
-  onRefreshVitals?: () => void;
+  usage?: readonly UsagePool[] | null;
+  onRefreshUsage?: () => void;
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
@@ -263,12 +249,6 @@ function statusChipBorder(status: WorkNode['status']): string {
   return 'border border-[var(--border)]';
 }
 
-function vitalColor(level: ChatVitalSession['level']): string {
-  if (level === 'red') return 'var(--danger)';
-  if (level === 'yellow') return 'var(--warning)';
-  return '#2E6B4E';
-}
-
 export function WorkGraphWorkspace({
   lineData,
   boardPayloads = [],
@@ -277,8 +257,8 @@ export function WorkGraphWorkspace({
   onMutateArchiveState,
   conversations,
   projects,
-  vitals,
-  onRefreshVitals,
+  usage = null,
+  onRefreshUsage,
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
@@ -358,7 +338,7 @@ export function WorkGraphWorkspace({
   });
   const [assistBusy, setAssistBusy] = useState<string | null>(null);
   const [zoomRootId, setZoomRootId] = useState<string | null>(null);
-  const [loadedLogs, setLoadedLogs] = useState<Record<string, { messages: WorkNode['rawLog']; latestDiff?: string; loading?: boolean }>>({});
+  const [loadedLogs, setLoadedLogs] = useState<Record<string, { messages: WorkNode['rawLog']; latestDiff?: string; health?: ChatHealth | null; setup?: TurnSetup | null; loading?: boolean }>>({});
   const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
@@ -867,7 +847,7 @@ export function WorkGraphWorkspace({
     [inspectedNodeId, nodeById]
   );
 
-  // 0-token Live Auto-Reload: gently polls lightweight line/vitals + open chat every 30s when enabled & visible
+  // 0-token Live Auto-Reload: gently polls lightweight line/usage + open chat every 30s when enabled & visible
   useEffect(() => {
     if (!liveWatch || !liveAvailable) return;
     const id = window.setInterval(() => {
@@ -887,6 +867,8 @@ export function WorkGraphWorkspace({
               available?: boolean;
               messages?: WorkNode['rawLog'];
               latestDiff?: string;
+              health?: ChatHealth | null;
+              setup?: TurnSetup | null;
             };
             if (data.available && Array.isArray(data.messages)) {
               setLoadedLogs((prev) => ({
@@ -894,6 +876,8 @@ export function WorkGraphWorkspace({
                 [targetId]: {
                   messages: data.messages,
                   latestDiff: data.latestDiff || undefined,
+                  health: data.health ?? null,
+                  setup: data.setup ?? null,
                   loading: false,
                 },
               }));
@@ -907,15 +891,19 @@ export function WorkGraphWorkspace({
     return () => window.clearInterval(id);
   }, [inspectedNode, liveAvailable, liveWatch, onRefresh, wireDrag]);
 
-  // Auto-fetch real terminal chat history (0 tokens) whenever a node drawer opens
+  // The chat the next message would go to: the open one, or the question picked on the canvas
+  const answeredNode =
+    inspectedNode ??
+    (selectedNodes.length === 1 && selectedNodes[0].status === 'needs_you' ? selectedNodes[0] : null);
+
+  // Auto-fetch real terminal chat history (0 tokens) for that chat
   useEffect(() => {
-    if (!inspectedNode || inspectedNode.isCollapsedStack || inspectedNode.status === 'pinned') return;
-    if (inspectedNode.rawLog && inspectedNode.rawLog.length > 0) return;
-    if (loadedLogs[inspectedNode.id]) return;
+    if (!answeredNode || answeredNode.isCollapsedStack || answeredNode.status === 'pinned') return;
+    if (loadedLogs[answeredNode.id]) return;
     if (!liveAvailable) return;
 
-    const targetId = inspectedNode.id;
-    const targetRepo = inspectedNode.repoId;
+    const targetId = answeredNode.id;
+    const targetRepo = answeredNode.repoId;
     setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: true } }));
     void (async () => {
       try {
@@ -930,12 +918,16 @@ export function WorkGraphWorkspace({
           available?: boolean;
           messages?: WorkNode['rawLog'];
           latestDiff?: string;
+          health?: ChatHealth | null;
+          setup?: TurnSetup | null;
         };
         setLoadedLogs((prev) => ({
           ...prev,
           [targetId]: {
             messages: data.available && Array.isArray(data.messages) ? data.messages : [],
             latestDiff: data.latestDiff || undefined,
+            health: data.health ?? null,
+            setup: data.setup ?? null,
             loading: false,
           },
         }));
@@ -943,7 +935,7 @@ export function WorkGraphWorkspace({
         setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: false } }));
       }
     })();
-  }, [inspectedNode, liveAvailable, loadedLogs]);
+  }, [answeredNode, liveAvailable, loadedLogs]);
 
   // Lazily fetch external archive transcript (0 tokens) when previewing a live archive entry
   useEffect(() => {
@@ -4064,102 +4056,9 @@ export function WorkGraphWorkspace({
         })}
       </nav>
 
-      {/* Bottom of Rail: Live Chat Vitals + Harness Stats Popover + Legacy chats + Settings */}
+      {/* Bottom of Rail: Turns left + Harness Stats Popover + Legacy chats + Settings */}
       <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
-        {/* Chat Vitals — mirrors `rat vitals` clearly (status dot + remaining% + bar + used/limit + c/f + Claude quota) */}
-        <div
-          data-testid="rail-chat-vitals"
-          className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] whitespace-nowrap">
-              Vitals
-            </span>
-            {onRefreshVitals && (
-              <button
-                type="button"
-                title="Refresh vitals (0 tokens)"
-                onClick={onRefreshVitals}
-                className="rounded-[4px] px-1 text-[12px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-              >
-                ↻
-              </button>
-            )}
-          </div>
-
-          {vitals?.sessions && vitals.sessions.length > 0 ? (
-            <div className="space-y-2.5">
-              {vitals.sessions.map((s) => {
-                const usedK = s.contextTokens >= 1000 ? `${Math.round(s.contextTokens / 1000)}k` : `${s.contextTokens}`;
-                const limK = s.contextLimit >= 1_000_000 ? '1M' : `${Math.round(s.contextLimit / 1000)}k`;
-                const remPct = Math.round(s.remainingPct);
-                const glyph = s.level === 'green' ? '●' : s.level === 'yellow' ? '◐' : '✕';
-                const label = s.source === 'claude' ? 'Claude' : 'Agy';
-                return (
-                  <div key={s.source} className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
-                      <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink)]">
-                        <span
-                          style={{ color: vitalColor(s.level) }}
-                          className="text-[10px] leading-none"
-                          aria-hidden="true"
-                        >
-                          {glyph}
-                        </span>
-                        <span>{label}</span>
-                      </span>
-                      <span
-                        className="font-mono text-[12px] font-semibold tabular-nums"
-                        style={{ color: vitalColor(s.level) }}
-                      >
-                        {remPct}%
-                      </span>
-                    </div>
-                    <div className="h-[5px] w-full overflow-hidden rounded-full bg-[var(--border)]">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${Math.max(4, Math.min(100, s.remainingPct))}%`,
-                          backgroundColor: vitalColor(s.level),
-                        }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--muted)] whitespace-nowrap">
-                      <span>{usedK}/{limK}</span>
-                      <span>
-                        comp {s.compactions} · fix {s.corrections}
-                      </span>
-                    </div>
-                    {s.source === 'claude' && (vitals.fiveHourLeft || vitals.sevenDayLeft) && (
-                      <div className="flex items-center gap-1.5 pt-0.5 font-mono text-[11px] tabular-nums whitespace-nowrap">
-                        {vitals.fiveHourLeft && (
-                          <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--ink-secondary)]">
-                            5h {vitals.fiveHourLeft}
-                          </span>
-                        )}
-                        {vitals.sevenDayLeft && (
-                          <span
-                            className={`rounded-[4px] border px-1.5 py-0.5 font-medium ${
-                              parseFloat(vitals.sevenDayLeft) <= 15
-                                ? 'border-[var(--danger)]/45 bg-[var(--danger)]/10 text-[var(--danger)]'
-                                : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                            }`}
-                          >
-                            7d {vitals.sevenDayLeft}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="font-mono text-[11px] text-[var(--muted)]">
-              {vitals?.available === false ? 'Core offline' : 'No active logs'}
-            </div>
-          )}
-        </div>
+        <UsageCard pools={usage} onRefresh={onRefreshUsage} />
 
         {/* Subtle Binned (N) recovery list (hidden from canvas & search, reversible anytime) */}
         {binnedItems.length > 0 && (
@@ -5556,34 +5455,6 @@ export function WorkGraphWorkspace({
                   <>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedMode((m) => {
-                          const idx = CLI_MODES.indexOf(m);
-                          return CLI_MODES[(idx + 1) % CLI_MODES.length];
-                        })
-                      }
-                      title="Switch mode (/build · /plan · /architect · /ask)"
-                      className={`shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1.5 font-mono text-[11.5px] cursor-pointer ${
-                        selectedMode === 'build'
-                          ? 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                          : 'bg-[var(--accent-subtle)] text-[var(--accent)] border-[var(--accent)]/40'
-                      }`}
-                    >
-                      /{selectedMode}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCliDrawerTab('routing');
-                        setCliDrawerOpen(true);
-                      }}
-                      title="Configure execution lane, model & effort in CLI Controls"
-                      className="shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 font-mono text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      {selectedAgent}
-                    </button>
-                    <button
-                      type="button"
                       data-testid="dock-pin-btn"
                       disabled={!promptDraft.trim()}
                       onClick={handlePinNote}
@@ -5609,6 +5480,20 @@ export function WorkGraphWorkspace({
                       : 'Run'}
                 </button>
               </div>
+              {singleSelectedNeedsYou ? (
+                <SetupLine setup={loadedLogs[singleSelectedNeedsYou.id]?.setup ?? null} />
+              ) : (
+                <SetupLine
+                  setup={{ agent: selectedAgent, model: selectedModel, mode: selectedMode, effort: selectedEffort }}
+                  onNextMode={() =>
+                    setSelectedMode((m) => CLI_MODES[(CLI_MODES.indexOf(m) + 1) % CLI_MODES.length])
+                  }
+                  onChange={() => {
+                    setCliDrawerTab('routing');
+                    setCliDrawerOpen(true);
+                  }}
+                />
+              )}
               </div>
             </div>
           </div>
@@ -5754,6 +5639,16 @@ export function WorkGraphWorkspace({
               >
                 {inspectedNode.title}
               </h2>
+              {(() => {
+                const health = loadedLogs[inspectedNode.id]?.health;
+                return health ? (
+                  <ChatHealthBars
+                    health={health}
+                    busy={assistBusy === 'handoff'}
+                    onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                  />
+                ) : null;
+              })()}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
                   <button
@@ -6056,34 +5951,6 @@ export function WorkGraphWorkspace({
 
               <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-6 py-3.5">
                 <div className="mx-auto w-full max-w-[680px] space-y-2">
-                {/* Q1=A: Suggest clean 3-line handoff branch when session context is yellow/red */}
-                {(() => {
-                  const highVital = vitals?.sessions?.find(
-                    (s) =>
-                      (inspectedNode.agent.toLowerCase().includes('claude') && s.source === 'claude' && s.level !== 'green') ||
-                      (inspectedNode.agent.toLowerCase().includes('agy') && s.source === 'antigravity' && s.level !== 'green')
-                  );
-                  if (!highVital) return null;
-                  return (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-[var(--warning)]/40 bg-[var(--accent-subtle)]/60 px-2.5 py-1.5 text-[11.5px]">
-                      <span className="text-[var(--ink-secondary)]">
-                        Context <span className="font-mono font-medium text-[var(--warning)]">{Math.round(highVital.contextPct)}%</span> used
-                        {highVital.compactions > 0 ? ` · ${highVital.compactions} comp` : ''}
-                      </span>
-                      <button
-                        type="button"
-                        data-testid="deep-chat-branch-handoff"
-                        disabled={assistBusy === 'handoff'}
-                        onClick={() => void handleSmartHandoff(inspectedNode)}
-                        className="font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-45"
-                      >
-                        {assistBusy === 'handoff'
-                          ? 'Summarizing…'
-                          : 'Smart handoff to fresh node →'}
-                      </button>
-                    </div>
-                  );
-                })()}
                 <div className="flex items-end gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2.5 transition-colors focus-within:border-[var(--ink-secondary)]/60">
                   <textarea
                     ref={deepChatInputRef}
@@ -6111,6 +5978,7 @@ export function WorkGraphWorkspace({
                     Send
                   </button>
                 </div>
+                <SetupLine setup={loadedLogs[inspectedNode.id]?.setup ?? null} />
                 <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--muted)]">
                   <span>Enter to send · Shift+Enter newline · Esc to return to graph</span>
                   {inspectedNode.conversationId && (

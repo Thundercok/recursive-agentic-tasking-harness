@@ -148,6 +148,15 @@ class ChatHealth:
         return "\n".join(lines)
 
     @property
+    def on_track_pct(self) -> int:
+        """The score without the context size: only the user's corrections, failed turns and edits going in circles.
+        A chat can have plenty of room left and still be stuck."""
+        pct = 100 - self.recent_corrections * 18 - self.verifier_flags * 15 - (15 if self.thrash_count >= 3 else 0)
+        if self.syndrome in ("spinning", "thrashing"):
+            pct = min(pct, {"rot": 39, "drifting": 74}.get(self.level, 100))
+        return max(0, pct)
+
+    @property
     def remaining_pct(self) -> float:
         return max(0.0, min(100.0, (self.remaining_tokens / max(1, self.token_cap)) * 100.0))
 

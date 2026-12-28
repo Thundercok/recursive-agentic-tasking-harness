@@ -16,6 +16,7 @@
   --accent-subtle: #F4ECE8;
   --warning: #A65E18;
   --danger: #B43B35;
+  --ok: #2E6B4E;
   --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
 }
 
@@ -35,6 +36,7 @@
     --accent-subtle: rgba(217, 119, 87, 0.14);
     --warning: #E0A24E;
     --danger: #E06C65;
+    --ok: #6FB592;
   }
 }
 
