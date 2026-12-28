@@ -282,7 +282,7 @@ def _cmd_archived(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/recall", args=("/recall",))
 def _cmd_recall(line: str, ctx: CommandContext) -> CommandResult | None:
-    from rat.claude_chats import context_of, find_chat
+    from rat.app_chats import context_of, find_chat
 
     store = ctx.engine.store
     q = line[7:].strip()
@@ -295,10 +295,10 @@ def _cmd_recall(line: str, ctx: CommandContext) -> CommandResult | None:
         title, chat_id, where = target.title, target.chat_id, "archived"
         pkt = store.export_chat_context(ctx.cwd, chat_id)
     elif (chat := find_chat(ctx.cwd, q)) is not None:
-        title, chat_id, where = chat.title, chat.chat_id, "claude"
+        title, chat_id, where = chat.title, chat.chat_id, chat.source
         pkt = context_of(chat)
     else:
-        print(f"{C_MUTED}  no archived chat{f' matches `{q}`, and no Claude Code chat' if q else ' to recall in this project'}"
+        print(f"{C_MUTED}  no archived chat{f' matches `{q}`, and no Claude Code or Antigravity chat' if q else ' to recall in this project'}"
               f" · /search <words> looks inside them{RESET}")
         return CommandResult()
     turn_n = len(store.load_turns(ctx.cwd, chat_id=ctx.chat_id))
@@ -321,15 +321,16 @@ def _cmd_recall(line: str, ctx: CommandContext) -> CommandResult | None:
 
 @command("/search", args=("/search",))
 def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
-    """Full-text search over this project's chats, archived ones, their notes and Claude Code's chats (`--all`: every project).
+    """Full-text search over this project's chats, archived ones, their notes, and the chats in Claude Code and Antigravity (`--all`: every project).
     rat.search was written for this, but no command called it."""
+    from rat.app_chats import APPS
     from rat.search import search_history
 
     q = line[len("/search"):].strip()
     all_projects = q.startswith("--all")
     q = q[len("--all"):].strip() if all_projects else q
     if not q:
-        print(f"{C_MUTED}  usage: /search [--all] <words>   (chats, archived chats, notes and Claude Code){RESET}")
+        print(f"{C_MUTED}  usage: /search [--all] <words>   (chats, archived chats, notes, Claude Code, Antigravity){RESET}")
         return CommandResult()
     hits = search_history(ctx.engine.store, ctx.cwd, q, all_projects=all_projects, limit=10)
     if not hits:
@@ -339,13 +340,13 @@ def _cmd_search(line: str, ctx: CommandContext) -> CommandResult | None:
         where = f"turn {h.turn_index}" if h.turn_index else h.source_kind.removeprefix("ledger:")
         proj = f"{h.project_dir.name}/" if all_projects else ""
         arch = " (archived)" if h.archived else ""
-        where = f"Claude Code · {where}" if h.source_kind == "claude" else where
+        where = f"{APPS[h.source_kind]} · {where}" if h.source_kind in APPS else where
         print(f"  {C_ACCENT}{proj}{h.chat_title[:40]}{RESET} {C_MUTED}· {where}{arch} · {h.chat_id}{RESET}")
         print(f"    {visible_controls(h.snippet)}")
     tips = ["/c <chat id> opens one"] if any(
-        not h.archived and h.source_kind != "claude" and h.project_dir == ctx.cwd.resolve() for h in hits) else []
-    if (claude := next((h for h in hits if h.source_kind == "claude" and h.project_dir == ctx.cwd.resolve()), None)) is not None:
-        tips.append(f"/recall {claude.chat_id} pulls that Claude Code chat into this one")
+        not h.archived and h.source_kind not in APPS and h.project_dir == ctx.cwd.resolve() for h in hits) else []
+    if (other := next((h for h in hits if h.source_kind in APPS and h.project_dir == ctx.cwd.resolve()), None)) is not None:
+        tips.append(f"/recall {other.chat_id} pulls that {APPS[other.source_kind]} chat into this one")
     if any(h.archived for h in hits):  # /c lists only open chats, so it said "no chat matching" for these
         tips.append("/archived restores an archived one · /recall <words> pulls it into this chat")
     if any(h.project_dir != ctx.cwd.resolve() for h in hits):
