@@ -204,8 +204,8 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
         last = s.last_line or ("(no reply yet)" if s.status != "working" else (s.live_detail or "working…"))
         if s.queued_count:
             last = f"{s.queued_count} queued · {last}"
-        if link.get("status") == "waiting" and s.status != "working":
-            last = "waits its turn"
+        if s.status != "working" and link.get("status") in ("waiting", "open"):
+            last = "waits its turn" if link["status"] == "waiting" else "waits for its smaller chats"
         used = 2 + 7 + 3 + _vis_len(proj) + 3 + len(pad) + _vis_len(title) + 3
         last = _fit_plain(" ".join(last.split()), max(8, room - used))
         items.append((

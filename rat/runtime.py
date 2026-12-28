@@ -573,13 +573,15 @@ class ExecutionManager:
             self.submit(project, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
 
     def _note_child(self, project: Path, link: dict, how: str) -> None:
-        job = " ".join(str(link["task"]).split())[:60]
+        from rat.children import name_of
+
+        job = name_of(str(link["task"]))[:60]
         tail = " · ^O to watch" if how == "started" else ""
         self.event_queue.put(ChatNote(session_key(project, link["parent"]), f"↳ {how}: {job}{tail}"))
 
     def _note_lost(self, project: Path, chat_id: str, link: dict) -> None:
         """A child marked running that nothing runs, twice in a row, was lost with its process."""
-        from rat import subchat
+        from rat import children, subchat
 
         skey = session_key(project, chat_id)
         if self.is_running(skey) or self.sessions.has_queued(skey):
@@ -588,7 +590,7 @@ class ExecutionManager:
             self._missing_children.add(skey)
         else:
             self._missing_children.discard(skey)
-            link.update(status="failed", card=subchat.result_card(chat_id, link["task"].splitlines()[0][:60],
+            link.update(status="failed", card=subchat.result_card(chat_id, children.name_of(link["task"])[:60],
                                                                   "stopped without a result", False))
 
     def start_job_delivery(self) -> None:

@@ -55,6 +55,13 @@ def by_agent(link: dict | None) -> bool:
     return bool(link and link.get("by") == "agent" and link.get("parent"))
 
 
+def name_of(task: str) -> str:
+    """'circle area' of 'circle area: Work in …': the prompt asks for a name first; without one, the job's first line."""
+    first = task.strip().splitlines()[0].strip()
+    name, colon, _ = first.partition(": ")
+    return name if colon and len(name) <= 40 and "/" not in name else first
+
+
 def _top(links: Links, chat_id: str) -> str:
     return [chat_id, *subchat.ancestors(links, chat_id)][-1]
 
@@ -92,7 +99,7 @@ def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], ow
                           "created": time.time()}
             made.append(cid)
     for cid, task in zip(made, tasks):
-        store.rename_chat(project, cid, f"↳ {task.splitlines()[0].strip()}"[:60])
+        store.rename_chat(project, cid, f"↳ {name_of(task)}"[:60])
         store.ensure_chat(project, cid)
     return made
 
@@ -157,7 +164,7 @@ def skip_over_cap(store, project: Path, links: Links) -> None:
         for cid in members:
             if links[cid]["status"] == "waiting":
                 links[cid].update(status="skipped", card=subchat.result_card(
-                    cid, links[cid]["task"].splitlines()[0][:60],
+                    cid, name_of(links[cid]["task"])[:60],
                     f"not started: the shared cap of {loop_token_budget():,} tokens is used up", False, head="skipped"))
 
 
@@ -193,7 +200,7 @@ def prompt_hint(store, project: Path, chat_id: str) -> str:
         return ""
     if len(subchat.ancestors(subchat.load_links(store, project), chat_id)) + 1 >= MAX_LEVELS:
         return ""
-    run = f"{shlex.quote(sys.executable)} -m rat.children open -- '<job>' '<job>'"
+    run = f"{shlex.quote(sys.executable)} -m rat.children open -- '<short name>: <job>' '<short name>: <job>'"
     return (
         "[SMALLER CHATS: when the task has two or more parts that can each be done and checked alone, and together they "
         f"are too much for one chat, run `{run}`, then end your turn. Each job becomes a chat of its own that knows only "
@@ -222,7 +229,7 @@ def main(args: list[str]) -> int:
     except Refused as why:
         print(f"not opened: {why}; do the work here", file=sys.stderr)
         return 1
-    print("\n".join(f"opened {cid}: {task.strip().splitlines()[0][:80]}" for cid, task in zip(made, tasks)))
+    print("\n".join(f"opened {cid}: {name_of(task)[:80]}" for cid, task in zip(made, tasks)))
     print("End your turn now; their results arrive as a new message.")
     return 0
 

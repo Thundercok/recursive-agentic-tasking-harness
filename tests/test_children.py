@@ -230,6 +230,15 @@ def test_the_command_the_agent_runs(sh: Shell, monkeypatch, tmp_path: Path, caps
     assert children.main(["open", "--", "x"]) == 1
 
 
+def test_a_child_is_called_by_the_name_its_job_starts_with(sh: Shell) -> None:
+    ids = sh.open(TOP, "circle area: Work in /private/tmp/x. Create area.py", "Work in /private/tmp/x: create b.py and " + "y" * 60,
+                  "one line\nmore")
+    assert [sh.store.get_chat_title(sh.proj, c) for c in ids] == [
+        "↳ circle area", "↳ Work in /private/tmp/x: create b.py and " + "y" * 18, "↳ one line"]
+    sh.poll()
+    assert "↳ started: circle area ·" in sh.em.event_queue.get().text
+
+
 def test_the_switcher_shows_the_family(sh: Shell) -> None:
     from rat.commands.pickers import chat_items
 
@@ -242,6 +251,10 @@ def test_the_switcher_shows_the_family(sh: Shell) -> None:
     assert at["export the PDF"] < at["read images"] < at["find images"]
     assert rows[at["read images"]].index("read images") < rows[at["find images"]].index("find images")
     assert "waits its turn" in rows[at["find images"]]
+    sh.poll()
+    sh.end(a, "opened one")
+    row = next(r for _, r in chat_items(ctx) if "read images" in r)
+    assert "waits for its smaller chats" in row
 
 
 children_now = __import__("time").time()
