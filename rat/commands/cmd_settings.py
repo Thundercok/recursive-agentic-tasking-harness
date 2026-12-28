@@ -511,7 +511,7 @@ def _cmd_help_all(line: str, ctx: CommandContext) -> CommandResult | None:
         print(f"  {C_ACCENT}{cmd:<12}{RESET} {C_MUTED}{desc}{RESET}")
     print(f"{C_MUTED}  +{len(UNLISTED)} more commands work when typed · /help <word> explains any{RESET}")
     print(f"{C_MUTED}  !<cmd>       run shell command inline · @file attaches file contents{RESET}")
-    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^X^E $EDITOR · ^J newline{RESET}")
+    print(f"{C_MUTED}  Hotkeys:     ⇧Tab mode · ^O switch (^O ^P projects) · ^R history · ^V paste a picture · ^X^E $EDITOR · ^J newline{RESET}")
     return CommandResult()
 
 
