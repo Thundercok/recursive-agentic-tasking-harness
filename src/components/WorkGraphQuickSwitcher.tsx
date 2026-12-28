@@ -106,7 +106,7 @@ export function WorkGraphQuickSwitcher({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[11vh] backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/28 px-4 pt-[11vh]"
     >
       <div className="flex w-full max-w-[560px] flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[0_18px_48px_rgba(20,20,19,0.18)]">
         {/* Search Bar */}

@@ -363,16 +363,37 @@ export function applySubsystemBrief(
   text: string,
   updatedAt: string
 ): ProjectMapPayload {
+  const exists = payload.subsystems.some((s) => s.id === subsystemId);
+  if (exists) {
+    return {
+      ...payload,
+      subsystems: payload.subsystems.map((sub) =>
+        sub.id === subsystemId
+          ? {
+              ...sub,
+              brief: text.trim(),
+              briefUpdatedAt: updatedAt,
+            }
+          : sub
+      ),
+    };
+  }
+  const [label, description] = labelForSubsystem(subsystemId);
   return {
     ...payload,
-    subsystems: payload.subsystems.map((sub) =>
-      sub.id === subsystemId
-        ? {
-            ...sub,
-            brief: text.trim(),
-            briefUpdatedAt: updatedAt,
-          }
-        : sub
-    ),
+    subsystems: [
+      ...payload.subsystems,
+      {
+        id: subsystemId,
+        label,
+        description,
+        fileCount: 0,
+        sampleFiles: [],
+        commits: [],
+        chats: [],
+        brief: text.trim(),
+        briefUpdatedAt: updatedAt,
+      },
+    ],
   };
 }

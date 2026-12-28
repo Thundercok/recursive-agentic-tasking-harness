@@ -7,7 +7,6 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import {
@@ -97,7 +96,6 @@ import {
   type ProjectMapSubsystem,
 } from '../engine/projectMap';
 import {
-  buildMergedBranchInOverlay,
   buildQuickJumpEntries,
   queueNodeBehindInOverlay,
   resolveCollisionPair,
@@ -105,14 +103,64 @@ import {
   type CollisionRef,
   type QuickJumpEntry,
 } from '../engine/workGraphQuickJump';
+import {
+  createRafTransformScheduler,
+  formatCssTransform3d,
+  normalizeWheelGesture,
+  type RafTransformScheduler,
+} from '../engine/canvasViewport';
+import {
+  applyCollapsedCanvasGroups,
+  autoGroupRepoNodesInOverlay,
+  computeCanvasGroupFrames,
+  createGroupInOverlay,
+  deleteGroupInOverlay,
+  groupIdFromProxyNodeId,
+  renameGroupInOverlay,
+  toggleGroupCollapsedInOverlay,
+} from '../engine/workGraphGroups';
+import {
+  buildConfirmedMergeInOverlay,
+  type BranchMergeStrategy,
+  type CombinedDiffSummary,
+} from '../engine/workGraphMerge';
+import {
+  CLI_EFFORTS,
+  CLI_LANES,
+  CLI_MODES,
+  filterCliCommands,
+  parseWorkGraphSlashCommand,
+  type CliEffort,
+  type CliLane,
+  type CliMode,
+  type WorkGraphCliCommandDef,
+} from '../engine/workGraphCli';
+import {
+  buildFallbackCapabilityGraph,
+  normalizeCapabilityGraphPayload,
+  type CapabilityGraphPayload,
+  type CapabilityNode,
+} from '../engine/capabilityGraph';
+import {
+  computeUnifiedGraphLayout,
+  type UnifiedCanvasLens,
+  type UnifiedGraphLayout,
+} from '../engine/unifiedGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
+import { BranchMergePanel } from './BranchMergePanel';
+import {
+  CliControlDrawer,
+  type CliDrawerTab,
+  type CliLogItem,
+} from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
+import { DomainInspectorDrawer } from './DomainInspectorDrawer';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
 import { NeedsYouTriageCard } from './NeedsYouTriageCard';
-import { ProjectMapPanel } from './ProjectMapPanel';
+import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 
 export interface ChatVitalSession {
@@ -280,10 +328,11 @@ export function WorkGraphWorkspace({
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
   const [inspectedShelvedKey, setInspectedShelvedKey] = useState<string | null>(null);
   const [activeCollision, setActiveCollision] = useState<CollisionRef | null>(null);
-  const [projectMapOpen, setProjectMapOpen] = useState(false);
-  const [focusedSubsystemId, setFocusedSubsystemId] = useState<string | null>(null);
+  const [canvasLens, setCanvasLens] = useState<UnifiedCanvasLens>('unified');
+  const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
+  const [hoveredDomainId, setHoveredDomainId] = useState<string | null>(null);
+  const [capGraphByRepo, setCapGraphByRepo] = useState<Record<string, CapabilityGraphPayload>>({});
   const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
-  const [projectMapLoading, setProjectMapLoading] = useState(false);
   const [briefLoadingId, setBriefLoadingId] = useState<string | null>(null);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
@@ -308,8 +357,20 @@ export function WorkGraphWorkspace({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [promptDraft, setPromptDraft] = useState('');
-  const [selectedAgent, setSelectedAgent] = useState<'claude' | 'agy'>('claude');
-  const [selectedMode, setSelectedMode] = useState<'build' | 'plan' | 'ask'>('build');
+  const [selectedAgent, setSelectedAgent] = useState<CliLane>('claude');
+  const [selectedMode, setSelectedMode] = useState<CliMode>('build');
+  const [selectedEffort, setSelectedEffort] = useState<CliEffort>('high');
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [pendingMergePair, setPendingMergePair] = useState<{
+    nodeAId: string;
+    nodeBId: string;
+  } | null>(null);
+  const [cliDrawerOpen, setCliDrawerOpen] = useState(false);
+  const [cliDrawerTab, setCliDrawerTab] = useState<CliDrawerTab>('session');
+  const [cliLogs, setCliLogs] = useState<CliLogItem[]>([]);
+  const [dockSlashIndex, setDockSlashIndex] = useState(0);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupTitle, setEditingGroupTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [harnessTab, setHarnessTab] = useState<'loops' | 'status' | 'history'>('loops');
   const [execCache, setExecCache] = useState<Record<string, { text: string; loading?: boolean }>>({});
@@ -319,8 +380,14 @@ export function WorkGraphWorkspace({
   const undoPastRef = useRef<WorkGraphOverlay[]>([]);
   const undoFutureRef = useRef<WorkGraphOverlay[]>([]);
 
-  // Canvas viewport transform + live drag preview coordinates
+  // Canvas viewport transform + GPU-composited rAF scheduler + live drag preview coordinates
   const [transform, setTransform] = useState<ViewportTransform>({ x: 36, y: 48, scale: 1 });
+  const transformRef = useRef<ViewportTransform>(transform);
+  transformRef.current = transform;
+  const worldLayerRef = useRef<HTMLDivElement | null>(null);
+  const rafSchedulerRef = useRef<RafTransformScheduler | null>(null);
+  const nodeDragRafRef = useRef<number | null>(null);
+  const pendingNodeDragPosRef = useRef<Record<string, NodePosition> | null>(null);
   const [cameraAnimating, setCameraAnimating] = useState(false);
   const [customChatWidthPx, setCustomChatWidthPx] = useState<number | null>(() =>
     loadSavedSplitChatWidth()
@@ -364,6 +431,39 @@ export function WorkGraphWorkspace({
   const suppressNextNodeClickRef = useRef<string | null>(null);
   const pendingCenterNodeIdRef = useRef<string | null>(null);
 
+  const applyTransformToDom = useCallback((next: ViewportTransform) => {
+    transformRef.current = next;
+    const worldEl = worldLayerRef.current;
+    if (worldEl) {
+      worldEl.style.transform = formatCssTransform3d(next);
+    }
+    const canvasEl = canvasRef.current;
+    if (canvasEl) {
+      const gridStep = Math.max(10, Math.round(22 * next.scale * 100) / 100);
+      canvasEl.style.backgroundSize = `${gridStep}px ${gridStep}px`;
+      canvasEl.style.backgroundPosition = `${next.x}px ${next.y}px`;
+    }
+  }, []);
+
+  if (!rafSchedulerRef.current) {
+    rafSchedulerRef.current = createRafTransformScheduler({
+      onFrame: (next) => applyTransformToDom(next),
+      onCommit: (next) => {
+        transformRef.current = next;
+        setTransform(next);
+      },
+      commitDebounceMs: 85,
+    });
+  }
+
+  const commitTransform = useCallback(
+    (next: ViewportTransform) => {
+      transformRef.current = next;
+      rafSchedulerRef.current?.commitNow(next);
+    },
+    []
+  );
+
   const triggerCameraAnimation = useCallback(() => {
     setCameraAnimating(true);
     if (cameraAnimTimerRef.current) window.clearTimeout(cameraAnimTimerRef.current);
@@ -382,7 +482,10 @@ export function WorkGraphWorkspace({
   }, []);
 
   useEffect(() => {
+    const scheduler = rafSchedulerRef.current;
     return () => {
+      scheduler?.cancel();
+      if (nodeDragRafRef.current !== null) window.cancelAnimationFrame(nodeDragRafRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (cameraAnimTimerRef.current) window.clearTimeout(cameraAnimTimerRef.current);
     };
@@ -658,17 +761,89 @@ export function WorkGraphWorkspace({
     [visibleRepoNodes, overlay.collapsedGroups]
   );
 
+  const activeRepoGroups = useMemo(
+    () => (overlay.groups ?? []).filter((g) => g.repoId === activeRepo.repoId),
+    [activeRepo.repoId, overlay.groups]
+  );
+
+  const groupedDisplayNodes = useMemo(
+    () => applyCollapsedCanvasGroups(collapsedView.nodes, activeRepoGroups),
+    [activeRepoGroups, collapsedView.nodes]
+  );
+
   const activeRepoHasCollapsed = Object.keys(collapsedView.stackToMembers).length > 0;
 
-  const layout = useMemo(
+  const fallbackCapabilityGraph = useMemo<CapabilityGraphPayload>(
+    () => buildFallbackCapabilityGraph(activeRepo.repoId, activeRepo.nodes),
+    [activeRepo.nodes, activeRepo.repoId]
+  );
+
+  const activeCapabilityGraph = useMemo<CapabilityGraphPayload>(() => {
+    const live = capGraphByRepo[activeRepo.repoId];
+    if (live && live.available && live.nodes.length > 0) {
+      return live;
+    }
+    return fallbackCapabilityGraph;
+  }, [activeRepo.repoId, capGraphByRepo, fallbackCapabilityGraph]);
+
+  const dagLayout = useMemo(
     () =>
       computeDagLayout(
-        collapsedView.nodes,
+        groupedDisplayNodes,
         mergedPositions,
         userEdgeKeys,
         activeBoardCouplings
       ),
-    [activeBoardCouplings, collapsedView.nodes, mergedPositions, userEdgeKeys]
+    [activeBoardCouplings, groupedDisplayNodes, mergedPositions, userEdgeKeys]
+  );
+
+  const unifiedLayout = useMemo<UnifiedGraphLayout | null>(() => {
+    if (canvasLens === 'work' || activeCapabilityGraph.nodes.length === 0) return null;
+    return computeUnifiedGraphLayout({
+      lens: canvasLens,
+      domains: activeCapabilityGraph.nodes,
+      domainEdges: activeCapabilityGraph.edges,
+      workNodes: groupedDisplayNodes,
+      customPositions: mergedPositions,
+      userEdgeKeys,
+      explicitCouplings: activeBoardCouplings,
+    });
+  }, [
+    activeBoardCouplings,
+    activeCapabilityGraph.edges,
+    activeCapabilityGraph.nodes,
+    canvasLens,
+    groupedDisplayNodes,
+    mergedPositions,
+    userEdgeKeys,
+  ]);
+
+  const layout = useMemo(
+    () =>
+      unifiedLayout
+        ? {
+            nodes: unifiedLayout.nodes,
+            edges: unifiedLayout.edges,
+            bounds: unifiedLayout.bounds,
+          }
+        : dagLayout,
+    [dagLayout, unifiedLayout]
+  );
+
+  const selectedDomain = useMemo<CapabilityNode | null>(
+    () =>
+      selectedDomainId
+        ? activeCapabilityGraph.nodes.find((d) => d.id === selectedDomainId) ?? null
+        : null,
+    [activeCapabilityGraph.nodes, selectedDomainId]
+  );
+
+  const groupFrames = useMemo(
+    () =>
+      canvasLens === 'work'
+        ? computeCanvasGroupFrames(activeRepoGroups, layout.nodes)
+        : [],
+    [activeRepoGroups, canvasLens, layout.nodes]
   );
 
   const positionedById = useMemo(
@@ -677,8 +852,8 @@ export function WorkGraphWorkspace({
   );
 
   const nodeById = useMemo(
-    () => new Map<string, WorkNode>(collapsedView.nodes.map((n) => [n.id, n])),
-    [collapsedView.nodes]
+    () => new Map<string, WorkNode>(groupedDisplayNodes.map((n) => [n.id, n])),
+    [groupedDisplayNodes]
   );
 
   const validSelectedIds = useMemo(
@@ -1035,9 +1210,9 @@ export function WorkGraphWorkspace({
         bottomInset: inspectedNodeId ? 0 : DOCK_BOTTOM_INSET,
       });
       if (animate) triggerCameraAnimation();
-      setTransform(fitted);
+      commitTransform(fitted);
     },
-    [inspectedNodeId, layout.bounds, triggerCameraAnimation]
+    [commitTransform, inspectedNodeId, layout.bounds, triggerCameraAnimation]
   );
 
   const focusOnNode = useCallback(
@@ -1057,9 +1232,57 @@ export function WorkGraphWorkspace({
         bottomInset: 0,
       });
       triggerCameraAnimation();
-      setTransform(next);
+      commitTransform(next);
     },
-    [triggerCameraAnimation]
+    [commitTransform, triggerCameraAnimation]
+  );
+
+  const unifiedLayoutRef = useRef(unifiedLayout);
+  unifiedLayoutRef.current = unifiedLayout;
+
+  const focusOnDomain = useCallback(
+    (domainId: string, customUnified = unifiedLayoutRef.current) => {
+      const el = canvasRef.current;
+      const region = customUnified?.regionById[domainId];
+      if (!el || !region) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const next = computeFocusNodeTransform({
+        nodeX: region.x,
+        nodeY: region.y,
+        nodeWidth: region.width,
+        nodeHeight: region.height,
+        viewportWidth: rect.width,
+        viewportHeight: rect.height,
+        bottomInset: 0,
+      });
+      triggerCameraAnimation();
+      commitTransform(next);
+    },
+    [commitTransform, triggerCameraAnimation]
+  );
+
+  const handleSelectDomain = useCallback(
+    (domainId: string) => {
+      setCanvasMenuOpen(false);
+      setOpenGhostAnchor(null);
+      setInspectedNodeId(null);
+      setInspectedShelvedKey(null);
+      setActiveCollision(null);
+      setPendingMergePair(null);
+      setSelectedEdgeId(null);
+      setSelectedIds([]);
+      setSelectedDomainId(domainId);
+      if (canvasLens === 'work') {
+        setCanvasLens('unified');
+      }
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          focusOnDomain(domainId, unifiedLayoutRef.current);
+        });
+      });
+    },
+    [canvasLens, focusOnDomain]
   );
 
   const centerOnNode = useCallback(
@@ -1069,7 +1292,7 @@ export function WorkGraphWorkspace({
       if (!el || !pos) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
-      const targetScale = clampScale(Math.max(transform.scale, 0.92), GRAPH_MIN_SCALE_TOUCH, 1.05);
+      const targetScale = clampScale(Math.max(transformRef.current.scale, 0.92), GRAPH_MIN_SCALE_TOUCH, 1.05);
       const next = computeCenterOnNodeTransform({
         nodeX: pos.x,
         nodeY: pos.y,
@@ -1078,12 +1301,12 @@ export function WorkGraphWorkspace({
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         scale: targetScale,
-        bottomInset: inspectedNodeId ? 0 : DOCK_BOTTOM_INSET,
+        bottomInset: inspectedNodeId || selectedDomainId ? 0 : DOCK_BOTTOM_INSET,
       });
       triggerCameraAnimation();
-      setTransform(next);
+      commitTransform(next);
     },
-    [inspectedNodeId, layout, transform.scale, triggerCameraAnimation]
+    [commitTransform, inspectedNodeId, layout, selectedDomainId, triggerCameraAnimation]
   );
 
   // Smoothly zoom onto clicked node once the wide chat/inspector layout settles, and glide back to full graph on close
@@ -1153,10 +1376,10 @@ export function WorkGraphWorkspace({
 
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => {
-      fitGraphToViewport(layout.bounds, true);
+      fitGraphToViewport(layoutRef.current.bounds, true);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [canvasViewMode]);
+  }, [canvasLens, canvasViewMode]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
@@ -1203,8 +1426,8 @@ export function WorkGraphWorkspace({
           setActiveCollision(null);
           return;
         }
-        if (projectMapOpen) {
-          setProjectMapOpen(false);
+        if (selectedDomainId) {
+          setSelectedDomainId(null);
           return;
         }
         if (inspectedShelvedKey) {
@@ -1365,7 +1588,7 @@ export function WorkGraphWorkspace({
     handleRedo,
     handleUndo,
     harnessOpen,
-    projectMapOpen,
+    selectedDomainId,
     quickSwitcherOpen,
     inspectedNodeId,
     inspectedShelvedKey,
@@ -1398,31 +1621,48 @@ export function WorkGraphWorkspace({
     [transform]
   );
 
-  // --- Canvas Pan / Zoom / Pinch Handlers ---
+  // --- Hardware-Accelerated rAF-Debounced Canvas Pan / Zoom / Pinch Handlers ---
 
-  const handleCanvasWheel = useCallback(
-    (e: ReactWheelEvent<HTMLDivElement>) => {
+  // Attach native non-passive wheel listener so preventDefault() cleanly suppresses browser pinch-zoom without passive listener warnings
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
       cancelCameraAnimation();
-      const rect = canvasRef.current?.getBoundingClientRect();
-      if (!rect) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width && !rect.height) return;
       const focal: Point2D = {
         x: e.clientX - rect.left,
         y: e.clientY - rect.top,
       };
-      const factor = e.deltaY < 0 ? 1.09 : 0.92;
-      setTransform((prev) =>
-        computeZoomAroundPoint(
-          prev,
-          prev.scale * factor,
+      const base = rafSchedulerRef.current?.getLatest() ?? transformRef.current;
+      const gesture = normalizeWheelGesture(
+        base,
+        {
+          deltaX: e.deltaX,
+          deltaY: e.deltaY,
+          deltaMode: e.deltaMode,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
           focal,
-          GRAPH_MIN_SCALE_TOUCH,
-          GRAPH_MAX_SCALE
-        )
+        },
+        {
+          minScale: GRAPH_MIN_SCALE_TOUCH,
+          maxScale: GRAPH_MAX_SCALE,
+        }
       );
-    },
-    [cancelCameraAnimation]
-  );
+      transformRef.current = gesture.nextTransform;
+      rafSchedulerRef.current?.schedule(gesture.nextTransform);
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, [cancelCameraAnimation]);
 
   const handleCanvasPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1436,11 +1676,13 @@ export function WorkGraphWorkspace({
         y: e.clientY - rect.top,
       });
 
+      const liveTransform = rafSchedulerRef.current?.getLatest() ?? transformRef.current;
+
       if (activePointersRef.current.size === 2) {
         const pts = Array.from(activePointersRef.current.values());
         panDragRef.current = null;
         pinchStartRef.current = {
-          transform,
+          transform: liveTransform,
           distance: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
           midpoint: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
         };
@@ -1452,11 +1694,11 @@ export function WorkGraphWorkspace({
         pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        startTransform: transform,
+        startTransform: liveTransform,
         moved: false,
       };
     },
-    [cancelCameraAnimation, transform]
+    [cancelCameraAnimation]
   );
 
   const handleCanvasPointerMove = useCallback(
@@ -1494,7 +1736,7 @@ export function WorkGraphWorkspace({
         return;
       }
 
-      // 2. Node dragging
+      // 2. rAF-coalesced node dragging
       if (nodeDragRef.current && nodeDragRef.current.pointerId === e.pointerId) {
         const drag = nodeDragRef.current;
         const dx = e.clientX - drag.startClientX;
@@ -1508,17 +1750,26 @@ export function WorkGraphWorkspace({
           }
         }
         if (drag.moved) {
-          setDragPreviewPos({
+          const liveScale = transformRef.current.scale || 1;
+          pendingNodeDragPosRef.current = {
             [drag.nodeId]: {
-              x: Math.round(drag.startX + dx / transform.scale),
-              y: Math.round(drag.startY + dy / transform.scale),
+              x: Math.round(drag.startX + dx / liveScale),
+              y: Math.round(drag.startY + dy / liveScale),
             },
-          });
+          };
+          if (nodeDragRafRef.current === null) {
+            nodeDragRafRef.current = window.requestAnimationFrame(() => {
+              nodeDragRafRef.current = null;
+              if (pendingNodeDragPosRef.current) {
+                setDragPreviewPos(pendingNodeDragPosRef.current);
+              }
+            });
+          }
         }
         return;
       }
 
-      // 3. Touch pinch-zoom
+      // 3. Hardware-accelerated two-finger touch pinch-zoom (coalesced via rAF)
       if (activePointersRef.current.has(e.pointerId)) {
         activePointersRef.current.set(e.pointerId, {
           x: e.clientX - rect.left,
@@ -1530,21 +1781,21 @@ export function WorkGraphWorkspace({
         const pts = Array.from(activePointersRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-        setTransform(
-          computePinchTransform({
-            startTransform: pinchStartRef.current.transform,
-            startDistance: pinchStartRef.current.distance,
-            startMidpoint: pinchStartRef.current.midpoint,
-            currentDistance: dist,
-            currentMidpoint: mid,
-            minScale: GRAPH_MIN_SCALE_TOUCH,
-            maxScale: GRAPH_MAX_SCALE,
-          })
-        );
+        const nextTransform = computePinchTransform({
+          startTransform: pinchStartRef.current.transform,
+          startDistance: pinchStartRef.current.distance,
+          startMidpoint: pinchStartRef.current.midpoint,
+          currentDistance: dist,
+          currentMidpoint: mid,
+          minScale: GRAPH_MIN_SCALE_TOUCH,
+          maxScale: GRAPH_MAX_SCALE,
+        });
+        transformRef.current = nextTransform;
+        rafSchedulerRef.current?.schedule(nextTransform);
         return;
       }
 
-      // 4. Empty canvas pan
+      // 4. Hardware-accelerated empty canvas pan (coalesced via rAF)
       if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
         const pan = panDragRef.current;
         const dx = e.clientX - pan.startClientX;
@@ -1553,22 +1804,25 @@ export function WorkGraphWorkspace({
           pan.moved = true;
         }
         if (pan.moved) {
-          setTransform({
+          const nextTransform: ViewportTransform = {
             scale: pan.startTransform.scale,
             x: Math.round(pan.startTransform.x + dx),
             y: Math.round(pan.startTransform.y + dy),
-          });
+          };
+          transformRef.current = nextTransform;
+          rafSchedulerRef.current?.schedule(nextTransform);
         }
       }
     },
-    [clientToWorld, layout.nodes, transform.scale, wireDrag]
+    [clientToWorld, layout.nodes, wireDrag]
   );
 
   const handleCanvasPointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       activePointersRef.current.delete(e.pointerId);
-      if (activePointersRef.current.size < 2) {
+      if (activePointersRef.current.size < 2 && pinchStartRef.current) {
         pinchStartRef.current = null;
+        rafSchedulerRef.current?.commitNow();
       }
 
       // Finish wire drag
@@ -1603,7 +1857,12 @@ export function WorkGraphWorkspace({
       if (nodeDragRef.current && nodeDragRef.current.pointerId === e.pointerId) {
         const drag = nodeDragRef.current;
         nodeDragRef.current = null;
-        const finalPos = dragPreviewPos[drag.nodeId];
+        if (nodeDragRafRef.current !== null) {
+          window.cancelAnimationFrame(nodeDragRafRef.current);
+          nodeDragRafRef.current = null;
+        }
+        const finalPos = pendingNodeDragPosRef.current?.[drag.nodeId] ?? dragPreviewPos[drag.nodeId];
+        pendingNodeDragPosRef.current = null;
         setDragPreviewPos({});
         if (drag.moved) {
           suppressNextNodeClickRef.current = drag.nodeId;
@@ -1630,7 +1889,9 @@ export function WorkGraphWorkspace({
       if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
         const wasClick = !panDragRef.current.moved;
         panDragRef.current = null;
-        if (wasClick) {
+        if (!wasClick) {
+          rafSchedulerRef.current?.commitNow();
+        } else {
           setSelectedIds([]);
           setInspectedNodeId(null);
           setSplitDrafts(null);
@@ -1672,6 +1933,15 @@ export function WorkGraphWorkspace({
         return;
       }
       const clicked = nodeById.get(nodeId);
+      const collapsedGroupId = groupIdFromProxyNodeId(nodeId);
+      if (collapsedGroupId) {
+        commitOverlay(
+          (prev) => toggleGroupCollapsedInOverlay(prev, collapsedGroupId),
+          'Expanded group.',
+          true
+        );
+        return;
+      }
       if (clicked?.isCollapsedStack && clicked.stackedNodeIds) {
         commitOverlay(
           (prev) => expandStackInOverlay(prev, clicked.stackedNodeIds!),
@@ -1692,6 +1962,7 @@ export function WorkGraphWorkspace({
         setSelectedIds([nodeId]);
         // Single click opens spacious focused chat (or checkpoint triage for needs_you / pinned) and zooms onto the clicked node
         setInspectedShelvedKey(null);
+        setPendingMergePair(null);
         const alreadyFocused = inspectedNodeId === nodeId;
         setInspectedNodeId(nodeId);
         setInspectorTab(
@@ -1708,6 +1979,15 @@ export function WorkGraphWorkspace({
   const handleNodeDoubleClick = useCallback(
     (e: React.MouseEvent, nodeId: string) => {
       e.stopPropagation();
+      const collapsedGroupId = groupIdFromProxyNodeId(nodeId);
+      if (collapsedGroupId) {
+        commitOverlay(
+          (prev) => toggleGroupCollapsedInOverlay(prev, collapsedGroupId),
+          'Expanded group.',
+          true
+        );
+        return;
+      }
       const clicked = nodeById.get(nodeId);
       if (clicked?.isCollapsedStack && clicked.stackedNodeIds) {
         commitOverlay(
@@ -1794,16 +2074,17 @@ export function WorkGraphWorkspace({
     const el = canvasRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    setTransform((prev) =>
+    const base = rafSchedulerRef.current?.getLatest() ?? transformRef.current;
+    commitTransform(
       computeZoomAroundPoint(
-        prev,
+        base,
         1.0,
         { x: rect.width / 2, y: (rect.height - DOCK_BOTTOM_INSET) / 2 },
         GRAPH_MIN_SCALE_TOUCH,
         GRAPH_MAX_SCALE
       )
     );
-  }, []);
+  }, [commitTransform]);
 
   // --- Dock Submission (Spawn Child / Fork / Merge / Root / Resolve needs_you) ---
 
@@ -1873,9 +2154,19 @@ export function WorkGraphWorkspace({
     ]
   );
 
+  const runSlashRef = useRef<(cmd: string) => Promise<void> | void>(() => {});
+  const dockSlashSuggestionsRef = useRef<WorkGraphCliCommandDef[]>([]);
+
   const handleSubmitDock = useCallback(() => {
     const raw = promptDraft.trim();
     if (!raw) return;
+
+    // Intercept RAT CLI slash commands (/build, /plan, /effort, /agent, /race, /group, /autogroup, /merge, /quota, /diet, /lean, /doctor, /handoff, /trim, /undo, etc.)
+    if (raw.startsWith('/')) {
+      setPromptDraft('');
+      void runSlashRef.current(raw);
+      return;
+    }
 
     // Answering a selected needs_you node resolves it in place without spawning clutter
     if (singleSelectedNeedsYou) {
@@ -2114,6 +2405,11 @@ export function WorkGraphWorkspace({
     (node: WorkNode) => {
       const msg = deepChatDraft.trim();
       if (!msg) return;
+      if (msg.startsWith('/')) {
+        setDeepChatDraft('');
+        void runSlashRef.current(msg);
+        return;
+      }
       const sender = onSendNodeChat ?? onAnswerWorkStep;
       const convId = sender(node, msg);
       commitOverlay(
@@ -2289,6 +2585,33 @@ export function WorkGraphWorkspace({
 
   const handleDockKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+      const suggestions = dockSlashSuggestionsRef.current;
+      if (promptDraft.startsWith('/') && suggestions.length > 0 && !e.nativeEvent.isComposing) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setDockSlashIndex((idx) => (idx + 1) % suggestions.length);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setDockSlashIndex((idx) => (idx - 1 + suggestions.length) % suggestions.length);
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const picked = suggestions[Math.min(dockSlashIndex, suggestions.length - 1)];
+          if (picked) {
+            const needsArg = picked.usage.includes('<') || picked.usage.includes('[');
+            setPromptDraft(needsArg ? `/${picked.name} ` : `/${picked.name}`);
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPromptDraft('');
+          return;
+        }
+      }
       if (e.key === 'Enter' && e.altKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         handlePinNote();
@@ -2299,7 +2622,7 @@ export function WorkGraphWorkspace({
         handleSubmitDock();
       }
     },
-    [handlePinNote, handleSubmitDock]
+    [dockSlashIndex, handlePinNote, handleSubmitDock, promptDraft]
   );
 
   // --- Rail Selection Handlers ---
@@ -2466,22 +2789,631 @@ export function WorkGraphWorkspace({
     return promptDraft.replace(/\r\n/g, '\n').trim().split('\n').length;
   }, [promptDraft]);
 
-  // Load live `rat status` / `rat history` via existing allowlisted /api/rat/exec
-  const loadExecTab = useCallback(async (cmd: 'status' | 'history') => {
+  // Load live `rat status` / `rat history` via existing allowlisted /api/rat/exec (argv array format)
+  const loadExecTab = useCallback(async (cmd: 'status' | 'history' | 'vitals' | 'efficiency') => {
     setExecCache((prev) => ({ ...prev, [cmd]: { text: prev[cmd]?.text ?? '', loading: true } }));
     try {
       const res = await apiFetch('/api/rat/exec', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: cmd, args: cmd === 'history' ? ['--limit', '8'] : [] }),
+        body: JSON.stringify({ argv: cmd === 'history' ? ['history', '--limit', '8'] : [cmd] }),
       });
-      const data = (await res.json()) as { ok?: boolean; stdout?: string; stderr?: string; error?: string };
-      const text = (data.stdout || data.stderr || data.error || 'No output').trim();
+      const data = (await res.json()) as {
+        ok?: boolean;
+        stdout?: string;
+        stderr?: string;
+        error?: string;
+        envelope?: { stdout?: string; stderr?: string; summary?: string };
+      };
+      const text = (
+        data.envelope?.stdout ||
+        data.stdout ||
+        data.envelope?.stderr ||
+        data.stderr ||
+        data.error ||
+        'No output'
+      ).trim();
       setExecCache((prev) => ({ ...prev, [cmd]: { text, loading: false } }));
+      return { ok: Boolean(data.ok !== false), text };
     } catch {
-      setExecCache((prev) => ({ ...prev, [cmd]: { text: 'Failed to reach RAT core.', loading: false } }));
+      const fallback = 'Failed to reach RAT core.';
+      setExecCache((prev) => ({ ...prev, [cmd]: { text: fallback, loading: false } }));
+      return { ok: false, text: fallback };
     }
   }, []);
+
+  // --- Visual Grouping, 2-into-1 Branch Merge, Race, and Full CLI Slash Dispatcher ---
+
+  const appendCliLog = useCallback((command: string, summary: string, output: string, ok = true) => {
+    const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setCliLogs((prev) => [
+      {
+        id: `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        command,
+        summary,
+        output,
+        ok,
+        at,
+      },
+      ...prev.slice(0, 39),
+    ]);
+  }, []);
+
+  const handleGroupSelectedNodes = useCallback(
+    (customTitle?: string) => {
+      const eligibleIds = validSelectedIds.filter((id) => !groupIdFromProxyNodeId(id));
+      if (eligibleIds.length < 2) {
+        showToast('Shift+Click 2 or more nodes to group them.');
+        return;
+      }
+      const res = createGroupInOverlay(overlay, activeRepo.repoId, eligibleIds, {
+        title: customTitle,
+        repoNodes: activeRepo.nodes,
+      });
+      if (!res.group) return;
+      commitOverlay(() => res.overlay, `Grouped ${eligibleIds.length} nodes into "${res.group!.title}".`, true);
+    },
+    [activeRepo.nodes, activeRepo.repoId, commitOverlay, overlay, showToast, validSelectedIds]
+  );
+
+  const handleAutoGroupRepo = useCallback(() => {
+    const res = autoGroupRepoNodesInOverlay(overlay, activeRepo.repoId, visibleRepoNodes);
+    if (res.createdGroups.length === 0) {
+      showToast('No ungrouped node clusters found to auto-group.');
+      return;
+    }
+    commitOverlay(
+      () => res.overlay,
+      `Auto-grouped into ${res.createdGroups.length} cluster${res.createdGroups.length === 1 ? '' : 's'}.`,
+      true
+    );
+    setCanvasLens('work');
+  }, [activeRepo.repoId, commitOverlay, overlay, showToast, visibleRepoNodes]);
+
+  const handleOpenBranchMerge = useCallback(
+    (nodeAId: string, nodeBId: string) => {
+      if (nodeAId === nodeBId) return;
+      setCanvasMenuOpen(false);
+      setOpenGhostAnchor(null);
+      setInspectedNodeId(null);
+      setInspectedShelvedKey(null);
+      setActiveCollision(null);
+      setSelectedDomainId(null);
+      setSelectedEdgeId(null);
+      setSelectedIds([nodeAId, nodeBId]);
+      setPendingMergePair({ nodeAId, nodeBId });
+    },
+    []
+  );
+
+  const resolvedPendingMerge = useMemo(() => {
+    if (!pendingMergePair) return null;
+    const nodeA = activeRepo.nodes.find((n) => n.id === pendingMergePair.nodeAId);
+    const nodeB = activeRepo.nodes.find((n) => n.id === pendingMergePair.nodeBId);
+    if (!nodeA || !nodeB) return null;
+    return { nodeA, nodeB };
+  }, [activeRepo.nodes, pendingMergePair]);
+
+  const handleConfirmBranchMerge = useCallback(
+    (payload: {
+      summary: CombinedDiffSummary;
+      title: string;
+      strategy: BranchMergeStrategy;
+      note: string;
+    }) => {
+      let createdNodeId: string | null = null;
+      commitOverlay(
+        (prev) => {
+          const res = buildConfirmedMergeInOverlay({
+            overlay: prev,
+            repoId: activeRepo.repoId,
+            summary: payload.summary,
+            title: payload.title,
+            strategy: payload.strategy,
+            note: payload.note,
+          });
+          createdNodeId = res.mergedNode.id;
+          return res.overlay;
+        },
+        `Merged 2 branches → "${payload.title}" (${payload.summary.totalFiles} files).`,
+        true
+      );
+      setPendingMergePair(null);
+      if (createdNodeId) {
+        const targetId = createdNodeId;
+        setSelectedIds([targetId]);
+        setInspectedNodeId(targetId);
+        setInspectorTab('chat');
+        window.requestAnimationFrame(() => focusOnNode(targetId));
+      }
+    },
+    [activeRepo.repoId, commitOverlay, focusOnNode]
+  );
+
+  const handleLaunchRace = useCallback(
+    (laneA: CliLane, laneB: CliLane, prompt: string) => {
+      const cleanPrompt = prompt.trim();
+      if (!cleanPrompt) return;
+      const parentNodes = selectedNodes.filter((n) => !n.isCollapsedStack);
+      const parentIds = parentNodes.map((p) => p.id);
+      const baseTitle = deriveCleanNodeTitle(cleanPrompt);
+      const lanes: CliLane[] = [laneA, laneB];
+      const createdIds: string[] = [];
+
+      const raceNodes: WorkNode[] = lanes.map((lane, idx) => {
+        const title = `${baseTitle} [${lane}]`;
+        const handoffPrompt = buildWorkNodeHandoffPrompt({
+          repoId: activeRepo.repoId,
+          prompt: `[race:${lane} · mode:${selectedMode} · effort:${selectedEffort}] ${cleanPrompt}`,
+          parents: parentNodes,
+        });
+        const convId = onDispatchWorkStep({
+          repoId: activeRepo.repoId,
+          title,
+          prompt: handoffPrompt,
+          agent: lane,
+        });
+        const newId = `race-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+        createdIds.push(newId);
+        return {
+          id: newId,
+          repoId: activeRepo.repoId,
+          parentIds,
+          title,
+          summary: `Racing ${lane} vs ${lanes[1 - idx]} — ${deriveDistilledSummary(cleanPrompt) || cleanPrompt}`,
+          status: 'running',
+          step: 'do',
+          agent: lane,
+          files: [],
+          rawInput: cleanPrompt,
+          rawLog: [{ id: `lg-${newId}`, role: 'user', content: handoffPrompt }],
+          conversationId: convId,
+          updatedMinutesAgo: 0,
+          createdOrder: activeRepo.nodes.length + idx + 1,
+        };
+      });
+
+      commitOverlay(
+        (prev) => {
+          let next = prev;
+          for (const node of raceNodes) {
+            next = addWorkNodeInOverlay(next, node);
+          }
+          const grp = createGroupInOverlay(next, activeRepo.repoId, createdIds, {
+            title: `Race: ${laneA} vs ${laneB}`,
+            tone: 'amber',
+            repoNodes: [...activeRepo.nodes, ...raceNodes],
+          });
+          return grp.overlay;
+        },
+        `Started /race (${laneA} vs ${laneB}) — 2 sibling branches spawned.`,
+        true
+      );
+      setSelectedIds(createdIds);
+      setCliDrawerOpen(false);
+      appendCliLog(`/race ${laneA} ${laneB}`, `Spawned 2 parallel branches`, raceNodes.map((n) => `- ${n.title}`).join('\n'));
+    },
+    [
+      activeRepo.nodes,
+      activeRepo.repoId,
+      appendCliLog,
+      commitOverlay,
+      onDispatchWorkStep,
+      selectedEffort,
+      selectedMode,
+      selectedNodes,
+    ]
+  );
+
+  const handleRunSlashCommand = useCallback(
+    async (rawInput: string) => {
+      const parsed = parseWorkGraphSlashCommand(rawInput);
+      if (!parsed) return;
+      const { command, args, rawArg } = parsed;
+      const focusedNode = inspectedNode ?? (selectedNodes.length === 1 ? selectedNodes[0] : null);
+
+      // 1. Modes: /build /plan /architect /ask
+      if ((CLI_MODES as readonly string[]).includes(command)) {
+        const nextMode = command as CliMode;
+        setSelectedMode(nextMode);
+        appendCliLog(`/${command}`, `Switched mode to /${nextMode}`, `mode = ${nextMode}`);
+        showToast(`Mode set to /${nextMode}.`);
+        return;
+      }
+
+      // 2. Effort: /effort <level>
+      if (command === 'effort') {
+        const target = (args[0] || '').toLowerCase();
+        if ((CLI_EFFORTS as readonly string[]).includes(target)) {
+          setSelectedEffort(target as CliEffort);
+          appendCliLog(rawInput, `Effort set to ${target}`, `effort = ${target}`);
+          showToast(`Reasoning effort: ${target}.`);
+        } else {
+          setCliDrawerTab('routing');
+          setCliDrawerOpen(true);
+          appendCliLog(rawInput, `Current effort: ${selectedEffort}`, `Valid levels: ${CLI_EFFORTS.join(', ')}`);
+        }
+        return;
+      }
+
+      // 3. Agent / Lane: /agent <lane>
+      if (command === 'agent') {
+        const target = (args[0] || '').toLowerCase();
+        if ((CLI_LANES as readonly string[]).includes(target)) {
+          setSelectedAgent(target as CliLane);
+          appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
+          showToast(`Execution lane: ${target}.`);
+        } else {
+          setCliDrawerTab('routing');
+          setCliDrawerOpen(true);
+          appendCliLog(rawInput, `Current lane: ${selectedAgent}`, `Available lanes: ${CLI_LANES.join(', ')}`);
+        }
+        return;
+      }
+
+      // 4. Model pin: /model [slug]
+      if (command === 'model') {
+        if (rawArg) {
+          const nextModel = rawArg === 'auto' || rawArg === 'clear' ? '' : rawArg;
+          setSelectedModel(nextModel);
+          appendCliLog(rawInput, nextModel ? `Pinned model: ${nextModel}` : 'Reset model to auto', `model = ${nextModel || 'auto'}`);
+          showToast(nextModel ? `Pinned model ${nextModel}.` : 'Model reset to auto.');
+        } else {
+          setCliDrawerTab('routing');
+          setCliDrawerOpen(true);
+        }
+        return;
+      }
+
+      // 5. Race: /race <lane1> <lane2> <prompt>
+      if (command === 'race') {
+        const l1 = (args[0] || '').toLowerCase();
+        const l2 = (args[1] || '').toLowerCase();
+        const raceBody = args.slice(2).join(' ').trim();
+        if (
+          (CLI_LANES as readonly string[]).includes(l1) &&
+          (CLI_LANES as readonly string[]).includes(l2) &&
+          raceBody
+        ) {
+          handleLaunchRace(l1 as CliLane, l2 as CliLane, raceBody);
+        } else {
+          setCliDrawerTab('routing');
+          setCliDrawerOpen(true);
+          showToast('Pick 2 lanes & prompt in Routing & Race.');
+        }
+        return;
+      }
+
+      // 6. Graph commands: /group, /autogroup, /merge, /branch, /rewind
+      if (command === 'group') {
+        handleGroupSelectedNodes(rawArg || undefined);
+        appendCliLog(rawInput, 'Grouped selected nodes', rawArg || 'Auto-titled group');
+        return;
+      }
+      if (command === 'autogroup') {
+        handleAutoGroupRepo();
+        appendCliLog('/autogroup', 'Auto-grouped active repo nodes', 'Clustered by subsystem & lifecycle');
+        return;
+      }
+      if (command === 'merge') {
+        if (selectedNodes.length >= 2) {
+          handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id);
+          appendCliLog('/merge', `Opened 2→1 merge for "${selectedNodes[0].title}" + "${selectedNodes[1].title}"`, '');
+        } else {
+          showToast('Shift+Click 2 branches first, then run /merge.');
+        }
+        return;
+      }
+      if (command === 'branch') {
+        const title = rawArg || `Branch from ${focusedNode?.title || activeRepo.repoId}`;
+        const newId = `branch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+        const branchNode: WorkNode = {
+          id: newId,
+          repoId: activeRepo.repoId,
+          parentIds: focusedNode ? [focusedNode.id] : [],
+          title: deriveCleanNodeTitle(title),
+          summary: `Branched via /branch${focusedNode ? ` from "${focusedNode.title}"` : ''}.`,
+          status: 'queued',
+          step: 'do',
+          agent: selectedAgent,
+          files: [],
+          updatedMinutesAgo: 0,
+          createdOrder: activeRepo.nodes.length + 1,
+        };
+        commitOverlay((prev) => addWorkNodeInOverlay(prev, branchNode), `Branched "${branchNode.title}".`, true);
+        setSelectedIds([newId]);
+        appendCliLog(rawInput, `Created branch "${branchNode.title}"`, '');
+        return;
+      }
+      if (command === 'rewind') {
+        const prevOverlay = undoPastRef.current.pop();
+        if (prevOverlay) {
+          undoFutureRef.current.push(overlay);
+          setOverlay(prevOverlay);
+          onChangeOverlay(prevOverlay);
+          showToast('Rewound last canvas edit.');
+          appendCliLog('/rewind', 'Rewound last canvas edit', '');
+        } else {
+          showToast('Nothing to rewind.');
+        }
+        return;
+      }
+
+      // 7. Node-scoped actions: /retry, /steer, /queue, /diff, /rename, /shelve, /unarchive, /pin
+      if (command === 'retry') {
+        if (!focusedNode) {
+          showToast('Select a node to retry.');
+          return;
+        }
+        const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
+        const sender = onSendNodeChat ?? onAnswerWorkStep;
+        const convId = sender(focusedNode, retryMsg);
+        commitOverlay(
+          (prev) =>
+            patchWorkNodeInOverlay(prev, focusedNode.id, {
+              status: 'running',
+              step: 'do',
+              needsYouQuestion: null,
+              conversationId: focusedNode.conversationId ?? convId,
+              updatedMinutesAgo: 0,
+            }),
+          `Retrying "${focusedNode.title}".`,
+          true
+        );
+        appendCliLog('/retry', `Retried "${focusedNode.title}"`, retryMsg);
+        return;
+      }
+      if (command === 'steer') {
+        if (!focusedNode || !rawArg) {
+          showToast('Select a node and provide steering text: /steer <instruction>');
+          return;
+        }
+        const sender = onSendNodeChat ?? onAnswerWorkStep;
+        sender(focusedNode, `[STEER] ${rawArg}`);
+        showToast(`Steered "${focusedNode.title}".`);
+        appendCliLog(rawInput, `Sent steering instruction to "${focusedNode.title}"`, rawArg);
+        return;
+      }
+      if (command === 'queue') {
+        if (!focusedNode || !rawArg) {
+          showToast('Select a node and provide follow-up text: /queue <prompt>');
+          return;
+        }
+        const newId = `queued-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+        const queuedNode: WorkNode = {
+          id: newId,
+          repoId: activeRepo.repoId,
+          parentIds: [focusedNode.id],
+          title: deriveCleanNodeTitle(rawArg),
+          summary: `Queued behind "${focusedNode.title}": ${deriveDistilledSummary(rawArg) || rawArg}`,
+          status: 'queued',
+          step: 'do',
+          agent: selectedAgent,
+          files: [],
+          rawInput: rawArg,
+          updatedMinutesAgo: 0,
+          createdOrder: activeRepo.nodes.length + 1,
+        };
+        commitOverlay((prev) => addWorkNodeInOverlay(prev, queuedNode), `Queued "${queuedNode.title}" behind "${focusedNode.title}".`, true);
+        setSelectedIds([newId]);
+        appendCliLog(rawInput, `Queued behind "${focusedNode.title}"`, rawArg);
+        return;
+      }
+      if (command === 'diff') {
+        if (focusedNode) {
+          setInspectedNodeId(focusedNode.id);
+          setInspectorTab('checkpoint');
+          showToast(`Opened diffs for "${focusedNode.title}".`);
+        } else {
+          showToast('Select a node to inspect its diff.');
+        }
+        return;
+      }
+      if (command === 'rename') {
+        if (!rawArg) {
+          showToast('Usage: /rename <new title>');
+          return;
+        }
+        if (focusedNode) {
+          commitOverlay(
+            (prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { title: rawArg }),
+            `Renamed to "${rawArg}".`,
+            true
+          );
+        }
+        try {
+          await apiFetch('/api/rat/cli-action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'rename', title: rawArg }),
+          });
+        } catch {
+          // Local rename already committed
+        }
+        appendCliLog(rawInput, `Renamed to "${rawArg}"`, '');
+        return;
+      }
+      if (command === 'shelve') {
+        if (focusedNode) {
+          handleShelveNode(focusedNode);
+          appendCliLog('/shelve', `Shelved "${focusedNode.title}"`, '');
+        } else {
+          showToast('Select a node to shelve.');
+        }
+        return;
+      }
+      if (command === 'unarchive') {
+        setOpenGhostAnchor('repo');
+        appendCliLog('/unarchive', 'Opened shelved items drawer', '');
+        return;
+      }
+      if (command === 'pin') {
+        if (focusedNode) {
+          commitOverlay(
+            (prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { status: 'pinned', step: 'you' }),
+            `Pinned "${focusedNode.title}".`,
+            true
+          );
+          appendCliLog('/pin', `Pinned "${focusedNode.title}"`, '');
+        } else {
+          showToast('Select a node to pin.');
+        }
+        return;
+      }
+      if (command === 'cancel') {
+        showToast('Cancelled active prompt draft.');
+        appendCliLog('/cancel', 'Cancellation signal noted', 'Stopped pending draft/selection');
+        return;
+      }
+      if (command === 'projects') {
+        const list = workspace.repos.map((r) => `${r.repoId} (${r.nodes.length} nodes)`).join('\n');
+        appendCliLog('/projects', `${workspace.repos.length} repositories discovered`, list);
+        setCliDrawerTab('console');
+        setCliDrawerOpen(true);
+        return;
+      }
+      if (command === 'help') {
+        setCliDrawerTab('console');
+        setCliDrawerOpen(true);
+        return;
+      }
+
+      // 8. Handoff / Compact / Trim / Undo -> real /api/rat-core/* endpoints
+      if (command === 'handoff' || command === 'compact') {
+        try {
+          const res = await apiFetch('/api/rat-core/handoff', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string; tokens_saved?: number };
+          const msg = data.summary || data.error || 'Handoff brief generated.';
+          appendCliLog(`/${command}`, msg, JSON.stringify(data, null, 2), Boolean(res.ok));
+          showToast(msg);
+        } catch {
+          if (focusedNode) {
+            void handleSmartHandoff(focusedNode);
+          } else {
+            showToast('Handoff prepared locally.');
+          }
+        }
+        return;
+      }
+      if (command === 'trim') {
+        try {
+          const res = await apiFetch('/api/rat-core/trim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string };
+          const msg = data.summary || data.error || 'Trimmed bloated turns.';
+          appendCliLog('/trim', msg, JSON.stringify(data, null, 2), Boolean(res.ok));
+          showToast(msg);
+        } catch {
+          showToast('Trim failed — RAT backend offline.');
+        }
+        return;
+      }
+      if (command === 'undo') {
+        const applyNow = args[0]?.toLowerCase() === 'apply';
+        try {
+          const res = await apiFetch('/api/rat-core/undo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apply: applyNow }),
+          });
+          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string; can_undo?: boolean };
+          const msg = data.summary || data.error || (applyNow ? 'Applied reverse patch.' : 'Undo dry-run checked.');
+          appendCliLog(rawInput, msg, JSON.stringify(data, null, 2), Boolean(res.ok));
+          setCliDrawerTab('console');
+          setCliDrawerOpen(true);
+          showToast(msg);
+        } catch {
+          showToast('Undo check unavailable while RAT backend is offline.');
+        }
+        return;
+      }
+
+      // 9. Read-only /api/rat/exec subcommands
+      if (command === 'status' || command === 'vitals' || command === 'efficiency' || command === 'history') {
+        const res = await loadExecTab(command);
+        appendCliLog(`/${command}`, `rat ${command}`, res.text, res.ok);
+        setCliDrawerTab('console');
+        setCliDrawerOpen(true);
+        return;
+      }
+
+      // 10. Backend CLI Parity Actions: /lean, /diet, /assist, /budget, /health, /quota, /cost, /router, /ladder, /ps, /skills, /env, /check
+      const mappedAction =
+        command === 'health' ? 'doctor' : command === 'ps' ? 'jobs' : command;
+      const boolValue =
+        args[0]?.toLowerCase() === 'on'
+          ? true
+          : args[0]?.toLowerCase() === 'off'
+            ? false
+            : null;
+      const numericBudget =
+        mappedAction === 'budget' && args[0] !== undefined ? Number(args[0]) : undefined;
+
+      try {
+        const res = await apiFetch('/api/rat/cli-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: mappedAction,
+            value: mappedAction === 'budget' ? numericBudget : boolValue,
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; summary?: string; output?: string; error?: string };
+        const summary = data.summary || data.error || `/${command} complete`;
+        appendCliLog(rawInput, summary, data.output || summary, Boolean(data.ok !== false));
+        showToast(summary);
+        if (['quota', 'cost', 'router', 'ladder', 'doctor', 'jobs', 'skills', 'env', 'check'].includes(mappedAction)) {
+          setCliDrawerTab('console');
+          setCliDrawerOpen(true);
+        }
+      } catch {
+        appendCliLog(rawInput, `Unknown or offline CLI command: /${command}`, 'Open CLI Console for available commands.', false);
+        showToast(`Could not run /${command}.`);
+      }
+    },
+    [
+      activeRepo.nodes.length,
+      activeRepo.repoId,
+      appendCliLog,
+      commitOverlay,
+      handleAutoGroupRepo,
+      handleGroupSelectedNodes,
+      handleLaunchRace,
+      handleOpenBranchMerge,
+      handleShelveNode,
+      handleSmartHandoff,
+      inspectedNode,
+      loadExecTab,
+      onAnswerWorkStep,
+      onChangeOverlay,
+      onSendNodeChat,
+      overlay,
+      selectedAgent,
+      selectedEffort,
+      selectedNodes,
+      showToast,
+      workspace.repos,
+    ]
+  );
+
+  const dockSlashSuggestions = useMemo<WorkGraphCliCommandDef[]>(() => {
+    if (!promptDraft.startsWith('/')) return [];
+    return filterCliCommands(promptDraft, 9);
+  }, [promptDraft]);
+
+  runSlashRef.current = handleRunSlashCommand;
+  dockSlashSuggestionsRef.current = dockSlashSuggestions;
+
+  useEffect(() => {
+    setDockSlashIndex(0);
+  }, [promptDraft]);
 
   const searchResults = useMemo(
     () =>
@@ -2495,11 +3427,12 @@ export function WorkGraphWorkspace({
     [archiveState, effectiveArchiveEntries, overlay, searchQuery, workspace]
   );
 
-  // Keep right pane mutually exclusive: opening a node inspector closes Collision Resolver & Project Map
+  // Keep right pane mutually exclusive: opening a node inspector closes Collision Resolver, Merge Panel & Domain Inspector
   useEffect(() => {
     if (inspectedNodeId) {
       setActiveCollision(null);
-      setProjectMapOpen(false);
+      setPendingMergePair(null);
+      setSelectedDomainId(null);
     }
   }, [inspectedNodeId]);
 
@@ -2513,7 +3446,8 @@ export function WorkGraphWorkspace({
     } else {
       setActiveCollision(null);
     }
-    setFocusedSubsystemId(null);
+    setSelectedDomainId(null);
+    setHoveredDomainId(null);
   }, [activeRepo.repoId]);
 
   const resolvedCollisionPair = useMemo<CollisionPair | null>(() => {
@@ -2538,13 +3472,41 @@ export function WorkGraphWorkspace({
   const projectMapCacheRef = useRef<Record<string, ProjectMapPayload>>({});
   projectMapCacheRef.current = projectMapByRepo;
 
+  const capGraphInFlightRef = useRef<Set<string>>(new Set());
+  const capGraphCacheRef = useRef<Record<string, CapabilityGraphPayload>>({});
+  capGraphCacheRef.current = capGraphByRepo;
+
+  const fetchCapabilityGraph = useCallback(
+    async (repoId: string, force = false) => {
+      if (!liveAvailable || !repoId) return;
+      if (capGraphInFlightRef.current.has(repoId)) return;
+      if (!force && capGraphCacheRef.current[repoId]) return;
+      capGraphInFlightRef.current.add(repoId);
+      try {
+        const res = await apiFetch(
+          `/api/rat/capability-graph?project=${encodeURIComponent(repoId)}`
+        );
+        if (!res.ok) return;
+        const data: unknown = await res.json();
+        const normalized = normalizeCapabilityGraphPayload(data);
+        if (normalized && normalized.nodes.length > 0) {
+          setCapGraphByRepo((prev) => ({ ...prev, [repoId]: normalized }));
+        }
+      } catch {
+        // Offline / sample fallback stays active seamlessly
+      } finally {
+        capGraphInFlightRef.current.delete(repoId);
+      }
+    },
+    [liveAvailable]
+  );
+
   const fetchProjectMap = useCallback(
     async (repoId: string, force = false) => {
       if (!liveAvailable) return;
       if (projectMapInFlightRef.current.has(repoId)) return;
       if (!force && projectMapCacheRef.current[repoId]) return;
       projectMapInFlightRef.current.add(repoId);
-      setProjectMapLoading(true);
       try {
         const res = await apiFetch(
           `/api/rat/project-map?project=${encodeURIComponent(repoId)}`
@@ -2559,18 +3521,23 @@ export function WorkGraphWorkspace({
         // Offline / sample fallback stays active seamlessly
       } finally {
         projectMapInFlightRef.current.delete(repoId);
-        setProjectMapLoading(false);
       }
     },
     [liveAvailable]
   );
 
-  // Zero-token Project Map scan only when user opens Project Map or Quick Switcher in live mode
+  // Zero-token live architectural capability graph fetch on repo switch (ref-cached, 0 polling)
   useEffect(() => {
     if (!liveAvailable) return;
-    if (!projectMapOpen && !quickSwitcherOpen) return;
+    void fetchCapabilityGraph(activeRepo.repoId, false);
+  }, [activeRepo.repoId, fetchCapabilityGraph, liveAvailable]);
+
+  // Zero-token Project Map brief cache fetch when inspecting a domain or opening Quick Switcher
+  useEffect(() => {
+    if (!liveAvailable) return;
+    if (!selectedDomainId && !quickSwitcherOpen) return;
     void fetchProjectMap(activeRepo.repoId, false);
-  }, [activeRepo.repoId, fetchProjectMap, liveAvailable, projectMapOpen, quickSwitcherOpen]);
+  }, [activeRepo.repoId, fetchProjectMap, liveAvailable, quickSwitcherOpen, selectedDomainId]);
 
   const handleGenerateSubsystemBrief = useCallback(
     async (sub: ProjectMapSubsystem) => {
@@ -2629,7 +3596,7 @@ export function WorkGraphWorkspace({
       setOpenGhostAnchor(null);
       setInspectedNodeId(null);
       setInspectedShelvedKey(null);
-      setProjectMapOpen(false);
+      setSelectedDomainId(null);
       setSelectedEdgeId(null);
       setSelectedIds([ref.fromId, ref.toId]);
       setActiveCollision(ref);
@@ -2658,32 +3625,10 @@ export function WorkGraphWorkspace({
 
   const handleMergeCollisionBranches = useCallback(
     (pair: CollisionPair) => {
-      let createdNodeId: string | null = null;
-      commitOverlay(
-        (prev) => {
-          const res = buildMergedBranchInOverlay(
-            prev,
-            activeRepo.repoId,
-            pair.nodeA,
-            pair.nodeB,
-            pair.sharedFiles
-          );
-          createdNodeId = res.mergedNode.id;
-          return res.overlay;
-        },
-        `Created merged branch for ${pair.primaryFile}.`,
-        true
-      );
-      setActiveCollision(null);
-      if (createdNodeId) {
-        const targetId = createdNodeId;
-        setSelectedIds([targetId]);
-        setInspectedNodeId(targetId);
-        setInspectorTab('chat');
-        window.requestAnimationFrame(() => focusOnNode(targetId));
-      }
+      // Open explicit 2-into-1 branch merge confirmation with combined diff summary
+      handleOpenBranchMerge(pair.nodeA.id, pair.nodeB.id);
     },
-    [activeRepo.repoId, commitOverlay, focusOnNode]
+    [handleOpenBranchMerge]
   );
 
   const quickJumpEntries = useMemo(
@@ -2716,18 +3661,19 @@ export function WorkGraphWorkspace({
       }
 
       if (entry.kind === 'subsystem') {
-        setInspectedNodeId(null);
-        setInspectedShelvedKey(null);
-        setActiveCollision(null);
-        setFocusedSubsystemId(entry.subsystemId ?? null);
-        setProjectMapOpen(true);
+        const matchedDomain =
+          activeCapabilityGraph.nodes.find((d) => d.id === entry.subsystemId) ??
+          activeCapabilityGraph.nodes[0];
+        if (matchedDomain) {
+          handleSelectDomain(matchedDomain.id);
+        }
         return;
       }
 
       if (entry.kind === 'file' && entry.collision) {
         setInspectedNodeId(null);
         setInspectedShelvedKey(null);
-        setProjectMapOpen(false);
+        setSelectedDomainId(null);
         if (entry.repoId !== activeRepo.repoId) {
           pendingCollisionRef.current = entry.collision;
           setActiveRepoId(entry.repoId);
@@ -2740,7 +3686,10 @@ export function WorkGraphWorkspace({
       if (entry.nodeId) {
         setInspectedShelvedKey(null);
         setActiveCollision(null);
-        setProjectMapOpen(false);
+        setSelectedDomainId(null);
+        if (canvasLens === 'architecture') {
+          setCanvasLens('unified');
+        }
         setSelectedIds([entry.nodeId]);
         setInspectedNodeId(entry.nodeId);
         setInspectorTab('chat');
@@ -2752,7 +3701,16 @@ export function WorkGraphWorkspace({
         }
       }
     },
-    [activeRepo.repoId, fitGraphToViewport, focusOnNode, handleOpenCollision, layout.bounds]
+    [
+      activeCapabilityGraph.nodes,
+      activeRepo.repoId,
+      canvasLens,
+      fitGraphToViewport,
+      focusOnNode,
+      handleOpenCollision,
+      handleSelectDomain,
+      layout.bounds,
+    ]
   );
 
   // Reusable inline popover for node-attached and repo-level "+N shelved" ghost badges
@@ -3368,7 +4326,6 @@ export function WorkGraphWorkspace({
         <div
           ref={canvasRef}
           data-testid="work-graph-canvas"
-          onWheel={handleCanvasWheel}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
@@ -3426,7 +4383,9 @@ export function WorkGraphWorkspace({
               </span>
             ))}
             <span className="hidden sm:inline font-mono text-[11.5px] tabular-nums text-[var(--muted)] ml-1">
-              {visibleRepoNodes.length} nodes
+              {activeCapabilityGraph.nodes.length > 0 && canvasLens !== 'work'
+                ? `${activeCapabilityGraph.nodes.length} areas · ${visibleRepoNodes.length} nodes`
+                : `${visibleRepoNodes.length} nodes`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
@@ -3463,31 +4422,53 @@ export function WorkGraphWorkspace({
                 )}
               </div>
             )}
-            <button
-              type="button"
-              data-testid="canvas-project-map-btn"
-              aria-pressed={projectMapOpen}
-              onClick={() => {
-                if (projectMapOpen) {
-                  setProjectMapOpen(false);
-                } else {
-                  setInspectedNodeId(null);
-                  setInspectedShelvedKey(null);
-                  setActiveCollision(null);
-                  setProjectMapOpen(true);
-                }
-              }}
-              className={`ml-1 whitespace-nowrap rounded-[6px] border px-2 py-0.5 text-[11.5px] transition-colors cursor-pointer ${
-                projectMapOpen
-                  ? 'border-[var(--ink)] bg-[var(--bg-subtle)] font-medium text-[var(--ink)]'
-                  : 'border-[var(--border)] bg-[var(--bg)]/90 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
-              }`}
-            >
-              Project map
-            </button>
+            {/* Unified Canvas Lens: Unified (Map + Work) · Map (Architecture) · Work (Task DAG) */}
+            {activeCapabilityGraph.nodes.length > 0 && (
+              <div
+                role="group"
+                aria-label="Graph view lens"
+                data-testid="canvas-lens-switcher"
+                className="ml-1.5 inline-flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/90 p-0.5 text-[11.5px]"
+              >
+                {(
+                  [
+                    { id: 'unified', label: 'Unified', title: 'Architecture domains + active work branches together' },
+                    { id: 'architecture', label: 'Map', title: 'High-altitude subsystem architecture and AST import graph' },
+                    { id: 'work', label: 'Work', title: 'Pure work branch DAG and custom groups' },
+                  ] as const
+                ).map((item) => {
+                  const active = canvasLens === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`canvas-lens-${item.id}`}
+                      aria-pressed={active}
+                      title={item.title}
+                      onClick={() => {
+                        setCanvasLens(item.id);
+                        if (item.id === 'work') {
+                          setSelectedDomainId(null);
+                        }
+                        if (item.id === 'architecture') {
+                          setInspectedNodeId(null);
+                        }
+                      }}
+                      className={`whitespace-nowrap shrink-0 rounded-[5px] px-2 py-0.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(20,20,19,0.06)]'
+                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* Quiet Top-Right Canvas Bar (Fit · 100% · ⋯) */}
+          {/* Quiet Top-Right Canvas Bar (CLI · Fit · 100% · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center"
@@ -3495,12 +4476,27 @@ export function WorkGraphWorkspace({
             <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
               <button
                 type="button"
+                data-testid="canvas-cli-btn"
+                onClick={() => {
+                  setCanvasMenuOpen(false);
+                  setCliDrawerOpen((v) => !v);
+                }}
+                title="Open RAT CLI Command & Control Center"
+                className={`px-2.5 py-1 rounded-l-[7px] font-mono text-[11.5px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
+                  cliDrawerOpen ? 'bg-[var(--bg-subtle)] font-medium text-[var(--ink)]' : ''
+                }`}
+              >
+                CLI
+              </button>
+              <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+              <button
+                type="button"
                 data-testid="canvas-fit-btn"
                 onClick={() => {
                   setCanvasMenuOpen(false);
                   fitGraphToViewport(layout.bounds, true);
                 }}
-                className="px-2.5 py-1 rounded-l-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
               >
                 Fit
               </button>
@@ -3632,6 +4628,21 @@ export function WorkGraphWorkspace({
                 <button
                   type="button"
                   role="menuitem"
+                  data-testid="canvas-autogroup-btn"
+                  onClick={() => {
+                    handleAutoGroupRepo();
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Auto-group nodes</span>
+                  <span className="font-mono text-[10.5px] text-[var(--muted)]">
+                    {activeRepoGroups.length > 0 ? `${activeRepoGroups.length}` : '0t'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   data-testid="canvas-tidy-btn"
                   onClick={() => {
                     handleTidy();
@@ -3644,19 +4655,22 @@ export function WorkGraphWorkspace({
                 <button
                   type="button"
                   role="menuitem"
-                  data-testid="canvas-menu-project-map-btn"
+                  data-testid="canvas-menu-lens-cycle-btn"
                   onClick={() => {
                     setCanvasMenuOpen(false);
-                    setInspectedNodeId(null);
-                    setInspectedShelvedKey(null);
-                    setActiveCollision(null);
-                    setProjectMapOpen((v) => !v);
+                    setCanvasLens((prev) =>
+                      prev === 'unified'
+                        ? 'architecture'
+                        : prev === 'architecture'
+                          ? 'work'
+                          : 'unified'
+                    );
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  <span>Project map</span>
-                  <span className="font-mono text-[11px] text-[var(--muted)]">
-                    {projectMapOpen ? 'Open' : ''}
+                  <span>Canvas lens</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)] capitalize">
+                    {canvasLens === 'architecture' ? 'Map' : canvasLens}
                   </span>
                 </button>
                 <div className="my-1 h-px bg-[var(--border)]" />
@@ -3680,10 +4694,52 @@ export function WorkGraphWorkspace({
             )}
           </div>
 
-          {/* Transformed 2D World Layer */}
+          {/* Floating Canvas Multi-Selection Bar (Group N · Merge 2→1) */}
+          {validSelectedIds.length >= 2 && !resolvedPendingMerge && (
+            <div
+              data-testid="canvas-selection-bar"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute top-3.5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
+            >
+              <span className="font-mono text-[11.5px] tabular-nums text-[var(--ink)]">
+                {validSelectedIds.length} selected
+              </span>
+              <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+              {selectedNodes.length === 2 && (
+                <button
+                  type="button"
+                  data-testid="canvas-merge-2-into-1-btn"
+                  onClick={() => handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id)}
+                  className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
+                >
+                  Merge 2→1
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="canvas-group-selected-btn"
+                onClick={() => handleGroupSelectedNodes()}
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+              >
+                Group {validSelectedIds.length}
+              </button>
+              <button
+                type="button"
+                aria-label="Clear selection"
+                onClick={() => setSelectedIds([])}
+                className="px-1 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) */}
           <div
+            ref={worldLayerRef}
+            data-testid="work-graph-world-layer"
             style={{
-              transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
+              transform: formatCssTransform3d(transform),
               transformOrigin: '0 0',
             }}
             className={`pointer-events-none absolute top-0 left-0 will-change-transform ${
@@ -3692,6 +4748,251 @@ export function WorkGraphWorkspace({
                 : ''
             }`}
           >
+            {/* Visual Canvas Group Enclosures (behind edges and node cards) */}
+            {groupFrames.map((frame) => {
+              const { group } = frame;
+              const isEditing = editingGroupId === group.id;
+              const toneStyles: Record<string, string> = {
+                stone: 'border-[var(--border)] bg-[var(--bg-subtle)]/55',
+                sage: 'border-[#2E6B4E]/30 bg-[#2E6B4E]/[0.045]',
+                amber: 'border-[var(--warning)]/35 bg-[var(--warning)]/[0.055]',
+                terracotta: 'border-[var(--accent)]/35 bg-[var(--accent-subtle)]/55',
+                slate: 'border-[#4B5563]/30 bg-[#4B5563]/[0.05]',
+              };
+              const toneClass = toneStyles[group.tone ?? 'stone'] ?? toneStyles.stone;
+              const isNarrowFrame = frame.width < 360;
+              return (
+                <div
+                  key={group.id}
+                  data-testid={`canvas-group-${group.id}`}
+                  style={{
+                    transform: `translate3d(${frame.x}px, ${frame.y}px, 0)`,
+                    width: frame.width,
+                    height: frame.height,
+                  }}
+                  className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border border-dashed ${toneClass}`}
+                >
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="pointer-events-auto flex items-center justify-between gap-2 px-3 pt-2 pb-1 text-[11.5px]"
+                  >
+                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          aria-label="Rename group"
+                          data-testid={`group-rename-input-${group.id}`}
+                          autoFocus
+                          value={editingGroupTitle}
+                          onChange={(e) => setEditingGroupTitle(e.target.value)}
+                          onBlur={() => {
+                            if (editingGroupTitle.trim()) {
+                              commitOverlay(
+                                (prev) => renameGroupInOverlay(prev, group.id, editingGroupTitle),
+                                `Renamed group to "${editingGroupTitle.trim()}".`,
+                                true
+                              );
+                            }
+                            setEditingGroupId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              setEditingGroupId(null);
+                            }
+                          }}
+                          className="w-36 max-w-full rounded-[5px] border border-[var(--ink-secondary)] bg-[var(--bg)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--ink)] outline-none"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onDoubleClick={() => {
+                            setEditingGroupId(group.id);
+                            setEditingGroupTitle(group.title);
+                          }}
+                          onClick={() => setSelectedIds(group.nodeIds)}
+                          title={`${group.title} · Click to select group · Double-click to rename`}
+                          className="min-w-0 truncate text-left font-medium text-[var(--ink)] hover:underline cursor-pointer"
+                        >
+                          {group.title}
+                        </button>
+                      )}
+                      <span
+                        className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]"
+                        title={`${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                      >
+                        {isNarrowFrame
+                          ? `${frame.memberCount}${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount}!` : ''}`
+                          : `${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--muted)]">
+                      <button
+                        type="button"
+                        data-testid={`group-collapse-${group.id}`}
+                        aria-label={`Collapse ${group.title}`}
+                        title="Collapse group"
+                        onClick={() =>
+                          commitOverlay(
+                            (prev) => toggleGroupCollapsedInOverlay(prev, group.id),
+                            `Collapsed "${group.title}".`,
+                            true
+                          )
+                        }
+                        className="rounded-[5px] px-1.5 py-0.5 hover:bg-[var(--bg)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        {isNarrowFrame ? '−' : 'Collapse'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`group-ungroup-${group.id}`}
+                        aria-label={`Ungroup ${group.title}`}
+                        title="Ungroup"
+                        onClick={() =>
+                          commitOverlay(
+                            (prev) => deleteGroupInOverlay(prev, group.id),
+                            `Ungrouped "${group.title}".`,
+                            true
+                          )
+                        }
+                        className="rounded-[5px] px-1.5 py-0.5 hover:bg-[var(--bg)] hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        {isNarrowFrame ? '×' : 'Ungroup'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {/* Unified Architectural Domain Regions (Real RAT / Repo Subsystems on the SAME 2D Canvas) */}
+            {unifiedLayout &&
+              unifiedLayout.regions.map((region) => {
+                const { domain } = region;
+                const focusDomainId =
+                  hoveredDomainId ??
+                  selectedDomainId ??
+                  (inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null);
+                const isSelected = selectedDomainId === domain.id;
+                const isConnected =
+                  !focusDomainId ||
+                  Boolean(unifiedLayout.connectedDomainsById[focusDomainId]?.has(domain.id));
+                const isDimmed = Boolean(focusDomainId) && !isConnected;
+                const tierBorder: Record<typeof region.tier, string> = {
+                  surface: 'border-[var(--border)] bg-[var(--bg-subtle)]/50',
+                  orchestration: 'border-[var(--border)] bg-[var(--bg-subtle)]/60',
+                  execution: 'border-[var(--border)] bg-[var(--bg-subtle)]/45',
+                  foundation: 'border-[var(--ink-secondary)]/25 bg-[var(--bg-subtle)]/75',
+                };
+
+                if (!region.isExpanded) {
+                  // Compact Architectural Domain Tile (0 active work nodes in Unified, or all domains in Map lens)
+                  const topSample = domain.files[0] ?? '';
+                  return (
+                    <button
+                      key={`domain-tile-${domain.id}`}
+                      type="button"
+                      data-testid={`unified-domain-${domain.id}`}
+                      aria-pressed={isSelected}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseEnter={() => setHoveredDomainId(domain.id)}
+                      onMouseLeave={() => setHoveredDomainId((cur) => (cur === domain.id ? null : cur))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectDomain(domain.id);
+                      }}
+                      style={{
+                        transform: `translate3d(${region.x}px, ${region.y}px, 0)`,
+                        width: region.width,
+                        height: region.height,
+                      }}
+                      className={`pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[12px] border px-3.5 py-2.5 text-left transition-[border-color,opacity,background-color] duration-150 cursor-pointer ${
+                        isSelected
+                          ? 'border-[1.5px] border-[var(--accent)] bg-[var(--bg)] shadow-[0_6px_18px_rgba(20,20,19,0.08)]'
+                          : isConnected && focusDomainId
+                            ? 'border-[var(--ink-secondary)]/55 bg-[var(--bg)]'
+                            : 'border-[var(--border)] bg-[var(--bg)]/92 hover:border-[var(--ink-secondary)]'
+                      } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                          {domain.id} · {domain.fileCount} files
+                        </span>
+                        {region.workNodeIds.length > 0 && (
+                          <span
+                            className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
+                              region.needsYouCount > 0
+                                ? 'font-medium text-[var(--accent)]'
+                                : region.redCount > 0
+                                  ? 'font-medium text-[var(--danger)]'
+                                  : 'text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            {region.workNodeIds.length} work
+                            {region.needsYouCount > 0 ? ` · ${region.needsYouCount} waiting` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[13.5px] font-medium leading-snug text-[var(--ink)]">
+                        {domain.label}
+                      </div>
+                      <div className="truncate font-mono text-[10.5px] text-[var(--muted)]">
+                        {topSample || `${domain.fileCount} modules`}
+                        {domain.commits.length > 0 ? ` · ${domain.commits.length} recent` : ''}
+                      </div>
+                    </button>
+                  );
+                }
+
+                // Expanded Architectural Domain Region enclosing its active Work Graph cards
+                return (
+                  <div
+                    key={`domain-region-${domain.id}`}
+                    data-testid={`unified-domain-${domain.id}`}
+                    style={{
+                      transform: `translate3d(${region.x}px, ${region.y}px, 0)`,
+                      width: region.width,
+                      height: region.height,
+                    }}
+                    className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border transition-[border-color,opacity] duration-150 ${
+                      isSelected
+                        ? 'border-[1.5px] border-[var(--accent)] bg-[var(--accent-subtle)]/25'
+                        : tierBorder[region.tier]
+                    } ${isDimmed ? 'opacity-45' : 'opacity-100'}`}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`unified-domain-header-${domain.id}`}
+                      aria-label={`Inspect ${domain.label} (${domain.fileCount} files)`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseEnter={() => setHoveredDomainId(domain.id)}
+                      onMouseLeave={() => setHoveredDomainId((cur) => (cur === domain.id ? null : cur))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectDomain(domain.id);
+                      }}
+                      className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-t-[13px] px-3.5 pt-2.5 pb-1.5 text-left hover:bg-[var(--bg)]/60 cursor-pointer"
+                    >
+                      <div className="min-w-0 flex items-baseline gap-1.5">
+                        <span className="truncate text-[12px] font-medium text-[var(--ink)]">
+                          {domain.label}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                          {domain.fileCount}f
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10.5px] text-[var(--muted)]">
+                        {region.needsYouCount > 0
+                          ? `${region.needsYouCount} waiting`
+                          : region.redCount > 0
+                            ? `${region.redCount} red`
+                            : 'Inspect →'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+
             {/* SVG Cubic Bezier Edge Layer Underneath Nodes (tight bounds to avoid 48M px Retina GPU raster) */}
             <svg
               width={Math.max(800, Math.round(layout.bounds.maxX - Math.min(0, layout.bounds.minX) + 320))}
@@ -3710,6 +5011,28 @@ export function WorkGraphWorkspace({
                   orient="auto-start-reverse"
                 >
                   <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--ink-secondary)" fillOpacity="0.62" />
+                </marker>
+                <marker
+                  id="wg-arrow-arch"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="5.5"
+                  markerHeight="5.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 2 L 8.5 5 L 1 8 z" fill="var(--muted)" fillOpacity="0.48" />
+                </marker>
+                <marker
+                  id="wg-arrow-arch-active"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 2 L 8.5 5 L 1 8 z" fill="var(--accent)" />
                 </marker>
                 <marker
                   id="wg-arrow-queued"
@@ -3745,6 +5068,82 @@ export function WorkGraphWorkspace({
                   <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--accent)" />
                 </marker>
               </defs>
+
+              {/* Architectural AST Dependency Edges between Capability Domains */}
+              {unifiedLayout &&
+                unifiedLayout.domainEdges.map((dEdge) => {
+                  const focusDomainId =
+                    hoveredDomainId ??
+                    selectedDomainId ??
+                    (inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null);
+                  const isFocused = Boolean(
+                    focusDomainId &&
+                      unifiedLayout.domainEdgeIdsByDomainId[focusDomainId]?.has(dEdge.id)
+                  );
+                  // Keep default canvas super calm: only primary backbone edges unless a domain is hovered/selected
+                  if (!focusDomainId && !dEdge.isPrimary && canvasLens !== 'architecture') {
+                    return null;
+                  }
+                  if (!focusDomainId && !dEdge.isPrimary && dEdge.weight < 5) {
+                    return null;
+                  }
+                  const isOutgoingFromFocus = Boolean(focusDomainId && dEdge.from === focusDomainId);
+                  const stroke = isFocused
+                    ? isOutgoingFromFocus
+                      ? 'var(--accent)'
+                      : 'var(--ink-secondary)'
+                    : 'var(--muted)';
+                  const strokeOpacity = focusDomainId
+                    ? isFocused
+                      ? 0.78
+                      : 0.08
+                    : canvasLens === 'architecture'
+                      ? dEdge.isPrimary
+                        ? 0.42
+                        : 0.2
+                      : 0.24;
+                  return (
+                    <g key={dEdge.id}>
+                      <path
+                        data-testid={dEdge.id}
+                        d={dEdge.path}
+                        fill="none"
+                        stroke={stroke}
+                        strokeOpacity={strokeOpacity}
+                        strokeWidth={isFocused ? Math.max(1.7, dEdge.strokeWidth) : dEdge.strokeWidth}
+                        strokeDasharray={dEdge.isBackEdge ? '4 4' : '2 3'}
+                        markerEnd={
+                          isFocused && isOutgoingFromFocus
+                            ? 'url(#wg-arrow-arch-active)'
+                            : 'url(#wg-arrow-arch)'
+                        }
+                      />
+                      {isFocused && (
+                        <g transform={`translate(${dEdge.midX}, ${dEdge.midY})`}>
+                          <rect
+                            x={-13}
+                            y={-9}
+                            width={26}
+                            height={18}
+                            rx={5}
+                            fill="var(--bg)"
+                            stroke={isOutgoingFromFocus ? 'var(--accent)' : 'var(--border)'}
+                            strokeWidth={1}
+                          />
+                          <text
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize={10}
+                            fontFamily="var(--font-mono)"
+                            fill={isOutgoingFromFocus ? 'var(--accent)' : 'var(--ink-secondary)'}
+                          >
+                            {dEdge.weight}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
 
               {layout.edges.map((edge: LayoutEdge) => {
                 const isShared = edge.kind === 'shared_file';
@@ -4150,16 +5549,34 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Floating Bottom Prompt Dock (hidden while right pane inspector, collision resolver, or project map is open) */}
-          {!inspectedNode && !resolvedCollisionPair && !projectMapOpen && (
+          {/* ONE Floating Bottom Prompt Dock (hidden while right pane inspector, collision resolver, merge panel, or domain inspector is open) */}
+          {!inspectedNode && !resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:px-5"
           >
             <div
               data-testid="floating-prompt-dock"
-              className="pointer-events-auto w-full max-w-[660px] rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5"
+              className="pointer-events-auto w-full max-w-[680px]"
             >
+              {promptDraft.startsWith('/') && dockSlashSuggestions.length > 0 && (
+                <SlashCommandMenu
+                  commands={dockSlashSuggestions}
+                  activeIndex={Math.min(dockSlashIndex, dockSlashSuggestions.length - 1)}
+                  onHover={setDockSlashIndex}
+                  onSelect={(cmd) => {
+                    const needsArg = cmd.usage.includes('<') || cmd.usage.includes('[');
+                    if (needsArg) {
+                      setPromptDraft(`/${cmd.name} `);
+                      promptInputRef.current?.focus();
+                    } else {
+                      setPromptDraft('');
+                      void handleRunSlashCommand(`/${cmd.name}`);
+                    }
+                  }}
+                />
+              )}
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
               {/* Context Header Strip inside top of dock */}
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
                 {singleSelectedNeedsYou ? (
@@ -4226,21 +5643,41 @@ export function WorkGraphWorkspace({
                   <>
                     <span className="min-w-0 truncate text-[var(--ink-secondary)]">
                       <span className="font-medium text-[var(--ink)]">
-                        Merging {selectedNodes.length} branches:
+                        {selectedNodes.length} branches selected:
                       </span>{' '}
                       {selectedNodes.map((n) => n.title).join(' + ')}
                     </span>
-                    <button
-                      type="button"
-                      aria-label="Clear selected branches"
-                      onClick={() => {
-                        setSelectedIds([]);
-                        setPendingSpawn(null);
-                      }}
-                      className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      ×
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {selectedNodes.length === 2 && (
+                        <button
+                          type="button"
+                          data-testid="dock-open-merge-btn"
+                          onClick={() => handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id)}
+                          className="rounded-[5px] bg-[var(--accent)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
+                        >
+                          Review &amp; Merge 2→1
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="dock-group-btn"
+                        onClick={() => handleGroupSelectedNodes()}
+                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+                      >
+                        Group
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Clear selected branches"
+                        onClick={() => {
+                          setSelectedIds([]);
+                          setPendingSpawn(null);
+                        }}
+                        className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
                   </>
                 ) : selectedNodes.length === 1 ? (
                   <>
@@ -4332,10 +5769,10 @@ export function WorkGraphWorkspace({
                     singleSelectedNeedsYou
                       ? 'Reply or pick 1 / 2 / 0 above…'
                       : selectedNodes.length > 1
-                        ? 'Combine selected branches (Enter)…'
+                        ? 'Combine selected branches or type /merge, /group…'
                         : selectedNodes.length === 1
-                          ? 'Next step or paste external AI notes…'
-                          : 'Describe a task or paste external AI notes…'
+                          ? 'Next step, paste notes, or type / for CLI commands…'
+                          : 'Describe a task, paste notes, or type / for RAT CLI…'
                   }
                   className="max-h-28 min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
                 />
@@ -4351,9 +5788,12 @@ export function WorkGraphWorkspace({
                     <button
                       type="button"
                       onClick={() =>
-                        setSelectedMode((m) => (m === 'build' ? 'plan' : m === 'plan' ? 'ask' : 'build'))
+                        setSelectedMode((m) => {
+                          const idx = CLI_MODES.indexOf(m);
+                          return CLI_MODES[(idx + 1) % CLI_MODES.length];
+                        })
                       }
-                      title="Switch mode (/build · /plan · /ask)"
+                      title="Switch mode (/build · /plan · /architect · /ask)"
                       className={`shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1.5 font-mono text-[11.5px] cursor-pointer ${
                         selectedMode === 'build'
                           ? 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
@@ -4364,10 +5804,11 @@ export function WorkGraphWorkspace({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedAgent((a) => (a === 'claude' ? 'agy' : 'claude'))
-                      }
-                      title="Switch agent"
+                      onClick={() => {
+                        setCliDrawerTab('routing');
+                        setCliDrawerOpen(true);
+                      }}
+                      title="Configure execution lane, model & effort in CLI Controls"
                       className="shrink-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1.5 font-mono text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       {selectedAgent}
@@ -4392,8 +5833,13 @@ export function WorkGraphWorkspace({
                   onClick={handleSubmitDock}
                   className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 whitespace-nowrap cursor-pointer"
                 >
-                  {singleSelectedNeedsYou ? 'Answer' : 'Run'}
+                  {promptDraft.trim().startsWith('/')
+                    ? 'Run CLI'
+                    : singleSelectedNeedsYou
+                      ? 'Answer'
+                      : 'Run'}
                 </button>
+              </div>
               </div>
             </div>
           </div>
@@ -4411,7 +5857,7 @@ export function WorkGraphWorkspace({
               liftedAboveDock={
                 !inspectedNode && (Boolean(inspectedShelvedItem) || canvasSize.width < 1080)
               }
-              onPanToTransform={setTransform}
+              onPanToTransform={commitTransform}
             />
           )}
 
@@ -4459,7 +5905,7 @@ export function WorkGraphWorkspace({
       </div>
 
       {/* Draggable Split Divider (Desktop >= md) */}
-      {(inspectedNode || resolvedCollisionPair || projectMapOpen) && (
+      {(inspectedNode || resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
         <div
           role="separator"
           tabIndex={0}
@@ -4568,7 +6014,25 @@ export function WorkGraphWorkspace({
                 </div>
 
                 {!inspectedNode.isCollapsedStack && (
-                  <div className="flex items-center gap-1 text-[11.5px]">
+                  <div className="flex flex-wrap items-center gap-1 text-[11.5px]">
+                    <button
+                      type="button"
+                      data-testid="inspector-retry-btn"
+                      onClick={() => void handleRunSlashCommand('/retry')}
+                      title="Retry this step (/retry)"
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="inspector-handoff-btn"
+                      onClick={() => void handleSmartHandoff(inspectedNode)}
+                      title="Prepare 3-line context handoff (/handoff)"
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Handoff
+                    </button>
                     <button
                       type="button"
                       data-testid="inspector-shelve-btn"
@@ -5150,8 +6614,33 @@ export function WorkGraphWorkspace({
         </aside>
       )}
 
-      {/* Right Preview Drawer for Shelved / Deep-Archive Items */}
-      {!inspectedNode && resolvedCollisionPair && (
+      {/* Explicit 2-into-1 Branch Merge Confirmation Panel */}
+      {!inspectedNode && resolvedPendingMerge && (
+        <BranchMergePanel
+          nodeA={resolvedPendingMerge.nodeA}
+          nodeB={resolvedPendingMerge.nodeB}
+          diffA={loadedLogs[resolvedPendingMerge.nodeA.id]?.latestDiff}
+          diffB={loadedLogs[resolvedPendingMerge.nodeB.id]?.latestDiff}
+          customWidthPx={customChatWidthPx}
+          onConfirmMerge={handleConfirmBranchMerge}
+          onSwapParents={() =>
+            setPendingMergePair((prev) =>
+              prev ? { nodeAId: prev.nodeBId, nodeBId: prev.nodeAId } : null
+            )
+          }
+          onOpenNodeChat={(nodeId) => {
+            setPendingMergePair(null);
+            setSelectedIds([nodeId]);
+            setInspectedNodeId(nodeId);
+            setInspectorTab('chat');
+            focusOnNode(nodeId);
+          }}
+          onCancel={() => setPendingMergePair(null)}
+        />
+      )}
+
+      {/* Right Preview Drawer for Shared-File Collisions */}
+      {!inspectedNode && !resolvedPendingMerge && resolvedCollisionPair && (
         <CollisionResolverPanel
           pair={resolvedCollisionPair}
           diffA={loadedLogs[resolvedCollisionPair.nodeA.id]?.latestDiff}
@@ -5170,28 +6659,67 @@ export function WorkGraphWorkspace({
         />
       )}
 
-      {!inspectedNode && !resolvedCollisionPair && projectMapOpen && (
-        <ProjectMapPanel
-          projectMap={effectiveProjectMap}
-          loading={projectMapLoading}
-          repoNodes={activeRepo.nodes}
-          focusedSubsystemId={focusedSubsystemId}
+      {!inspectedNode && !resolvedPendingMerge && !resolvedCollisionPair && selectedDomain && (
+        <DomainInspectorDrawer
+          domain={selectedDomain}
+          graph={activeCapabilityGraph}
+          workNodes={
+            unifiedLayout?.regionById[selectedDomain.id]?.workNodeIds
+              .map((id) => nodeById.get(id))
+              .filter((n): n is WorkNode => Boolean(n)) ?? []
+          }
+          subsystemBrief={
+            effectiveProjectMap.subsystems.find((s) => s.id === selectedDomain.id) ?? null
+          }
           briefLoadingId={briefLoadingId}
           customWidthPx={customChatWidthPx}
-          onRefresh={() => void fetchProjectMap(activeRepo.repoId, true)}
-          onGenerateBrief={(sub) => void handleGenerateSubsystemBrief(sub)}
-          onJumpToNode={(nodeId) => {
-            setProjectMapOpen(false);
-            setSelectedIds([nodeId]);
-            setInspectedNodeId(nodeId);
-            setInspectorTab('chat');
-            focusOnNode(nodeId);
+          onSelectDomain={(nextId) => handleSelectDomain(nextId)}
+          onJumpToWorkNode={(nodeId) => {
+            setSelectedDomainId(null);
+            if (canvasLens === 'architecture') {
+              setCanvasLens('unified');
+            }
+            if (nodeById.has(nodeId)) {
+              setSelectedIds([nodeId]);
+              setInspectedNodeId(nodeId);
+              setInspectorTab('chat');
+              window.requestAnimationFrame(() => {
+                window.requestAnimationFrame(() => {
+                  focusOnNode(nodeId, layoutRef.current);
+                });
+              });
+              return;
+            }
+            const archivedHit = repoAntiClutter.repoGhostItems.find(
+              (item) => item.entryId === nodeId || item.key === nodeId
+            );
+            if (archivedHit) {
+              setInspectedNodeId(null);
+              setInspectedShelvedKey(archivedHit.key);
+              return;
+            }
+            showToast(`Chat "${nodeId}" is archived outside the active canvas.`);
           }}
-          onClose={() => setProjectMapOpen(false)}
+          onStartTaskInDomain={(dom) => {
+            setSelectedDomainId(null);
+            if (canvasLens === 'architecture') {
+              setCanvasLens('unified');
+            }
+            setPromptDraft(`[${dom.label}] `);
+            window.requestAnimationFrame(() => {
+              dockInputRef.current?.focus();
+            });
+          }}
+          onGenerateBrief={(sub) => void handleGenerateSubsystemBrief(sub)}
+          onRefreshGraph={() => {
+            void fetchCapabilityGraph(activeRepo.repoId, true);
+            void fetchProjectMap(activeRepo.repoId, true);
+          }}
+          onClose={() => setSelectedDomainId(null)}
         />
       )}
 
-      {!inspectedNode && !resolvedCollisionPair && !projectMapOpen && inspectedShelvedItem && (
+      {!inspectedNode && !resolvedPendingMerge && !resolvedCollisionPair && !selectedDomain && inspectedShelvedItem && (
         <aside
           aria-label="Shelved item preview"
           data-testid="shelved-preview-drawer"
@@ -5326,6 +6854,36 @@ export function WorkGraphWorkspace({
         activeRepoId={activeRepo.repoId}
         onSelect={handleSelectQuickJump}
         onClose={() => setQuickSwitcherOpen(false)}
+      />
+
+      <CliControlDrawer
+        open={cliDrawerOpen}
+        initialTab={cliDrawerTab}
+        activeMode={selectedMode}
+        activeEffort={selectedEffort}
+        activeLane={selectedAgent}
+        activeModel={selectedModel}
+        focusedNodeTitle={inspectedNode?.title ?? (selectedNodes.length === 1 ? selectedNodes[0].title : null)}
+        logs={cliLogs}
+        onClose={() => setCliDrawerOpen(false)}
+        onChangeMode={(m) => {
+          setSelectedMode(m);
+          showToast(`Mode set to /${m}.`);
+        }}
+        onChangeEffort={(ef) => {
+          setSelectedEffort(ef);
+          showToast(`Effort set to ${ef}.`);
+        }}
+        onChangeLane={(lane) => {
+          setSelectedAgent(lane);
+          showToast(`Execution lane set to ${lane}.`);
+        }}
+        onChangeModel={(model) => {
+          setSelectedModel(model);
+          showToast(model ? `Pinned model ${model}.` : 'Model reset to auto.');
+        }}
+        onRunSlashCommand={handleRunSlashCommand}
+        onLaunchRace={handleLaunchRace}
       />
     </div>
   );
