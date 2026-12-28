@@ -25,7 +25,7 @@ def _enter(tmp_path: Path, monkeypatch, keys: str) -> tuple[str, str]:
     monkeypatch.setattr(prompter_mod.dock, "_short_chat_title", lambda *a, **k: "chat")
     monkeypatch.setattr(prompter_mod.dock, "running_line", lambda *a: "")
     sessions = SimpleNamespace(get_draft=lambda *a: "", set_draft=lambda *a: None, get_config=lambda *a: SessionConfig(),
-                               get_last_worktree=lambda *a: None)
+                               get_last_worktree=lambda *a: None, state=SimpleNamespace(unread_sessions=[]))
     runtime = SimpleNamespace(running_jobs=lambda *a: [], is_running=lambda k: False)
     view = SimpleNamespace(pending_ask={}, drain_events=lambda *a: False)
     engine = SimpleNamespace(cfg=SimpleNamespace(state_dir=tmp_path / "state"), store=None)

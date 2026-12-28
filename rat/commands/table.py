@@ -26,7 +26,7 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/unarchive", "restore the last archived chat"),
     ("/rename", "rename this chat"),
     ("/log", "read earlier turns in full (/log N, default 10)"),
-    ("/search", "find words in this project's chats, notes and Claude Code chats (/search [--all] <words>)"),
+    ("/search", "find words in this project's chats and notes, Claude Code and Antigravity (/search [--all] <words>)"),
     ("/handoff", "summarize this chat with Ollama and continue in a fresh one"),
     ("/rewind", "remove the last N turns from the chat and the model's memory (/rewind [N])"),
     # Model & quota (8)
@@ -93,7 +93,7 @@ UNLISTED: tuple[tuple[str, str], ...] = (
     ("/c", "switch or archive chats in this project"),
     ("/chats", "chats hub: /chats [query · archived · recall · unarchive · list · new]"),
     ("/archived", "browse, restore or reuse archived chats"),
-    ("/recall", "bring an archived or Claude Code chat into this one (/recall [words])"),
+    ("/recall", "bring an archived, Claude Code or Antigravity chat into this one (/recall [words])"),
     ("/history", "the last 10 runs in every project: verdict, agent, time"),
     ("/help all", "show all listed commands and hotkeys"),
     ("/tasks", "list active /tree tasks"),

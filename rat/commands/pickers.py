@@ -302,13 +302,16 @@ async def pick_and_switch_session_async(ctx: CommandContext) -> None:
             ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)
         return
 
-    target_proj = sel.project_dir  # type: ignore[attr-defined]
-    target_cid = sel.chat_id  # type: ignore[attr-defined]
-    if target_proj != ctx.cwd:
-        os.chdir(target_proj)
-        ctx.cwd = target_proj
-        ctx.engine.store.record_project_visit(target_proj, ctx.sessions.state)
-    ctx.chat_id = target_cid
+    open_chat(ctx, sel.project_dir, sel.chat_id)  # type: ignore[attr-defined]
+
+
+def open_chat(ctx: CommandContext, project: Path, chat_id: str) -> None:
+    """Put this chat on screen, in its own project."""
+    if project != ctx.cwd:
+        os.chdir(project)
+        ctx.cwd = project
+        ctx.engine.store.record_project_visit(project, ctx.sessions.state)
+    ctx.chat_id = chat_id
     ctx.engine.store.set_active_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
     _invalidate_toolbar_cache()
     ctx.view.enter_session(ctx.cwd, ctx.chat_id, print)

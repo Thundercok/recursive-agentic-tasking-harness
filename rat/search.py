@@ -9,9 +9,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from rat.archive import _safe_redact
-from rat.claude_chats import chats_of
+from rat.app_chats import APPS, chats_of
 from rat.pastes import collapse
 
+MAX_PER_APP_CHAT = 2
 # \w, not [A-Za-z0-9_]: the ASCII class cut "đăng nhập" into "ng" and "nh", so Vietnamese queries found
 # nothing or matched unrelated turns.
 _TOKEN_RE = re.compile(r"\w{2,}")
@@ -23,7 +24,7 @@ class SearchHit:
     chat_id: str
     chat_title: str
     archived: bool
-    source_kind: str  # "title" | "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm" | "claude"
+    source_kind: str  # "title" | "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm" | a key of APPS
     turn_index: int | None
     score: float
     snippet: str
@@ -144,11 +145,11 @@ def _collect_project_docs(store, project_dir: Path) -> list[_Doc]:
                     chat_id=chat.chat_id,
                     chat_title=chat.title,
                     archived=False,
-                    source_kind="claude",
+                    source_kind=chat.source,
                     turn_index=idx,
                     search_text=f"{chat.title}\n{x.prompt}\n{x.said}",
                     snippet=f"{x.prompt} — {x.said}",
-                    quote_text=f"[from Claude Code: {chat.title} · turn {idx}]\nUser: {x.prompt[:240]}\nAnswer: {x.answer[:500]}",
+                    quote_text=f"[from {APPS[chat.source]}: {chat.title} · turn {idx}]\nUser: {x.prompt[:240]}\nAnswer: {x.answer[:500]}",
                 )
             )
     return docs
@@ -236,7 +237,15 @@ def search_history(
     with_text = {(h.project_dir, h.chat_id) for h in hits if h.source_kind != "title"}
     hits = [h for h in hits if h.source_kind != "title" or (h.project_dir, h.chat_id) not in with_text]
     hits.sort(key=lambda h: h.score, reverse=True)
+    shown: Counter[tuple[Path, str]] = Counter()  # these chats run to a hundred messages: one would fill the list
+    kept: list[SearchHit] = []
+    for h in hits:
+        if h.source_kind in APPS:
+            shown[(h.project_dir, h.chat_id)] += 1
+            if shown[(h.project_dir, h.chat_id)] > MAX_PER_APP_CHAT:
+                continue
+        kept.append(h)
     return [
-        replace(h, snippet=_safe_redact(h.snippet), quote_text=_safe_redact(h.quote_text)) if h.source_kind == "claude" else h
-        for h in hits[: max(1, limit)]
+        replace(h, snippet=_safe_redact(h.snippet), quote_text=_safe_redact(h.quote_text)) if h.source_kind in APPS else h
+        for h in kept[: max(1, limit)]
     ]
