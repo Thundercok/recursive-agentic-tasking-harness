@@ -2831,7 +2831,7 @@ export function WorkGraphWorkspace({
   const renderLeftRail = () => (
     <aside
       aria-label="Work Graph repositories"
-      className="relative flex h-full w-[196px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink)] select-none"
+      className="relative flex h-full w-[220px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink)] select-none"
     >
       <div className="flex items-baseline justify-between px-3.5 pt-4 pb-2">
         <span className="font-editorial text-[15.5px] font-medium tracking-[-0.01em] text-[var(--ink)]">
@@ -3047,53 +3047,56 @@ export function WorkGraphWorkspace({
 
       {/* Bottom of Rail: Live Chat Vitals + Harness Stats Popover + Legacy chats + Settings */}
       <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
-        {/* Chat Vitals (0 tokens, reads /api/rat/vitals) */}
+        {/* Chat Vitals — mirrors `rat vitals` clearly (status dot + remaining% + bar + used/limit + c/f + Claude quota) */}
         <div
           data-testid="rail-chat-vitals"
-          className="rounded-[6px] border border-[var(--border)]/80 bg-[var(--bg)] px-2 py-1.5 space-y-1.5"
+          className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 space-y-2.5"
         >
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
-              <span className="whitespace-nowrap">Session ctx</span>
-              {onRefreshVitals && (
-                <button
-                  type="button"
-                  title="Refresh context & quota vitals (0 tokens)"
-                  onClick={onRefreshVitals}
-                  className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  ↻
-                </button>
-              )}
-            </div>
-            {(vitals?.fiveHourLeft || vitals?.sevenDayLeft) && (
-              <div
-                title="Cached Claude rate-limit quota (separate from session context below)"
-                className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--muted)] whitespace-nowrap"
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] whitespace-nowrap">
+              Vitals
+            </span>
+            {onRefreshVitals && (
+              <button
+                type="button"
+                title="Refresh vitals (0 tokens)"
+                onClick={onRefreshVitals}
+                className="rounded-[4px] px-1 text-[12px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
               >
-                <span className="text-[var(--ink-secondary)]">Claude q:</span>
-                {vitals?.fiveHourLeft && <span>5h {vitals.fiveHourLeft}</span>}
-                {vitals?.sevenDayLeft && <span>7d {vitals.sevenDayLeft}</span>}
-              </div>
+                ↻
+              </button>
             )}
           </div>
 
           {vitals?.sessions && vitals.sessions.length > 0 ? (
-            <div className="space-y-1">
+            <div className="space-y-2.5">
               {vitals.sessions.map((s) => {
                 const usedK = s.contextTokens >= 1000 ? `${Math.round(s.contextTokens / 1000)}k` : `${s.contextTokens}`;
-                const limK = `${Math.round(s.contextLimit / 1000)}k`;
+                const limK = s.contextLimit >= 1_000_000 ? '1M' : `${Math.round(s.contextLimit / 1000)}k`;
+                const remPct = Math.round(s.remainingPct);
+                const glyph = s.level === 'green' ? '●' : s.level === 'yellow' ? '◐' : '✕';
+                const label = s.source === 'claude' ? 'Claude' : 'Agy';
                 return (
-                  <div key={s.source} className="space-y-0.5">
-                    <div className="flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums whitespace-nowrap">
-                      <span className="text-[var(--ink-secondary)] truncate">
-                        {s.source === 'claude' ? 'Claude' : 'Agy'} {usedK}/{limK}
+                  <div key={s.source} className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+                      <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink)]">
+                        <span
+                          style={{ color: vitalColor(s.level) }}
+                          className="text-[10px] leading-none"
+                          aria-hidden="true"
+                        >
+                          {glyph}
+                        </span>
+                        <span>{label}</span>
                       </span>
-                      <span className="shrink-0 text-[var(--muted)]">
-                        {Math.round(s.remainingPct)}% left
+                      <span
+                        className="font-mono text-[12px] font-semibold tabular-nums"
+                        style={{ color: vitalColor(s.level) }}
+                      >
+                        {remPct}%
                       </span>
                     </div>
-                    <div className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--border)]/70">
+                    <div className="h-[5px] w-full overflow-hidden rounded-full bg-[var(--border)]">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
@@ -3102,12 +3105,38 @@ export function WorkGraphWorkspace({
                         }}
                       />
                     </div>
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--muted)] whitespace-nowrap">
+                      <span>{usedK}/{limK}</span>
+                      <span>
+                        comp {s.compactions} · fix {s.corrections}
+                      </span>
+                    </div>
+                    {s.source === 'claude' && (vitals.fiveHourLeft || vitals.sevenDayLeft) && (
+                      <div className="flex items-center gap-1.5 pt-0.5 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        {vitals.fiveHourLeft && (
+                          <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--ink-secondary)]">
+                            5h {vitals.fiveHourLeft}
+                          </span>
+                        )}
+                        {vitals.sevenDayLeft && (
+                          <span
+                            className={`rounded-[4px] border px-1.5 py-0.5 font-medium ${
+                              parseFloat(vitals.sevenDayLeft) <= 15
+                                ? 'border-[var(--danger)]/45 bg-[var(--danger)]/10 text-[var(--danger)]'
+                                : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            7d {vitals.sevenDayLeft}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           ) : (
-            <div className="font-mono text-[10.5px] text-[var(--muted)]">
+            <div className="font-mono text-[11px] text-[var(--muted)]">
               {vitals?.available === false ? 'Core offline' : 'No active logs'}
             </div>
           )}
