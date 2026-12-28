@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Package RAT Desk as a native macOS desktop launcher app at ~/Applications/RAT Desk.app
+# Package RAT Desk as a native macOS desktop launcher app at /Applications/RAT Desk.app
+# and register it with LaunchServices + Spotlight (Cmd+Space).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -7,8 +8,9 @@ APP_DIR="${RAT_APP_DIR:-/Applications/RAT Desk.app}"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
+CLI_BIN="$HOME/.local/bin/rat-desk"
 
-echo "1/3 Building RAT Desk web production bundle (dist-web/)..."
+echo "1/4 Building RAT Desk web production bundle (dist-web/)..."
 cd "$ROOT"
 if command -v bun >/dev/null 2>&1; then
   bun run build
@@ -16,8 +18,8 @@ else
   npm run build
 fi
 
-echo "2/3 Creating macOS app bundle at: $APP_DIR"
-mkdir -p "$MACOS" "$RESOURCES"
+echo "2/4 Creating macOS app bundle at: $APP_DIR"
+mkdir -p "$MACOS" "$RESOURCES" "$HOME/.local/bin"
 
 cat >"$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -58,32 +60,49 @@ if [ -f "$ROOT/public/pwa-512x512.png" ] && command -v iconutil >/dev/null 2>&1 
   rm -rf "$(dirname "$TMP_ICONSET")"
 fi
 
+NODE_BIN="$(command -v node || echo /opt/homebrew/bin/node)"
+NODE_DIR="$(dirname "$NODE_BIN")"
+
 cat >"$MACOS/rat-desk" <<LAUNCHER
 #!/usr/bin/env bash
 set -euo pipefail
-NODE_DIR="$(dirname "$(command -v node || echo /opt/homebrew/bin/node)")"
-export PATH="\$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:\$HOME/.bun/bin:\$PATH"
+export PATH="$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:\$HOME/.bun/bin:\$HOME/.local/bin:\$PATH"
 ROOT="$ROOT"
 PORT="\${RAT_DESK_PORT:-3000}"
-URL="http://127.0.0.1:\$PORT"
+BASE_URL="http://127.0.0.1:\$PORT"
 LOG_DIR="\$HOME/.local/state/rat"
 LOG_FILE="\$LOG_DIR/desktop-app.log"
 mkdir -p "\$LOG_DIR"
 
-if ! curl -fsS "\$URL" >/dev/null 2>&1; then
-  cd "\$ROOT"
-  if [ -x "\$ROOT/node_modules/.bin/tsx" ]; then
-    NODE_ENV=production PORT="\$PORT" nohup "\$ROOT/node_modules/.bin/tsx" "\$ROOT/server.ts" >>"\$LOG_FILE" 2>&1 &
-  elif command -v bun >/dev/null 2>&1; then
-    NODE_ENV=production PORT="\$PORT" nohup bun "\$ROOT/server.ts" >>"\$LOG_FILE" 2>&1 &
+# Auto-load RAT_API_TOKEN from .env.local so the browser window never hits 401 or Sample fallback
+TOKEN=""
+if [ -f "\$ROOT/.env.local" ]; then
+  TOKEN="\$(grep -E '^RAT_API_TOKEN=' "\$ROOT/.env.local" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r\"'\'' ' || true)"
+fi
+if [ -n "\$TOKEN" ]; then
+  OPEN_URL="\${BASE_URL}/#token=\${TOKEN}"
+else
+  OPEN_URL="\$BASE_URL"
+fi
+
+is_healthy() {
+  curl -fsS --max-time 1 "\${BASE_URL}/api/health" >/dev/null 2>&1
+}
+
+if ! is_healthy; then
+  # Try direct spawn first (works from Terminal/shell); if macOS TCC blocks unsigned .app from ~/Documents,
+  # delegate server start to Terminal so it inherits Documents access cleanly.
+  START_CMD="cd '\$ROOT' && NODE_ENV=production PORT='\$PORT' nohup '\$ROOT/node_modules/.bin/tsx' '\$ROOT/server.ts' >>'\$LOG_FILE' 2>&1 &"
+  if [ -r "\$ROOT/server.ts" ] && [ -x "\$ROOT/node_modules/.bin/tsx" ]; then
+    (cd "\$ROOT" && NODE_ENV=production PORT="\$PORT" nohup "\$ROOT/node_modules/.bin/tsx" "\$ROOT/server.ts" >>"\$LOG_FILE" 2>&1 &)
   else
-    NODE_ENV=production PORT="\$PORT" nohup node "\$ROOT/server.ts" >>"\$LOG_FILE" 2>&1 &
+    osascript -e "tell application \"Terminal\" to do script \"\$START_CMD\"" >/dev/null 2>&1 || true
   fi
-  for _ in \$(seq 1 30); do
-    if curl -fsS "\$URL" >/dev/null 2>&1; then
+  for _ in \$(seq 1 40); do
+    if is_healthy; then
       break
     fi
-    sleep 0.2
+    sleep 0.25
   done
 fi
 
@@ -95,16 +114,26 @@ for BIN in \\
   "/Applications/Arc.app/Contents/MacOS/Arc"
 do
   if [ -x "\$BIN" ]; then
-    nohup "\$BIN" --app="\$URL" >/dev/null 2>&1 &
+    nohup "\$BIN" --app="\$OPEN_URL" >/dev/null 2>&1 &
     exit 0
   fi
 done
 
-open "\$URL"
+open "\$OPEN_URL"
 LAUNCHER
 
 chmod +x "$MACOS/rat-desk"
+ln -sf "$MACOS/rat-desk" "$CLI_BIN"
 touch "$APP_DIR"
 
-echo "3/3 Done! Installed: $APP_DIR"
-echo "    Open it anytime from Finder, Spotlight (RAT Desk), or run: open \"$APP_DIR\""
+echo "3/4 Registering app with LaunchServices & Spotlight..."
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "$LSREGISTER" ]; then
+  "$LSREGISTER" -f "$APP_DIR" >/dev/null 2>&1 || true
+fi
+if command -v mdimport >/dev/null 2>&1; then
+  mdimport "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
+echo "4/4 Done! Installed: $APP_DIR and CLI: $CLI_BIN"
+echo "    Open anytime via Cmd+Space -> RAT Desk, CLI 'rat-desk', or: open \"$APP_DIR\""

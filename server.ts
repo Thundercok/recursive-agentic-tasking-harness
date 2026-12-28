@@ -239,8 +239,21 @@ export class ErrorOverlay extends HTMLElement {}
           `Production bundle missing at ${distIndex}. Run "bun run build" (or npm run build) before starting the server.`
         );
       }
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders(res, filePath) {
+            if (
+              filePath.endsWith(`${path.sep}index.html`) ||
+              filePath.endsWith(`${path.sep}sw.js`) ||
+              filePath.endsWith(`${path.sep}registerSW.js`)
+            ) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            }
+          },
+        })
+      );
       app.get('/{*splat}', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(distIndex);
       });
     }

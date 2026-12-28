@@ -371,7 +371,7 @@ function RatApp() {
       if (payload && payload.available && Array.isArray(payload.projects)) {
         setLineData({ available: true, projects: payload.projects });
         setLineIsSample(false);
-        const projectNames = payload.projects.map((p) => p.project).slice(0, 8);
+        const projectNames = payload.projects.map((p) => p.project).slice(0, 20);
         if (projectNames.length > 0) {
           const results = await Promise.all(
             projectNames.map(async (proj) => {

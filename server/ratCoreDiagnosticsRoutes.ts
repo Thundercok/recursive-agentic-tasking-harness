@@ -11,7 +11,7 @@ export function registerRatCoreDiagnosticsRoutes(
   app: Express,
   executors: ReturnType<typeof createRatCoreExecutors>
 ): void {
-  const { runRatCorePython } = executors;
+  const { runRatCorePython, runRatCorePythonStream } = executors;
 
   // 1. Probe rat runtimes, quotas, 5-signal chat health & token diet savings
   app.get('/api/rat-core/status', async (_req, res) => {
@@ -420,7 +420,7 @@ export function registerRatCoreDiagnosticsRoutes(
   // BoardSession and SessionCoupling.
   app.get('/api/rat/board', async (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
-    const archived = req.query.archived === '1' || req.query.archived === 'true';
+    const archived = req.query.archived !== '0' && req.query.archived !== 'false';
     const script = [
       'import json, sys',
       'from pathlib import Path',
@@ -450,7 +450,7 @@ export function registerRatCoreDiagnosticsRoutes(
   // Five-step process line across all repos RAT knows (grouped by main repo root, including worktrees).
   // Matches `LineData` in src/engine/line.ts.
   app.get('/api/rat/line', async (req, res) => {
-    const archived = req.query.archived === '1' || req.query.archived === 'true';
+    const archived = req.query.archived !== '0' && req.query.archived !== 'false';
     const script = [
       'import json, sys',
       'from pathlib import Path',
@@ -1136,5 +1136,291 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     const data = result.data as { ok: boolean; missing?: boolean; busy?: boolean };
     res.status(data.missing ? 404 : data.busy ? 409 : 200).json(data);
+  });
+
+  // Real repo-scoped chat turn execution (SSE) via RatApplication -> WakeupEngine.
+  app.post('/api/rat/turn', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      chatId?: unknown;
+      title?: unknown;
+      prompt?: unknown;
+      agent?: unknown;
+      mode?: unknown;
+      model?: unknown;
+      effort?: unknown;
+    };
+    const project = typeof body.project === 'string' ? body.project.trim().slice(0, 1024) : '';
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const chatId = typeof body.chatId === 'string' ? body.chatId.trim().slice(0, 128) : '';
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const rawAgent = typeof body.agent === 'string' ? body.agent.trim().toLowerCase() : '';
+    const pinnedAgent =
+      rawAgent && rawAgent !== 'auto' && ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : null;
+    const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'build';
+    const mode = rawMode === 'plan' || rawMode === 'ask' || rawMode === 'build' ? rawMode : 'build';
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 80) : null;
+    const effort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim().slice(0, 20) : null;
+
+    if (!project) {
+      res.status(400).json({ ok: false, error: 'project is required.' });
+      return;
+    }
+    if (!prompt) {
+      res.status(400).json({ ok: false, error: 'prompt is required.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeSse = (event: string, data: unknown) => {
+      if (!res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, 15000);
+    heartbeat.unref();
+
+    const controller = new AbortController();
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) controller.abort();
+    });
+
+    const script = [
+      'import json, shutil, sys, threading',
+      'from pathlib import Path',
+      'from rat.application import RatApplication',
+      'from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
+      'from rat.execution_contracts import ExecutionEvent, ExecutionRequest',
+      'from rat.store import WorkspaceStore',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, str(p.get("project") or ""), Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None or not found.is_dir():',
+      '    print(json.dumps({"ok": False, "error": f"Workspace directory not found for project {p.get(\'project\')!r}."}), flush=True)',
+      '    raise SystemExit(0)',
+      'main_root, members = repo_member_dirs(found, state)',
+      'workdir = main_root if main_root.is_dir() else found',
+      'cid = str(p.get("chatId") or "").strip()',
+      'prompt = str(p.get("prompt") or "")',
+      'if cid:',
+      '    target_file = store._chat_file(workdir, cid)',
+      '    if not target_file.is_file():',
+      '        for sdir in extra_session_dirs_for_repo(store, main_root, members):',
+      '            src = sdir / f"{cid}.jsonl"',
+      '            if src.is_file():',
+      '                target_file.parent.mkdir(parents=True, exist_ok=True)',
+      '                shutil.copy2(src, target_file)',
+      '                led = sdir / f"{cid}.ledger.json"',
+      '                if led.is_file():',
+      '                    shutil.copy2(led, store._ledger_file(workdir, cid))',
+      '                break',
+      '    if store.is_archived(workdir, cid):',
+      '        store.unarchive_chat(workdir, cid, state)',
+      '    store.ensure_chat(workdir, cid, prompt)',
+      'else:',
+      '    cid = store.create_chat(workdir, state, title=str(p.get("title") or "") or None)',
+      '    store.ensure_chat(workdir, cid, prompt)',
+      'emit_lock = threading.Lock()',
+      'def emit(ev: ExecutionEvent) -> None:',
+      '    with emit_lock:',
+      '        print("__RAT_EVENT__" + json.dumps(ev.to_dict(), ensure_ascii=False), flush=True)',
+      'emit(ExecutionEvent("chat_id", {"chatId": cid, "workdir": str(workdir)}))',
+      'try:',
+      '    eng = WakeupEngine(cfg)',
+      '    req = ExecutionRequest(',
+      '        operation="chat_turn",',
+      '        prompt=prompt,',
+      '        workdir=workdir,',
+      '        chat_id=cid,',
+      '        state=state,',
+      '        pinned_agent=p.get("pinnedAgent"),',
+      '        model=p.get("model"),',
+      '        effort=p.get("effort"),',
+      '        mode=str(p.get("mode") or "build"),',
+      '        use_worktree=False,',
+      '    )',
+      '    resp = RatApplication(eng).execute(req, on_event=emit)',
+      '    print(json.dumps({"ok": True, "chatId": cid, "workdir": str(workdir), **resp.payload}, ensure_ascii=False), flush=True)',
+      'except Exception as exc:',
+      '    print(json.dumps({"ok": False, "chatId": cid, "error": str(exc) or type(exc).__name__}, ensure_ascii=False), flush=True)',
+    ].join('\n');
+
+    const result = await runRatCorePythonStream(
+      script,
+      { project, chatId, title, prompt, pinnedAgent, mode, model, effort },
+      (evt) => {
+        const type = typeof evt.type === 'string' ? evt.type : 'progress';
+        const data = evt.data && typeof evt.data === 'object' ? evt.data : evt;
+        writeSse(type, data);
+      },
+      300_000,
+      controller.signal
+    );
+    clearInterval(heartbeat);
+    if (controller.signal.aborted) return;
+    if (!result.ok) {
+      writeSse('error', { ok: false, error: result.reason });
+    } else {
+      writeSse('result', result.data);
+    }
+    if (!res.writableEnded) res.end();
+  });
+
+  // Zero-token per-repository Project Map (subsystems, git commits, RAT + Claude chats).
+  app.get('/api/rat/project-map', async (req, res) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.board import find_project',
+      'from rat.config import load_config',
+      'from rat.project_map import build_project_map',
+      'from rat.store import WorkspaceStore',
+      'inp = json.loads(sys.stdin.read() or "{}")',
+      'wanted = str(inp.get("project") or "")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None or not found.is_dir():',
+      '    print(json.dumps({"available": False, "reason": f"Repository not found for {wanted!r}.", "subsystems": []}))',
+      'else:',
+      '    print(json.dumps(build_project_map(found, cfg=cfg, store=store, state=state), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { project }, 10000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, subsystems: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
+  // Opt-in cached AI brief for one subsystem (only runs when clicked; prefers local Ollama, then Gemini flash).
+  app.post('/api/rat/project-map/brief', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      subsystemId?: unknown;
+      label?: unknown;
+      head?: unknown;
+      commits?: unknown;
+      chats?: unknown;
+      sampleFiles?: unknown;
+    };
+    const project = typeof body.project === 'string' ? body.project.trim().slice(0, 200) : '';
+    const subsystemId = typeof body.subsystemId === 'string' ? body.subsystemId.trim().slice(0, 120) : '';
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 120) : subsystemId;
+    const head = typeof body.head === 'string' ? body.head.trim().slice(0, 40) : '';
+    const commits = Array.isArray(body.commits) ? body.commits.slice(0, 6) : [];
+    const chats = Array.isArray(body.chats) ? body.chats.slice(0, 8) : [];
+    const sampleFiles = Array.isArray(body.sampleFiles) ? body.sampleFiles.slice(0, 8) : [];
+
+    if (!project || !subsystemId) {
+      res.status(400).json({ ok: false, error: 'project and subsystemId are required.' });
+      return;
+    }
+
+    const prompt = [
+      `Summarize the current state of subsystem "${label}" (${subsystemId}/) in repo "${project}" in 3-4 ultra-concise bullet lines (Done / Active or Open / Next step). Plain text only, no fluff.`,
+      `Files: ${sampleFiles.join(', ') || 'n/a'}`,
+      `Recent commits: ${JSON.stringify(commits)}`,
+      `Recent chats: ${JSON.stringify(chats)}`,
+    ].join('\n');
+
+    let briefText = '';
+    let engine = 'local';
+
+    // 1. Try local Ollama first (0 cloud quota)
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 8000);
+      const r = await fetch('http://127.0.0.1:11434/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false }),
+        signal: ctl.signal,
+      });
+      clearTimeout(t);
+      if (r.ok) {
+        const data = (await r.json()) as { response?: string };
+        if (data.response?.trim()) {
+          briefText = data.response.trim().slice(0, 1000);
+          engine = 'ollama';
+        }
+      }
+    } catch {
+      // Ollama unavailable — fall through
+    }
+
+    // 2. Try Gemini flash if configured
+    if (!briefText && getGeminiApiKey()) {
+      try {
+        const { getAiClient } = await import('./gemini.ts');
+        const resp = await getAiClient().models.generateContent({ model: MODEL, contents: prompt });
+        if (resp.text?.trim()) {
+          briefText = resp.text.trim().slice(0, 1000);
+          engine = MODEL;
+        }
+      } catch {
+        // Fall back deterministically
+      }
+    }
+
+    // 3. Deterministic 0-token fallback
+    if (!briefText) {
+      const latestCommit =
+        commits[0] && typeof commits[0] === 'object'
+          ? String((commits[0] as { subject?: unknown }).subject || '')
+          : '';
+      briefText = [
+        `Done: ${latestCommit || `Tracks ${sampleFiles.length} key files under ${subsystemId}/.`}`,
+        `Chats: ${chats.length} linked thread(s) across RAT & Claude.`,
+        `Next: Open the latest thread or run a check to continue ${label}.`,
+      ].join('\n');
+    }
+
+    const saveScript = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.board import find_project',
+      'from rat.config import load_config',
+      'from rat.project_map import save_cached_brief',
+      'from rat.store import WorkspaceStore',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, str(p["project"]), Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None or not found.is_dir():',
+      '    print(json.dumps({"ok": False, "error": "Repository not found"}))',
+      'else:',
+      '    saved = save_cached_brief(cfg.state_dir, found, str(p["subsystemId"]), str(p["brief"]), str(p.get("head") or ""))',
+      '    print(json.dumps({"ok": True, **saved}, ensure_ascii=False))',
+    ].join('\n');
+
+    const savedRes = await runRatCorePython(
+      saveScript,
+      { project, subsystemId, brief: briefText, head },
+      6000
+    );
+    const saved = savedRes.ok ? (savedRes.data as { updatedAt?: string }) : {};
+    res.json({
+      ok: true,
+      engine,
+      subsystemId,
+      text: briefText,
+      updatedAt: saved.updatedAt || new Date().toISOString(),
+    });
   });
 }
