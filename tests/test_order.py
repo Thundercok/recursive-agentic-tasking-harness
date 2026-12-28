@@ -114,6 +114,12 @@ def test_the_goal_is_the_last_typed_request():
     )) == "add a --json flag"
 
 
+@pytest.mark.parametrize("text", ["làm đi", "Làm luôn", "làm tiếp", "tiếp tục", "sửa đi", "đồng ý", "duyệt", "u do it", "you do it",
+                                  "ok go on", "keep going"])
+def test_a_go_ahead_in_the_users_own_words_is_not_the_goal(text):
+    assert goal_of(_turns(("add a --json flag", BUILD), (text, "half done"))) == "add a --json flag"
+
+
 def test_a_pick_at_what_next_is_the_goal():
     turns = _turns(("add a flag", NEXT), ("Add a dark theme", BUILD), ("yes, build  it", BUILD))
     assert goal_of(turns) == "Add a dark theme"

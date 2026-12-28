@@ -121,7 +121,8 @@ def _norm(text: str) -> str:
 # ── the request it is about ─────────────────────────────────────────────────
 
 _GO_AHEADS = frozenset({"ok", "okay", "yes", "y", "go", "go on", "go ahead", "next", "continue", "cont", "do it", "sure",
-                        "proceed", "tiếp", "1"})
+                        "proceed", "ok go on", "keep going", "u do it", "you do it", "tiếp", "tiếp tục", "tiếp đi",
+                        "làm đi", "làm luôn", "làm luôn đi", "làm tiếp", "làm tiếp đi", "sửa đi", "đồng ý", "duyệt", "1"})
 
 
 def _is_rats_own(prompt: str) -> bool:
