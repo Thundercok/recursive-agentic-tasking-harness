@@ -51,6 +51,13 @@ def _live_nodes(spec: TurnSpec) -> list[str]:
     return nodes
 
 
+def _load_chat_turns(store, chat_dir: Path, raw_sdir: Path | None, chat_id: str, limit: int = 1):
+    """A chat's newest turns, from its archived session folder when it has one."""
+    if raw_sdir is not None:
+        return load_turns_in_session_dir(raw_sdir, chat_id, limit=limit)
+    return store.load_turns(chat_dir, chat_id=chat_id, limit=limit)
+
+
 def _live_steps(spec: TurnSpec) -> list[str]:
     """The steps a running turn went through so far, the current one last."""
     return _steps(_live_nodes(spec))
@@ -415,17 +422,12 @@ def board(
         cid = c.chat_id
         flow = (last_flow_in_session_dir(raw_sdir, cid) if raw_sdir is not None else store.last_flow(chat_dir, cid)) or {}
         ask = None
-        def _load_chat_turns(limit: int = 1):
-            if raw_sdir is not None:
-                return load_turns_in_session_dir(raw_sdir, cid, limit=limit)
-            return store.load_turns(chat_dir, chat_id=cid, limit=limit)
-
         if cid in running:
             status, steps = "running", _live_steps(running[cid])
         else:
             steps = _steps([str(s.get("node") or "") for s in flow.get("path") or []])
             if c.asks and not is_arch:
-                last = _load_chat_turns(1)
+                last = _load_chat_turns(store, chat_dir, raw_sdir, cid, 1)
                 ask = parse_ask(last[-1].response)[1] if last else None
             if cid in rank:
                 status = "queued"
@@ -439,7 +441,7 @@ def board(
         if not files and include_archived:
             # Recover touched files from saved turn diffs on archived chats
             seen_f: list[str] = []
-            for t in _load_chat_turns(6):
+            for t in _load_chat_turns(store, chat_dir, raw_sdir, cid, 6):
                 for ln in (t.diff or "").splitlines():
                     if ln.startswith("+++ b/"):
                         fp_rel = ln[6:].strip()
@@ -448,7 +450,7 @@ def board(
             files = seen_f[:12]
         raw_title = (c.title or "").strip()
         if not raw_title or raw_title.lower().startswith(("[pasted", "<pasted")):
-            first_ts = _load_chat_turns(0) if raw_sdir is not None else ([store.first_turn(chat_dir, cid)] if store.first_turn(chat_dir, cid) else [])
+            first_ts = _load_chat_turns(store, chat_dir, raw_sdir, cid, 0) if raw_sdir is not None else ([store.first_turn(chat_dir, cid)] if store.first_turn(chat_dir, cid) else [])
             ft = first_ts[0] if first_ts else None
             def _clean_line(text: str) -> str:
                 for ln in (text or "").splitlines():
