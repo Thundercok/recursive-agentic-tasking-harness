@@ -7,18 +7,18 @@ export interface DoneResult {
   message: string;
 }
 
-const FAILED: DoneResult = { ok: false, message: 'Không gọi được server.' };
+const FAILED: DoneResult = { ok: false, message: 'The server did not answer.' };
 
 /** Reads the last SSE frame of a turn. The turn itself is saved by RAT, so only its outcome matters here. */
 async function turnOutcome(res: Response): Promise<DoneResult> {
   const frames = (await res.text()).split('\n\n').filter((f) => /^event: (result|error)/m.test(f));
   const last = frames.at(-1);
   const line = last?.split('\n').find((l) => l.startsWith('data:'));
-  if (!line) return { ok: false, message: 'Lượt sửa dừng mà không có kết quả.' };
+  if (!line) return { ok: false, message: 'The fix stopped without a result.' };
   const data = JSON.parse(line.slice(5)) as { ok?: boolean; error?: string };
   return data.ok === false
-    ? { ok: false, message: data.error || 'Lượt sửa bị lỗi.' }
-    : { ok: true, message: 'Agent đã sửa xong lượt này.' };
+    ? { ok: false, message: data.error || 'The fix failed.' }
+    : { ok: true, message: 'The agent finished the fix.' };
 }
 
 /**
@@ -80,7 +80,7 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
         if (todo.kind === 'fix') {
           // /api/rat/turn runs in the step's own repo and chat; the desk's normal chat runs in RAT's folder
           const res = await post('/api/rat/turn', { project: todo.folder, chatId: todo.chatId, prompt: todo.prompt });
-          return res.ok ? await turnOutcome(res) : { ok: false, message: `Không gửi được (${res.status}).` };
+          return res.ok ? await turnOutcome(res) : { ok: false, message: `Not sent (${res.status}).` };
         }
         const res = await post('/api/rat/next', {
           project: todo.repo,
@@ -88,8 +88,8 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
           confirmed: todo.kind === 'push',
         });
         const data = (await res.json()) as { ok?: boolean; said?: string; error?: string; changed?: boolean };
-        if (data.ok) return { ok: true, message: `${todo.kind === 'push' ? 'Đã push' : 'Đã commit'}: ${data.said ?? ''}` };
-        return { ok: false, message: data.changed ? 'Có gì đó vừa thay đổi nên chưa làm gì cả.' : data.error || FAILED.message };
+        if (data.ok) return { ok: true, message: `${todo.kind === 'push' ? 'Pushed' : 'Committed'}: ${data.said ?? ''}` };
+        return { ok: false, message: data.changed ? 'Something just changed, so nothing was done.' : data.error || FAILED.message };
       } catch {
         return FAILED;
       } finally {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { litCells, memoryTone, onTrackTone, roundTurns, usageRows, type UsagePool } from './usage.ts';
+import { litCells, outOfTurns, memoryTone, onTrackTone, roundTurns, usageRows, type UsagePool } from './usage.ts';
 
 const now = new Date(2026, 11, 28, 20, 0);
 const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).getTime() / 1000;
@@ -80,4 +80,19 @@ test('large estimates are rounded, and a small rest keeps one cell lit', () => {
 test('the chat bars warn where the terminal does', () => {
   assert.deepEqual([80, 35, 15].map(memoryTone), ['ok', 'low', 'empty']);
   assert.deepEqual([100, 74, 39].map(onTrackTone), ['ok', 'low', 'empty']);
+});
+
+test('an empty limit is said before sending, with an agent that still has turns', () => {
+  const dry = pool({ status: 'blocked', nowPct: 0, nowTurns: 0 });
+  const gemini = pool({ pool: 'agy-gemini', nowPct: 7, status: 'low' });
+  const opus = pool({ pool: 'agy-claude', nowPct: 0, status: 'blocked' });
+  assert.deepEqual(outOfTurns([dry, gemini, opus], 'claude', now), {
+    text: 'Claude is out of turns · back at 23:00',
+    other: { agent: 'agy-gemini', name: 'Antigravity · Gemini' },
+  });
+  assert.equal(outOfTurns([dry, opus], 'claude', now)?.other, null);
+  assert.equal(outOfTurns([dry, gemini], 'agy-cheap', now), null);
+  assert.equal(outOfTurns([dry], 'auto', now), null); // RAT picks one that has turns
+  assert.equal(outOfTurns([dry], 'ollama', now), null);
+  assert.equal(outOfTurns(null, 'claude', now), null);
 });

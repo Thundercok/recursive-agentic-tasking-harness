@@ -29,6 +29,8 @@ export interface RepoTurnOutcome extends RepoTurnView {
   error: string;
   /** RAT wrote the turn into the chat, so the chat itself now shows it. */
   saved: boolean;
+  /** The agent's limit was empty, so it never saw the message. */
+  refused?: boolean;
 }
 
 /** Like the chat ids RAT makes itself: c- and six hex digits. */
@@ -80,6 +82,7 @@ export async function readRepoTurn(
         agent: text(done.agent) || view.agent,
         ok: true,
         saved: true,
+        ...(data.refused === true ? { refused: true } : {}),
         error: '',
       };
       return;

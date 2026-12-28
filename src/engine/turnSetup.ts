@@ -31,3 +31,9 @@ export function describeSetup(setup: TurnSetup): SetupText {
     readOnly,
   };
 }
+
+/** Run logs carry the adapter's own name (`claude_code`); people know the agent. */
+export function agentName(agent: string): string {
+  const known: Record<string, string> = { claude_code: 'Claude', claude: 'Claude', ollama: 'Ollama', gemini: 'Gemini' };
+  return known[agent.toLowerCase()] ?? agent;
+}

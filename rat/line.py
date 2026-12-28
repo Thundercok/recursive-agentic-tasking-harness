@@ -9,24 +9,25 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from rat.ask import parse_ask
 from rat.board import (
     _RENAMED_REPOS,
     _live_nodes,
+    _load_chat_turns,
     extra_session_dirs_for_repo,
     group_projects_by_repo,
     known_projects,
     last_flow_in_session_dir,
     list_chats_in_session_dir,
-    load_turns_in_session_dir,
     main_repo_root,
     resolve_moved_repo,
 )
 from rat.coupling import WINDOW_HOURS, epoch
 from rat.lanes import canonical
-from rat.store import ChatMeta, WakeupState, WorkspaceStore
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
 from rat.turn_spec import live_turns
 
 ARCHIVED_WINDOW_SECONDS = WINDOW_HOURS * 3600
@@ -151,7 +152,7 @@ def _clean_title(c: ChatMeta) -> str:
 
 def _finished_note(c: ChatMeta, flow: dict, minutes: int) -> str:
     end = str(flow.get("end") or "")
-    if c.failed or end == "failed":
+    if c.failed or (end == "failed" and not c.refused):
         return "failed"
     if "proven" in ((flow.get("order") or {}).get("proof"), end):
         return "proven"
@@ -242,7 +243,7 @@ def _project_line(
             step, kind, note = "do", "queued", f"waits for {builder_title}" if builder_title else "queued"
         elif c.asks and not is_arch:
             step, kind, note = "you", "needs_you", _format_wait(minutes)
-            last = load_turns_in_session_dir(raw_sdir, cid, limit=1) if raw_sdir is not None else store.load_turns(chat_dir, chat_id=cid, limit=1)
+            last = last_answered(partial(_load_chat_turns, store, chat_dir, raw_sdir, cid))
             ask = parse_ask(last[-1].response)[1] if last else None
             question = ask.question if ask is not None else ""
         else:

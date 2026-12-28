@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,6 +60,24 @@ class ChatMeta:
     last_line: str = ""  # the last reply's question or first line (rat.ask.reply_preview)
     asks: bool = False  # the last reply waits on you
     failed: bool = False  # the last turn was rejected
+    refused: bool = False  # the last message never got an answer (`SessionTurn.refused`); the rest is from before it
+
+
+_LIMIT_HIT = re.compile(r"\s*You['’]ve hit your [\w -]{0,40}limit\b", re.I)  # Claude Code's own words, at the start of its reply
+
+
+def limit_hit(reply: str) -> bool:
+    """The reply is the agent's CLI saying that its usage limit is empty."""
+    return bool(_LIMIT_HIT.match(reply or ""))
+
+
+def last_answered(load: Callable[[int], list[SessionTurn]]) -> list[SessionTurn]:
+    """The last turn that got an answer, as a list of one; `load(n)` reads a chat's last n turns. A question the agent
+    asked is still open after a reply to it was refused."""
+    last = load(1)
+    if not last or not last[-1].refused:
+        return last
+    return [t for t in load(40) if not t.refused][-1:] or last
 
 
 @dataclass
@@ -88,6 +107,11 @@ class SessionTurn:
     model: str = ""
     # A retry inside one user turn: everything the turn changed so far (`diff` is this attempt's part of it).
     turn_diff: str | None = None
+
+    @property
+    def refused(self) -> bool:
+        """The agent's usage limit was empty, so it never saw the message: no answer, and nobody's mistake."""
+        return self.verdict == "rejected" and not self.diff and limit_hit(self.response)
 
     @property
     def change(self) -> str:
@@ -622,11 +646,14 @@ class WorkspaceStore(QuotaCache):
             else datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
         )
         count = self.turn_count(project_dir, cid) if last else 0
+        refused = bool(last) and last[-1].refused
+        if refused:
+            last = last_answered(lambda n: self.load_turns(project_dir, chat_id=cid, limit=n))
         from rat.ask import reply_preview
 
         line, asks = reply_preview(last[-1].response) if last else ("", False)
         meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "",
-                        line, asks, bool(last) and last[-1].verdict == "rejected")
+                        line, asks, bool(last) and last[-1].verdict == "rejected", refused)
         self._chat_meta_cache[key] = (*sig, meta)
         return meta
 

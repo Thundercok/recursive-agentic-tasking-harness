@@ -23,7 +23,7 @@ from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest
 from rat.order import offers_order, order_line
 from rat.session import SessionManager
-from rat.store import WakeupState, WorkspaceStore, project_slug
+from rat.store import WakeupState, WorkspaceStore, last_answered, project_slug
 from rat.turn_spec import live_turns
 
 try:
@@ -71,7 +71,7 @@ def spell_out(store: WorkspaceStore, folder: Path, chat_id: str, prompt: str) ->
     """The web app's 1/2/0 as the terminal would send them: the option's own words, or the go-on order."""
     if prompt.strip() not in set("0123456789"):
         return prompt
-    last = store.load_turns(folder, chat_id=chat_id, limit=1)
+    last = last_answered(lambda n: store.load_turns(folder, chat_id=chat_id, limit=n))
     ask = parse_ask(last[-1].response)[1] if last else None
     n = int(prompt)
     if n == 0:
@@ -134,7 +134,9 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         out = done.native_result
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
             sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
-        return {"ok": True, "chatId": chat_id, "workdir": str(folder), **done.payload}
+        last = store.load_turns(folder, chat_id=chat_id, limit=1)
+        refused = bool(last) and last[-1].refused
+        return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
 
     if copy:
         return go()

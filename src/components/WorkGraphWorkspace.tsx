@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -167,14 +168,15 @@ import { NeedsYouTriageCard } from './NeedsYouTriageCard';
 import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import { UsageCard } from './UsageCard';
+import { OutOfTurnsNotice } from './OutOfTurnsNotice';
 import { ChatHealthBars } from './ChatHealthBars';
 import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
 import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
-import type { ChatHealth, UsagePool } from '../engine/usage';
-import type { TurnSetup } from '../engine/turnSetup';
+import { outOfTurns, type ChatHealth, type UsagePool } from '../engine/usage';
+import { agentName, type TurnSetup } from '../engine/turnSetup';
 
 /** A new step: which chat it becomes, and in which repo. */
 export type DispatchWorkStep = Omit<RepoTurnRequest, 'project'> & { repoId: string };
@@ -188,6 +190,8 @@ export interface WorkGraphWorkspaceProps {
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
   usage?: readonly UsagePool[] | null;
+  /** A message that never reached its agent; it goes back into the box. */
+  undelivered?: { nodeId: string; text: string } | null;
   onRefreshUsage?: () => void;
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
@@ -283,6 +287,7 @@ export function WorkGraphWorkspace({
   conversations,
   projects,
   usage = null,
+  undelivered = null,
   onRefreshUsage,
   savedOverlay,
   onChangeOverlay,
@@ -486,7 +491,7 @@ export function WorkGraphWorkspace({
   const deletePlate = useCallback(
     (repoId: string, displayName: string, nodes: readonly WorkNode[]) => {
       const ok = window.confirm(
-        `Delete plate "${displayName}" from your Desk?\n\nAll ${nodes.length} chat(s) in this plate will be binned/removed from the Desk (your git repo files on disk stay untouched).`
+        `Remove "${displayName}" from the Desk?\n\nIts ${nodes.length} chat(s) move to the Trash. The repo's own files stay untouched.`
       );
       if (!ok) return;
       for (const n of nodes) {
@@ -607,7 +612,7 @@ export function WorkGraphWorkspace({
   const hardDeleteNode = useCallback(
     (node: WorkNode) => {
       const ok = window.confirm(
-        `Delete "${node.title}"?\n\nThis removes the conversation from your Desk and (if backed by a harness file) deletes it permanently from disk.`
+        `Delete "${node.title}"?\n\nThe chat leaves the Desk and moves to the Trash.`
       );
       if (!ok) return;
       handleBinNodeRef.current(node);
@@ -634,6 +639,10 @@ export function WorkGraphWorkspace({
   const [uploadingImage, setUploadingImage] = useState(false);
   const dockImageInputRef = useRef<HTMLInputElement>(null);
   const [promptDraft, setPromptDraft] = useState('');
+  // Give an undelivered message back, but never over something typed since
+  useEffect(() => {
+    if (undelivered) setPromptDraft((cur) => cur || undelivered.text);
+  }, [undelivered]);
   const [selectedAgent, setSelectedAgent] = useState<CliLane>(() => {
     try {
       const saved = window.localStorage.getItem('rat_selected_agent');
@@ -3184,6 +3193,25 @@ export function WorkGraphWorkspace({
       : nextRepo?.nodes.some((n) => n.id === nextAction.chatId))
       ? nextAction.chatId
       : null);
+  const dry = outOfTurns(usage, selectedAgent, new Date());
+  const dryNotice = dry && (
+    <OutOfTurnsNotice
+      dry={dry}
+      onSwitch={(agent) => {
+        setSelectedAgent(agent);
+        setSelectedModel(''); // the old agent's model means nothing to the new one
+      }}
+    />
+  );
+  // A chat opens at its last message, and follows new ones
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const openChatId = inspectorTab === 'chat' ? inspectedNode?.id : undefined;
+  const openChatLength =
+    (inspectedNode?.rawLog?.length || (openChatId && loadedLogs[openChatId]?.messages?.length)) ?? 0;
+  useLayoutEffect(() => {
+    const box = chatScrollRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [openChatId, openChatLength]);
   const isReplyingInDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
@@ -4859,7 +4887,7 @@ export function WorkGraphWorkspace({
                                   { id: 'pin', label: pinnedChats.includes(chat.id) ? 'Unpin' : 'Pin', onSelect: () => togglePinChat(chat.id) },
                                   { id: 'rename', label: 'Rename', onSelect: () => renameNode(chat) },
                                   { id: 'bin', label: 'Bin', dividerBefore: true, onSelect: () => handleBinNode(chat) },
-                                  { id: 'delete', label: 'Delete permanently…', danger: true, onSelect: () => hardDeleteNode(chat) },
+                                  { id: 'delete', label: 'Move to Trash…', danger: true, onSelect: () => hardDeleteNode(chat) },
                                 ],
                               });
                             }}
@@ -5302,7 +5330,9 @@ export function WorkGraphWorkspace({
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5"
+            className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
+              inspectedNode && inspectorTab === 'chat' ? 'invisible' : '' /* the open chat has its own title there */
+            }`}
           >
             <button
               type="button"
@@ -6151,7 +6181,7 @@ export function WorkGraphWorkspace({
                         },
                         {
                           id: 'delete',
-                          label: 'Delete permanently…',
+                          label: 'Move to Trash…',
                           danger: true,
                           onSelect: () => hardDeleteNode(node),
                         },
@@ -6588,6 +6618,8 @@ export function WorkGraphWorkspace({
                 </div>
               )}
 
+              {dryNotice}
+
               {/* Single Prompt Textarea + Agent Toggle + Send */}
               <div className="flex items-end gap-2">
                 <input
@@ -6661,7 +6693,7 @@ export function WorkGraphWorkspace({
                     inspectedNode && inspectorTab === 'chat'
                       ? `Reply to "${inspectedNode.title}"…`
                       : confirmingPush
-                      ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter để chạy, Esc để thôi`
+                      ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
                       : singleSelectedNeedsYou
                       ? 'Reply or pick 1 / 2 / 0 above…'
                       : nextAction
@@ -6697,9 +6729,6 @@ export function WorkGraphWorkspace({
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2">
-                {singleSelectedNeedsYou && !isReplyingInDeepChat ? (
-                  <SetupLine setup={loadedLogs[singleSelectedNeedsYou.id]?.setup ?? null} />
-                ) : (
                   <div className="relative min-w-0">
                     <SetupLine
                       setup={{ agent: selectedAgent, model: selectedModel, mode: selectedMode, effort: selectedEffort }}
@@ -6712,7 +6741,6 @@ export function WorkGraphWorkspace({
                       }}
                     />
                   </div>
-                )}
                 {!singleSelectedNeedsYou && !isReplyingInDeepChat && promptDraft.trim() && (
                   <button
                     type="button"
@@ -6960,7 +6988,7 @@ export function WorkGraphWorkspace({
                             : []),
                           { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(inspectedNode.status), onSelect: () => handleShelveNode(inspectedNode) },
                           { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(inspectedNode) },
-                          { id: 'delete', label: 'Delete permanently…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(inspectedNode) },
+                          { id: 'delete', label: 'Move to Trash…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(inspectedNode) },
                         ],
                       });
                     }}
@@ -7049,7 +7077,15 @@ export function WorkGraphWorkspace({
 
           {inspectorTab === 'chat' ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-36 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div
+                ref={chatScrollRef}
+                data-testid="deep-chat-scroll"
+                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-48 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                style={{
+                  // The message box floats over the end of the chat: fade out behind it, so no text shows below it
+                  maskImage: 'linear-gradient(to bottom, black calc(100% - 130px), transparent calc(100% - 95px))',
+                }}
+              >
                 <div className="mx-auto w-full max-w-[680px] space-y-3.5">
                 {/* Summary only in Checkpoint tab — keep Deep chat pure conversation */}
 
@@ -7146,7 +7182,7 @@ export function WorkGraphWorkspace({
                               <div className="flex items-center justify-between gap-2">
                                 <details className="group min-w-0 flex-1">
                                   <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
-                                    <span className="font-semibold text-[var(--accent)]">{entry.agent || inspectedNode.agent}</span>
+                                    <span className="font-semibold text-[var(--accent)]">{agentName(entry.agent || inspectedNode.agent)}</span>
                                     {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k</span> : null}
                                     {entry.checkPassed === true && (
                                       <span className="text-[var(--ok)]">· ✓</span>
@@ -7248,6 +7284,8 @@ export function WorkGraphWorkspace({
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
               {/* Cross-repo Needs-you Decision Card (directly adjacent to expandable file diffs) */}
               {inspectedNode.status === 'needs_you' && (
+                <>
+                {dryNotice}
                 <NeedsYouTriageCard
                   node={inspectedNode}
                   repoId={inspectedNode.repoId}
@@ -7258,6 +7296,7 @@ export function WorkGraphWorkspace({
                   onJumpToItem={handleOpenTriageItem}
                   onResolve={handleResolveNeedsYou}
                 />
+                </>
               )}
 
               {/* Expandable Per-File Diffs (auto-expands first file for Needs-you triage) */}

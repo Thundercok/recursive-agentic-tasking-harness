@@ -28,10 +28,10 @@ describe('the dock button with an empty box', () => {
   });
 
   it('names each of the four things', () => {
-    assert.equal(button({ action: fix, ...onStep }).label, 'Sửa test đỏ');
-    assert.equal(button({ action: commit, ...onStep }).label, 'Commit 2 file');
-    assert.equal(button({ action: push }).label, 'Push 3 commit');
-    assert.equal(button({ action: answer, targetNodeId: 'c-1' }).label, '→ Trả lời: login');
+    assert.equal(button({ action: fix, ...onStep }).label, 'Fix the red check');
+    assert.equal(button({ action: commit, ...onStep }).label, 'Commit 2 files');
+    assert.equal(button({ action: push }).label, 'Push 3 commits');
+    assert.equal(button({ action: answer, targetNodeId: 'c-1' }).label, '→ Answer: login');
   });
 
   it('does a fix or a commit only when its step is on screen', () => {
@@ -45,7 +45,7 @@ describe('the dock button with an empty box', () => {
   it('goes to another repo first and names it', () => {
     const b = button({ action: push, activeRepoId: 'lib' });
     assert.equal(b.click, 'go');
-    assert.equal(b.label, '→ Push 3 commit · app');
+    assert.equal(b.label, '→ Push 3 commits · app');
   });
 
   it('shows the push command before it runs it', () => {
@@ -66,8 +66,8 @@ describe('the dock button with an empty box', () => {
   it('leaves an open question to its 1/2/0 buttons', () => {
     const b = button({ action: answer, targetNodeId: 'c-1', questionNodeId: 'c-1', selectedIds: ['c-1'] });
     assert.deepEqual(b, { label: 'Answer', disabled: true, click: 'none' });
-    const urgent = button({ action: commit, targetNodeId: 'c-2', questionNodeId: 'c-1', selectedIds: ['c-1'] });
-    assert.equal(urgent.label, '→ Commit 2 file');
+    const other = button({ action: push, questionNodeId: 'c-1', selectedIds: ['c-1'] });
+    assert.deepEqual(other, { label: 'Answer', disabled: true, click: 'none' });
   });
 
   it('is grey when the asking step is not on the desk', () => {

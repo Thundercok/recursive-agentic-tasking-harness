@@ -127,6 +127,13 @@ def test_second_fix_on_the_ladder_climbs_one_rung(tmp_path):
     assert model_ladder.load_ladder(r.eng.store, tmp_path, "c").kept_rung == 1 and said
 
 
+def test_an_empty_usage_limit_is_not_retried_on_a_bigger_model(tmp_path):
+    hit = _out(exit_code=1, status="rejected", agent="claude", text="You've hit your 5-hour limit · resets 2am")
+    r = Run(tmp_path, [hit])
+    flow = r.go()
+    assert r.roles == ["primary"] and flow.end == "failed"
+
+
 def test_haiku_with_a_red_check_is_fixed_not_restarted(tmp_path):
     r = Run(tmp_path, [_out(RED, agent="claude", status="rejected"), _out(GREEN, agent="claude")])
     r.go()

@@ -9,14 +9,14 @@ import json
 import subprocess
 import time
 from collections.abc import Iterable
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 from rat.ask import parse_ask
 from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edits
 from rat.lanes import canonical
 from rat.order import offers_order
-from rat.store import ChatMeta, WakeupState, WorkspaceStore
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
 from rat.turn_spec import TurnSpec, live_turns
 
 MAX_SESSIONS = 40
@@ -286,6 +286,9 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
                 count = sum(1 for ln in fh if ln.strip())
         except OSError:
             count = len(last)
+        refused = bool(last) and last[-1].refused
+        if refused:
+            last = last_answered(lambda n, d=sdir, c=cid: load_turns_in_session_dir(d, c, limit=n))
         line_txt, asks = reply_preview(last[-1].response) if last else ("", False)
         meta = ChatMeta(
             cid,
@@ -297,6 +300,7 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
             line_txt,
             asks,
             bool(last) and last[-1].verdict == "rejected",
+            refused,
         )
         out.append((meta, cid in arch_set))
     out.sort(key=lambda pair: pair[0].updated_at, reverse=True)
@@ -429,13 +433,13 @@ def board(
         else:
             steps = _steps([str(s.get("node") or "") for s in flow.get("path") or []])
             if c.asks and not is_arch:
-                last = _load_chat_turns(store, chat_dir, raw_sdir, cid, 1)
+                last = last_answered(partial(_load_chat_turns, store, chat_dir, raw_sdir, cid))
                 ask = parse_ask(last[-1].response)[1] if last else None
             if cid in rank:
                 status = "queued"
             elif c.asks and not is_arch:
                 status = "needs_you"
-            elif c.failed or flow.get("end") == "failed":
+            elif c.failed or (flow.get("end") == "failed" and not c.refused):
                 status = "failed"
             else:
                 status = "proven" if "proven" in ((flow.get("order") or {}).get("proof"), flow.get("end")) else "done"

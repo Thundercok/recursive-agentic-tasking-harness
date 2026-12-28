@@ -23,7 +23,7 @@ from rat.order import (
 from rat.outcomes import TurnOutcome, denied_dicts
 from rat.proof import changed_since, prove_change
 from rat.prompting import add_test_prompt, check_fix_prompt, rule_fix_prompt
-from rat.store import project_slug
+from rat.store import limit_hit, project_slug
 from rat.turn_budget import FIX_DIFF_CAP, claude_default_model, loop_token_budget, turn_failed
 from rat.worktree import ref_damage, ref_state
 
@@ -189,6 +189,8 @@ class _Turn:
             shut.add("add_test")
         if self.role != "primary" or broke or not (self._offer() if ladder else self._unpinned_haiku()):
             shut.add("stronger")
+        if _run_failed(self.out) and limit_hit(self.out.response_text):
+            shut.add("stronger")  # a bigger model of the same agent draws from the same empty limit
         if os.environ.get("RAT_FIX_CHECK", "1") == "0" or self.out.worktree_path is not None:
             shut.add("fix")
         elif self.visits.get("fix"):  # the second fix is another rung, or another lane

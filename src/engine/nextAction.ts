@@ -77,10 +77,9 @@ export function describeDockButton(input: DockButtonInput): DockButton {
   const draft = input.draft.trim();
   const plain = draft.startsWith('/') ? 'Run CLI' : questionNodeId ? 'Answer' : 'Run';
   if (draft) return { label: plain, disabled: false, click: 'send' };
-  if (input.busy) return { label: 'Đang làm…', disabled: true, click: 'none' };
-  // The question is already open: its 1/2/0 buttons answer it, an empty box cannot
-  const alreadyThere = action?.kind === 'answer' && targetNodeId !== null && targetNodeId === questionNodeId;
-  if (!action || alreadyThere || (action.kind === 'answer' && !targetNodeId)) {
+  if (input.busy) return { label: 'Working…', disabled: true, click: 'none' };
+  // With a question open its 1/2/0 buttons are the next thing; "Push" beside a question reads as an answer to it
+  if (!action || questionNodeId || (action.kind === 'answer' && !targetNodeId)) {
     return { label: plain, disabled: true, click: 'none' };
   }
 
@@ -90,23 +89,23 @@ export function describeDockButton(input: DockButtonInput): DockButton {
   const where = action.repo === input.activeRepoId ? '' : ` · ${action.repo}`;
   if (action.kind === 'push' && !elsewhere && input.confirmingKey === action.key) {
     return {
-      label: `Chạy ${action.command}?`,
-      title: `${action.command} → ${action.upstream} (${action.folder}). Esc để thôi.`,
+      label: `Run ${action.command}?`,
+      title: `${action.command} → ${action.upstream} (${action.folder}). Esc to cancel.`,
       disabled: false,
       click: 'do',
     };
   }
   const say = {
-    fix: () => ({ label: 'Sửa test đỏ', title: `Gửi kết quả test đỏ cho agent của "${action.title}" (tốn token)` }),
+    fix: () => ({ label: 'Fix the red check', title: `Sends the failed check to the agent of "${action.title}" (uses a turn)` }),
     commit: () => {
       const files = action.kind === 'commit' ? action.files : [];
-      return { label: `Commit ${files.length} file`, title: files.join('\n') };
+      return { label: `Commit ${files.length} ${files.length === 1 ? 'file' : 'files'}`, title: files.join('\n') };
     },
     push: () => {
       const ahead = action.kind === 'push' ? action.ahead : 0;
-      return { label: `Push ${ahead} commit`, title: `${action.folder}: hiện lệnh trước, bấm lần nữa mới chạy` };
+      return { label: `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'}`, title: `${action.folder}: shows the command first, a second click runs it` };
     },
-    answer: () => ({ label: `Trả lời: ${action.title}`, title: action.title }),
+    answer: () => ({ label: `Answer: ${action.title}`, title: action.title }),
   }[action.kind]();
   return {
     label: `${elsewhere ? '→ ' : ''}${say.label}${where}`,

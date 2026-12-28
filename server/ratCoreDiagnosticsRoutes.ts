@@ -867,7 +867,7 @@ export function registerRatCoreDiagnosticsRoutes(
     res.status(out.status).json(out.payload);
   });
 
-  // Permanent delete for a harness conversation (Antigravity, Claude Code, or RAT state). Requires confirm: true.
+  // Move a conversation (Antigravity, Claude Code, or RAT state) to the Trash. Requires confirm: true.
   app.post('/api/rat/archive/delete', async (req, res) => {
     const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown };
     if (body.confirm !== true) {
@@ -887,43 +887,10 @@ export function registerRatCoreDiagnosticsRoutes(
       return;
     }
     const script = [
-      'import json, shutil, sys',
-      'from pathlib import Path',
-      'from rat.archive import _resolve_entry_path, _root_for, bin_entry, default_roots',
+      'import json, sys',
+      'from rat.archive import trash_entry',
       'payload = json.loads(sys.stdin.read() or "{}")',
-      'source = str(payload.get("source") or "")',
-      'entry_id = str(payload.get("entryId") or "")',
-      'roots = default_roots()',
-      'root = _root_for(source, roots).resolve()',
-      'target = _resolve_entry_path(source, entry_id, roots).resolve()',
-      'try:',
-      '    target.relative_to(root)',
-      'except ValueError:',
-      '    print(json.dumps({"ok": False, "error": "Target escapes allowed harness root."}))',
-      '    sys.exit(0)',
-      'if not target.exists():',
-      '    print(json.dumps({"ok": False, "error": "Conversation not found on disk."}))',
-      '    sys.exit(0)',
-      '# For Antigravity brain transcripts, delete the whole conversation folder under brain/.',
-      'if source == "antigravity":',
-      '    conv_dir = root / entry_id.split("/", 1)[0]',
-      '    if conv_dir.is_dir() and conv_dir.resolve() != root:',
-      '        shutil.rmtree(conv_dir)',
-      '        deleted = str(conv_dir)',
-      '    else:',
-      '        target.unlink()',
-      '        deleted = str(target)',
-      'elif target.is_dir():',
-      '    shutil.rmtree(target)',
-      '    deleted = str(target)',
-      'else:',
-      '    target.unlink()',
-      '    deleted = str(target)',
-      'try:',
-      '    bin_entry(f"{source}:{entry_id}", roots=roots)',
-      'except Exception:',
-      '    pass',
-      'print(json.dumps({"ok": True, "deleted": deleted}))',
+      'print(json.dumps(trash_entry(str(payload.get("source") or ""), str(payload.get("entryId") or ""))))',
     ].join('\n');
     const result = await runRatCorePython(script, { source, entryId }, 10000);
     if (!result.ok) {
@@ -1003,7 +970,7 @@ export function registerRatCoreDiagnosticsRoutes(
       return;
     }
     const script = [
-      'import json, sys',
+      'import json, re, sys',
       'from pathlib import Path',
       'from rat.ask import hide_ask',
       'from rat.board import extra_session_dirs_for_repo, find_project, load_turns_in_session_dir, repo_member_dirs',
@@ -1056,6 +1023,9 @@ export function registerRatCoreDiagnosticsRoutes(
       '    if t.prompt:',
       '        msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "content": t.prompt[:12000], "timestamp": t.timestamp})',
       '    resp_body, _ = hide_ask(t.response or "")',
+      '    if t.refused:',
+      '        back = re.search(r"resets [^·]+", resp_body)',
+      '        resp_body = "Not delivered: the agent was out of turns" + (f", {back.group(0).strip()}" if back else "") + "."',
       '    tdiff = _resolve_turn_diff(t)',
       '    if tdiff.strip():',
       '        resolved_diffs.append(tdiff)',

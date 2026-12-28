@@ -322,6 +322,16 @@ def _helper_args(model: str | None) -> list[str]:
     return ["--agents", json.dumps(HELPER_AGENTS)]
 
 
+def _start_paragraph(event, parts: list[str], on_delta):
+    """Text after a tool call is a new paragraph; joined as is, it read "tests pass.Now the docs". Returns `event`."""
+    if isinstance(event, dict) and event.get("type") == "content_block_start":
+        if (event.get("content_block") or {}).get("type") == "text" and parts and not parts[-1].endswith("\n"):
+            parts.append("\n\n")
+            if on_delta is not None:
+                on_delta("\n\n")
+    return event
+
+
 class ClaudeCodeAdapter(AgentAdapter):
     stateful = True
     supports_live_steer = True
@@ -505,7 +515,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     et = ev.get("type")
                     if et == "stream_event":
-                        inner = ev.get("event") or {}
+                        inner = _start_paragraph(ev.get("event") or {}, streamed_parts, on_delta)
                         if isinstance(inner, dict) and inner.get("type") == "content_block_delta":
                             d = inner.get("delta") or {}
                             if isinstance(d, dict) and d.get("type") == "text_delta" and isinstance(d.get("text"), str):

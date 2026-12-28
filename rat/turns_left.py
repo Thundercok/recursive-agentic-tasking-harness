@@ -78,9 +78,11 @@ def _row(q: PoolQuota, samples: Sequence[Sequence[float | None]], ends: Sequence
     cost5, cost7 = cost_per_turn(samples, ends, 1), cost_per_turn(samples, ends, 2)
     week_turns = int(d7 / cost7) if d7 is not None and cost7 else None
     now_turns = int(h5 / cost5) if h5 is not None and cost5 else None
-    now_pct = h5 if h5 is not None else d7
-    week_first = d7 is not None and d7 <= 0  # an empty week stops the 5h window too
-    if week_first:
+    # Without an estimate of turns the lower percentage decides: 100% of five hours is little when the week has 7%
+    by_week = d7 is not None and (h5 is None or (now_turns is None and d7 < h5))
+    now_pct = d7 if by_week else h5
+    week_first = by_week or (d7 is not None and d7 <= 0)  # an empty week stops the 5h window too
+    if d7 is not None and d7 <= 0:
         now_turns, now_pct = 0, 0.0
     elif now_turns is not None and week_turns is not None and week_turns < now_turns:
         now_pct = week_turns * cost5  # the week ends before the 5h window does

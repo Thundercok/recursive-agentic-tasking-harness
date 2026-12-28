@@ -68,6 +68,7 @@ import {
   createEmptyArchiveState,
   createEmptyWorkGraphOverlay,
   settleStepInOverlay,
+  unsentStepInOverlay,
   type ArchiveEntryRecord,
   type ArchiveStateData,
   type ArchiveStateMutation,
@@ -681,6 +682,7 @@ function RatApp() {
   );
 
   const startRepoTurn = useRepoTurns();
+  const [undelivered, setUndelivered] = useState<{ nodeId: string; text: string } | null>(null);
 
   // The step's own chat, in its own repo. The conversation here only shows the turn while it runs: once RAT has
   // saved the turn, the chat on the canvas is the real one and this copy goes away.
@@ -714,11 +716,18 @@ function RatApp() {
         ),
       }));
       const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
+      if (!done.saved || done.refused) setUndelivered({ nodeId: request.chatId, text: request.prompt });
       if (!done.saved) {
         patchReply({ content: done.text || done.error, error: done.error, streaming: false });
+        setWorkspace((prev) =>
+          prev.workGraphOverlay
+            ? { ...prev, workGraphOverlay: unsentStepInOverlay(prev.workGraphOverlay, request.chatId, done.error) }
+            : prev
+        );
         notify(`${request.title || 'The turn'}: ${done.error}`);
         return;
       }
+      if (done.refused) notify('Not delivered: the agent is out of turns. Your message is back in the box.');
       await refreshLineData();
       setWorkspace((prev) => {
         const conv = prev.conversations.find((c) => c.id === convId);
@@ -1635,6 +1644,7 @@ function RatApp() {
             conversations={workspace.conversations}
             projects={workspace.projects}
             usage={usage}
+            undelivered={undelivered}
             onRefreshUsage={() => void refreshUsage({ sync: true })}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}

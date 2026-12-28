@@ -1144,6 +1144,24 @@ def test_claude_code_stream_json_tools_and_session_resume(tmp_path: Path) -> Non
     assert "plan" in argv2
 
 
+def test_claude_code_text_after_a_tool_call_is_a_new_paragraph(tmp_path: Path) -> None:
+    from rat.adapters.claude_code import ClaudeCodeAdapter
+
+    def text(*parts: str) -> list[dict]:
+        start = {"type": "content_block_start", "content_block": {"type": "text", "text": ""}}
+        pieces = [{"type": "content_block_delta", "delta": {"type": "text_delta", "text": p}} for p in parts]
+        return [{"type": "stream_event", "event": e} for e in (start, *pieces)]
+
+    events = [*text("Tests ", "pass."), *text("Now the docs."), {"type": "result", "session_id": "s", "result": "Now the docs."}]
+    fake = tmp_path / "claude"
+    fake.write_text("#!/usr/bin/env python3\nimport sys\nprint('2.1.331' if '--version' in sys.argv else "
+                    + repr("\n".join(json.dumps(e) for e in events)) + ")\n", encoding="utf-8")
+    fake.chmod(0o755)
+    seen: list[str] = []
+    ClaudeCodeAdapter(binary=str(fake)).run("go", tmp_path, Budget(), on_delta=seen.append)
+    assert "".join(seen) == "Tests pass.\n\nNow the docs."
+
+
 def test_engine_prompt_cleanliness_and_retry_command(tmp_path: Path, monkeypatch) -> None:
     from rich.console import Console
     from rat.commands import CommandContext, dispatch_command

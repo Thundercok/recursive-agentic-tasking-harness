@@ -196,7 +196,7 @@ export function WeaponWheel({
       role="dialog"
       aria-label="Quick D-pad menu"
       data-testid="weapon-wheel"
-      className="fixed inset-0 z-50 select-none bg-transparent"
+      className="fixed inset-0 z-50 select-none bg-[var(--bg)]/60"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -221,7 +221,7 @@ export function WeaponWheel({
             setActiveId(null);
           }}
           style={{ gridRow: 2, gridColumn: 2 }}
-          className="flex flex-col items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 shadow-md backdrop-blur-md hover:border-[var(--ink-secondary)] cursor-pointer"
+          className="flex flex-col items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--bg)] shadow-md hover:border-[var(--ink-secondary)] cursor-pointer"
         >
           <div className="mb-0.5 flex items-center gap-1">
             {RINGS.map((r) => (
@@ -255,8 +255,8 @@ export function WeaponWheel({
                   ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] shadow-lg'
                   : item.active
                     ? 'border-[var(--accent)] bg-[var(--bg)] text-[var(--ink)] shadow-sm'
-                    : 'border-[var(--border)] bg-[var(--bg)]/95 text-[var(--ink)] shadow-sm hover:border-[var(--ink-secondary)]'
-              } ${item.empty && !isHovered ? 'opacity-60' : ''}`}
+                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-sm hover:border-[var(--ink-secondary)]'
+              } ${item.empty && !isHovered ? '!border-dashed !text-[var(--muted)]' : ''}`}
             >
               <div className="flex items-baseline justify-between gap-1">
                 <span className="truncate text-[12px] font-semibold leading-tight">

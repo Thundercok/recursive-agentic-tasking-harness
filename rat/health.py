@@ -247,6 +247,7 @@ def _advanced_vitals(turns: list[SessionTurn]) -> dict:
 
 
 def evaluate_chat_health(turns: list[SessionTurn], cap: int) -> ChatHealth:
+    turns = [t for t in turns if not t.refused]  # an empty usage limit says nothing about the chat
     return replace(_evaluate_core(turns, cap), **_advanced_vitals(turns))
 
 

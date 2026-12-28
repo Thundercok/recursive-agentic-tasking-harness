@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -577,6 +578,29 @@ def set_archive_entry_state(
         title=title,
     )
     return {"key": key, **asdict(updated)}
+
+
+def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None, trash: Path | None = None) -> dict:
+    """Move one conversation to the macOS Trash, where it can still be put back. An Antigravity one is a folder."""
+    if source not in ("claude", "antigravity", "rat_state"):
+        return {"ok": False, "error": f"Refusing to delete source {source!r}."}
+    r = roots or default_roots()
+    try:
+        target = _resolve_entry_path(source, entry_id, r)
+    except (ValueError, FileNotFoundError) as exc:
+        return {"ok": False, "error": str(exc)}
+    root = _root_for(source, r).resolve()
+    if source == "antigravity":
+        target = root / target.relative_to(root).parts[0]
+    bin_dir = trash or Path.home() / ".Trash"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    dest, n = bin_dir / target.name, 1
+    while dest.exists():
+        n += 1
+        dest = bin_dir / f"{target.stem} {n}{target.suffix}"
+    shutil.move(str(target), str(dest))
+    bin_entry(f"{source}:{entry_id}", roots=r)
+    return {"ok": True, "trashed": str(dest)}
 
 
 def bin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:

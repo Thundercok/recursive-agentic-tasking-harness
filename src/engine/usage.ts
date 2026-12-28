@@ -127,3 +127,33 @@ export function memoryTone(pct: number): Tone {
 export function onTrackTone(pct: number): Tone {
   return pct < 40 ? 'empty' : pct < 75 ? 'low' : 'ok';
 }
+
+const LANE_POOL: Record<string, string> = {
+  claude: 'claude',
+  'agy-claude': 'agy-claude',
+  'agy-gemini': 'agy-gemini',
+  'agy-cheap': 'agy-gemini',
+  'agy-orch': 'agy-gemini',
+};
+
+export interface OutOfTurns {
+  /** `Claude is out of turns · back at 04:20` */
+  text: string;
+  /** Another agent that still has some, to send with instead. */
+  other: { agent: 'claude' | 'agy-gemini' | 'agy-claude'; name: string } | null;
+}
+
+/** What to say before a message goes to an agent whose limit is empty; null when it can take it, or nobody knows. */
+export function outOfTurns(pools: readonly UsagePool[] | null, agent: string, now: Date): OutOfTurns | null {
+  const isEmpty = (p: UsagePool) => p.status === 'blocked' || (p.nowPct !== null && p.nowPct <= 0);
+  const mine = (pools ?? []).find((p) => p.pool === LANE_POOL[agent]);
+  if (!mine || !isEmpty(mine)) return null;
+  const free = (pools ?? [])
+    .filter((p) => p.pool !== mine.pool && p.nowPct !== null && !isEmpty(p))
+    .sort((a, b) => (b.nowPct ?? 0) - (a.nowPct ?? 0))[0];
+  const back = mine.refillAt === null ? '' : ` · back at ${refillText(mine.refillAt, now)}`;
+  return {
+    text: `${POOL_NAMES[mine.pool]} is out of turns${back}`,
+    other: free ? { agent: free.pool as 'claude' | 'agy-gemini' | 'agy-claude', name: POOL_NAMES[free.pool] } : null,
+  };
+}

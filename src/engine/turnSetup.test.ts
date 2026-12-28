@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeSetup } from './turnSetup.ts';
+import { agentName, describeSetup } from './turnSetup.ts';
 
 test('the agent, model and effort read as one line', () => {
   assert.equal(
@@ -19,4 +19,8 @@ test('each mode says what it may do to the files', () => {
   assert.equal(allows('build'), 'can edit files');
   assert.equal(allows('auto'), 'RAT picks per message');
   for (const mode of ['plan', 'architect', 'ask']) assert.equal(allows(mode), 'read-only');
+});
+
+test('agents go by the name people know', () => {
+  assert.deepEqual(['claude_code', 'ollama', 'agy-gemini'].map(agentName), ['Claude', 'Ollama', 'agy-gemini']);
 });

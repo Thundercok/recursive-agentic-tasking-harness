@@ -882,7 +882,7 @@ export function formatNodeStatusLabel(node: WorkNode): string {
     case 'queued':
       return '◌ Queued';
     case 'red':
-      return '✕ Red check';
+      return '✕ Failed';
     case 'running':
       return `● ${WORK_STEP_LABELS[node.step === 'you' ? 'do' : node.step]}`;
   }
@@ -1469,7 +1469,7 @@ export function formatNodeEvidence(node: WorkNode): string {
       : node.status === 'done'
         ? 'Done'
         : node.status === 'red'
-          ? 'Red check'
+          ? 'Failed'
           : node.status === 'queued'
             ? 'Queued'
             : 'Running';
@@ -1543,6 +1543,13 @@ export function settleStepInOverlay(overlay: WorkGraphOverlay, nodeId: string): 
   } = patch;
   const { [nodeId]: _gone, ...others } = overlay.nodePatches;
   return { ...overlay, nodePatches: Object.keys(kept).length > 0 ? { ...others, [nodeId]: kept } : others };
+}
+
+/** The turn never started: an existing step goes back to what RAT knows, a new one says why it is not running. */
+export function unsentStepInOverlay(overlay: WorkGraphOverlay, nodeId: string, error: string): WorkGraphOverlay {
+  return overlay.addedNodes.some((n) => n.id === nodeId)
+    ? patchWorkNodeInOverlay(overlay, nodeId, { status: 'red', summary: error })
+    : settleStepInOverlay(overlay, nodeId);
 }
 
 export function setNodePositionInOverlay(
