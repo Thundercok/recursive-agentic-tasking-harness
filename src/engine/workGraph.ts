@@ -1656,7 +1656,9 @@ function mapLineJobToWorkNode(
   const isFinished = job.state === 'finished';
   const noteLower = (job.note || '').toLowerCase();
   const isProven = isFinished && noteLower.includes('proven');
-  const isRed = !isFinished && (noteLower.includes('red') || noteLower.includes('fix 1'));
+  // The server writes exactly "failed" on a finished job; without board data this is the only sign of it
+  const isFailed = isFinished && noteLower.trim() === 'failed';
+  const isRed = isFailed || (!isFinished && (noteLower.includes('red') || noteLower.includes('fix 1')));
   const status: WorkNodeStatus =
     job.state === 'needs_you'
       ? 'needs_you'
@@ -1664,10 +1666,10 @@ function mapLineJobToWorkNode(
         ? 'queued'
         : isProven
           ? 'proven'
-          : isFinished
-            ? 'done'
-            : isRed
-              ? 'red'
+          : isRed
+            ? 'red'
+            : isFinished
+              ? 'done'
               : 'running';
 
   const waitsFor = extractWaitsFor(job) ?? undefined;

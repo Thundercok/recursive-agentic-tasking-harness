@@ -156,6 +156,8 @@ import {
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { DomainInspectorDrawer } from './DomainInspectorDrawer';
 import { AreaLayer } from './AreaLayer';
+import { describeDockButton } from '../engine/nextAction';
+import { useNextAction } from '../hooks/useNextAction';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
@@ -471,6 +473,7 @@ export function WorkGraphWorkspace({
   );
 
   const triggerCameraAnimation = useCallback(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return; // jump straight there
     setCameraAnimating(true);
     if (cameraAnimTimerRef.current) window.clearTimeout(cameraAnimTimerRef.current);
     cameraAnimTimerRef.current = window.setTimeout(() => {
@@ -2597,6 +2600,78 @@ export function WorkGraphWorkspace({
     [customChatWidthPx, focusOnNode, getAvailableSplitWidth, handleSplitDoubleClick, inspectedNodeId]
   );
 
+  // --- The one next thing (Run button with an empty box) ---
+
+  const next = useNextAction({ live: liveAvailable, repoId: activeRepo.repoId, dataVersion: lineData });
+  const nextSettled = next.settled;
+  const [confirmingPushKey, setConfirmingPushKey] = useState<string | null>(null);
+  const nextRepo = next.action ? workspace.repos.find((r) => r.repoId === next.action?.repo) : undefined;
+  const nextWaitingItem =
+    next.action?.kind === 'answer'
+      ? // The server does not know which steps were binned here, so the desk's own waiting list has the last word
+        waitingItems.find((w) => w.repoId === next.action?.repo && w.node.id === next.action?.chatId) ??
+        waitingItems.find((w) => w.repoId === activeRepo.repoId) ??
+        waitingItems[0]
+      : undefined;
+  const nextAction = !next.action
+    ? null
+    : next.action.kind === 'answer'
+      ? nextWaitingItem
+        ? { ...next.action, repo: nextWaitingItem.repoId, title: nextWaitingItem.node.title }
+        : null
+      : nextRepo
+        ? next.action
+        : null;
+  const nextTargetId =
+    nextWaitingItem?.node.id ??
+    (nextAction?.chatId &&
+    (nextAction.repo === activeRepo.repoId
+      ? nodeById.has(nextAction.chatId)
+      : nextRepo?.nodes.some((n) => n.id === nextAction.chatId))
+      ? nextAction.chatId
+      : null);
+  const dockButton = describeDockButton({
+    draft: promptDraft,
+    questionNodeId: singleSelectedNeedsYou?.id ?? null,
+    action: nextAction,
+    targetNodeId: nextTargetId,
+    activeRepoId: activeRepo.repoId,
+    selectedIds: validSelectedIds,
+    confirmingKey: confirmingPushKey,
+    busy: next.busy,
+  });
+  const confirmingPush = dockButton.click === 'do' && nextAction?.kind === 'push' ? nextAction : null;
+
+  useEffect(() => {
+    setConfirmingPushKey(null);
+  }, [activeRepo.repoId, next.action?.key, promptDraft]);
+
+  const handleDockButton = () => {
+    if (dockButton.click === 'send') {
+      handleSubmitDock();
+      return;
+    }
+    if (!nextAction || dockButton.click === 'none') return;
+    if (dockButton.click === 'go') {
+      if (nextWaitingItem) handleOpenTriageItem(nextWaitingItem);
+      else if (nextTargetId) handleJumpToWaitingNode(nextAction.repo, nextTargetId);
+      else handleSelectRepo(nextAction.repo);
+      return;
+    }
+    if (dockButton.click === 'ask') {
+      setConfirmingPushKey(nextAction.key);
+      promptInputRef.current?.focus();
+      return;
+    }
+    setConfirmingPushKey(null);
+    void next.run(nextAction).then((done) => {
+      showToast(done.message);
+      if (done.ok) onRefresh();
+    });
+  };
+  const handleDockButtonRef = useRef(handleDockButton);
+  handleDockButtonRef.current = handleDockButton;
+
   const handleDockKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
       const suggestions = dockSlashSuggestionsRef.current;
@@ -2631,12 +2706,20 @@ export function WorkGraphWorkspace({
         handlePinNote();
         return;
       }
+      if (e.key === 'Escape' && confirmingPushKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        setConfirmingPushKey(null);
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
-        handleSubmitDock();
+        // In an empty box Enter does the shown thing: never from a held key, nor for one that appeared this instant
+        if (!promptDraft.trim() && (e.repeat || !nextSettled())) return;
+        handleDockButtonRef.current();
       }
     },
-    [dockSlashIndex, handlePinNote, handleSubmitDock, promptDraft]
+    [confirmingPushKey, dockSlashIndex, handlePinNote, nextSettled, promptDraft]
   );
 
   // --- Rail Selection Handlers ---
@@ -5535,8 +5618,12 @@ export function WorkGraphWorkspace({
                   onChange={(e) => setPromptDraft(e.target.value)}
                   onKeyDown={handleDockKeyDown}
                   placeholder={
-                    singleSelectedNeedsYou
+                    confirmingPush
+                      ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter để chạy, Esc để thôi`
+                      : singleSelectedNeedsYou
                       ? 'Reply or pick 1 / 2 / 0 above…'
+                      : nextAction
+                      ? 'Describe a task…' // the button is wide now
                       : selectedNodes.length > 1
                         ? 'Combine selected branches or type /merge, /group…'
                         : selectedNodes.length === 1
@@ -5598,15 +5685,12 @@ export function WorkGraphWorkspace({
                 <button
                   type="button"
                   data-testid="dock-send-btn"
-                  disabled={!promptDraft.trim()}
-                  onClick={handleSubmitDock}
-                  className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 whitespace-nowrap cursor-pointer"
+                  disabled={dockButton.disabled}
+                  title={dockButton.title}
+                  onClick={handleDockButton}
+                  className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 whitespace-nowrap cursor-pointer"
                 >
-                  {promptDraft.trim().startsWith('/')
-                    ? 'Run CLI'
-                    : singleSelectedNeedsYou
-                      ? 'Answer'
-                      : 'Run'}
+                  {dockButton.label}
                 </button>
               </div>
               </div>

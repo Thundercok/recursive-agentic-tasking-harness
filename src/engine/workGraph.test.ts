@@ -643,3 +643,32 @@ test('Slice 3 anti-clutter: orthogonal shelved/binned state, 3-tier ghost attach
   assert.deepEqual(normalized.binnedKeys, ['claude:rat-old-daemon-experiment']);
 });
 
+
+test('a failed job is red without any board data, and a finished one is not', () => {
+  const job = (id: string, note: string) => ({
+    id,
+    title: id,
+    project: 'rat',
+    agent: 'claude',
+    step: 'you' as const,
+    state: 'finished' as const,
+    note,
+    summary: 'The last reply.',
+    minutes: 3,
+  });
+  const ws = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: {
+      available: true,
+      projects: [
+        {
+          project: 'rat',
+          counts: emptyCounts(),
+          jobs: [job('a', 'failed'), job('b', 'proven'), job('c', 'green, no proof'), job('d', '12 min')],
+        },
+      ],
+    },
+    liveAvailable: true,
+  });
+  assert.deepEqual(ws.repos[0].nodes.map((n) => n.status), ['red', 'proven', 'done', 'done']);
+});
