@@ -57,10 +57,17 @@ import { GraphCanvas } from './components/GraphCanvas';
 import { GraphNodeInspector } from './components/GraphNodeInspector';
 import { WorkGraphWorkspace, type ChatVitalsPayload } from './components/WorkGraphWorkspace';
 import { NeedsYouReplyForm } from './components/NeedsYouReplyForm';
-import type {
-  BoardProjectPayload,
-  WorkGraphOverlay,
-  WorkNode,
+import {
+  applyArchiveMutationToOverlay,
+  applyArchiveMutationToState,
+  createEmptyArchiveState,
+  createEmptyWorkGraphOverlay,
+  type ArchiveEntryRecord,
+  type ArchiveStateData,
+  type ArchiveStateMutation,
+  type BoardProjectPayload,
+  type WorkGraphOverlay,
+  type WorkNode,
 } from './engine/workGraph';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { PromptInput } from './components/PromptInput';
@@ -105,6 +112,8 @@ function RatApp() {
   );
   const [lineData, setLineData] = useState<LineData>(SAMPLE_LINE_DATA);
   const [boardPayloads, setBoardPayloads] = useState<BoardProjectPayload[]>([]);
+  const [archiveState, setArchiveState] = useState<ArchiveStateData>(createEmptyArchiveState);
+  const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryRecord[]>([]);
   const [chatVitals, setChatVitals] = useState<ChatVitalsPayload | null>(null);
   const [lineIsSample, setLineIsSample] = useState(true);
   const [lineLoading, setLineLoading] = useState(false);
@@ -317,11 +326,42 @@ function RatApp() {
     }
   }, []);
 
+  const refreshArchiveData = useCallback(async () => {
+    try {
+      const [stateRes, entriesRes] = await Promise.all([
+        apiFetch('/api/rat/archive/state'),
+        apiFetch('/api/rat/archive/entries?includeDeep=1'),
+      ]);
+      if (stateRes.ok) {
+        const sPayload = (await stateRes.json()) as Partial<ArchiveStateData>;
+        if (sPayload && typeof sPayload.available === 'boolean') {
+          setArchiveState({
+            available: sPayload.available,
+            items: sPayload.items ?? {},
+            binnedIds: Array.isArray(sPayload.binnedIds) ? sPayload.binnedIds : [],
+          });
+        }
+      }
+      if (entriesRes.ok) {
+        const ePayload = (await entriesRes.json()) as {
+          available?: boolean;
+          entries?: ArchiveEntryRecord[];
+        };
+        if (ePayload?.available && Array.isArray(ePayload.entries)) {
+          setArchiveEntries(ePayload.entries);
+        }
+      }
+    } catch {
+      // Keep previous archive data silently when core is offline.
+    }
+  }, []);
+
   const refreshLineData = useCallback(async () => {
     setLineLoading(true);
     void refreshVitals();
+    void refreshArchiveData();
     try {
-      const res = await apiFetch('/api/rat/line');
+      const res = await apiFetch('/api/rat/line?archived=1');
       if (!res.ok) {
         setLineData(SAMPLE_LINE_DATA);
         setLineIsSample(true);
@@ -336,7 +376,9 @@ function RatApp() {
           const results = await Promise.all(
             projectNames.map(async (proj) => {
               try {
-                const br = await apiFetch(`/api/rat/board?project=${encodeURIComponent(proj)}`);
+                const br = await apiFetch(
+                  `/api/rat/board?project=${encodeURIComponent(proj)}&archived=1`
+                );
                 if (!br.ok) return null;
                 return (await br.json()) as BoardProjectPayload;
               } catch {
@@ -360,7 +402,7 @@ function RatApp() {
     } finally {
       setLineLoading(false);
     }
-  }, []);
+  }, [refreshArchiveData, refreshVitals]);
 
   useEffect(() => {
     void refreshLineData();
@@ -658,6 +700,49 @@ function RatApp() {
       );
     },
     [setWorkspace]
+  );
+
+  const handleMutateArchiveState = useCallback(
+    async (mutation: ArchiveStateMutation) => {
+      // Optimistically update local archive state
+      setArchiveState((prev) => applyArchiveMutationToState(prev, mutation));
+      // Mirror into local overlay when backend archive API isn't live so offline/sample persists
+      if (!archiveState.available) {
+        setWorkspace((prev) => {
+          const baseOverlay = prev.workGraphOverlay ?? createEmptyWorkGraphOverlay();
+          const nextOverlay = applyArchiveMutationToOverlay(baseOverlay, mutation);
+          return {
+            ...prev,
+            workGraphOverlay: { ...nextOverlay, updatedAt: new Date().toISOString() },
+          };
+        });
+        return;
+      }
+      try {
+        const res = await apiFetch('/api/rat/archive/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mutation),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            items?: ArchiveStateData['items'];
+            binnedIds?: string[];
+          };
+          if (data.ok && data.items && Array.isArray(data.binnedIds)) {
+            setArchiveState({
+              available: true,
+              items: data.items,
+              binnedIds: data.binnedIds,
+            });
+          }
+        }
+      } catch {
+        // Optimistic state stays applied; next refresh reconciles.
+      }
+    },
+    [archiveState.available, setWorkspace]
   );
 
   const handleSelectNode = useCallback(
@@ -1400,6 +1485,9 @@ function RatApp() {
           <WorkGraphWorkspace
             lineData={lineData}
             boardPayloads={boardPayloads}
+            archiveState={archiveState}
+            archiveEntries={archiveEntries}
+            onMutateArchiveState={handleMutateArchiveState}
             conversations={workspace.conversations}
             projects={workspace.projects}
             vitals={chatVitals}

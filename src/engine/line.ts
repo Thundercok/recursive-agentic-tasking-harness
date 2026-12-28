@@ -25,6 +25,8 @@ export interface LineJob {
   minutes: number;
   /** Optional worktree / sibling file overlap note inside the same repo (plain words). */
   relation?: string;
+  /** True when the session comes from the archived/shelved slice (?archived=1). */
+  archived?: boolean;
 }
 
 export interface LineProject {

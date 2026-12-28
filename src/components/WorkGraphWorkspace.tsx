@@ -24,20 +24,23 @@ import type { ViewportTransform } from '../engine/graphLayout';
 import { buildHarnessDiagnosis, type LineData, type Step } from '../engine/line';
 import {
   addWorkNodeInOverlay,
+  applyArchiveMutationToOverlay,
   applyCollapsedGroups,
   buildBezierPath,
   buildWorkGraphWorkspace,
   buildWorkNodeHandoffPrompt,
+  classifyRepoAntiClutter,
   clearRepoPositionsInOverlay,
   collapseGroupsInOverlay,
+  collectBinnedItemsAcrossRepos,
   computeDagLayout,
   computeLineageSet,
   createEmptyWorkGraphOverlay,
+  defaultWorkStatusForNode,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
   expandStackInOverlay,
   findCollapsibleSettledGroups,
-  formatFileStat,
   formatNodeEvidence,
   formatNodeStatusLabel,
   formatShortAge,
@@ -48,27 +51,41 @@ import {
   NODE_WIDTH,
   patchWorkNodeInOverlay,
   RANK_STEP_X,
-  removeNodeInOverlay,
   ROW_STEP_Y,
+  searchWorkspaceWithDeepArchive,
   setNodePositionInOverlay,
   splitTaskIntoSubtasks,
   unlinkNodesInOverlay,
   WORK_STEPS,
   WORK_STEP_LABELS,
+  workNodeArchiveKey,
+  type ArchiveEntryRecord,
+  type ArchiveStateData,
+  type ArchiveStateMutation,
   type BoardProjectPayload,
   type LayoutEdge,
   type NodePosition,
   type PositionedNode,
   type RepoWorkGraph,
+  type ShelvedDisplayItem,
   type SubtaskDraft,
-  type WaitingNodeItem,
   type WorkGraphOverlay,
   type WorkNode,
 } from '../engine/workGraph';
-import { SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
+import {
+  filterRepoNodesForView,
+  pickNextAfterResolve,
+  resolveTriageQueue,
+  type CanvasViewMode,
+  type WaitingQueueItem,
+} from '../engine/workGraphTriage';
+import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { DiffPreview } from './DiffPreview';
+import { ExpandableFileDiffs } from './ExpandableFileDiffs';
+import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
+import { NeedsYouTriageCard } from './NeedsYouTriageCard';
 
 export interface ChatVitalSession {
   source: 'claude' | 'antigravity';
@@ -92,6 +109,9 @@ export interface ChatVitalsPayload {
 export interface WorkGraphWorkspaceProps {
   lineData: LineData;
   boardPayloads?: readonly BoardProjectPayload[];
+  archiveState?: ArchiveStateData;
+  archiveEntries?: readonly ArchiveEntryRecord[];
+  onMutateArchiveState?: (mutation: ArchiveStateMutation) => void | Promise<void>;
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
   vitals?: ChatVitalsPayload | null;
@@ -132,6 +152,8 @@ interface PendingSpawnPoint {
 interface ToastState {
   text: string;
   undoOverlay?: WorkGraphOverlay;
+  undoLabel?: string;
+  onUndo?: () => void;
 }
 
 const DOCK_BOTTOM_INSET = 132;
@@ -171,6 +193,9 @@ function vitalColor(level: ChatVitalSession['level']): string {
 export function WorkGraphWorkspace({
   lineData,
   boardPayloads = [],
+  archiveState,
+  archiveEntries = [],
+  onMutateArchiveState,
   conversations,
   projects,
   vitals,
@@ -190,9 +215,12 @@ export function WorkGraphWorkspace({
   const [overlay, setOverlay] = useState<WorkGraphOverlay>(
     () => savedOverlay ?? createEmptyWorkGraphOverlay()
   );
+  const overlayRef = useRef<WorkGraphOverlay>(overlay);
+  overlayRef.current = overlay;
 
   useEffect(() => {
     if (savedOverlay && savedOverlay !== overlay) {
+      overlayRef.current = savedOverlay;
       setOverlay(savedOverlay);
     }
   }, [savedOverlay]);
@@ -211,15 +239,32 @@ export function WorkGraphWorkspace({
     [lineData, boardPayloads, conversations, projects, liveAvailable, overlay]
   );
 
+  const effectiveArchiveEntries = useMemo<readonly ArchiveEntryRecord[]>(
+    () => (workspace.source === 'sample' ? SAMPLE_ARCHIVE_ENTRIES : archiveEntries),
+    [archiveEntries, workspace.source]
+  );
+
   const [activeRepoId, setActiveRepoId] = useState<string>(
     () => workspace.repos[0]?.repoId ?? 'rat'
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+  const [inspectedShelvedKey, setInspectedShelvedKey] = useState<string | null>(null);
+  const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
+  const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
+  const [loadedArchiveText, setLoadedArchiveText] = useState<
+    Record<string, { content: string; loading?: boolean }>
+  >({});
   const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
   const [deepChatDraft, setDeepChatDraft] = useState('');
   const [liveWatch, setLiveWatch] = useState(true);
+  const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
+  const [minimapVisible, setMinimapVisible] = useState(true);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
+    width: 1080,
+    height: 720,
+  });
   const [assistBusy, setAssistBusy] = useState<string | null>(null);
   const [zoomRootId, setZoomRootId] = useState<string | null>(null);
   const [loadedLogs, setLoadedLogs] = useState<Record<string, { messages: WorkNode['rawLog']; latestDiff?: string; loading?: boolean }>>({});
@@ -276,11 +321,63 @@ export function WorkGraphWorkspace({
     };
   }, []);
 
-  const showToast = useCallback((text: string, undoOverlay?: WorkGraphOverlay) => {
-    setToast({ text, undoOverlay });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3800);
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 10 && rect.height > 10) {
+        setCanvasSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncSize);
+      return () => window.removeEventListener('resize', syncSize);
+    }
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
+
+  const showToast = useCallback(
+    (
+      text: string,
+      undoOverlay?: WorkGraphOverlay,
+      undoAction?: { label: string; run: () => void }
+    ) => {
+      setToast({
+        text,
+        undoOverlay,
+        undoLabel: undoAction?.label,
+        onUndo: undoAction?.run,
+      });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 4600);
+    },
+    []
+  );
+
+  const mutateArchive = useCallback(
+    (
+      mutation: ArchiveStateMutation,
+      toastText?: string,
+      undoAction?: { label: string; run: () => void }
+    ) => {
+      if (onMutateArchiveState) {
+        void onMutateArchiveState(mutation);
+      } else {
+        const next = applyArchiveMutationToOverlay(overlayRef.current, mutation);
+        overlayRef.current = next;
+        setOverlay(next);
+        onChangeOverlay(next);
+      }
+      if (toastText) {
+        showToast(toastText, undefined, undoAction);
+      }
+    },
+    [onChangeOverlay, onMutateArchiveState, showToast]
+  );
 
   const commitOverlay = useCallback(
     (
@@ -288,15 +385,15 @@ export function WorkGraphWorkspace({
       toastText?: string,
       allowUndo = false
     ) => {
-      setOverlay((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        undoPastRef.current = [...undoPastRef.current.slice(-30), prev];
-        undoFutureRef.current = [];
-        onChangeOverlay(next);
-        if (toastText) showToast(toastText, allowUndo ? prev : undefined);
-        return next;
-      });
+      const prev = overlayRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      undoPastRef.current = [...undoPastRef.current.slice(-30), prev];
+      undoFutureRef.current = [];
+      overlayRef.current = next;
+      setOverlay(next);
+      onChangeOverlay(next);
+      if (toastText) showToast(toastText, allowUndo ? prev : undefined);
     },
     [onChangeOverlay, showToast]
   );
@@ -334,7 +431,70 @@ export function WorkGraphWorkspace({
     );
   }, [activeRepoId, workspace.repos, workspace.totalCounts]);
 
-  const waitingItems = useMemo(() => getWaitingNodesAcrossRepos(workspace), [workspace]);
+  const waitingItems = useMemo(
+    () => getWaitingNodesAcrossRepos(workspace, archiveState, overlay),
+    [archiveState, overlay, workspace]
+  );
+
+  const repoAntiClutter = useMemo(
+    () =>
+      classifyRepoAntiClutter({
+        repo: activeRepo,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+      }),
+    [activeRepo, archiveState, effectiveArchiveEntries, overlay]
+  );
+
+  const binnedItems = useMemo(
+    () =>
+      collectBinnedItemsAcrossRepos({
+        workspace,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+      }),
+    [archiveState, effectiveArchiveEntries, overlay, workspace]
+  );
+
+  const allShelvedAcrossRepos = useMemo(() => {
+    const map = new Map<string, ShelvedDisplayItem>();
+    for (const repo of workspace.repos) {
+      const classified = classifyRepoAntiClutter({
+        repo,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+      });
+      for (const item of classified.allShelvedItems) {
+        map.set(item.key, item);
+      }
+    }
+    return map;
+  }, [archiveState, effectiveArchiveEntries, overlay, workspace.repos]);
+
+  const inspectedShelvedItem = useMemo(
+    () => (inspectedShelvedKey ? allShelvedAcrossRepos.get(inspectedShelvedKey) ?? null : null),
+    [allShelvedAcrossRepos, inspectedShelvedKey]
+  );
+
+  const foregroundCountByRepo = useMemo(() => {
+    const counts = new Map<string, { count: number; hasNeedsYou: boolean }>();
+    for (const repo of workspace.repos) {
+      const classified = classifyRepoAntiClutter({
+        repo,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+      });
+      counts.set(repo.repoId, {
+        count: classified.foregroundNodes.length,
+        hasNeedsYou: classified.foregroundNodes.some((n) => n.status === 'needs_you'),
+      });
+    }
+    return counts;
+  }, [archiveState, effectiveArchiveEntries, overlay, workspace.repos]);
 
   const mergedPositions = useMemo(
     () => ({ ...overlay.positions, ...dragPreviewPos }),
@@ -353,34 +513,53 @@ export function WorkGraphWorkspace({
     [overlay.addedEdges]
   );
 
-  // Optional recursive drill-down: when zoomed into a task node, show it + its descendant subtree
-  const visibleRepoNodes = useMemo(() => {
-    if (!zoomRootId) return activeRepo.nodes;
-    const exists = activeRepo.nodes.some((n) => n.id === zoomRootId);
-    if (!exists) return activeRepo.nodes;
+  // Foreground tier only (+ optional recursive drill-down when zoomed into a task node)
+  const zoomScopedRepoNodes = useMemo(() => {
+    const fg = repoAntiClutter.foregroundNodes;
+    if (!zoomRootId) return fg;
+    const exists = fg.some((n) => n.id === zoomRootId);
+    if (!exists) return fg;
     const included = new Set<string>([zoomRootId]);
     let changed = true;
     while (changed) {
       changed = false;
-      for (const n of activeRepo.nodes) {
+      for (const n of fg) {
         if (!included.has(n.id) && n.parentIds.some((pid) => included.has(pid))) {
           included.add(n.id);
           changed = true;
         }
       }
     }
-    return activeRepo.nodes.filter((n) => included.has(n.id));
-  }, [activeRepo.nodes, zoomRootId]);
+    return fg.filter((n) => included.has(n.id));
+  }, [repoAntiClutter.foregroundNodes, zoomRootId]);
+
+  const frontierFilter = useMemo(
+    () =>
+      filterRepoNodesForView(
+        zoomScopedRepoNodes,
+        canvasViewMode,
+        inspectedNodeId ? [inspectedNodeId] : []
+      ),
+    [canvasViewMode, inspectedNodeId, zoomScopedRepoNodes]
+  );
+
+  const visibleRepoNodes = frontierFilter.nodes;
+  const frontierHiddenCount = frontierFilter.hiddenSettledCount;
+
+  const triageQueue = useMemo(
+    () => resolveTriageQueue(waitingItems, inspectedNodeId ?? selectedIds[0] ?? null, activeRepo.repoId),
+    [activeRepo.repoId, inspectedNodeId, selectedIds, waitingItems]
+  );
 
   const childCountById = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const n of activeRepo.nodes) {
+    for (const n of repoAntiClutter.foregroundNodes) {
       for (const pid of n.parentIds) {
         counts.set(pid, (counts.get(pid) ?? 0) + 1);
       }
     }
     return counts;
-  }, [activeRepo.nodes]);
+  }, [repoAntiClutter.foregroundNodes]);
 
   const zoomBreadcrumb = useMemo(() => {
     if (!zoomRootId) return [] as WorkNode[];
@@ -525,6 +704,241 @@ export function WorkGraphWorkspace({
     })();
   }, [inspectedNode, liveAvailable, loadedLogs]);
 
+  // Lazily fetch external archive transcript (0 tokens) when previewing a live archive entry
+  useEffect(() => {
+    if (!inspectedShelvedItem || inspectedShelvedItem.kind !== 'archive') return;
+    if (inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]) return;
+    if (!liveAvailable) return;
+
+    const targetKey = inspectedShelvedItem.key;
+    const src = inspectedShelvedItem.source;
+    const id = inspectedShelvedItem.entryId;
+    setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: true } }));
+    void (async () => {
+      try {
+        const res = await apiFetch(
+          `/api/rat/archive/read?source=${encodeURIComponent(src)}&id=${encodeURIComponent(id)}&maxChars=8000`
+        );
+        if (!res.ok) {
+          setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: false } }));
+          return;
+        }
+        const data = (await res.json()) as { available?: boolean; content?: string };
+        setLoadedArchiveText((prev) => ({
+          ...prev,
+          [targetKey]: { content: data.available ? data.content || '' : '', loading: false },
+        }));
+      } catch {
+        setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: false } }));
+      }
+    })();
+  }, [inspectedShelvedItem, liveAvailable, loadedArchiveText]);
+
+  // --- Shelve / Done / Restore / Bin Actions (Orthogonal State) ---
+
+  const handleShelveNode = useCallback(
+    (node: WorkNode) => {
+      const key = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      const fgParent = node.parentIds.find((pid) =>
+        repoAntiClutter.foregroundNodes.some((n) => n.id === pid && n.id !== node.id)
+      );
+      const nextWorkStatus = defaultWorkStatusForNode(node);
+      mutateArchive(
+        {
+          key,
+          visibility: 'shelved',
+          workStatus: nextWorkStatus,
+          relatedNodeId: fgParent ?? null,
+          repo: node.repoId,
+          title: node.title,
+        },
+        `Shelved "${node.title}".`,
+        {
+          label: 'Restore',
+          run: () =>
+            mutateArchive(
+              { key, visibility: 'active', repo: node.repoId, title: node.title },
+              `Restored "${node.title}".`
+            ),
+        }
+      );
+      setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+      if (inspectedNodeId === node.id) setInspectedNodeId(null);
+    },
+    [inspectedNodeId, mutateArchive, repoAntiClutter.foregroundNodes]
+  );
+
+  const handleMarkNodeDone = useCallback(
+    (node: WorkNode) => {
+      const key = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      const prevStatus = node.status;
+      const prevStep = node.step;
+      const prevWorkStatus = defaultWorkStatusForNode(node);
+      commitOverlay((prev) =>
+        patchWorkNodeInOverlay(prev, node.id, {
+          status: 'done',
+          step: 'you',
+          needsYouQuestion: null,
+        })
+      );
+      mutateArchive(
+        {
+          key,
+          visibility: 'active',
+          workStatus: 'done',
+          repo: node.repoId,
+          title: node.title,
+        },
+        `Marked "${node.title}" done.`,
+        {
+          label: 'Undo',
+          run: () => {
+            commitOverlay((prev) =>
+              patchWorkNodeInOverlay(prev, node.id, {
+                status: prevStatus,
+                step: prevStep,
+              })
+            );
+            mutateArchive({
+              key,
+              visibility: 'active',
+              workStatus: prevWorkStatus,
+              repo: node.repoId,
+              title: node.title,
+            });
+          },
+        }
+      );
+    },
+    [commitOverlay, mutateArchive]
+  );
+
+  const handleBinNode = useCallback(
+    (node: WorkNode) => {
+      const key = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      mutateArchive(
+        {
+          key,
+          action: 'bin',
+          repo: node.repoId,
+          title: node.title,
+        },
+        `Binned "${node.title}".`,
+        {
+          label: 'Unbin',
+          run: () =>
+            mutateArchive(
+              { key, action: 'unbin', repo: node.repoId, title: node.title },
+              `Unbinned "${node.title}".`
+            ),
+        }
+      );
+      setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+      if (inspectedNodeId === node.id) setInspectedNodeId(null);
+    },
+    [inspectedNodeId, mutateArchive]
+  );
+
+  const handleRestoreShelvedItem = useCallback(
+    (item: ShelvedDisplayItem) => {
+      const prevVis = item.visibility;
+      const prevWs = item.workStatus;
+      mutateArchive(
+        {
+          key: item.key,
+          visibility: 'active',
+          workStatus: item.workStatus === 'abandoned' ? 'open' : item.workStatus,
+          relatedNodeId: item.relatedNodeId,
+          repo: item.repoId,
+          title: item.title,
+        },
+        `Restored "${item.title}".`,
+        {
+          label: 'Undo',
+          run: () =>
+            mutateArchive({
+              key: item.key,
+              visibility: prevVis,
+              workStatus: prevWs,
+              relatedNodeId: item.relatedNodeId,
+              repo: item.repoId,
+              title: item.title,
+            }),
+        }
+      );
+      setOpenGhostAnchor(null);
+      if (inspectedShelvedKey === item.key) setInspectedShelvedKey(null);
+      if (item.repoId !== activeRepo.repoId) {
+        setActiveRepoId(item.repoId);
+      }
+    },
+    [activeRepo.repoId, inspectedShelvedKey, mutateArchive]
+  );
+
+  const handleMarkShelvedDone = useCallback(
+    (item: ShelvedDisplayItem) => {
+      const prevWs = item.workStatus;
+      mutateArchive(
+        {
+          key: item.key,
+          visibility: 'shelved',
+          workStatus: 'done',
+          relatedNodeId: item.relatedNodeId,
+          repo: item.repoId,
+          title: item.title,
+        },
+        `Marked "${item.title}" done (moved to Deep archive).`,
+        {
+          label: 'Undo',
+          run: () =>
+            mutateArchive({
+              key: item.key,
+              visibility: 'shelved',
+              workStatus: prevWs,
+              relatedNodeId: item.relatedNodeId,
+              repo: item.repoId,
+              title: item.title,
+            }),
+        }
+      );
+    },
+    [mutateArchive]
+  );
+
+  const handleBinShelvedItem = useCallback(
+    (item: ShelvedDisplayItem) => {
+      mutateArchive(
+        {
+          key: item.key,
+          action: 'bin',
+          repo: item.repoId,
+          title: item.title,
+        },
+        `Binned "${item.title}".`,
+        {
+          label: 'Unbin',
+          run: () =>
+            mutateArchive(
+              { key: item.key, action: 'unbin', repo: item.repoId, title: item.title },
+              `Unbinned "${item.title}".`
+            ),
+        }
+      );
+      if (inspectedShelvedKey === item.key) setInspectedShelvedKey(null);
+    },
+    [inspectedShelvedKey, mutateArchive]
+  );
+
+  const handleUnbinKey = useCallback(
+    (key: string, title: string, repoId: string) => {
+      mutateArchive(
+        { key, action: 'unbin', repo: repoId, title },
+        `Unbinned "${title}".`
+      );
+    },
+    [mutateArchive]
+  );
+
   const lineage = useMemo(
     () => computeLineageSet(collapsedView.nodes, layout.edges, validSelectedIds),
     [collapsedView.nodes, layout.edges, validSelectedIds]
@@ -592,6 +1006,13 @@ export function WorkGraphWorkspace({
     return () => window.cancelAnimationFrame(raf);
   }, [activeRepo.repoId]);
 
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      fitGraphToViewport(layout.bounds);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [canvasViewMode]);
+
   // Global keyboard shortcuts: Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -603,12 +1024,24 @@ export function WorkGraphWorkspace({
         target?.isContentEditable;
 
       if (e.key === 'Escape') {
+        if (openGhostAnchor) {
+          setOpenGhostAnchor(null);
+          return;
+        }
+        if (binnedDrawerOpen) {
+          setBinnedDrawerOpen(false);
+          return;
+        }
         if (harnessOpen) {
           setHarnessOpen(false);
           return;
         }
         if (splitDrafts) {
           setSplitDrafts(null);
+          return;
+        }
+        if (inspectedShelvedKey) {
+          setInspectedShelvedKey(null);
           return;
         }
         if (inspectedNodeId) {
@@ -656,6 +1089,8 @@ export function WorkGraphWorkspace({
           if (match) {
             e.preventDefault();
             const convId = onAnswerWorkStep(cur, match.prompt);
+            const nextWaiting = pickNextAfterResolve(waitingItems, cur.id);
+            const wasInspecting = inspectedNodeId === cur.id;
             commitOverlay(
               (prev) =>
                 patchWorkNodeInOverlay(prev, cur.id, {
@@ -666,15 +1101,24 @@ export function WorkGraphWorkspace({
                   conversationId: cur.conversationId ?? convId,
                   updatedMinutesAgo: 0,
                 }),
-              `Resolved "${cur.title}".`,
+              nextWaiting
+                ? `Resolved "${cur.title}". Next: ${nextWaiting.node.title}`
+                : `Resolved "${cur.title}". All caught up — 0 waiting.`,
               true
             );
-            const nextWaiting = activeRepo.nodes.find(
-              (n) => n.id !== cur.id && n.status === 'needs_you'
-            );
-            if (nextWaiting) {
-              setSelectedIds([nextWaiting.id]);
-              centerOnNode(nextWaiting.id);
+            if (nextWaiting && wasInspecting) {
+              setSelectedIds([nextWaiting.node.id]);
+              setInspectedNodeId(nextWaiting.node.id);
+              setInspectorTab('checkpoint');
+              if (nextWaiting.repoId === activeRepo.repoId) {
+                centerOnNode(nextWaiting.node.id);
+              } else {
+                pendingCenterNodeIdRef.current = nextWaiting.node.id;
+                setActiveRepoId(nextWaiting.repoId);
+              }
+            } else if (nextWaiting && nextWaiting.repoId === activeRepo.repoId) {
+              setSelectedIds([nextWaiting.node.id]);
+              centerOnNode(nextWaiting.node.id);
             }
           }
           return;
@@ -701,13 +1145,7 @@ export function WorkGraphWorkspace({
           const node = nodeById.get(validSelectedIds[0]);
           if (node && !node.isCollapsedStack) {
             e.preventDefault();
-            commitOverlay(
-              (prev) => removeNodeInOverlay(prev, node.id),
-              `Removed "${node.title}".`,
-              true
-            );
-            setSelectedIds([]);
-            if (inspectedNodeId === node.id) setInspectedNodeId(null);
+            handleBinNode(node);
           }
           return;
         }
@@ -750,20 +1188,26 @@ export function WorkGraphWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeRepo.nodes,
+    activeRepo.repoId,
+    binnedDrawerOpen,
     centerOnNode,
     commitOverlay,
+    handleBinNode,
     handleRedo,
     handleUndo,
     harnessOpen,
     inspectedNodeId,
+    inspectedShelvedKey,
     layout.nodes,
     nodeById,
     onAnswerWorkStep,
+    openGhostAnchor,
     pendingSpawn,
     positionedById,
     selectedEdgeId,
     splitDrafts,
     validSelectedIds,
+    waitingItems,
     wireDrag,
   ]);
 
@@ -1014,6 +1458,8 @@ export function WorkGraphWorkspace({
           setSelectedIds([]);
           setPendingSpawn(null);
           setHarnessOpen(false);
+          setOpenGhostAnchor(null);
+          setBinnedDrawerOpen(false);
         }
       }
     },
@@ -1057,15 +1503,19 @@ export function WorkGraphWorkspace({
       }
       setPendingSpawn(null);
       setSelectedEdgeId(null);
+      setOpenGhostAnchor(null);
       if (e.shiftKey) {
         setSelectedIds((prev) =>
           prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId]
         );
       } else {
         setSelectedIds([nodeId]);
-        // Single click opens the chat/checkpoint drawer immediately like a real workspace
+        // Single click opens the checkpoint drawer immediately for blocked/pinned nodes (with diff), else chat
+        setInspectedShelvedKey(null);
         setInspectedNodeId(nodeId);
-        setInspectorTab(clicked?.status === 'pinned' ? 'checkpoint' : 'chat');
+        setInspectorTab(
+          clicked?.status === 'pinned' || clicked?.status === 'needs_you' ? 'checkpoint' : 'chat'
+        );
       }
     },
     [commitOverlay, nodeById]
@@ -1178,11 +1628,33 @@ export function WorkGraphWorkspace({
       ? selectedNodes[0]
       : null;
 
+  const handleOpenTriageItem = useCallback(
+    (item: WaitingQueueItem) => {
+      setMobileRailOpen(false);
+      setInspectedShelvedKey(null);
+      setPendingSpawn(null);
+      setSelectedEdgeId(null);
+      setOpenGhostAnchor(null);
+      setSelectedIds([item.node.id]);
+      setInspectedNodeId(item.node.id);
+      setInspectorTab('checkpoint');
+      if (item.repoId === activeRepo.repoId) {
+        centerOnNode(item.node.id);
+      } else {
+        pendingCenterNodeIdRef.current = item.node.id;
+        setActiveRepoId(item.repoId);
+      }
+    },
+    [activeRepo.repoId, centerOnNode]
+  );
+
   const handleResolveNeedsYou = useCallback(
     (node: WorkNode, answer: string) => {
       const trimmed = answer.trim();
       if (!trimmed) return;
       const convId = onAnswerWorkStep(node, trimmed);
+      const nextWaiting = pickNextAfterResolve(waitingItems, node.id);
+      const wasInspecting = inspectedNodeId === node.id;
       commitOverlay(
         (prev) =>
           patchWorkNodeInOverlay(prev, node.id, {
@@ -1193,12 +1665,28 @@ export function WorkGraphWorkspace({
             conversationId: node.conversationId ?? convId,
             updatedMinutesAgo: 0,
           }),
-        `Resolved "${node.title}".`,
+        nextWaiting
+          ? `Resolved "${node.title}". Next: ${nextWaiting.node.title}`
+          : `Resolved "${node.title}". All caught up — 0 waiting.`,
         true
       );
       setPromptDraft('');
+      if (nextWaiting && wasInspecting) {
+        handleOpenTriageItem(nextWaiting);
+      } else if (nextWaiting && nextWaiting.repoId === activeRepo.repoId) {
+        setSelectedIds([nextWaiting.node.id]);
+        centerOnNode(nextWaiting.node.id);
+      }
     },
-    [commitOverlay, onAnswerWorkStep]
+    [
+      activeRepo.repoId,
+      centerOnNode,
+      commitOverlay,
+      handleOpenTriageItem,
+      inspectedNodeId,
+      onAnswerWorkStep,
+      waitingItems,
+    ]
   );
 
   const handleSubmitDock = useCallback(() => {
@@ -1483,6 +1971,8 @@ export function WorkGraphWorkspace({
     setSelectedIds([]);
     setZoomRootId(null);
     setInspectedNodeId(null);
+    setInspectedShelvedKey(null);
+    setOpenGhostAnchor(null);
     setPendingSpawn(null);
     setMobileRailOpen(false);
   }, []);
@@ -1655,23 +2145,101 @@ export function WorkGraphWorkspace({
     }
   }, []);
 
-  const searchHits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [] as WaitingNodeItem[];
-    const hits: WaitingNodeItem[] = [];
-    for (const repo of workspace.repos) {
-      for (const node of repo.nodes) {
-        if (
-          node.title.toLowerCase().includes(q) ||
-          node.summary.toLowerCase().includes(q) ||
-          repo.repoId.toLowerCase().includes(q)
-        ) {
-          hits.push({ repoId: repo.repoId, node });
-        }
-      }
-    }
-    return hits.slice(0, 8);
-  }, [searchQuery, workspace.repos]);
+  const searchResults = useMemo(
+    () =>
+      searchWorkspaceWithDeepArchive({
+        workspace,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+        query: searchQuery,
+      }),
+    [archiveState, effectiveArchiveEntries, overlay, searchQuery, workspace]
+  );
+
+  // Reusable inline popover for node-attached and repo-level "+N shelved" ghost badges
+  const renderGhostPopover = (items: readonly ShelvedDisplayItem[], anchorKey: string) => (
+    <div
+      role="dialog"
+      aria-label="Shelved items"
+      data-testid={`ghost-popover-${anchorKey}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      className="pointer-events-auto z-40 w-[308px] rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-2 text-left text-[12px] text-[var(--ink)] shadow-[0_8px_24px_rgba(20,20,19,0.12)]"
+    >
+      <div className="mb-1.5 flex items-center justify-between px-1.5 pb-1 border-b border-[var(--border)]/70">
+        <span className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+          Shelved ({items.length}) · off-canvas
+        </span>
+        <button
+          type="button"
+          aria-label="Close shelved popover"
+          onClick={() => setOpenGhostAnchor(null)}
+          className="px-1 text-[13px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+        >
+          ×
+        </button>
+      </div>
+      <div className="max-h-60 space-y-1 overflow-y-auto">
+        {items.map((item) => (
+          <div
+            key={item.key}
+            data-testid={`ghost-item-${item.entryId}`}
+            className="rounded-[7px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/55 px-2.5 py-2 hover:border-[var(--ink-secondary)]/50 transition-colors"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedNodeId(null);
+                setInspectedShelvedKey(item.key);
+                setOpenGhostAnchor(null);
+              }}
+              className="block w-full text-left cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+                <span className="capitalize">
+                  {item.workStatus} · {item.source}
+                </span>
+                <span>{formatShortAge(item.updatedMinutesAgo)}</span>
+              </div>
+              <div className="mt-0.5 line-clamp-2 text-[12.5px] font-medium leading-snug text-[var(--ink)]">
+                {item.title}
+              </div>
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--muted)]">
+                {item.summary}
+              </p>
+            </button>
+            <div className="mt-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid={`ghost-restore-${item.entryId}`}
+                onClick={() => handleRestoreShelvedItem(item)}
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+              >
+                Restore
+              </button>
+              <button
+                type="button"
+                data-testid={`ghost-done-${item.entryId}`}
+                onClick={() => handleMarkShelvedDone(item)}
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                data-testid={`ghost-bin-${item.entryId}`}
+                onClick={() => handleBinShelvedItem(item)}
+                className="ml-auto rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+              >
+                Bin
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   // --- Single 196px Left Rail ---
 
@@ -1701,38 +2269,106 @@ export function WorkGraphWorkspace({
           className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
         />
         {searchQuery.trim() && (
-          <div className="mt-1 space-y-0.5 max-h-40 overflow-y-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-1">
-            {searchHits.length === 0 ? (
+          <div
+            data-testid="rail-search-results"
+            className="mt-1 space-y-1 max-h-64 overflow-y-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-1"
+          >
+            {searchResults.activeHits.length === 0 && searchResults.deepArchiveHits.length === 0 ? (
               <div className="px-2 py-1 text-[11px] text-[var(--muted)]">No matches</div>
             ) : (
-              searchHits.map(({ repoId, node }) => (
-                <button
-                  key={`${repoId}:${node.id}`}
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    handleJumpToWaitingNode(repoId, node.id);
-                    setInspectedNodeId(node.id);
-                    setInspectorTab('chat');
-                  }}
-                  className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
-                >
-                  <span className="truncate text-[11.5px] font-medium text-[var(--ink)]">
-                    {node.title}
-                  </span>
-                  <span className="truncate font-mono text-[10px] text-[var(--muted)]">
-                    {repoId}
-                  </span>
-                </button>
-              ))
+              <>
+                {searchResults.activeHits.map(({ repoId, node }) => (
+                  <button
+                    key={`${repoId}:${node.id}`}
+                    type="button"
+                    data-testid={`search-active-hit-${node.id}`}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setInspectedShelvedKey(null);
+                      handleJumpToWaitingNode(repoId, node.id);
+                      setInspectedNodeId(node.id);
+                      setInspectorTab('chat');
+                    }}
+                    className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <span className="truncate text-[11.5px] font-medium text-[var(--ink)]">
+                      {node.title}
+                    </span>
+                    <span className="truncate font-mono text-[10px] text-[var(--muted)]">
+                      {repoId}
+                    </span>
+                  </button>
+                ))}
+                {searchResults.deepArchiveHits.length > 0 && (
+                  <div
+                    data-testid="search-deep-archive-group"
+                    className={
+                      searchResults.activeHits.length > 0
+                        ? 'border-t border-[var(--border)]/70 pt-1'
+                        : ''
+                    }
+                  >
+                    <div className="px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                      Deep archive
+                    </div>
+                    {searchResults.deepArchiveHits.map((item) => (
+                      <div
+                        key={item.key}
+                        className="flex items-center gap-1 rounded-[5px] px-2 py-1 hover:bg-[var(--bg-subtle)]"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`search-archive-hit-${item.entryId}`}
+                          onClick={() => {
+                            setSearchQuery('');
+                            if (item.repoId !== activeRepo.repoId) {
+                              setActiveRepoId(item.repoId);
+                            }
+                            setInspectedNodeId(null);
+                            setInspectedShelvedKey(item.key);
+                          }}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="truncate text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                            {item.title}
+                          </div>
+                          <div className="truncate font-mono text-[10px] text-[var(--muted)]">
+                            {item.repoId} · {item.workStatus}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            handleRestoreShelvedItem(item);
+                          }}
+                          className="shrink-0 rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                        >
+                          Restore
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
       </div>
 
-      {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes) */}
-      <div className="px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
-        Waiting on you
+      {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes + 1-click Triage flow) */}
+      <div className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
+        <span>Waiting on you</span>
+        {waitingItems.length > 0 && (
+          <button
+            type="button"
+            data-testid="rail-triage-btn"
+            onClick={() => handleOpenTriageItem(triageQueue.current ?? waitingItems[0])}
+            className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            Triage ({waitingItems.length})
+          </button>
+        )}
       </div>
       <div className="px-2 pb-2 space-y-0.5">
         {waitingItems.length === 0 ? (
@@ -1746,7 +2382,7 @@ export function WorkGraphWorkspace({
                 key={node.id}
                 type="button"
                 data-testid={`waiting-jump-${node.id}`}
-                onClick={() => handleJumpToWaitingNode(repoId, node.id)}
+                onClick={() => handleOpenTriageItem({ repoId, node })}
                 className={`flex w-full flex-col rounded-[6px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
@@ -1779,7 +2415,9 @@ export function WorkGraphWorkspace({
       >
         {workspace.repos.map((repo) => {
           const isCurrent = activeRepo.repoId === repo.repoId;
-          const hasNeedsYou = repo.nodes.some((n) => n.status === 'needs_you');
+          const fgStats = foregroundCountByRepo.get(repo.repoId);
+          const hasNeedsYou = fgStats?.hasNeedsYou ?? false;
+          const fgCount = fgStats?.count ?? repo.nodes.length;
           return (
             <button
               key={repo.repoId}
@@ -1802,7 +2440,7 @@ export function WorkGraphWorkspace({
                   />
                 )}
                 <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                  {repo.nodes.length}
+                  {fgCount}
                 </span>
               </span>
             </button>
@@ -1870,11 +2508,80 @@ export function WorkGraphWorkspace({
           )}
         </div>
 
+        {/* Subtle Binned (N) recovery list (hidden from canvas & search, reversible anytime) */}
+        {binnedItems.length > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="rail-binned-toggle"
+              aria-expanded={binnedDrawerOpen}
+              onClick={() => {
+                setHarnessOpen(false);
+                setBinnedDrawerOpen((v) => !v);
+              }}
+              className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[var(--muted)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)] cursor-pointer"
+            >
+              <span>Binned</span>
+              <span className="font-mono text-[11px] tabular-nums">({binnedItems.length})</span>
+            </button>
+            {binnedDrawerOpen && (
+              <div
+                role="dialog"
+                aria-label="Binned items recovery"
+                data-testid="rail-binned-popover"
+                className="absolute bottom-9 left-0 z-40 w-[276px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.12)]"
+              >
+                <div className="mb-1.5 flex items-center justify-between border-b border-[var(--border)]/70 pb-1">
+                  <span className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                    Binned ({binnedItems.length})
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Close binned list"
+                    onClick={() => setBinnedDrawerOpen(false)}
+                    className="px-1 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="max-h-52 space-y-1 overflow-y-auto">
+                  {binnedItems.map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/50 px-2 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] font-medium text-[var(--ink-secondary)]">
+                          {item.title}
+                        </div>
+                        <div className="truncate font-mono text-[10px] text-[var(--muted)]">
+                          {item.repoId} · {item.source}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`unbin-btn-${item.key}`}
+                        onClick={() => handleUnbinKey(item.key, item.title, item.repoId)}
+                        className="shrink-0 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
+                      >
+                        Unbin
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           data-testid="harness-stats-toggle"
           aria-expanded={harnessOpen}
-          onClick={() => setHarnessOpen((v) => !v)}
+          onClick={() => {
+            setBinnedDrawerOpen(false);
+            setHarnessOpen((v) => !v);
+          }}
           className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[var(--muted)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)] cursor-pointer"
         >
           <span>Harness stats</span>
@@ -2068,10 +2775,45 @@ export function WorkGraphWorkspace({
             ))}
             <span className="hidden sm:inline font-mono text-[11.5px] tabular-nums text-[var(--muted)] ml-1">
               {visibleRepoNodes.length} nodes
+              {frontierHiddenCount > 0 && (
+                <>
+                  {' '}
+                  · {frontierHiddenCount} settled hidden{' '}
+                  <button
+                    type="button"
+                    data-testid="breadcrumb-show-all-btn"
+                    onClick={() => setCanvasViewMode('all')}
+                    className="text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                </>
+              )}
             </span>
+            {repoAntiClutter.repoGhostItems.length > 0 && (
+              <div className="relative ml-1">
+                <button
+                  type="button"
+                  data-testid="repo-ghost-badge"
+                  aria-expanded={openGhostAnchor === 'repo'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenGhostAnchor((cur) => (cur === 'repo' ? null : 'repo'));
+                  }}
+                  className="whitespace-nowrap rounded-[6px] border border-dashed border-[var(--border)] bg-[var(--bg-subtle)]/85 px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  +{repoAntiClutter.repoGhostItems.length} shelved
+                </button>
+                {openGhostAnchor === 'repo' && (
+                  <div className="absolute top-full left-0 mt-1.5 z-40">
+                    {renderGhostPopover(repoAntiClutter.repoGhostItems, 'repo')}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Quiet Top-Right Canvas Pill Bar (Refresh · Collapse done · Tidy · Fit · 100%) */}
+          {/* Quiet Top-Right Canvas Bar (Live · Refresh · Frontier · Simplify · Collapse · Tidy · Fit · Map · 100%) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-auto absolute top-3.5 right-4 z-20 flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]"
@@ -2105,6 +2847,21 @@ export function WorkGraphWorkspace({
               className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
             >
               {loading ? '…' : '↻'}
+            </button>
+            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-frontier-toggle"
+              aria-pressed={canvasViewMode === 'frontier'}
+              onClick={() => setCanvasViewMode((m) => (m === 'frontier' ? 'all' : 'frontier'))}
+              title="Show only active frontier + 1-hop context parents (0 tokens)"
+              className={`px-2.5 py-1 whitespace-nowrap cursor-pointer transition-colors ${
+                canvasViewMode === 'frontier'
+                  ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent)]'
+                  : 'hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Frontier
             </button>
             <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
             <button
@@ -2143,6 +2900,21 @@ export function WorkGraphWorkspace({
               className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
             >
               Fit
+            </button>
+            <span className="hidden lg:inline-block h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-minimap-toggle"
+              aria-pressed={minimapVisible}
+              onClick={() => setMinimapVisible((v) => !v)}
+              title="Toggle 2D overview minimap"
+              className={`hidden lg:inline-block px-2.5 py-1 whitespace-nowrap cursor-pointer ${
+                minimapVisible
+                  ? 'text-[var(--ink)] font-medium hover:bg-[var(--bg-subtle)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Map
             </button>
             <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
             <button
@@ -2455,9 +3227,81 @@ export function WorkGraphWorkspace({
                 </div>
               );
             })}
+
+            {/* Tier 2: Dimmed "+N shelved" ghost badges anchored cleanly beside related foreground nodes */}
+            {layout.nodes.map((p) => {
+              const ghostItems = repoAntiClutter.ghostByNodeId[p.node.id];
+              if (!ghostItems || ghostItems.length === 0) return null;
+              const anchorKey = `node:${p.node.id}`;
+              const isOpen = openGhostAnchor === anchorKey;
+              return (
+                <div
+                  key={`ghost-${p.node.id}`}
+                  style={{
+                    transform: `translate3d(${p.x}px, ${p.y + NODE_HEIGHT + 5}px, 0)`,
+                  }}
+                  className="pointer-events-auto absolute top-0 left-0 z-20"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    data-testid={`ghost-badge-${p.node.id}`}
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenGhostAnchor((cur) => (cur === anchorKey ? null : anchorKey))}
+                    className={`whitespace-nowrap rounded-[6px] border border-dashed px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors cursor-pointer ${
+                      isOpen
+                        ? 'border-[var(--ink-secondary)] bg-[var(--bg)] text-[var(--ink)]'
+                        : 'border-[var(--border)] bg-[var(--bg-subtle)]/90 text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    +{ghostItems.length} shelved
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
-          {/* ONE Floating Bottom Prompt Dock (The ONLY Input on Screen) */}
+          {/* Screen-Space Node Ghost Popover (z-40, always unobstructed above bottom dock & clamped to canvas) */}
+          {openGhostAnchor && openGhostAnchor.startsWith('node:') && (() => {
+            const anchorNodeId = openGhostAnchor.slice('node:'.length);
+            const anchorPos = positionedById.get(anchorNodeId);
+            const ghostItems = repoAntiClutter.ghostByNodeId[anchorNodeId];
+            if (!anchorPos || !ghostItems || ghostItems.length === 0) return null;
+            const canvasW = canvasRef.current?.clientWidth || 960;
+            const canvasH = canvasRef.current?.clientHeight || 640;
+            const rawLeft = anchorPos.x * transform.scale + transform.x;
+            const clampedLeft = Math.max(12, Math.min(rawLeft, Math.max(12, canvasW - 320)));
+            const belowTop = (anchorPos.y + NODE_HEIGHT + 30) * transform.scale + transform.y;
+            const estimatedHeight = Math.min(290, 56 + ghostItems.length * 102);
+            const openAbove = belowTop + estimatedHeight > canvasH - DOCK_BOTTOM_INSET;
+            const anchorTopScreen = anchorPos.y * transform.scale + transform.y;
+            const style: React.CSSProperties = openAbove
+              ? {
+                  left: clampedLeft,
+                  bottom: Math.max(
+                    DOCK_BOTTOM_INSET + 12,
+                    Math.min(canvasH - 64, canvasH - (anchorTopScreen - 8))
+                  ),
+                }
+              : {
+                  left: clampedLeft,
+                  top: Math.max(52, belowTop),
+                };
+            return (
+              <div
+                style={style}
+                className="pointer-events-auto absolute z-40"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {renderGhostPopover(ghostItems, anchorNodeId)}
+              </div>
+            );
+          })()}
+
+          {/* ONE Floating Bottom Prompt Dock (hidden while NeedsYouTriageCard owns the decision in inspector) */}
+          {!(inspectedNode && inspectedNode.status === 'needs_you' && inspectorTab === 'checkpoint') && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:px-5"
@@ -2481,10 +3325,15 @@ export function WorkGraphWorkspace({
                       <div className="flex shrink-0 items-center gap-2 text-[11.5px]">
                         <button
                           type="button"
-                          onClick={() => setInspectedNodeId(singleSelectedNeedsYou.id)}
-                          className="text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                          data-testid="dock-review-diff-btn"
+                          onClick={() => {
+                            setInspectedShelvedKey(null);
+                            setInspectedNodeId(singleSelectedNeedsYou.id);
+                            setInspectorTab('checkpoint');
+                          }}
+                          className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline cursor-pointer"
                         >
-                          Inspect
+                          Review diff
                         </button>
                         <button
                           type="button"
@@ -2698,6 +3547,65 @@ export function WorkGraphWorkspace({
               </div>
             </div>
           </div>
+          )}
+
+          {/* Interactive 2D Overview Minimap (desktop >= lg, rests at bottom-right and lifts only when dock + inspector both narrow canvas) */}
+          {minimapVisible && (
+            <GraphMinimap
+              nodes={layout.nodes}
+              bounds={layout.bounds}
+              transform={transform}
+              viewportWidth={canvasSize.width}
+              viewportHeight={canvasSize.height}
+              selectedIds={validSelectedIds}
+              liftedAboveDock={
+                !(inspectedNode && inspectedNode.status === 'needs_you' && inspectorTab === 'checkpoint') &&
+                (Boolean(inspectedNode || inspectedShelvedItem) || canvasSize.width < 1080)
+              }
+              onPanToTransform={setTransform}
+            />
+          )}
+
+          {/* Subtle Toast (anchored inside canvas below top-right toolbar so it never overlaps controls) */}
+          {toast && (
+            <div
+              role="status"
+              data-testid="workgraph-toast"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute top-14 right-4 z-50 flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-[0_4px_14px_rgba(20,20,19,0.08)]"
+            >
+              <span>{toast.text}</span>
+              {toast.onUndo ? (
+                <button
+                  type="button"
+                  data-testid="workgraph-toast-undo"
+                  onClick={() => {
+                    const run = toast.onUndo!;
+                    setToast(null);
+                    run();
+                  }}
+                  className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {toast.undoLabel || 'Undo'}
+                </button>
+              ) : toast.undoOverlay ? (
+                <button
+                  type="button"
+                  data-testid="workgraph-toast-undo"
+                  onClick={() => {
+                    const target = toast.undoOverlay!;
+                    setOverlay(target);
+                    onChangeOverlay(target);
+                    setToast({ text: 'Undid last change.' });
+                  }}
+                  className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Undo
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
 
@@ -2707,18 +3615,20 @@ export function WorkGraphWorkspace({
           aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
           data-testid="node-inspector-sheet"
           className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static ${
-            inspectorTab === 'chat' ? 'max-w-[520px] md:w-[500px]' : 'max-w-[360px] md:w-[348px]'
+            inspectorTab === 'chat'
+              ? 'max-w-[520px] md:w-[500px]'
+              : inspectedNode.status === 'needs_you' ||
+                  Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
+                ? 'max-w-[430px] md:w-[408px]'
+                : 'max-w-[360px] md:w-[348px]'
           }`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
-                <span
-                  className="h-[6px] w-[6px] rounded-full"
-                  style={{ backgroundColor: statusDotColor(inspectedNode.status) }}
-                  aria-hidden="true"
-                />
-                <span>{formatNodeStatusLabel(inspectedNode)}</span>
+                <span style={{ color: statusDotColor(inspectedNode.status) }}>
+                  {formatNodeStatusLabel(inspectedNode)}
+                </span>
                 <span>·</span>
                 <span>{inspectedNode.agent}</span>
                 <span>·</span>
@@ -2727,31 +3637,66 @@ export function WorkGraphWorkspace({
               <h2 className="mt-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
                 {inspectedNode.title}
               </h2>
-              <div className="mt-2 inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
-                <button
-                  type="button"
-                  data-testid="inspector-tab-checkpoint"
-                  onClick={() => setInspectorTab('checkpoint')}
-                  className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
-                    inspectorTab === 'checkpoint'
-                      ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Checkpoint
-                </button>
-                <button
-                  type="button"
-                  data-testid="inspector-tab-chat"
-                  onClick={() => setInspectorTab('chat')}
-                  className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
-                    inspectorTab === 'chat'
-                      ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Deep chat
-                </button>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
+                  <button
+                    type="button"
+                    data-testid="inspector-tab-checkpoint"
+                    onClick={() => setInspectorTab('checkpoint')}
+                    className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
+                      inspectorTab === 'checkpoint'
+                        ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Checkpoint
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inspector-tab-chat"
+                    onClick={() => setInspectorTab('chat')}
+                    className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
+                      inspectorTab === 'chat'
+                        ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Deep chat
+                  </button>
+                </div>
+
+                {!inspectedNode.isCollapsedStack && (
+                  <div className="flex items-center gap-1 text-[11.5px]">
+                    <button
+                      type="button"
+                      data-testid="inspector-shelve-btn"
+                      onClick={() => handleShelveNode(inspectedNode)}
+                      title="Move off-canvas without marking done"
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Shelve
+                    </button>
+                    {!isSettledStatus(inspectedNode.status) && (
+                      <button
+                        type="button"
+                        data-testid="inspector-done-btn"
+                        onClick={() => handleMarkNodeDone(inspectedNode)}
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[#2E6B4E] dark:text-[#58A87F] hover:border-[#2E6B4E] cursor-pointer"
+                      >
+                        Mark done
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="inspector-bin-btn"
+                      onClick={() => handleBinNode(inspectedNode)}
+                      title="Hide from canvas and search (reversible via Undo or Binned)"
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+                    >
+                      Bin
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
             <button
@@ -2962,6 +3907,32 @@ export function WorkGraphWorkspace({
             </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
+              {/* Cross-repo Needs-you Decision Card (directly adjacent to expandable file diffs) */}
+              {inspectedNode.status === 'needs_you' && (
+                <NeedsYouTriageCard
+                  node={inspectedNode}
+                  repoId={inspectedNode.repoId}
+                  queueIndex={Math.max(0, triageQueue.currentIndex)}
+                  queueTotal={triageQueue.items.length}
+                  prevItem={triageQueue.prev}
+                  nextItem={triageQueue.next}
+                  onJumpToItem={handleOpenTriageItem}
+                  onResolve={handleResolveNeedsYou}
+                />
+              )}
+
+              {/* Expandable Per-File Diffs (auto-expands first file for Needs-you triage) */}
+              {(inspectedNode.files.length > 0 ||
+                inspectedNode.diff ||
+                loadedLogs[inspectedNode.id]?.latestDiff) && (
+                <ExpandableFileDiffs
+                  nodeId={inspectedNode.id}
+                  files={inspectedNode.files}
+                  diff={inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff}
+                  autoExpandFirst={inspectedNode.status === 'needs_you'}
+                />
+              )}
+
               {/* Loop Path */}
               <div>
                 <div className="text-[11px] font-medium text-[var(--muted)]">Loop path</div>
@@ -3001,25 +3972,6 @@ export function WorkGraphWorkspace({
                   {inspectedNode.summary}
                 </p>
               </div>
-
-              {/* Touched Files & DiffPreview */}
-              {(inspectedNode.files.length > 0 || inspectedNode.diff) && (
-                <div className="space-y-2">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">
-                    Touched files
-                  </div>
-                  {inspectedNode.files.length > 0 && (
-                    <ul className="space-y-1 font-mono text-[12px] tabular-nums text-[var(--ink-secondary)]">
-                      {inspectedNode.files.map((f) => (
-                        <li key={f.path} className="truncate">
-                          {formatFileStat(f)}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {inspectedNode.diff && <DiffPreview diff={inspectedNode.diff} />}
-                </div>
-              )}
 
               {/* Split into Parallel Tasks (0-token preview) */}
               {splitDrafts && (
@@ -3162,19 +4114,10 @@ export function WorkGraphWorkspace({
                   </button>
                   <button
                     type="button"
-                    data-testid="inspector-delete-btn"
-                    onClick={() => {
-                      commitOverlay(
-                        (prev) => removeNodeInOverlay(prev, inspectedNode.id),
-                        `Removed "${inspectedNode.title}".`,
-                        true
-                      );
-                      setSelectedIds((prev) => prev.filter((id) => id !== inspectedNode.id));
-                      setInspectedNodeId(null);
-                    }}
-                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+                    onClick={() => handleShelveNode(inspectedNode)}
+                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                   >
-                    Delete node
+                    Shelve off-canvas
                   </button>
                 </div>
               </div>
@@ -3219,29 +4162,134 @@ export function WorkGraphWorkspace({
         </aside>
       )}
 
-      {/* Subtle Toast */}
-      {toast && (
-        <div
-          role="status"
-          data-testid="workgraph-toast"
-          className="fixed top-14 right-4 z-50 flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] text-[var(--ink)]"
+      {/* Right Preview Drawer for Shelved / Deep-Archive Items */}
+      {!inspectedNode && inspectedShelvedItem && (
+        <aside
+          aria-label="Shelved item preview"
+          data-testid="shelved-preview-drawer"
+          className="fixed inset-y-0 right-0 z-40 flex h-full w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static md:w-[372px]"
         >
-          <span>{toast.text}</span>
-          {toast.undoOverlay && (
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
+                <span>
+                  {inspectedShelvedItem.tier === 'deep_background' ? 'Deep archive' : 'Shelved'}
+                </span>
+                <span>·</span>
+                <span className="capitalize">{inspectedShelvedItem.workStatus}</span>
+                <span>·</span>
+                <span>{inspectedShelvedItem.source}</span>
+                <span>·</span>
+                <span>{formatShortAge(inspectedShelvedItem.updatedMinutesAgo)}</span>
+              </div>
+              <h2 className="mt-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
+                {inspectedShelvedItem.title}
+              </h2>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+                <button
+                  type="button"
+                  data-testid="shelved-drawer-restore-btn"
+                  onClick={() => handleRestoreShelvedItem(inspectedShelvedItem)}
+                  className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                >
+                  Restore to canvas
+                </button>
+                {inspectedShelvedItem.workStatus !== 'done' && (
+                  <button
+                    type="button"
+                    data-testid="shelved-drawer-done-btn"
+                    onClick={() => handleMarkShelvedDone(inspectedShelvedItem)}
+                    className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    Mark done
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="shelved-drawer-bin-btn"
+                  onClick={() => handleBinShelvedItem(inspectedShelvedItem)}
+                  className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+                >
+                  Bin
+                </button>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => {
-                const target = toast.undoOverlay!;
-                setOverlay(target);
-                onChangeOverlay(target);
-                setToast({ text: 'Undid last change.' });
-              }}
-              className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+              aria-label="Close shelved preview"
+              data-testid="shelved-drawer-close-btn"
+              onClick={() => setInspectedShelvedKey(null)}
+              className="shrink-0 rounded-[5px] px-2 py-0.5 text-[15px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
             >
-              Undo
+              ×
             </button>
-          )}
-        </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4 text-[13px]">
+            <div>
+              <div className="text-[11px] font-medium text-[var(--muted)]">Summary</div>
+              <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
+                {inspectedShelvedItem.summary}
+              </p>
+            </div>
+
+            {inspectedShelvedItem.files.length > 0 && (
+              <div>
+                <div className="text-[11px] font-medium text-[var(--muted)]">Related files</div>
+                <ul className="mt-1.5 space-y-1 font-mono text-[12px] text-[var(--ink-secondary)]">
+                  {inspectedShelvedItem.files.map((fp) => (
+                    <li key={fp} className="truncate">
+                      {fp}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="border-t border-[var(--border)] pt-3">
+              <div className="text-[11px] font-medium text-[var(--muted)]">
+                Transcript / notes preview
+              </div>
+              {(() => {
+                const fetched = loadedArchiveText[inspectedShelvedItem.key];
+                const body = inspectedShelvedItem.content || fetched?.content || '';
+                if (fetched?.loading) {
+                  return (
+                    <p className="mt-2 text-[12px] text-[var(--muted)]">
+                      Loading archive content…
+                    </p>
+                  );
+                }
+                if (body) {
+                  return (
+                    <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                      {body}
+                    </pre>
+                  );
+                }
+                if (inspectedShelvedItem.node?.rawLog && inspectedShelvedItem.node.rawLog.length > 0) {
+                  return (
+                    <div className="mt-2 space-y-2 text-[12px]">
+                      {inspectedShelvedItem.node.rawLog.map((entry) => (
+                        <div key={entry.id} className="text-[var(--ink-secondary)]">
+                          <span className="font-mono text-[11px] text-[var(--muted)]">
+                            {entry.role === 'user' ? 'you' : entry.agent || inspectedShelvedItem.source}:{' '}
+                          </span>
+                          <span className="whitespace-pre-wrap">{entry.content}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                return (
+                  <p className="mt-2 text-[12px] text-[var(--muted)]">
+                    No raw transcript stored for this archive entry.
+                  </p>
+                );
+              })()}
+            </div>
+          </div>
+        </aside>
       )}
     </div>
   );

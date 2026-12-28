@@ -68,6 +68,10 @@ export interface WorkNode {
   conversationId?: string;
   isCollapsedStack?: boolean;
   stackedNodeIds?: string[];
+  /** True when ingested from archived/shelved backend slices (?archived=1). */
+  archived?: boolean;
+  /** Optional canonical archive key when materialized from an external archive entry. */
+  archiveKey?: string;
   updatedMinutesAgo: number;
   createdOrder: number;
 }
@@ -101,6 +105,7 @@ export interface BoardSessionRecord {
   needsYouRecommended?: number | null;
   offersGoOnOrder?: boolean;
   updatedAtMinutesAgo?: number;
+  archived?: boolean;
 }
 
 export interface BoardCouplingRecord {
@@ -154,6 +159,94 @@ export interface NodePosition {
   y: number;
 }
 
+export type ItemVisibility = 'active' | 'shelved';
+export type ItemWorkStatus = 'open' | 'paused' | 'done' | 'abandoned';
+export type ArchiveTier = 'foreground' | 'ghost' | 'deep_background';
+
+export interface ArchiveItemRecord {
+  visibility?: ItemVisibility;
+  work_status?: ItemWorkStatus;
+  related_node_id?: string | null;
+  repo?: string | null;
+  title?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ArchiveStateData {
+  available: boolean;
+  items: Record<string, ArchiveItemRecord>;
+  binnedIds: string[];
+}
+
+export interface ArchiveEntryRecord {
+  key: string;
+  source: string;
+  id: string;
+  title: string;
+  visibility: ItemVisibility;
+  work_status: ItemWorkStatus;
+  score?: number;
+  tier?: ArchiveTier;
+  related_node_id?: string | null;
+  repo?: string | null;
+  updated_at?: string | null;
+  summary?: string;
+  files?: string[];
+  content?: string;
+  updatedMinutesAgo?: number;
+}
+
+export interface ArchiveStateMutation {
+  key: string;
+  visibility?: ItemVisibility;
+  workStatus?: ItemWorkStatus;
+  action?: 'bin' | 'unbin';
+  relatedNodeId?: string | null;
+  repo?: string;
+  title?: string;
+}
+
+export interface ShelvedDisplayItem {
+  key: string;
+  kind: 'worknode' | 'archive';
+  repoId: string;
+  title: string;
+  summary: string;
+  visibility: ItemVisibility;
+  workStatus: ItemWorkStatus;
+  tier: ArchiveTier;
+  relatedNodeId: string | null;
+  files: string[];
+  source: string;
+  entryId: string;
+  node?: WorkNode;
+  content?: string;
+  updatedMinutesAgo: number;
+  score: number;
+}
+
+export interface BinnedDisplayItem {
+  key: string;
+  kind: 'worknode' | 'archive';
+  repoId: string;
+  title: string;
+  source: string;
+}
+
+export interface RepoAntiClutterResult {
+  foregroundNodes: WorkNode[];
+  ghostByNodeId: Record<string, ShelvedDisplayItem[]>;
+  repoGhostItems: ShelvedDisplayItem[];
+  deepBackgroundItems: ShelvedDisplayItem[];
+  binnedItems: BinnedDisplayItem[];
+  allShelvedItems: ShelvedDisplayItem[];
+}
+
+export interface WorkspaceSearchResult {
+  activeHits: WaitingNodeItem[];
+  deepArchiveHits: ShelvedDisplayItem[];
+}
+
 /**
  * 3 since the work graph got a version of its own. Version 2 is two different shapes: the chat relation overlay
  * before 7844d2b (addedChats, confirmedEdges, ...; workspaceStore keeps it aside as legacyChatRelationOverlay) and
@@ -170,6 +263,10 @@ export interface WorkGraphOverlay {
   removedEdges?: CustomEdge[];
   removedNodeIds?: string[];
   collapsedGroups?: string[][];
+  /** Local fallback for orthogonal visibility/work_status state when backend archive API is offline. */
+  archiveItems?: Record<string, ArchiveItemRecord>;
+  /** Local fallback for binned item keys when backend archive API is offline. */
+  binnedKeys?: string[];
   nodePatches: Record<string, WorkNodePatch>;
   positions: Record<string, NodePosition>;
 }
@@ -240,6 +337,8 @@ export function hasWorkGraphOverlayChanges(overlay?: WorkGraphOverlay | null): b
     (overlay.removedEdges?.length ?? 0) > 0 ||
     (overlay.removedNodeIds?.length ?? 0) > 0 ||
     (overlay.collapsedGroups?.length ?? 0) > 0 ||
+    (overlay.archiveItems ? Object.keys(overlay.archiveItems).length > 0 : false) ||
+    (overlay.binnedKeys?.length ?? 0) > 0 ||
     Object.keys(overlay.nodePatches).length > 0 ||
     Object.keys(overlay.positions).length > 0
   );
@@ -365,6 +464,35 @@ export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null
         .filter((g) => g.length >= 2)
     : [];
 
+  const archiveItems: Record<string, ArchiveItemRecord> = {};
+  if (obj.archiveItems && typeof obj.archiveItems === 'object' && !Array.isArray(obj.archiveItems)) {
+    for (const [key, val] of Object.entries(obj.archiveItems as Record<string, unknown>)) {
+      if (key === '__proto__' || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      const visibility: ItemVisibility | undefined =
+        rec.visibility === 'shelved' || rec.visibility === 'active' ? rec.visibility : undefined;
+      const ws = rec.work_status;
+      const work_status: ItemWorkStatus | undefined =
+        ws === 'open' || ws === 'paused' || ws === 'done' || ws === 'abandoned' ? ws : undefined;
+      archiveItems[key] = {
+        ...(visibility ? { visibility } : {}),
+        ...(work_status ? { work_status } : {}),
+        ...(typeof rec.related_node_id === 'string' || rec.related_node_id === null
+          ? { related_node_id: rec.related_node_id }
+          : {}),
+        ...(typeof rec.repo === 'string' || rec.repo === null ? { repo: rec.repo } : {}),
+        ...(typeof rec.title === 'string' || rec.title === null ? { title: rec.title } : {}),
+        ...(typeof rec.updated_at === 'string' || rec.updated_at === null
+          ? { updated_at: rec.updated_at }
+          : {}),
+      };
+    }
+  }
+
+  const binnedKeys: string[] = Array.isArray(obj.binnedKeys)
+    ? Array.from(new Set(obj.binnedKeys.filter((k): k is string => typeof k === 'string' && k.length > 0)))
+    : [];
+
   return {
     version: WORK_GRAPH_OVERLAY_VERSION,
     ...(typeof obj.updatedAt === 'string' && obj.updatedAt ? { updatedAt: obj.updatedAt } : {}),
@@ -373,6 +501,8 @@ export function normalizeWorkGraphOverlay(raw: unknown): WorkGraphOverlay | null
     ...(removedEdges.length > 0 ? { removedEdges } : {}),
     ...(removedNodeIds.length > 0 ? { removedNodeIds } : {}),
     ...(collapsedGroups.length > 0 ? { collapsedGroups } : {}),
+    ...(Object.keys(archiveItems).length > 0 ? { archiveItems } : {}),
+    ...(binnedKeys.length > 0 ? { binnedKeys } : {}),
     nodePatches,
     positions,
   };
@@ -1528,6 +1658,7 @@ function mapLineJobToWorkNode(
       content: m.content,
       agent: m.execution?.agent,
     })),
+    ...(job.archived ? { archived: true } : {}),
     updatedMinutesAgo: job.minutes,
     createdOrder: index,
   };
@@ -1674,6 +1805,9 @@ export function buildWorkGraphWorkspace(params: {
           if (sMatch.settled && (!mapped.summary || mapped.summary === 'Working in repository.')) {
             mapped.summary = sMatch.settled;
           }
+          if (sMatch.archived) {
+            mapped.archived = true;
+          }
         } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
           mapped.title = deriveCleanNodeTitle(job.question || job.summary || mapped.title);
         }
@@ -1719,6 +1853,7 @@ export function buildWorkGraphWorkspace(params: {
                     : [{ key: '0' as const, label: 'Go on until proven', prompt: '0' }]),
                 ]
               : undefined,
+          ...(s.archived ? { archived: true } : {}),
           updatedMinutesAgo: s.updatedAtMinutesAgo ?? 0,
           createdOrder: nodes.length,
         });
@@ -1928,15 +2063,634 @@ export function buildWorkGraphWorkspace(params: {
 }
 
 export function getWaitingNodesAcrossRepos(
-  workspace: WorkGraphWorkspaceData
+  workspace: WorkGraphWorkspaceData,
+  archiveState?: ArchiveStateData | null,
+  overlay?: WorkGraphOverlay | null
 ): WaitingNodeItem[] {
+  const merged = mergeArchiveStates(archiveState, overlay);
   const items: WaitingNodeItem[] = [];
   for (const repo of workspace.repos) {
     for (const node of repo.nodes) {
-      if (node.status === 'needs_you') {
-        items.push({ repoId: repo.repoId, node });
-      }
+      if (node.status !== 'needs_you') continue;
+      const key = workNodeArchiveKey(repo.repoId, node.id);
+      if (merged.binnedIds.has(key)) continue;
+      const rec = merged.items[key];
+      const vis: ItemVisibility = rec?.visibility ?? defaultVisibilityForNode(node);
+      if (vis !== 'active') continue;
+      items.push({ repoId: repo.repoId, node });
     }
   }
   return items.sort((a, b) => b.node.updatedMinutesAgo - a.node.updatedMinutesAgo);
+}
+
+// ---------------------------------------------------------------------------
+// Slice 3: Orthogonal Visibility ("Shelved vs Binned") & 3-Tier Anti-Clutter
+// ---------------------------------------------------------------------------
+
+export function workNodeArchiveKey(repoId: string, nodeId: string): string {
+  return `worknode:${repoId}:${nodeId}`;
+}
+
+export function defaultVisibilityForNode(node: WorkNode): ItemVisibility {
+  return node.archived ? 'shelved' : 'active';
+}
+
+export function defaultWorkStatusForNode(node: WorkNode): ItemWorkStatus {
+  if (node.status === 'proven' || node.status === 'done') return 'done';
+  if (node.status === 'queued') return 'paused';
+  return 'open';
+}
+
+export function createEmptyArchiveState(): ArchiveStateData {
+  return {
+    available: false,
+    items: {},
+    binnedIds: [],
+  };
+}
+
+export function mergeArchiveStates(
+  serverState?: ArchiveStateData | null,
+  overlay?: WorkGraphOverlay | null
+): { items: Record<string, ArchiveItemRecord>; binnedIds: Set<string> } {
+  if (serverState?.available) {
+    return {
+      items: { ...(serverState.items ?? {}) },
+      binnedIds: new Set(serverState.binnedIds ?? []),
+    };
+  }
+  const items: Record<string, ArchiveItemRecord> = {
+    ...(serverState?.items ?? {}),
+    ...(overlay?.archiveItems ?? {}),
+  };
+  const binnedIds = new Set<string>([
+    ...(serverState?.binnedIds ?? []),
+    ...(overlay?.binnedKeys ?? []),
+  ]);
+  return { items, binnedIds };
+}
+
+export function applyArchiveMutationToState(
+  state: ArchiveStateData,
+  mutation: ArchiveStateMutation
+): ArchiveStateData {
+  const key = mutation.key.trim();
+  if (!key) return state;
+
+  const nextItems: Record<string, ArchiveItemRecord> = { ...(state.items ?? {}) };
+  const binnedSet = new Set<string>(state.binnedIds ?? []);
+
+  if (mutation.action === 'bin') {
+    binnedSet.add(key);
+  } else if (mutation.action === 'unbin') {
+    binnedSet.delete(key);
+  }
+
+  const prev = nextItems[key];
+  const hasFieldUpdate =
+    mutation.visibility !== undefined ||
+    mutation.workStatus !== undefined ||
+    mutation.relatedNodeId !== undefined ||
+    mutation.repo !== undefined ||
+    mutation.title !== undefined;
+
+  if (hasFieldUpdate) {
+    const nextVis = mutation.visibility ?? prev?.visibility;
+    const nextWs = mutation.workStatus ?? prev?.work_status;
+    nextItems[key] = {
+      ...(nextVis ? { visibility: nextVis } : {}),
+      ...(nextWs ? { work_status: nextWs } : {}),
+      related_node_id:
+        mutation.relatedNodeId !== undefined
+          ? mutation.relatedNodeId
+          : (prev?.related_node_id ?? null),
+      repo: mutation.repo !== undefined ? mutation.repo : (prev?.repo ?? null),
+      title: mutation.title !== undefined ? mutation.title : (prev?.title ?? null),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  return {
+    ...state,
+    items: nextItems,
+    binnedIds: Array.from(binnedSet).sort(),
+  };
+}
+
+export function applyArchiveMutationToOverlay(
+  overlay: WorkGraphOverlay,
+  mutation: ArchiveStateMutation
+): WorkGraphOverlay {
+  const key = mutation.key.trim();
+  if (!key) return overlay;
+
+  const nextItems: Record<string, ArchiveItemRecord> = { ...(overlay.archiveItems ?? {}) };
+  const binnedSet = new Set<string>(overlay.binnedKeys ?? []);
+
+  if (mutation.action === 'bin') {
+    binnedSet.add(key);
+  } else if (mutation.action === 'unbin') {
+    binnedSet.delete(key);
+  }
+
+  const prev = nextItems[key];
+  const hasFieldUpdate =
+    mutation.visibility !== undefined ||
+    mutation.workStatus !== undefined ||
+    mutation.relatedNodeId !== undefined ||
+    mutation.repo !== undefined ||
+    mutation.title !== undefined;
+
+  if (hasFieldUpdate) {
+    const nextVis = mutation.visibility ?? prev?.visibility;
+    const nextWs = mutation.workStatus ?? prev?.work_status;
+    nextItems[key] = {
+      ...(nextVis ? { visibility: nextVis } : {}),
+      ...(nextWs ? { work_status: nextWs } : {}),
+      related_node_id:
+        mutation.relatedNodeId !== undefined
+          ? mutation.relatedNodeId
+          : (prev?.related_node_id ?? null),
+      repo: mutation.repo !== undefined ? mutation.repo : (prev?.repo ?? null),
+      title: mutation.title !== undefined ? mutation.title : (prev?.title ?? null),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  const nextBinned = Array.from(binnedSet).sort();
+  return {
+    ...overlay,
+    ...(Object.keys(nextItems).length > 0 ? { archiveItems: nextItems } : {}),
+    ...(nextBinned.length > 0 ? { binnedKeys: nextBinned } : { binnedKeys: undefined }),
+  };
+}
+
+const MATCH_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when', 'only',
+  'then', 'than', 'were', 'been', 'have', 'will', 'your', 'about', 'after',
+  'before', 'under', 'over', 'step', 'node', 'work', 'task', 'chat', 'session',
+]);
+
+function tokenizeForMatch(text: string): Set<string> {
+  const tokens = new Set<string>();
+  const matches = text.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
+  for (const tok of matches) {
+    if (tok.length < 3 || MATCH_STOPWORDS.has(tok)) continue;
+    tokens.add(tok);
+  }
+  return tokens;
+}
+
+function fileBasename(filePath: string): string {
+  const parts = filePath.split('/');
+  return (parts[parts.length - 1] || filePath).toLowerCase();
+}
+
+function parseMinutesAgoFromIso(iso?: string | null, fallback = 60): number {
+  if (!iso) return fallback;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return fallback;
+  const diff = Math.round((Date.now() - ts) / 60000);
+  return Math.max(0, diff);
+}
+
+/**
+ * Classifies a repository's WorkNodes and external archive entries into the 3 visual tiers:
+ * 1. Foreground (`visibility === 'active'`, not binned)
+ * 2. Ghost badge (`visibility === 'shelved'`, unfinished `open` | `paused`, attached to best
+ *    foreground node via relatedNodeId / shared file / token overlap, or repo-level pill)
+ * 3. Deep background (`done` | `abandoned` shelved items, or old unrelated shelved items)
+ * Binned items are excluded completely from all 3 tiers and returned in `binnedItems`.
+ */
+export function classifyRepoAntiClutter(params: {
+  repo: RepoWorkGraph;
+  archiveEntries?: readonly ArchiveEntryRecord[];
+  archiveState?: ArchiveStateData | null;
+  overlay?: WorkGraphOverlay | null;
+  /** Shelved unattached items older than this threshold drop to Deep background (default 14 days). */
+  maxGhostAgeMinutes?: number;
+}): RepoAntiClutterResult {
+  const {
+    repo,
+    archiveEntries = [],
+    archiveState,
+    overlay,
+    maxGhostAgeMinutes = 14 * 24 * 60,
+  } = params;
+
+  const { items: stateItems, binnedIds } = mergeArchiveStates(archiveState, overlay);
+
+  const foregroundNodes: WorkNode[] = [];
+  const shelvedWorkNodes: Array<{
+    key: string;
+    node: WorkNode;
+    workStatus: ItemWorkStatus;
+    relatedNodeId: string | null;
+  }> = [];
+  const binnedItems: BinnedDisplayItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const node of repo.nodes) {
+    const key = node.archiveKey ?? workNodeArchiveKey(repo.repoId, node.id);
+    seenKeys.add(key);
+    if (binnedIds.has(key)) {
+      binnedItems.push({
+        key,
+        kind: 'worknode',
+        repoId: repo.repoId,
+        title: node.title,
+        source: node.agent || 'worknode',
+      });
+      continue;
+    }
+    const rec = stateItems[key];
+    const visibility: ItemVisibility = rec?.visibility ?? defaultVisibilityForNode(node);
+    const workStatus: ItemWorkStatus = rec?.work_status ?? defaultWorkStatusForNode(node);
+
+    if (visibility === 'active') {
+      const effectiveNode: WorkNode =
+        workStatus === 'done' && !isSettledStatus(node.status)
+          ? { ...node, status: 'done', step: 'you', needsYouQuestion: undefined }
+          : node;
+      foregroundNodes.push(effectiveNode);
+    } else {
+      shelvedWorkNodes.push({
+        key,
+        node,
+        workStatus,
+        relatedNodeId: rec?.related_node_id ?? null,
+      });
+    }
+  }
+
+  // External archive entries matching this repository (excluding worknode duplicates & binned)
+  const repoLower = repo.repoId.toLowerCase();
+  const repoArchiveEntries: ArchiveEntryRecord[] = [];
+  for (const entry of archiveEntries) {
+    if (seenKeys.has(entry.key)) continue;
+    const entryRepo = (stateItems[entry.key]?.repo ?? entry.repo ?? '').toLowerCase();
+    if (entryRepo && entryRepo !== repoLower) continue;
+    if (!entryRepo) continue;
+    seenKeys.add(entry.key);
+
+    if (binnedIds.has(entry.key)) {
+      binnedItems.push({
+        key: entry.key,
+        kind: 'archive',
+        repoId: repo.repoId,
+        title: stateItems[entry.key]?.title || entry.title || entry.id,
+        source: entry.source,
+      });
+      continue;
+    }
+
+    const rec = stateItems[entry.key];
+    const visibility: ItemVisibility = rec?.visibility ?? entry.visibility ?? 'shelved';
+    const workStatus: ItemWorkStatus = rec?.work_status ?? entry.work_status ?? 'open';
+
+    if (visibility === 'active') {
+      // Restored external archive entry materializes cleanly as a foreground chip
+      const relatedParent = rec?.related_node_id ?? entry.related_node_id ?? null;
+      const parentIds =
+        relatedParent && foregroundNodes.some((n) => n.id === relatedParent)
+          ? [relatedParent]
+          : [];
+      foregroundNodes.push({
+        id: entry.key,
+        archiveKey: entry.key,
+        repoId: repo.repoId,
+        parentIds,
+        title: deriveCleanNodeTitle(rec?.title || entry.title || entry.id),
+        summary: entry.summary || `Restored from ${entry.source} archive.`,
+        status: workStatus === 'done' ? 'done' : 'pinned',
+        step: 'you',
+        agent: entry.source,
+        files: (entry.files ?? []).map((p) => ({ path: p })),
+        rawInput: entry.content,
+        updatedMinutesAgo:
+          entry.updatedMinutesAgo ?? parseMinutesAgoFromIso(rec?.updated_at ?? entry.updated_at, 15),
+        createdOrder: foregroundNodes.length + 100,
+      });
+    } else {
+      repoArchiveEntries.push({
+        ...entry,
+        visibility,
+        work_status: workStatus,
+        related_node_id: rec?.related_node_id ?? entry.related_node_id ?? null,
+      });
+    }
+  }
+
+  // Pre-index foreground nodes for zero-token attachment matching
+  const fgById = new Map<string, WorkNode>(foregroundNodes.map((n) => [n.id, n]));
+  const fgIndex = foregroundNodes.map((n) => {
+    const filePaths = new Set<string>(n.files.map((f) => f.path.toLowerCase()));
+    if (n.sharedFile) filePaths.add(n.sharedFile.toLowerCase());
+    const fileBases = new Set<string>(Array.from(filePaths).map(fileBasename));
+    const tokens = tokenizeForMatch(`${n.title} ${n.summary} ${Array.from(filePaths).join(' ')}`);
+    return { node: n, filePaths, fileBases, tokens };
+  });
+
+  const findBestForegroundAttachment = (candidate: {
+    relatedNodeId: string | null;
+    parentIds?: readonly string[];
+    files: readonly string[];
+    title: string;
+    summary: string;
+  }): { nodeId: string | null; score: number } => {
+    // 1. Explicit relatedNodeId wins
+    if (candidate.relatedNodeId && fgById.has(candidate.relatedNodeId)) {
+      return { nodeId: candidate.relatedNodeId, score: 100 };
+    }
+    // 2. Direct parent/child edge to a foreground node
+    if (candidate.parentIds) {
+      for (const pid of candidate.parentIds) {
+        if (fgById.has(pid)) {
+          return { nodeId: pid, score: 60 };
+        }
+      }
+    }
+
+    const candPaths = new Set(candidate.files.map((f) => f.toLowerCase()));
+    const candBases = new Set(Array.from(candPaths).map(fileBasename));
+    const candTokens = tokenizeForMatch(`${candidate.title} ${candidate.summary}`);
+
+    let bestId: string | null = null;
+    let bestScore = 0;
+
+    for (const fg of fgIndex) {
+      let score = 0;
+      for (const fp of candPaths) {
+        if (fg.filePaths.has(fp)) score += 16;
+      }
+      if (score === 0) {
+        for (const base of candBases) {
+          if (fg.fileBases.has(base)) score += 10;
+        }
+      }
+      let tokenOverlap = 0;
+      for (const tok of candTokens) {
+        if (fg.tokens.has(tok)) tokenOverlap += 1;
+      }
+      if (tokenOverlap >= 2) {
+        score += tokenOverlap * 3;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = fg.node.id;
+      }
+    }
+
+    return bestScore >= 6 ? { nodeId: bestId, score: bestScore } : { nodeId: null, score: 0 };
+  };
+
+  const ghostByNodeId: Record<string, ShelvedDisplayItem[]> = {};
+  const repoGhostItems: ShelvedDisplayItem[] = [];
+  const deepBackgroundItems: ShelvedDisplayItem[] = [];
+  const allShelvedItems: ShelvedDisplayItem[] = [];
+
+  const placeShelvedItem = (item: ShelvedDisplayItem, explicitBackendTier?: ArchiveTier) => {
+    const isFinished = item.workStatus === 'done' || item.workStatus === 'abandoned';
+    if (isFinished) {
+      const deepItem: ShelvedDisplayItem = { ...item, tier: 'deep_background' };
+      deepBackgroundItems.push(deepItem);
+      allShelvedItems.push(deepItem);
+      return;
+    }
+
+    const match = findBestForegroundAttachment({
+      relatedNodeId: item.relatedNodeId,
+      parentIds: item.node?.parentIds,
+      files: item.files,
+      title: item.title,
+      summary: item.summary,
+    });
+
+    if (match.nodeId) {
+      const ghostItem: ShelvedDisplayItem = {
+        ...item,
+        relatedNodeId: match.nodeId,
+        tier: 'ghost',
+        score: Math.max(item.score, match.score),
+      };
+      const list = ghostByNodeId[match.nodeId] ?? [];
+      list.push(ghostItem);
+      ghostByNodeId[match.nodeId] = list;
+      allShelvedItems.push(ghostItem);
+      return;
+    }
+
+    const isOldUnrelated =
+      item.updatedMinutesAgo > maxGhostAgeMinutes ||
+      (explicitBackendTier === 'deep_background' && item.score <= 0);
+
+    if (isOldUnrelated) {
+      const deepItem: ShelvedDisplayItem = { ...item, tier: 'deep_background' };
+      deepBackgroundItems.push(deepItem);
+      allShelvedItems.push(deepItem);
+    } else {
+      const repoGhost: ShelvedDisplayItem = { ...item, tier: 'ghost', relatedNodeId: null };
+      repoGhostItems.push(repoGhost);
+      allShelvedItems.push(repoGhost);
+    }
+  };
+
+  for (const sw of shelvedWorkNodes) {
+    const files = sw.node.files.map((f) => f.path);
+    if (sw.node.sharedFile && !files.includes(sw.node.sharedFile)) {
+      files.push(sw.node.sharedFile);
+    }
+    placeShelvedItem({
+      key: sw.key,
+      kind: 'worknode',
+      repoId: repo.repoId,
+      title: sw.node.title,
+      summary: sw.node.summary,
+      visibility: 'shelved',
+      workStatus: sw.workStatus,
+      tier: 'ghost',
+      relatedNodeId: sw.relatedNodeId,
+      files,
+      source: sw.node.agent || 'rat',
+      entryId: sw.node.id,
+      node: sw.node,
+      content: sw.node.rawInput,
+      updatedMinutesAgo: sw.node.updatedMinutesAgo,
+      score: 0,
+    });
+  }
+
+  for (const entry of repoArchiveEntries) {
+    const rec = stateItems[entry.key];
+    const age =
+      entry.updatedMinutesAgo ?? parseMinutesAgoFromIso(rec?.updated_at ?? entry.updated_at, 120);
+    placeShelvedItem(
+      {
+        key: entry.key,
+        kind: 'archive',
+        repoId: repo.repoId,
+        title: rec?.title || entry.title || entry.id,
+        summary: entry.summary || `Shelved ${entry.source} session (${entry.work_status}).`,
+        visibility: 'shelved',
+        workStatus: entry.work_status,
+        tier: entry.tier ?? 'ghost',
+        relatedNodeId: entry.related_node_id ?? null,
+        files: entry.files ?? [],
+        source: entry.source,
+        entryId: entry.id,
+        content: entry.content,
+        updatedMinutesAgo: age,
+        score: entry.score ?? 0,
+      },
+      entry.tier
+    );
+  }
+
+  // Sort ghost lists by relevance score desc, then recency asc
+  for (const list of Object.values(ghostByNodeId)) {
+    list.sort((a, b) => b.score - a.score || a.updatedMinutesAgo - b.updatedMinutesAgo);
+  }
+  repoGhostItems.sort((a, b) => b.score - a.score || a.updatedMinutesAgo - b.updatedMinutesAgo);
+  deepBackgroundItems.sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo);
+
+  return {
+    foregroundNodes,
+    ghostByNodeId,
+    repoGhostItems,
+    deepBackgroundItems,
+    binnedItems,
+    allShelvedItems,
+  };
+}
+
+export function collectBinnedItemsAcrossRepos(params: {
+  workspace: WorkGraphWorkspaceData;
+  archiveEntries?: readonly ArchiveEntryRecord[];
+  archiveState?: ArchiveStateData | null;
+  overlay?: WorkGraphOverlay | null;
+}): BinnedDisplayItem[] {
+  const { workspace, archiveEntries = [], archiveState, overlay } = params;
+  const { items: stateItems, binnedIds } = mergeArchiveStates(archiveState, overlay);
+  if (binnedIds.size === 0) return [];
+
+  const found = new Map<string, BinnedDisplayItem>();
+  for (const repo of workspace.repos) {
+    for (const node of repo.nodes) {
+      const key = node.archiveKey ?? workNodeArchiveKey(repo.repoId, node.id);
+      if (binnedIds.has(key)) {
+        found.set(key, {
+          key,
+          kind: 'worknode',
+          repoId: repo.repoId,
+          title: stateItems[key]?.title || node.title,
+          source: node.agent || 'worknode',
+        });
+      }
+    }
+  }
+  for (const entry of archiveEntries) {
+    if (binnedIds.has(entry.key) && !found.has(entry.key)) {
+      found.set(entry.key, {
+        key: entry.key,
+        kind: 'archive',
+        repoId: stateItems[entry.key]?.repo || entry.repo || 'archive',
+        title: stateItems[entry.key]?.title || entry.title || entry.id,
+        source: entry.source,
+      });
+    }
+  }
+  for (const key of binnedIds) {
+    if (!found.has(key)) {
+      const rec = stateItems[key];
+      const parts = key.split(':');
+      const kind: 'worknode' | 'archive' = parts[0] === 'worknode' ? 'worknode' : 'archive';
+      found.set(key, {
+        key,
+        kind,
+        repoId: rec?.repo || (kind === 'worknode' ? parts[1] || 'repo' : 'archive'),
+        title: rec?.title || parts[parts.length - 1] || key,
+        source: parts[0] || 'item',
+      });
+    }
+  }
+  return Array.from(found.values());
+}
+
+/**
+ * Searches across active foreground nodes AND shelved/deep-archive items,
+ * strictly excluding all binned items.
+ */
+export function searchWorkspaceWithDeepArchive(params: {
+  workspace: WorkGraphWorkspaceData;
+  archiveEntries?: readonly ArchiveEntryRecord[];
+  archiveState?: ArchiveStateData | null;
+  overlay?: WorkGraphOverlay | null;
+  query: string;
+}): WorkspaceSearchResult {
+  const { workspace, archiveEntries = [], archiveState, overlay, query } = params;
+  const q = query.trim().toLowerCase();
+  if (!q) return { activeHits: [], deepArchiveHits: [] };
+
+  const activeHits: WaitingNodeItem[] = [];
+  const deepArchiveHits: ShelvedDisplayItem[] = [];
+  const seenArchiveKeys = new Set<string>();
+
+  for (const repo of workspace.repos) {
+    const classified = classifyRepoAntiClutter({
+      repo,
+      archiveEntries,
+      archiveState,
+      overlay,
+    });
+    for (const node of classified.foregroundNodes) {
+      const hay = `${node.title} ${node.summary} ${repo.repoId} ${node.files.map((f) => f.path).join(' ')}`.toLowerCase();
+      if (hay.includes(q)) {
+        activeHits.push({ repoId: repo.repoId, node });
+      }
+    }
+    for (const item of classified.allShelvedItems) {
+      seenArchiveKeys.add(item.key);
+      const hay = `${item.title} ${item.summary} ${item.repoId} ${item.source} ${item.files.join(' ')}`.toLowerCase();
+      if (hay.includes(q)) {
+        deepArchiveHits.push(item);
+      }
+    }
+  }
+
+  // Also search any external archive entries whose repo isn't currently in workspace.repos
+  const { items: stateItems, binnedIds } = mergeArchiveStates(archiveState, overlay);
+  for (const entry of archiveEntries) {
+    if (seenArchiveKeys.has(entry.key) || binnedIds.has(entry.key)) continue;
+    const rec = stateItems[entry.key];
+    const visibility = rec?.visibility ?? entry.visibility ?? 'shelved';
+    if (visibility === 'active') continue;
+    const title = rec?.title || entry.title || entry.id;
+    const repoId = rec?.repo || entry.repo || 'archive';
+    const summary = entry.summary || `Archived ${entry.source} session.`;
+    const hay = `${title} ${summary} ${repoId} ${entry.source} ${(entry.files ?? []).join(' ')}`.toLowerCase();
+    if (hay.includes(q)) {
+      deepArchiveHits.push({
+        key: entry.key,
+        kind: 'archive',
+        repoId,
+        title,
+        summary,
+        visibility: 'shelved',
+        workStatus: rec?.work_status ?? entry.work_status ?? 'done',
+        tier: 'deep_background',
+        relatedNodeId: rec?.related_node_id ?? entry.related_node_id ?? null,
+        files: entry.files ?? [],
+        source: entry.source,
+        entryId: entry.id,
+        content: entry.content,
+        updatedMinutesAgo: entry.updatedMinutesAgo ?? parseMinutesAgoFromIso(entry.updated_at, 1440),
+        score: entry.score ?? 0,
+      });
+    }
+  }
+
+  return {
+    activeHits: activeHits.slice(0, 8),
+    deepArchiveHits: deepArchiveHits.slice(0, 10),
+  };
 }

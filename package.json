@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "NODE_ENV=development tsx server.ts",
+    "dev": "HOST=127.0.0.1 PORT=3000 NODE_ENV=development tsx server.ts",
     "build": "vite build",
     "start": "node server.ts",
     "lint": "tsc --noEmit",

@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   addWorkNodeInOverlay,
+  applyArchiveMutationToOverlay,
+  applyArchiveMutationToState,
   applyCollapsedGroups,
   buildWorkGraphWorkspace,
   buildWorkNodeHandoffPrompt,
+  classifyRepoAntiClutter,
   collapseGroupsInOverlay,
+  collectBinnedItemsAcrossRepos,
   computeDagLayout,
   computeLineageSet,
+  createEmptyArchiveState,
   createEmptyWorkGraphOverlay,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
@@ -21,13 +26,17 @@ import {
   normalizeWorkGraphOverlay,
   RANK_STEP_X,
   removeNodeInOverlay,
+  searchWorkspaceWithDeepArchive,
   splitTaskIntoSubtasks,
   unlinkNodesInOverlay,
+  WORK_GRAPH_OVERLAY_VERSION,
+  workNodeArchiveKey,
   wouldCreateCycle,
+  type ArchiveEntryRecord,
   type BoardProjectPayload,
   type WorkNode,
 } from './workGraph';
-import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
+import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import { emptyCounts, type LineData } from './line';
 import { createDefaultSnapshot } from './workspaceStore';
 import {
@@ -422,3 +431,215 @@ test('pinned 0-token notes, live conversation sync, subtask splitting, collapse/
   const removed = removeNodeInOverlay(overlay, 'added-1');
   assert.equal(removed.addedNodes.length, 0);
 });
+
+test('Slice 3 anti-clutter: orthogonal shelved/binned state, 3-tier ghost attachment, Deep archive search, and v3 overlay round-trip', () => {
+  const sampleWs = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: { available: false, projects: [] },
+    liveAvailable: false,
+  });
+  const ratRepo = sampleWs.repos.find((r) => r.repoId === 'rat')!;
+
+  // 1. Default sample classification: foreground chips + node-attached ghosts + repo ghost + deep background
+  const initial = classifyRepoAntiClutter({
+    repo: ratRepo,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+  });
+  assert.equal(initial.foregroundNodes.length, ratRepo.nodes.length);
+  // Both explicit related_node_id ('claude:rat-retry-backoff-notes') and shared rat/cli.py ('rat_state:rat-sigkill-cap') attach to rat-fix-retry
+  assert.equal((initial.ghostByNodeId['rat-fix-retry'] ?? []).length, 2);
+  assert.equal((initial.ghostByNodeId['rat-exit-confirm'] ?? []).length, 1);
+  // Unattached recent open item sits at repo-level pill
+  assert.equal(initial.repoGhostItems.length, 1);
+  assert.equal(initial.repoGhostItems[0].key, 'rat_state:rat-worktree-prune');
+  // Done & abandoned archive entries stay hidden in Deep background
+  assert.equal(initial.deepBackgroundItems.length, 2);
+  assert.ok(initial.deepBackgroundItems.some((i) => i.key === 'claude:rat-legacy-benchmark'));
+  assert.ok(initial.deepBackgroundItems.some((i) => i.key === 'rat_state:rat-old-daemon-experiment'));
+
+  // 2. Title/token overlap attachment + old unrelated drop to Deep background
+  const customEntries: ArchiveEntryRecord[] = [
+    {
+      key: 'claude:token-overlap',
+      source: 'claude',
+      id: 'token-overlap',
+      repo: 'rat',
+      title: 'Queue docs worktree walkthrough',
+      summary: 'Notes on documenting worktree queues.',
+      visibility: 'shelved',
+      work_status: 'open',
+      updatedMinutesAgo: 30,
+    },
+    {
+      key: 'claude:old-unrelated',
+      source: 'claude',
+      id: 'old-unrelated',
+      repo: 'rat',
+      title: 'Completely unrelated vintage experiment',
+      summary: 'Old scratchpad from two months ago.',
+      visibility: 'shelved',
+      work_status: 'open',
+      updatedMinutesAgo: 60 * 24 * 60,
+    },
+  ];
+  const tokenCheck = classifyRepoAntiClutter({
+    repo: ratRepo,
+    archiveEntries: customEntries,
+  });
+  assert.ok(
+    (tokenCheck.ghostByNodeId['rat-queue-docs'] ?? []).some((i) => i.key === 'claude:token-overlap'),
+    'Expected token-overlap shelved item to attach to rat-queue-docs'
+  );
+  assert.ok(
+    tokenCheck.deepBackgroundItems.some((i) => i.key === 'claude:old-unrelated'),
+    'Expected old unrelated shelved item to fall into deep_background'
+  );
+
+  // 3. Shelving an unfinished foreground node moves it off-canvas into ghost badge (NOT done)
+  const queueKey = workNodeArchiveKey('rat', 'rat-queue-docs');
+  let state = createEmptyArchiveState();
+  state.available = true;
+  state = applyArchiveMutationToState(state, {
+    key: queueKey,
+    visibility: 'shelved',
+    workStatus: 'paused',
+    relatedNodeId: 'rat-fix-retry',
+    repo: 'rat',
+    title: 'Write the queue docs',
+  });
+  const afterShelve = classifyRepoAntiClutter({
+    repo: ratRepo,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+    archiveState: state,
+  });
+  assert.ok(!afterShelve.foregroundNodes.some((n) => n.id === 'rat-queue-docs'));
+  assert.ok(
+    (afterShelve.ghostByNodeId['rat-fix-retry'] ?? []).some((i) => i.key === queueKey),
+    'Shelved unfinished node should attach as ghost on its related foreground node'
+  );
+
+  // 4. Restoring an external archive entry materializes it cleanly in foreground
+  state = applyArchiveMutationToState(state, {
+    key: 'claude:rat-retry-backoff-notes',
+    visibility: 'active',
+    workStatus: 'open',
+    relatedNodeId: 'rat-fix-retry',
+    repo: 'rat',
+    title: 'Jitter curve notes for exit-124 retry',
+  });
+  const afterRestore = classifyRepoAntiClutter({
+    repo: ratRepo,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+    archiveState: state,
+  });
+  assert.ok(
+    afterRestore.foregroundNodes.some((n) => n.id === 'claude:rat-retry-backoff-notes'),
+    'Restored archive entry should appear on foreground canvas'
+  );
+
+  // 5. Binning hides item from foreground, ghosts, AND Deep archive search, and appears in Binned list
+  state = applyArchiveMutationToState(state, {
+    key: 'claude:rat-legacy-benchmark',
+    action: 'bin',
+    repo: 'rat',
+    title: 'Legacy token diet benchmark sweep',
+  });
+  const searchBeforeUnbin = searchWorkspaceWithDeepArchive({
+    workspace: sampleWs,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+    archiveState: state,
+    query: 'token diet benchmark',
+  });
+  assert.equal(searchBeforeUnbin.activeHits.length, 0);
+  assert.equal(searchBeforeUnbin.deepArchiveHits.length, 0);
+
+  const binnedList = collectBinnedItemsAcrossRepos({
+    workspace: sampleWs,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+    archiveState: state,
+  });
+  assert.equal(binnedList.length, 1);
+  assert.equal(binnedList[0].key, 'claude:rat-legacy-benchmark');
+
+  // Unbinning restores it back into Deep archive search
+  state = applyArchiveMutationToState(state, {
+    key: 'claude:rat-legacy-benchmark',
+    action: 'unbin',
+  });
+  const searchAfterUnbin = searchWorkspaceWithDeepArchive({
+    workspace: sampleWs,
+    archiveEntries: SAMPLE_ARCHIVE_ENTRIES,
+    archiveState: state,
+    query: 'token diet benchmark',
+  });
+  assert.equal(searchAfterUnbin.deepArchiveHits.length, 1);
+  assert.equal(searchAfterUnbin.deepArchiveHits[0].key, 'claude:rat-legacy-benchmark');
+
+  // 6. Archived backend sessions (?archived=1) default to shelved visibility
+  const archivedLine: LineData = {
+    available: true,
+    projects: [
+      {
+        project: 'rat',
+        counts: emptyCounts(),
+        jobs: [
+          {
+            id: 'live-1',
+            project: 'rat',
+            title: 'Active CLI fix',
+            agent: 'claude',
+            step: 'do',
+            state: 'running',
+            note: '10s',
+            summary: 'Fixing CLI.',
+            minutes: 1,
+          },
+          {
+            id: 'arch-1',
+            project: 'rat',
+            title: 'Archived CLI draft',
+            agent: 'claude',
+            step: 'do',
+            state: 'queued',
+            note: 'paused',
+            summary: 'Paused CLI draft.',
+            minutes: 90,
+            archived: true,
+          },
+        ],
+      },
+    ],
+  };
+  const archivedWs = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: archivedLine,
+    liveAvailable: true,
+  });
+  const archClassified = classifyRepoAntiClutter({ repo: archivedWs.repos[0] });
+  assert.equal(archClassified.foregroundNodes.length, 1);
+  assert.equal(archClassified.foregroundNodes[0].id, 'live-1');
+  assert.equal(archClassified.allShelvedItems.length, 1);
+  assert.equal(archClassified.allShelvedItems[0].entryId, 'arch-1');
+
+  // 7. Overlay fallback preserves WORK_GRAPH_OVERLAY_VERSION = 3 and survives JSON round-trip
+  let overlay = createEmptyWorkGraphOverlay();
+  overlay = applyArchiveMutationToOverlay(overlay, {
+    key: queueKey,
+    visibility: 'shelved',
+    workStatus: 'open',
+    repo: 'rat',
+    title: 'Write the queue docs',
+  });
+  overlay = applyArchiveMutationToOverlay(overlay, {
+    key: 'claude:rat-old-daemon-experiment',
+    action: 'bin',
+    repo: 'rat',
+    title: 'Old daemon',
+  });
+  const normalized = normalizeWorkGraphOverlay(JSON.parse(JSON.stringify(overlay)));
+  assert.ok(normalized);
+  assert.equal(normalized.version, WORK_GRAPH_OVERLAY_VERSION);
+  assert.equal(normalized.archiveItems?.[queueKey]?.visibility, 'shelved');
+  assert.deepEqual(normalized.binnedKeys, ['claude:rat-old-daemon-experiment']);
+});
+

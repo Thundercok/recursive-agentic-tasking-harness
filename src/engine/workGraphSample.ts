@@ -1,5 +1,5 @@
 import { emptyCounts } from './line';
-import type { RepoWorkGraph } from './workGraph';
+import type { ArchiveEntryRecord, RepoWorkGraph } from './workGraph';
 
 const SAMPLE_RETRY_DIFF = `diff --git a/rat/retry.py b/rat/retry.py
 --- a/rat/retry.py
@@ -37,13 +37,45 @@ Good catch — treating timeout (124) and SIGKILL/OOM (137) identically burns ag
 DECISION:
 Split exit 124 jittered retry from exit 137 compact stop in rat/retry.py, return exit 3 on rule-gate failures in rat/cli.py, and inject the sleep callback for deterministic tests.`;
 
+const SAMPLE_EXIT_CONFIRM_DIFF = `diff --git a/rat/cli.py b/rat/cli.py
+--- a/rat/cli.py
++++ b/rat/cli.py
+@@ -88,7 +88,12 @@ def main(argv: list[str]) -> int:
+     result = run_turn(config, prompt)
+-    if result.rule_failed:
+-        return 1
++    if result.rule_failed:
++        # Reserve exit 1 for runtime errors; exit 3 signals a deterministic rule gate stop
++        return 3
+     if result.invalid_args:
+         return 2
+     return result.exit_code
+diff --git a/tests/test_cli_exit.py b/tests/test_cli_exit.py
+--- a/tests/test_cli_exit.py
++++ b/tests/test_cli_exit.py
+@@ -14,5 +14,9 @@ def test_rule_gate_exit_code():
+-    assert cli.main(["--check-only"]) == 1
++    assert cli.main(["--check-only"]) == 3
++
++def test_argparse_error_stays_exit_2():
++    assert cli.main(["--unknown-flag"]) == 2`;
+
 const SAMPLE_CLAIMS_DIFF = `diff --git a/README.md b/README.md
 --- a/README.md
 +++ b/README.md
 @@ -24,3 +24,7 @@
 -AI recommendations summarize active ingredients.
 +AI recommendations summarize INCI ingredients with verified literature citations.
-+Cosmetic descriptions avoid unverified medical cure claims.`;
++Cosmetic descriptions avoid unverified medical cure claims.
+diff --git a/docs/claims.md b/docs/claims.md
+--- a/docs/claims.md
++++ b/docs/claims.md
+@@ -11,4 +11,7 @@
+-## Permitted Skincare Claims
+-Routine summaries may reference dermatological treatment outcomes.
++## Permitted Cosmetic Claims
++Routine summaries describe cosmetic appearance only (hydration, tone, texture).
++Never state or imply clinical diagnosis or medical treatment outcomes.`;
 
 const SAMPLE_RATCHET_DIFF = `diff --git a/crypto/session.ts b/crypto/session.ts
 --- a/crypto/session.ts
@@ -197,7 +229,11 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         status: 'needs_you',
         step: 'you',
         agent: 'claude',
-        files: [{ path: 'rat/cli.py', added: 12, removed: 4 }],
+        files: [
+          { path: 'rat/cli.py', added: 12, removed: 4 },
+          { path: 'tests/test_cli_exit.py', added: 6, removed: 1 },
+        ],
+        diff: SAMPLE_EXIT_CONFIRM_DIFF,
         needsYouQuestion:
           'Return exit code 3 on rule-gate failures, or keep exit 1 for existing CI scripts?',
         quickActions: [
@@ -494,3 +530,146 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
     ],
   },
 ];
+
+export const SAMPLE_ARCHIVE_ENTRIES: readonly ArchiveEntryRecord[] = [
+  {
+    key: 'claude:rat-retry-backoff-notes',
+    source: 'claude',
+    id: 'rat-retry-backoff-notes',
+    repo: 'rat',
+    title: 'Jitter curve notes for exit-124 retry',
+    summary:
+      'Shelved mid-investigation: compared linear 1.5s jitter vs truncated exponential backoff for transient worker timeouts in rat/retry.py.',
+    visibility: 'shelved',
+    work_status: 'open',
+    related_node_id: 'rat-fix-retry',
+    files: ['rat/retry.py', 'rat/cli.py'],
+    content:
+      'User: Compare 1.5s linear jitter vs exponential backoff for worker exit 124.\n\nAssistant: Linear 1.5s * attempt with ±200ms jitter keeps retry latency predictable under 4s while avoiding thundering herd across sibling worktrees. Leave exit 137 un-retried.',
+    updatedMinutesAgo: 48,
+    score: 92,
+    tier: 'ghost',
+  },
+  {
+    key: 'rat_state:rat-sigkill-cap',
+    source: 'rat_state',
+    id: 'rat-sigkill-cap',
+    repo: 'rat',
+    title: 'Cap OOM-137 context replay budget',
+    summary:
+      'Paused after confirming exit 137 occurs when diff replay exceeds 90k tokens in rat/cli.py.',
+    visibility: 'shelved',
+    work_status: 'paused',
+    files: ['rat/cli.py'],
+    content:
+      'Checkpoint: When worker exits 137 (SIGKILL/OOM), retry once only after compacting untouched file outlines to <35k tokens.',
+    updatedMinutesAgo: 145,
+    score: 74,
+    tier: 'ghost',
+  },
+  {
+    key: 'claude:rat-ci-matrix-draft',
+    source: 'claude',
+    id: 'rat-ci-matrix-draft',
+    repo: 'rat',
+    title: 'Draft CI exit-3 migration checklist',
+    summary:
+      'Listed GitHub Actions steps that currently check exit code != 0 vs == 1 before switching rule-gate exit code to 3.',
+    visibility: 'shelved',
+    work_status: 'paused',
+    related_node_id: 'rat-exit-confirm',
+    files: ['.github/workflows/ci.yml'],
+    content:
+      'Checklist for exit code 3 rollout:\n1. Update tools/ci_gate.sh to treat exit 3 as rule-gate stop.\n2. Document exit codes 0/1/2/3 in README.md.',
+    updatedMinutesAgo: 210,
+    score: 86,
+    tier: 'ghost',
+  },
+  {
+    key: 'rat_state:rat-worktree-prune',
+    source: 'rat_state',
+    id: 'rat-worktree-prune',
+    repo: 'rat',
+    title: 'Prune stale sandbox worktrees on startup',
+    summary:
+      'Open cleanup idea: sweep orphaned .rat/worktrees older than 7 days when no active session holds a lock.',
+    visibility: 'shelved',
+    work_status: 'open',
+    files: ['rat/worktree.py'],
+    content:
+      'Idea: On startup, scan .rat/worktrees for directories without an active PID lock older than 7 days and offer a 0-token prune.',
+    updatedMinutesAgo: 190,
+    score: 18,
+    tier: 'ghost',
+  },
+  {
+    key: 'claude:rat-legacy-benchmark',
+    source: 'claude',
+    id: 'rat-legacy-benchmark',
+    repo: 'rat',
+    title: 'Legacy token diet benchmark sweep',
+    summary:
+      'Completed last month: benchmarked AST symbol outline savings across 14 Python repositories (median 58% token drop).',
+    visibility: 'shelved',
+    work_status: 'done',
+    files: ['bench/token_diet.py'],
+    content:
+      'Final benchmark table across 14 repos: median prompt size dropped from 42.1k to 17.6k tokens (-58%).',
+    updatedMinutesAgo: 43200,
+    score: 0,
+    tier: 'deep_background',
+  },
+  {
+    key: 'rat_state:rat-old-daemon-experiment',
+    source: 'rat_state',
+    id: 'rat-old-daemon-experiment',
+    repo: 'rat',
+    title: 'Abandoned Unix socket daemon prototype',
+    summary:
+      'Abandoned in favor of stateless CLI + JSONL turn logs to keep crash recovery deterministic.',
+    visibility: 'shelved',
+    work_status: 'abandoned',
+    files: ['rat/daemon.py'],
+    content:
+      'Decision: Do not maintain a background Unix socket daemon. Stateless JSONL logs are simpler and survive abrupt restarts.',
+    updatedMinutesAgo: 64000,
+    score: 0,
+    tier: 'deep_background',
+  },
+  {
+    key: 'claude:beauty-eu-cosing-notes',
+    source: 'claude',
+    id: 'beauty-eu-cosing-notes',
+    repo: 'beauty-ai-consultant',
+    title: 'EU CosIng annex wording notes',
+    summary:
+      'Shelved legal phrasing snippets for cosmetic vs therapeutic claims before editing docs/claims.md.',
+    visibility: 'shelved',
+    work_status: 'open',
+    related_node_id: 'beauty-claims-docs',
+    files: ['docs/claims.md'],
+    content:
+      'Use "visibly improves appearance of redness" instead of "treats rosacea" across public claims documentation.',
+    updatedMinutesAgo: 95,
+    score: 88,
+    tier: 'ghost',
+  },
+  {
+    key: 'claude:dm-prekey-expiry-audit',
+    source: 'claude',
+    id: 'dm-prekey-expiry-audit',
+    repo: 'discrete-messenger',
+    title: 'Prekey expiry jitter notes',
+    summary:
+      'Paused notes on adding ±15m jitter to 24h signed prekey rotation in crypto/session.ts.',
+    visibility: 'shelved',
+    work_status: 'paused',
+    files: ['crypto/session.ts'],
+    content:
+      'Avoid synchronized prekey rotation storms after mobile wakes by adding deterministic per-device jitter.',
+    updatedMinutesAgo: 130,
+    score: 72,
+    tier: 'ghost',
+  },
+];
+
