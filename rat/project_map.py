@@ -10,6 +10,7 @@ Strictly read-only on repositories and external transcripts; zero LLM tokens for
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -27,8 +28,9 @@ from rat.board import (
     repo_member_dirs,
 )
 from rat.config import WakeupConfig, load_config
+from rat.coupling import epoch
 from rat.jsonio import atomic_write_json, read_json_dict
-from rat.store import WakeupState, WorkspaceStore, project_slug
+from rat.store import WakeupState, WorkspaceStore, _parse_turns, project_slug, tail_lines
 
 _IGNORE_DIRS = frozenset({
     ".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
@@ -284,13 +286,7 @@ def _collect_rat_chats(
                 continue
             seen.add(meta.chat_id)
             rel_key = f"rat_state:sessions/{sdir.name}/{meta.chat_id}.jsonl"
-            ts = 0.0
-            if meta.updated_at:
-                try:
-                    from rat.coupling import epoch
-                    ts = epoch(meta.updated_at)
-                except Exception:
-                    ts = 0.0
+            ts = epoch(meta.updated_at) if meta.updated_at else 0.0
             title = (meta.title or meta.last_line or meta.chat_id).strip()
             if title.lower().startswith(("[pasted", "<pasted")):
                 title = (meta.last_line or meta.chat_id).strip()
@@ -543,31 +539,8 @@ _RAT_CAPABILITY_DOMAINS: dict[str, tuple[str, set[str], set[str]]] = {
 }
 
 
-def build_capability_graph(
-    repo: Path,
-    *,
-    cfg: WakeupConfig | None = None,
-    store: WorkspaceStore | None = None,
-    state: WakeupState | None = None,
-    claude_root: Path | None = None,
-) -> dict:
-    """Build a 0-token capability-level dependency graph with real AST import edges & tied chats.
-
-    Nodes are real functional domains (NOT generic top-level folders), edges are weighted by static
-    Python import counts between domains, and chats tie onto nodes only when their diffs actually
-    touched a file in that domain (empty nodes simply have `chats: []`).
-    """
-    import ast
-
-    resolved = repo.resolve()
-    eff_cfg = cfg or load_config()
-    eff_store = store or WorkspaceStore(eff_cfg)
-    eff_state = state or eff_store.load_state()
-    main_root, members = repo_member_dirs(resolved, eff_state)
-    root = main_root if main_root.is_dir() else resolved
-    if not root.is_dir():
-        return {"available": False, "reason": f"Repository not found: {repo}", "nodes": [], "edges": []}
-
+def _find_capability_nodes(root: Path) -> tuple[dict[str, str], dict[str, dict]]:
+    """The repo's areas, and which area each file or module name belongs to."""
     file_to_node: dict[str, str] = {}
     node_meta: dict[str, dict] = {}
 
@@ -635,8 +608,11 @@ def build_capability_graph(
                     "commits": [],
                     "chats": [],
                 }
+    return file_to_node, node_meta
 
-    # Measure real static AST import edges between capability nodes
+
+def _import_weights(root: Path, file_to_node: dict[str, str], node_meta: dict[str, dict]) -> dict[tuple[str, str], int]:
+    """How many static Python imports go from one area to another."""
     edge_weights: dict[tuple[str, str], int] = defaultdict(int)
     pkg_name = "rat" if (root / "rat" / "store.py").is_file() else next(
         (c.name for c in root.iterdir() if c.is_dir() and c.name not in _IGNORE_DIRS and (c / "__init__.py").is_file()),
@@ -665,8 +641,11 @@ def build_capability_graph(
                     dst_id = file_to_node.get(f"{pkg_name}/{parts[1]}.py") or file_to_node.get(parts[1]) or file_to_node.get(f"{pkg_name}.{parts[1]}")
                     if dst_id and dst_id != src_id and dst_id in node_meta:
                         edge_weights[(src_id, dst_id)] += 1
+    return edge_weights
 
-    # Tie recent git commits onto touched capability nodes
+
+def _tie_commits(root: Path, file_to_node: dict[str, str], node_meta: dict[str, dict]) -> None:
+    """Add the newest commits to the areas they touched, three each."""
     for commit, changed_files in _git_recent_commits(root, limit=30):
         touched_ids: set[str] = set()
         for cf in changed_files:
@@ -683,15 +662,18 @@ def build_capability_graph(
             if len(node_meta[nid]["commits"]) < 3:
                 node_meta[nid]["commits"].append(asdict(commit))
 
-    # Tie RAT chats ONLY when their actual diff touched a file in that capability node (no guessing!)
+
+def _tie_chats(
+    store: WorkspaceStore, root: Path, members: list[Path], file_to_node: dict[str, str], node_meta: dict[str, dict],
+) -> None:
+    """Add a chat to an area only when its own diff touched a file there."""
     seen_chat_in_node: dict[str, set[str]] = defaultdict(set)
     for m in members:
-        pdir = eff_store._project_dir(m)
+        pdir = store._project_dir(m)
         sdirs = [pdir] if pdir.is_dir() else []
-        sdirs.extend(extra_session_dirs_for_repo(eff_store, root, members))
+        sdirs.extend(extra_session_dirs_for_repo(store, root, members))
         for sdir in sdirs:
-            for meta, is_arch in list_chats_in_session_dir(eff_store, sdir):
-                from rat.store import _parse_turns, tail_lines
+            for meta, is_arch in list_chats_in_session_dir(store, sdir):
                 fp = sdir / f"{meta.chat_id}.jsonl"
                 if not fp.is_file():
                     continue
@@ -719,6 +701,35 @@ def build_capability_graph(
                             "archived": is_arch,
                             "status": "needs_you" if (meta.asks and not is_arch) else ("failed" if meta.failed else "done"),
                         })
+
+
+def build_capability_graph(
+    repo: Path,
+    *,
+    cfg: WakeupConfig | None = None,
+    store: WorkspaceStore | None = None,
+    state: WakeupState | None = None,
+    claude_root: Path | None = None,
+) -> dict:
+    """Build a 0-token capability-level dependency graph with real AST import edges & tied chats.
+
+    Nodes are real functional domains (NOT generic top-level folders), edges are weighted by static
+    Python import counts between domains, and chats tie onto nodes only when their diffs actually
+    touched a file in that domain (empty nodes simply have `chats: []`).
+    """
+    resolved = repo.resolve()
+    eff_cfg = cfg or load_config()
+    eff_store = store or WorkspaceStore(eff_cfg)
+    eff_state = state or eff_store.load_state()
+    main_root, members = repo_member_dirs(resolved, eff_state)
+    root = main_root if main_root.is_dir() else resolved
+    if not root.is_dir():
+        return {"available": False, "reason": f"Repository not found: {repo}", "nodes": [], "edges": []}
+
+    file_to_node, node_meta = _find_capability_nodes(root)
+    edge_weights = _import_weights(root, file_to_node, node_meta)
+    _tie_commits(root, file_to_node, node_meta)
+    _tie_chats(eff_store, root, members, file_to_node, node_meta)
 
     edges = [
         {"from": a, "to": b, "weight": w}

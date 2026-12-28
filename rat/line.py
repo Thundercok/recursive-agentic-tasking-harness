@@ -136,6 +136,55 @@ def _step_for_live_nodes(nodes: list[str]) -> str:
     return "do"
 
 
+def _clean_title(c: ChatMeta) -> str:
+    """The chat's title, or its last real line when the title is only a paste marker."""
+    title = (c.title or "").strip()
+    if title and not title.lower().startswith(("[pasted", "<pasted")):
+        return title
+    last = next(
+        (ln.strip() for ln in (c.last_line or "").splitlines()
+         if ln.strip() and not ln.strip().lower().startswith(("[pasted", "<pasted"))),
+        "",
+    )
+    return (last or c.chat_id[:8])[:72] or c.chat_id[:8]
+
+
+def _finished_note(c: ChatMeta, flow: dict, minutes: int) -> str:
+    end = str(flow.get("end") or "")
+    if c.failed or end == "failed":
+        return "failed"
+    if "proven" in ((flow.get("order") or {}).get("proof"), end):
+        return "proven"
+    if end == "passed":
+        return "green, no proof"
+    if end == "stopped":
+        return "stopped"
+    return _format_elapsed(minutes)
+
+
+def _merge_chats(
+    store: WorkspaceStore, main_root: Path, member_dirs: list[Path], extra_sdirs: list[Path], cutoff: float,
+) -> dict[str, tuple[ChatMeta, Path, bool, Path | None]]:
+    """Active and archived chats of the main repo, its worktrees and moved session folders; the newest copy wins."""
+    by_id: dict[str, tuple[ChatMeta, Path, bool, Path | None]] = {}
+
+    def keep(c: ChatMeta, chat_dir: Path, archived: bool, sdir: Path | None) -> None:
+        prev = by_id.get(c.chat_id)
+        if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
+            by_id[c.chat_id] = (c, chat_dir, archived, sdir)
+
+    for p in member_dirs:
+        for c in store.list_chats(p, include_archived=False):
+            keep(c, p, False, None)
+        for c in store.list_archived_chats(p):
+            if epoch(c.updated_at) >= cutoff:
+                keep(c, p, True, None)
+    for sdir in extra_sdirs:
+        for c, is_arch in list_chats_in_session_dir(store, sdir):
+            keep(c, main_root, is_arch, sdir)
+    return by_id
+
+
 def _project_line(
     store: WorkspaceStore,
     state: WakeupState,
@@ -149,26 +198,8 @@ def _project_line(
     member_strs = {str(p) for p in member_dirs}
     cutoff = 0.0 if include_all_archived else (now - ARCHIVED_WINDOW_SECONDS)
 
-    # Merge active chats + archived chats across main repo, worktrees, and renamed/moved session dirs.
-    by_id: dict[str, tuple[ChatMeta, Path, bool, Path | None]] = {}
-    for p in member_dirs:
-        for c in store.list_chats(p, include_archived=False):
-            prev = by_id.get(c.chat_id)
-            if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-                by_id[c.chat_id] = (c, p, False, None)
-        for c in store.list_archived_chats(p):
-            if epoch(c.updated_at) < cutoff:
-                continue
-            prev = by_id.get(c.chat_id)
-            if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-                by_id[c.chat_id] = (c, p, True, None)
     extra_sdirs = extra_session_dirs_for_repo(store, main_root, member_dirs) if include_all_archived else []
-    if include_all_archived:
-        for sdir in extra_sdirs:
-            for c, is_arch in list_chats_in_session_dir(store, sdir):
-                prev = by_id.get(c.chat_id)
-                if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-                    by_id[c.chat_id] = (c, main_root, is_arch, sdir)
+    by_id = _merge_chats(store, main_root, member_dirs, extra_sdirs, cutoff)
 
     max_jobs = 80 if include_all_archived else MAX_JOBS_PER_REPO
     ordered = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)[:max_jobs]
@@ -201,87 +232,34 @@ def _project_line(
     for c, chat_dir, is_arch, raw_sdir in ordered:
         cid = c.chat_id
         flow = (last_flow_in_session_dir(raw_sdir, cid) if raw_sdir is not None else store.last_flow(chat_dir, cid)) or {}
-        raw_title = (c.title or "").strip()
-        if not raw_title or raw_title.lower().startswith(("[pasted", "<pasted")):
-            clean_last = next(
-                (ln.strip() for ln in (c.last_line or "").splitlines()
-                 if ln.strip() and not ln.strip().lower().startswith(("[pasted", "<pasted"))),
-                "",
-            )
-            raw_title = (clean_last or cid[:8])[:72]
-        title = raw_title or cid[:8]
+        title = _clean_title(c)
         agent = " · ".join(x for x in (canonical(c.last_agent) if c.last_agent else "", c.last_model) if x) or "rat"
-        updated_min = max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0
-        summary = (c.last_line or "").strip() or title
-
+        minutes = max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0
+        question = ""
         if cid in running:
-            live_nodes = _live_nodes(running[cid])
-            step = _step_for_live_nodes(live_nodes)
-            state_kind = "running"
-            note = _format_elapsed(updated_min)
-            job: dict = {
-                "id": cid,
-                "title": title,
-                "project": main_root.name,
-                "agent": agent,
-                "step": step,
-                "state": state_kind,
-                "note": note,
-                "summary": summary,
-                "minutes": updated_min,
-            }
+            step, kind, note = _step_for_live_nodes(_live_nodes(running[cid])), "running", _format_elapsed(minutes)
         elif cid in queued_set:
-            note = f"waits for {builder_title}" if builder_title else "queued"
-            job = {
-                "id": cid,
-                "title": title,
-                "project": main_root.name,
-                "agent": agent,
-                "step": "do",
-                "state": "queued",
-                "note": note,
-                "summary": summary,
-                "minutes": updated_min,
-            }
+            step, kind, note = "do", "queued", f"waits for {builder_title}" if builder_title else "queued"
         elif c.asks and not is_arch:
+            step, kind, note = "you", "needs_you", _format_wait(minutes)
             last = load_turns_in_session_dir(raw_sdir, cid, limit=1) if raw_sdir is not None else store.load_turns(chat_dir, chat_id=cid, limit=1)
             ask = parse_ask(last[-1].response)[1] if last else None
-            job = {
-                "id": cid,
-                "title": title,
-                "project": main_root.name,
-                "agent": agent,
-                "step": "you",
-                "state": "needs_you",
-                "note": _format_wait(updated_min),
-                "summary": summary,
-                "minutes": updated_min,
-            }
-            if ask is not None and ask.question:
-                job["question"] = ask.question
+            question = ask.question if ask is not None else ""
         else:
-            end = str(flow.get("end") or "")
-            if c.failed or end == "failed":
-                note = "failed"
-            elif "proven" in ((flow.get("order") or {}).get("proof"), end):
-                note = "proven"
-            elif end == "passed":
-                note = "green, no proof"
-            elif end == "stopped":
-                note = "stopped"
-            else:
-                note = _format_elapsed(updated_min)
-            job = {
-                "id": cid,
-                "title": title,
-                "project": main_root.name,
-                "agent": agent,
-                "step": "you",
-                "state": "finished",
-                "note": note,
-                "summary": summary,
-                "minutes": updated_min,
-            }
+            step, kind, note = "you", "finished", _finished_note(c, flow, minutes)
+        job: dict = {
+            "id": cid,
+            "title": title,
+            "project": main_root.name,
+            "agent": agent,
+            "step": step,
+            "state": kind,
+            "note": note,
+            "summary": (c.last_line or "").strip() or title,
+            "minutes": minutes,
+        }
+        if question:
+            job["question"] = question
         if is_arch:
             job["archived"] = True
         jobs.append(job)

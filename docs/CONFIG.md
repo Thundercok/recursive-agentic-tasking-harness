@@ -11,6 +11,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts`, `tools/start_mobile.sh` |
+| `RAT_APP_DIR` |  | `tools/build_desktop_app.sh` |
 | `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/turn_flow.py` |
 | `RAT_AUTO_TRIAGE` | `0` stops sending short general questions to the local model. Default on. | `rat/config.py` |
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
@@ -30,6 +31,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLI_ENTRY` | Web Desk: a different rat entry point to run instead of `-m rat`. | `server/ratCoreExecutors.ts` |
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
+| `RAT_DESK_PORT` |  | `tools/build_desktop_app.sh` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
 | `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to send its look-ups together. | `rat/adapters/claude_code.py` |
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |
@@ -38,7 +40,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` |  | `rat/ui/text.py` |
-| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py` |
+| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
 | `RAT_LOOP_LIMIT` |  | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
@@ -46,7 +48,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
-| `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py` |
+| `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
