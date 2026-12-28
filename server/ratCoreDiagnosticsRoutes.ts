@@ -1307,6 +1307,35 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  // Zero-token capability-level dependency graph (real AST import edges + diff-tied chats).
+  app.get('/api/rat/capability-graph', async (req, res) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.board import find_project',
+      'from rat.config import load_config',
+      'from rat.project_map import build_capability_graph',
+      'from rat.store import WorkspaceStore',
+      'inp = json.loads(sys.stdin.read() or "{}")',
+      'wanted = str(inp.get("project") or "")',
+      'cfg = load_config()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
+      'found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=store)',
+      'if found is None or not found.is_dir():',
+      '    print(json.dumps({"available": False, "reason": f"Repository not found for {wanted!r}.", "nodes": [], "edges": []}))',
+      'else:',
+      '    print(json.dumps(build_capability_graph(found, cfg=cfg, store=store, state=state), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { project }, 10000);
+    if (!result.ok) {
+      res.json({ available: false, reason: result.reason, nodes: [], edges: [] });
+      return;
+    }
+    res.json(result.data);
+  });
+
   // Opt-in cached AI brief for one subsystem (only runs when clicked; prefers local Ollama, then Gemini flash).
   app.post('/api/rat/project-map/brief', async (req, res) => {
     const body = (req.body ?? {}) as {

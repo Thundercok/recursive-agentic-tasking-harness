@@ -466,3 +466,186 @@ def build_project_map(
         "smartGroups": cache_doc.get("groups") or [],
         "smartGroupsUpdatedAt": cache_doc.get("groupsUpdatedAt") or None,
     }
+
+
+_RAT_CAPABILITY_DOMAINS: dict[str, tuple[str, set[str]]] = {
+    "flow": ("Turn Flow & Order", {"flow", "order", "proof", "ask", "check_finder", "turn_verify", "turn_flow", "turn_spec", "turn_host", "turn_log", "outcomes", "graph"}),
+    "routing": ("Routing & Models", {"routing", "learned_router", "routing_log", "route_control", "lanes", "model_ladder", "models", "escalation", "picker", "automode"}),
+    "diet": ("Token Diet & Context", {"token_diet", "token_diet_radar", "token_diet_surgical", "prompt_cache", "prompting", "context_controller", "context_guard", "rolling_summary", "handoff", "log_compressor", "multilang_slicer", "tokens"}),
+    "vitals": ("Quota & Vitals", {"quota_store", "quota_screen", "agy_usage", "vitals", "budget_guard", "cost_report", "cost_backfill", "efficiency", "pricing"}),
+    "map": ("Archive, Board & Map", {"archive", "archive_state", "board", "line", "project_map", "coupling", "search", "project_files", "github_ctx"}),
+    "safety": ("Rules & Safety", {"rules", "rule_maker", "secret_guard", "permissions", "hooks", "patch", "envfile"}),
+    "store": ("Store, Engine & CLI", {"store", "session", "engine", "application", "cli", "shell", "runtime", "config", "jsonio", "procs", "execution_contracts", "jobs", "subchat"}),
+}
+
+
+def build_capability_graph(
+    repo: Path,
+    *,
+    cfg: WakeupConfig | None = None,
+    store: WorkspaceStore | None = None,
+    state: WakeupState | None = None,
+    claude_root: Path | None = None,
+) -> dict:
+    """Build a 0-token capability-level dependency graph with real AST import edges & tied chats.
+
+    Nodes are real functional domains (NOT generic top-level folders), edges are weighted by static
+    Python import counts between domains, and chats tie onto nodes only when their diffs actually
+    touched a file in that domain (empty nodes simply have `chats: []`).
+    """
+    import ast
+
+    resolved = repo.resolve()
+    eff_cfg = cfg or load_config()
+    eff_store = store or WorkspaceStore(eff_cfg)
+    eff_state = state or eff_store.load_state()
+    main_root, members = repo_member_dirs(resolved, eff_state)
+    root = main_root if main_root.is_dir() else resolved
+    if not root.is_dir():
+        return {"available": False, "reason": f"Repository not found: {repo}", "nodes": [], "edges": []}
+
+    file_to_node: dict[str, str] = {}
+    node_meta: dict[str, dict] = {}
+
+    if (root / "rat").is_dir() and (root / "rat" / "store.py").is_file():
+        for dom_id, (label, stems) in _RAT_CAPABILITY_DOMAINS.items():
+            matched_files = [f"rat/{s}.py" for s in sorted(stems) if (root / "rat" / f"{s}.py").is_file()]
+            if not matched_files:
+                continue
+            node_meta[dom_id] = {
+                "id": dom_id,
+                "label": label,
+                "files": matched_files,
+                "fileCount": len(matched_files),
+                "commits": [],
+                "chats": [],
+            }
+            for s in stems:
+                file_to_node[f"rat/{s}.py"] = dom_id
+                file_to_node[s] = dom_id
+    else:
+        # Generic discovery: group by primary Python package subpackages + top-level dirs
+        for child in sorted(root.iterdir()):
+            if not child.is_dir() or child.name in _IGNORE_DIRS or child.name.startswith("."):
+                continue
+            if (child / "__init__.py").is_file():
+                # Expand subpackages of the core Python package (e.g. ecp/local_ai, ecp/arbitration)
+                sub_pkgs = [p for p in sorted(child.iterdir()) if p.is_dir() and not p.name.startswith("_") and not p.name.startswith(".")]
+                if sub_pkgs:
+                    for sp in sub_pkgs:
+                        nid = f"{child.name}/{sp.name}"
+                        fcount, samples = _count_files(sp)
+                        if fcount > 0:
+                            node_meta[nid] = {
+                                "id": nid,
+                                "label": f"{sp.name.replace('_', ' ').title()}",
+                                "files": samples,
+                                "fileCount": fcount,
+                                "commits": [],
+                                "chats": [],
+                            }
+                            for fp in sp.rglob("*.py"):
+                                rel = fp.relative_to(root).as_posix()
+                                file_to_node[rel] = nid
+                                file_to_node[f"{child.name}.{sp.name}"] = nid
+                    continue
+            fcount, samples = _count_files(child)
+            if fcount > 0:
+                label, _ = _SUBSYSTEM_LABELS.get(child.name.lower(), (child.name.replace("_", " ").title(), ""))
+                node_meta[child.name] = {
+                    "id": child.name,
+                    "label": label,
+                    "files": samples,
+                    "fileCount": fcount,
+                    "commits": [],
+                    "chats": [],
+                }
+
+    # Measure real static AST import edges between capability nodes
+    edge_weights: dict[tuple[str, str], int] = defaultdict(int)
+    pkg_name = "rat" if (root / "rat" / "store.py").is_file() else next(
+        (c.name for c in root.iterdir() if c.is_dir() and c.name not in _IGNORE_DIRS and (c / "__init__.py").is_file()),
+        "",
+    )
+    if pkg_name and (root / pkg_name).is_dir():
+        for py in (root / pkg_name).rglob("*.py"):
+            rel = py.relative_to(root).as_posix()
+            src_id = file_to_node.get(rel) or file_to_node.get(py.stem)
+            if not src_id:
+                continue
+            try:
+                tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(f"{pkg_name}."):
+                    parts = node.module.split(".")
+                    dst_id = file_to_node.get(f"{pkg_name}/{parts[1]}.py") or file_to_node.get(parts[1]) or file_to_node.get(f"{pkg_name}.{parts[1]}")
+                    if dst_id and dst_id != src_id and dst_id in node_meta:
+                        edge_weights[(src_id, dst_id)] += 1
+
+    # Tie recent git commits onto touched capability nodes
+    for commit, changed_files in _git_recent_commits(root, limit=30):
+        touched_ids: set[str] = set()
+        for cf in changed_files:
+            nid = file_to_node.get(cf)
+            if not nid and Path(cf).parts:
+                top = Path(cf).parts[0]
+                if top in node_meta:
+                    nid = top
+                elif len(Path(cf).parts) >= 2 and f"{top}/{Path(cf).parts[1]}" in node_meta:
+                    nid = f"{top}/{Path(cf).parts[1]}"
+            if nid:
+                touched_ids.add(nid)
+        for nid in touched_ids:
+            if len(node_meta[nid]["commits"]) < 3:
+                node_meta[nid]["commits"].append(asdict(commit))
+
+    # Tie RAT chats ONLY when their actual diff touched a file in that capability node (no guessing!)
+    seen_chat_in_node: dict[str, set[str]] = defaultdict(set)
+    for m in members:
+        pdir = eff_store._project_dir(m)
+        sdirs = [pdir] if pdir.is_dir() else []
+        sdirs.extend(extra_session_dirs_for_repo(eff_store, root, members))
+        for sdir in sdirs:
+            for meta, is_arch in list_chats_in_session_dir(eff_store, sdir):
+                from rat.store import _parse_turns, tail_lines
+                fp = sdir / f"{meta.chat_id}.jsonl"
+                if not fp.is_file():
+                    continue
+                try:
+                    lines, _ = tail_lines(fp, 8)
+                except OSError:
+                    continue
+                touched_nodes: set[str] = set()
+                for t in _parse_turns(lines):
+                    for ln in (t.diff or "").splitlines():
+                        if ln.startswith("+++ b/"):
+                            rel = ln[6:].strip()
+                            nid = file_to_node.get(rel)
+                            if not nid and Path(rel).parts and Path(rel).parts[0] in node_meta:
+                                nid = Path(rel).parts[0]
+                            if nid:
+                                touched_nodes.add(nid)
+                for nid in touched_nodes:
+                    if meta.chat_id not in seen_chat_in_node[nid] and len(node_meta[nid]["chats"]) < 8:
+                        seen_chat_in_node[nid].add(meta.chat_id)
+                        title = (meta.title or meta.chat_id).strip()
+                        node_meta[nid]["chats"].append({
+                            "id": meta.chat_id,
+                            "title": _safe_redact(title[:72]),
+                            "archived": is_arch,
+                            "status": "needs_you" if (meta.asks and not is_arch) else ("failed" if meta.failed else "done"),
+                        })
+
+    edges = [
+        {"from": a, "to": b, "weight": w}
+        for (a, b), w in sorted(edge_weights.items(), key=lambda x: -x[1])
+    ]
+    return {
+        "available": True,
+        "project": root.name,
+        "head": _git_head(root),
+        "nodes": list(node_meta.values()),
+        "edges": edges,
+    }
