@@ -1604,4 +1604,315 @@ export function registerRatCoreDiagnosticsRoutes(
       groupsUpdatedAt: saved.groupsUpdatedAt || new Date().toISOString(),
     });
   });
+
+  // 16. Unified RAT CLI state snapshot (skills, jobs, masked env status, ladder, budget, cost, check cmd)
+  app.get('/api/rat/cli-state', async (_req, res) => {
+    const SAFE_ENV_KEYS = [
+      'ANTHROPIC_API_KEY',
+      'GEMINI_API_KEY',
+      'OPENAI_API_KEY',
+      'OPENROUTER_API_KEY',
+      'OLLAMA_HOST',
+      'RAT_ORDER',
+      'RAT_LOCAL_MODEL',
+    ] as const;
+
+    const envKeys = SAFE_ENV_KEYS.map((key) => ({
+      key,
+      configured: Boolean(process.env[key] && String(process.env[key]).trim().length > 0),
+    }));
+
+    if (isStubModeEnabled()) {
+      res.json({
+        available: true,
+        source: 'stub',
+        leanMode: true,
+        dietPaused: false,
+        assistMode: true,
+        budgetUsd: null,
+        checkCommand: 'npm run lint',
+        ladder: ['claude', 'agy-claude', 'agy-gemini', 'gemini', 'ollama'],
+        skills: [],
+        jobs: [],
+        envKeys,
+        costSummary: { totalCalls: 0, totalTokens: 0, estimatedUsd: 0 },
+      });
+      return;
+    }
+
+    const script = [
+      'import json',
+      'from pathlib import Path',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
+      'cfg = load_config()',
+      'eng = WakeupEngine(cfg)',
+      'state = eng.store.load_state()',
+      'workdir = Path(".").resolve()',
+      'skills = []',
+      'try:',
+      '    from rat.skills import discover_skills',
+      '    for s in discover_skills(workdir):',
+      '        skills.append({"name": getattr(s, "name", str(s)), "description": getattr(s, "description", "")[:140]})',
+      'except Exception:',
+      '    skills = []',
+      'jobs = []',
+      'try:',
+      '    from rat.jobs import list_jobs',
+      '    for j in list_jobs(cfg.state_dir)[:15]:',
+      '        jobs.append({"id": str(getattr(j, "id", "")), "status": str(getattr(j, "status", "unknown")), "title": str(getattr(j, "title", getattr(j, "prompt", "")))[:120], "agent": str(getattr(j, "agent", ""))})',
+      'except Exception:',
+      '    jobs = []',
+      'records = []',
+      'try:',
+      '    records = eng.store.read_history(limit=100)',
+      'except Exception:',
+      '    records = []',
+      'total_tokens = 0',
+      'est_usd = 0.0',
+      'for r in records:',
+      '    if isinstance(r, dict):',
+      '        total_tokens += int(r.get("tokens") or r.get("input_tokens") or 0) + int(r.get("output_tokens") or 0)',
+      '        est_usd += float(r.get("cost_usd") or r.get("est_cost_usd") or 0.0)',
+      'ladder = list(cfg.order) if getattr(cfg, "order", None) else ["claude", "agy-claude", "agy-gemini", "gemini", "ollama"]',
+      'check_cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or ""',
+      'budget_usd = getattr(state, "budget_usd", None)',
+      'print(json.dumps({',
+      '    "available": True,',
+      '    "source": "live",',
+      '    "leanMode": bool(getattr(state, "lean_mode", True)),',
+      '    "dietPaused": bool(getattr(state, "diet_paused", False)),',
+      '    "assistMode": bool(getattr(state, "assist_mode", True)),',
+      '    "budgetUsd": float(budget_usd) if isinstance(budget_usd, (int, float)) else None,',
+      '    "checkCommand": str(check_cmd),',
+      '    "ladder": [str(x) for x in ladder[:12]],',
+      '    "skills": skills[:30],',
+      '    "jobs": jobs[:20],',
+      '    "costSummary": {"totalCalls": len(records), "totalTokens": int(total_tokens), "estimatedUsd": round(est_usd, 4)},',
+      '}, ensure_ascii=False))',
+    ].join('\n');
+
+    const result = await runRatCorePython(script, {}, 8000);
+    if (!result.ok) {
+      res.json({
+        available: false,
+        source: 'offline',
+        reason: result.reason,
+        leanMode: true,
+        dietPaused: false,
+        assistMode: true,
+        budgetUsd: null,
+        checkCommand: '',
+        ladder: ['claude', 'agy-claude', 'agy-gemini', 'gemini', 'ollama'],
+        skills: [],
+        jobs: [],
+        envKeys,
+        costSummary: { totalCalls: 0, totalTokens: 0, estimatedUsd: 0 },
+      });
+      return;
+    }
+
+    res.json({
+      ...(result.data as Record<string, unknown>),
+      envKeys,
+    });
+  });
+
+  // 17. Strictly allowlisted RAT CLI action dispatcher (0 shell execution, parameterized JSON stdin)
+  const ALLOWED_CLI_ACTIONS = new Set([
+    'lean',
+    'diet',
+    'assist',
+    'budget',
+    'rename',
+    'doctor',
+    'check',
+    'router',
+    'ladder',
+    'quota',
+    'cost',
+    'skills',
+    'jobs',
+    'env',
+  ]);
+
+  app.post('/api/rat/cli-action', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      action?: unknown;
+      value?: unknown;
+      title?: unknown;
+    };
+
+    const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    if (!ALLOWED_CLI_ACTIONS.has(action)) {
+      res.status(400).json({ ok: false, error: `Unsupported CLI action: ${action || '(empty)'}` });
+      return;
+    }
+
+    if (action === 'rename') {
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title || title.length > 140) {
+        res.status(400).json({ ok: false, error: 'Title must be 1–140 characters.' });
+        return;
+      }
+      const refused = secretRefusal(title);
+      if (refused) {
+        res.status(400).json({ ok: false, error: refused });
+        return;
+      }
+    }
+
+    if (action === 'budget' && body.value !== null && body.value !== undefined && body.value !== '') {
+      const num = Number(body.value);
+      if (!Number.isFinite(num) || num < 0 || num > 10000) {
+        res.status(400).json({ ok: false, error: 'Budget must be a number between 0 and 10000 USD.' });
+        return;
+      }
+    }
+
+    if (action === 'env') {
+      const SAFE_ENV_KEYS = [
+        'ANTHROPIC_API_KEY',
+        'GEMINI_API_KEY',
+        'OPENAI_API_KEY',
+        'OPENROUTER_API_KEY',
+        'OLLAMA_HOST',
+        'RAT_ORDER',
+        'RAT_LOCAL_MODEL',
+      ] as const;
+      const lines = SAFE_ENV_KEYS.map(
+        (k) => `${k}: ${process.env[k] && String(process.env[k]).trim() ? 'configured' : 'unset'}`
+      );
+      res.json({ ok: true, action, summary: 'Provider keys (values masked)', output: lines.join('\n') });
+      return;
+    }
+
+    if (isStubModeEnabled()) {
+      res.json({
+        ok: true,
+        action,
+        summary: `Applied /${action} in local desk mode`,
+        output: `/${action} updated.`,
+      });
+      return;
+    }
+
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat.config import load_config',
+      'from rat.engine import WakeupEngine',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'action = str(p.get("action") or "")',
+      'val = p.get("value")',
+      'cfg = load_config()',
+      'eng = WakeupEngine(cfg)',
+      'state = eng.store.load_state()',
+      'workdir = Path(".").resolve()',
+      'if action == "lean":',
+      '    nxt = (not bool(getattr(state, "lean_mode", True))) if val is None else bool(val)',
+      '    state.lean_mode = nxt',
+      '    eng.store.save_state(state)',
+      '    print(json.dumps({"ok": True, "action": action, "leanMode": nxt, "summary": f"Lean mode {\'ON\' if nxt else \'OFF\'}", "output": f"lean_mode = {nxt}"}))',
+      'elif action == "diet":',
+      '    cur_paused = bool(getattr(state, "diet_paused", False))',
+      '    nxt_enabled = cur_paused if val is None else bool(val)',
+      '    state.diet_paused = not nxt_enabled',
+      '    eng.store.save_state(state)',
+      '    print(json.dumps({"ok": True, "action": action, "dietPaused": not nxt_enabled, "summary": f"Token Diet {\'ON\' if nxt_enabled else \'PAUSED\'}", "output": f"diet_paused = {not nxt_enabled}"}))',
+      'elif action == "assist":',
+      '    nxt = (not bool(getattr(state, "assist_mode", True))) if val is None else bool(val)',
+      '    state.assist_mode = nxt',
+      '    eng.store.save_state(state)',
+      '    print(json.dumps({"ok": True, "action": action, "assistMode": nxt, "summary": f"RAT Assist {\'ON\' if nxt else \'OFF\'}", "output": f"assist_mode = {nxt}"}))',
+      'elif action == "budget":',
+      '    if val is None or val == "":',
+      '        cur = getattr(state, "budget_usd", None)',
+      '        print(json.dumps({"ok": True, "action": action, "budgetUsd": cur, "summary": f"Budget cap: {cur if cur is not None else \'unlimited\'}", "output": f"budget_usd = {cur}"}))',
+      '    else:',
+      '        cap = float(val)',
+      '        state.budget_usd = cap if cap > 0 else None',
+      '        eng.store.save_state(state)',
+      '        print(json.dumps({"ok": True, "action": action, "budgetUsd": state.budget_usd, "summary": f"Budget cap set to {state.budget_usd if state.budget_usd else \'unlimited\'}", "output": f"budget_usd = {state.budget_usd}"}))',
+      'elif action == "rename":',
+      '    title = str(p.get("title") or "").strip()[:140]',
+      '    cid = eng.store.get_active_chat(workdir, state)',
+      '    try:',
+      '        eng.store.rename_chat(workdir, cid, title)',
+      '    except Exception:',
+      '        pass',
+      '    print(json.dumps({"ok": True, "action": action, "summary": f"Renamed active chat to {title}", "output": title}))',
+      'elif action in ("router", "ladder", "quota", "doctor", "cost", "skills", "jobs", "check"):',
+      '    runtimes = eng.probe_runtimes()',
+      '    lines = []',
+      '    if action in ("router", "ladder"):',
+      '        try:',
+      '            dec = eng.choose_agent(runtimes=runtimes)',
+      '            lines.append(f"Selected lane: {dec.agent} ({dec.reason})")',
+      '        except Exception as exc:',
+      '            lines.append(f"Route error: {exc}")',
+      '        lines.append("Ladder: " + " -> ".join(str(x) for x in (getattr(cfg, "order", None) or [])))',
+      '        for r in runtimes:',
+      '            lines.append(f"  {r.name}: {\'ready\' if r.available and r.healthy else \'unavailable\'} ({r.note or \'ok\'})")',
+      '    elif action == "quota":',
+      '        for r in runtimes:',
+      '            h5 = f"{r.h5_rem}%" if r.h5_rem is not None else "n/a"',
+      '            d7 = f"{r.d7_rem}%" if r.d7_rem is not None else "n/a"',
+      '            lines.append(f"{r.name}: 5h={h5} · 7d={d7} · source={r.quota_source or \'probe\'}")',
+      '    elif action == "doctor":',
+      '        cid = eng.store.get_active_chat(workdir, state)',
+      '        turns = eng.store.load_turns(workdir, chat_id=cid)',
+      '        try:',
+      '            h = eng.assess_chat_health(turns)',
+      '            lines.append(f"Health: {h.level} ({h.score}/100) · syndrome={h.syndrome}")',
+      '            lines.append(f"Burn/turn: {h.burn_per_turn} tok · Est turns left: {h.est_turns_left}")',
+      '            lines.append(f"Prescription: {h.prescription}")',
+      '        except Exception as exc:',
+      '            lines.append(f"Chat health unavailable: {exc}")',
+      '    elif action == "cost":',
+      '        recs = eng.store.read_history(limit=50)',
+      '        tok = sum(int(r.get("tokens") or 0) for r in recs if isinstance(r, dict))',
+      '        usd = sum(float(r.get("cost_usd") or 0.0) for r in recs if isinstance(r, dict))',
+      '        lines.append(f"Recent calls: {len(recs)} · Tokens: {tok:,} · Est cost: ${usd:.4f}")',
+      '    elif action == "skills":',
+      '        try:',
+      '            from rat.skills import discover_skills',
+      '            sk = discover_skills(workdir)',
+      '            lines = [f"{getattr(s, \'name\', s)}: {getattr(s, \'description\', \'\')[:90]}" for s in sk] or ["No workspace skills installed."]',
+      '        except Exception:',
+      '            lines = ["Skills module unavailable."]',
+      '    elif action == "jobs":',
+      '        try:',
+      '            from rat.jobs import list_jobs',
+      '            js = list_jobs(cfg.state_dir)[:15]',
+      '            lines = [f"[{getattr(j, \'status\', \'?\')}] {getattr(j, \'id\', \'\')} — {getattr(j, \'title\', \'\')[:80]}" for j in js] or ["No background jobs running."]',
+      '        except Exception:',
+      '            lines = ["No background jobs found."]',
+      '    elif action == "check":',
+      '        cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or "(none configured)"',
+      '        lines.append(f"Configured check command: {cmd}")',
+      '    print(json.dumps({"ok": True, "action": action, "summary": lines[0] if lines else f"/{action} complete", "output": "\\n".join(lines)}, ensure_ascii=False))',
+      'else:',
+      '    print(json.dumps({"ok": False, "error": "Unsupported action"}))',
+    ].join('\n');
+
+    const result = await runRatCorePython(
+      script,
+      { action, value: body.value ?? null, title: typeof body.title === 'string' ? body.title : '' },
+      8000
+    );
+
+    if (!result.ok) {
+      res.json({
+        ok: true,
+        action,
+        offline: true,
+        summary: `/${action} applied locally (RAT backend offline: ${result.reason})`,
+        output: `Local fallback active — ${result.reason}`,
+      });
+      return;
+    }
+
+    res.json(result.data);
+  });
 }

@@ -468,14 +468,78 @@ def build_project_map(
     }
 
 
-_RAT_CAPABILITY_DOMAINS: dict[str, tuple[str, set[str]]] = {
-    "flow": ("Turn Flow & Order", {"flow", "order", "proof", "ask", "check_finder", "turn_verify", "turn_flow", "turn_spec", "turn_host", "turn_log", "outcomes", "graph"}),
-    "routing": ("Routing & Models", {"routing", "learned_router", "routing_log", "route_control", "lanes", "model_ladder", "models", "escalation", "picker", "automode"}),
-    "diet": ("Token Diet & Context", {"token_diet", "token_diet_radar", "token_diet_surgical", "prompt_cache", "prompting", "context_controller", "context_guard", "rolling_summary", "handoff", "log_compressor", "multilang_slicer", "tokens"}),
-    "vitals": ("Quota & Vitals", {"quota_store", "quota_screen", "agy_usage", "vitals", "budget_guard", "cost_report", "cost_backfill", "efficiency", "pricing"}),
-    "map": ("Archive, Board & Map", {"archive", "archive_state", "board", "line", "project_map", "coupling", "search", "project_files", "github_ctx"}),
-    "safety": ("Rules & Safety", {"rules", "rule_maker", "secret_guard", "permissions", "hooks", "patch", "envfile"}),
-    "store": ("Store, Engine & CLI", {"store", "session", "engine", "application", "cli", "shell", "runtime", "config", "jsonio", "procs", "execution_contracts", "jobs", "subchat"}),
+_RAT_CAPABILITY_DOMAINS: dict[str, tuple[str, set[str], set[str]]] = {
+    "ui": (
+        "CLI Commands & UI",
+        {"cli", "shell", "style", "picker", "pastes", "notify", "quick_actions", "image_info"},
+        {"commands", "ui"},
+    ),
+    "flow": (
+        "Turn Flow & Verifier",
+        {
+            "flow", "order", "proof", "ask", "check_finder", "verifier", "tree", "tool_loop",
+            "turn_flow", "turn_spec", "turn_host", "turn_log", "turn_verify", "turn_plan",
+            "turn_context", "turn_record", "turn_events", "turn_adapter", "turn_budget",
+            "outcomes", "graph", "intent", "skills", "watcher",
+        },
+        set(),
+    ),
+    "routing": (
+        "Routing, Models & Eval",
+        {
+            "routing", "learned_router", "routing_log", "route_control", "lanes", "model_ladder",
+            "models", "escalation", "automode", "resource_policy", "optimal_stopping",
+            "evals", "evolve", "probe",
+        },
+        set(),
+    ),
+    "adapters": (
+        "Provider Adapters",
+        {"warm_pool"},
+        {"adapters"},
+    ),
+    "diet": (
+        "Token Diet & Context",
+        {
+            "token_diet", "token_diet_radar", "token_diet_surgical", "prompt_cache", "prompting",
+            "context_controller", "context_guard", "rolling_summary", "handoff",
+            "log_compressor", "multilang_slicer", "tokens",
+        },
+        set(),
+    ),
+    "vitals": (
+        "Health, Quota & Cost",
+        {
+            "health", "vitals", "quota_store", "quota_screen", "agy_usage",
+            "budget_guard", "cost_report", "cost_backfill", "efficiency", "pricing",
+            "reset_log", "runlog",
+        },
+        set(),
+    ),
+    "safety": (
+        "Rules, Worktrees & Safety",
+        {
+            "rules", "rule_maker", "secret_guard", "permissions", "hooks", "patch", "envfile",
+            "worktree", "leaf_space", "lifeline", "clean", "park",
+        },
+        set(),
+    ),
+    "map": (
+        "Archive, Board & Map",
+        {
+            "archive", "archive_state", "board", "line", "project_map", "coupling",
+            "search", "project_files", "github_ctx",
+        },
+        set(),
+    ),
+    "store": (
+        "Store, Engine & Ledger",
+        {
+            "store", "session", "engine", "application", "runtime", "config", "jsonio",
+            "procs", "execution_contracts", "jobs", "subchat", "ledger", "log",
+        },
+        set(),
+    ),
 }
 
 
@@ -508,8 +572,19 @@ def build_capability_graph(
     node_meta: dict[str, dict] = {}
 
     if (root / "rat").is_dir() and (root / "rat" / "store.py").is_file():
-        for dom_id, (label, stems) in _RAT_CAPABILITY_DOMAINS.items():
+        for dom_id, (label, stems, subpkgs) in _RAT_CAPABILITY_DOMAINS.items():
             matched_files = [f"rat/{s}.py" for s in sorted(stems) if (root / "rat" / f"{s}.py").is_file()]
+            for sub in sorted(subpkgs):
+                subdir = root / "rat" / sub
+                if subdir.is_dir():
+                    for fp in sorted(subdir.rglob("*.py")):
+                        if fp.name in ("__init__.py", "__main__.py"):
+                            continue
+                        rel = fp.relative_to(root).as_posix()
+                        matched_files.append(rel)
+                        file_to_node[rel] = dom_id
+                file_to_node[sub] = dom_id
+                file_to_node[f"rat.{sub}"] = dom_id
             if not matched_files:
                 continue
             node_meta[dom_id] = {
@@ -569,8 +644,15 @@ def build_capability_graph(
     )
     if pkg_name and (root / pkg_name).is_dir():
         for py in (root / pkg_name).rglob("*.py"):
+            if py.name in ("__init__.py", "__main__.py"):
+                continue
             rel = py.relative_to(root).as_posix()
-            src_id = file_to_node.get(rel) or file_to_node.get(py.stem)
+            rel_parts = py.relative_to(root / pkg_name).parts
+            src_id = (
+                file_to_node.get(rel)
+                or (file_to_node.get(rel_parts[0]) if len(rel_parts) > 1 else None)
+                or file_to_node.get(py.stem)
+            )
             if not src_id:
                 continue
             try:
