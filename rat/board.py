@@ -220,7 +220,8 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
     """Read `(ChatMeta, is_archived)` directly from a `sessions/<slug>` folder (even when original path moved)."""
     from datetime import datetime, timezone
     from rat.ask import reply_preview
-    from rat.store import _parse_turns, collapse
+    from rat.pastes import headline, is_paste_label
+    from rat.store import _parse_turns
 
     if not sdir.is_dir():
         return []
@@ -254,6 +255,7 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
             continue
         last = load_turns_in_session_dir(sdir, cid, limit=1)
         title = titles.get(cid, "")
+        title = "" if is_paste_label(title) else title
         if not title and last:
             first: list = []
             try:
@@ -265,7 +267,7 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
                             break
             except OSError:
                 pass
-            title = (collapse(first[0].prompt).strip().splitlines() or [cid])[0][:52] if first else cid
+            title = (headline(first[0].prompt) or cid)[:52] if first else cid
         title = title or cid
         updated = (
             last[-1].timestamp

@@ -74,7 +74,7 @@ How it works:
 
 ## 005 · After an automatic continue, true claims are called "unverified"
 
-- **Status:** open
+- **Status:** fixed on branch `huy/claude-log-habits`: files an earlier attempt changed count too. The "canvas released" case is still open
 - **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
 - **What happens:** the turn hit the step cap and RAT continued it by itself. The final report was then marked "8 unverified claims", although
   the turn ended `proven`. `/why` says files were "not in this turn's diff" that the turn had just created before the continue.
@@ -83,7 +83,7 @@ How it works:
 
 ## 006 · A pasted task has no name
 
-- **Status:** open, small
+- **Status:** fixed on branch `huy/claude-log-habits`: the first line of the paste is the name
 - **Seen:** 2026-12-27, agent-p, RAT at `1dfa812d`
 - **What happens:** a task sent as a paste shows as `▸ <pasted id=333ad8>` above the turn and `[pasted · 8 lines]` as the chat's name.
   The first line of the paste would say what the chat is about.

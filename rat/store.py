@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rat.pastes import collapse
+from rat.pastes import headline, is_paste_label
 from rat.config import WakeupConfig, load_config
 from rat.jsonio import atomic_write_json, file_lock, jsonl_lines, merge3, read_json_dict, tail_lines
 from rat.lanes import lane_name
@@ -615,7 +615,7 @@ class WorkspaceStore(QuotaCache):
         title = explicit
         if not title:
             first = self.first_turn(project_dir, cid) if last else None
-            title = (collapse(first.prompt).strip().splitlines() or [cid])[0][:52] if first else cid
+            title = (headline(first.prompt) or cid)[:52] if first else cid
         updated = (
             last[-1].timestamp
             if last
@@ -688,7 +688,7 @@ class WorkspaceStore(QuotaCache):
             return {}
         try:
             d = json.loads(tf.read_text(encoding="utf-8"))
-            return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+            return {str(k): str(v) for k, v in d.items() if not is_paste_label(str(v))} if isinstance(d, dict) else {}
         except Exception:
             warn("store: unreadable %s", tf)
             return {}
@@ -768,7 +768,7 @@ class WorkspaceStore(QuotaCache):
                 return
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.touch()
-            line = next((ln.strip() for ln in collapse(first_prompt).splitlines() if ln.strip()), "")
+            line = headline(first_prompt)
             with file_lock(self._titles_file(project_dir)):
                 titles = self._load_titles(project_dir)
                 if line and chat_id not in titles:
@@ -801,7 +801,7 @@ class WorkspaceStore(QuotaCache):
         # `turns` may be only the last few turns; the title comes from the chat's first prompts, read from the head.
         if turns is None or turns:
             for t in self._head_turns(project_dir, chat_id):
-                line = next((ln.strip() for ln in collapse(t.prompt).splitlines() if ln.strip()), "")
+                line = headline(t.prompt)
                 if line:
                     return line[:40]
         return "new chat" if chat_id.startswith("c-") else chat_id

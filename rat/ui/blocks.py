@@ -5,6 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
+from rat.pastes import headline
 from rat.check_finder import find_check
 from rat.engine import WakeupEngine
 from rat.flow import path_text
@@ -38,8 +39,7 @@ def chat_tag(chat_id: str) -> str:
 def format_turn_marker(prompt: str, width: int | None = None, queued: bool = False) -> str:
     """One bold line that starts every turn, so a turn is easy to find when scrolling back."""
     cols = width or shutil.get_terminal_size((100, 24)).columns
-    first = next((ln.strip() for ln in prompt.splitlines() if ln.strip()), "")
-    first = " ".join(first.split())
+    first = headline(prompt)
     lead = "━━ queued ▸ " if queued else "━━ ▸ "
     first = _fit_plain(first, max(20, cols - len(lead) - 2))
     return f"{C_RULE}{lead}{RESET}{BOLD}{C_BRIGHT}{first}{RESET}"

@@ -82,11 +82,11 @@ def _protected_paths(state_dir: Path, cutoff: float) -> set[Path]:
 
 
 def find_old(state_dir: Path, days: int = 14, now: float | None = None) -> list[Item]:
-    """List old files in `raw/`, `backups/`, and `cache_dedup/` older than `days`."""
+    """List old files in `raw/`, `backups/`, `cache_dedup/` and `images/` older than `days`."""
     cutoff = (now if now is not None else time.time()) - days * 86400
     keep = _protected_paths(state_dir, cutoff)
     items: list[Item] = []
-    for sub, why in (("raw", "raw"), ("backups", "backups"), ("cache_dedup", "cache_dedup")):
+    for sub, why in (("raw", "raw"), ("backups", "backups"), ("cache_dedup", "cache_dedup"), ("images", "images")):
         d = state_dir / sub
         if not d.is_dir():
             continue

@@ -5,9 +5,11 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from rat.archive import _safe_redact
+from rat.claude_chats import chats_of
 from rat.pastes import collapse
 
 # \w, not [A-Za-z0-9_]: the ASCII class cut "đăng nhập" into "ng" and "nh", so Vietnamese queries found
@@ -21,7 +23,7 @@ class SearchHit:
     chat_id: str
     chat_title: str
     archived: bool
-    source_kind: str  # "title" | "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm"
+    source_kind: str  # "title" | "turn" | "ledger:constraint" | "ledger:decision" | "ledger:task" | "ledger:fact" | "brainstorm" | "claude"
     turn_index: int | None
     score: float
     snippet: str
@@ -134,6 +136,21 @@ def _collect_project_docs(store, project_dir: Path) -> list[_Doc]:
                         quote_text=f"[{sk} · {c.title}] {body}",
                     )
                 )
+    for chat in chats_of(proj):
+        for idx, x in enumerate(chat.turns, 1):
+            docs.append(
+                _Doc(
+                    project_dir=proj,
+                    chat_id=chat.chat_id,
+                    chat_title=chat.title,
+                    archived=False,
+                    source_kind="claude",
+                    turn_index=idx,
+                    search_text=f"{chat.title}\n{x.prompt}\n{x.said}",
+                    snippet=f"{x.prompt} — {x.said}",
+                    quote_text=f"[from Claude Code: {chat.title} · turn {idx}]\nUser: {x.prompt[:240]}\nAnswer: {x.answer[:500]}",
+                )
+            )
     return docs
 
 
@@ -219,4 +236,7 @@ def search_history(
     with_text = {(h.project_dir, h.chat_id) for h in hits if h.source_kind != "title"}
     hits = [h for h in hits if h.source_kind != "title" or (h.project_dir, h.chat_id) not in with_text]
     hits.sort(key=lambda h: h.score, reverse=True)
-    return hits[: max(1, limit)]
+    return [
+        replace(h, snippet=_safe_redact(h.snippet), quote_text=_safe_redact(h.quote_text)) if h.source_kind == "claude" else h
+        for h in hits[: max(1, limit)]
+    ]

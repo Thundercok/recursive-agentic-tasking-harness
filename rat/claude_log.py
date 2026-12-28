@@ -44,7 +44,7 @@ def _key(message: str) -> str:
     return hashlib.sha256(_words(message).encode()).hexdigest()[:12]
 
 
-def _typed(row: dict) -> str | None:
+def typed_text(row: dict) -> str | None:
     """What a person typed in this row; "" for a prompt that a program sent; None for a tool result or a note."""
     message = row.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -81,7 +81,7 @@ def _count(transcript: Path) -> dict[str, list[int]]:
             if not isinstance(row, dict) or row.get("isSidechain"):
                 continue
             if row.get("type") == "user":
-                text = _typed(row)
+                text = typed_text(row)
                 if text is not None:
                     close()
                     message, tools, commands = text if len(text) <= MAX_CHARS else "", set(), []

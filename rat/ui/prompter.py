@@ -11,6 +11,7 @@ from typing import Literal
 from rat.ask import Ask, answer_hint
 from rat.next_action import PUSH_LINE, NextAction, Watch, read_next
 from rat.order import offers_order, order_line
+from rat import images
 from rat.pastes import PasteBox
 from rat.engine import WakeupEngine
 from rat.jobs import describe_running as _job_line
@@ -112,6 +113,7 @@ class TerminalPrompter:
         self.runtime = runtime
         self.view = view
         self.pastes = PasteBox()
+        images_dir = engine.cfg.state_dir / "images"
         self._active_project = Path.cwd().resolve()
         self._active_chat_id = "default"
         self._watch: Watch | None = None
@@ -180,11 +182,23 @@ class TerminalPrompter:
                 ev.app.exit(result=PromptAction(kind="next", next=action))
 
         def _paste(ev) -> None:
-            text = ev.data.replace("\r\n", "\n").replace("\r", "\n")
-            ev.current_buffer.insert_text(self.pastes.fold(text))
+            _insert_pasted(ev, ev.data)
+
+        def _insert_pasted(ev, data: str) -> None:
+            text = data.replace("\r\n", "\n").replace("\r", "\n")
+            ev.current_buffer.insert_text(self.pastes.fold(text, images_dir))
+
+        def _paste_clipboard(ev) -> None:
+            """^V: the picture on the clipboard. ⌘V in a terminal pastes only text, so a copied screenshot did nothing."""
+            picture = images.from_clipboard(images_dir)
+            if picture is None:
+                _insert_pasted(ev, images.clipboard_text())
+            else:
+                ev.current_buffer.insert_text(self.pastes.add_image(picture) + " ")
 
         kb = KeyBindings()
         kb.add(Keys.BracketedPaste)(_paste)
+        kb.add("c-v")(_paste_clipboard)
         for _n in range(1, 10):
             _bind_ask_key(_n)
         kb.add("0", filter=Condition(lambda: offers_order(_pending_ask()) and not get_app().current_buffer.text))(_write_order)

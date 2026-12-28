@@ -12,7 +12,7 @@ from rat.outcomes import OLD_RED, TurnOutcome
 from rat.proof import check_old_code
 from rat.rules import RulesError, hits_in_diff, load_rules, project_prefix
 from rat.store import WorkspaceStore
-from rat.verifier import CheckResult, apply_check, failing_name, run_check, telling_line
+from rat.verifier import CheckResult, apply_check, count_whole_turn, failing_name, run_check, telling_line
 from rat.worktree import diff_between, repo_toplevel, snapshot_tree
 
 SLOW_CHECK_SECONDS = 120.0  # a check that took longer in each of its last five runs is not run after every turn
@@ -132,7 +132,8 @@ def verify_outcome(
         turn_diff = diff_between(workdir, snapshot_before, snapshot_after)
         outcome = replace(outcome, result=replace(outcome.result, diff=turn_diff))
         if turn_start and turn_start != snapshot_before:
-            outcome = replace(outcome, turn_diff=diff_between(workdir, turn_start, snapshot_after))
+            whole = diff_between(workdir, turn_start, snapshot_after)
+            outcome = replace(outcome, turn_diff=whole, verdict=count_whole_turn(outcome.verdict, whole))
 
     # Project check: rat runs it itself, so "done" rests on evidence it produced, not the agent's word.
     changed = bool(outcome.result.diff.strip()) or outcome.worktree_path is not None

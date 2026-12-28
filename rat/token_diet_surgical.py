@@ -14,8 +14,8 @@ from rat.multilang_slicer import (
     multilang_code_outline,
 )
 
-_AT_FILE_RE = re.compile(r"(?:^|[\s(\[{<\"'`])@([^\s]+)")
-_ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)[^\s'\"]+)")
+_AT_FILE_RE = re.compile(r"(?:^|[\s(\[{<\"'`])@((?:\\ |\S)+)")  # "\ " is a space in a name
+_ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)(?:\\ |[^\s'\"])+)")
 _SLICE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 _SYM_RE = re.compile(r"^(.+?)#([A-Za-z_][A-Za-z0-9_.]*)$")
 _IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]{2,}(?![A-Za-z0-9_])")
