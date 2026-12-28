@@ -1,0 +1,177 @@
+"""A turn from the web app runs in its chat's own folder, with the chat's own settings, one at a time per folder."""
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from rat import desk_turn as dt
+from rat.config import WakeupConfig
+from rat.order import parse_order
+from rat.session import SessionConfig, SessionManager
+from rat.store import SessionTurn, WorkspaceStore
+
+ASK = "Ready.\n<ask>\nDeploy now?\n1. Yes, deploy *\n2. No\n</ask>"
+
+
+class Desk:
+    def __init__(self, tmp: Path, monkeypatch) -> None:
+        self.tmp = tmp.resolve()
+        self.store = WorkspaceStore(WakeupConfig(state_dir=tmp / "state"))
+        self.ran: list = []
+        self.events: list[tuple[str, dict]] = []
+        self.result = SimpleNamespace(worktree_path=None, worktree_branch="", result=SimpleNamespace(diff=""))
+        self.during = lambda: None
+
+        class App:
+            def __init__(app, engine) -> None:
+                pass
+
+            def execute(app, request, on_event):
+                self.ran.append(request)
+                self.during()
+                return SimpleNamespace(native_result=self.result, payload={"outcome": {"response": "done"}})
+
+        monkeypatch.setattr(dt, "RatApplication", App)
+
+    def folder(self, name: str) -> Path:
+        p = self.tmp / name
+        p.mkdir(parents=True)
+        self.store.record_project_visit(p, self.store.load_state())
+        return p
+
+    def chat(self, folder: Path, chat: str, reply: str = "Done.") -> None:
+        self.store.append_turn(folder, SessionTurn.make("claude", "go", reply, "verified"), chat_id=chat)
+
+    def send(self, **request) -> dict:
+        return dt.run_turn(self.store, None, {"prompt": "go on", **request}, lambda kind, data: self.events.append((kind, data)))
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch) -> Desk:
+    return Desk(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def repo(desk, monkeypatch) -> tuple[Path, Path]:
+    """A repo and one of its worktrees."""
+    main, tree = desk.folder("app"), desk.folder("app-tree")
+    root = {main: main, tree: main}
+    monkeypatch.setattr(dt, "repo_member_dirs", lambda p, state: (root.get(p, p), [main, tree] if p in root else [p]))
+    return main, tree
+
+
+def test_a_chat_is_answered_in_the_worktree_it_works_in(desk, repo):
+    main, tree = repo
+    desk.chat(tree, "c-1", ASK)
+    out = desk.send(project="app", chatId="c-1", prompt="1")
+    assert (desk.ran[0].workdir, desk.ran[0].chat_id) == (tree, "c-1")
+    assert desk.ran[0].prompt == "Yes, deploy"  # what the terminal's key 1 sends
+    assert out["workdir"] == str(tree)
+    assert not desk.store._chat_file(main, "c-1").exists()  # no empty twin in the main folder
+
+
+def test_never_in_another_repo(desk):
+    desk.folder("app")
+    other = desk.folder("other")
+    desk.chat(other, "c-1")
+    desk.send(project="other", chatId="c-1")
+    assert desk.ran[0].workdir == other
+    with pytest.raises(ValueError, match="nowhere"):
+        desk.send(project="nowhere", chatId="c-1")
+    assert len(desk.ran) == 1
+
+
+def test_when_two_folders_have_the_chat_the_last_used_one_is_meant(desk, repo):
+    main, tree = repo
+    desk.chat(tree, "default")
+    time.sleep(0.02)
+    desk.chat(main, "default")
+    desk.send(project="app", chatId="default")
+    assert desk.ran[0].workdir == main
+
+
+def test_a_new_step_runs_where_the_step_before_it_works(desk, repo):
+    main, tree = repo
+    desk.chat(tree, "c-before")
+    desk.chat(main, "c-main")
+    desk.send(project="app", chatId="c-new", beside=["c-before"], title="Next")
+    desk.send(project="app", chatId="c-alone")
+    desk.send(project="app", chatId="c-merge", beside=["c-before", "c-main"])
+    assert [r.workdir for r in desk.ran] == [tree, main, main]
+
+
+def test_zero_sends_the_go_on_order(desk):
+    app = desk.folder("app")
+    desk.chat(app, "c-1", "Tests pass.\n<ask>\nShall I continue with the next step?\n1. Yes, continue *\n2. Stop\n</ask>")
+    desk.send(project="app", chatId="c-1", prompt="0")
+    assert parse_order(desk.ran[0].prompt) is not None
+
+
+def test_a_number_that_is_no_option_is_sent_as_it_is(desk):
+    app = desk.folder("app")
+    desk.chat(app, "c-1")
+    desk.send(project="app", chatId="c-1", prompt="2")
+    desk.send(project="app", chatId="c-1", prompt="use 2 workers")
+    assert [r.prompt for r in desk.ran] == ["2", "use 2 workers"]
+
+
+def test_the_chats_own_settings_are_kept_and_the_docks_win(desk):
+    app = desk.folder("app")
+    desk.chat(app, "c-1")
+    SessionManager(desk.store).set_config(app, "c-1", SessionConfig("claude", "opus", "plan", "high"))
+    desk.send(project="app", chatId="c-1")
+    desk.send(project="app", chatId="c-1", agent="ollama", model="qwen", mode="build", effort="low")
+    kept, picked = desk.ran
+    assert (kept.pinned_agent, kept.model, kept.mode, kept.effort) == ("claude", "opus", "plan", "high")
+    assert (picked.pinned_agent, picked.model, picked.mode, picked.effort) == ("ollama", "qwen", "build", "low")
+
+
+def test_two_turns_in_one_folder_run_one_after_the_other(desk, monkeypatch):
+    monkeypatch.setattr(dt, "WAIT_S", 0.02)
+    desk.folder("app")
+    inside = threading.Semaphore(1)
+    clash = []
+
+    def work() -> None:
+        if not inside.acquire(blocking=False):
+            clash.append(1)
+            return
+        time.sleep(0.15)
+        inside.release()
+
+    desk.during = work
+    both = [threading.Thread(target=desk.send, kwargs={"project": "app", "chatId": f"c-{i}"}) for i in range(2)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(10)
+    assert len(desk.ran) == 2 and not clash
+    assert [k for k, _ in desk.events].count("queued") == 1
+
+
+def test_a_terminal_turn_in_the_folder_is_waited_for(desk, monkeypatch):
+    monkeypatch.setattr(dt, "WAIT_S", 0.01)
+    app = desk.folder("app")
+    looks = []
+
+    def live(_dir):
+        looks.append(1)
+        return iter([SimpleNamespace(project_dir=str(app), use_worktree=False)] if len(looks) < 3 else [])
+
+    monkeypatch.setattr(dt, "live_turns", live)
+    desk.send(project="app", chatId="c-1")
+    assert len(looks) == 3 and ("queued", {"workdir": str(app)}) in desk.events
+
+
+def test_a_race_lane_works_in_a_copy_that_waits_for_apply(desk):
+    app = desk.folder("app")
+    copy = desk.tmp / "copy"
+    copy.mkdir()
+    desk.result = SimpleNamespace(worktree_path=copy, worktree_branch="rat/x", result=SimpleNamespace(diff="diff --git a/a b/a\n"))
+    desk.send(project="app", chatId="c-1", worktree=True)
+    assert desk.ran[0].use_worktree
+    assert SessionManager(desk.store).get_last_worktree(app, "c-1")[0] == copy

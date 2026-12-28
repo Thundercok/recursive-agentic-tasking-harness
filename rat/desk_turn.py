@@ -1,0 +1,155 @@
+"""One chat turn started from the web app.
+
+A chat is answered where it works: often a worktree of its repo, not the repo's main folder. In one folder the turns
+run one after the other, like the terminal's queue, or two agents would edit the same files at once."""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from rat.application import RatApplication
+from rat.ask import parse_ask
+from rat.automode import resolve_mode
+from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs
+from rat.config import load_config
+from rat.engine import WakeupEngine
+from rat.execution_contracts import ExecutionEvent, ExecutionRequest
+from rat.order import offers_order, order_line
+from rat.session import SessionManager
+from rat.store import WakeupState, WorkspaceStore, project_slug
+from rat.turn_spec import live_turns
+
+try:
+    import fcntl
+except ImportError:  # Windows: no lock, the turns are not queued there
+    fcntl = None  # type: ignore[assignment]
+
+Emit = Callable[[str, dict[str, Any]], None]
+WAIT_S = 1.0
+
+
+def _folder_of_chat(store: WorkspaceStore, folders: Iterable[Path], chat_id: str) -> Path | None:
+    """The folder whose sessions hold this chat; the one used last when two do (every folder can have a "default")."""
+    files = [(f, store._chat_file(f, chat_id)) for f in folders]
+    held = [(fp.stat().st_mtime_ns, f) for f, fp in files if fp.is_file()]
+    return max(held, key=lambda h: h[0])[1] if held else None
+
+
+def place(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str, beside: Iterable[str] = ()) -> Path:
+    """Where a turn of `chat_id` runs. A new chat goes where the chats it follows (`beside`) work, else to the repo."""
+    found = find_project(state, project, Path("."), allow_archived_slugs=True, store=store)
+    if found is None or not found.is_dir():
+        raise ValueError(f"RAT does not know a folder for {project!r}.")
+    root, members = repo_member_dirs(found, state)
+    folders = [m for m in members if m.is_dir()]
+    here = _folder_of_chat(store, folders, chat_id)
+    if here is not None:
+        return here
+    main = root if root.is_dir() else found
+    for sdir in extra_session_dirs_for_repo(store, root, members):  # from before the repo was moved or renamed
+        old = sdir / f"{chat_id}.jsonl"
+        if old.is_file():
+            new = store._chat_file(main, chat_id)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old, new)
+            ledger = sdir / f"{chat_id}.ledger.json"
+            if ledger.is_file():
+                shutil.copy2(ledger, store._ledger_file(main, chat_id))
+            return main
+    near = {_folder_of_chat(store, folders, c) for c in beside} - {None}
+    return near.pop() if len(near) == 1 else main  # type: ignore[return-value]
+
+
+def spell_out(store: WorkspaceStore, folder: Path, chat_id: str, prompt: str) -> str:
+    """The web app's 1/2/0 as the terminal would send them: the option's own words, or the go-on order."""
+    if prompt.strip() not in set("0123456789"):
+        return prompt
+    last = store.load_turns(folder, chat_id=chat_id, limit=1)
+    ask = parse_ask(last[-1].response)[1] if last else None
+    n = int(prompt)
+    if n == 0:
+        return order_line() if offers_order(ask) else prompt
+    return ask.options[n - 1] if ask is not None and n <= len(ask.options) else prompt
+
+
+@contextmanager
+def folder_to_itself(store: WorkspaceStore, folder: Path, on_wait: Callable[[], None]) -> Iterator[None]:
+    """Wait until no other turn edits `folder`: one of the web app (a lock that dies with its process) or a terminal's."""
+    lock_dir = store.cfg.state_dir / "desk_turns"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    told = False
+    with open(lock_dir / f"{project_slug(folder)}.lock", "w") as fh:
+        while True:
+            busy = any(not t.use_worktree and Path(t.project_dir).resolve() == folder
+                       for t in live_turns(store.cfg.state_dir / "turns"))
+            if not busy:
+                try:
+                    if fcntl is not None:
+                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    pass
+            if not told:
+                told = True
+                on_wait()
+            time.sleep(WAIT_S)
+        yield
+
+
+def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit) -> dict[str, Any]:
+    """Run the turn and return its outcome. `request`: project, prompt, chatId, title, agent, model, effort, mode,
+    beside (chat ids), worktree (run in a copy; its diff waits for /apply)."""
+    state = store.load_state()
+    text = {k: str(request.get(k) or "").strip() for k in ("project", "chatId", "title", "agent", "model", "effort", "mode")}
+    chat_id, beside = text["chatId"], [str(c) for c in request.get("beside") or []]
+    folder = place(store, state, text["project"], chat_id, beside).resolve()
+    if not chat_id:
+        chat_id = store.create_chat(folder, state, title=text["title"] or None)
+    elif store.is_archived(folder, chat_id):
+        store.unarchive_chat(folder, chat_id, state)
+    prompt = spell_out(store, folder, chat_id, str(request.get("prompt") or ""))
+    store.ensure_chat(folder, chat_id, text["title"] or prompt)
+    emit("chat_id", {"chatId": chat_id, "workdir": str(folder)})
+    sessions = SessionManager(store, state)
+    chosen = sessions.get_config(folder, chat_id)  # what the user set for this chat in the terminal
+    copy = bool(request.get("worktree"))
+    turn = ExecutionRequest(
+        operation="chat_turn", prompt=prompt, workdir=folder, chat_id=chat_id, state=state,
+        pinned_agent=text["agent"] or chosen.agent, model=text["model"] or chosen.model,
+        effort=text["effort"] or chosen.effort, mode=resolve_mode(prompt, text["mode"] or chosen.mode), use_worktree=copy,
+    )
+
+    def go() -> dict[str, Any]:
+        done = RatApplication(engine).execute(turn, on_event=lambda ev: emit(ev.type, ev.data))
+        out = done.native_result
+        if out is not None and out.worktree_path is not None and out.result.diff.strip():
+            sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
+        return {"ok": True, "chatId": chat_id, "workdir": str(folder), **done.payload}
+
+    if copy:
+        return go()
+    with folder_to_itself(store, folder, lambda: emit("queued", {"workdir": str(folder)})):
+        return go()
+
+
+def main() -> None:
+    """Reads the request on stdin; prints one line per event and the outcome last (server/ratCoreExecutors.ts)."""
+    lock = threading.Lock()
+
+    def emit(kind: str, data: dict[str, Any]) -> None:
+        with lock:
+            print("__RAT_EVENT__" + json.dumps(ExecutionEvent(kind, data).to_dict(), ensure_ascii=False), flush=True)
+
+    try:
+        cfg = load_config()
+        out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), json.loads(sys.stdin.read() or "{}"), emit)
+    except Exception as exc:
+        out = {"ok": False, "error": str(exc) or type(exc).__name__}
+    print(json.dumps(out, ensure_ascii=False), flush=True)

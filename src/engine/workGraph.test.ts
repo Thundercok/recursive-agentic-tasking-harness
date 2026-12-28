@@ -35,6 +35,7 @@ import {
   type ArchiveEntryRecord,
   type BoardProjectPayload,
   type WorkNode,
+  settleStepInOverlay,
 } from './workGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import { emptyCounts, type LineData } from './line';
@@ -671,4 +672,42 @@ test('a failed job is red without any board data, and a finished one is not', ()
     liveAvailable: true,
   });
   assert.deepEqual(ws.repos[0].nodes.map((n) => n.status), ['red', 'proven', 'done', 'done']);
+});
+
+test('a step made here and its real RAT chat are one step, with the real state', () => {
+  const made: WorkNode = {
+    ...makeNode('c-00ff00', ['c-parent'], 1),
+    repoId: 'rat',
+    status: 'running',
+    conversationId: 'conv-1',
+  };
+  let overlay = addWorkNodeInOverlay(createEmptyWorkGraphOverlay(), made);
+  overlay = { ...overlay, nodePatches: { 'c-00ff00': { status: 'running', conversationId: 'conv-1', title: 'Mine' } } };
+  const job = {
+    id: 'c-00ff00',
+    title: 'Fix it',
+    project: 'rat',
+    agent: 'claude',
+    step: 'you' as const,
+    state: 'needs_you' as const,
+    note: 'waits',
+    question: 'Ship it?',
+    summary: 'Ready.',
+    minutes: 1,
+  };
+  const build = (o: typeof overlay) =>
+    buildWorkGraphWorkspace({
+      sampleRepos: [],
+      lineData: { available: true, projects: [{ project: 'rat', counts: emptyCounts(), jobs: [job] }] },
+      conversations: [],
+      liveAvailable: true,
+      overlay: o,
+    }).repos[0].nodes;
+  assert.equal(build(overlay)[0].status, 'running'); // assumed while the turn runs
+  const nodes = build(settleStepInOverlay(overlay, 'c-00ff00'));
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].status, 'needs_you');
+  assert.equal(nodes[0].needsYouQuestion, 'Ship it?');
+  assert.equal(nodes[0].title, 'Mine'); // the user's own rename stays
+  assert.deepEqual(nodes[0].parentIds, ['c-parent']);
 });

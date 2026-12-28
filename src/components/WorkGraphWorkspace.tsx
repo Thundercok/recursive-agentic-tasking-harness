@@ -158,6 +158,7 @@ import { DomainInspectorDrawer } from './DomainInspectorDrawer';
 import { AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
 import { useNextAction } from '../hooks/useNextAction';
+import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
@@ -185,6 +186,9 @@ export interface ChatVitalsPayload {
   sevenDayLeft: string | null;
 }
 
+/** A new step: which chat it becomes, and in which repo. */
+export type DispatchWorkStep = Omit<RepoTurnRequest, 'project'> & { repoId: string };
+
 export interface WorkGraphWorkspaceProps {
   lineData: LineData;
   boardPayloads?: readonly BoardProjectPayload[];
@@ -200,12 +204,7 @@ export interface WorkGraphWorkspaceProps {
   liveAvailable: boolean;
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
-  onDispatchWorkStep: (params: {
-    repoId: string;
-    title: string;
-    prompt: string;
-    agent: string;
-  }) => string;
+  onDispatchWorkStep: (params: DispatchWorkStep) => string;
   onAnswerWorkStep: (node: WorkNode, reply: string) => string;
   onSendNodeChat?: (node: WorkNode, message: string) => string;
   onOpenRawLog: (node: WorkNode) => void;
@@ -369,6 +368,11 @@ export function WorkGraphWorkspace({
   const [selectedMode, setSelectedMode] = useState<CliMode>('build');
   const [selectedEffort, setSelectedEffort] = useState<CliEffort>('high');
   const [selectedModel, setSelectedModel] = useState<string>('');
+  // What the dock shows is what a new step runs with
+  const laneSettings = useMemo(
+    () => ({ agent: selectedAgent, mode: selectedMode, effort: selectedEffort, model: selectedModel || undefined }),
+    [selectedAgent, selectedEffort, selectedMode, selectedModel]
+  );
   const [pendingMergePair, setPendingMergePair] = useState<{
     nodeAId: string;
     nodeBId: string;
@@ -2201,14 +2205,16 @@ export function WorkGraphWorkspace({
       parents: parentNodes,
     });
 
+    const newId = newChatId();
     const convId = onDispatchWorkStep({
       repoId: activeRepo.repoId,
+      chatId: newId,
       title,
       prompt: handoffPrompt,
-      agent: selectedAgent,
+      beside: parentIds,
+      ...laneSettings,
     });
 
-    const newId = `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const newNode: WorkNode = {
       id: newId,
       repoId: activeRepo.repoId,
@@ -2266,6 +2272,7 @@ export function WorkGraphWorkspace({
     activeRepo.repoId,
     commitOverlay,
     handleResolveNeedsYou,
+    laneSettings,
     onDispatchWorkStep,
     overlay.positions,
     pendingSpawn,
@@ -2364,13 +2371,15 @@ export function WorkGraphWorkspace({
             prompt: d.prompt,
             parents: [parentNode],
           });
+          const newId = newChatId();
           const convId = onDispatchWorkStep({
             repoId: activeRepo.repoId,
+            chatId: newId,
             title: d.title,
             prompt: handoffPrompt,
-            agent: selectedAgent,
+            beside: [parentNode.id],
+            ...laneSettings,
           });
-          const newId = `split-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
           return {
             node: {
               id: newId,
@@ -2411,6 +2420,7 @@ export function WorkGraphWorkspace({
       activeRepo.nodes.length,
       activeRepo.repoId,
       commitOverlay,
+      laneSettings,
       onDispatchWorkStep,
       overlay.positions,
       positionedById,
@@ -3049,13 +3059,17 @@ export function WorkGraphWorkspace({
           prompt: `[race:${lane} · mode:${selectedMode} · effort:${selectedEffort}] ${cleanPrompt}`,
           parents: parentNodes,
         });
+        const newId = newChatId();
         const convId = onDispatchWorkStep({
           repoId: activeRepo.repoId,
+          chatId: newId,
           title,
           prompt: handoffPrompt,
+          beside: parentIds,
+          ...laneSettings,
           agent: lane,
+          worktree: true, // both lanes edit at once, so each gets its own copy
         });
-        const newId = `race-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
         createdIds.push(newId);
         return {
           id: newId,
@@ -3100,6 +3114,7 @@ export function WorkGraphWorkspace({
       activeRepo.repoId,
       appendCliLog,
       commitOverlay,
+      laneSettings,
       onDispatchWorkStep,
       selectedEffort,
       selectedMode,
