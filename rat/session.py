@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -60,6 +60,8 @@ class SessionSummary:
     last_agent: str = ""
     last_model: str = ""
     last_line: str = ""
+    level: int = 0  # 0 for a chat the user started, 1 for one opened under it, and so on
+    link_status: str = ""  # a smaller chat's state in rat.subchat's links: waiting, running, open, asks, done …
 
 
 # ^O's order: what waits on you first (a question, a failure, a reply you have not read), then what runs, then the rest
@@ -559,11 +561,14 @@ class SessionManager:
 
 def _nest_subchats(store: WorkspaceStore, summaries: list[SessionSummary]) -> list[SessionSummary]:
     """Move each subchat right under its parent (subchat order kept); orphans stay where they were."""
-    from rat.subchat import load_links
+    from rat.subchat import ancestors, load_links
 
     parents: dict[str, str] = {}
-    for proj in {s.project_dir for s in summaries}:
-        for sid, link in load_links(store, proj).items():
+    links = {proj: load_links(store, proj) for proj in {s.project_dir for s in summaries}}
+    summaries = [replace(s, level=len(ancestors(links[s.project_dir], s.chat_id)),
+                         link_status=str(links[s.project_dir].get(s.chat_id, {}).get("status") or "")) for s in summaries]
+    for proj, of_project in links.items():
+        for sid, link in of_project.items():
             if link.get("parent"):
                 parents[session_key(proj, sid)] = session_key(proj, str(link["parent"]))
     keys = {s.session_key for s in summaries}
