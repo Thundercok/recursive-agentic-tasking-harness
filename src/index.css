@@ -2,18 +2,18 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #FAF9F5;
-  --bg-sidebar: #F0EEE6;
-  --bg-subtle: #F4F2EA;
-  --bg-hover: #EAE6DC;
-  --border: #E4E0D6;
+  --bg: #F8F8F6;
+  --bg-sidebar: #EFEFEC;
+  --bg-subtle: #F2F2EE;
+  --bg-hover: #E8E8E3;
+  --border: #E2E2DC;
   --ink: #141413;
-  --ink-secondary: #3D3D3A;
-  --muted: #737067;
+  --ink-secondary: #3A3A37;
+  --muted: #6E6E68;
   --accent: #C96442;
   --btn-primary: #141413;
-  --btn-primary-ink: #FAF9F5;
-  --accent-subtle: #F6ECE6;
+  --btn-primary-ink: #F8F8F6;
+  --accent-subtle: #F4ECE8;
   --warning: #A65E18;
   --danger: #B43B35;
   --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
@@ -21,14 +21,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #191917;
-    --bg-sidebar: #141413;
-    --bg-subtle: #22211E;
-    --bg-hover: #2A2925;
-    --border: #2F2E2A;
-    --ink: #FAF9F5;
-    --ink-secondary: #C8C5BC;
-    --muted: #8E8B82;
+    --bg: #161615;
+    --bg-sidebar: #111110;
+    --bg-subtle: #1E1E1C;
+    --bg-hover: #262623;
+    --border: #2C2C29;
+    --ink: #F5F5F2;
+    --ink-secondary: #C6C6BE;
+    --muted: #8C8C84;
     --accent: #D97757;
     --btn-primary: #D97757;
     --btn-primary-ink: #141413;

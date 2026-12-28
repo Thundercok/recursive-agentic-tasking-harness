@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   clampScale,
   computeCenterOnNodeTransform,
+  computeFocusNodeTransform,
   computePinchTransform,
   computeResponsiveFitViewport,
   computeZoomAroundPoint,
@@ -71,4 +72,33 @@ test('computeCenterOnNodeTransform centers a node above bottom sheet inset', () 
   // Node center (400, 240) -> viewport center (400, 300)
   assert.equal(t.x, 0);
   assert.equal(t.y, 60);
+});
+
+test('computeFocusNodeTransform zooms into a clicked node cleanly without horizontal clipping', () => {
+  // Desktop split-view: ~464px canvas beside a wide chat panel
+  const focused = computeFocusNodeTransform({
+    nodeX: 600,
+    nodeY: 240,
+    nodeWidth: 248,
+    nodeHeight: 92,
+    viewportWidth: 464,
+    viewportHeight: 860,
+  });
+  assert.ok(focused.scale > 1.0 && focused.scale <= 1.22);
+  const leftPx = focused.x + 600 * focused.scale;
+  const rightPx = leftPx + 248 * focused.scale;
+  assert.ok(leftPx >= 40, `Expected left breathing room, got ${leftPx}`);
+  assert.ok(rightPx <= 464 - 40, `Expected right breathing room, got ${rightPx}`);
+  assert.ok(Math.abs((leftPx + rightPx) / 2 - 232) <= 2);
+
+  // Tight viewport clamps to minScale instead of clipping awkwardly
+  const tight = computeFocusNodeTransform({
+    nodeX: 100,
+    nodeY: 100,
+    nodeWidth: 248,
+    nodeHeight: 92,
+    viewportWidth: 300,
+    viewportHeight: 600,
+  });
+  assert.ok(tight.scale >= 0.85 && tight.scale <= 1.0);
 });

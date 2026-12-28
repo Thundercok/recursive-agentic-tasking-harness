@@ -1250,6 +1250,7 @@ export function computeDagLayout(
     const b = posById.get(idB);
     if (!a || !b || idA === idB) return;
     if (isSettledStatus(a.node.status) || isSettledStatus(b.node.status)) return;
+    if (a.node.parentIds.includes(b.node.id) || b.node.parentIds.includes(a.node.id)) return;
     const key = idA < idB ? `${idA}<>${idB}` : `${idB}<>${idA}`;
     if (pairSeen.has(key)) return;
     pairSeen.add(key);
@@ -1670,6 +1671,7 @@ function detectIntraRepoSharedFiles(nodes: WorkNode[]): WorkNode[] {
   );
   if (active.length < 2) return nodes;
 
+  const activeById = new Map(active.map((n) => [n.id, n]));
   const owners = new Map<string, string[]>();
   for (const n of active) {
     for (const f of n.files) {
@@ -1682,7 +1684,14 @@ function detectIntraRepoSharedFiles(nodes: WorkNode[]): WorkNode[] {
   return nodes.map((n) => {
     if (n.sharedFile || n.status === 'proven' || n.status === 'done') return n;
     for (const f of n.files) {
-      if ((owners.get(f.path)?.length ?? 0) > 1) {
+      const peers = owners.get(f.path) ?? [];
+      const hasConcurrentPeer = peers.some((peerId) => {
+        if (peerId === n.id) return false;
+        const peer = activeById.get(peerId);
+        if (!peer) return false;
+        return !n.parentIds.includes(peerId) && !peer.parentIds.includes(n.id);
+      });
+      if (hasConcurrentPeer) {
         return { ...n, sharedFile: f.path };
       }
     }

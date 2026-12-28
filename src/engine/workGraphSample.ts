@@ -37,18 +37,17 @@ Good catch — treating timeout (124) and SIGKILL/OOM (137) identically burns ag
 DECISION:
 Split exit 124 jittered retry from exit 137 compact stop in rat/retry.py, return exit 3 on rule-gate failures in rat/cli.py, and inject the sleep callback for deterministic tests.`;
 
-const SAMPLE_EXIT_CONFIRM_DIFF = `diff --git a/rat/cli.py b/rat/cli.py
---- a/rat/cli.py
-+++ b/rat/cli.py
-@@ -88,7 +88,12 @@ def main(argv: list[str]) -> int:
-     result = run_turn(config, prompt)
+const SAMPLE_EXIT_CONFIRM_DIFF = `diff --git a/rat/exit_codes.py b/rat/exit_codes.py
+--- a/rat/exit_codes.py
++++ b/rat/exit_codes.py
+@@ -12,7 +12,12 @@ def resolve_exit_code(result: TurnResult) -> int:
+     if result.invalid_args:
+         return 2
 -    if result.rule_failed:
 -        return 1
 +    if result.rule_failed:
 +        # Reserve exit 1 for runtime errors; exit 3 signals a deterministic rule gate stop
 +        return 3
-     if result.invalid_args:
-         return 2
      return result.exit_code
 diff --git a/tests/test_cli_exit.py b/tests/test_cli_exit.py
 --- a/tests/test_cli_exit.py
@@ -144,16 +143,16 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         parentIds: ['rat-token-diet'],
         title: 'Extract RetryPolicy injected clock',
         summary:
-          'Moved RetryPolicy into rat/retry.py with injectable clock callback so retry tests run deterministically in <20ms.',
-        status: 'proven',
-        step: 'you',
+          'Running retry clock verification in rat/retry.py so injected sleep tests complete deterministically in <20ms.',
+        status: 'running',
+        step: 'check',
         agent: 'agy',
         files: [
           { path: 'rat/retry.py', added: 48, removed: 19 },
           { path: 'tests/test_retry.py', added: 36, removed: 0 },
         ],
         diff: SAMPLE_RETRY_DIFF,
-        updatedMinutesAgo: 26,
+        updatedMinutesAgo: 3,
         createdOrder: 2,
       },
       {
@@ -230,7 +229,7 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         step: 'you',
         agent: 'claude',
         files: [
-          { path: 'rat/cli.py', added: 12, removed: 4 },
+          { path: 'rat/exit_codes.py', added: 12, removed: 4 },
           { path: 'tests/test_cli_exit.py', added: 6, removed: 1 },
         ],
         diff: SAMPLE_EXIT_CONFIRM_DIFF,

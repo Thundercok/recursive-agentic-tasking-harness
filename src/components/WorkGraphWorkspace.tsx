@@ -12,6 +12,7 @@ import { apiFetch } from '../engine/apiToken';
 import {
   clampScale,
   computeCenterOnNodeTransform,
+  computeFocusNodeTransform,
   computePinchTransform,
   computeResponsiveFitViewport,
   computeZoomAroundPoint,
@@ -260,7 +261,8 @@ export function WorkGraphWorkspace({
   const [deepChatDraft, setDeepChatDraft] = useState('');
   const [liveWatch, setLiveWatch] = useState(true);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
-  const [minimapVisible, setMinimapVisible] = useState(true);
+  const [minimapVisible, setMinimapVisible] = useState(false);
+  const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: 1080,
     height: 720,
@@ -285,11 +287,15 @@ export function WorkGraphWorkspace({
 
   // Canvas viewport transform + live drag preview coordinates
   const [transform, setTransform] = useState<ViewportTransform>({ x: 36, y: 48, scale: 1 });
+  const [cameraAnimating, setCameraAnimating] = useState(false);
   const [dragPreviewPos, setDragPreviewPos] = useState<Record<string, NodePosition>>({});
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const deepChatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const cameraAnimTimerRef = useRef<number | null>(null);
+  const prevInspectedNodeIdRef = useRef<string | null>(null);
   const activePointersRef = useRef<Map<number, Point2D>>(new Map());
   const pinchStartRef = useRef<{
     transform: ViewportTransform;
@@ -315,9 +321,27 @@ export function WorkGraphWorkspace({
   const suppressNextNodeClickRef = useRef<string | null>(null);
   const pendingCenterNodeIdRef = useRef<string | null>(null);
 
+  const triggerCameraAnimation = useCallback(() => {
+    setCameraAnimating(true);
+    if (cameraAnimTimerRef.current) window.clearTimeout(cameraAnimTimerRef.current);
+    cameraAnimTimerRef.current = window.setTimeout(() => {
+      setCameraAnimating(false);
+      cameraAnimTimerRef.current = null;
+    }, 320);
+  }, []);
+
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraAnimTimerRef.current) {
+      window.clearTimeout(cameraAnimTimerRef.current);
+      cameraAnimTimerRef.current = null;
+    }
+    setCameraAnimating(false);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (cameraAnimTimerRef.current) window.clearTimeout(cameraAnimTimerRef.current);
     };
   }, []);
 
@@ -946,8 +970,11 @@ export function WorkGraphWorkspace({
 
   // --- Viewport Fit & Smooth Center Helpers ---
 
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
   const fitGraphToViewport = useCallback(
-    (targetBounds = layout.bounds) => {
+    (targetBounds = layout.bounds, animate = false) => {
       const el = canvasRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -956,11 +983,34 @@ export function WorkGraphWorkspace({
         padding: rect.width < 520 ? 20 : 40,
         minScale: 0.24,
         maxScale: 1.0,
-        bottomInset: DOCK_BOTTOM_INSET,
+        bottomInset: inspectedNodeId ? 0 : DOCK_BOTTOM_INSET,
       });
+      if (animate) triggerCameraAnimation();
       setTransform(fitted);
     },
-    [layout.bounds]
+    [inspectedNodeId, layout.bounds, triggerCameraAnimation]
+  );
+
+  const focusOnNode = useCallback(
+    (nodeId: string, customLayout = layoutRef.current) => {
+      const el = canvasRef.current;
+      const pos = customLayout.nodes.find((p) => p.node.id === nodeId);
+      if (!el || !pos) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const next = computeFocusNodeTransform({
+        nodeX: pos.x,
+        nodeY: pos.y,
+        nodeWidth: pos.width,
+        nodeHeight: pos.height,
+        viewportWidth: rect.width,
+        viewportHeight: rect.height,
+        bottomInset: 0,
+      });
+      triggerCameraAnimation();
+      setTransform(next);
+    },
+    [triggerCameraAnimation]
   );
 
   const centerOnNode = useCallback(
@@ -979,12 +1029,53 @@ export function WorkGraphWorkspace({
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         scale: targetScale,
-        bottomInset: DOCK_BOTTOM_INSET,
+        bottomInset: inspectedNodeId ? 0 : DOCK_BOTTOM_INSET,
       });
+      triggerCameraAnimation();
       setTransform(next);
     },
-    [layout, transform.scale]
+    [inspectedNodeId, layout, transform.scale, triggerCameraAnimation]
   );
+
+  // Smoothly zoom onto clicked node once the wide chat/inspector layout settles, and glide back to full graph on close
+  useEffect(() => {
+    const prevId = prevInspectedNodeIdRef.current;
+    prevInspectedNodeIdRef.current = inspectedNodeId;
+
+    if (inspectedNodeId) {
+      let innerRaf = 0;
+      const outerRaf = window.requestAnimationFrame(() => {
+        innerRaf = window.requestAnimationFrame(() => {
+          focusOnNode(inspectedNodeId, layoutRef.current);
+          if (
+            inspectorTab === 'chat' &&
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(pointer: fine)').matches
+          ) {
+            deepChatInputRef.current?.focus({ preventScroll: true });
+          }
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(outerRaf);
+        if (innerRaf) window.cancelAnimationFrame(innerRaf);
+      };
+    }
+
+    if (prevId && !inspectedNodeId) {
+      let innerRaf = 0;
+      const outerRaf = window.requestAnimationFrame(() => {
+        innerRaf = window.requestAnimationFrame(() => {
+          fitGraphToViewport(layoutRef.current.bounds, true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(outerRaf);
+        if (innerRaf) window.cancelAnimationFrame(innerRaf);
+      };
+    }
+    return undefined;
+  }, [fitGraphToViewport, focusOnNode, inspectedNodeId, inspectorTab]);
 
   // Auto-fit whenever switching repos (and auto-select longest-waiting needs_you node)
   useEffect(() => {
@@ -998,7 +1089,11 @@ export function WorkGraphWorkspace({
       if (pendingCenterNodeIdRef.current) {
         const targetId = pendingCenterNodeIdRef.current;
         pendingCenterNodeIdRef.current = null;
-        centerOnNode(targetId, layout);
+        if (inspectedNodeId === targetId) {
+          focusOnNode(targetId, layout);
+        } else {
+          centerOnNode(targetId, layout);
+        }
       } else {
         fitGraphToViewport(layout.bounds);
       }
@@ -1008,7 +1103,7 @@ export function WorkGraphWorkspace({
 
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => {
-      fitGraphToViewport(layout.bounds);
+      fitGraphToViewport(layout.bounds, true);
     });
     return () => window.cancelAnimationFrame(raf);
   }, [canvasViewMode]);
@@ -1024,6 +1119,10 @@ export function WorkGraphWorkspace({
         target?.isContentEditable;
 
       if (e.key === 'Escape') {
+        if (canvasMenuOpen) {
+          setCanvasMenuOpen(false);
+          return;
+        }
         if (openGhostAnchor) {
           setOpenGhostAnchor(null);
           return;
@@ -1190,6 +1289,7 @@ export function WorkGraphWorkspace({
     activeRepo.nodes,
     activeRepo.repoId,
     binnedDrawerOpen,
+    canvasMenuOpen,
     centerOnNode,
     commitOverlay,
     handleBinNode,
@@ -1229,29 +1329,34 @@ export function WorkGraphWorkspace({
 
   // --- Canvas Pan / Zoom / Pinch Handlers ---
 
-  const handleCanvasWheel = useCallback((e: ReactWheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const focal: Point2D = {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
-    const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    setTransform((prev) =>
-      computeZoomAroundPoint(
-        prev,
-        prev.scale * factor,
-        focal,
-        GRAPH_MIN_SCALE_TOUCH,
-        GRAPH_MAX_SCALE
-      )
-    );
-  }, []);
+  const handleCanvasWheel = useCallback(
+    (e: ReactWheelEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      cancelCameraAnimation();
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const focal: Point2D = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      setTransform((prev) =>
+        computeZoomAroundPoint(
+          prev,
+          prev.scale * factor,
+          focal,
+          GRAPH_MIN_SCALE_TOUCH,
+          GRAPH_MAX_SCALE
+        )
+      );
+    },
+    [cancelCameraAnimation]
+  );
 
   const handleCanvasPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      cancelCameraAnimation();
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
 
@@ -1280,7 +1385,7 @@ export function WorkGraphWorkspace({
         moved: false,
       };
     },
-    [transform]
+    [cancelCameraAnimation, transform]
   );
 
   const handleCanvasPointerMove = useCallback(
@@ -1456,8 +1561,11 @@ export function WorkGraphWorkspace({
         panDragRef.current = null;
         if (wasClick) {
           setSelectedIds([]);
+          setInspectedNodeId(null);
+          setSplitDrafts(null);
           setPendingSpawn(null);
           setHarnessOpen(false);
+          setCanvasMenuOpen(false);
           setOpenGhostAnchor(null);
           setBinnedDrawerOpen(false);
         }
@@ -1504,21 +1612,26 @@ export function WorkGraphWorkspace({
       setPendingSpawn(null);
       setSelectedEdgeId(null);
       setOpenGhostAnchor(null);
+      setCanvasMenuOpen(false);
       if (e.shiftKey) {
         setSelectedIds((prev) =>
           prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId]
         );
       } else {
         setSelectedIds([nodeId]);
-        // Single click opens the checkpoint drawer immediately for blocked/pinned nodes (with diff), else chat
+        // Single click opens spacious focused chat (or checkpoint triage for needs_you / pinned) and zooms onto the clicked node
         setInspectedShelvedKey(null);
+        const alreadyFocused = inspectedNodeId === nodeId;
         setInspectedNodeId(nodeId);
         setInspectorTab(
           clicked?.status === 'pinned' || clicked?.status === 'needs_you' ? 'checkpoint' : 'chat'
         );
+        if (alreadyFocused) {
+          focusOnNode(nodeId, layoutRef.current);
+        }
       }
     },
-    [commitOverlay, nodeById]
+    [commitOverlay, focusOnNode, inspectedNodeId, nodeById]
   );
 
   const handleNodeDoubleClick = useCallback(
@@ -2813,118 +2926,179 @@ export function WorkGraphWorkspace({
             )}
           </div>
 
-          {/* Quiet Top-Right Canvas Bar (Live · Refresh · Frontier · Simplify · Collapse · Tidy · Fit · Map · 100%) */}
+          {/* Quiet Top-Right Canvas Bar (Fit · 100% · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 right-4 z-20 flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]"
+            className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center"
           >
-            <button
-              type="button"
-              data-testid="canvas-live-toggle"
-              aria-pressed={liveWatch}
-              onClick={() => setLiveWatch((v) => !v)}
-              title="Auto-reload live changes every 5s while visible (0 tokens)"
-              className={`px-2.5 py-1 rounded-l-[7px] whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
-                liveWatch
-                  ? 'text-[#2E6B4E] dark:text-[#58A87F] font-medium'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  liveWatch ? 'bg-[#2E6B4E] dark:bg-[#58A87F]' : 'bg-[var(--muted)]/50'
+            <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-[2px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
+              <button
+                type="button"
+                data-testid="canvas-fit-btn"
+                onClick={() => {
+                  setCanvasMenuOpen(false);
+                  fitGraphToViewport(layout.bounds, true);
+                }}
+                className="px-2.5 py-1 rounded-l-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+              >
+                Fit
+              </button>
+              <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+              <button
+                type="button"
+                data-testid="canvas-zoom-reset-btn"
+                onClick={() => {
+                  setCanvasMenuOpen(false);
+                  handleResetZoom();
+                }}
+                className="px-2.5 py-1 font-mono text-[11.5px] tabular-nums hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+              >
+                {Math.round(transform.scale * 100)}%
+              </button>
+              <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+              <button
+                type="button"
+                data-testid="canvas-more-btn"
+                aria-label="Canvas options"
+                aria-haspopup="menu"
+                aria-expanded={canvasMenuOpen}
+                onClick={() => setCanvasMenuOpen((v) => !v)}
+                className={`relative px-2.5 py-1 rounded-r-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
+                  canvasMenuOpen ? 'bg-[var(--bg-subtle)] text-[var(--ink)]' : ''
                 }`}
-                aria-hidden="true"
-              />
-              Live
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-refresh-btn"
-              onClick={onRefresh}
-              title="Refresh live data from terminal (0 tokens)"
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
-            >
-              {loading ? '…' : '↻'}
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-frontier-toggle"
-              aria-pressed={canvasViewMode === 'frontier'}
-              onClick={() => setCanvasViewMode((m) => (m === 'frontier' ? 'all' : 'frontier'))}
-              title="Show only active frontier + 1-hop context parents (0 tokens)"
-              className={`px-2.5 py-1 whitespace-nowrap cursor-pointer transition-colors ${
-                canvasViewMode === 'frontier'
-                  ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent)]'
-                  : 'hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
-              }`}
-            >
-              Frontier
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-simplify-btn"
-              disabled={assistBusy === 'simplify'}
-              onClick={() => void handleAiSimplifyRepo()}
-              title="Opt-in: simplify titles & summaries (uses local Ollama / Gemini flash, fallback local 0 tok)"
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer disabled:opacity-45"
-            >
-              {assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify'}
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-collapse-btn"
-              onClick={handleCollapseOrExpand}
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
-            >
-              {activeRepoHasCollapsed ? 'Expand done' : 'Collapse done'}
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-tidy-btn"
-              onClick={handleTidy}
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
-            >
-              Tidy
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-fit-btn"
-              onClick={() => fitGraphToViewport(layout.bounds)}
-              className="px-2.5 py-1 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
-            >
-              Fit
-            </button>
-            <span className="hidden lg:inline-block h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-minimap-toggle"
-              aria-pressed={minimapVisible}
-              onClick={() => setMinimapVisible((v) => !v)}
-              title="Toggle 2D overview minimap"
-              className={`hidden lg:inline-block px-2.5 py-1 whitespace-nowrap cursor-pointer ${
-                minimapVisible
-                  ? 'text-[var(--ink)] font-medium hover:bg-[var(--bg-subtle)]'
-                  : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
-              }`}
-            >
-              Map
-            </button>
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-            <button
-              type="button"
-              data-testid="canvas-zoom-reset-btn"
-              onClick={handleResetZoom}
-              className="px-2.5 py-1 font-mono text-[11.5px] tabular-nums hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] rounded-r-[6px] whitespace-nowrap cursor-pointer"
-            >
-              {Math.round(transform.scale * 100)}%
-            </button>
+              >
+                <span aria-hidden="true" className="tracking-wider font-medium">
+                  ⋯
+                </span>
+                {(canvasViewMode === 'frontier' || activeRepoHasCollapsed || !liveWatch) && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            </div>
+
+            {canvasMenuOpen && (
+              <div
+                role="menu"
+                data-testid="canvas-more-menu"
+                aria-label="Canvas options"
+                className="absolute top-full right-0 mt-1.5 z-40 w-[212px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] py-1 shadow-[0_6px_20px_rgba(20,20,19,0.1)] text-[12.5px] text-[var(--ink-secondary)]"
+              >
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={liveWatch}
+                  data-testid="canvas-live-toggle"
+                  onClick={() => setLiveWatch((v) => !v)}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        liveWatch ? 'bg-[#2E6B4E] dark:bg-[#58A87F]' : 'bg-[var(--muted)]/50'
+                      }`}
+                    />
+                    Live sync
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">
+                    {liveWatch ? 'On' : 'Off'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-refresh-btn"
+                  onClick={() => {
+                    onRefresh();
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Refresh from terminal</span>
+                  <span className="font-mono text-[12px] text-[var(--muted)]">
+                    {loading ? '…' : '↻'}
+                  </span>
+                </button>
+                <div className="my-1 h-px bg-[var(--border)]" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={canvasViewMode === 'frontier'}
+                  data-testid="canvas-frontier-toggle"
+                  onClick={() => {
+                    setCanvasViewMode((m) => (m === 'frontier' ? 'all' : 'frontier'));
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Frontier only</span>
+                  <span
+                    className={`font-mono text-[11px] ${
+                      canvasViewMode === 'frontier' ? 'text-[var(--accent)] font-medium' : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    {canvasViewMode === 'frontier' ? 'On' : 'Off'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-collapse-btn"
+                  onClick={() => {
+                    handleCollapseOrExpand();
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>{activeRepoHasCollapsed ? 'Expand done' : 'Collapse done'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-simplify-btn"
+                  disabled={assistBusy === 'simplify'}
+                  onClick={() => {
+                    setCanvasMenuOpen(false);
+                    void handleAiSimplifyRepo();
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                >
+                  <span>{assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify titles'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-tidy-btn"
+                  onClick={() => {
+                    handleTidy();
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Tidy layout</span>
+                </button>
+                <div className="my-1 h-px bg-[var(--border)]" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={minimapVisible || layout.nodes.length > 15}
+                  data-testid="canvas-minimap-toggle"
+                  onClick={() => {
+                    setMinimapVisible((v) => !v);
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <span>Minimap</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">
+                    {minimapVisible ? 'On' : layout.nodes.length > 15 ? 'Auto' : 'Off'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Transformed 2D World Layer */}
@@ -2933,7 +3107,11 @@ export function WorkGraphWorkspace({
               transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
               transformOrigin: '0 0',
             }}
-            className="pointer-events-none absolute top-0 left-0 will-change-transform"
+            className={`pointer-events-none absolute top-0 left-0 will-change-transform ${
+              cameraAnimating
+                ? 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                : ''
+            }`}
           >
             {/* SVG Cubic Bezier Edge Layer Underneath Nodes */}
             <svg
@@ -2946,24 +3124,46 @@ export function WorkGraphWorkspace({
                 <marker
                   id="wg-arrow-default"
                   viewBox="0 0 10 10"
-                  refX="8"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--ink-secondary)" fillOpacity="0.62" />
+                </marker>
+                <marker
+                  id="wg-arrow-queued"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
                   refY="5"
                   markerWidth="6"
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--muted)" fillOpacity="0.65" />
+                  <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--muted)" fillOpacity="0.58" />
+                </marker>
+                <marker
+                  id="wg-arrow-dim"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--muted)" fillOpacity="0.2" />
                 </marker>
                 <marker
                   id="wg-arrow-active"
                   viewBox="0 0 10 10"
-                  refX="8"
+                  refX="8.5"
                   refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--accent)" />
+                  <path d="M 1 1.75 L 8.5 5 L 1 8.25 z" fill="var(--accent)" />
                 </marker>
               </defs>
 
@@ -2973,21 +3173,40 @@ export function WorkGraphWorkspace({
                 const isEdgeSelected = selectedEdgeId === edge.id;
                 const hasSelection = validSelectedIds.length > 0;
                 const isLineage = lineage.edgeIds.has(edge.id);
+                const isSharedOnLineage =
+                  isShared &&
+                  (lineage.nodeIds.has(edge.fromId) || lineage.nodeIds.has(edge.toId));
+                const isDimmed = hasSelection && !isLineage && !isSharedOnLineage;
                 const stroke = isShared
                   ? 'var(--warning)'
                   : isEdgeSelected
                     ? 'var(--danger)'
                     : isLineage
                       ? 'var(--accent)'
-                      : 'var(--muted)';
+                      : isQueued
+                        ? 'var(--muted)'
+                        : 'var(--ink-secondary)';
                 const strokeOpacity = isShared
-                  ? 0.85
+                  ? isDimmed
+                    ? 0.24
+                    : 0.92
                   : hasSelection
                     ? isLineage
-                      ? 0.95
-                      : 0.24
-                    : 0.55;
-                const dash = isShared ? '3 3' : isQueued ? '5 4' : undefined;
+                      ? 0.96
+                      : 0.16
+                    : isQueued
+                      ? 0.65
+                      : 0.48;
+                const dash = isShared ? '4 3' : isQueued ? '5 4' : undefined;
+                const markerEnd = isShared
+                  ? undefined
+                  : isLineage
+                    ? 'url(#wg-arrow-active)'
+                    : isDimmed
+                      ? 'url(#wg-arrow-dim)'
+                      : isQueued
+                        ? 'url(#wg-arrow-queued)'
+                        : 'url(#wg-arrow-default)';
 
                 return (
                   <g key={edge.id}>
@@ -2997,15 +3216,11 @@ export function WorkGraphWorkspace({
                       fill="none"
                       stroke={stroke}
                       strokeOpacity={strokeOpacity}
-                      strokeWidth={isEdgeSelected ? 2.4 : isLineage ? 2 : isShared ? 1.5 : 1.4}
+                      strokeWidth={isEdgeSelected ? 2.4 : isLineage ? 2.2 : isShared ? 1.7 : isQueued ? 1.5 : 1.65}
                       strokeDasharray={dash}
-                      markerEnd={
-                        isShared
-                          ? undefined
-                          : isLineage
-                            ? 'url(#wg-arrow-active)'
-                            : 'url(#wg-arrow-default)'
-                      }
+                      strokeLinecap="round"
+                      className="transition-[stroke,stroke-opacity,stroke-width] duration-150"
+                      markerEnd={markerEnd}
                     />
                     {!isShared && (
                       <path
@@ -3022,23 +3237,28 @@ export function WorkGraphWorkspace({
                       />
                     )}
                     {isShared && edge.label && edge.midX !== undefined && edge.midY !== undefined && (
-                      <g transform={`translate(${edge.midX}, ${edge.midY})`}>
+                      <g
+                        transform={`translate(${edge.midX}, ${edge.midY})`}
+                        opacity={isDimmed ? 0.35 : 1}
+                        className="transition-opacity duration-150"
+                      >
                         <rect
-                          x={-Math.max(24, edge.label.length * 3.8 + 8)}
-                          y={-9}
-                          width={Math.max(48, edge.label.length * 7.6 + 16)}
-                          height={18}
-                          rx={4}
+                          x={-Math.max(26, edge.label.length * 3.7 + 10)}
+                          y={-10}
+                          width={Math.max(52, edge.label.length * 7.4 + 20)}
+                          height={20}
+                          rx={10}
                           fill="var(--bg)"
                           stroke="var(--warning)"
-                          strokeWidth={0.9}
-                          strokeOpacity={0.65}
+                          strokeWidth={1}
+                          strokeOpacity={0.75}
                         />
                         <text
                           textAnchor="middle"
                           dominantBaseline="central"
                           fill="var(--warning)"
                           fontSize={10.5}
+                          fontWeight="500"
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                         >
                           {edge.label}
@@ -3157,7 +3377,7 @@ export function WorkGraphWorkspace({
                   className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
                     isSettled
                       ? 'bg-[var(--bg-subtle)]/90'
-                      : 'bg-white dark:bg-[#22211E] shadow-[0_1px_4px_rgba(20,20,19,0.06)]'
+                      : 'bg-white dark:bg-[#1E1E1C] shadow-[0_1px_4px_rgba(20,20,19,0.06)]'
                   } ${statusChipBorder(node.status)} ${
                     isSelected
                       ? 'ring-2 ring-[var(--ink)]'
@@ -3300,8 +3520,8 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Floating Bottom Prompt Dock (hidden while NeedsYouTriageCard owns the decision in inspector) */}
-          {!(inspectedNode && inspectedNode.status === 'needs_you' && inspectorTab === 'checkpoint') && (
+          {/* ONE Floating Bottom Prompt Dock (hidden while focused node chat/inspector owns the right pane) */}
+          {!inspectedNode && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:px-5"
@@ -3549,8 +3769,8 @@ export function WorkGraphWorkspace({
           </div>
           )}
 
-          {/* Interactive 2D Overview Minimap (desktop >= lg, rests at bottom-right and lifts only when dock + inspector both narrow canvas) */}
-          {minimapVisible && (
+          {/* Interactive 2D Overview Minimap (hidden by default; shown when enabled in ⋯ menu or >15 nodes) */}
+          {(minimapVisible || layout.nodes.length > 15) && (
             <GraphMinimap
               nodes={layout.nodes}
               bounds={layout.bounds}
@@ -3559,8 +3779,7 @@ export function WorkGraphWorkspace({
               viewportHeight={canvasSize.height}
               selectedIds={validSelectedIds}
               liftedAboveDock={
-                !(inspectedNode && inspectedNode.status === 'needs_you' && inspectorTab === 'checkpoint') &&
-                (Boolean(inspectedNode || inspectedShelvedItem) || canvasSize.width < 1080)
+                !inspectedNode && (Boolean(inspectedShelvedItem) || canvasSize.width < 1080)
               }
               onPanToTransform={setTransform}
             />
@@ -3609,21 +3828,25 @@ export function WorkGraphWorkspace({
         </div>
       </div>
 
-      {/* Slide-Over Inspector: Checkpoint OR Deep Chat (Double-Click / Deep chat / Inspect) */}
+      {/* Slide-Over Focus Panel: Generous Deep Chat OR Checkpoint Inspector */}
       {inspectedNode && (
         <aside
           aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
           data-testid="node-inspector-sheet"
-          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static ${
+          className={`fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static ${
             inspectorTab === 'chat'
-              ? 'max-w-[520px] md:w-[500px]'
+              ? 'max-w-[820px] md:w-[52%] lg:w-[56%] xl:w-[58%]'
               : inspectedNode.status === 'needs_you' ||
                   Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
-                ? 'max-w-[430px] md:w-[408px]'
-                : 'max-w-[360px] md:w-[348px]'
+                ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
+                : 'max-w-[440px] md:w-[38%]'
           }`}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+          <div
+            className={`flex items-start justify-between gap-3 border-b border-[var(--border)] ${
+              inspectorTab === 'chat' ? 'px-6 py-3.5' : 'px-4 py-3'
+            }`}
+          >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
                 <span style={{ color: statusDotColor(inspectedNode.status) }}>
@@ -3634,7 +3857,11 @@ export function WorkGraphWorkspace({
                 <span>·</span>
                 <span>{formatShortAge(inspectedNode.updatedMinutesAgo)}</span>
               </div>
-              <h2 className="mt-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
+              <h2
+                className={`mt-1 font-medium leading-snug text-[var(--ink)] ${
+                  inspectorTab === 'chat' ? 'text-[16px]' : 'text-[15px]'
+                }`}
+              >
                 {inspectedNode.title}
               </h2>
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -3715,9 +3942,10 @@ export function WorkGraphWorkspace({
 
           {inspectorTab === 'chat' ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4 text-[13.5px]">
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-[14px] leading-relaxed">
+                <div className="mx-auto w-full max-w-[680px] space-y-5">
                 {/* Distilled context header */}
-                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[12.5px] text-[var(--ink-secondary)]">
+                <div className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 text-[13px] text-[var(--ink-secondary)]">
                   <div className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
                     Current outcome
                   </div>
@@ -3834,9 +4062,11 @@ export function WorkGraphWorkspace({
                     </>
                   );
                 })()}
+                </div>
               </div>
 
-              <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] p-3 space-y-2">
+              <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-6 py-3.5">
+                <div className="mx-auto w-full max-w-[680px] space-y-2">
                 {/* Q1=A: Suggest clean 3-line handoff branch when session context is yellow/red */}
                 {(() => {
                   const highVital = vitals?.sessions?.find(
@@ -3865,8 +4095,9 @@ export function WorkGraphWorkspace({
                     </div>
                   );
                 })()}
-                <div className="flex items-end gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2">
+                <div className="flex items-end gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2.5 transition-colors focus-within:border-[var(--ink-secondary)]/60">
                   <textarea
+                    ref={deepChatInputRef}
                     rows={2}
                     aria-label={`Deep chat message for ${inspectedNode.title}`}
                     data-testid="deep-chat-input"
@@ -3879,20 +4110,20 @@ export function WorkGraphWorkspace({
                       }
                     }}
                     placeholder={`Continue chatting on "${inspectedNode.title}"…`}
-                    className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+                    className="max-h-40 min-h-[48px] min-w-0 flex-1 resize-none bg-transparent text-[14px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
                   />
                   <button
                     type="button"
                     data-testid="deep-chat-send-btn"
                     disabled={!deepChatDraft.trim()}
                     onClick={() => handleSendDeepChat(inspectedNode)}
-                    className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 cursor-pointer"
+                    className="shrink-0 rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 cursor-pointer"
                   >
                     Send
                   </button>
                 </div>
                 <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--muted)]">
-                  <span>Enter to send · Shift+Enter newline</span>
+                  <span>Enter to send · Shift+Enter newline · Esc to return to graph</span>
                   {inspectedNode.conversationId && (
                     <button
                       type="button"
@@ -3902,6 +4133,7 @@ export function WorkGraphWorkspace({
                       Open full thread ↗
                     </button>
                   )}
+                </div>
                 </div>
               </div>
             </div>

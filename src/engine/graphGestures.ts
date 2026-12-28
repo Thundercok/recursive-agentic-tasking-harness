@@ -165,3 +165,54 @@ export function computeCenterOnNodeTransform(params: {
     y: Math.round(usableHeight / 2 - centerY * scale),
   };
 }
+
+/**
+ * Zoom and center onto a clicked node inside the remaining canvas viewport
+ * (e.g., while a wide chat panel is open), keeping the full node card clearly
+ * legible with surrounding breathing room for its ports and connected edges.
+ */
+export function computeFocusNodeTransform(params: {
+  nodeX: number;
+  nodeY: number;
+  nodeWidth: number;
+  nodeHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  bottomInset?: number;
+  paddingX?: number;
+  paddingY?: number;
+  minScale?: number;
+  maxScale?: number;
+}): ViewportTransform {
+  const {
+    nodeX,
+    nodeY,
+    nodeWidth,
+    nodeHeight,
+    viewportWidth,
+    viewportHeight,
+    bottomInset = 0,
+    paddingX = 52,
+    paddingY = 64,
+    minScale = 0.85,
+    maxScale = 1.22,
+  } = params;
+
+  const usableWidth = Math.max(120, viewportWidth - paddingX * 2);
+  const usableHeight = Math.max(120, viewportHeight - paddingY * 2 - bottomInset);
+
+  const fitWidthScale = usableWidth / Math.max(1, nodeWidth * 1.18);
+  const fitHeightScale = usableHeight / Math.max(1, nodeHeight * 2.2);
+  const scale = clampScale(Math.min(fitWidthScale, fitHeightScale), minScale, maxScale);
+
+  return computeCenterOnNodeTransform({
+    nodeX,
+    nodeY,
+    nodeWidth,
+    nodeHeight,
+    viewportWidth,
+    viewportHeight,
+    scale,
+    bottomInset,
+  });
+}
