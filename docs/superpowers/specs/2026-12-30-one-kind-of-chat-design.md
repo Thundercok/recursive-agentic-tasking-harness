@@ -19,6 +19,17 @@ and does it outside RAT, in Claude Code in `~/Documents/Github`, because RAT has
 5. In each project the work is on a branch of its own. A project with uncommitted work is skipped and named.
 6. At the end there is one question: merge or not. A rename on GitHub, a push or a deletion is asked before it happens.
 
+## The sidebar (built together with this, the user's wish)
+
+- One tree of chats. Projects is the first row; every row is the same kind of row, and the tree goes as deep as the chats do.
+- A click on the name opens that chat. The small arrow folds and unfolds what is inside; only a chat that holds others has one.
+- Projects and all projects are unfolded at first; deeper chats are folded. Six chats per project, then "Show more".
+- Chats that wait for the user come first, then the newest. Orange dot: waits for you. Spinner: running. No mark: done. A folded row shows the
+  mark of what is inside it.
+- Chats of Claude Code and Antigravity stand in the tree for 7 days, then go to "Archived". They count as running when their file was written in
+  the last minute, which is a guess. A chat run in the projects' folder itself stands directly under Projects.
+- "Waiting on you" stays as it is.
+
 ## Approaches
 
 - **A home chat per folder (recommended).** Projects and each project get one chat of their own, in the store they already have. A chat without a
@@ -29,11 +40,10 @@ and does it outside RAT, in Claude Code in `~/Documents/Github`, because RAT has
 
 ## Order of work, each step usable alone
 
-1. Projects and each project have a home chat; writing there answers there. The first click on Projects opens Projects.
+1. Projects and each project have a home chat; writing there answers there. The sidebar shows the tree above, in the same step.
 2. Chats started from the web desk can open smaller chats. Today only the terminal runs them.
 3. Projects sends work down to projects and gets the results back, with branches, skipping and the one question.
 4. The same command everywhere without agents.
-5. The sidebar as a tree. **Shown to the user as a picture first.**
 
 ## Calls made here, for the user to correct
 
