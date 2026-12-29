@@ -37,9 +37,9 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable, NoReturn
+from typing import TYPE_CHECKING, Callable, NoReturn
 
 from rat import envfile, leaf_space
 from rat.graph import (  # noqa: F401  (the plan model; callers still import it from here)
@@ -52,6 +52,9 @@ from rat.lanes import HAIKU, canonical
 from rat.leaf_space import LeafSpace
 from rat.log import warn
 from rat.quota_screen import quota_floor_reason
+
+if TYPE_CHECKING:
+    from rat.tree_chats import StepChats
 
 try:
     import fcntl
@@ -163,6 +166,7 @@ class Tree:
     parallel: int = DEFAULT_PARALLEL  # steps that may run at the same time
     start_tree: str = ""  # snapshot of the folder before the direct attempt; "" when there is none to compare with
     proof: str = ""  # what the proof found, a key of PROOF_ENDS; "" when it did not run
+    chat_id: str = ""  # the chat /tree was typed in: the tree and its steps are chats under it (rat.tree_chats)
     status: TreeStatus = "running"
     phase: str = "direct"  # direct | plan | leaves | root_check | end
     reason: str = ""  # why it ended the way it did, one line
@@ -176,8 +180,8 @@ class Tree:
 
     def to_dict(self) -> dict:
         d = {k: getattr(self, k) for k in ("id", "goal", "workdir", "root_check", "force_split", "fork",
-                                            "explore_session", "parallel", "start_tree", "proof", "status", "phase",
-                                            "reason", "plan_why", "created", "updated", "seq")}
+                                            "explore_session", "parallel", "start_tree", "proof", "chat_id", "status",
+                                            "phase", "reason", "plan_why", "created", "updated", "seq")}
         d["root"] = asdict(self.root)
         d["nodes"] = [asdict(n) for n in self.nodes]
         d["budget"] = self.budget.to_dict()
@@ -188,8 +192,8 @@ class Tree:
         fields = Node.__dataclass_fields__
         mk = lambda x: Node(**{k: v for k, v in x.items() if k in fields})  # noqa: E731
         t = cls(id=d["id"], goal=d["goal"], workdir=d["workdir"])
-        for k in ("root_check", "force_split", "fork", "explore_session", "parallel", "start_tree", "proof", "status",
-                  "phase", "reason", "plan_why", "created", "updated", "seq"):
+        for k in ("root_check", "force_split", "fork", "explore_session", "parallel", "start_tree", "proof", "chat_id",
+                  "status", "phase", "reason", "plan_why", "created", "updated", "seq"):
             if k in d:
                 setattr(t, k, d[k])
         t.root = mk(d["root"])
@@ -476,8 +480,10 @@ class TreeRun:
     """Runs (or resumes) one tree to the end. `on_event(event_dict)` sees every event as it is written."""
 
     def __init__(self, tree: Tree, hooks: Hooks, state_dir: Path, on_event=None,
-                 cancel_event: threading.Event | None = None) -> None:
+                 cancel_event: threading.Event | None = None, chats: StepChats | None = None) -> None:
         self.tree = tree
+        self.chats = chats
+        self._answers: dict[str, tuple[CallResult, str]] = {}  # a step's last answer and change, for its chat
         self.hooks = hooks
         self.state_dir = Path(state_dir)
         self.on_event = on_event or (lambda _e: None)
@@ -512,6 +518,8 @@ class TreeRun:
             fp = events_file(self.state_dir, self.tree.id)
             with fp.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            if self.chats is not None:
+                self.chats.event(kind, node)
             self.on_event(ev)
 
     # flow
@@ -687,13 +695,20 @@ class TreeRun:
     def _run_agent(self, node: Node, prompt: str, check: str, space: LeafSpace | None = None) -> bool:
         """One build call for `node`, then its check. Records the diff summary and error lines; True if it passed.
         In a space it also fails when it changed a file that is not one of the step's."""
+        ok = False
         try:
-            return self._agent_and_check(node, prompt, check, space)
+            ok = self._agent_and_check(node, prompt, check, space)
+            return ok
         finally:
             if space is not None:  # what is kept outlives the space
                 workdir = Path(self.tree.workdir)
                 node.error_lines = [envfile.text_from_space(ln, workdir, space.path) for ln in node.error_lines]
                 node.result = envfile.text_from_space(node.result, workdir, space.path)
+            answer, change = self._answers.pop(node.id, (None, ""))
+            if self.chats is not None and answer is not None:
+                if space is not None:
+                    answer = replace(answer, text=envfile.text_from_space(answer.text, workdir, space.path))
+                self.chats.attempt(node, answer, ok, change if ok or space is None else "")
 
     def _agent_and_check(self, node: Node, prompt: str, check: str, space: LeafSpace | None) -> bool:
         node.status, node.attempts = "running", node.attempts + 1
@@ -701,6 +716,7 @@ class TreeRun:
         before = self.hooks.snapshot() if space is None else None
         fork = f"fork:{self.tree.explore_session}" if self.tree.fork and self.tree.explore_session and node.id != "root" else ""
         res = self._call(node, "leaf", "build", prompt, session=fork, space=space)
+        change = ""
         after = self.hooks.snapshot() if space is None else None
         outside: list[str] = []
         by_links: list[str] = []
@@ -710,11 +726,14 @@ class TreeRun:
             outside = files_outside(node, changed)
             by_links, lost = leaf_space.replaced_by_links(space), leaf_space.not_taken(space)
             node.changed_files = [_printable(f) for f in changed]
-            node.diff_stat = diff_stat(leaf_space.patch(space).decode("utf-8", "replace"))[1]
+            change = leaf_space.patch(space).decode("utf-8", "replace")
+            node.diff_stat = diff_stat(change)[1]
         elif before and after:
-            files, stat = diff_stat(self.hooks.diff(before, after))
+            change = self.hooks.diff(before, after)
+            files, stat = diff_stat(change)
             node.changed_files = sorted(set(node.changed_files) | set(files))
             node.diff_stat = stat or node.diff_stat
+        self._answers[node.id] = (res, change)
         if not res.ok:
             node.error_lines = error_lines(res.error or res.text)
             node.result = _clip(res.error or "the agent did not finish", 200)
@@ -1358,9 +1377,10 @@ def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str |
              planner: str | None = None, builder: str | None = None, on_event=None,
              cancel_event: threading.Event | None = None, state_dir: Path | None = None,
              hooks: Hooks | None = None, ask: Callable[[str, str], bool] | None = None,
-             quota_floor: bool = True, fork: bool = False, parallel: int | None = None) -> Tree:
+             quota_floor: bool = True, fork: bool = False, parallel: int | None = None, chat_id: str = "") -> Tree:
     """The one code path behind `/tree` and `rat tree`: start a tree for `goal`, or resume `resume_id`. `fork` is
-    the shared-cache experiment (docs/EXPERIMENTS.md): leaves start from a fork of the planner's saved session."""
+    the shared-cache experiment (docs/EXPERIMENTS.md): leaves start from a fork of the planner's saved session.
+    `chat_id`: the chat a new tree is started in; a resumed one stays where it was."""
     state_dir = Path(state_dir or engine.cfg.state_dir)
     cancel_event = cancel_event or threading.Event()  # Ctrl-C on this thread must reach the steps on theirs
     if resume_id:
@@ -1378,9 +1398,13 @@ def run_tree(engine, workdir: Path, goal: str | None = None, *, resume_id: str |
         check_cmd = engine.store.get_check_cmd(workdir) or ""
         tree = new_tree(goal or "", workdir, check_cmd, force_split, max_usd, max_tokens, fork,
                         parallel=DEFAULT_PARALLEL if parallel is None else parallel)
+        tree.chat_id = chat_id
     hooks = hooks or engine_hooks(engine, workdir, planner=planner, builder=builder, cancel_event=cancel_event,
                                   ask=ask, quota_floor=quota_floor, tree_id=tree.id)
-    return TreeRun(tree, hooks, state_dir, on_event=on_event, cancel_event=cancel_event).run()
+    from rat.tree_chats import StepChats
+
+    chats = StepChats(engine.store, workdir, tree) if tree.chat_id else None
+    return TreeRun(tree, hooks, state_dir, on_event=on_event, cancel_event=cancel_event, chats=chats).run()
 
 
 def task_event_bridge(event_queue, session_key: str, also_call: Callable[[dict], None] | None = None, *,

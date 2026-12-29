@@ -195,6 +195,23 @@ def models_for_agent(
     return out
 
 
+_CLAUDE_ALIASES = re.compile(r"(?:haiku|sonnet|opus|fable)(?:$|[-\[ ])", re.I)  # Claude Code's short names
+
+
+def runs_on(agent: str, model: str) -> bool:
+    """False when `model` clearly belongs to another lane. A name nobody knows is left to the lane's own CLI."""
+    lane, name = lane_name(agent) or "", model.strip().lower()
+    alias, claude, gemini, local = (bool(_CLAUDE_ALIASES.match(name)), name.startswith("claude-"),
+                                    name.startswith("gemini-"), ":" in name)
+    if lane == "claude":
+        return not (gemini or local)
+    if lane == "ollama":
+        return not (alias or claude or gemini)
+    if lane.startswith("agy-"):
+        return not (alias or local)  # Claude and Gemini models both run on every agy lane
+    return True
+
+
 def resolve_agy_model_and_effort(
     model: str | None,
     effort: str | None,

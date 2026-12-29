@@ -193,6 +193,11 @@ class _ModelCalls:
         return sum(self._billable.values()) if self._billable else None
 
     @property
+    def first(self) -> int:
+        """What the first call cost, by the same measure."""
+        return next(iter(self._billable.values()), 0)
+
+    @property
     def unmetered(self) -> int:
         return len(self._unmetered)
 
@@ -536,7 +541,7 @@ class ClaudeCodeAdapter(AgentAdapter):
                             if c_tok:
                                 tokens, cache_read = c_tok, c_read
                                 context = c_tok
-                        cap_note = turn_cap_hit(budget, calls.billable or 0, calls.count)
+                        cap_note = turn_cap_hit(budget, calls.billable or 0, calls.count, calls.first)
                         if cap_note:
                             stopped_reason, stopped_detail = "turn_cap", cap_note
                             terminate_process_group(proc)

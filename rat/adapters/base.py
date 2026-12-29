@@ -313,10 +313,15 @@ def wall_time_stop(t0: float, budget: "Budget", exit_code: int, cancelled: bool)
     return "", ""
 
 
-def turn_cap_hit(budget: "Budget", burn_tokens: int, model_calls: int) -> str:
-    """Why a live run should stop under `budget`'s turn caps, or "" to keep going."""
+CAP_ROOM = 20_000  # tokens a run may spend after its first call, however much that one cost
+
+
+def turn_cap_hit(budget: "Budget", burn_tokens: int, model_calls: int, first_call: int = 0) -> str:
+    """Why a live run should stop under `budget`'s turn caps, or "" to keep going. `first_call`: what the first model
+    call cost. Cold, agy spends about 28k on its own instructions, more than a small turn's whole cap: the run was
+    stopped as it answered "hi"."""
     cap = budget.turn_token_cap
-    if cap is not None and cap > 0 and burn_tokens >= cap:
+    if cap is not None and cap > 0 and burn_tokens >= max(cap, first_call + min(cap, CAP_ROOM)):
         return f"turn token cap {cap:,} reached (~{burn_tokens:,} tok)"
     calls = budget.max_model_calls
     if calls is not None and calls > 0 and model_calls >= calls:
