@@ -4,6 +4,7 @@ A graph that shows only RAT's own chats is a part of the work. The apps' transcr
 each is kept in the state folder and read again only when the transcript changed. Read-only on the apps' files."""
 from __future__ import annotations
 
+import os
 import time
 from collections import Counter
 from collections.abc import Iterable
@@ -35,38 +36,22 @@ class Card:
     files: tuple[str, ...]  # named from the repo's top
 
 
-@lru_cache(maxsize=1024)
-def _repo_of(path: str) -> str:
-    """The repository that holds this file or folder, as it is called now; "" when there is none. A worktree counts as
-    its repository, and a repository that is gone keeps its name."""
-    p = Path(path)
-    for n, part in enumerate(p.parts):
-        if part in _WORKTREES and n > 1:
-            p = Path(*p.parts[:n])
-            break
-    for folder in (p, *p.parents):
-        if (folder / ".git").exists():
-            return main_repo_root(folder).name
-        if folder.name in _RENAMED_REPOS or (folder.parent / "_archive" / folder.name).is_dir():
-            return main_repo_root(resolve_moved_repo(folder)).name if resolve_moved_repo(folder).is_dir() else _RENAMED_REPOS.get(folder.name, folder.name)
-    github = next((n for n, part in enumerate(p.parts) if part.lower() == "github"), 0)
-    inside = p.parts[github + 1:] if github else ()
-    return inside[0] if inside and not (len(inside) == 1 and p.is_file()) else ""  # a note beside the repositories is in none
-
-
-def _inside(path: str, repo: str) -> str:
-    """The file's name from the top of `repo`; "" when it lies elsewhere."""
-    if _repo_of(path) != repo:
-        return ""
-    parts = Path(path).parts
-    for n, part in enumerate(parts):
-        if part in _WORKTREES and n + 3 < len(parts):
-            return "/".join(parts[n + (3 if part == ".claude" else 2):])
-    for n in range(len(parts) - 1, 0, -1):
-        folder = Path(*parts[:n])
-        if (folder / ".git").exists() or folder.parent.name.lower() == "github":
-            return "/".join(parts[n:])
-    return ""
+@lru_cache(maxsize=4096)
+def _home(folder: str) -> tuple[str, str]:
+    """The repository that holds this folder, as it is called now, and its top folder; ("", "") when there is none.
+    A worktree counts as its repository, and a repository that is gone keeps its name."""
+    p = Path(folder)
+    if p.parent.name in _WORKTREES[1:] or (p.parent.name == "worktrees" and p.parent.parent.name == _WORKTREES[0]):
+        above = p.parent.parent if p.parent.name in _WORKTREES else p.parent.parent.parent
+        return _home(str(above))[0], folder
+    if (p / ".git").exists():
+        return main_repo_root(p).name, folder
+    if p.name in _RENAMED_REPOS or (p.parent / "_archive" / p.name).is_dir():
+        now = resolve_moved_repo(p)
+        return (main_repo_root(now).name if now.is_dir() else _RENAMED_REPOS.get(p.name, p.name)), folder
+    if p.parent.name.lower() == "github":
+        return p.name, folder
+    return ("", "") if p.parent == p else _home(str(p.parent))
 
 
 def _record(chat: app_chats.AppChat, full_id: str) -> dict:
@@ -79,12 +64,12 @@ def _record(chat: app_chats.AppChat, full_id: str) -> dict:
 
 def _card(kept: dict) -> Card:
     folder, wrote = kept["folder"], kept["wrote"]
-    repo = _repo_of(folder) if folder else ""
-    homes = Counter(r for f in wrote if (r := _repo_of(f)))
+    repo = _home(folder)[0] if folder else ""
+    homes = Counter(r for f in wrote if (r := _home(os.path.dirname(f))[0]))
     if repo not in homes:  # opened above the repositories, or in one to work on another: it belongs where it changed most
         repo = homes.most_common(1)[0][0] if homes else repo or OTHER
     return Card(kept["source"], kept["id"], kept["title"], kept["updated"], kept["turns"], kept["last"], repo,
-                tuple(dict.fromkeys(name for f in wrote if (name := _inside(f, repo)))))
+                tuple(dict.fromkeys(f[len(top) + 1:] for f in wrote for name, top in [_home(os.path.dirname(f))] if name == repo)))
 
 
 def _transcripts() -> Iterable[tuple[str, Path, str, list[str]]]:

@@ -72,7 +72,7 @@ def home(tmp_path, monkeypatch) -> Home:
     h = Home(tmp_path)
     monkeypatch.setattr(claude_log, "claude_home", lambda: h.claude)
     monkeypatch.setattr(app_chats, "antigravity_home", lambda: h.agy)
-    chat_index._repo_of.cache_clear()
+    chat_index._home.cache_clear()
     return h
 
 
@@ -188,7 +188,7 @@ def test_a_renamed_repo_takes_its_old_chats_along(home):
     home.cards()
     home.repo.rename(home.github / "better-name")
     home.repo.symlink_to("better-name")
-    chat_index._repo_of.cache_clear()
+    chat_index._home.cache_clear()
     assert (home.cards()["claude:s1"].repo, home.cards()["claude:s1"].files) == ("better-name", ("ui/view.py",))
 
 
