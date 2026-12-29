@@ -233,7 +233,7 @@ export function WeaponWheel({
             ))}
           </div>
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink)]">
-            {ring}
+            {ring === 'model' ? 'agent' : ring}
           </span>
           <span className="font-mono text-[9px] text-[var(--muted)]">Tab · next</span>
         </button>

@@ -228,7 +228,8 @@ export function registerRatCoreDiagnosticsRoutes(
         ? req.query.agent.trim().toLowerCase()
         : 'agy-claude';
     // An unknown agent used to get agy-claude's list back, labelled agy-claude.
-    if (!ALLOWED_RAT_CORE_AGENTS.has(rawAgent)) {
+    // `all`: the picker's list, every agent's models in one go.
+    if (rawAgent !== 'all' && !ALLOWED_RAT_CORE_AGENTS.has(rawAgent)) {
       res.status(400).json({
         ok: false,
         available: true,
@@ -248,8 +249,12 @@ export function registerRatCoreDiagnosticsRoutes(
       'payload = json.loads(sys.stdin.read() or "{}")',
       'agent = str(payload.get("agent") or "agy-claude")',
       'cfg = load_config()',
-      'opts = models_for_agent(agent, cfg.state_dir)',
-      'print(json.dumps({"ok": True, "available": True, "agent": agent, "models": [{"slug": s, "label": l} for s, l in opts]}, ensure_ascii=False))',
+      'def items(a): return [{"slug": s, "label": l} for s, l in models_for_agent(a, cfg.state_dir)]',
+      'if agent == "all":',
+      '    groups = [{"agent": a, "models": items(a)} for a in ("claude", "agy-gemini", "agy-claude", "agy-orch", "ollama")]',
+      '    print(json.dumps({"ok": True, "available": True, "agent": agent, "groups": groups}, ensure_ascii=False))',
+      'else:',
+      '    print(json.dumps({"ok": True, "available": True, "agent": agent, "models": items(agent)}, ensure_ascii=False))',
     ].join('\n');
 
     const result = await runRatCorePython(script, { agent }, 6000);

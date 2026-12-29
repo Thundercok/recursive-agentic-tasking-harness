@@ -164,7 +164,7 @@ export function CliControlDrawer({
       const [statusRes, extraRes, modelsRes] = await Promise.all([
         fetch('/api/rat-core/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch('/api/rat/cli-state').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch('/api/rat-core/models').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`/api/rat-core/models?agent=${activeLane === 'auto' ? 'agy-claude' : activeLane}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (statusRes) setStatus(statusRes as CliStatusSnapshot);
       if (extraRes) {
@@ -178,7 +178,7 @@ export function CliControlDrawer({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeLane]);
 
   useEffect(() => {
     if (!open) return;
@@ -540,7 +540,7 @@ export function CliControlDrawer({
                     className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink)] outline-none"
                   >
                     <option value="">auto (lane default)</option>
-                    {models.map((m) => (
+                    {models.filter((m) => m.slug !== 'default').map((m) => (
                       <option key={m.slug} value={m.slug}>
                         {m.slug}{m.lane ? ` (${m.lane})` : ''}
                       </option>

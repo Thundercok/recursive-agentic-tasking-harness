@@ -194,6 +194,7 @@ import { UsageCard } from './UsageCard';
 import { OutOfTurnsNotice } from './OutOfTurnsNotice';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CheckpointItem } from './CheckpointItem';
+import { ModelPicker } from './ModelPicker';
 import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
@@ -446,6 +447,8 @@ export function WorkGraphWorkspace({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const closeModelPicker = useCallback(() => setModelPickerOpen(false), []);
   const [chatExpanded, setChatExpanded] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [pinnedChats, setPinnedChats] = useState<string[]>([]);
@@ -4127,6 +4130,7 @@ export function WorkGraphWorkspace({
         const target = (args[0] || '').toLowerCase();
         if ((CLI_LANES as readonly string[]).includes(target)) {
           setSelectedAgent(target as CliLane);
+          setSelectedModel('');
           appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
           showToast(`Execution lane: ${target}.`);
         } else {
@@ -4145,8 +4149,7 @@ export function WorkGraphWorkspace({
           appendCliLog(rawInput, nextModel ? `Pinned model: ${nextModel}` : 'Reset model to auto', `model = ${nextModel || 'auto'}`);
           showToast(nextModel ? `Pinned model ${nextModel}.` : 'Model reset to auto.');
         } else {
-          setCliDrawerTab('routing');
-          setCliDrawerOpen(true);
+          setModelPickerOpen(true);
         }
         return;
       }
@@ -7624,7 +7627,24 @@ export function WorkGraphWorkspace({
                         setWheelAnchor(cursorPosRef.current.x || cursorPosRef.current.y ? { ...cursorPosRef.current } : null);
                         setLoadoutOpen(true);
                       }}
+                      onPickModel={() => setModelPickerOpen((v) => !v)}
                     />
+                    {modelPickerOpen && (
+                      <ModelPicker
+                        agent={selectedAgent}
+                        model={selectedModel}
+                        effort={selectedEffort}
+                        onClose={closeModelPicker}
+                        onPick={(next, done) => {
+                          setSelectedAgent(next.agent);
+                          setSelectedModel(next.model);
+                          setSelectedEffort(next.effort);
+                          if (!done) return;
+                          closeModelPicker();
+                          promptInputRef.current?.focus();
+                        }}
+                      />
+                    )}
                   </div>
                 {!singleSelectedNeedsYou && !isReplyingInDeepChat && promptDraft.trim() && (
                   <button
@@ -8526,6 +8546,7 @@ export function WorkGraphWorkspace({
         }}
         onChangeLane={(lane) => {
           setSelectedAgent(lane);
+          setSelectedModel(''); // the old agent's model means nothing to the new one
           showToast(`Execution lane set to ${lane}.`);
         }}
         onChangeModel={(model) => {
