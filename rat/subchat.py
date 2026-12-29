@@ -17,6 +17,7 @@ from rat.home_chat import is_home
 from rat.jsonio import atomic_write_json, file_lock
 
 SUBCHAT_AGENT = "subchat"   # agent name on the result-card turn added to the parent
+SUBCHAT_HEAD = "[SUBCHAT]"
 CARD_MAX_CHARS = 2000       # ~500 tokens
 
 
@@ -155,7 +156,7 @@ def sub_agent(parent_agent: str | None) -> str | None:
 
 def subchat_framing(task: str) -> str:
     return (
-        "[SUBCHAT] You are a subchat: do only the job below, then stop. "
+        f"{SUBCHAT_HEAD} You are a subchat: do only the job below, then stop. "
         "End with a short result: what you found or changed, file paths, and anything left undone. "
         "Keep the result under 300 words. Do not commit and do not ask about it: the chat above does that. "
         "Ask the user only what you cannot go on without.\n\n"

@@ -8,10 +8,12 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
+from rat.children import WAKE_HEAD, name_of
 from rat.coupling import epoch
 from rat.model_ladder import CONTINUE_PROMPT, ESCALATED_MARK, parse_escalate
 from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD, add_test_prompt
 from rat.store import SessionTurn
+from rat.subchat import SUBCHAT_HEAD
 
 _OWN_PROMPTS = (
     (CONTINUE_PROMPT, "Reached its token limit and went on"),
@@ -31,6 +33,11 @@ def own_note(prompt: str) -> tuple[str, str] | None:
     m = _ESCALATED.search(words)
     if m:
         return "Moved to a stronger model", m.group(1).strip()
+    if SUBCHAT_HEAD in (prompt or "")[:80]:  # `words` may have lost it as if it were a project's name
+        job = words.partition("Job: ")[2].strip()
+        return f"Job from the chat above: {name_of(job)}", job
+    if words.startswith(WAKE_HEAD):
+        return f"Its smaller chats have ended: {words[len(WAKE_HEAD):].partition(']')[0].strip(': ')}", ""
     return next(((note, "") for head, note in _OWN_PROMPTS if words.startswith(head)), None)
 
 

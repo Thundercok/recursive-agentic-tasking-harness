@@ -40,6 +40,9 @@ and does it outside RAT, in Claude Code in `~/Documents/Github`, because RAT has
 
 ## Order of work, each step usable alone
 
+Steps 1 and 2 are built (2026-12-30, branch `huy/chat-list`). The Projects screen is a universe: each project a system inside it, its chats planets,
+their smaller chats moons (`src/engine/universeLayout.ts`).
+
 1. Projects and each project have a home chat; writing there answers there. The sidebar shows the tree above, in the same step.
 2. Chats started from the web desk can open smaller chats. Today only the terminal runs them.
 3. Projects sends work down to projects and gets the results back, with branches, skipping and the one question.
