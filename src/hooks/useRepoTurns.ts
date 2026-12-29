@@ -8,9 +8,28 @@ export const STOPPED = 'Stopped. What it already changed in the files stays.';
 
 const listening = new Map<string, Set<AbortController>>();
 
-/** Ends the turns of a chat that this page started: the server stops the agent once nobody listens. */
-export function stopRepoTurns(chatId: string): void {
-  listening.get(chatId)?.forEach((ctl) => ctl.abort());
+/** Ends the turns of a chat that this page started: the server stops the agent once nobody listens. False when there is none. */
+export function stopRepoTurns(chatId: string): boolean {
+  const mine = listening.get(chatId);
+  if (!mine?.size) return false;
+  mine.forEach((ctl) => ctl.abort());
+  return true;
+}
+
+/** Stops a chat that runs by itself, as one opened by another chat does, and all it opened. Returns the error, or "". */
+export async function stopChatElsewhere(project: string, chatId: string): Promise<string> {
+  try {
+    const res = await apiFetch('/api/rat/turn/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project, chatId }),
+    });
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; stopped?: number; error?: string } | null;
+    if (res.ok && data?.stopped === 0) return 'Nothing was running in this chat any more.';
+    return res.ok && data?.ok ? '' : data?.error || `It could not be stopped (${res.status}).`;
+  } catch {
+    return 'Could not reach the server.';
+  }
 }
 
 /** Runs turns in the steps' own repos. Several may run; the server queues those that share a folder. */

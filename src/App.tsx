@@ -5,7 +5,7 @@ import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
 import { hasChat, SAMPLE_LINE_DATA, type LineData } from './engine/line';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
 import type { RepoTurnRequest } from './engine/repoTurn';
-import { STOPPED, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
+import { STOPPED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -372,6 +372,18 @@ function RatApp() {
     [notify, refreshLineData, setWorkspace, startRepoTurn]
   );
 
+  const stopTurn = useCallback(
+    async (chatId: string) => {
+      if (stopRepoTurns(chatId)) return;
+      const project = lineRef.current.projects.find((p) => hasChat({ available: true, projects: [p] }, chatId))?.project;
+      if (!project) return;
+      const error = await stopChatElsewhere(project, chatId);
+      notify(error || 'Stopped, with the smaller chats it opened.');
+      void refreshLineData({ light: true });
+    },
+    [notify, refreshLineData]
+  );
+
   const handleDispatchWorkStep = useCallback(
     (params: DispatchWorkStep): string => {
       const now = new Date().toISOString();
@@ -602,7 +614,7 @@ function RatApp() {
             usage={usage}
             undelivered={undelivered}
             turnNotes={turnNotes}
-            onStopTurn={stopRepoTurns}
+            onStopTurn={stopTurn}
             onRefreshUsage={() => void refreshUsage({ sync: true })}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}

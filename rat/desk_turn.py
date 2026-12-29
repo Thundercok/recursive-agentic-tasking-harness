@@ -5,15 +5,16 @@ run one after the other, like the terminal's queue, or two agents would edit the
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import threading
-import time
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from rat import children, desk_children, jobs
 from rat.application import RatApplication
 from rat.ask import parse_ask
 from rat.automode import resolve_mode
@@ -21,18 +22,13 @@ from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dir
 from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest
+from rat.folder_lock import folder_to_itself
 from rat.order import offers_order, order_line
+from rat.runtime import deliver_subchat_result
 from rat.session import SessionManager
-from rat.store import WakeupState, WorkspaceStore, last_answered, project_slug
-from rat.turn_spec import live_turns
-
-try:
-    import fcntl
-except ImportError:  # Windows: no lock, the turns are not queued there
-    fcntl = None  # type: ignore[assignment]
+from rat.store import WakeupState, WorkspaceStore, last_answered
 
 Emit = Callable[[str, dict[str, Any]], None]
-WAIT_S = 1.0
 
 
 def _folder_of_chat(store: WorkspaceStore, folders: Iterable[Path], chat_id: str) -> Path | None:
@@ -81,30 +77,6 @@ def spell_out(store: WorkspaceStore, folder: Path, chat_id: str, prompt: str) ->
     return ask.options[n - 1] if ask is not None and n <= len(ask.options) else prompt
 
 
-@contextmanager
-def folder_to_itself(store: WorkspaceStore, folder: Path, on_wait: Callable[[], None]) -> Iterator[None]:
-    """Wait until no other turn edits `folder`: one of the web app (a lock that dies with its process) or a terminal's."""
-    lock_dir = store.cfg.state_dir / "desk_turns"
-    lock_dir.mkdir(parents=True, exist_ok=True)
-    told = False
-    with open(lock_dir / f"{project_slug(folder)}.lock", "w") as fh:
-        while True:
-            busy = any(not t.use_worktree and Path(t.project_dir).resolve() == folder
-                       for t in live_turns(store.cfg.state_dir / "turns"))
-            if not busy:
-                try:
-                    if fcntl is not None:
-                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    pass
-            if not told:
-                told = True
-                on_wait()
-            time.sleep(WAIT_S)
-        yield
-
-
 def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit) -> dict[str, Any]:
     """Run the turn and return its outcome. `request`: project, prompt, chatId, title, agent, model, effort, mode,
     beside (chat ids), worktree (run in a copy; its diff waits for /apply)."""
@@ -132,8 +104,18 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     )
 
     def go() -> dict[str, Any]:
-        done = RatApplication(engine).execute(turn, on_event=lambda ev: emit(ev.type, ev.data))
+        desk_children.drop_orphans(store, folder, chat_id)
+        children.new_request(store, folder, chat_id, prompt)
+        try:
+            done = RatApplication(engine).execute(turn, on_event=lambda ev: emit(ev.type, ev.data))
+        except Exception as exc:
+            deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, None, str(exc) or type(exc).__name__)
+            raise
         out = done.native_result
+        deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, out, None)
+        if desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
+            sessions.set_config(folder, chat_id, replace(chosen, agent=turn.pinned_agent, model=turn.model,
+                                                         effort=turn.effort, mode=turn.mode), as_default=False)
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
             sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
         last = store.load_turns(folder, chat_id=chat_id, limit=1)
@@ -154,9 +136,19 @@ def main() -> None:
         with lock:
             print("__RAT_EVENT__" + json.dumps(ExecutionEvent(kind, data).to_dict(), ensure_ascii=False), flush=True)
 
+    jobs.OWNER_PID = os.getpid()  # tells the agent that smaller chats it opens will be run (rat.children)
     try:
         cfg = load_config()
         out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), json.loads(sys.stdin.read() or "{}"), emit)
     except Exception as exc:
         out = {"ok": False, "error": str(exc) or type(exc).__name__}
     print(json.dumps(out, ensure_ascii=False), flush=True)
+
+
+def main_stop() -> None:
+    """Stops a chat that no page listens to: one its runner or a terminal runs, with all it opened. Request on stdin."""
+    request = json.loads(sys.stdin.read() or "{}")
+    store = WorkspaceStore(load_config())
+    chat_id = str(request.get("chatId") or "")
+    folder = place(store, store.load_state(), str(request.get("project") or ""), chat_id).resolve()
+    print(json.dumps({"ok": True, "stopped": desk_children.stop(store, folder, chat_id)}))

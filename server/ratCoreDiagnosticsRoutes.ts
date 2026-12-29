@@ -1557,13 +1557,32 @@ export function registerRatCoreDiagnosticsRoutes(
       controller.signal
     );
     clearInterval(heartbeat);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) {
+      if (chatId) void stopChat(project, chatId); // what it had opened by then is not started either
+      return;
+    }
     if (!result.ok) {
       writeSse('error', { ok: false, error: result.reason });
     } else {
       writeSse('result', result.data);
     }
     if (!res.writableEnded) res.end();
+  });
+
+  /** Stops a chat wherever it runs, with the smaller chats it opened. */
+  const stopChat = (project: string, chatId: string) =>
+    runRatCorePython<{ ok: boolean; stopped?: number }>('from rat.desk_turn import main_stop; main_stop()', { project, chatId }, 15000);
+
+  // For a chat this page does not listen to: its runner or a terminal runs it
+  app.post('/api/rat/turn/stop', async (req, res) => {
+    const { project, chatId } = (req.body ?? {}) as { project?: unknown; chatId?: unknown };
+    if (typeof project !== 'string' || !project.trim() || typeof chatId !== 'string' || !chatId.trim()) {
+      res.status(400).json({ ok: false, error: 'project and chatId are required.' });
+      return;
+    }
+    const result = await stopChat(project.trim().slice(0, 1024), chatId.trim().slice(0, 128));
+    if (!result.ok) res.status(503).json({ ok: false, error: result.reason });
+    else res.json(result.data);
   });
 
   // Zero-token per-repository Project Map (subsystems, git commits, RAT + Claude chats).

@@ -283,6 +283,8 @@ function writeLocal(key: string, value: string): void {
   }
 }
 
+/** RAT works on it, here or by itself; chats of the other apps cannot be stopped from here. */
+const isAtWork = (n: WorkNode) => !n.source && (n.status === 'running' || (n.status === 'queued' && Boolean(n.queueNote)));
 const isWorkingOrWaiting = (n: WorkNode) => n.status === 'running' || n.status === 'needs_you' || n.status === 'queued';
 const shownRepoName = (repoId: string) => (repoId === '_inbox' ? 'Inbox' : repoId === 'Github' ? 'Projects' : repoId);
 
@@ -1397,15 +1399,22 @@ export function WorkGraphWorkspace({
     return () => window.clearInterval(id);
   }, [inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
 
-  // A chat of another app says nothing when it ends: while one is shown as running, look again
-  const appChatRuns = useMemo(() => everyNode.some((n) => n.source && n.status === 'running'), [everyNode]);
+  // Smaller chats and chats of other apps say nothing here when they go on or end: while one is at work, look again
+  const lookEveryMs = useMemo(() => {
+    const away = everyNode.filter((n) => !n.logIsCopy && (isAtWork(n) || (n.source && n.status === 'running')));
+    return away.some((n) => !n.source) ? 8000 : away.length > 0 ? 30000 : 0;
+  }, [everyNode]);
+  const openForLook = useRef(inspectedNode);
+  openForLook.current = inspectedNode;
   useEffect(() => {
-    if (!appChatRuns || liveWatch || !liveAvailable) return;
+    if (!lookEveryMs || !liveAvailable) return;
     const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !panDragRef.current && !nodeDragRef.current) onRefresh({ light: true });
-    }, 30000);
+      if (document.visibilityState !== 'visible' || panDragRef.current || nodeDragRef.current) return;
+      onRefresh({ light: true });
+      if (openForLook.current && !openForLook.current.logIsCopy) loadChat(openForLook.current, 0);
+    }, lookEveryMs);
     return () => window.clearInterval(id);
-  }, [appChatRuns, liveAvailable, liveWatch, onRefresh]);
+  }, [liveAvailable, loadChat, lookEveryMs, onRefresh]);
 
   // The chat the next message would go to: the open one, or the question picked on the canvas
   const answeredNode =
@@ -1421,7 +1430,7 @@ export function WorkGraphWorkspace({
     if (pickedNode) loadChat(pickedNode);
   }, [pickedId, loadChat]);
   // With nothing typed, the button of a chat whose agent works stops it
-  const stoppable = pickedNode?.logIsCopy && pickedNode.status === 'running' && !promptDraft.trim() && dockImages.length === 0 && Boolean(onStopTurn);
+  const stoppable = pickedNode && isAtWork(pickedNode) && !promptDraft.trim() && dockImages.length === 0 && Boolean(onStopTurn);
   // A pointer that rests on a chat is about to open it
   const restTimerRef = useRef(0);
   const readOnRest = (node: WorkNode) => ({

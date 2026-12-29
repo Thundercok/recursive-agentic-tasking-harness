@@ -522,12 +522,14 @@ class ExecutionManager:
         with self._lock:
             return any(r.project_dir == project for r in self._runs.values())
 
-    def run_children(self) -> None:
-        """Start the next chat that an agent opened, and wake each chat whose children have all ended."""
+    def run_children(self, only: Path | None = None) -> None:
+        """Start the next chat that an agent opened, and wake each chat whose children have all ended. `only`: in this
+        one project."""
         with self._lock:
             if self._draining:
                 return
-        for fp in self.engine.cfg.sessions_dir.glob("*/_subchats.json"):
+        files = self.engine.cfg.sessions_dir.glob("*/_subchats.json")
+        for fp in files if only is None else [self.engine.store._project_dir(only) / "_subchats.json"]:
             try:
                 self._run_children_of(fp)
             except Exception:
