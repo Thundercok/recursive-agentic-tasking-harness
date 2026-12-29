@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import type { CapabilityNode } from './capabilityGraph';
 import { emptyCounts, type LineData, type LineJob } from './line';
 import { computeUnifiedGraphLayout, PAST_ROW_H, type PastChat } from './unifiedGraph';
-import { buildWorkGraphWorkspace, classifyRepoAntiClutter, type WorkNode } from './workGraph';
+import { buildWorkGraphWorkspace, classifyRepoAntiClutter, liesBack, type WorkNode } from './workGraph';
 import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 
 const job = (id: string, over: Partial<LineJob> = {}): LineJob => ({
@@ -93,4 +93,10 @@ describe('past chats of every app', () => {
     const card = layout.nodes[0];
     assert.ok(layout.pastRows[0].y >= card.y + card.height);
   });
+});
+
+it('a chat of another app that is at work right now does not lie in the background', () => {
+  assert.equal(liesBack('claude:s1', 'done'), true);
+  assert.equal(liesBack('claude:s1', 'running'), false);
+  assert.equal(liesBack(undefined, 'done'), false);
 });

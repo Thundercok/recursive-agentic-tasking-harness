@@ -16,7 +16,7 @@ from rat.jsonio import atomic_write_json, read_json_dict
 from rat.project_map import _IGNORE_DIRS
 from rat.store import WorkspaceStore, project_slug
 
-MAX_FILES = 61  # what fits in a hexagon of hexagons, five a side
+MAX_FILES = 3000  # of one part; the map folds what does not fit on a level, so this only stops a folder of data
 MAX_PARTS = 18
 MAX_LINKS = 2500
 COMMITS = 400

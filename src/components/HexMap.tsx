@@ -3,7 +3,8 @@ import { AlertTriangle, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
-import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
+import { repoGraphs } from '../engine/repoGraphSource';
+import { useProjectRepoGraph, useRepoGraphState } from '../engine/useProjectRepoGraph';
 import type { WorkNode } from '../engine/workGraph';
 import { HexScene, warmth, type HexHeatmapMode, type HexHoverInfo, type Room } from './hexScene';
 
@@ -67,6 +68,7 @@ export function HexMap({
     explain: true,
     onReady,
   });
+  const failed = useRepoGraphState(project).failed && liveAvailable;
   const [files, setFiles] = useState<Record<string, readonly InsideFile[]>>(() => insides.get(project) ?? {});
   const [focus, setFocus] = useState(ROOT);
   const [hoverInfo, setHoverInfo] = useState<HexHoverInfo | null>(null);
@@ -116,16 +118,20 @@ export function HexMap({
       .map(([filePath, count]) => ({ filePath, count }));
   }, [chats]);
 
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
   useEffect(() => {
+    // "+322 files" is no place to send a task to: the folder they are in is
+    const place = (n: HexNode): HexNode => (n.kind === 'more' ? pathTo(treeRef.current, n.id).filter((a) => a.kind !== 'more').pop() ?? n : n);
     const scene = new HexScene(
       svgRef.current!,
       {
         onFocus: (n) => {
           setFocus(n.id);
           setHoverInfo(null);
-          calls.current.onFocus(n);
+          calls.current.onFocus(place(n));
         },
-        onPick: (n) => calls.current.onPick(n),
+        onPick: (n) => calls.current.onPick(place(n)),
         onOpenChat: (chatId, pastKey) => {
           if (calls.current.onOpenChat) calls.current.onOpenChat(chatId, pastKey);
         },
@@ -169,10 +175,11 @@ export function HexMap({
     }
   }, [resetTick, tree]);
 
-  // What is inside a file is read when somebody goes into it (falling back to stub symbols offline)
+  // What is inside a file is read when somebody goes into it
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
   const deep = path.length > 1;
-  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0) }), [deep, room]);
+  // Below the map stands the row of colour buttons: nothing may lie behind it, or it cannot be clicked
+  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0), bottom: room.bottom + 40 }), [deep, room]);
   const file = path.find((n) => n.kind === 'file')?.id.slice('file:'.length);
   useEffect(() => {
     if (!file || files[file]) return;
@@ -195,16 +202,13 @@ export function HexMap({
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { inside?: InsideFile[] } | null) => {
         if (gone) return;
-        const resolved = data?.inside && data.inside.length > 0 ? data.inside : getSampleFileInsides(project, file);
         setFiles((prev) => {
-          const next = { ...prev, [file]: resolved };
+          const next = { ...prev, [file]: data?.inside ?? [] };
           insides.set(project, next);
           return next;
         });
       })
-      .catch(() => {
-        if (!gone) applyStubInsides();
-      });
+      .catch(() => {});
     return () => {
       gone = true;
     };
@@ -222,6 +226,34 @@ export function HexMap({
           </radialGradient>
         </defs>
       </svg>
+      {(tree.size === 0 || (failed && !hoverInfo)) && (
+        <div
+          role="status"
+          data-testid="hex-map-state"
+          style={tree.size === 0 ? { bottom: room.bottom } : { left: room.left, bottom: room.bottom + 8 }}
+          className={`absolute z-20 flex items-center gap-2 text-[13px] text-[var(--ink-secondary)] ${
+            tree.size === 0 ? 'inset-x-0 top-0 justify-center' : ''
+          }`}
+        >
+          <span>
+            {!failed
+              ? 'Reading this project’s files…'
+              : tree.size === 0
+                ? 'Could not read this project’s files.'
+                : 'Could not read the files again. This is the last map.'}
+          </span>
+          {failed && (
+            <button
+              type="button"
+              onClick={() => repoGraphs.refresh(project)}
+              className="cursor-pointer rounded-[7px] border border-[var(--border)] px-2.5 py-1 text-[var(--ink)] hover:bg-[var(--bg-subtle)]"
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+
       <HexTrail tree={tree} path={path} left={room.left} onGo={(id) => void sceneRef.current?.go(id)} />
 
       {/* Live readout for hovered chat pin, static import dependencies, or full territory description */}
@@ -280,7 +312,7 @@ export function HexMap({
             </div>
           )}
         </div>
-      ) : totalLinks > 0 ? (
+      ) : totalLinks > 0 && !failed ? (
         <div
           style={{ left: room.left, bottom: room.bottom + 14 }}
           className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)]"

@@ -102,7 +102,17 @@ def test_a_mistyped_command_is_not_sent_to_the_agent(ctx, capsys, line, hint) ->
     assert "unknown command" in out and hint in out
 
 
-@pytest.mark.parametrize("line", ["/nosuchcommand", "/agents", "/init", "/login", "/bug crash on save", "/tmp is full"])
+def test_a_lone_unknown_command_is_sent_only_when_typed_twice(ctx, capsys) -> None:
+    assert dispatch_command("/xyzzy", ctx).handled
+    out = capsys.readouterr().out
+    assert "no command /xyzzy" in out and "nothing was sent" in out
+    assert dispatch_command("/plugh", ctx).handled  # another one is asked about again
+    assert dispatch_command("/xyzzy", ctx).handled
+    assert dispatch_command("/xyzzy", ctx).handled is False  # a skill of the agent that RAT does not know
+    assert dispatch_command("/xyzzy", ctx).handled  # and the next time it is asked about again
+
+
+@pytest.mark.parametrize("line", ["/pdfmaker make a page", "/agents", "/init", "/login", "/bug crash on save", "/tmp is full"])
 def test_agent_commands_and_paths_still_go_to_the_agent(ctx, line) -> None:
     assert dispatch_command(line, ctx).handled is False
 

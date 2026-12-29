@@ -78,9 +78,13 @@ _AGENT_COMMANDS = frozenset({
 })
 
 
+_asked_about: str | None = None  # the unknown `/word` that was not sent just now
+
+
 def _mistyped(line: str, cwd: Path) -> bool:
-    """A `/word` that is no command but one or two letters off a RAT command: say so instead of sending a
-    typo like /stauts to the agent, which spent a turn of quota on it."""
+    """A `/word` that is no command: say so instead of sending it to the agent, which spends a turn of quota on it.
+    One that is far from every RAT command may be a skill of the agent: alone on the line it is sent when typed again."""
+    global _asked_about
     import difflib
 
     from rat.commands.registry import registered_names
@@ -97,7 +101,12 @@ def _mistyped(line: str, cwd: Path) -> bool:
         return True
     close = difflib.get_close_matches(word.lower(), names, n=1, cutoff=0.8)
     if not close:
-        return False
+        again, _asked_about = _asked_about == line, None
+        if again or line.strip() != word:  # with words behind it, it is a message or a skill at work
+            return False
+        _asked_about = line
+        print(f"{C_WARN}  no command {word} · nothing was sent{RESET} {C_MUTED}(/help all lists them · send it again to pass it to the agent){RESET}")
+        return True
     print(f"{C_WARN}  unknown command {word} · did you mean {close[0]}?{RESET} {C_MUTED}(/help all lists them){RESET}")
     return True
 

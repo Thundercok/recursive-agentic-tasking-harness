@@ -23,7 +23,7 @@ import {
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
-import { formatShortAge, type WorkNode } from '../engine/workGraph';
+import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface ChatOrbitViewProps {
@@ -348,7 +348,7 @@ export function ChatOrbitView({
             <g
               key={p.node.id}
               transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              className={`orbit-body${isDim ? ' is-dim' : ''}${p.pastKey ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}`}
+              className={`orbit-body${isDim ? ' is-dim' : ''}${liesBack(p.pastKey, p.node.status) ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}`}
               role="button"
               tabIndex={0}
               data-testid={`chat-planet-${p.node.id}`}
@@ -368,7 +368,7 @@ export function ChatOrbitView({
               {/* Atmospheric glow */}
               <circle
                 r={p.r * (isHovered || isPicked ? 2.55 : 2.15)}
-                fill={p.pastKey && !isHovered && !isPicked ? 'none' : TONE_HALO[p.tone]}
+                fill={liesBack(p.pastKey, p.node.status) && !isHovered && !isPicked ? 'none' : TONE_HALO[p.tone]}
                 className={isLive ? 'orbit-pulse' : undefined}
               />
 
@@ -1009,7 +1009,7 @@ export function ChatOrbitView({
                   <span>Fork</span>
                 </button>
               )}
-              {isRunning && onStopChat && (
+              {isRunning && onStopChat && !hovered.node.source && (
                 <button
                   type="button"
                   data-testid="popover-action-stop"

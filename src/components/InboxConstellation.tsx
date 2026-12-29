@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Sparkles } from 'lucide-react';
 import { computeSkyLayout, type SkyChatEntry, type SkyConstellation, type StarTone } from '../engine/constellationLayout';
-import { formatShortAge } from '../engine/workGraph';
+import { formatShortAge, liesBack } from '../engine/workGraph';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface InboxConstellationProps {
@@ -236,7 +236,7 @@ export function InboxConstellation({
               tabIndex={0}
               data-testid={`sky-star-${c.node.id}`}
               aria-label={`Open ${c.title} (${breakdownLabel(c)})`}
-              className={`sky-constellation${isHovered || isPicked ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}${c.pastKey ? ' is-archived' : ''}`}
+              className={`sky-constellation${isHovered || isPicked ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}${liesBack(c.pastKey, c.node.status) ? ' is-archived' : ''}`}
               onMouseEnter={() => {
                 cancelHide();
                 setHoveredId(c.node.id);

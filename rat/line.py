@@ -47,7 +47,6 @@ from rat.turn_spec import live_turns
 
 ARCHIVED_WINDOW_SECONDS = WINDOW_HOURS * 3600
 MAX_JOBS_PER_REPO = 40
-AT_WORK_SECONDS = 60  # another app does not say that a chat runs, only when it was last written to
 
 # Working steps collapse into Do; add_test belongs to Prove; ask and finished turns belong to You.
 _WORK_NODES = frozenset({"do", "continue", "stronger", "fix", "go_on"})
@@ -225,14 +224,13 @@ def _merge_chats(
 
 
 def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
-    """The chats of the other apps. They are past work, like RAT's archived chats, but for one that is written to now."""
+    """The chats of the other apps. They can be read here, not answered, like RAT's archived chats; one may be at work."""
     out = []
     for c in cards:
         minutes = max(0, round((now - c.updated) / 60))
-        at_work = now - c.updated < AT_WORK_SECONDS
         out.append({
             "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
-            "step": "do" if at_work else "you", "state": "running" if at_work else "finished",
+            "step": "do" if c.working else "you", "state": "running" if c.working else "finished",
             "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
             "source": c.source, "files": list(c.files[:12]),
         })

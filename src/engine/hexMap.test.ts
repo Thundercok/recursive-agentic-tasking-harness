@@ -174,4 +174,43 @@ test('territoryChats resolves status-colored live chat pins onto every touched t
   assert.deepEqual(filePins.get('file:tests/f0.py')?.map((p) => p.chatId), ['c-ask']);
 });
 
-
+test('no file is left out in silence: what does not fit is one step further, and counted', () => {
+  const files = Array.from({ length: 362 }, (_, i): [string, number, number] => [i === 361 ? 'big/x.py' : `big/test_${String(i).padStart(3, '0')}.py`, 1000 - i, 0]);
+  const graph: RepoGraphPayload = {
+    available: true, project: 'app', about: '',
+    parts: [
+      { ...part('', null, 3) },
+      { id: 'big', label: 'Big', parent: '', about: '', fileCount: 362, files, last: { subject: '', at: 1 } },
+      part('small', '', 40),
+    ],
+  };
+  const tree = buildHexTree(graph, {}, [chat('c-1', { files: [{ path: 'big/test_000.py' }] } as Partial<WorkNode>)], {}, 2000);
+  const shown = (id: string) => layLevel(tree, id).filter((b) => b.piece).map((b) => b.node);
+  // Every file can be reached by going in, and no level is too full to read
+  for (const [id, count] of [['part:big', 362], ['part:small', 40], [ROOT, 3 + 362 + 40]] as const) {
+    const found = new Set<string>();
+    const walk = (at: string) => {
+      const nodes = shown(at);
+      assert.ok(nodes.length <= 40, `${at} draws ${nodes.length}`);
+      for (const n of nodes) {
+        if (n.kind === 'file') found.add(n.id);
+        else if (n.kind === 'part' || n.kind === 'more') walk(n.id);
+      }
+    };
+    walk(id);
+    assert.equal(found.size, count, id);
+  }
+  const big = shown('part:big');
+  const more = big.find((n) => n.kind === 'more')!;
+  assert.equal(big[big.length - 1], more); // after everything else
+  assert.equal(more.label, `+${more.inside} files`);
+  assert.equal(more.inside + big.filter((n) => n.kind === 'file').length, 362);
+  assert.equal(big.find((n) => n.kind === 'file')!.id, 'file:big/test_000.py'); // the latest stay in front
+  assert.ok(!shown('part:small').some((n) => n.kind === 'more'));
+  assert.equal(shown(ROOT).find((n) => n.kind === 'more')?.label, '3 files');
+  assert.equal(tree.get('part:big')!.inside, 362);
+  // The groups stand in the order of the names, and leave out what nearly all names begin with
+  const groups = shown(more.id).map((n) => n.label);
+  assert.deepEqual(groups, [...groups].sort());
+  assert.equal(groups[0], '038 – 073'); // a chat and 38 files stand in front
+});

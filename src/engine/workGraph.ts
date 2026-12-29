@@ -2251,6 +2251,11 @@ export function workNodeArchiveKey(repoId: string, nodeId: string): string {
   return `worknode:${repoId}:${nodeId}`;
 }
 
+/** An earlier chat that lies in the background. One of another app is filed with them too, but may be at work right now. */
+export function liesBack(pastKey: string | undefined, status: WorkNode['status'] | undefined): boolean {
+  return Boolean(pastKey) && status !== 'running';
+}
+
 export function defaultVisibilityForNode(node: WorkNode): ItemVisibility {
   return node.archived ? 'shelved' : 'active';
 }

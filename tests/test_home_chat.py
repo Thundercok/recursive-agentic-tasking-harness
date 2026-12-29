@@ -1,7 +1,6 @@
 """Projects and every project are chats themselves (rat.home_chat): one home chat each, and the other chats inside."""
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 
@@ -97,14 +96,6 @@ def test_a_chat_of_another_app_opened_above_the_repos_is_in_projects(home):
     got = _line(home)
     assert [j["id"] for j in got[home_chat.PROJECTS]["jobs"]] == ["claude:s1"]
     assert got["app"]["jobs"] == [] and "Other chats" not in got
-
-
-def test_a_chat_of_another_app_written_to_just_now_is_running(home):
-    home.claude_chat("s1", home.repo)
-    old = home.claude_chat("s2", home.repo)
-    os.utime(old, (time.time() - 300,) * 2)
-    state = {j["id"]: (j["state"], j["archived"]) for j in _line(home)["app"]["jobs"]}
-    assert state == {"claude:s1": ("running", True), "claude:s2": ("finished", True)}
 
 
 def test_a_home_chat_keeps_the_short_memory_of_a_smaller_chat(home):

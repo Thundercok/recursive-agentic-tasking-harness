@@ -269,3 +269,39 @@ def test_a_fresh_start_leaves_out_the_other_apps_chats_from_before_it(tmp_path, 
     os.utime(old, (now, now))  # talked to again: it is part of the new start
     assert {c.id for c in chat_index.cards(state_dir)} == {"claude:old", "claude:new"}
     assert new.exists()
+
+
+def _row(kind: str, content, **message) -> dict:
+    return {"type": kind, "message": {"content": content, **message}}
+
+
+ASKED = _row("user", [{"type": "text", "text": "And the footer?"}])
+CALLS = _row("assistant", [{"type": "tool_use", "name": "Bash", "input": {}}], stop_reason="tool_use")
+RESULT = _row("user", [{"type": "tool_result", "content": "ok"}])
+ANSWER = _row("assistant", [{"type": "text", "text": "Done."}], stop_reason="end_turn")
+NOTE = {"type": "last-prompt"}
+
+
+@pytest.mark.parametrize(("rows", "silent_for", "working"), [
+    ([ASKED], 0, True),
+    ([ASKED, CALLS, NOTE], 400, True),  # a command that runs for minutes
+    ([ASKED, CALLS, RESULT], 0, True),
+    ([ASKED, CALLS, RESULT, ANSWER, NOTE], 0, False),  # ended a moment ago
+    ([ASKED, CALLS, _row("user", [{"type": "text", "text": "[Request interrupted by user]"}])], 0, False),
+    ([ASKED, ANSWER, _row("user", "<command-name>/model</command-name>")], 0, False),
+    ([ASKED, CALLS], 3600, False),  # the app was closed in the middle
+])
+def test_a_claude_chat_is_at_work_until_its_turn_ends(home, rows, silent_for, working):
+    fp = home.claude_chat("s1", home.repo)
+    fp.write_text(fp.read_text() + "".join(json.dumps(r) + "\n" for r in rows))
+    os.utime(fp, (time.time() - silent_for,) * 2)
+    assert home.cards()["claude:s1"].working is working
+
+
+def test_an_antigravity_chat_at_work_is_a_running_job(home):
+    home.antigravity_chat("a1", home.repo, home.repo / "ui" / "view.py")
+    home.claude_chat("s1", home.repo)
+    out = line(home.store, home.sessions.state, fallback=home.repo, include_all_archived=True)
+    jobs = {j["id"]: j for p in out["projects"] for j in p["jobs"]}
+    assert (jobs["antigravity:a1"]["state"], jobs["antigravity:a1"]["step"]) == ("running", "do")  # its last step calls a tool
+    assert (jobs["claude:s1"]["state"], jobs["claude:s1"]["archived"]) == ("finished", True)
