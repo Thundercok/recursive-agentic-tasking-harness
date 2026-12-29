@@ -875,6 +875,7 @@ export function ArtifactViewer({
                             value={pdfQuery}
                             onChange={(e) => setPdfQuery(e.target.value)}
                             placeholder="Find in PDF…"
+                            aria-label="Find in PDF"
                             className="h-7 w-[150px] rounded-[5px] border border-[var(--border)] bg-[var(--bg)] pl-6 pr-2 text-[11.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
                           />
                         </div>
@@ -1037,6 +1038,7 @@ export function ArtifactViewer({
                           value={csvQuery}
                           onChange={(e) => setCsvQuery(e.target.value)}
                           placeholder="Filter rows…"
+                          aria-label="Filter rows"
                           className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
                         />
                       </div>
