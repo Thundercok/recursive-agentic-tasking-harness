@@ -382,7 +382,7 @@ function RatApp() {
     void refreshUsage();
     if (!isLight) void refreshArchiveData();
     try {
-      const res = await apiFetch('/api/rat/line?archived=1');
+      const res = await apiFetch(`/api/rat/line?archived=1${isLight ? '' : '&boards=10'}`);
       if (!res.ok) {
         if (!isLight) {
           setLineData(SAMPLE_LINE_DATA);
@@ -390,33 +390,17 @@ function RatApp() {
         }
         return;
       }
-      const payload = (await res.json()) as Partial<LineData> & { available?: boolean };
+      const payload = (await res.json()) as Partial<LineData> & { available?: boolean; boards?: BoardProjectPayload[] };
       if (payload && payload.available && Array.isArray(payload.projects)) {
         setLineData({ available: true, projects: payload.projects });
         setLineIsSample(false);
         setLineSettled(true);
         patchGraphSnapshot({ line: { available: true, projects: payload.projects } });
-        // Background ticks skip the heavy multi-repo board fan-out to keep the UI buttery smooth.
+        // A background tick leaves the boards out: they are most of the work and change with a turn, not with time
         if (!isLight) {
-          const projectNames = payload.projects.map((p) => p.project).slice(0, 10);
-          const collected: BoardProjectPayload[] = [];
-          const queue = [...projectNames];
-          const loadNext = async (): Promise<void> => {
-            const proj = queue.shift();
-            if (proj === undefined) return;
-            try {
-              const br = await apiFetch(`/api/rat/board?project=${encodeURIComponent(proj)}&archived=1`);
-              const board = br.ok ? ((await br.json()) as BoardProjectPayload) : null;
-              if (board?.available) collected.push(board);
-            } catch {
-              // One repo failing must not hide the others.
-            }
-            return loadNext();
-          };
-          // Four at a time: each request starts a Python process on this machine
-          await Promise.all([loadNext(), loadNext(), loadNext(), loadNext()]);
-          setBoardPayloads(collected);
-          patchGraphSnapshot({ boards: collected });
+          const boards = (payload.boards ?? []).filter((b) => b.available);
+          setBoardPayloads(boards);
+          patchGraphSnapshot({ boards });
         }
       } else if (!isLight) {
         setLineData(SAMPLE_LINE_DATA);

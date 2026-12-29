@@ -6,6 +6,8 @@ import {
   applyArchiveMutationToState,
   applyCollapsedGroups,
   buildWorkGraphWorkspace,
+  chatFamilies,
+  formatNodeEvidence,
   buildWorkNodeHandoffPrompt,
   classifyRepoAntiClutter,
   collapseGroupsInOverlay,
@@ -710,4 +712,22 @@ test('a step made here and its real RAT chat are one step, with the real state',
   assert.equal(nodes[0].needsYouQuestion, 'Ship it?');
   assert.equal(nodes[0].title, 'Mine'); // the user's own rename stays
   assert.deepEqual(nodes[0].parentIds, ['c-parent']);
+});
+
+test('smaller chats hang under the chat that opened them and say what they wait for', () => {
+  const job = (id: string, over: object) => ({
+    id, project: 'app', title: id, agent: 'claude', step: 'do' as const, state: 'finished' as const, note: '', summary: id, minutes: 1, ...over,
+  });
+  const jobs = [
+    job('second', { openedBy: 'top', state: 'queued', note: 'waits its turn' }),
+    job('first', { openedBy: 'top' }),
+    job('top', { state: 'queued', note: '1 of 2 smaller chats done' }),
+    job('other', {}),
+  ];
+  const lineData = { available: true, projects: [{ project: 'app', counts: {}, jobs }] };
+  const nodes = buildWorkGraphWorkspace({ sampleRepos: [], lineData: lineData as never, liveAvailable: true }).repos[0].nodes;
+  assert.deepEqual(chatFamilies(nodes).map((f) => [f.node.id, f.depth]), [['top', 0], ['first', 1], ['second', 1], ['other', 0]]);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  assert.deepEqual(byId.get('first')!.parentIds, ['top']);
+  assert.equal(formatNodeEvidence(byId.get('top')!), '1 of 2 smaller chats done');
 });

@@ -25,6 +25,7 @@ import {
 import type { ViewportTransform } from '../engine/graphLayout';
 import { buildHarnessDiagnosis, type LineData, type Step } from '../engine/line';
 import {
+  chatFamilies,
   addWorkNodeInOverlay,
   applyArchiveMutationToOverlay,
   applyCollapsedGroups,
@@ -4183,6 +4184,8 @@ export function WorkGraphWorkspace({
   const projectMapCacheRef = useRef<Record<string, ProjectMapPayload>>({});
   projectMapCacheRef.current = projectMapByRepo;
 
+  const capGraphByRepoRef = useRef(capGraphByRepo);
+  capGraphByRepoRef.current = capGraphByRepo;
   const capGraphInFlightRef = useRef<Set<string>>(new Set());
   // A remembered graph shows at once but is still refreshed once per visit
   const capGraphFetchedRef = useRef<Set<string>>(new Set());
@@ -4267,7 +4270,8 @@ export function WorkGraphWorkspace({
       void (async () => {
         for (const repoId of reposWithWork.split('\n')) {
           if (stopped) return;
-          await fetchCapabilityGraph(repoId, false);
+          // One remembered from the last visit will do until the repo is opened
+          if (!capGraphByRepoRef.current[repoId]) await fetchCapabilityGraph(repoId, false);
         }
       })();
     }, 1500);
@@ -4870,20 +4874,20 @@ export function WorkGraphWorkspace({
                 {/* Active plate's chats nested directly underneath (binned/deleted chats excluded) */}
                 {isCurrent && (() => {
                   const fg = classifiedByRepo.get(repo.repoId)?.foregroundNodes ?? repo.nodes;
-                  const visibleChats = fg
-                    .slice()
-                    .sort((a, b) => Number(pinnedChats.includes(b.id)) - Number(pinnedChats.includes(a.id)))
-                    .slice(0, 12);
+                  const visibleChats = chatFamilies(
+                    fg.slice().sort((a, b) => Number(pinnedChats.includes(b.id)) - Number(pinnedChats.includes(a.id)))
+                  ).slice(0, 12);
                   if (visibleChats.length === 0) return null;
                   return (
                   <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border)]/80 pl-2">
-                    {visibleChats.map((chat) => {
+                    {visibleChats.map(({ node: chat, depth }) => {
                         const isChatOpen = inspectedNode?.id === chat.id;
                         return (
                           <button
                             key={chat.id}
                             type="button"
                             data-testid={`rail-chat-${chat.id}`}
+                            style={{ paddingLeft: 6 + depth * 12 }}
                             onClick={() => {
                               setSelectedIds([chat.id]);
                               setInspectedNodeId(chat.id);

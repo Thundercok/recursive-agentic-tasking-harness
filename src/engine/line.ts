@@ -27,6 +27,8 @@ export interface LineJob {
   relation?: string;
   /** True when the session comes from the archived/shelved slice (?archived=1). */
   archived?: boolean;
+  /** The chat that opened this one for a part of its job. */
+  openedBy?: string;
 }
 
 export interface LineProject {
