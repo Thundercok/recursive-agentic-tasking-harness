@@ -15,9 +15,11 @@ interface WorkGraphQuickSwitcherProps {
 
 const KIND_LABELS: Record<QuickJumpKind, string> = {
   repo: 'Repo',
-  node: 'Node',
+  node: 'Chat',
   file: 'File',
+  artifact: 'Doc',
   subsystem: 'Map',
+  command: 'Cmd',
 };
 
 function dotColor(entry: QuickJumpEntry): string | null {
@@ -128,7 +130,7 @@ export function WorkGraphQuickSwitcher({
               setActiveIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Jump to repo, node, file, or subsystem…"
+            placeholder="Jump to repo, chat, file, .docx/.pdf doc, or command…"
             className="w-full bg-transparent text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none"
           />
           <button

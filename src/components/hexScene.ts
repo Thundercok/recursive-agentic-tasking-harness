@@ -1,14 +1,30 @@
-import { HEX, ROOT, TILE, around, atWork, comb, cut, isWorking, landOf, layLevel, onBoard, onScreen, pathTo, snap, type HexBox, type HexNode, type HexTree } from '../engine/hexMap';
+import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, cut, isWorking, landOf, layLevel, onBoard, onScreen, pathTo, snap, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
 import { formatShortAge } from '../engine/workGraph';
 
 const NS = 'http://www.w3.org/2000/svg';
 type Attrs = Record<string, string | number>;
+
+export type HexHeatmapMode = 'recency' | 'files' | 'churn' | 'chats';
+
+export interface HexHoverInfo {
+  node: HexNode;
+  outgoing: Array<{ label: string; weight: number }>;
+  incoming: Array<{ label: string; weight: number }>;
+  /** True when hovering a status-colored live chat pin on a territory. */
+  isChatPin?: boolean;
+  chatStatus?: string;
+  chatColor?: string;
+}
 
 export interface SceneCalls {
   /** Went into something, or out of it; also called once at the start. */
   onFocus: (node: HexNode) => void;
   /** A click on a thing with nothing inside. */
   onPick: (node: HexNode) => void;
+  /** Clicking a live chat pin on a territory jumps straight to that chat. */
+  onOpenChat?: (chatId: string, pastKey?: string) => void;
+  /** Optional hover feedback for static import link readout, chat pins, and full descriptions. */
+  onHover?: (info: HexHoverInfo | null) => void;
 }
 
 export interface Room {
@@ -73,44 +89,69 @@ export function stateOf(n: HexNode): string {
   }
 }
 
-function unitStone(): SVGElement {
-  const unit = el('g', { class: 'hex-unit' });
-  unit.append(...stone(5, 4, 'var(--ink)'));
-  return unit;
-}
-
-function paint(n: HexNode): [fill: string, opacity: number] {
-  if (n.kind !== 'chat') return ['var(--accent)', warmth(n.at)];
-  if (n.pastKey) return ['var(--ink-secondary)', 0.42];
-  switch (n.status) {
-    case 'running':
-      return ['var(--ink)', 0.95];
-    case 'needs_you':
-      return ['var(--accent)', 1];
-    case 'red':
-      return ['var(--danger)', 0.9];
-    case 'proven':
-    case 'done':
-      return ['var(--ok)', 0.9];
-    default:
-      return ['var(--ink-secondary)', 0.6];
+function paint(
+  n: HexNode,
+  heatmapMode: HexHeatmapMode,
+  metrics: { maxInside: number; maxChurn: number; churnById: ReadonlyMap<string, number>; pinCountById: ReadonlyMap<string, number> }
+): [fill: string, opacity: number] {
+  if (n.kind === 'chat') {
+    if (n.pastKey) return ['var(--ink-secondary)', 0.42];
+    switch (n.status) {
+      case 'running':
+        return ['#F5F5F2', 0.96];
+      case 'needs_you':
+        return ['#D97757', 1];
+      case 'red':
+        return ['#E06C65', 0.95];
+      case 'proven':
+      case 'done':
+        return ['#6FB592', 0.92];
+      default:
+        return ['var(--ink-secondary)', 0.65];
+    }
   }
+  if (heatmapMode === 'files') {
+    const score = Math.min(1, Math.sqrt(Math.max(1, n.inside)) / Math.max(1, Math.sqrt(metrics.maxInside)));
+    return ['#5E9F80', 0.22 + score * 0.78];
+  }
+  if (heatmapMode === 'churn') {
+    const churn = metrics.churnById.get(n.id) ?? 0;
+    if (churn <= 0) return ['var(--ink-secondary)', 0.16];
+    const score = Math.min(1, Math.sqrt(churn) / Math.max(1, Math.sqrt(metrics.maxChurn)));
+    return [score > 0.62 ? '#E06C65' : '#E0A24E', 0.28 + score * 0.72];
+  }
+  if (heatmapMode === 'chats') {
+    const count = metrics.pinCountById.get(n.id) ?? 0;
+    if (count <= 0) return ['var(--ink-secondary)', 0.15];
+    const score = Math.min(1, count / 4);
+    return ['#D97757', 0.34 + score * 0.66];
+  }
+  return ['var(--accent)', warmth(n.at)];
 }
 
 /** Draws the map into an <svg> and moves through it. React only hands it the tree and hears where it is. */
 export class HexScene {
   focus = ROOT;
   private picked: string | null = null;
+  private hovered: string | null = null;
   private tree: HexTree = new Map();
+  private rawLinks: ReadonlyArray<readonly [string, string]> = [];
+  private activeLinks: HexLinkEdge[] = [];
   private boxes: HexBox[] = [];
+  private heatmapMode: HexHeatmapMode = 'recency';
+  private churnById: ReadonlyMap<string, number> = new Map();
+  private levelMetrics = {
+    maxInside: 1,
+    maxChurn: 1,
+    churnById: new Map<string, number>() as ReadonlyMap<string, number>,
+    pinCountById: new Map<string, number>() as ReadonlyMap<string, number>,
+  };
   private view = { x: 0, y: 0, k: 1 };
   private fitted = 1;
   private size = 1;
   private moved = false; // the user panned or zoomed: leave the view alone
   private busy = false;
   private quietUntil = 0;
-  private frame = 0;
-  private units: Array<{ unit: SVGElement; path: SVGPathElement; from: number }> = [];
   private cam = el('g');
   private drag: { x: number; y: number; far: number } | null = null;
   private readonly calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -144,6 +185,15 @@ export class HexScene {
       const d = this.drag;
       this.drag = null;
       if (!d || d.far >= 5) return;
+      const pinId = this.pinAt(e);
+      if (pinId) {
+        const pinNode = this.tree.get(`chat:${pinId}`);
+        if (pinNode) {
+          if (this.calls.onOpenChat) this.calls.onOpenChat(pinId, pinNode.pastKey);
+          else this.calls.onPick(pinNode);
+        }
+        return;
+      }
       const id = this.idAt(e);
       if (id) this.click(id);
     });
@@ -163,7 +213,6 @@ export class HexScene {
   }
 
   destroy(): void {
-    cancelAnimationFrame(this.frame);
     this.off.forEach((f) => f());
     this.svg.querySelectorAll(':scope > g').forEach((g) => g.remove()); // not the <defs>: the light is in there
   }
@@ -174,9 +223,18 @@ export class HexScene {
     if (!this.moved) this.fit();
   }
 
-  update(tree: HexTree): void {
+  setHeatmap(mode: HexHeatmapMode, churnById: ReadonlyMap<string, number>): void {
+    this.heatmapMode = mode;
+    this.churnById = churnById;
+    if (this.tree.size > 0 && !this.busy) {
+      this.draw();
+    }
+  }
+
+  update(tree: HexTree, links: ReadonlyArray<readonly [string, string]> = []): void {
     const first = this.tree.size === 0;
     this.tree = tree;
+    this.rawLinks = links;
     const gone = !tree.has(this.focus);
     if (gone) this.focus = ROOT;
     if (this.busy) return; // drawn when the way in has ended
@@ -187,13 +245,16 @@ export class HexScene {
     if (node && (first || gone)) this.calls.onFocus(node);
   }
 
-  /** Marks a chat that was picked elsewhere, on the level it is on. */
+  /** Marks a chat or file that was picked elsewhere, zooming to the level it is on. */
   reveal(id: string): void {
     const n = this.tree.get(id);
     if (!n || id === this.focus || (this.picked === id && this.boxes.some((b) => b.node.id === id))) return;
     this.picked = id;
     if (n.parent && !this.boxes.some((b) => b.node.id === id)) void this.go(n.parent, id);
-    else this.draw();
+    else {
+      this.draw();
+      this.syncLinkHighlight(this.hovered ?? this.picked);
+    }
   }
 
   up(): boolean {
@@ -221,14 +282,81 @@ export class HexScene {
     }
   }
 
+  private pinAt(e: { clientX: number; clientY: number }): string | null {
+    return document.elementFromPoint(e.clientX, e.clientY)?.closest<SVGElement>('[data-chat-pin]')?.dataset.chatPin ?? null;
+  }
+
   private idAt(e: { clientX: number; clientY: number }): string | null {
-    return document.elementFromPoint(e.clientX, e.clientY)?.closest<SVGElement>('[data-hex]')?.dataset.hex ?? null;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const pin = hit?.closest<SVGElement>('[data-chat-pin]')?.dataset.chatPin;
+    if (pin) return `pin:${pin}`;
+    return hit?.closest<SVGElement>('[data-hex]')?.dataset.hex ?? null;
+  }
+
+  private syncLinkHighlight(targetId: string | null): void {
+    const linkEls = this.cam.querySelectorAll<SVGElement>('[data-link-from]');
+    linkEls.forEach((edgeEl) => {
+      const from = edgeEl.dataset.linkFrom;
+      const to = edgeEl.dataset.linkTo;
+      edgeEl.classList.remove('is-out', 'is-in', 'is-dim');
+      if (!targetId) return;
+      if (from === targetId) edgeEl.classList.add('is-out');
+      else if (to === targetId) edgeEl.classList.add('is-in');
+      else edgeEl.classList.add('is-dim');
+    });
   }
 
   private light(id: string | null): void {
-    this.cam.querySelectorAll('.lit').forEach((e) => (e as SVGElement).dataset.hex !== id && e.classList.remove('lit'));
-    if (id) this.cam.querySelectorAll(`[data-hex="${CSS.escape(id)}"]`).forEach((e) => e.classList.add('lit'));
+    const changed = this.hovered !== id;
+    this.hovered = id;
+    const isPin = Boolean(id && id.startsWith('pin:'));
+    const pinChatId = isPin ? id!.slice('pin:'.length) : null;
+    this.cam.querySelectorAll('.lit').forEach((e) => {
+      const elNode = e as SVGElement;
+      if (isPin) {
+        if (elNode.dataset.chatPin !== pinChatId) elNode.classList.remove('lit');
+      } else if (elNode.dataset.hex !== id) {
+        elNode.classList.remove('lit');
+      }
+    });
+    if (isPin && pinChatId) {
+      this.cam.querySelectorAll(`[data-chat-pin="${CSS.escape(pinChatId)}"]`).forEach((e) => e.classList.add('lit'));
+    } else if (id) {
+      this.cam.querySelectorAll(`[data-hex="${CSS.escape(id)}"]`).forEach((e) => e.classList.add('lit'));
+    }
     this.svg.style.cursor = id ? 'pointer' : 'grab';
+    this.syncLinkHighlight(isPin ? null : (id ?? this.picked));
+    if (changed && this.calls.onHover) {
+      if (isPin && pinChatId) {
+        const chatNode = this.tree.get(`chat:${pinChatId}`) ?? null;
+        if (!chatNode) {
+          this.calls.onHover(null);
+        } else {
+          const style = chatPinStyle(chatNode.status, Boolean(chatNode.pastKey));
+          this.calls.onHover({
+            node: chatNode,
+            outgoing: [],
+            incoming: [],
+            isChatPin: true,
+            chatStatus: stateOf(chatNode),
+            chatColor: style.color,
+          });
+        }
+        return;
+      }
+      const node = id ? this.tree.get(id) ?? null : null;
+      if (!node || node.kind === 'root') {
+        this.calls.onHover(null);
+      } else {
+        const outgoing = this.activeLinks
+          .filter((l) => l.fromId === node.id)
+          .map((l) => ({ label: this.tree.get(l.toId)?.label ?? l.toId, weight: l.weight }));
+        const incoming = this.activeLinks
+          .filter((l) => l.toId === node.id)
+          .map((l) => ({ label: this.tree.get(l.fromId)?.label ?? l.fromId, weight: l.weight }));
+        this.calls.onHover({ node, outgoing, incoming });
+      }
+    }
   }
 
   private wheel(e: WheelEvent): void {
@@ -342,15 +470,92 @@ export class HexScene {
   private draw(): void {
     const { tree, focus } = this;
     this.boxes = layLevel(tree, focus);
+    this.activeLinks = visibleLinksAtLevel(tree, this.boxes, this.rawLinks);
     const work = atWork(tree);
-    const [land, things] = [el('g'), el('g')];
-    this.units = [];
+    const pinsByTerritory = territoryChats(tree, this.boxes);
+    const pinCountById = new Map<string, number>();
+    let maxInside = 1;
+    let maxChurn = 1;
+    for (const b of this.boxes) {
+      if (!b.piece) continue;
+      if (b.node.inside > maxInside) maxInside = b.node.inside;
+      const c = this.churnById.get(b.node.id) ?? 0;
+      if (c > maxChurn) maxChurn = c;
+      pinCountById.set(b.node.id, pinsByTerritory.get(b.node.id)?.length ?? 0);
+    }
+    this.levelMetrics = { maxInside, maxChurn, churnById: this.churnById, pinCountById };
+    const [land, linksLayer, things, pinsLayer] = [
+      el('g'),
+      el('g', { class: 'hex-links', style: 'pointer-events:none' }),
+      el('g'),
+      el('g', { class: 'hex-pins' }),
+    ];
     this.drawLand(land, work);
-    for (const b of this.boxes) things.append(this.drawBox(b, work));
-    this.cam.replaceChildren(land, ...this.units.map((u) => u.unit), things);
+    this.drawLinks(linksLayer);
+    for (const b of this.boxes) {
+      things.append(this.drawBox(b, work));
+      const pins = pinsByTerritory.get(b.node.id);
+      if (pins && pins.length > 0) {
+        this.drawTerritoryPins(pinsLayer, b, pins);
+      }
+    }
+    this.cam.replaceChildren(land, linksLayer, things, pinsLayer);
+    this.syncLinkHighlight(this.hovered && !this.hovered.startsWith('pin:') ? this.hovered : this.picked);
     this.place();
-    cancelAnimationFrame(this.frame);
-    if (this.units.length > 0) this.march();
+  }
+
+  private drawTerritoryPins(g: SVGElement, b: HexBox, pins: readonly TerritoryChatPin[]): void {
+    const shown = pins.slice(0, 5);
+    const spacing = 14.5;
+    // Float pins neatly above the top edge of the comb against the dark territory floor so they never obscure hex tiles
+    const py = b.box.top - 10;
+    shown.forEach((pin, idx) => {
+      const px = b.x + (idx - (shown.length - 1) / 2) * spacing;
+      const grp = el('g', {
+        class: `hex-chat-pin${pin.pulsing ? ' is-running' : ''}`,
+        'data-chat-pin': pin.chatId,
+        'data-pin-status': pin.node.status ?? 'pinned',
+        'data-testid': `hex-chat-pin-${pin.chatId}`,
+        transform: `translate(${at1(px)} ${at1(py)})`,
+        role: 'button',
+        tabindex: '0',
+        'aria-label': `Open chat ${pin.node.label} (${stateOf(pin.node)})`,
+      });
+      // Soft status halo
+      grp.append(el('circle', { r: 8.4, fill: pin.color, 'fill-opacity': pin.pulsing ? 0.30 : 0.22, class: 'hex-pin-halo' }));
+      if (pin.pulsing) {
+        grp.append(el('circle', { r: 7.4, fill: 'none', stroke: pin.color, 'stroke-width': 1.3, class: 'hex-pin-pulse' }));
+      }
+      grp.append(el('circle', { r: 4.5, fill: pin.color, stroke: 'var(--bg)', 'stroke-width': 1.15, class: 'hex-pin-core' }));
+      // Generous invisible pointer hit target
+      grp.append(el('circle', { r: 9.5, fill: 'transparent' }));
+      grp.append(el('title', {}, `${pin.node.label} · ${stateOf(pin.node)}`));
+      g.append(grp);
+    });
+  }
+
+  private drawLinks(g: SVGElement): void {
+    for (const edge of this.activeLinks) {
+      const grp = el('g', {
+        class: 'hex-link',
+        'data-link-from': edge.fromId,
+        'data-link-to': edge.toId,
+      });
+      const width = Math.min(2.6, 1.15 + Math.log2(edge.weight + 1) * 0.55);
+      grp.append(
+        el('path', {
+          d: `M${at1(edge.x1)} ${at1(edge.y1)} Q${at1(edge.cx)} ${at1(edge.cy)} ${at1(edge.x2)} ${at1(edge.y2)}`,
+          class: 'hex-link-path',
+          'stroke-width': width.toFixed(2),
+        })
+      );
+      // Small terminal dot near the target box so directionality (from -> to) reads cleanly
+      const t = 0.86;
+      const dx = (1 - t) * (1 - t) * edge.x1 + 2 * (1 - t) * t * edge.cx + t * t * edge.x2;
+      const dy = (1 - t) * (1 - t) * edge.y1 + 2 * (1 - t) * t * edge.cy + t * t * edge.y2;
+      grp.append(el('circle', { cx: at1(dx), cy: at1(dy), r: 2.6, class: 'hex-link-dot' }));
+      g.append(grp);
+    }
   }
 
   /** The pieces, the seams between them, and the one outline that holds them all. */
@@ -382,31 +587,13 @@ export class HexScene {
           if (mine) lines.folder += seg(e.from, e.to);
         } else if (p.box.node.id < e.beside.node.id) lines.seam += seg(e.from, e.to);
       }
-      const count = Math.min(3, work.get(n.id) ?? 0);
-      if (count > 0) {
-        const path = el('path', { d: `M${around(p).map((c) => c.map(at1).join(' ')).join('L')}Z`, class: 'hex-round' }) as SVGPathElement;
-        tops.append(path);
-        for (let k = 0; k < count; k++) this.units.push({ unit: unitStone(), path, from: k / count });
-      }
     });
     g.append(walls, tops, el('path', { d: lines.seam, class: 'hex-seam' }), el('path', { d: lines.folder, class: 'hex-seam folder' }), el('path', { d: lines.outline, class: 'hex-outline' }));
   }
 
-  private march(): void {
-    const step = () => {
-      const t = performance.now() / (this.calm ? 24000 : 11000);
-      for (const { unit, path, from } of this.units) {
-        const u = (t + from) % 1;
-        const at = path.getPointAtLength(path.getTotalLength() * u); // around what it works on, again and again
-        unit.setAttribute('transform', `translate(${at.x} ${at.y})`);
-      }
-      this.frame = requestAnimationFrame(step);
-    };
-    step();
-  }
-
-  private drawCell(g: SVGElement, n: HexNode, x: number, y: number, r: number, working: boolean): void {
-    const [fill, opacity] = paint(n);
+  private drawCell(g: SVGElement, n: HexNode, ownerId: string, x: number, y: number, r: number, working: boolean): void {
+    const targetNode = this.heatmapMode === 'recency' ? n : (this.tree.get(ownerId) ?? n);
+    const [fill, opacity] = paint(targetNode, this.heatmapMode, this.levelMetrics);
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
     if (hot || working) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
     const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` });
@@ -440,7 +627,7 @@ export class HexScene {
     const [u, v] = onBoard(b.x, b.box.top + high + 3);
     const [su, sv] = snap(u + b.comb.at[0][0], v + b.comb.at[0][1]);
     const spots = b.comb.at.map((c) => onScreen(su + c[0] - b.comb.at[0][0], sv + c[1] - b.comb.at[0][1]));
-    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
+    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
     const state = stateOf(n);
     const label = cut(n.label, 24);
     const y = Math.max(...spots.map((c) => c[1])) + 29;

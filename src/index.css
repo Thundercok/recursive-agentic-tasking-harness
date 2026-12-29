@@ -216,6 +216,55 @@ button:active:not(:disabled) {
 .hex-mini-map text { font-size: 12px; fill: var(--muted); }
 .hex-mini-map.here text { fill: var(--ink); }
 .hex-here { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+.hex-link-path { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-dasharray: 3 4; stroke-linecap: round; transition: stroke .16s ease, stroke-opacity .16s ease, stroke-width .16s ease; }
+.hex-link-dot { fill: var(--ink); fill-opacity: .22; transition: fill .16s ease, fill-opacity .16s ease; }
+.hex-link.is-dim .hex-link-path { stroke-opacity: .03; }
+.hex-link.is-dim .hex-link-dot { fill-opacity: .04; }
+.hex-link.is-out .hex-link-path { stroke: var(--accent); stroke-opacity: .88; stroke-dasharray: none; }
+.hex-link.is-out .hex-link-dot { fill: var(--accent); fill-opacity: .95; }
+.hex-link.is-in .hex-link-path { stroke: var(--ok); stroke-opacity: .88; stroke-dasharray: none; }
+.hex-link.is-in .hex-link-dot { fill: var(--ok); fill-opacity: .95; }
+
+/* Status-colored live chat pins on HexMap territories */
+.hex-chat-pin { cursor: pointer; outline: none; }
+.hex-chat-pin .hex-pin-core { transition: stroke-width .15s ease, stroke .15s ease; }
+.hex-chat-pin.lit .hex-pin-core, .hex-chat-pin:hover .hex-pin-core { stroke: var(--ink); stroke-width: 2; }
+.hex-chat-pin.lit .hex-pin-halo, .hex-chat-pin:hover .hex-pin-halo { fill-opacity: .46; }
+@keyframes hex-pin-pulse {
+  0%, 100% { opacity: .82; transform: scale(1); }
+  50% { opacity: .16; transform: scale(1.48); }
+}
+.hex-pin-pulse { animation: hex-pin-pulse 2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+
+/* ChatOrbitView -> HexMap live corner mini-map & fanned file hex moons */
+.orbit-minimap-poly { fill: color-mix(in srgb, var(--ink) 6%, transparent); stroke: color-mix(in srgb, var(--ink) 20%, transparent); stroke-width: .9; transition: fill .16s ease, stroke .16s ease, stroke-width .16s ease; cursor: pointer; }
+.orbit-minimap-poly.is-hit { fill: color-mix(in srgb, var(--accent) 34%, transparent); stroke: var(--accent); stroke-width: 1.4; }
+.orbit-minimap-poly.is-hover { fill: color-mix(in srgb, var(--accent) 44%, transparent); stroke: var(--ink); stroke-width: 1.4; }
+.orbit-minimap-label { text-anchor: middle; font-size: 7.8px; font-weight: 500; fill: var(--muted); stroke: none !important; pointer-events: none; }
+.orbit-minimap-label.is-lit { fill: var(--ink); font-weight: 600; }
+.orbit-file-moon { cursor: pointer; outline: none; transition: opacity .15s ease; }
+.orbit-file-moon .orbit-file-moon-hex { transition: stroke .14s ease, stroke-width .14s ease; }
+.orbit-file-moon:hover .orbit-file-moon-hex, .orbit-file-moon:focus-visible .orbit-file-moon-hex { stroke: var(--ink); stroke-width: 1.5; }
+.orbit-file-moon-label { font-size: 10px; font-weight: 500; fill: var(--ink-secondary); paint-order: stroke; stroke: #141413; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+:root[data-theme="light"] .orbit-file-moon-label { stroke: #ECEBE6; }
+.orbit-file-moon:hover .orbit-file-moon-label { fill: var(--ink); }
+
+/* Editorial Saturn-wrap segmented planet rings */
+.orbit-wrap-track { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 2; }
+.orbit-wrap-track.is-back { stroke-opacity: .08; }
+.orbit-wrap-multi-halo { fill: none; stroke: var(--ink); stroke-width: .95; stroke-dasharray: 3 4; }
+.orbit-round-pill { fill: var(--bg-subtle); stroke: var(--border); stroke-width: 1; }
+.orbit-round-pill-text { text-anchor: middle; font-size: 8.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink-secondary); stroke: none !important; }
+@keyframes orbit-ring-attn {
+  0%, 100% { stroke-opacity: .96; }
+  50% { stroke-opacity: .42; }
+}
+.orbit-ring-attn-pulse { animation: orbit-ring-attn 2.1s ease-in-out infinite; }
+@keyframes orbit-dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+.orbit-leading-dot { animation: orbit-dot-breathe 1.6s ease-in-out infinite; }
 
 /* ---- The project as planets and orbits (components/OrbitMap.tsx) ---- */
 .orbit-map text { font-family: inherit; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
@@ -311,7 +360,7 @@ button:active:not(:disabled) {
 .sky-title { font-family: var(--font-serif); font-size: 22px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); line-height: 1.2; }
 .sky-constellation { cursor: pointer; outline: none; transition: opacity .2s ease; }
 .sky-constellation.is-dim { opacity: .28; }
-.sky-line { stroke: #F5F5F2; stroke-opacity: .24; stroke-width: 1; transition: stroke-opacity .2s ease, stroke-width .2s ease, stroke .2s ease; }
+.sky-line { stroke: var(--ink); stroke-opacity: .24; stroke-width: 1; transition: stroke-opacity .2s ease, stroke-width .2s ease, stroke .2s ease; }
 .sky-line.is-lit { stroke: var(--accent); stroke-opacity: .88; stroke-width: 1.4; }
 .sky-bridge { stroke: var(--ink); stroke-opacity: .06; stroke-width: 1; stroke-dasharray: 3 5; pointer-events: none; }
 .sky-bridge.is-lit { stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.2; }

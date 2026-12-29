@@ -172,6 +172,19 @@ import { FileText } from 'lucide-react';
 import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
+import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
+import { ArtifactViewer, type ArtifactViewerRequest } from './ArtifactViewer';
+import { ErrorBoundary } from './ErrorBoundary';
+import { ShortcutsModal } from './ShortcutsModal';
+import { TurnActivityTimeline } from './TurnActivityTimeline';
+import {
+  ComposerMentionPopover,
+  InboxTemplateStrip,
+  extractActiveMentionQuery,
+  type MentionCandidate,
+} from './ComposerMentionPopover';
+import { resolveGlobalShortcut } from '../engine/keyboardShortcuts';
+import { applyTheme, readTheme } from '../engine/look';
 import { MarkdownPreview } from './MarkdownPreview';
 import { ProjectPicker } from './ProjectPicker';
 import { PastChatView } from './PastChatView';
@@ -359,10 +372,16 @@ export function WorkGraphWorkspace({
   // The user's own projects; those RAT only found on the disk are offered when they pick one
   const [justPicked, setJustPicked] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
+  const [previewSample, setPreviewSample] = useState(false);
   const ownLine = useMemo<LineData>(
     () => ({ ...lineData, projects: lineData.projects.filter((p) => p.chosen !== false || justPicked.includes(p.project)) }),
     [justPicked, lineData]
   );
+  const hasRealLiveProjects = useMemo(
+    () => liveAvailable && ownLine.projects.some((p) => p.project !== '_inbox'),
+    [liveAvailable, ownLine.projects]
+  );
+  const effectiveLive = liveAvailable && hasRealLiveProjects && !previewSample;
   const workspace = useMemo(
     () =>
       buildWorkGraphWorkspace({
@@ -371,10 +390,10 @@ export function WorkGraphWorkspace({
         boardPayloads,
         conversations,
         projects,
-        liveAvailable,
+        liveAvailable: effectiveLive,
         overlay,
       }),
-    [ownLine, boardPayloads, conversations, projects, liveAvailable, overlay]
+    [ownLine, boardPayloads, conversations, projects, effectiveLive, overlay]
   );
 
   const effectiveArchiveEntries = useMemo<readonly ArchiveEntryRecord[]>(
@@ -401,6 +420,9 @@ export function WorkGraphWorkspace({
   const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
   const [briefLoadingId, setBriefLoadingId] = useState<string | null>(null);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [artifactViewer, setArtifactViewer] = useState<ArtifactViewerRequest | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
   const everyNode = useMemo(() => workspace.repos.flatMap((r) => r.nodes), [workspace.repos]);
@@ -999,7 +1021,7 @@ export function WorkGraphWorkspace({
     () => workspace.repos.filter((r) => showHiddenRepos || !hiddenRepos.includes(r.repoId)),
     [hiddenRepos, showHiddenRepos, workspace.repos]
   );
-  const showPicker = liveAvailable && (picking || listedRepos.length === 0);
+  const showPicker = liveAvailable && picking;
   const foundProjects = useMemo(() => {
     const listed = new Set(listedRepos.map((r) => r.repoId));
     return lineData.projects
@@ -1224,9 +1246,11 @@ export function WorkGraphWorkspace({
   });
   const [mapFailedFor, setMapFailedFor] = useState<string | null>(null);
   const [mapPlace, setMapPlace] = useState<HexNode | null>(null);
+  const [pickedFilePath, setPickedFilePath] = useState<string | null>(null);
+  const [pickedPartId, setPickedPartId] = useState<string | null>(null);
+  const [hexResetTick, setHexResetTick] = useState(0);
   const [sentFrom, setSentFrom] = useState<Record<string, string>>(readSentFrom);
   const mapOn =
-    liveAvailable &&
     graphView !== 'cards' &&
     !showPicker &&
     !zoomRootId &&
@@ -1237,7 +1261,10 @@ export function WorkGraphWorkspace({
   );
   /** The part, file or function one is in on the map; a chat there is one of the picked steps instead. */
   const mapPart = mapOn && mapPlace && mapPlace.kind !== 'chat' && mapPlace.kind !== 'root' ? mapPlace : null;
-  useEffect(() => setMapPlace(null), [activeRepo.repoId]);
+  useEffect(() => {
+    setMapPlace(null);
+    setPickedFilePath(null);
+  }, [activeRepo.repoId]);
   const beforeFirstTask =
     Boolean(lineData) &&
     activeRepo.repoId !== '_inbox' &&
@@ -1880,12 +1907,74 @@ export function WorkGraphWorkspace({
     return () => window.removeEventListener('mousemove', onMove);
   }, []);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Escape, Cmd/Ctrl+Z undo/redo, 1/2/0 quick answers, arrows, Delete
+  // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Cmd/Ctrl+1/2/3 view switching, Cmd/Ctrl+/ shortcuts, Escape, Cmd/Ctrl+Z undo/redo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+
+      const shortcut = resolveGlobalShortcut(
+        {
+          key: e.key,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          isComposing: e.isComposing,
+        },
+        { inTextInput: Boolean(inInput) }
+      );
+
+      if (shortcut === 'quick_jump') {
         e.preventDefault();
         setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+
+      if (shortcut === 'shortcuts_help') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (shortcut === 'view_chats') {
+        e.preventDefault();
+        setInspectedNodeId(null);
+        setPickedFilePath(null);
+        setPickedPartId(null);
+        if (activeRepo.repoId === '_inbox') {
+          const firstRepo = workspace.repos.find((r) => r.repoId !== '_inbox');
+          if (firstRepo) setActiveRepoId(firstRepo.repoId);
+        }
+        setGraphView('chats');
+        writeLocal(GRAPH_VIEW_KEY, 'chats');
+        return;
+      }
+
+      if (shortcut === 'view_files') {
+        e.preventDefault();
+        setInspectedNodeId(null);
+        setSelectedIds([]);
+        setPickedFilePath(null);
+        setPickedPartId(null);
+        setHexResetTick((n) => n + 1);
+        if (activeRepo.repoId === '_inbox') {
+          const firstRepo = workspace.repos.find((r) => r.repoId !== '_inbox');
+          if (firstRepo) setActiveRepoId(firstRepo.repoId);
+        }
+        setGraphView('files');
+        writeLocal(GRAPH_VIEW_KEY, 'files');
+        return;
+      }
+
+      if (shortcut === 'view_inbox') {
+        e.preventDefault();
+        setInspectedNodeId(null);
+        setActiveRepoId('_inbox');
         return;
       }
 
@@ -1895,13 +1984,6 @@ export function WorkGraphWorkspace({
         return;
       }
 
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable;
-
       if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'q' || e.key === 'Q' || e.key === '`')) {
         e.preventDefault();
         setWheelAnchor(cursorPosRef.current.x || cursorPosRef.current.y ? { ...cursorPosRef.current } : null);
@@ -1910,6 +1992,14 @@ export function WorkGraphWorkspace({
       }
 
       if (e.key === 'Escape') {
+        if (artifactViewer) {
+          setArtifactViewer(null);
+          return;
+        }
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
         if (quickSwitcherOpen) {
           setQuickSwitcherOpen(false);
           return;
@@ -2054,6 +2144,7 @@ export function WorkGraphWorkspace({
     activeCollision,
     activeRepo.nodes,
     activeRepo.repoId,
+    artifactViewer,
     binnedDrawerOpen,
     canvasMenuOpen,
     centerOnNode,
@@ -2063,6 +2154,7 @@ export function WorkGraphWorkspace({
     handleUndo,
     harnessOpen,
     selectedDomainId,
+    shortcutsOpen,
     quickSwitcherOpen,
     inspectedNodeId,
     inspectedShelvedKey,
@@ -2078,6 +2170,7 @@ export function WorkGraphWorkspace({
     validSelectedIds,
     waitingItems,
     wireDrag,
+    workspace.repos,
   ]);
 
   // --- Screen <-> World Coordinate Conversion ---
@@ -3162,12 +3255,15 @@ export function WorkGraphWorkspace({
   const handleForkFromTurn = useCallback(
     (parentNode: WorkNode, turn: RawLogEntry) => {
       const newId = `fork-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-      const forkedNode = buildForkedTurnNode({
-        parentNode,
-        turn,
-        newId,
-        createdOrder: activeRepo.nodes.length + 1,
-      });
+      const forkedNode: WorkNode = {
+        ...buildForkedTurnNode({
+          parentNode,
+          turn,
+          newId,
+          createdOrder: activeRepo.nodes.length + 1,
+        }),
+        openedBy: parentNode.id,
+      };
 
       let explicitPos: NodePosition | undefined;
       if (Object.keys(overlay.positions).length > 0) {
@@ -3297,6 +3393,7 @@ export function WorkGraphWorkspace({
   const showMap = mapOn && !inspectedNode && !inspectedShelvedItem;
   const inboxSkyOn = activeRepo.repoId === '_inbox' && graphView !== 'cards' && !showPicker && !zoomRootId;
   const showInboxSky = inboxSkyOn && !inspectedNode && !inspectedShelvedItem;
+  const cosmicSplitChat = Boolean(inspectedNode) && (mapOn || inboxSkyOn);
   const handleMapFocus = (n: HexNode) => {
     setMapPlace(n);
     setSelectedDomainId(null);
@@ -3428,8 +3525,114 @@ export function WorkGraphWorkspace({
   const handleDockButtonRef = useRef(handleDockButton);
   handleDockButtonRef.current = handleDockButton;
 
+  const activeMention = useMemo(() => extractActiveMentionQuery(promptDraft), [promptDraft]);
+
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (!activeMention) return [];
+    const q = activeMention.query.toLowerCase();
+    const out: MentionCandidate[] = [];
+    const seen = new Set<string>();
+
+    // 1. Attached documents in current inspected chat or active repo
+    const sourceNodes = inspectedNode ? [inspectedNode, ...activeRepo.nodes] : activeRepo.nodes;
+    for (const n of sourceNodes) {
+      if (n.isCollapsedStack) continue;
+      for (const doc of extractAttachedDocs(n.rawLog ?? [], activeRepo.repoId)) {
+        if (seen.has(`doc:${doc.path}`)) continue;
+        seen.add(`doc:${doc.path}`);
+        if (!q || doc.name.toLowerCase().includes(q) || doc.ext.toLowerCase().includes(q)) {
+          out.push({
+            id: `doc:${doc.path}`,
+            kind: 'doc',
+            label: doc.name,
+            value: doc.path,
+            subtitle: doc.ext,
+          });
+        }
+      }
+    }
+
+    // 2. Touched files in active repo
+    for (const n of activeRepo.nodes) {
+      if (n.isCollapsedStack) continue;
+      for (const f of n.files) {
+        if (seen.has(`file:${f.path}`)) continue;
+        seen.add(`file:${f.path}`);
+        if (!q || f.path.toLowerCase().includes(q)) {
+          out.push({
+            id: `file:${f.path}`,
+            kind: 'file',
+            label: f.path,
+            value: f.path,
+            subtitle: 'file',
+          });
+        }
+      }
+    }
+
+    // 3. Active project chats
+    for (const n of activeRepo.nodes) {
+      if (n.isCollapsedStack) continue;
+      if (!q || n.title.toLowerCase().includes(q)) {
+        out.push({
+          id: `chat:${n.id}`,
+          kind: 'chat',
+          label: n.title,
+          value: n.title,
+          subtitle: n.status,
+        });
+      }
+    }
+
+    return out.slice(0, 8);
+  }, [activeMention, activeRepo.nodes, activeRepo.repoId, inspectedNode]);
+
+  const handleSelectMention = useCallback(
+    (candidate: MentionCandidate) => {
+      if (!activeMention) return;
+      const prefix = promptDraft.slice(0, activeMention.startIndex);
+      setPromptDraft(`${prefix}@${candidate.value} `);
+      setMentionIndex(0);
+      promptInputRef.current?.focus();
+    },
+    [activeMention, promptDraft, setPromptDraft]
+  );
+
+  const handleAttachPathToReply = useCallback(
+    (filePath: string) => {
+      const next = promptDraft.trim() ? `${promptDraft.trimEnd()} @${filePath} ` : `@${filePath} `;
+      setPromptDraft(next);
+      promptInputRef.current?.focus();
+      showToast(`Referenced ${filePath.slice(filePath.lastIndexOf('/') + 1)} in composer.`);
+    },
+    [promptDraft, setPromptDraft, showToast]
+  );
+
   const handleDockKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+      if (activeMention && mentionCandidates.length > 0 && !e.nativeEvent.isComposing) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setMentionIndex((idx) => (idx + 1) % mentionCandidates.length);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setMentionIndex((idx) => (idx - 1 + mentionCandidates.length) % mentionCandidates.length);
+          return;
+        }
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          e.preventDefault();
+          const picked = mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)];
+          if (picked) handleSelectMention(picked);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPromptDraft(promptDraft.slice(0, activeMention.startIndex));
+          return;
+        }
+      }
       const suggestions = dockSlashSuggestionsRef.current;
       if (promptDraft.startsWith('/') && suggestions.length > 0 && !e.nativeEvent.isComposing) {
         if (e.key === 'ArrowDown') {
@@ -3475,7 +3678,19 @@ export function WorkGraphWorkspace({
         handleDockButtonRef.current();
       }
     },
-    [confirmingPushKey, dockSlashIndex, handlePinNote, nextSettled, promptDraft, stoppable]
+    [
+      activeMention,
+      confirmingPushKey,
+      dockSlashIndex,
+      handlePinNote,
+      handleSelectMention,
+      mentionCandidates,
+      mentionIndex,
+      nextSettled,
+      promptDraft,
+      setPromptDraft,
+      stoppable,
+    ]
   );
 
   // --- Rail Selection Handlers ---
@@ -4518,6 +4733,22 @@ export function WorkGraphWorkspace({
     [focusOnNode]
   );
 
+  const handleResolveSharedFile = useCallback(
+    (sharedFile: string, chatIds?: string[]) => {
+      const ids = chatIds && chatIds.length >= 2
+        ? chatIds
+        : activeRepo.nodes
+            .filter((n) => !n.isCollapsedStack && n.files.some((f) => f.path === sharedFile))
+            .map((n) => n.id);
+      if (ids.length >= 2) {
+        handleOpenCollision({ fromId: ids[0], toId: ids[1], filePath: sharedFile });
+      } else {
+        setArtifactViewer({ filePath: sharedFile, project: activeRepo.repoId });
+      }
+    },
+    [activeRepo.nodes, activeRepo.repoId, handleOpenCollision]
+  );
+
   const handleQueueCollisionBehind = useCallback(
     (firstNode: WorkNode, queuedNode: WorkNode, filePath: string) => {
       commitOverlay(
@@ -4555,6 +4786,48 @@ export function WorkGraphWorkspace({
       setQuickSwitcherOpen(false);
       setMobileRailOpen(false);
       setCanvasMenuOpen(false);
+
+      if (entry.kind === 'command') {
+        if (entry.commandId === 'view_chats') {
+          setInspectedNodeId(null);
+          if (activeRepo.repoId === '_inbox') {
+            const first = workspace.repos.find((r) => r.repoId !== '_inbox');
+            if (first) setActiveRepoId(first.repoId);
+          }
+          setGraphView('chats');
+          writeLocal(GRAPH_VIEW_KEY, 'chats');
+        } else if (entry.commandId === 'view_files') {
+          setInspectedNodeId(null);
+          setSelectedIds([]);
+          setPickedFilePath(null);
+          setPickedPartId(null);
+          setHexResetTick((n) => n + 1);
+          if (activeRepo.repoId === '_inbox') {
+            const first = workspace.repos.find((r) => r.repoId !== '_inbox');
+            if (first) setActiveRepoId(first.repoId);
+          }
+          setGraphView('files');
+          writeLocal(GRAPH_VIEW_KEY, 'files');
+        } else if (entry.commandId === 'view_inbox') {
+          setInspectedNodeId(null);
+          setActiveRepoId('_inbox');
+        } else if (entry.commandId === 'toggle_theme') {
+          const cur = readTheme(window.localStorage);
+          applyTheme(cur === 'dark' ? 'light' : 'dark');
+        } else if (entry.commandId === 'shortcuts_help') {
+          setShortcutsOpen(true);
+        }
+        return;
+      }
+
+      if (entry.kind === 'artifact' && entry.filePath) {
+        setArtifactViewer({
+          filePath: entry.filePath,
+          displayName: entry.title,
+          project: entry.repoId,
+        });
+        return;
+      }
 
       if (entry.kind === 'repo') {
         setInspectedNodeId(null);
@@ -4613,6 +4886,7 @@ export function WorkGraphWorkspace({
       handleOpenCollision,
       handleSelectDomain,
       layout.bounds,
+      workspace.repos,
     ]
   );
 
@@ -4851,7 +5125,17 @@ export function WorkGraphWorkspace({
           Work Graph
         </span>
         {workspace.source === 'sample' && (
-          <span className="text-[11px] text-[var(--muted)]">Sample</span>
+          hasRealLiveProjects ? (
+            <button
+              type="button"
+              onClick={() => setPreviewSample(false)}
+              className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              Sample · Live
+            </button>
+          ) : (
+            <span className="text-[11px] text-[var(--muted)]">Sample</span>
+          )
         )}
       </div>
 
@@ -5666,7 +5950,7 @@ export function WorkGraphWorkspace({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
-              inspectedNode ? 'invisible' : '' /* the open chat has its own title there */
+              inspectedNode || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
             }`}
           >
             <button
@@ -5682,7 +5966,7 @@ export function WorkGraphWorkspace({
               type="button"
               onClick={() => setZoomRootId(null)}
               title={activeRepoName}
-              className={`hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              className={`hidden min-w-0 max-w-full truncate rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -5706,7 +5990,7 @@ export function WorkGraphWorkspace({
                 </button>
               </span>
             ))}
-            <span className="ml-1 hidden rounded-[6px] bg-[var(--bg)] font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline">
+            <span className={`ml-1 hidden rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline`}>
               {visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
@@ -5747,53 +6031,137 @@ export function WorkGraphWorkspace({
           </div>
 
           {mapOn && (
-            <div className={showMap ? undefined : 'hidden'}>
+            <div
+              onPointerDown={showMap ? (e) => e.stopPropagation() : undefined}
+              className={
+                showMap
+                  ? 'cursor-default'
+                  : cosmicSplitChat
+                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
+                    : 'hidden'
+              }
+            >
               {graphView === 'files' ? (
-                <HexMap
-                  key={`hex-${activeRepo.repoId}`}
-                  project={activeRepo.repoId}
-                  version={lineData}
-                  chats={mapChats}
-                  sentFrom={sentFrom}
-                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                  room={mapRoom}
-                  onFocus={handleMapFocus}
-                  onPick={handleMapPick}
-                  onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
-                />
+                <ErrorBoundary compact scopeLabel="Files HexMap">
+                  <HexMap
+                    key={`hex-${activeRepo.repoId}`}
+                    project={activeRepo.repoId}
+                    version={lineData}
+                    chats={mapChats}
+                    sentFrom={sentFrom}
+                    pickedChatId={pickedFilePath || pickedPartId ? null : validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                    pickedFilePath={pickedFilePath}
+                    pickedPartId={pickedPartId}
+                    resetTick={hexResetTick}
+                    liveAvailable={effectiveLive}
+                    room={mapRoom}
+                    onFocus={handleMapFocus}
+                    onPick={handleMapPick}
+                    onOpenChat={(chatId, pastKey) => {
+                      if (pastKey) return openPastChat(pastKey);
+                      setSelectedIds([chatId]);
+                      setInspectedNodeId(chatId);
+                    }}
+                    onPreviewFile={(filePath) =>
+                      setArtifactViewer({ filePath, project: activeRepo.repoId })
+                    }
+                    onResolveConflict={(filePath) => handleResolveSharedFile(filePath)}
+                    onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
+                  />
+                </ErrorBoundary>
               ) : (
-                <ChatOrbitView
-                  key={`chatorbit-${activeRepo.repoId}`}
-                  project={activeRepo.repoId}
-                  chats={mapChats}
-                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                  room={mapRoom}
-                  onOpenChat={(chatId, pastKey) => {
-                    if (pastKey) return openPastChat(pastKey);
-                    setSelectedIds([chatId]);
-                    setInspectedNodeId(chatId);
-                  }}
-                  onOpenFiles={() => {
-                    setGraphView('files');
-                    writeLocal(GRAPH_VIEW_KEY, 'files');
-                  }}
-                />
+                <ErrorBoundary compact scopeLabel="Chats Orbit">
+                  <ChatOrbitView
+                    key={`chatorbit-${activeRepo.repoId}`}
+                    project={activeRepo.repoId}
+                    version={lineData}
+                    chats={mapChats}
+                    pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                    liveAvailable={effectiveLive}
+                    room={mapRoom}
+                    dimmed={cosmicSplitChat}
+                    onOpenChat={(chatId, pastKey) => {
+                      if (pastKey) return openPastChat(pastKey);
+                      setSelectedIds([chatId]);
+                      setInspectedNodeId(chatId);
+                    }}
+                    onOpenFiles={() => {
+                      setSelectedIds([]);
+                      setPickedFilePath(null);
+                      setPickedPartId(null);
+                      setHexResetTick((n) => n + 1);
+                      setGraphView('files');
+                      writeLocal(GRAPH_VIEW_KEY, 'files');
+                    }}
+                    onOpenTerritory={(partId) => {
+                      setSelectedIds([]);
+                      setPickedFilePath(null);
+                      setPickedPartId(partId);
+                      setGraphView('files');
+                      writeLocal(GRAPH_VIEW_KEY, 'files');
+                    }}
+                    onOpenFile={(filePath, partId) => {
+                      setSelectedIds([]);
+                      setPickedFilePath(filePath);
+                      setPickedPartId(partId ?? null);
+                      setGraphView('files');
+                      writeLocal(GRAPH_VIEW_KEY, 'files');
+                    }}
+                    onPreviewFile={(filePath, ownerNode) => {
+                      setArtifactViewer({
+                        filePath,
+                        project: activeRepo.repoId,
+                        diffText: ownerNode.diff || loadedLogs[ownerNode.id]?.latestDiff,
+                      });
+                    }}
+                    onForkChat={(target) => {
+                      const seedTurn: RawLogEntry = {
+                        id: `fork-seed-${target.id}`,
+                        role: 'assistant',
+                        agent: target.agent,
+                        content: target.summary || target.title,
+                      };
+                      handleForkFromTurn(target, seedTurn);
+                    }}
+                    onStopChat={onStopTurn ? (target) => onStopTurn(target.id) : undefined}
+                    onResolveConflict={(filePath) => handleResolveSharedFile(filePath)}
+                  />
+                </ErrorBoundary>
               )}
             </div>
           )}
 
           {inboxSkyOn && (
-            <div className={showInboxSky ? undefined : 'hidden'}>
-              <InboxConstellation
-                chats={mapChats}
-                pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                room={mapRoom}
-                onOpenChat={(chatId, pastKey) => {
-                  if (pastKey) return openPastChat(pastKey);
-                  setSelectedIds([chatId]);
-                  setInspectedNodeId(chatId);
-                }}
-              />
+            <div
+              onPointerDown={showInboxSky ? (e) => e.stopPropagation() : undefined}
+              className={
+                showInboxSky
+                  ? 'cursor-default'
+                  : cosmicSplitChat
+                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
+                    : 'hidden'
+              }
+            >
+              <ErrorBoundary compact scopeLabel="Inbox Constellation">
+                <InboxConstellation
+                  chats={mapChats}
+                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                  room={mapRoom}
+                  dimmed={cosmicSplitChat}
+                  onOpenChat={(chatId, pastKey) => {
+                    if (pastKey) return openPastChat(pastKey);
+                    setSelectedIds([chatId]);
+                    setInspectedNodeId(chatId);
+                  }}
+                  onPreviewArtifact={(filePath, _chatId, diffText) =>
+                    setArtifactViewer({
+                      filePath,
+                      project: activeRepo.repoId,
+                      diffText,
+                    })
+                  }
+                />
+              </ErrorBoundary>
             </div>
           )}
 
@@ -5811,12 +6179,18 @@ export function WorkGraphWorkspace({
               found={foundProjects}
               onPicked={(project) => {
                 setJustPicked((prev) => [...prev, project]);
+                setPreviewSample(false);
                 toggleHideRepo(project, false);
                 setOpenWhenListed(project);
                 setPicking(false);
                 onRefresh();
               }}
               onCancel={listedRepos.length > 0 ? () => setPicking(false) : undefined}
+              onPreviewSample={() => {
+                setPreviewSample(true);
+                setPicking(false);
+                setActiveRepoId('rat');
+              }}
             />
           )}
 
@@ -5855,6 +6229,10 @@ export function WorkGraphWorkspace({
                   aria-selected={graphView === 'files'}
                   data-testid="mode-files-hex-btn"
                   onClick={() => {
+                    setSelectedIds([]);
+                    setPickedFilePath(null);
+                    setPickedPartId(null);
+                    setHexResetTick((n) => n + 1);
                     setGraphView('files');
                     writeLocal(GRAPH_VIEW_KEY, 'files');
                   }}
@@ -5884,7 +6262,7 @@ export function WorkGraphWorkspace({
                 CLI
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-              {!showMap && !showInboxSky && (
+              {!showMap && !showInboxSky && !cosmicSplitChat && (
                 <>
               <button
                 type="button"
@@ -5942,22 +6320,20 @@ export function WorkGraphWorkspace({
                 aria-label="Canvas options"
                 className="absolute top-full right-0 mt-1.5 z-40 w-[212px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] py-1 shadow-[0_6px_20px_rgba(20,20,19,0.1)] text-[12.5px] text-[var(--ink-secondary)]"
               >
-                {liveAvailable && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="canvas-view-toggle"
-                    onClick={() => {
-                      const next = graphView === 'cards' ? 'chats' : 'cards';
-                      setGraphView(next);
-                      writeLocal(GRAPH_VIEW_KEY, next);
-                      setCanvasMenuOpen(false);
-                    }}
-                    className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    {graphView === 'cards' ? 'Show the map' : 'Show steps as cards'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-view-toggle"
+                  onClick={() => {
+                    const next = graphView === 'cards' ? 'chats' : 'cards';
+                    setGraphView(next);
+                    writeLocal(GRAPH_VIEW_KEY, next);
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  {graphView === 'cards' ? 'Show the cosmic map' : 'Show steps as cards'}
+                </button>
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -6128,7 +6504,7 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) */}
+          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) — hidden in cosmic split chat */}
           <div
             ref={worldLayerRef}
             data-testid="work-graph-world-layer"
@@ -6137,6 +6513,8 @@ export function WorkGraphWorkspace({
               transformOrigin: '0 0',
             }}
             className={`pointer-events-none absolute top-0 left-0 will-change-transform ${
+              cosmicSplitChat ? 'hidden' : ''
+            } ${
               cameraAnimating
                 ? 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                 : ''
@@ -7096,8 +7474,25 @@ export function WorkGraphWorkspace({
 
               {dryNotice}
 
-              {/* Single Prompt Textarea + Agent Toggle + Send */}
-              <div className="flex items-end gap-2">
+              {activeRepo.repoId === '_inbox' && !promptDraft.trim() ? (
+                <InboxTemplateStrip
+                  onApplyTemplate={(tpl) => {
+                    setPromptDraft(tpl);
+                    promptInputRef.current?.focus();
+                  }}
+                />
+              ) : null}
+
+              {/* Single Prompt Textarea + @Mention Autocomplete + Agent Toggle + Send */}
+              <div className="relative flex items-end gap-2">
+                {activeMention && mentionCandidates.length > 0 ? (
+                  <ComposerMentionPopover
+                    query={activeMention.query}
+                    candidates={mentionCandidates}
+                    selectedIndex={Math.min(mentionIndex, mentionCandidates.length - 1)}
+                    onSelect={handleSelectMention}
+                  />
+                ) : null}
                 <input
                   ref={dockImageInputRef}
                   type="file"
@@ -7518,17 +7913,25 @@ export function WorkGraphWorkspace({
                                 {attachedFiles.length > 0 && (
                                   <div className="flex flex-wrap justify-end gap-1.5">
                                     {attachedFiles.map((af) => (
-                                      <div
+                                      <button
                                         key={af.path}
-                                        title={af.path}
-                                        className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)]"
+                                        type="button"
+                                        title={`Preview ${af.path}`}
+                                        onClick={() =>
+                                          setArtifactViewer({
+                                            filePath: af.path,
+                                            displayName: af.name,
+                                            project: activeRepo.repoId,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--ink)] cursor-pointer transition-colors"
                                       >
                                         <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                                         <span className="max-w-[200px] truncate">{af.name}</span>
                                         <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[9px] text-[var(--muted)]">
                                           {af.ext}
                                         </span>
-                                      </div>
+                                      </button>
                                     ))}
                                   </div>
                                 )}
@@ -7625,6 +8028,24 @@ export function WorkGraphWorkspace({
                                 )}
                               </div>
                               {entry.content && <MarkdownPreview content={entry.content} />}
+                              {(diffLines > 0 || entry.checkPassed !== undefined) ? (
+                                <TurnActivityTimeline
+                                  entry={entry}
+                                  files={inspectedNode.files.map((f) => f.path)}
+                                  isRunning={
+                                    inspectedNode.status === 'running' &&
+                                    entry.id === messages[messages.length - 1]?.id
+                                  }
+                                  onStop={onStopTurn ? () => onStopTurn(inspectedNode.id) : undefined}
+                                  onPreviewFile={(filePath, diffText) =>
+                                    setArtifactViewer({
+                                      filePath,
+                                      project: activeRepo.repoId,
+                                      diffText: diffText || entry.diff || effectiveDiff,
+                                    })
+                                  }
+                                />
+                              ) : null}
                               {(() => {
                                 const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
                                 if (proposed.length === 0) return null;
@@ -7698,132 +8119,206 @@ export function WorkGraphWorkspace({
             </div>
           </div>
 
-          {/* Floating Vitals & Related Chats chip under the enlarged REAL live graph node card */}
+          {/* Unified Cosmic Right Pane (Planet/Star Identity · Artifacts & Files · Vitals · Recursive Lineage) */}
           {canvasSize.width >= 768 && (
-            <div
-              data-testid="chat-right-focus-panel"
-              onPointerDown={(e) => e.stopPropagation()}
-              style={{
-                top: `${deepChatStage.panelTop}px`,
-                right: `${deepChatStage.rightInset}px`,
-                width: `${DEEP_CHAT_CARD_W}px`,
-                maxHeight: `calc(100vh - ${deepChatStage.panelTop + 20}px)`,
-              }}
-              className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
-            >
-              {/* Compact floating card — shrink-wraps around content (no empty white column) */}
-              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)]">
-                {/* Vitals */}
-                <section className="pb-3">
-                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
-                    Vitals
-                  </div>
-                  {loadedLogs[inspectedNode.id]?.health ? (
-                    <ChatHealthBars
-                      health={loadedLogs[inspectedNode.id].health!}
-                      busy={assistBusy === 'handoff'}
-                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
-                    />
-                  ) : (
-                    <p className="text-[11.5px] text-[var(--muted)]">
-                      No vitals recorded yet.
-                    </p>
-                  )}
-                  {renderCheckpoint(inspectedNode)}
-                </section>
+            cosmicSplitChat ? (() => {
+              const cached = loadedLogs[inspectedNode.id];
+              const messages = chatMessages(inspectedNode, cached?.messages ?? [], keptTurns[inspectedNode.id]);
+              const effectiveDiff = inspectedNode.diff || cached?.latestDiff;
+              const linkedIds = new Set([
+                inspectedNode.id,
+                ...adjacentNodes.parents.map((n) => n.id),
+                ...adjacentNodes.children.map((n) => n.id),
+              ]);
+              const siblings =
+                activeRepo.repoId === '_inbox'
+                  ? []
+                  : (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
+                      .filter((n) => !linkedIds.has(n.id))
+                      .slice(0, 6);
+              return (
+                <CosmicChatInspectorRail
+                  node={inspectedNode}
+                  repoId={activeRepo.repoId}
+                  repoLabel={activeRepoName}
+                  messages={messages}
+                  effectiveDiff={effectiveDiff}
+                  health={cached?.health ?? null}
+                  handoffBusy={assistBusy === 'handoff'}
+                  onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                  checkpointSlot={renderCheckpoint(inspectedNode)}
+                  parents={adjacentNodes.parents}
+                  childrenNodes={adjacentNodes.children}
+                  siblings={siblings}
+                  onJumpToNode={handleJumpToAdjacentNode}
+                  getHoverProps={readOnRest}
+                  onOpenFileInMap={
+                    activeRepo.repoId !== '_inbox'
+                      ? (filePath) => {
+                          setInspectedNodeId(null);
+                          setSplitDrafts(null);
+                          setPickedFilePath(filePath);
+                          setGraphView('files');
+                          writeLocal(GRAPH_VIEW_KEY, 'files');
+                        }
+                      : undefined
+                  }
+                  onPreviewFile={(filePath, diffText) =>
+                    setArtifactViewer({
+                      filePath,
+                      project: activeRepo.repoId,
+                      diffText: diffText || effectiveDiff,
+                    })
+                  }
+                  onAttachToReply={handleAttachPathToReply}
+                  onResolveConflict={(sharedFile) => handleResolveSharedFile(sharedFile)}
+                  onOpenFilesMap={
+                    activeRepo.repoId !== '_inbox'
+                      ? () => {
+                          setInspectedNodeId(null);
+                          setSplitDrafts(null);
+                          setPickedFilePath(null);
+                          setGraphView('files');
+                          writeLocal(GRAPH_VIEW_KEY, 'files');
+                        }
+                      : undefined
+                  }
+                  onForkSubchat={() => {
+                    const lastTurn: RawLogEntry =
+                      messages[messages.length - 1] ?? {
+                        id: `seed-${inspectedNode.id}`,
+                        role: 'assistant',
+                        agent: inspectedNode.agent,
+                        content: inspectedNode.summary || inspectedNode.title,
+                      };
+                    handleForkFromTurn(inspectedNode, lastTurn);
+                  }}
+                  widthPx={DEEP_CHAT_CARD_W}
+                  rightInsetPx={deepChatStage.rightInset}
+                />
+              );
+            })() : (
+              <div
+                data-testid="chat-right-focus-panel"
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  top: `${deepChatStage.panelTop}px`,
+                  right: `${deepChatStage.rightInset}px`,
+                  width: `${DEEP_CHAT_CARD_W}px`,
+                  maxHeight: `calc(100vh - ${deepChatStage.panelTop + 20}px)`,
+                }}
+                className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
+              >
+                <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)]">
+                  <section className="pb-3">
+                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                      Vitals
+                    </div>
+                    {loadedLogs[inspectedNode.id]?.health ? (
+                      <ChatHealthBars
+                        health={loadedLogs[inspectedNode.id].health!}
+                        busy={assistBusy === 'handoff'}
+                        onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                      />
+                    ) : (
+                      <p className="text-[11.5px] text-[var(--muted)]">
+                        No vitals recorded yet.
+                      </p>
+                    )}
+                    {renderCheckpoint(inspectedNode)}
+                  </section>
 
-                {/* Related chats (direct lineage + sibling chats in same plate for fast in-chat navigation) */}
-                <section className="pt-3">
-                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
-                    Related chats
-                  </div>
-                  {(() => {
-                    const linkedIds = new Set([
-                      inspectedNode.id,
-                      ...adjacentNodes.parents.map((n) => n.id),
-                      ...adjacentNodes.children.map((n) => n.id),
-                    ]);
-                    // Chats of one repo have the repo in common; those in the Inbox have nothing
-                    const siblings =
-                      activeRepo.repoId === '_inbox'
-                        ? []
-                        : (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
-                            .filter((n) => !linkedIds.has(n.id))
-                            .slice(0, 6);
-                    if (
-                      adjacentNodes.parents.length === 0 &&
-                      adjacentNodes.children.length === 0 &&
-                      siblings.length === 0
-                    ) {
-                      return <p className="text-[11.5px] text-[var(--muted)]">No related chats.</p>;
-                    }
-                    return (
-                      <div className="space-y-1">
-                        {adjacentNodes.parents.map((p) => (
-                          <button
-                            key={`side-parent-${p.id}`}
-                            type="button"
-                            {...readOnRest(p)}
-                            onClick={() => handleJumpToAdjacentNode(p)}
-                            className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                          >
-                            <span className="font-mono text-[10.5px] text-[var(--muted)]">←</span>
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: statusDotColor(p.status) }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{p.title}</span>
-                          </button>
-                        ))}
-                        {adjacentNodes.children.map((c) => (
-                          <button
-                            key={`side-child-${c.id}`}
-                            type="button"
-                            {...readOnRest(c)}
-                            onClick={() => handleJumpToAdjacentNode(c)}
-                            className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                          >
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: statusDotColor(c.status) }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                            <span className="font-mono text-[10.5px] text-[var(--muted)]">→</span>
-                          </button>
-                        ))}
-                        {siblings.length > 0 && (
-                          <div className={adjacentNodes.parents.length + adjacentNodes.children.length > 0 ? 'mt-2 border-t border-[var(--border)]/60 pt-2 space-y-0.5' : 'space-y-0.5'}>
-                            {adjacentNodes.parents.length + adjacentNodes.children.length > 0 && (
-                              <div className="mb-1 px-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--muted)]">
-                                Same plate
-                              </div>
-                            )}
-                            {siblings.map((s) => (
-                              <button
-                                key={`side-sibling-${s.id}`}
-                                type="button"
-                                {...readOnRest(s)}
-                                onClick={() => handleJumpToAdjacentNode(s)}
-                                className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                              >
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                  style={{ backgroundColor: statusDotColor(s.status) }}
-                                />
-                                <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                                <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
-                                  {formatShortAge(s.updatedMinutesAgo)}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </section>
+                  <section className="pt-3">
+                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                      Related chats
+                    </div>
+                    {(() => {
+                      const linkedIds = new Set([
+                        inspectedNode.id,
+                        ...adjacentNodes.parents.map((n) => n.id),
+                        ...adjacentNodes.children.map((n) => n.id),
+                      ]);
+                      const siblings =
+                        activeRepo.repoId === '_inbox'
+                          ? []
+                          : (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
+                              .filter((n) => !linkedIds.has(n.id))
+                              .slice(0, 6);
+                      if (
+                        adjacentNodes.parents.length === 0 &&
+                        adjacentNodes.children.length === 0 &&
+                        siblings.length === 0
+                      ) {
+                        return <p className="text-[11.5px] text-[var(--muted)]">No related chats.</p>;
+                      }
+                      return (
+                        <div className="space-y-1">
+                          {adjacentNodes.parents.map((p) => (
+                            <button
+                              key={`side-parent-${p.id}`}
+                              type="button"
+                              {...readOnRest(p)}
+                              onClick={() => handleJumpToAdjacentNode(p)}
+                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                            >
+                              <span className="font-mono text-[10.5px] text-[var(--muted)]">←</span>
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: statusDotColor(p.status) }}
+                              />
+                              <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                            </button>
+                          ))}
+                          {adjacentNodes.children.map((c) => (
+                            <button
+                              key={`side-child-${c.id}`}
+                              type="button"
+                              {...readOnRest(c)}
+                              onClick={() => handleJumpToAdjacentNode(c)}
+                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                            >
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: statusDotColor(c.status) }}
+                              />
+                              <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                              <span className="font-mono text-[10.5px] text-[var(--muted)]">→</span>
+                            </button>
+                          ))}
+                          {siblings.length > 0 && (
+                            <div className={adjacentNodes.parents.length + adjacentNodes.children.length > 0 ? 'mt-2 border-t border-[var(--border)]/60 pt-2 space-y-0.5' : 'space-y-0.5'}>
+                              {adjacentNodes.parents.length + adjacentNodes.children.length > 0 && (
+                                <div className="mb-1 px-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                                  Same plate
+                                </div>
+                              )}
+                              {siblings.map((s) => (
+                                <button
+                                  key={`side-sibling-${s.id}`}
+                                  type="button"
+                                  {...readOnRest(s)}
+                                  onClick={() => handleJumpToAdjacentNode(s)}
+                                  className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                                >
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: statusDotColor(s.status) }}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                                  <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+                                    {formatShortAge(s.updatedMinutesAgo)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </section>
+                </div>
               </div>
-            </div>
+            )
           )}
 
         </aside>
@@ -7997,6 +8492,19 @@ export function WorkGraphWorkspace({
         onSelect={handleSelectQuickJump}
         onClose={() => setQuickSwitcherOpen(false)}
       />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {artifactViewer ? (
+        <ErrorBoundary compact scopeLabel="Artifact Viewer" onReset={() => setArtifactViewer(null)}>
+          <ArtifactViewer
+            request={artifactViewer}
+            liveAvailable={effectiveLive}
+            onClose={() => setArtifactViewer(null)}
+            onAttachToReply={handleAttachPathToReply}
+          />
+        </ErrorBoundary>
+      ) : null}
 
       <CliControlDrawer
         open={cliDrawerOpen}

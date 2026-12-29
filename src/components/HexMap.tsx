@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile, type RepoGraphPayload } from '../engine/hexMap';
+import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
+import { getSampleFileInsides } from '../engine/sampleRepoGraph';
+import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
 import type { WorkNode } from '../engine/workGraph';
-import { HexScene, warmth, type Room } from './hexScene';
+import { HexScene, warmth, type HexHeatmapMode, type HexHoverInfo, type Room } from './hexScene';
 
 interface HexMapProps {
   project: string;
@@ -12,71 +15,106 @@ interface HexMapProps {
   /** Chat id -> the part it was sent from, until its files say where it belongs. */
   sentFrom: Readonly<Record<string, string>>;
   pickedChatId: string | null;
+  /** Optional file path to zoom straight into (e.g. clicked from a chat's Artifacts & Files list or file moon). */
+  pickedFilePath?: string | null;
+  /** Optional territory part id to zoom straight into (e.g. clicked from ChatOrbitView's corner mini-map). */
+  pickedPartId?: string | null;
+  /** Incrementing this counter returns HexMap to the root territory overview. */
+  resetTick?: number;
+  /** When false, falls back directly to deterministic stub RepoGraph data without erroring. */
+  liveAvailable?: boolean;
   room: Room;
   onFocus: (node: HexNode) => void;
   onPick: (node: HexNode) => void;
+  /** Clicking a status-colored live chat pin on a territory jumps straight to that chat. */
+  onOpenChat?: (chatId: string, pastKey?: string) => void;
+  /** Opens a file directly in the slide-over Artifact Viewer. */
+  onPreviewFile?: (filePath: string) => void;
+  /** Opens shared-file conflict resolver when clicking a conflict indicator. */
+  onResolveConflict?: (filePath: string) => void;
   /** Whether there is a map to show: a folder without files has none. */
   onReady: (ready: boolean) => void;
 }
 
-/** Kept between visits, so that a project opens at once. */
-const graphs = new Map<string, RepoGraphPayload>();
+/** Kept between visits, so that file symbols open at once. */
 const insides = new Map<string, Record<string, readonly InsideFile[]>>();
-const asked = new Set<string>();
 
-export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, onFocus, onPick, onReady }: HexMapProps) {
+export function HexMap({
+  project,
+  version,
+  chats,
+  sentFrom,
+  pickedChatId,
+  pickedFilePath = null,
+  pickedPartId = null,
+  resetTick = 0,
+  liveAvailable = true,
+  room,
+  onFocus,
+  onPick,
+  onOpenChat,
+  onPreviewFile,
+  onResolveConflict,
+  onReady,
+}: HexMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const sceneRef = useRef<HexScene | null>(null);
-  const [graph, setGraph] = useState<RepoGraphPayload | null>(() => graphs.get(project) ?? null);
+  const graph = useProjectRepoGraph({
+    project,
+    version,
+    chats,
+    liveAvailable,
+    explain: true,
+    onReady,
+  });
   const [files, setFiles] = useState<Record<string, readonly InsideFile[]>>(() => insides.get(project) ?? {});
   const [focus, setFocus] = useState(ROOT);
-  const calls = useRef({ onFocus, onPick, onReady });
-  calls.current = { onFocus, onPick, onReady };
-
-  useEffect(() => {
-    let gone = false;
-    const url = `/api/rat/repo-graph?project=${encodeURIComponent(project)}`;
-    const read = async (): Promise<RepoGraphPayload | null> => {
-      const res = await apiFetch(url);
-      return res.ok ? ((await res.json()) as RepoGraphPayload) : null;
-    };
-    void (async () => {
-      try {
-        const got = await read();
-        if (gone) return;
-        const usable = Boolean(got?.available && got.parts?.some((p) => p.files.length > 0));
-        if (!usable) {
-          if (!graphs.has(project)) calls.current.onReady(false);
-          return;
-        }
-        graphs.set(project, got!);
-        setGraph(got);
-        calls.current.onReady(true);
-        if (got!.explained || asked.has(project)) return;
-        asked.add(project); // once for each project: the answer is kept beside the chats
-        const said = await apiFetch('/api/rat/repo-graph/explain', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ project, language: navigator.language || 'en' }),
-        });
-        const again = said.ok ? await read() : null;
-        if (again?.available) {
-          graphs.set(project, again);
-          if (!gone) setGraph(again);
-        }
-      } catch {
-        if (!gone && !graphs.has(project)) calls.current.onReady(false);
-      }
-    })();
-    return () => {
-      gone = true;
-    };
-  }, [project, version]);
+  const [hoverInfo, setHoverInfo] = useState<HexHoverInfo | null>(null);
+  const [heatmapMode, setHeatmapMode] = useState<HexHeatmapMode>('recency');
+  const calls = useRef({ onFocus, onPick, onOpenChat, onReady });
+  calls.current = { onFocus, onPick, onOpenChat, onReady };
 
   const tree = useMemo<HexTree>(
     () => (graph ? buildHexTree(graph, files, chats, sentFrom, Date.now() / 1000) : new Map()),
     [chats, files, graph, sentFrom]
   );
+
+  // Compute real line churn per file and territory for the Churn heatmap mode
+  const churnById = useMemo(() => {
+    const out = new Map<string, number>();
+    const partOfFile = new Map<string, string>();
+    for (const p of graph?.parts ?? []) {
+      const pid = p.id ? `part:${p.id}` : ROOT;
+      for (const [fp] of p.files) partOfFile.set(fp, pid);
+    }
+    for (const { node } of chats) {
+      for (const f of node.files ?? []) {
+        const delta = Math.max(1, (f.added ?? 0) + (f.removed ?? 0));
+        const fid = `file:${f.path}`;
+        out.set(fid, (out.get(fid) ?? 0) + delta);
+        const pid = partOfFile.get(f.path);
+        if (pid) out.set(pid, (out.get(pid) ?? 0) + delta);
+      }
+    }
+    return out;
+  }, [chats, graph]);
+
+  // Shared-file conflicts across active chats
+  const conflicts = useMemo(() => {
+    const owners = new Map<string, number>();
+    for (const { node } of chats) {
+      if (!['running', 'queued', 'needs_you', 'red'].includes(node.status)) continue;
+      const seen = new Set<string>();
+      for (const f of node.files ?? []) {
+        if (!f.path || seen.has(f.path)) continue;
+        seen.add(f.path);
+        owners.set(f.path, (owners.get(f.path) ?? 0) + 1);
+      }
+    }
+    return [...owners.entries()]
+      .filter(([, count]) => count >= 2)
+      .map(([filePath, count]) => ({ filePath, count }));
+  }, [chats]);
 
   useEffect(() => {
     const scene = new HexScene(
@@ -84,9 +122,14 @@ export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, 
       {
         onFocus: (n) => {
           setFocus(n.id);
+          setHoverInfo(null);
           calls.current.onFocus(n);
         },
         onPick: (n) => calls.current.onPick(n),
+        onOpenChat: (chatId, pastKey) => {
+          if (calls.current.onOpenChat) calls.current.onOpenChat(chatId, pastKey);
+        },
+        onHover: (info) => setHoverInfo(info),
       },
       room
     );
@@ -100,13 +143,33 @@ export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, 
   }, [project]);
 
   useEffect(() => {
-    if (tree.size > 0) sceneRef.current?.update(tree);
-  }, [tree]);
-  useEffect(() => {
-    if (pickedChatId) sceneRef.current?.reveal(`chat:${pickedChatId}`);
-  }, [pickedChatId]);
+    if (tree.size > 0) sceneRef.current?.update(tree, graph?.links ?? []);
+  }, [graph?.links, tree]);
 
-  // What is inside a file is read when somebody goes into it
+  useEffect(() => {
+    sceneRef.current?.setHeatmap(heatmapMode, churnById);
+  }, [churnById, heatmapMode]);
+  useEffect(() => {
+    if (tree.size === 0) return;
+    if (pickedFilePath) {
+      sceneRef.current?.reveal(`file:${pickedFilePath}`);
+    } else if (pickedPartId) {
+      const partNodeId = pickedPartId.startsWith('part:') ? pickedPartId : `part:${pickedPartId}`;
+      if (tree.has(partNodeId)) {
+        void sceneRef.current?.go(partNodeId);
+      }
+    } else if (pickedChatId) {
+      sceneRef.current?.reveal(`chat:${pickedChatId}`);
+    }
+  }, [pickedChatId, pickedFilePath, pickedPartId, tree]);
+
+  useEffect(() => {
+    if (resetTick > 0 && tree.size > 0) {
+      void sceneRef.current?.go(ROOT);
+    }
+  }, [resetTick, tree]);
+
+  // What is inside a file is read when somebody goes into it (falling back to stub symbols offline)
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
   const deep = path.length > 1;
   useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0) }), [deep, room]);
@@ -114,24 +177,43 @@ export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, 
   useEffect(() => {
     if (!file || files[file]) return;
     let gone = false;
+    const applyStubInsides = () => {
+      const stub = getSampleFileInsides(project, file);
+      setFiles((prev) => {
+        const next = { ...prev, [file]: stub };
+        insides.set(project, next);
+        return next;
+      });
+    };
+    if (!liveAvailable) {
+      applyStubInsides();
+      return () => {
+        gone = true;
+      };
+    }
     void apiFetch(`/api/rat/repo-graph?project=${encodeURIComponent(project)}&file=${encodeURIComponent(file)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { inside?: InsideFile[] } | null) => {
         if (gone) return;
+        const resolved = data?.inside && data.inside.length > 0 ? data.inside : getSampleFileInsides(project, file);
         setFiles((prev) => {
-          const next = { ...prev, [file]: data?.inside ?? [] };
+          const next = { ...prev, [file]: resolved };
           insides.set(project, next);
           return next;
         });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!gone) applyStubInsides();
+      });
     return () => {
       gone = true;
     };
-  }, [file, files, project]);
+  }, [file, files, liveAvailable, project]);
+
+  const totalLinks = graph?.links?.length ?? 0;
 
   return (
-    <div className="hex-map absolute inset-0 z-10 bg-[var(--bg)]" data-testid="hex-map">
+    <div className="hex-map cosmic-canvas absolute inset-0 z-10" data-testid="hex-map">
       <svg ref={svgRef} className="absolute inset-0 h-full w-full touch-none" role="img" aria-label={`Map of ${project}`}>
         <defs>
           <radialGradient id="hex-glow">
@@ -141,6 +223,145 @@ export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, 
         </defs>
       </svg>
       <HexTrail tree={tree} path={path} left={room.left} onGo={(id) => void sceneRef.current?.go(id)} />
+
+      {/* Live readout for hovered chat pin, static import dependencies, or full territory description */}
+      {hoverInfo?.isChatPin ? (
+        <div
+          data-testid="hex-chat-pin-readout"
+          style={{ left: room.left, bottom: room.bottom + 14 }}
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: hoverInfo.chatColor ?? 'var(--ink)' }}
+            />
+            <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+            <span style={{ color: hoverInfo.chatColor }}>{hoverInfo.chatStatus || 'chat'}</span>
+            <span aria-hidden="true">·</span>
+            <span>Click pin to open chat</span>
+          </div>
+        </div>
+      ) : hoverInfo && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0 || hoverInfo.node.about) ? (
+        <div
+          data-testid="hex-link-readout"
+          style={{ left: room.left, bottom: room.bottom + 14 }}
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/90 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
+            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+              {hoverInfo.node.kind === 'part' && hoverInfo.node.inside > 0 ? `${hoverInfo.node.inside} items` : ''}
+              {hoverInfo.node.kind === 'part' && hoverInfo.node.inside > 0 && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0) ? ' · ' : ''}
+              {hoverInfo.outgoing.length > 0 ? `${hoverInfo.outgoing.length} out` : ''}
+              {hoverInfo.outgoing.length > 0 && hoverInfo.incoming.length > 0 ? ' · ' : ''}
+              {hoverInfo.incoming.length > 0 ? `${hoverInfo.incoming.length} in` : ''}
+            </span>
+          </div>
+          {hoverInfo.node.about && (
+            <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-secondary)]">
+              {hoverInfo.node.about}
+            </p>
+          )}
+          {hoverInfo.outgoing.length > 0 && (
+            <div className="mt-1 truncate text-[11px] text-[var(--ink-secondary)]">
+              <span className="font-mono text-[10px] text-[var(--accent)]">Imports → </span>
+              {hoverInfo.outgoing.slice(0, 4).map((o) => o.label).join(', ')}
+              {hoverInfo.outgoing.length > 4 ? ` +${hoverInfo.outgoing.length - 4}` : ''}
+            </div>
+          )}
+          {hoverInfo.incoming.length > 0 && (
+            <div className="mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+              <span className="font-mono text-[10px] text-[var(--ok)]">Used by ← </span>
+              {hoverInfo.incoming.slice(0, 4).map((i) => i.label).join(', ')}
+              {hoverInfo.incoming.length > 4 ? ` +${hoverInfo.incoming.length - 4}` : ''}
+            </div>
+          )}
+        </div>
+      ) : totalLinks > 0 ? (
+        <div
+          style={{ left: room.left, bottom: room.bottom + 14 }}
+          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)]"
+        >
+          <span className="font-mono tabular-nums">{totalLinks} import links</span>
+          <span aria-hidden="true">·</span>
+          <span>Hover a tile or pin · Click to drill in or open chat</span>
+        </div>
+      ) : null}
+
+      {/* Shared-File Conflict Radar chip in Files view */}
+      {conflicts.length > 0 && (
+        <div
+          style={{ right: room.right, top: room.top + 8 }}
+          className="absolute z-20 flex flex-wrap items-center gap-1.5"
+        >
+          {conflicts.slice(0, 2).map((c) => (
+            <button
+              key={c.filePath}
+              type="button"
+              data-testid={`hex-conflict-chip-${c.filePath}`}
+              onClick={() => onResolveConflict?.(c.filePath)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)]/88 px-2.5 py-1 text-[11px] font-medium text-[var(--warning)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-mono tabular-nums">
+                {c.count} chats editing {c.filePath}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Preview button when focused inside a specific file */}
+      {file && onPreviewFile && (
+        <div
+          style={{ left: room.left, top: room.top + 118 }}
+          className="absolute z-20"
+        >
+          <button
+            type="button"
+            data-testid="hex-preview-focused-file-btn"
+            onClick={() => onPreviewFile(file)}
+            className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>Preview {file.slice(file.lastIndexOf('/') + 1)}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Heatmap view toggle (bottom-right, matching ChatOrbitView's filter control) */}
+      <div
+        data-testid="hex-heatmap-toggle"
+        style={{ right: room.right, bottom: room.bottom + 14 }}
+        className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/84 p-0.5 text-[11px] backdrop-blur-md"
+      >
+        {(
+          [
+            ['recency', 'Recency'],
+            ['files', 'File Count'],
+            ['churn', 'Churn'],
+            ['chats', 'Active Chats'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            data-testid={`hex-heatmap-${id}`}
+            aria-pressed={heatmapMode === id}
+            onClick={() => setHeatmapMode(id)}
+            className={`rounded-full px-2.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+              heatmapMode === id
+                ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

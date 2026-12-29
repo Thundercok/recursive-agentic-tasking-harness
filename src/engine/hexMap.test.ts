@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, ROOT, landOf, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, ROOT, landOf, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -116,3 +116,62 @@ test('the pieces fit together without a gap, and one outline goes around all of 
     assert.equal(steps, outer.length, `${id}: the outline is one closed line`);
   }
 });
+
+test('territories scale proportionally to real file count instead of stretching 1-file parts to match large folders', () => {
+  const richGraph: RepoGraphPayload = {
+    available: true,
+    project: 'app',
+    about: 'Proportional test',
+    parts: [
+      part('audio', null, 1, 'Very long audio subsystem description that should wrap instead of bloating this tiny territory'),
+      part('haptics', null, 2, 'Haptic driver and feedback curves'),
+      part('tests', null, 19, 'Full integration suite'),
+      part('android', null, 34, 'Android app'),
+    ],
+  };
+  const boxes = layLevel(buildHexTree(richGraph, {}, [], {}, 1000), ROOT);
+  const byId = new Map(boxes.map((b) => [b.node.id, b]));
+  const audio = byId.get('part:audio')!;
+  const haptics = byId.get('part:haptics')!;
+  const testsPart = byId.get('part:tests')!;
+  const android = byId.get('part:android')!;
+
+  assert.ok(audio.box.width < testsPart.box.width, `1-file part (${audio.box.width}) must be narrower than 19-file part (${testsPart.box.width})`);
+  assert.ok(haptics.box.width < android.box.width, `2-file part (${haptics.box.width}) must be narrower than 34-file part (${android.box.width})`);
+  assert.ok(testsPart.comb.at.length === 19, '19-file part renders 19 hexes');
+  assert.ok(android.comb.at.length === 34, '34-file part renders 34 hexes (beyond old 19 cap)');
+  assert.ok(audio.lines.length <= 1, 'tiny 1-file part keeps about text compact to 1 line');
+  assertNoOverlap(boxes);
+});
+
+test('territoryChats resolves status-colored live chat pins onto every touched territory and file', () => {
+  const tree = build([
+    chat('c-run', { status: 'running', files: [{ path: 'docs/f0.py' }] }),
+    chat('c-ask', { status: 'needs_you', openedBy: 'c-run', files: [{ path: 'docs/f1.py' }, { path: 'tests/f0.py' }] }),
+    chat('c-red', { status: 'red', files: [{ path: 'tests/f0.py' }] }),
+    chat('c-done', { status: 'done', files: [{ path: 'web/f0.py' }] }),
+  ]);
+  const boxes = layLevel(tree, ROOT);
+  const pins = territoryChats(tree, boxes);
+
+  const docsPins = pins.get('part:docs') ?? [];
+  assert.equal(docsPins.length, 2);
+  assert.equal(docsPins[0].chatId, 'c-run');
+  assert.equal(docsPins[0].pulsing, true);
+  assert.equal(docsPins[1].chatId, 'c-ask');
+  assert.equal(docsPins[1].color, '#D97757');
+
+  const testPins = pins.get('part:tests') ?? [];
+  assert.equal(testPins.length, 2);
+  assert.equal(testPins[0].chatId, 'c-ask');
+  assert.equal(testPins[1].chatId, 'c-red');
+  assert.equal(testPins[1].color, '#E06C65');
+  assert.equal(pins.get('part:web')?.[0].color, '#6FB592');
+
+  // Inside tests territory, cross-territory chat c-ask pins directly onto file:tests/f0.py (c-red is already a box on this level)
+  const testFiles = layLevel(tree, 'part:tests');
+  const filePins = territoryChats(tree, testFiles);
+  assert.deepEqual(filePins.get('file:tests/f0.py')?.map((p) => p.chatId), ['c-ask']);
+});
+
+

@@ -40,31 +40,41 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     const scope = this.props.scopeLabel ?? 'Workspace';
+    const compact = Boolean(this.props.compact);
 
     return (
-      <div className="flex min-h-dvh w-full items-center justify-center bg-[var(--bg)] px-6 py-8 text-[var(--ink)]">
-        <div className="w-full max-w-[420px] space-y-4">
-          <h1 className="text-[16px] font-semibold text-[var(--ink)]">
+      <div
+        role="alert"
+        className={
+          compact
+            ? 'flex h-full min-h-[220px] w-full items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-5 py-6 text-[var(--ink)]'
+            : 'flex min-h-dvh w-full items-center justify-center bg-[var(--bg)] px-6 py-8 text-[var(--ink)]'
+        }
+      >
+        <div className="w-full max-w-[400px] space-y-3">
+          <div className="text-[14px] font-semibold text-[var(--ink)]">
             {scope} encountered an error
-          </h1>
-          <pre className="overflow-x-auto rounded-[6px] bg-[var(--bg-subtle)] p-3 font-mono text-[12px] text-[var(--danger)]">
+          </div>
+          <pre className="max-h-[120px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 font-mono text-[11.5px] text-[var(--danger)] whitespace-pre-wrap">
             {this.state.message}
           </pre>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={this.handleRetry}
-              className="h-8 rounded-[6px] bg-[var(--accent)] px-3 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
+              className="h-8 rounded-[6px] bg-[var(--accent)] px-3 text-[12.5px] font-medium text-white hover:opacity-90 cursor-pointer"
             >
               Try again
             </button>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="h-8 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              Reload
-            </button>
+            {!compact ? (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="h-8 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                Reload
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

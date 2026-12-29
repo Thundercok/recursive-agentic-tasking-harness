@@ -597,3 +597,143 @@ export function buildFallbackCapabilityGraph(
     edges: Array.from(coEdgeMap.values()),
   };
 }
+
+export interface CapabilityLayoutNode {
+  node: CapabilityNode;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CapabilityLayoutEdge {
+  id: string;
+  from: string;
+  to: string;
+  weight: number;
+  path: string;
+  midX: number;
+  midY: number;
+  strokeWidth: number;
+  isBackEdge: boolean;
+}
+
+export interface CapabilityLayoutResult {
+  width: number;
+  height: number;
+  nodes: CapabilityLayoutNode[];
+  edges: CapabilityLayoutEdge[];
+  connectedByNodeId: Record<string, Set<string>>;
+  edgeIdsByNodeId: Record<string, Set<string>>;
+}
+
+export function computeCapabilityLayout(
+  rawNodes: readonly CapabilityNode[],
+  rawEdges: readonly CapabilityEdge[]
+): CapabilityLayoutResult {
+  if (rawNodes.length === 0) {
+    return { width: 0, height: 0, nodes: [], edges: [], connectedByNodeId: {}, edgeIdsByNodeId: {} };
+  }
+
+  const NODE_W = 196;
+  const NODE_H = 66;
+  const COL_GAP = 64;
+  const ROW_GAP = 22;
+  const PAD_X = 24;
+  const PAD_Y = 24;
+
+  const byId = new Map(rawNodes.map((n) => [n.id, n]));
+  const validEdges = rawEdges.filter((e) => e.from !== e.to && byId.has(e.from) && byId.has(e.to));
+
+  const layer = new Map<string, number>();
+  for (const n of rawNodes) layer.set(n.id, 0);
+  for (let pass = 0; pass < rawNodes.length; pass++) {
+    let changed = false;
+    for (const e of validEdges) {
+      const next = Math.min(4, (layer.get(e.from) ?? 0) + 1);
+      if (next > (layer.get(e.to) ?? 0)) {
+        layer.set(e.to, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  const cols = new Map<number, CapabilityNode[]>();
+  for (const n of rawNodes) {
+    const col = layer.get(n.id) ?? 0;
+    const list = cols.get(col) ?? [];
+    list.push(n);
+    cols.set(col, list);
+  }
+
+  const sortedCols = Array.from(cols.keys()).sort((a, b) => a - b);
+  const maxRows = Math.max(1, ...sortedCols.map((c) => cols.get(c)!.length));
+  const totalHeight = PAD_Y * 2 + maxRows * NODE_H + (maxRows - 1) * ROW_GAP;
+  const totalWidth = PAD_X * 2 + sortedCols.length * NODE_W + Math.max(0, sortedCols.length - 1) * COL_GAP;
+
+  const placed: CapabilityLayoutNode[] = [];
+  const placedById = new Map<string, CapabilityLayoutNode>();
+
+  sortedCols.forEach((col, ci) => {
+    const items = cols.get(col)!;
+    const colH = items.length * NODE_H + (items.length - 1) * ROW_GAP;
+    const startY = Math.round((totalHeight - colH) / 2);
+    const x = PAD_X + ci * (NODE_W + COL_GAP);
+    items.forEach((node, ri) => {
+      const item: CapabilityLayoutNode = {
+        node,
+        x,
+        y: startY + ri * (NODE_H + ROW_GAP),
+        width: NODE_W,
+        height: NODE_H,
+      };
+      placed.push(item);
+      placedById.set(node.id, item);
+    });
+  });
+
+  const connectedByNodeId: Record<string, Set<string>> = {};
+  const edgeIdsByNodeId: Record<string, Set<string>> = {};
+  for (const n of rawNodes) {
+    connectedByNodeId[n.id] = new Set([n.id]);
+    edgeIdsByNodeId[n.id] = new Set();
+  }
+
+  const edges: CapabilityLayoutEdge[] = [];
+  for (const e of validEdges) {
+    const a = placedById.get(e.from);
+    const b = placedById.get(e.to);
+    if (!a || !b) continue;
+    const isBackEdge = a.x >= b.x;
+    const x1 = isBackEdge ? a.x + a.width / 2 : a.x + a.width;
+    const y1 = isBackEdge ? a.y : a.y + a.height / 2;
+    const x2 = isBackEdge ? b.x + b.width / 2 : b.x;
+    const y2 = isBackEdge ? b.y : b.y + b.height / 2;
+    const dx = Math.max(28, Math.abs(x2 - x1) * 0.45);
+    const path = isBackEdge
+      ? `M ${x1} ${y1} C ${x1} ${y1 - 36}, ${x2} ${y2 - 36}, ${x2} ${y2}`
+      : `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    const midX = (x1 + x2) / 2;
+    const midY = isBackEdge ? Math.min(y1, y2) - 26 : (y1 + y2) / 2;
+    const id = `cap-edge-${e.from}-${e.to}`;
+    edges.push({
+      id,
+      from: e.from,
+      to: e.to,
+      weight: e.weight,
+      path,
+      midX,
+      midY,
+      strokeWidth: Math.min(3, 1.1 + Math.log2(Math.max(1, e.weight)) * 0.55),
+      isBackEdge,
+    });
+    connectedByNodeId[e.from].add(e.to);
+    connectedByNodeId[e.to].add(e.from);
+    edgeIdsByNodeId[e.from].add(id);
+    edgeIdsByNodeId[e.to].add(id);
+  }
+
+  return { width: totalWidth, height: totalHeight, nodes: placed, edges, connectedByNodeId, edgeIdsByNodeId };
+}
+

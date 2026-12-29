@@ -27,7 +27,7 @@ export interface CollisionPair {
   nodeB: WorkNode;
 }
 
-export type QuickJumpKind = 'repo' | 'node' | 'file' | 'subsystem';
+export type QuickJumpKind = 'repo' | 'node' | 'file' | 'artifact' | 'subsystem' | 'command';
 
 export interface QuickJumpEntry {
   id: string;
@@ -38,6 +38,7 @@ export interface QuickJumpEntry {
   nodeId?: string;
   filePath?: string;
   subsystemId?: string;
+  commandId?: 'view_chats' | 'view_files' | 'view_inbox' | 'toggle_theme' | 'shortcuts_help';
   status?: WorkNode['status'];
   collision?: CollisionRef;
   badge?: string;
@@ -318,7 +319,38 @@ export function buildQuickJumpEntries(params: {
     }
   }
 
-  // 4. Project Map subsystems (for active repo)
+  // 4. Attached documents (.docx, .pdf, .csv, etc.) discovered in chat logs
+  const seenArtifacts = new Set<string>();
+  const DOC_LINE_RE = /^\/[^\n]+\.(doc|docx|pdf|xlsx|xls|csv|tsv|md|png|jpe?g|webp)$/i;
+  for (const repo of orderedRepos) {
+    for (const node of repo.nodes) {
+      if (node.isCollapsedStack) continue;
+      for (const m of node.rawLog ?? []) {
+        if (m.role !== 'user') continue;
+        for (const rawLine of m.content.replace(/\r\n/g, '\n').split('\n')) {
+          const trimmed = rawLine.trim();
+          if (!DOC_LINE_RE.test(trimmed)) continue;
+          if (seenArtifacts.has(trimmed)) continue;
+          seenArtifacts.add(trimmed);
+          const base = basenameOfPath(trimmed).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, '');
+          const ext = base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toUpperCase() : 'DOC';
+          entries.push({
+            id: `artifact:${repo.repoId}:${trimmed}`,
+            kind: 'artifact',
+            title: base,
+            subtitle: `${repo.repoId} · attached in ${node.title}`,
+            repoId: repo.repoId,
+            nodeId: node.id,
+            filePath: trimmed,
+            badge: ext,
+            searchBlob: `${base} ${trimmed} ${ext} ${node.title} ${repo.repoId} document attachment preview`.toLowerCase(),
+          });
+        }
+      }
+    }
+  }
+
+  // 5. Project Map subsystems (for active repo)
   if (projectMap && projectMap.available) {
     for (const sub of projectMap.subsystems) {
       entries.push({
@@ -332,6 +364,63 @@ export function buildQuickJumpEntries(params: {
         searchBlob: `${sub.id} ${sub.label} ${sub.description} ${sub.sampleFiles.join(' ')} map subsystem`.toLowerCase(),
       });
     }
+  }
+
+  // 6. Workspace quick commands
+  const commands: Array<{
+    commandId: NonNullable<QuickJumpEntry['commandId']>;
+    title: string;
+    subtitle: string;
+    badge: string;
+    keywords: string;
+  }> = [
+    {
+      commandId: 'view_chats',
+      title: 'Switch to Chats Orbit',
+      subtitle: 'Show active and recent chat planets',
+      badge: '⌘1',
+      keywords: 'chats orbit planets view',
+    },
+    {
+      commandId: 'view_files',
+      title: 'Switch to Files HexMap',
+      subtitle: 'Show proportional repository territories and heatmap',
+      badge: '⌘2',
+      keywords: 'files hexmap territories heatmap view',
+    },
+    {
+      commandId: 'view_inbox',
+      title: 'Switch to Inbox Constellation Sky',
+      subtitle: 'Show standalone notes and attached documents',
+      badge: '⌘3',
+      keywords: 'inbox sky constellations notes docx',
+    },
+    {
+      commandId: 'toggle_theme',
+      title: 'Toggle Light / Dark Theme',
+      subtitle: 'Switch appearance between dark cosmic and warm light paper',
+      badge: 'theme',
+      keywords: 'theme dark light appearance mode',
+    },
+    {
+      commandId: 'shortcuts_help',
+      title: 'Keyboard Shortcuts Guide',
+      subtitle: 'View all workspace navigation and composer shortcuts',
+      badge: '⌘/',
+      keywords: 'keyboard shortcuts help keys guide',
+    },
+  ];
+  for (const cmd of commands) {
+    entries.push({
+      id: `cmd:${cmd.commandId}`,
+      kind: 'command',
+      title: cmd.title,
+      subtitle: cmd.subtitle,
+      repoId: activeRepoId,
+      commandId: cmd.commandId,
+      badge: cmd.badge,
+      searchBlob: `${cmd.title} ${cmd.subtitle} ${cmd.keywords} command`.toLowerCase(),
+    });
   }
 
   return entries;

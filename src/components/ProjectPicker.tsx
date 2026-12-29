@@ -12,10 +12,12 @@ interface ProjectPickerProps {
   onPicked: (project: string) => void;
   /** Left out while there is no project to go back to. */
   onCancel?: () => void;
+  /** Optional shortcut to preview the interactive stub workspace (Chats, Files, Inbox). */
+  onPreviewSample?: () => void;
 }
 
 /** The first thing a new user sees, and what "Add a project" opens: which folder do you want to work in? */
-export function ProjectPicker({ found, onPicked, onCancel }: ProjectPickerProps) {
+export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: ProjectPickerProps) {
   const [all, setAll] = useState(false);
   const [folder, setFolder] = useState('');
   const [problem, setProblem] = useState('');
@@ -120,6 +122,18 @@ export function ProjectPicker({ found, onPicked, onCancel }: ProjectPickerProps)
             {problem || (onApplePlatform() ? 'In Finder, ⌥⌘C copies the path of a folder.' : 'The whole path of the folder.')}
           </p>
         </form>
+        {onPreviewSample && (
+          <div className="mt-6 border-t border-[var(--border)]/70 pt-4">
+            <button
+              type="button"
+              data-testid="picker-preview-sample-btn"
+              onClick={onPreviewSample}
+              className="text-[12.5px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              Or explore the interactive sample workspace (Chats · Files · Inbox) →
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

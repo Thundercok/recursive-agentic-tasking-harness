@@ -100,6 +100,7 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
           'Capped prompt replay window and replaced untouched files with AST symbol outlines across rat/context.py and rat/slicer.py.',
         status: 'proven',
         step: 'you',
+        loopPath: ['do', 'rules', 'check', 'prove'],
         agent: 'claude',
         files: [
           { path: 'rat/context.py', added: 58, removed: 44 },
@@ -115,8 +116,10 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
             id: 'rl-2',
             role: 'assistant',
             agent: 'claude',
+            tokens: 18400,
+            checkPassed: true,
             content:
-              'Implemented sliding history cap in rat/context.py and AST symbol outline slicer in rat/slicer.py. Token payload dropped 61% and proof tests pass.',
+              'Implemented sliding history cap in `rat/context.py` and AST symbol outline slicer in `rat/slicer.py`. Token payload dropped 61% and proof tests pass.',
           },
         ],
         updatedMinutesAgo: 90,
@@ -131,6 +134,7 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
           'Retry exit 124 once with jittered backoff, never blind-retry OOM exit 137, and return exit 3 on rule-gate failures in rat/cli.py.',
         status: 'proven',
         step: 'you',
+        loopPath: ['do', 'rules', 'check', 'prove'],
         agent: 'claude',
         files: [{ path: 'rat/retry.py', added: 31, removed: 9 }],
         rawInput: SAMPLE_CHATGPT_PASTE_RAW,
@@ -146,12 +150,29 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
           'Running retry clock verification in rat/retry.py so injected sleep tests complete deterministically in <20ms.',
         status: 'running',
         step: 'check',
+        loopPath: ['do', 'rules', 'check'],
         agent: 'agy',
         files: [
           { path: 'rat/retry.py', added: 48, removed: 19 },
           { path: 'tests/test_retry.py', added: 36, removed: 0 },
         ],
         diff: SAMPLE_RETRY_DIFF,
+        rawLog: [
+          {
+            id: 'rl-clk-1',
+            role: 'user',
+            content: 'Inject a deterministic sleep/clock callback into RetryPolicy so tests never stall.',
+          },
+          {
+            id: 'rl-clk-2',
+            role: 'assistant',
+            agent: 'agy',
+            tokens: 14200,
+            diff: SAMPLE_RETRY_DIFF,
+            content:
+              'Extracted `clock_jitter` onto `RetryPolicy` in `rat/retry.py` and added `FakeClock` in `tests/test_retry.py`. Running the check suite now.',
+          },
+        ],
         updatedMinutesAgo: 3,
         createdOrder: 2,
       },
@@ -164,6 +185,7 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
           'Merging the exit-124/137 policy and injected clock into rat/cli.py. Check failed on timeout assertion; fixing retry boundary.',
         status: 'red',
         step: 'do',
+        loopPath: ['do', 'rules', 'check', 'fix', 'do'],
         agent: 'claude',
         files: [
           { path: 'rat/cli.py', added: 41, removed: 38 },
@@ -181,8 +203,11 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
             id: 'rl-fix-2',
             role: 'assistant',
             agent: 'claude',
+            tokens: 21600,
+            checkPassed: false,
+            diff: SAMPLE_RETRY_DIFF,
             content:
-              'Attempt 1 failed on test_oom_no_backoff because CLI still caught SIGKILL as generic TimeoutError. Patching runner dispatch now.',
+              'Attempt 1 failed on `test_oom_no_backoff` because CLI still caught SIGKILL as generic `TimeoutError`. Patching runner dispatch in `rat/cli.py` now.',
           },
         ],
         updatedMinutesAgo: 1,
@@ -197,10 +222,26 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
           'Running CLI integration suite inside overhaul-v2 worktree to verify exit code 2 vs 3 contract.',
         status: 'running',
         step: 'check',
+        loopPath: ['do', 'rules', 'check'],
         agent: 'claude',
         files: [{ path: 'rat/cli.py', added: 15, removed: 9 }],
         sharedFile: 'rat/cli.py',
         diff: `--- a/rat/cli.py\n+++ b/rat/cli.py\n@@ -88,6 +88,8 @@ def main(argv: list[str]) -> int:\n     result = run_command(parsed)\n+    if result.usage_error:\n+        return 2\n     if result.rule_failed:\n-        return 1\n+        return 3\n     return result.exit_code`,
+        rawLog: [
+          {
+            id: 'rl-aud-1',
+            role: 'user',
+            content: 'Audit CLI exit codes across invalid flags (2) and rule-gate failures (3).',
+          },
+          {
+            id: 'rl-aud-2',
+            role: 'assistant',
+            agent: 'claude',
+            tokens: 12900,
+            content:
+              'Verified `argparse` errors stay on exit code 2 and rule-gate halts return exit code 3 in `rat/cli.py`. Running integration tests inside the worktree.',
+          },
+        ],
         updatedMinutesAgo: 2,
         createdOrder: 4,
       },
@@ -208,11 +249,13 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         id: 'rat-queue-docs',
         repoId: 'rat',
         parentIds: ['rat-fix-retry'],
+        openedBy: 'rat-fix-retry',
         title: 'Write the queue docs',
         summary:
           'Queued behind Fix the red retry test to document exit 124/137 recovery and worktree queues.',
         status: 'queued',
         step: 'do',
+        loopPath: ['do'],
         agent: 'agy',
         files: [{ path: 'docs/queue.md' }],
         waitsFor: 'Fix the red retry test',
@@ -223,17 +266,36 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         id: 'rat-exit-confirm',
         repoId: 'rat',
         parentIds: ['rat-audit-cli'],
+        openedBy: 'rat-audit-cli',
         title: 'Confirm exit-3 breaking change',
         summary:
           'CLI suite is green with exit code 3 for rule-gate failures. Waiting for sign-off before updating CI scripts.',
         status: 'needs_you',
         step: 'you',
+        loopPath: ['do', 'rules', 'check', 'prove'],
         agent: 'claude',
         files: [
           { path: 'rat/exit_codes.py', added: 12, removed: 4 },
           { path: 'tests/test_cli_exit.py', added: 6, removed: 1 },
         ],
         diff: SAMPLE_EXIT_CONFIRM_DIFF,
+        rawLog: [
+          {
+            id: 'rl-ex-1',
+            role: 'user',
+            content: 'Confirm whether CI should adopt exit code 3 for rule-gate stops.',
+          },
+          {
+            id: 'rl-ex-2',
+            role: 'assistant',
+            agent: 'claude',
+            tokens: 16100,
+            checkPassed: true,
+            diff: SAMPLE_EXIT_CONFIRM_DIFF,
+            content:
+              'Both `test_rule_gate_exit_code` and `test_argparse_error_stays_exit_2` pass. Waiting for your sign-off before updating CI scripts.',
+          },
+        ],
         needsYouQuestion:
           'Return exit code 3 on rule-gate failures, or keep exit 1 for existing CI scripts?',
         quickActions: [
@@ -526,6 +588,163 @@ export const SAMPLE_WORK_GRAPH_REPOS: readonly RepoWorkGraph[] = [
         files: [{ path: 'audio/gain.c', added: 24, removed: 11 }],
         updatedMinutesAgo: 14,
         createdOrder: 1,
+      },
+    ],
+  },
+  {
+    repoId: '_inbox',
+    counts: emptyCounts(),
+    nodes: [
+      {
+        id: 'inbox-q2-spec',
+        repoId: '_inbox',
+        parentIds: [],
+        title: 'Q2 Agent Spec & Architecture Audit',
+        summary:
+          'Synthesized Q2 product spec (.docx) and architecture deck (.pdf) into an action checklist with API boundary deltas and open questions.',
+        status: 'proven',
+        step: 'you',
+        loopPath: ['do', 'check', 'prove'],
+        agent: 'claude',
+        files: [
+          { path: 'notes/q2-spec-summary.md', added: 84, removed: 6 },
+          { path: 'notes/api-contracts.md', added: 42, removed: 0 },
+        ],
+        rawLog: [
+          {
+            id: 'inb-q2-1',
+            role: 'user',
+            content:
+              '/Users/desk/uploads/20260410-142011-a1b2c3d4-Q2_Agent_Spec.docx\n/Users/desk/uploads/20260410-142015-e5f6a7b8-System_Architecture.pdf\n\nAudit both attachments, highlight contradictions between the spec and architecture diagram, and draft a crisp API contract note.',
+          },
+          {
+            id: 'inb-q2-2',
+            role: 'assistant',
+            agent: 'claude',
+            tokens: 24300,
+            checkPassed: true,
+            diff: `--- a/notes/q2-spec-summary.md\n+++ b/notes/q2-spec-summary.md\n@@ -1,3 +1,7 @@\n # Q2 Agent Spec Audit\n+- Reconciled worktree queue limits (max 4 parallel agents)\n+- Standardized exit code 3 for deterministic rule gates\n+- Flagged OAuth token refresh window mismatch in section 4.2`,
+            content:
+              'Audited both `Q2_Agent_Spec.docx` and `System_Architecture.pdf`. Found three contradictions (worktree concurrency cap, exit-3 rule gate behavior, and OAuth refresh window) and distilled the reconciled contract into `notes/q2-spec-summary.md` and `notes/api-contracts.md`.',
+          },
+          {
+            id: 'inb-q2-3',
+            role: 'assistant',
+            agent: 'claude',
+            tokens: 9100,
+            content:
+              'Spawned a focused sub-chat to track the remaining open API versioning questions with the backend team before milestone freeze.',
+          },
+        ],
+        updatedMinutesAgo: 18,
+        createdOrder: 0,
+      },
+      {
+        id: 'inbox-q2-api-sub',
+        repoId: '_inbox',
+        parentIds: ['inbox-q2-spec'],
+        openedBy: 'inbox-q2-spec',
+        title: 'Open API questions from Q2 spec',
+        summary:
+          'Tracking backward-compatibility policy for `/api/rat/repo-graph` links and `.docx` attachment upload size limits.',
+        status: 'running',
+        step: 'do',
+        loopPath: ['do'],
+        agent: 'agy',
+        files: [{ path: 'notes/api-contracts.md', added: 19, removed: 2 }],
+        rawLog: [
+          {
+            id: 'inb-sub-1',
+            role: 'user',
+            content: 'List the open API questions from the Q2 spec audit and propose defaults.',
+          },
+          {
+            id: 'inb-sub-2',
+            role: 'assistant',
+            agent: 'agy',
+            tokens: 8400,
+            content:
+              'Drafting default answers for 15MB document attachment cap, ZIP-based `.docx` XML extraction, and static import link pagination.',
+          },
+        ],
+        updatedMinutesAgo: 7,
+        createdOrder: 1,
+      },
+      {
+        id: 'inbox-april-metrics',
+        repoId: '_inbox',
+        parentIds: [],
+        title: 'Draft April engineering milestone update',
+        summary:
+          'Turning April token-diet and worktree throughput metrics (.xlsx) into a concise 6-bullet stakeholder update.',
+        status: 'running',
+        step: 'do',
+        loopPath: ['do', 'check'],
+        agent: 'claude',
+        files: [{ path: 'notes/april-update.md', added: 38, removed: 4 }],
+        rawLog: [
+          {
+            id: 'inb-apr-1',
+            role: 'user',
+            content:
+              '/Users/desk/uploads/20260411-091500-9a8b7c6d-April_Metrics.xlsx\n\nSummarize the median token savings and latency wins for the monthly update.',
+          },
+          {
+            id: 'inb-apr-2',
+            role: 'assistant',
+            agent: 'claude',
+            tokens: 11200,
+            checkPassed: true,
+            content:
+              'Parsed `April_Metrics.xlsx`: median prompt payload dropped 58% across 14 repositories and deterministic check latency improved 3.4x after injected clock refactors.',
+          },
+        ],
+        updatedMinutesAgo: 4,
+        createdOrder: 2,
+      },
+      {
+        id: 'inbox-token-diet-compare',
+        repoId: '_inbox',
+        parentIds: [],
+        title: 'Compare Claude vs Gemini token-diet cost',
+        summary:
+          'Benchmarked surgical AST outline prompts across both lanes and logged cost-per-proven-task.',
+        status: 'done',
+        step: 'you',
+        loopPath: ['do', 'check'],
+        agent: 'agy',
+        files: [{ path: 'notes/lane-cost-matrix.md', added: 51, removed: 3 }],
+        rawLog: [
+          {
+            id: 'inb-cost-1',
+            role: 'user',
+            content: 'Compare cost per proven turn between Claude and Gemini with AST slicing enabled.',
+          },
+          {
+            id: 'inb-cost-2',
+            role: 'assistant',
+            agent: 'agy',
+            tokens: 10500,
+            checkPassed: true,
+            content:
+              'Logged cost matrix in `notes/lane-cost-matrix.md`. Surgical slicing narrows context variance across both lanes so proof-turn cost stays predictable.',
+          },
+        ],
+        updatedMinutesAgo: 125,
+        createdOrder: 3,
+      },
+      {
+        id: 'inbox-quick-shortcut',
+        repoId: '_inbox',
+        parentIds: [],
+        title: 'Idea: keyboard shortcut for cosmic zoom',
+        summary: 'Quick note: press Z to toggle between project orbital view and file hex map.',
+        status: 'pinned',
+        step: 'you',
+        agent: 'claude',
+        files: [],
+        updatedMinutesAgo: 310,
+        createdOrder: 4,
       },
     ],
   },

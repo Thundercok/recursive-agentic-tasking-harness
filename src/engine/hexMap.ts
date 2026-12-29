@@ -24,6 +24,8 @@ export interface HexNode {
   round?: number;
   /** A chat of before, or of another app: opened by this key. */
   pastKey?: string;
+  /** Territory (`part:...`) and file (`file:...`) ids directly touched by this chat. */
+  touchedTargets?: string[];
 }
 
 export type HexTree = ReadonlyMap<string, HexNode>;
@@ -71,7 +73,7 @@ export function buildHexTree(
   tree.set(ROOT, { id: ROOT, parent: null, kind: 'root', label: graph.project ?? '', about: graph.about ?? '', at: nowSec, inside: 0 });
   const partOfFile = new Map<string, string>();
   for (const p of parts) {
-    if (p.id) tree.set(partId(p.id), { id: partId(p.id), parent: p.parent ? partId(p.parent) : ROOT, kind: 'part', label: p.label, about: p.about, at: p.last.at, inside: 0 });
+    if (p.id) tree.set(partId(p.id), { id: partId(p.id), parent: p.parent ? partId(p.parent) : ROOT, kind: 'part', label: p.label, about: p.about, at: p.last.at, inside: Math.max(0, p.fileCount ?? 0) });
     for (const [path, at, inside, about] of p.files) {
       const parent = p.id ? partId(p.id) : ROOT;
       partOfFile.set(path, parent);
@@ -92,12 +94,19 @@ export function buildHexTree(
   for (const { node, pastKey } of chats) {
     const above = [node.openedBy, ...node.parentIds].find((id) => id && ids.has(id) && id !== node.id);
     const votes = new Map<string, number>();
+    const touched = new Set<string>();
     for (const f of node.files) {
+      const fNodeId = fileId(f.path);
+      if (tree.has(fNodeId)) touched.add(fNodeId);
       const home = partOfFile.get(f.path) ?? byFolder(f.path);
-      if (home) votes.set(home, (votes.get(home) ?? 0) + 1);
+      if (home) {
+        votes.set(home, (votes.get(home) ?? 0) + 1);
+        touched.add(home);
+      }
     }
     const most = [...votes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
     const from = sentFrom[node.id];
+    if (from && tree.has(from)) touched.add(from);
     tree.set(`chat:${node.id}`, {
       id: `chat:${node.id}`,
       parent: above ? `chat:${above}` : from && tree.has(from) ? from : (most ?? ROOT),
@@ -109,6 +118,7 @@ export function buildHexTree(
       status: node.status,
       ...loopOf(node.loopPath ?? [], node.status),
       ...(pastKey ? { pastKey } : {}),
+      ...(touched.size > 0 ? { touchedTargets: [...touched] } : {}),
     });
   }
   // A chat whose chain of parents runs in a circle, or ends nowhere, hangs on the project
@@ -169,7 +179,7 @@ export function atWork(tree: HexTree): Map<string, number> {
 
 export const HEX = 14; // the size of every hexagon: a file, a chat, a tile of the land
 const S3 = Math.sqrt(3);
-const SHOWN = 19; // hexagons drawn for one thing: a full comb
+const SHOWN = 37; // up to a 3-ring honeycomb so large territories visibly dwarf 1–2 file parts
 
 export interface HexBox {
   node: HexNode;
@@ -253,15 +263,40 @@ export function snap(u: number, v: number): [number, number] {
   return best;
 }
 
-const GAP = 20;
+const GAP = 9;
 
 function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, own?: HexNode[]): HexBox {
   const cells = (own ?? inside(tree, node.id)).slice(0, SHOWN);
-  const c = comb(Math.max(1, cells.length || (own ? 0 : Math.min(SHOWN, node.inside))));
-  const lines = shortLines(node.about, own ? 34 : 24, crowded || own ? 1 : 2);
-  const state = node.kind === 'part' ? 34 : node.kind === 'chat' ? 74 : 0;
-  const width = Math.max(c.width, Math.min(24, node.label.length) * 8.2 + state, ...lines.map((l) => l.length * 6.7), 90) + 14;
-  return { node, hub: Boolean(own), joined, piece: true, x: 0, y: 0, comb: c, cells, lines, box: { left: 0, top: 0, width, height: c.height * TILT + 24 + lines.length * 17 } };
+  const realCount = own ? cells.length : Math.max(cells.length, node.inside);
+  const c = comb(Math.max(1, Math.min(SHOWN, realCount)));
+  // Size territory footprint proportionally to real file/child count rather than stretching tiny 1–2 file parts to fit long prose
+  const footprint =
+    node.kind === 'part'
+      ? realCount <= 1
+        ? c.width + 18
+        : c.width + Math.min(46, Math.sqrt(realCount) * 7.2)
+      : c.width + 14;
+  const statePad = node.kind === 'part' ? 24 : node.kind === 'chat' ? 58 : 0;
+  const labelCap = node.kind === 'part' && realCount <= 2 ? 14 : 22;
+  const labelWidth = Math.min(labelCap, node.label.length) * 7.5 + statePad;
+  const minW = node.kind === 'chat' ? 116 : node.kind === 'part' && realCount <= 2 ? 64 : 80;
+  const width = Math.max(footprint, labelWidth, minW) + 8;
+  // Wrap/truncate `about` to fit the actual territory width (full prose shown on hover when tight)
+  const aboutChars = Math.max(11, Math.floor((width - 8) / 6.3));
+  const maxLines = crowded || own || (node.kind === 'part' && realCount <= 2) ? 1 : 2;
+  const lines = node.about ? shortLines(node.about, aboutChars, maxLines) : [];
+  return {
+    node,
+    hub: Boolean(own),
+    joined,
+    piece: true,
+    x: 0,
+    y: 0,
+    comb: c,
+    cells,
+    lines,
+    box: { left: 0, top: 0, width, height: c.height * TILT + 22 + lines.length * 16 },
+  };
 }
 
 interface Block {
@@ -358,9 +393,9 @@ export const TILE = CORNERS;
 export function landOf(level: readonly HexBox[]): Piece[] {
   const boxes = level.filter((b) => b.piece);
   if (boxes.length === 0) return [];
-  const REACH = 22;
-  const [l, t] = [Math.min(...boxes.map((b) => b.box.left)) - 60, Math.min(...boxes.map((b) => b.box.top)) - 60];
-  const [r, b] = [Math.max(...boxes.map((o) => o.box.left + o.box.width)) + 60, Math.max(...boxes.map((o) => o.box.top + o.box.height)) + 60];
+  const REACH = 12;
+  const [l, t] = [Math.min(...boxes.map((b) => b.box.left)) - 38, Math.min(...boxes.map((b) => b.box.top)) - 38];
+  const [r, b] = [Math.max(...boxes.map((o) => o.box.left + o.box.width)) + 38, Math.max(...boxes.map((o) => o.box.top + o.box.height)) + 38];
   const ends = [onBoard(l, t), onBoard(r, t), onBoard(l, b), onBoard(r, b)];
   const [r0, r1] = [Math.floor(Math.min(...ends.map((e) => e[1])) / ROW), Math.ceil(Math.max(...ends.map((e) => e[1])) / ROW)];
   const [q0, q1] = [Math.floor(Math.min(...ends.map((e) => e[0])) / COLUMN) - 1, Math.ceil(Math.max(...ends.map((e) => e[0])) / COLUMN) + 1];
@@ -416,3 +451,192 @@ export function around(piece: Piece): Point[] {
   }
   return longest;
 }
+
+export interface HexLinkEdge {
+  fromId: string;
+  toId: string;
+  weight: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cx: number;
+  cy: number;
+}
+
+/**
+ * Projects file-to-file static import edges (`[fromPath, toPath]`) onto the currently visible
+ * HexBoxes on this zoom level (folding files up to their containing part when viewing root,
+ * or showing direct file-to-file links when zoomed inside a folder).
+ */
+export function visibleLinksAtLevel(
+  tree: HexTree,
+  boxes: readonly HexBox[],
+  rawLinks: ReadonlyArray<readonly [string, string]>
+): HexLinkEdge[] {
+  if (rawLinks.length === 0 || boxes.length === 0) return [];
+  const boxById = new Map<string, HexBox>();
+  for (const b of boxes) {
+    if (b.piece) boxById.set(b.node.id, b);
+  }
+  if (boxById.size === 0) return [];
+
+  const resolveVisible = (filePath: string): HexBox | null => {
+    let cur: HexNode | undefined = tree.get(`file:${filePath}`);
+    let guard = 0;
+    while (cur && guard++ < 12) {
+      const hit = boxById.get(cur.id);
+      if (hit) return hit;
+      cur = cur.parent ? tree.get(cur.parent) : undefined;
+    }
+    return null;
+  };
+
+  const agg = new Map<string, { from: HexBox; to: HexBox; weight: number }>();
+  for (const [fromPath, toPath] of rawLinks) {
+    const from = resolveVisible(fromPath);
+    const to = resolveVisible(toPath);
+    if (!from || !to || from.node.id === to.node.id) continue;
+    const key = `${from.node.id}->${to.node.id}`;
+    const existing = agg.get(key);
+    if (existing) existing.weight++;
+    else agg.set(key, { from, to, weight: 1 });
+  }
+
+  const edges: HexLinkEdge[] = [];
+  for (const { from, to, weight } of agg.values()) {
+    const x1 = from.x;
+    const y1 = from.y - 12;
+    const x2 = to.x;
+    const y2 = to.y - 12;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy) || 1;
+    const bend = Math.min(46, Math.max(14, dist * 0.16));
+    edges.push({
+      fromId: from.node.id,
+      toId: to.node.id,
+      weight,
+      x1,
+      y1,
+      x2,
+      y2,
+      cx: (x1 + x2) / 2 - (dy / dist) * bend,
+      cy: (y1 + y2) / 2 + (dx / dist) * bend,
+    });
+  }
+  return edges;
+}
+
+export interface TerritoryChatPin {
+  chatId: string;
+  node: HexNode;
+  color: string;
+  pulsing: boolean;
+}
+
+/** Status color palette for live chat pins on HexMap territories. */
+export function chatPinStyle(status: WorkNode['status'] | undefined, isPast = false): { color: string; pulsing: boolean } {
+  if (isPast) return { color: '#8C8C85', pulsing: false };
+  switch (status) {
+    case 'running':
+      return { color: '#F5F5F2', pulsing: true };
+    case 'needs_you':
+      return { color: '#D97757', pulsing: false };
+    case 'red':
+      return { color: '#E06C65', pulsing: false };
+    case 'done':
+    case 'proven':
+      return { color: '#6FB592', pulsing: false };
+    default:
+      return { color: '#B5B5AE', pulsing: false };
+  }
+}
+
+const PIN_PRIORITY: Record<string, number> = {
+  running: 0,
+  needs_you: 1,
+  red: 2,
+  queued: 3,
+  done: 4,
+  proven: 5,
+  pinned: 6,
+};
+
+/**
+ * Resolves live chat pins onto the currently visible territory pieces (`part` / `file`),
+ * skipping chats that are already rendered as top-level chat boxes on this level.
+ */
+export function territoryChats(
+  tree: HexTree,
+  boxes: readonly HexBox[]
+): Map<string, TerritoryChatPin[]> {
+  const visibleTerritories = new Set<string>();
+  const visibleBoxIds = new Set<string>();
+  for (const b of boxes) {
+    if (!b.piece) continue;
+    visibleBoxIds.add(b.node.id);
+    if (b.node.kind === 'part' || b.node.kind === 'file') {
+      visibleTerritories.add(b.node.id);
+    }
+  }
+
+  const out = new Map<string, TerritoryChatPin[]>();
+  if (visibleTerritories.size === 0) return out;
+
+  for (const n of tree.values()) {
+    if (n.kind !== 'chat' || visibleBoxIds.has(n.id)) continue;
+    const matched = new Set<string>();
+    const addPin = (targetId: string) => {
+      if (matched.has(targetId) || !visibleTerritories.has(targetId)) return;
+      matched.add(targetId);
+      const list = out.get(targetId) ?? [];
+      const style = chatPinStyle(n.status, Boolean(n.pastKey));
+      list.push({
+        chatId: n.id.startsWith('chat:') ? n.id.slice('chat:'.length) : n.id,
+        node: n,
+        color: style.color,
+        pulsing: style.pulsing,
+      });
+      out.set(targetId, list);
+    };
+
+    if (n.touchedTargets && n.touchedTargets.length > 0) {
+      for (const tid of n.touchedTargets) {
+        let cur: HexNode | undefined = tree.get(tid);
+        let guard = 0;
+        while (cur && guard++ < 12) {
+          if (visibleTerritories.has(cur.id)) {
+            addPin(cur.id);
+            break;
+          }
+          cur = cur.parent ? tree.get(cur.parent) : undefined;
+        }
+      }
+    }
+
+    if (matched.size === 0) {
+      let cur: HexNode | undefined = n.parent ? tree.get(n.parent) : undefined;
+      let guard = 0;
+      while (cur && guard++ < 12) {
+        if (visibleTerritories.has(cur.id)) {
+          addPin(cur.id);
+          break;
+        }
+        cur = cur.parent ? tree.get(cur.parent) : undefined;
+      }
+    }
+  }
+
+  for (const list of out.values()) {
+    list.sort(
+      (a, b) =>
+        (PIN_PRIORITY[a.node.status ?? 'pinned'] ?? 9) - (PIN_PRIORITY[b.node.status ?? 'pinned'] ?? 9) ||
+        b.node.at - a.node.at ||
+        a.chatId.localeCompare(b.chatId)
+    );
+  }
+  return out;
+}
+
+
