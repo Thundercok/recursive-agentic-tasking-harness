@@ -86,6 +86,6 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 | `RAT_HOOK_EVENT` | Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`). | `rat/hooks.py` |
 | `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/children.py`, `rat/cli.py`, `rat/jobs.py` |
 | `RAT_JOB_CHAT` | Jobs: the chat the result is sent back to. | `rat/children.py`, `rat/jobs.py` |
-| `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/children.py`, `rat/jobs.py` |
+| `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/across.py`, `rat/children.py`, `rat/jobs.py` |
 | `RAT_JOB_PROJECT` | Jobs: the project of the chat that started the job. | `rat/children.py`, `rat/jobs.py` |
 | `RAT_VERDICT` | Hooks: the turn's verdict (`verified`, `low` or `rejected`). | `rat/turn_verify.py` |
