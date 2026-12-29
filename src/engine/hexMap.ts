@@ -177,7 +177,9 @@ export interface HexBox {
   joined: string | null;
   /** Which side of the hub it is on; its text stands on the far side of its comb. */
   side: -1 | 0 | 1;
-  /** Middle of the comb. */
+  /** Middle of the comb on the board, and below it where that is seen. */
+  u: number;
+  v: number;
   x: number;
   y: number;
   /** Where the text begins (right side) or ends (left side). */
@@ -229,6 +231,41 @@ export const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(
 
 const opened = (tree: HexTree, n: HexNode) => n.kind === 'part' && inside(tree, n.id).filter((k) => k.kind === 'part').length >= 3;
 
+// ---- The board: one plane, seen a little from above and a little from the side. Whatever lies on it goes through
+// onScreen(); only text stands up and faces the reader. -----------------------------------------------------------
+
+const TURN = (9 * Math.PI) / 180;
+const [COS, SIN, TILT] = [Math.cos(TURN), Math.sin(TURN), 0.74];
+const COLUMN = S3 * HEX;
+const ROW = 1.5 * HEX;
+
+export const onScreen = (u: number, v: number): [number, number] => [u * COS - v * SIN, (u * SIN + v * COS) * TILT];
+export const onBoard = (x: number, y: number): [number, number] => [x * COS + (y / TILT) * SIN, (y / TILT) * COS - x * SIN];
+export const tileAt = (q: number, r: number): [number, number] => [(q + (r & 1) / 2) * COLUMN, r * ROW];
+
+/** The tile nearest to a point of the board. */
+export function snap(u: number, v: number): [number, number] {
+  const middle = Math.round(v / ROW);
+  let best: [number, number] = [0, 0];
+  let near = Infinity;
+  for (let r = middle - 1; r <= middle + 1; r++) {
+    const at = tileAt(Math.round(u / COLUMN - (r & 1) / 2), r);
+    const d = Math.hypot(at[0] - u, at[1] - v);
+    if (d < near) [near, best] = [d, at];
+  }
+  return best;
+}
+
+/** Puts a level that was laid out flat onto the board: its rows and columns follow the board's own directions. */
+function place(boxes: HexBox[]): HexBox[] {
+  return boxes.map((b) => {
+    const [u, v] = [b.x, b.y / (TILT * COS)];
+    const [x, y] = onScreen(u, v);
+    const [dx, dy] = [x - b.x, y - b.y];
+    return { ...b, u, v, x, y, textX: b.textX + dx, box: { ...b.box, left: b.box.left + dx, top: b.box.top + dy } };
+  });
+}
+
 const TEXT = 214;
 
 /** One column beside a hub, bent a little around it: combs near the hub, their names in line behind them. */
@@ -252,13 +289,13 @@ function column(tree: HexTree, list: readonly HexNode[], hub: string, side: -1 |
     const x = side * (from - 26 * bend * bend);
     const textX = x + side * (widest / 2 + 16);
     const [a, b] = [x - side * (r.comb.width / 2 + 8), textX + side * TEXT];
-    return { ...r, hub: false, joined: hub, side, x, y: middle, textX, box: { left: Math.min(a, b), top: middle - r.height / 2 + 2, width: Math.abs(a - b), height: r.height - 4 } };
+    return { ...r, u: 0, v: 0, hub: false, joined: hub, side, x, y: middle, textX, box: { left: Math.min(a, b), top: middle - r.height / 2 + 2, width: Math.abs(a - b), height: r.height - 4 } };
   });
 }
 
 const hubBox = (node: HexNode, joined: string | null, x: number, cells: HexNode[], lines: string[], width: number, height: number): HexBox => {
   const c = comb(Math.max(1, joined ? cells.length : 1));
-  return { node, hub: true, joined, side: 0, x, y: 0, textX: x, textHeight: 0, cells, lines, comb: c, box: { left: joined ? x - c.width / 2 - 8 : x - width / 2, top: -36, width, height } };
+  return { node, u: 0, v: 0, hub: true, joined, side: 0, x, y: 0, textX: x, textHeight: 0, cells, lines, comb: c, box: { left: x - width / 2, top: joined ? -22 : -36, width, height } };
 };
 
 /** One level: what was gone into in the middle, and what is inside it on both sides. */
@@ -271,12 +308,12 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
     // Files beside whole parts would drown them; they are in the middle hexagon
     const own = inside(tree, open.id);
     const files = own.filter((n) => n.kind === 'file').slice(0, SHOWN);
-    return [
+    return place([
       hubBox(node, null, 0, all, [], 150, 130),
-      hubBox(open, focus, -236, files, shortLines(open.about, 17, 2), 140, 84),
+      hubBox(open, focus, -236, files, shortLines(open.about, 22, 2), 140, 96),
       ...column(tree, own.filter((n) => n.kind !== 'file'), open.id, -1, 376),
       ...column(tree, all.filter((n) => n !== open && n.kind !== 'file'), focus, 1, 182),
-    ];
+    ]);
   }
   const parts = all.filter((n) => n.kind !== 'file');
   const list = node.kind === 'root' && parts.length > 0 ? parts : all.slice(0, 40);
@@ -287,5 +324,5 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
     sides[at].push(n);
     filled[at] += Math.max(comb(Math.max(1, Math.min(SHOWN, n.inside))).height, 53) + 20;
   }
-  return [hubBox(node, null, 0, all, [], 150, 130), ...column(tree, sides[0], focus, -1, 190), ...column(tree, sides[1], focus, 1, 190)];
+  return place([hubBox(node, null, 0, all, [], 150, 130), ...column(tree, sides[0], focus, -1, 190), ...column(tree, sides[1], focus, 1, 190)]);
 }

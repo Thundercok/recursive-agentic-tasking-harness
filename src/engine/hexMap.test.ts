@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ROOT, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, ROOT, onScreen, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -89,4 +89,14 @@ test('a chat sent from a part does not repeat the part in its name', () => {
   const tree = build([chat('c-1', { title: '[docs] Read the guide' }), chat('c-2', { title: '[docs]' })]);
   assert.equal(tree.get('chat:c-1')!.label, 'Read the guide');
   assert.equal(tree.get('chat:c-2')!.label, '[docs]');
+});
+
+test('files stand on the tiles of the board, and everything on it is seen from the same angle', () => {
+  const [u, v] = snap(103.7, -41.2);
+  assert.deepEqual(snap(u, v), [u, v]);
+  assert.ok(Math.hypot(u - 103.7, v + 41.2) <= HEX);
+  for (const b of layLevel(build([]), ROOT)) {
+    const [x, y] = onScreen(b.u, b.v);
+    assert.ok(Math.abs(x - b.x) < 0.01 && Math.abs(y - b.y) < 0.01, b.node.id);
+  }
 });
