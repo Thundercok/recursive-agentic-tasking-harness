@@ -525,6 +525,57 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  // The project map: its parts and files; one file's inside; and, once per project, a plain line on what each part is for.
+  const repoGraph = async (call: string, input: Record<string, string>, timeoutMs: number) => {
+    const script = [
+      'import json, sys',
+      'from pathlib import Path',
+      'from rat import repo_graph as g',
+      'from rat.board import find_project',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'inp = json.loads(sys.stdin.read())',
+      'store = WorkspaceStore(load_config())',
+      'root = find_project(store.load_state(), inp["project"], Path("."), allow_archived_slugs=True, store=store)',
+      'if root is None or not root.is_dir():',
+      '    print(json.dumps({"available": False, "reason": "RAT does not know this folder."}))',
+      '    raise SystemExit(0)',
+      `out = ${call}`,
+      'print(json.dumps(out, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython<Record<string, unknown>>(script, input, timeoutMs);
+    return result.ok ? result.data : { available: false, reason: result.reason };
+  };
+  const short = (v: unknown, max: number): string => (typeof v === 'string' && v.length <= max ? v : '');
+
+  app.get('/api/rat/repo-graph', async (req, res) => {
+    const project = short(req.query.project, 1024);
+    const file = short(req.query.file, 1024);
+    if (!project) {
+      res.status(400).json({ available: false, reason: 'project is required.' });
+      return;
+    }
+    res.json(
+      await repoGraph(
+        file ? '{"available": True, "inside": g.inside_file(root, inp["file"])}' : 'g.repo_graph(store, root)',
+        { project, file },
+        15000
+      )
+    );
+  });
+
+  app.post('/api/rat/repo-graph/explain', async (req, res) => {
+    const body = (req.body ?? {}) as { project?: unknown; language?: unknown };
+    const project = short(body.project, 1024);
+    const language = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/.test(short(body.language, 24)) ? String(body.language) : 'en';
+    if (!project) {
+      res.status(400).json({ available: false, reason: 'project is required.' });
+      return;
+    }
+    const call = '{"available": bool(g.explain(store, root, inp["language"], g.ask_cheap(__import__("rat.engine", fromlist=["WakeupEngine"]).WakeupEngine(store.cfg, store))))}';
+    res.json(await repoGraph(call, { project, language }, 120000));
+  });
+
   // Turns left per usage limit, with the refill time (rat/turns_left.py). 0 tokens.
   app.get('/api/rat/vitals', async (_req, res) => {
     const script = [
