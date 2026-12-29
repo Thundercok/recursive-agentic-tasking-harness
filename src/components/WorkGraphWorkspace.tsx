@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -13,7 +12,6 @@ import { apiFetch } from '../engine/apiToken';
 import {
   clampScale,
   computeCenterOnNodeTransform,
-  computeFocusNodeTransform,
   computePinchTransform,
   computeResponsiveFitViewport,
   computeZoomAroundPoint,
@@ -23,7 +21,7 @@ import {
   type Point2D,
 } from '../engine/graphGestures';
 import type { ViewportTransform } from '../engine/graphLayout';
-import { buildHarnessDiagnosis, type LineData, type Step } from '../engine/line';
+import { buildHarnessDiagnosis, type LineData } from '../engine/line';
 import {
   chatFamilies,
   addWorkNodeInOverlay,
@@ -59,8 +57,6 @@ import {
   setNodePositionInOverlay,
   splitTaskIntoSubtasks,
   unlinkNodesInOverlay,
-  WORK_STEPS,
-  WORK_STEP_LABELS,
   workNodeArchiveKey,
   type ArchiveEntryRecord,
   type ArchiveStateData,
@@ -172,6 +168,7 @@ import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import { UsageCard } from './UsageCard';
 import { OutOfTurnsNotice } from './OutOfTurnsNotice';
 import { ChatHealthBars } from './ChatHealthBars';
+import { CheckpointItem } from './CheckpointItem';
 import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
@@ -358,7 +355,8 @@ export function WorkGraphWorkspace({
   const [loadedArchiveText, setLoadedArchiveText] = useState<
     Record<string, { content: string; messages?: WorkNode['rawLog']; loading?: boolean }>
   >({});
-  const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
+  // The chat whose checkpoint is unfolded
+  const [checkpointFor, setCheckpointFor] = useState<string | null>(null);
   const [liveWatch, setLiveWatch] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
   const [minimapVisible, setMinimapVisible] = useState(false);
@@ -718,7 +716,7 @@ export function WorkGraphWorkspace({
   const transformRef = useRef<ViewportTransform>(transform);
   transformRef.current = transform;
   const cameraLockedRef = useRef(false);
-  cameraLockedRef.current = Boolean(inspectedNodeId && inspectorTab === 'chat');
+  cameraLockedRef.current = Boolean(inspectedNodeId);
   const worldLayerRef = useRef<HTMLDivElement | null>(null);
   const rafSchedulerRef = useRef<RafTransformScheduler | null>(null);
   const nodeDragRafRef = useRef<number | null>(null);
@@ -1590,32 +1588,18 @@ export function WorkGraphWorkspace({
       if (!el || !pos) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
-      const rawNext = computeFocusNodeTransform({
-        nodeX: pos.x,
-        nodeY: pos.y,
-        nodeWidth: pos.width,
-        nodeHeight: pos.height,
-        viewportWidth: rect.width,
-        viewportHeight: rect.height,
-        bottomInset: 0,
-      });
       // When Deep chat is open, frame the REAL live graph node + chat column together
       // as one centered hero pair (like inspecting a selected character next to dialogue).
-      const next =
-        inspectorTab === 'chat'
-          ? (() => {
-              const stage = computeDeepChatStage(rect.width, rect.height);
-              return {
-                scale: DEEP_CHAT_SCALE,
-                x: Math.round(rect.width - stage.rightInset - (pos.x + pos.width) * DEEP_CHAT_SCALE),
-                y: Math.round(stage.cardTop - pos.y * DEEP_CHAT_SCALE),
-              };
-            })()
-          : rawNext;
+      const stage = computeDeepChatStage(rect.width, rect.height);
+      const next = {
+        scale: DEEP_CHAT_SCALE,
+        x: Math.round(rect.width - stage.rightInset - (pos.x + pos.width) * DEEP_CHAT_SCALE),
+        y: Math.round(stage.cardTop - pos.y * DEEP_CHAT_SCALE),
+      };
       triggerCameraAnimation();
       commitTransform(next);
     },
-    [commitTransform, inspectorTab, triggerCameraAnimation]
+    [commitTransform, triggerCameraAnimation]
   );
 
   const unifiedLayoutRef = useRef(unifiedLayout);
@@ -1711,7 +1695,6 @@ export function WorkGraphWorkspace({
         innerRaf = window.requestAnimationFrame(() => {
           focusOnNode(inspectedNodeId, layoutRef.current);
           if (
-            inspectorTab === 'chat' &&
             typeof window !== 'undefined' &&
             window.matchMedia?.('(pointer: fine)').matches
           ) {
@@ -1738,7 +1721,7 @@ export function WorkGraphWorkspace({
       };
     }
     return undefined;
-  }, [fitGraphToViewport, focusOnNode, inspectedNodeId, inspectorTab]);
+  }, [fitGraphToViewport, focusOnNode, inspectedNodeId]);
 
   // Opening a repo: pick the step that has waited longest, so its question is ready in the dock
   useEffect(() => {
@@ -1921,7 +1904,6 @@ export function WorkGraphWorkspace({
             if (nextWaiting && wasInspecting) {
               setSelectedIds([nextWaiting.node.id]);
               setInspectedNodeId(nextWaiting.node.id);
-              setInspectorTab('checkpoint');
               if (nextWaiting.repoId === activeRepo.repoId) {
                 centerOnNode(nextWaiting.node.id);
               } else {
@@ -2390,14 +2372,11 @@ export function WorkGraphWorkspace({
         );
       } else {
         setSelectedIds([nodeId]);
-        // Single click opens spacious focused chat (or checkpoint triage for needs_you / pinned) and zooms onto the clicked node
+        // Single click opens the chat and zooms onto the clicked node
         setInspectedShelvedKey(null);
         setPendingMergePair(null);
         const alreadyFocused = inspectedNodeId === nodeId;
         setInspectedNodeId(nodeId);
-        setInspectorTab(
-          clicked?.status === 'pinned' || clicked?.status === 'needs_you' ? 'checkpoint' : 'chat'
-        );
         if (alreadyFocused) {
           focusOnNode(nodeId, layoutRef.current);
         }
@@ -2429,7 +2408,6 @@ export function WorkGraphWorkspace({
       }
       setSelectedIds([nodeId]);
       setInspectedNodeId(nodeId);
-      setInspectorTab(clicked?.status === 'pinned' ? 'checkpoint' : 'chat');
     },
     [commitOverlay, nodeById]
   );
@@ -2529,7 +2507,6 @@ export function WorkGraphWorkspace({
       setOpenGhostAnchor(null);
       setSelectedIds([item.node.id]);
       setInspectedNodeId(item.node.id);
-      setInspectorTab('checkpoint');
       if (item.repoId === activeRepo.repoId) {
         centerOnNode(item.node.id);
       } else {
@@ -2631,7 +2608,7 @@ export function WorkGraphWorkspace({
       dockImages.length === 0 &&
       !text.startsWith('/') &&
       !singleSelectedNeedsYou &&
-      !(inspectedNode && inspectorTab === 'chat')
+      !inspectedNode
     ) {
       handlePinNoteRef.current();
       return;
@@ -2645,7 +2622,7 @@ export function WorkGraphWorkspace({
     }
 
     // Universal single input box: when a Deep chat is open, send straight into that conversation using the currently selected lane/model.
-    if (inspectedNode && inspectorTab === 'chat') {
+    if (inspectedNode) {
       const sender = onSendNodeChat ?? onAnswerWorkStep;
       const convId = sender(inspectedNode, raw, laneSettings);
       commitOverlay(
@@ -2751,7 +2728,6 @@ export function WorkGraphWorkspace({
     dockImages,
     handleResolveNeedsYou,
     inspectedNode,
-    inspectorTab,
     laneSettings,
     onAnswerWorkStep,
     onDispatchWorkStep,
@@ -2880,7 +2856,6 @@ export function WorkGraphWorkspace({
     );
     setSelectedIds([newId]);
     setInspectedNodeId(newId);
-    setInspectorTab('chat');
   }, [
     activeRepo.nodes,
     activeRepo.repoId,
@@ -2958,7 +2933,7 @@ export function WorkGraphWorkspace({
       setSplitDrafts(splitTaskIntoSubtasks(sourceText, 5));
       setSelectedIds([node.id]);
       setInspectedNodeId(node.id);
-      setInspectorTab('checkpoint');
+      setCheckpointFor(node.id);
     },
     []
   );
@@ -3054,13 +3029,8 @@ export function WorkGraphWorkspace({
       setSelectedIds([targetNode.id]);
       setInspectedShelvedKey(null);
       setInspectedNodeId(targetNode.id);
-      if (targetNode.status === 'pinned') {
-        setInspectorTab('checkpoint');
-      } else if (inspectorTab === 'checkpoint' && targetNode.status !== 'needs_you') {
-        setInspectorTab('chat');
-      }
     },
-    [inspectorTab]
+    []
   );
 
   const handleForkFromTurn = useCallback(
@@ -3095,7 +3065,6 @@ export function WorkGraphWorkspace({
       setSelectedIds([newId]);
       setInspectedShelvedKey(null);
       setInspectedNodeId(newId);
-      setInspectorTab('chat');
     },
     [activeRepo.nodes, commitOverlay, overlay.positions, positionedById]
   );
@@ -3237,7 +3206,7 @@ export function WorkGraphWorkspace({
   );
   // A chat opens at its last message and stays there while the text or the box below grows, until the user scrolls up
   const chatScrollRef = useRef<HTMLDivElement>(null);
-  const openChatId = inspectorTab === 'chat' ? inspectedNode?.id : undefined;
+  const openChatId = inspectedNode?.id;
   useLayoutEffect(() => {
     const box = chatScrollRef.current;
     const content = box?.firstElementChild;
@@ -3258,7 +3227,7 @@ export function WorkGraphWorkspace({
       box.removeEventListener('scroll', onScroll);
     };
   }, [openChatId]);
-  const isReplyingInDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
+  const isReplyingInDeepChat = Boolean(inspectedNode);
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
     [canvasSize.width, canvasSize.height]
@@ -3444,7 +3413,7 @@ export function WorkGraphWorkspace({
         if (data.ok && Array.isArray(data.subtasks) && data.subtasks.length > 0) {
           setSplitDrafts(data.subtasks);
           setInspectedNodeId(node.id);
-          setInspectorTab('checkpoint');
+          setCheckpointFor(node.id);
           showToast(`Drafted ${data.subtasks.length} subtasks (${data.engine || 'local'}).`);
         }
       } catch {
@@ -3661,7 +3630,6 @@ export function WorkGraphWorkspace({
         const targetId = createdNodeId;
         setSelectedIds([targetId]);
         setInspectedNodeId(targetId);
-        setInspectorTab('chat');
         window.requestAnimationFrame(() => focusOnNode(targetId));
       }
     },
@@ -3945,7 +3913,7 @@ export function WorkGraphWorkspace({
       if (command === 'diff') {
         if (focusedNode) {
           setInspectedNodeId(focusedNode.id);
-          setInspectorTab('checkpoint');
+          setCheckpointFor(focusedNode.id);
           showToast(`Opened diffs for "${focusedNode.title}".`);
         } else {
           showToast('Select a node to inspect its diff.');
@@ -4469,7 +4437,6 @@ export function WorkGraphWorkspace({
         setSelectedDomainId(null);
         setSelectedIds([entry.nodeId]);
         setInspectedNodeId(entry.nodeId);
-        setInspectorTab('chat');
         if (entry.repoId !== activeRepo.repoId) {
           pendingCenterNodeIdRef.current = entry.nodeId;
           setActiveRepoId(entry.repoId);
@@ -4490,6 +4457,145 @@ export function WorkGraphWorkspace({
   );
 
   // Reusable inline popover for node-attached and repo-level "+N shelved" ghost badges
+  // One line under the open chat's vitals: what it changed, and what can be done from here
+  const renderCheckpoint = (node: WorkNode) => (
+    <CheckpointItem
+      nodeId={node.id}
+      summary={node.summary}
+      files={node.files}
+      diff={node.diff || loadedLogs[node.id]?.latestDiff}
+      open={checkpointFor === node.id}
+      onToggle={() => setCheckpointFor((cur) => (cur === node.id ? null : node.id))}
+      actions={
+        node.isCollapsedStack
+          ? []
+          : [
+              { label: 'Retry', onRun: () => void handleRunSlashCommand('/retry') },
+              { label: 'Handoff', onRun: () => void handleSmartHandoff(node) },
+              { label: 'Copy .md', onRun: () => copyNodeMarkdown(node) },
+              { label: 'Export', onRun: () => exportNodeMarkdown(node) },
+              {
+                label: 'Fork',
+                testId: 'inspector-fork-btn',
+                onRun: () => {
+                  setSelectedIds([node.id]);
+                  setPendingSpawn(null);
+                  setInspectedNodeId(null);
+                  window.setTimeout(() => promptInputRef.current?.focus(), 20);
+                },
+              },
+              {
+                label: 'Zoom subtree',
+                testId: 'inspector-zoom-btn',
+                onRun: () => {
+                  setZoomRootId(node.id);
+                  setSelectedIds([node.id]);
+                },
+              },
+              { label: 'Split tasks', testId: 'inspector-split-btn', onRun: () => handleOpenSplitForNode(node) },
+              {
+                label: assistBusy === 'split' ? 'Splitting…' : 'AI Split',
+                testId: 'inspector-ai-split-btn',
+                disabled: assistBusy === 'split',
+                onRun: () => void handleAiSplitNode(node),
+              },
+            ]
+      }
+    >
+      {splitDrafts && (
+        <div
+          data-testid="split-tasks-panel"
+          className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11.5px] font-medium text-[var(--ink)]">
+              Split into parallel tasks (0 tok preview)
+            </span>
+            <button
+              type="button"
+              onClick={() => setSplitDrafts(null)}
+              className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+          <div className="space-y-2">
+            {splitDrafts.map((draft, idx) => (
+              <div key={idx} className="flex items-start gap-1.5">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <input
+                    type="text"
+                    aria-label={`Subtask ${idx + 1} title`}
+                    value={draft.title}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSplitDrafts((prev) =>
+                        prev
+                          ? prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
+                          : prev
+                      );
+                    }}
+                    placeholder="Subtask title"
+                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <input
+                    type="text"
+                    aria-label={`Subtask ${idx + 1} prompt`}
+                    value={draft.prompt}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSplitDrafts((prev) =>
+                        prev
+                          ? prev.map((item, i) => (i === idx ? { ...item, prompt: val } : item))
+                          : prev
+                      );
+                    }}
+                    placeholder="Prompt sent to worker"
+                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label="Remove subtask"
+                  onClick={() =>
+                    setSplitDrafts((prev) =>
+                      prev ? prev.filter((_, i) => i !== idx) : prev
+                    )
+                  }
+                  className="mt-1 px-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                setSplitDrafts((prev) => [
+                  ...(prev ?? []),
+                  { title: 'New subtask', prompt: '' },
+                ])
+              }
+              className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              + Add task
+            </button>
+            <button
+              type="button"
+              data-testid="spawn-split-btn"
+              onClick={() => handleSpawnSplitTasks(node, splitDrafts)}
+              className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+            >
+              Spawn {splitDrafts.length} tasks
+            </button>
+          </div>
+        </div>
+      )}
+    </CheckpointItem>
+  );
+
   const renderGhostPopover = (items: readonly ShelvedDisplayItem[], anchorKey: string) => (
     <div
       role="dialog"
@@ -4631,7 +4737,6 @@ export function WorkGraphWorkspace({
                       setInspectedShelvedKey(null);
                       handleJumpToWaitingNode(repoId, node.id);
                       setInspectedNodeId(node.id);
-                      setInspectorTab('chat');
                     }}
                     className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
@@ -4922,7 +5027,6 @@ export function WorkGraphWorkspace({
                             onClick={() => {
                               setSelectedIds([chat.id]);
                               setInspectedNodeId(chat.id);
-                              setInspectorTab(chat.status === 'pinned' ? 'checkpoint' : 'chat');
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
@@ -4932,7 +5036,7 @@ export function WorkGraphWorkspace({
                                 y: e.clientY,
                                 header: chat.title,
                                 items: [
-                                  { id: 'open', label: 'Open chat', onSelect: () => { setSelectedIds([chat.id]); setInspectedNodeId(chat.id); setInspectorTab('chat'); } },
+                                  { id: 'open', label: 'Open chat', onSelect: () => { setSelectedIds([chat.id]); setInspectedNodeId(chat.id); } },
                                   { id: 'pin', label: pinnedChats.includes(chat.id) ? 'Unpin' : 'Pin', onSelect: () => togglePinChat(chat.id) },
                                   { id: 'rename', label: 'Rename', onSelect: () => renameNode(chat) },
                                   { id: 'bin', label: 'Bin', dividerBefore: true, onSelect: () => handleBinNode(chat) },
@@ -5384,7 +5488,7 @@ export function WorkGraphWorkspace({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
-              inspectedNode && inspectorTab === 'chat' ? 'invisible' : '' /* the open chat has its own title there */
+              inspectedNode ? 'invisible' : '' /* the open chat has its own title there */
             }`}
           >
             <button
@@ -5745,7 +5849,7 @@ export function WorkGraphWorkspace({
                     transform: `translate3d(${frame.x}px, ${frame.y}px, 0)`,
                     width: frame.width,
                     height: frame.height,
-                    opacity: inspectedNode && inspectorTab === 'chat' ? 0.22 : 1,
+                    opacity: inspectedNode ? 0.22 : 1,
                   }}
                   className={`pointer-events-none absolute top-0 left-0 rounded-[14px] border border-dashed transition-opacity duration-200 ${toneClass}`}
                 >
@@ -5845,7 +5949,7 @@ export function WorkGraphWorkspace({
             {unifiedLayout && (
               <div
                 className={`transition-opacity duration-200 ${
-                  inspectedNode && inspectorTab === 'chat' ? 'opacity-[0.16]' : 'opacity-100'
+                  inspectedNode ? 'opacity-[0.16]' : 'opacity-100'
                 }`}
               >
                 <AreaLayer
@@ -5919,7 +6023,7 @@ export function WorkGraphWorkspace({
                 const isShared = edge.kind === 'shared_file';
                 const isQueued = edge.kind === 'queued';
                 const isEdgeSelected = selectedEdgeId === edge.id;
-                const inDeepChat = Boolean(inspectedNode && inspectorTab === 'chat');
+                const inDeepChat = Boolean(inspectedNode);
                 const hasSelection = isReading || inDeepChat;
                 const isLineage = lineage.edgeIds.has(edge.id);
                 const isSharedOnLineage =
@@ -6139,9 +6243,9 @@ export function WorkGraphWorkspace({
               const isSelected = validSelectedIds.includes(node.id);
               const isWireTarget = wireDrag?.hoverTargetId === node.id;
               const isSettled = isSettledStatus(node.status);
-              const isChatTarget = inspectedNode?.id === node.id && inspectorTab === 'chat';
+              const isChatTarget = inspectedNode?.id === node.id;
               const dimmed =
-                inspectedNode && inspectorTab === 'chat'
+                inspectedNode
                   ? !isChatTarget && !lineage.nodeIds.has(node.id)
                   : isReading && !lineage.nodeIds.has(node.id);
 
@@ -6170,7 +6274,6 @@ export function WorkGraphWorkspace({
                           label: 'Open chat',
                           onSelect: () => {
                             setInspectedNodeId(node.id);
-                            setInspectorTab('chat');
                           },
                         },
                         {
@@ -6248,7 +6351,6 @@ export function WorkGraphWorkspace({
                       e.preventDefault();
                       setSelectedIds([node.id]);
                       setInspectedNodeId(node.id);
-                      setInspectorTab(node.status === 'pinned' ? 'checkpoint' : 'chat');
                     } else if (e.key === ' ') {
                       e.preventDefault();
                       setSelectedIds([node.id]);
@@ -6258,7 +6360,7 @@ export function WorkGraphWorkspace({
                     transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
                     width: NODE_WIDTH,
                     height: NODE_HEIGHT,
-                    opacity: dimmed ? (inspectedNode && inspectorTab === 'chat' ? 0.16 : 0.36) : 1,
+                    opacity: dimmed ? (inspectedNode ? 0.16 : 0.36) : 1,
                     pointerEvents: undefined,
                     boxShadow: isChatTarget
                       ? '0 0 0 2px var(--accent), 0 10px 28px rgba(20, 20, 19, 0.14)'
@@ -6352,7 +6454,7 @@ export function WorkGraphWorkspace({
                   key={`ghost-${p.node.id}`}
                   style={{
                     transform: `translate3d(${p.x}px, ${p.y + NODE_HEIGHT + 5}px, 0)`,
-                    opacity: inspectedNode && inspectorTab === 'chat' ? 0.16 : 1,
+                    opacity: inspectedNode ? 0.16 : 1,
                   }}
                   className="pointer-events-auto absolute top-0 left-0 z-20 transition-opacity duration-200"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -6414,8 +6516,8 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for Checkpoint inspector, collision resolver, merge panel, or domain inspector) */}
-          {(!inspectedNode || inspectorTab === 'chat') && !resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
+          {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for collision resolver, merge panel, or domain inspector) */}
+          {!resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             style={
@@ -6453,7 +6555,7 @@ export function WorkGraphWorkspace({
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
               {/* Context Header Strip inside top of dock */}
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
-                {inspectedNode && inspectorTab === 'chat' ? (
+                {inspectedNode ? (
                   <>
                     <span className="min-w-0 truncate text-[var(--ink-secondary)]">
                       <span className="text-[var(--muted)]">Replying to</span>{' '}
@@ -6501,7 +6603,7 @@ export function WorkGraphWorkspace({
                           onClick={() => {
                             setInspectedShelvedKey(null);
                             setInspectedNodeId(singleSelectedNeedsYou.id);
-                            setInspectorTab('checkpoint');
+                            setCheckpointFor(singleSelectedNeedsYou.id);
                           }}
                           className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline cursor-pointer"
                         >
@@ -6609,7 +6711,6 @@ export function WorkGraphWorkspace({
                         data-testid="dock-chat-btn"
                         onClick={() => {
                           setInspectedNodeId(selectedNodes[0].id);
-                          setInspectorTab('chat');
                         }}
                         className="text-[11.5px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
                       >
@@ -6620,7 +6721,7 @@ export function WorkGraphWorkspace({
                         data-testid="dock-inspect-btn"
                         onClick={() => {
                           setInspectedNodeId(selectedNodes[0].id);
-                          setInspectorTab('checkpoint');
+                          setCheckpointFor(selectedNodes[0].id);
                         }}
                         className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
                       >
@@ -6706,7 +6807,7 @@ export function WorkGraphWorkspace({
                   ref={promptInputRef}
                   rows={1}
                   aria-label={
-                    inspectedNode && inspectorTab === 'chat'
+                    inspectedNode
                       ? `Reply to ${inspectedNode.title}`
                       : singleSelectedNeedsYou
                         ? `Reply to ${singleSelectedNeedsYou.title}`
@@ -6746,7 +6847,7 @@ export function WorkGraphWorkspace({
                     }
                   }}
                   placeholder={
-                    inspectedNode && inspectorTab === 'chat'
+                    inspectedNode
                       ? `Reply to "${inspectedNode.title}"…`
                       : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
@@ -6874,7 +6975,7 @@ export function WorkGraphWorkspace({
       </div>
 
       {/* Draggable Split Divider (Desktop >= md, hidden during centered floating Deep Chat) */}
-      {((inspectedNode && inspectorTab !== 'chat') || resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
+      {(resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
         <div
           role="separator"
           tabIndex={0}
@@ -6910,117 +7011,39 @@ export function WorkGraphWorkspace({
         </div>
       )}
 
-      {/* Centered Floating Deep Chat seamlessly over live Work Graph OR Checkpoint Side Panel */}
+      {/* Centered Floating Deep Chat seamlessly over live Work Graph */}
       {inspectedNode && (
         <aside
           key={inspectedNode.id}
           ref={inspectorAsideRef}
-          aria-label={inspectorTab === 'chat' ? 'Node deep chat' : 'Node checkpoint inspector'}
+          aria-label="Node deep chat"
           data-testid="node-inspector-sheet"
-          className={
-            inspectorTab === 'chat'
-              ? 'rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start'
-              : `fixed inset-y-0 right-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[-8px_0_28px_rgba(20,20,19,0.06)] md:static md:z-10 md:border-l-0 ${
-                  customChatWidthPx
-                    ? 'max-w-[920px] md:w-[var(--wg-chat-w)]'
-                    : inspectedNode.status === 'needs_you' ||
-                        Boolean(inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff)
-                      ? 'max-w-[560px] md:w-[44%] lg:w-[46%]'
-                      : 'max-w-[440px] md:w-[38%]'
-                }`
-          }
-          style={
-            inspectorTab !== 'chat' && customChatWidthPx
-              ? ({ '--wg-chat-w': `${customChatWidthPx}px` } as CSSProperties)
-              : undefined
-          }
+          className="rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start"
         >
           <div
-            className={
-              inspectorTab === 'chat'
-                ? 'pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0'
-                : 'flex min-h-0 flex-1 flex-col'
-            }
-            style={
-              inspectorTab === 'chat'
+            className="pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0"
+            style={{
+              ...(canvasSize.width >= 768
                 ? {
-                    ...(canvasSize.width >= 768
-                      ? {
-                          left: `${220 + deepChatStage.chatLeft - 28}px`,
-                          width: `${deepChatStage.chatWidth + 56}px`,
-                        }
-                      : {}),
-                    background:
-                      'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+                    left: `${220 + deepChatStage.chatLeft - 28}px`,
+                    width: `${deepChatStage.chatWidth + 56}px`,
                   }
-                : undefined
-            }
+                : {}),
+              background:
+                'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+            }}
           >
           <div
-            className={
-              inspectorTab === 'chat'
-                ? 'mx-auto flex w-full max-w-[680px] shrink-0 items-center justify-between px-6 pt-3 pb-2'
-                : 'border-b border-[var(--border)] px-4 py-3'
-            }
+            className="mx-auto flex w-full max-w-[680px] shrink-0 items-center justify-between px-6 pt-3 pb-2"
           >
             <div className="flex w-full items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
-              {inspectorTab !== 'chat' && (
-                <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
-                  <span style={{ color: statusDotColor(inspectedNode.status) }}>
-                    {formatNodeStatusLabel(inspectedNode)}
-                  </span>
-                  <span>·</span>
-                  <span>{inspectedNode.agent}</span>
-                  <span>·</span>
-                  <span>{formatShortAge(inspectedNode.updatedMinutesAgo)}</span>
-                </div>
-              )}
               <h2
                 className="mt-1 truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
               >
                 {inspectedNode.title}
               </h2>
-              {(() => {
-                const health = loadedLogs[inspectedNode.id]?.health;
-                return health ? (
-                  <div className={inspectorTab === 'chat' ? 'md:hidden' : ''}>
-                    <ChatHealthBars
-                      health={health}
-                      busy={assistBusy === 'handoff'}
-                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
-                    />
-                  </div>
-                ) : null;
-              })()}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
-                  <button
-                    type="button"
-                    data-testid="inspector-tab-checkpoint"
-                    onClick={() => setInspectorTab('checkpoint')}
-                    className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
-                      inspectorTab === 'checkpoint'
-                        ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
-                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    Checkpoint
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="inspector-tab-chat"
-                    onClick={() => setInspectorTab('chat')}
-                    className={`rounded-[5px] px-2.5 py-0.5 cursor-pointer ${
-                      inspectorTab === 'chat'
-                        ? 'bg-[var(--bg)] font-medium text-[var(--ink)]'
-                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    Deep chat
-                  </button>
-                </div>
-
+            </div>
                 {!inspectedNode.isCollapsedStack && (
                   <button
                     type="button"
@@ -7053,59 +7076,6 @@ export function WorkGraphWorkspace({
                     ⋯
                   </button>
                 )}
-              </div>
-
-              {/* Clickable Parent & Child Spatial Jump Strip (Checkpoint tab only to keep floating chat compact) */}
-              {inspectorTab !== 'chat' && (adjacentNodes.parents.length > 0 || adjacentNodes.children.length > 0) && (
-                <div
-                  data-testid="inspector-adjacent-nav"
-                  aria-label="Adjacent graph steps"
-                  className="mt-2.5 flex flex-wrap items-center gap-1.5"
-                >
-                  {adjacentNodes.parents.map((p) => (
-                    <button
-                      key={`parent-${p.id}`}
-                      type="button"
-                      data-testid={`jump-parent-${p.id}`}
-                      onClick={() => handleJumpToAdjacentNode(p)}
-                      title={`Jump to parent: ${p.title}`}
-                      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--ink-secondary)]/60 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      <span aria-hidden="true" className="font-mono text-[10.5px] text-[var(--muted)]">
-                        ←
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: statusDotColor(p.status) }}
-                      />
-                      <span className="truncate">{p.title}</span>
-                    </button>
-                  ))}
-                  {adjacentNodes.children.map((c) => (
-                    <button
-                      key={`child-${c.id}`}
-                      type="button"
-                      data-testid={`jump-child-${c.id}`}
-                      onClick={() => handleJumpToAdjacentNode(c)}
-                      title={`Jump to child: ${c.title}`}
-                      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: statusDotColor(c.status) }}
-                      />
-                      <span className="truncate">{c.title}</span>
-                      <span aria-hidden="true" className="font-mono text-[10.5px] text-[var(--muted)]">
-                        →
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {inspectorTab === 'chat' && (
               <button
                 type="button"
                 aria-label={chatExpanded ? 'Shrink chat height' : 'Expand chat height'}
@@ -7115,7 +7085,6 @@ export function WorkGraphWorkspace({
               >
                 {chatExpanded ? '⤡' : '⤢'}
               </button>
-            )}
             <button
               type="button"
               aria-label="Close inspector"
@@ -7131,7 +7100,18 @@ export function WorkGraphWorkspace({
             </div>
           </div>
 
-          {inspectorTab === 'chat' ? (
+              {canvasSize.width < 768 && (
+                <div className="max-h-[45vh] shrink-0 overflow-y-auto px-6 pb-2">
+                  {loadedLogs[inspectedNode.id]?.health && (
+                    <ChatHealthBars
+                      health={loadedLogs[inspectedNode.id].health!}
+                      busy={assistBusy === 'handoff'}
+                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                    />
+                  )}
+                  {renderCheckpoint(inspectedNode)}
+                </div>
+              )}
             <div className="flex min-h-0 flex-1 flex-col">
               <div
                 ref={chatScrollRef}
@@ -7143,8 +7123,6 @@ export function WorkGraphWorkspace({
                 }}
               >
                 <div className="mx-auto w-full max-w-[680px] space-y-3.5">
-                {/* Summary only in Checkpoint tab — keep Deep chat pure conversation */}
-
                 {/* Full conversation thread (local or fetched live from /api/rat/chat) */}
                 {(() => {
                   const cached = loadedLogs[inspectedNode.id];
@@ -7333,270 +7311,25 @@ export function WorkGraphWorkspace({
                     </>
                   );
                 })()}
+                {inspectedNode.status === 'needs_you' && (
+                  <NeedsYouTriageCard
+                    node={inspectedNode}
+                    repoId={inspectedNode.repoId}
+                    queueIndex={Math.max(0, triageQueue.currentIndex)}
+                    queueTotal={triageQueue.items.length}
+                    prevItem={triageQueue.prev}
+                    nextItem={triageQueue.next}
+                    onJumpToItem={handleOpenTriageItem}
+                    onResolve={handleResolveNeedsYou}
+                  />
+                )}
                 </div>
               </div>
             </div>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
-              {/* Cross-repo Needs-you Decision Card (directly adjacent to expandable file diffs) */}
-              {inspectedNode.status === 'needs_you' && (
-                <>
-                {dryNotice}
-                <NeedsYouTriageCard
-                  node={inspectedNode}
-                  repoId={inspectedNode.repoId}
-                  queueIndex={Math.max(0, triageQueue.currentIndex)}
-                  queueTotal={triageQueue.items.length}
-                  prevItem={triageQueue.prev}
-                  nextItem={triageQueue.next}
-                  onJumpToItem={handleOpenTriageItem}
-                  onResolve={handleResolveNeedsYou}
-                />
-                </>
-              )}
-
-              {/* Expandable Per-File Diffs (auto-expands first file for Needs-you triage) */}
-              {(inspectedNode.files.length > 0 ||
-                inspectedNode.diff ||
-                loadedLogs[inspectedNode.id]?.latestDiff) && (
-                <ExpandableFileDiffs
-                  nodeId={inspectedNode.id}
-                  files={inspectedNode.files}
-                  diff={inspectedNode.diff || loadedLogs[inspectedNode.id]?.latestDiff}
-                  autoExpandFirst={inspectedNode.status === 'needs_you'}
-                />
-              )}
-
-              {/* Loop Path */}
-              <div>
-                <div className="text-[11px] font-medium text-[var(--muted)]">Loop path</div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
-                  {WORK_STEPS.map((s: Step, idx: number) => {
-                    const isCurrent = s === inspectedNode.step;
-                    const passed =
-                      WORK_STEPS.indexOf(s) < WORK_STEPS.indexOf(inspectedNode.step) ||
-                      inspectedNode.status === 'proven' ||
-                      inspectedNode.status === 'done';
-                    return (
-                      <span key={s} className="inline-flex items-center gap-1.5">
-                        {idx > 0 && <span className="text-[var(--muted)]">→</span>}
-                        <span
-                          className={
-                            isCurrent && !isSettledStatus(inspectedNode.status)
-                              ? 'font-semibold text-[var(--accent)]'
-                              : passed
-                                ? 'text-[var(--ink)]'
-                                : 'text-[var(--muted)]'
-                          }
-                        >
-                          {WORK_STEP_LABELS[s]}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Full Outcome Summary */}
-              <div>
-                <div className="text-[11px] font-medium text-[var(--muted)]">
-                  Outcome summary
-                </div>
-                <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
-                  {inspectedNode.summary}
-                </p>
-              </div>
-
-              {/* Split into Parallel Tasks (0-token preview) */}
-              {splitDrafts && (
-                <div
-                  data-testid="split-tasks-panel"
-                  className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11.5px] font-medium text-[var(--ink)]">
-                      Split into parallel tasks (0 tok preview)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSplitDrafts(null)}
-                      className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  </div>
-                  <div className="space-y-2">
-                    {splitDrafts.map((draft, idx) => (
-                      <div key={idx} className="flex items-start gap-1.5">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <input
-                            type="text"
-                            aria-label={`Subtask ${idx + 1} title`}
-                            value={draft.title}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setSplitDrafts((prev) =>
-                                prev
-                                  ? prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
-                                  : prev
-                              );
-                            }}
-                            placeholder="Subtask title"
-                            className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                          />
-                          <input
-                            type="text"
-                            aria-label={`Subtask ${idx + 1} prompt`}
-                            value={draft.prompt}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setSplitDrafts((prev) =>
-                                prev
-                                  ? prev.map((item, i) => (i === idx ? { ...item, prompt: val } : item))
-                                  : prev
-                              );
-                            }}
-                            placeholder="Prompt sent to worker"
-                            className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="Remove subtask"
-                          onClick={() =>
-                            setSplitDrafts((prev) =>
-                              prev ? prev.filter((_, i) => i !== idx) : prev
-                            )
-                          }
-                          className="mt-1 px-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSplitDrafts((prev) => [
-                          ...(prev ?? []),
-                          { title: 'New subtask', prompt: '' },
-                        ])
-                      }
-                      className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      + Add task
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="spawn-split-btn"
-                      onClick={() => handleSpawnSplitTasks(inspectedNode, splitDrafts)}
-                      className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
-                    >
-                      Spawn {splitDrafts.length} tasks
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Actions: Fork / Split / Delete */}
-              <div className="space-y-2 border-t border-[var(--border)] pt-3.5">
-                <button
-                  type="button"
-                  data-testid="inspector-fork-btn"
-                  onClick={() => {
-                    setSelectedIds([inspectedNode.id]);
-                    setPendingSpawn(null);
-                    setInspectedNodeId(null);
-                    window.setTimeout(() => promptInputRef.current?.focus(), 20);
-                  }}
-                  className="w-full rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-                >
-                  Fork from this checkpoint
-                </button>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="inspector-split-btn"
-                    onClick={() => handleOpenSplitForNode(inspectedNode)}
-                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    Split tasks
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="inspector-ai-split-btn"
-                    disabled={assistBusy === 'split'}
-                    onClick={() => void handleAiSplitNode(inspectedNode)}
-                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-45"
-                  >
-                    {assistBusy === 'split' ? 'Splitting…' : 'AI Split'}
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="inspector-zoom-btn"
-                    onClick={() => {
-                      setZoomRootId(inspectedNode.id);
-                      setSelectedIds([inspectedNode.id]);
-                    }}
-                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    Zoom subtree ↘
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleShelveNode(inspectedNode)}
-                    className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    Shelve off-canvas
-                  </button>
-                </div>
-              </div>
-
-              {/* Collapsed Raw Transcript / Pasted Input */}
-              <details className="border-t border-[var(--border)] pt-3">
-                <summary className="cursor-pointer text-[12px] font-medium text-[var(--muted)] hover:text-[var(--ink)]">
-                  Raw transcript / pasted input
-                </summary>
-                <div className="mt-2.5 space-y-2.5 text-[12px]">
-                  {inspectedNode.rawInput && (
-                    <pre className="max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 whitespace-pre-wrap font-mono text-[11.5px] text-[var(--ink-secondary)]">
-                      {inspectedNode.rawInput}
-                    </pre>
-                  )}
-                  {inspectedNode.rawLog && inspectedNode.rawLog.length > 0 ? (
-                    inspectedNode.rawLog.map((entry) => (
-                      <div key={entry.id} className="text-[var(--ink-secondary)]">
-                        <span className="font-mono text-[11px] text-[var(--muted)]">
-                          {entry.role === 'user' ? 'you' : entry.agent || inspectedNode.agent}:{' '}
-                        </span>
-                        <span className="whitespace-pre-wrap">{entry.content}</span>
-                      </div>
-                    ))
-                  ) : !inspectedNode.rawInput ? (
-                    <p className="text-[var(--muted)]">No raw transcript captured yet.</p>
-                  ) : null}
-
-                  {inspectedNode.conversationId && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRawLog(inspectedNode)}
-                      className="text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      Open legacy thread ↗
-                    </button>
-                  )}
-                </div>
-              </details>
-            </div>
-          )}
           </div>
 
-          {/* Floating Vitals, Checkpoint & Related Chats chip under the enlarged REAL live graph node card */}
-          {inspectorTab === 'chat' && (
+          {/* Floating Vitals & Related Chats chip under the enlarged REAL live graph node card */}
+          {canvasSize.width >= 768 && (
             <div
               data-testid="chat-right-focus-panel"
               onPointerDown={(e) => e.stopPropagation()}
@@ -7626,73 +7359,7 @@ export function WorkGraphWorkspace({
                       No vitals recorded yet.
                     </p>
                   )}
-                </section>
-
-                {/* Checkpoint */}
-                <section className="py-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
-                      Checkpoint
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setInspectorTab('checkpoint')}
-                      className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      Open diff →
-                    </button>
-                  </div>
-                  {!inspectedNode.isCollapsedStack && (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleRunSlashCommand('/retry')}
-                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-                      >
-                        Retry
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSmartHandoff(inspectedNode)}
-                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-                      >
-                        Handoff
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyNodeMarkdown(inspectedNode)}
-                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-                      >
-                        Copy .md
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => exportNodeMarkdown(inspectedNode)}
-                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
-                      >
-                        Export
-                      </button>
-                    </div>
-                  )}
-                  {inspectedNode.files.length > 0 && (
-                    <div className="pt-0.5">
-                      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
-                        Files ({inspectedNode.files.length})
-                      </div>
-                      <ul className="space-y-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
-                        {inspectedNode.files.slice(0, 12).map((f) => (
-                          <li key={f.path} className="truncate" title={f.path}>
-                            {f.path}
-                          </li>
-                        ))}
-                        {inspectedNode.files.length > 12 && (
-                          <li className="text-[var(--muted)]">
-                            +{inspectedNode.files.length - 12} more
-                          </li>
-                        )}
-                      </ul>
-                    </div>
-                  )}
+                  {renderCheckpoint(inspectedNode)}
                 </section>
 
                 {/* Related chats (direct lineage + sibling chats in same plate for fast in-chat navigation) */}
@@ -7803,7 +7470,6 @@ export function WorkGraphWorkspace({
             setPendingMergePair(null);
             setSelectedIds([nodeId]);
             setInspectedNodeId(nodeId);
-            setInspectorTab('chat');
             focusOnNode(nodeId);
           }}
           onCancel={() => setPendingMergePair(null)}
@@ -7823,7 +7489,6 @@ export function WorkGraphWorkspace({
             setActiveCollision(null);
             setSelectedIds([nodeId]);
             setInspectedNodeId(nodeId);
-            setInspectorTab('chat');
             focusOnNode(nodeId);
           }}
           onClose={() => setActiveCollision(null)}
@@ -7850,7 +7515,6 @@ export function WorkGraphWorkspace({
             if (nodeById.has(nodeId)) {
               setSelectedIds([nodeId]);
               setInspectedNodeId(nodeId);
-              setInspectorTab('chat');
               window.requestAnimationFrame(() => {
                 window.requestAnimationFrame(() => {
                   focusOnNode(nodeId, layoutRef.current);
