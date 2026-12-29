@@ -217,7 +217,8 @@ def imports_of(root: Path, rel: str) -> frozenset[str]:
             ways += [target + end for end in _JS_ENDS]
     else:
         return frozenset()
-    return frozenset(w for w in dict.fromkeys(ways) if w != rel and not w.startswith("..") and (root / w).is_file())
+    base = str(root)  # plain strings: a board asks for some 30,000 of these, and as Path objects they took half its time
+    return frozenset(w for w in dict.fromkeys(ways) if w != rel and not w.startswith("..") and os.path.isfile(f"{base}/{w}"))
 
 
 def _ago(seconds: float) -> str:

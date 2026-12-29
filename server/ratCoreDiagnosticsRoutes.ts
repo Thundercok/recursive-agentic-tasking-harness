@@ -454,18 +454,20 @@ export function registerRatCoreDiagnosticsRoutes(
   // Matches `LineData` in src/engine/line.ts.
   app.get('/api/rat/line', async (req, res) => {
     const archived = req.query.archived !== '0' && req.query.archived !== 'false';
+    // How many repos' boards to send along, so that the first screen needs one request
+    const boards = Math.max(0, Math.min(20, Number.parseInt(String(req.query.boards ?? '0'), 10) || 0));
     const script = [
       'import json, sys',
       'from pathlib import Path',
       'from rat.config import load_config',
-      'from rat.line import line',
+      'from rat.line import line_with_boards',
       'from rat.store import WorkspaceStore',
       'inp = json.loads(sys.stdin.read() or "{}")',
       'store = WorkspaceStore(load_config())',
       'state = store.load_state()',
-      'print(json.dumps(line(store, state, fallback=Path("."), include_all_archived=bool(inp.get("archived"))), ensure_ascii=False))',
+      'print(json.dumps(line_with_boards(store, state, Path("."), archived=bool(inp.get("archived")), boards=int(inp.get("boards") or 0)), ensure_ascii=False))',
     ].join('\n');
-    const result = await runRatCorePython(script, { archived }, 8000);
+    const result = await runRatCorePython(script, { archived, boards }, 12000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, projects: [] });
       return;

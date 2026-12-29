@@ -31,6 +31,8 @@ export interface LineJob {
   source?: 'claude' | 'antigravity';
   /** The files such a chat wrote, named from the repo's top. */
   files?: string[];
+  /** The chat that opened this one for a part of its job. */
+  openedBy?: string;
 }
 
 export interface LineProject {

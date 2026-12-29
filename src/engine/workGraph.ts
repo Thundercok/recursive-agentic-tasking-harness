@@ -72,6 +72,10 @@ export interface WorkNode {
   archived?: boolean;
   /** The app the chat was held in, when that was not RAT: it can be read here, not answered. */
   source?: 'claude' | 'antigravity';
+  /** The chat that opened this one for a part of its job. */
+  openedBy?: string;
+  /** What a chat that is not working yet waits for, in RAT's words. */
+  queueNote?: string;
   /** Optional canonical archive key when materialized from an external archive entry. */
   archiveKey?: string;
   updatedMinutesAgo: number;
@@ -1460,6 +1464,9 @@ export function formatNodeEvidence(node: WorkNode): string {
   if (node.waitsFor) {
     return `waits for ${node.waitsFor}`;
   }
+  if (node.status === 'queued' && node.queueNote) {
+    return node.queueNote;
+  }
   if (node.sharedFile) {
     return `shared ${node.sharedFile}`;
   }
@@ -1708,7 +1715,9 @@ function mapLineJobToWorkNode(
   return {
     id: job.id,
     repoId: job.project,
-    parentIds: [],
+    parentIds: job.openedBy ? [job.openedBy] : [],
+    ...(job.openedBy ? { openedBy: job.openedBy } : {}),
+    ...(job.state === 'queued' && job.note ? { queueNote: job.note } : {}),
     title: job.title,
     summary: job.summary || job.note || 'Working in repository.',
     status,
@@ -2796,4 +2805,21 @@ export function searchWorkspaceWithDeepArchive(params: {
     activeHits: activeHits.slice(0, 8),
     deepArchiveHits: deepArchiveHits.slice(0, 10),
   };
+}
+
+/** Chats in their given order, each followed by the ones it opened, with how deep they sit. */
+export function chatFamilies(nodes: readonly WorkNode[]): Array<{ node: WorkNode; depth: number }> {
+  const ids = new Set(nodes.map((n) => n.id));
+  const out: Array<{ node: WorkNode; depth: number }> = [];
+  const seen = new Set<string>();
+  const add = (node: WorkNode, depth: number) => {
+    if (seen.has(node.id)) return;
+    seen.add(node.id);
+    out.push({ node, depth });
+    // The nodes come newest first; the parts of one job read in the order they were given
+    for (const child of [...nodes].reverse()) if (child.openedBy === node.id) add(child, depth + 1);
+  };
+  for (const n of nodes) if (!n.openedBy || !ids.has(n.openedBy)) add(n, 0);
+  for (const n of nodes) add(n, 0);
+  return out;
 }

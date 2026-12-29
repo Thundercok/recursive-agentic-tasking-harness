@@ -72,7 +72,7 @@ def test_call_meta_and_warm_key() -> None:
 
 
 def test_ladder_plan_adds_a_budget_and_its_reason() -> None:
-    plan = SimpleNamespace(reason="ladder", cap_tokens=500, max_model_calls=4)
+    plan = SimpleNamespace(tier="complex", reason="ladder", cap_tokens=500, max_model_calls=4)
     kw = _kw(ladder_plan=plan, steer_queue="q")
-    assert kw["budget"].turn_token_cap == 500 and kw["budget"].max_model_calls == 4
+    assert kw["budget"].turn_token_cap == 500 and kw["budget"].max_model_calls == 4 and kw["budget"].max_seconds == 120
     assert kw["call_meta"]["route_reason"] == "ladder" and kw["steer_queue"] == "q"

@@ -10,15 +10,18 @@ import json
 import time
 from collections.abc import Iterable
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
+from rat.app_chats import APPS
 from rat.ask import parse_ask
 from rat.board import (
     _RENAMED_REPOS,
     _live_nodes,
     _load_chat_turns,
+    board,
     extra_session_dirs_for_repo,
+    find_project,
     group_projects_by_repo,
     known_projects,
     last_flow_in_session_dir,
@@ -26,11 +29,13 @@ from rat.board import (
     main_repo_root,
     resolve_moved_repo,
 )
-from rat.app_chats import APPS
 from rat.chat_index import Card, cards
+from rat.children import SETTLED, by_agent, name_of
 from rat.coupling import WINDOW_HOURS, epoch
 from rat.lanes import canonical
+from rat.log import warn
 from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
+from rat.subchat import load_links
 from rat.turn_spec import live_turns
 
 ARCHIVED_WINDOW_SECONDS = WINDOW_HOURS * 3600
@@ -166,6 +171,23 @@ def _finished_note(c: ChatMeta, flow: dict, minutes: int) -> str:
     return _format_elapsed(minutes)
 
 
+def _add_family(job: dict, links: dict[str, dict]) -> None:
+    """Which chat opened this one, and what a chat that is not working now waits for (rat.children)."""
+    link = links.get(job["id"]) or {}
+    if link.get("parent"):
+        job["openedBy"] = str(link["parent"])
+    if job["state"] != "finished":
+        return
+    kids = [k for k in links.values() if by_agent(k) and k["parent"] == job["id"] and not k.get("told")]
+    ended = sum(k["status"] in SETTLED for k in kids)
+    if ended < len(kids):
+        job.update(state="queued", step="do", note=f"{ended} of {len(kids)} smaller chats done")
+    elif by_agent(link) and link["status"] == "waiting":
+        job.update(state="queued", step="do", note="waits its turn", summary=name_of(link["task"]))
+    elif by_agent(link) and link["status"] in ("skipped", "cancelled"):
+        job["note"] = link["status"]
+
+
 def _merge_chats(
     store: WorkspaceStore, main_root: Path, member_dirs: list[Path], extra_sdirs: list[Path], cutoff: float,
 ) -> dict[str, tuple[ChatMeta, Path, bool, Path | None]]:
@@ -251,6 +273,7 @@ def _project_line(
     queued_set = {cid for cid in queued_ids if cid and cid not in running}
 
     jobs: list[dict] = []
+    links_of = cache(partial(load_links, store))
     for c, chat_dir, is_arch, raw_sdir in ordered:
         cid = c.chat_id
         flow = (last_flow_in_session_dir(raw_sdir, cid) if raw_sdir is not None else store.last_flow(chat_dir, cid)) or {}
@@ -282,6 +305,8 @@ def _project_line(
         }
         if question:
             job["question"] = question
+        if raw_sdir is None:
+            _add_family(job, links_of(chat_dir))
         if is_arch:
             job["archived"] = True
         jobs.append(job)
@@ -398,3 +423,18 @@ def line(
         "available": True,
         "projects": projects,
     }
+
+
+def line_with_boards(store: WorkspaceStore, state: WakeupState, fallback: Path, *, archived: bool, boards: int) -> dict:
+    """`line()` plus the boards of its first repos, for the web app's first screen. Asked one by one, eleven programs
+    started one after the other for it; here they share one start and what the store has already read."""
+    out = line(store, state, fallback=fallback, include_all_archived=archived)
+    out["boards"] = []
+    for project in out["projects"][:boards]:
+        try:
+            found = find_project(state, project["project"], fallback, allow_archived_slugs=archived, store=store if archived else None)
+            if found is not None:
+                out["boards"].append(board(store, found, state, include_archived=archived))
+        except Exception as exc:  # one broken repo must not hide the others
+            warn("line: no board for %s: %s", project["project"], exc)
+    return out

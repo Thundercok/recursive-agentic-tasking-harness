@@ -24,7 +24,7 @@ def _kw(**over):
 
 @pytest.mark.parametrize("rung", LADDER, ids=lambda r: r.model)
 def test_rung_model_survives_session_effort(rung) -> None:
-    plan = SimpleNamespace(lane=rung.lane, model=rung.model, reason="ladder", cap_tokens=None, max_model_calls=None)
+    plan = SimpleNamespace(tier="routine", lane=rung.lane, model=rung.model, reason="ladder", cap_tokens=None, max_model_calls=None)
     kw = _kw(model=rung.model, ladder_plan=plan)
     assert resolve_agy_model_and_effort(kw["model"], kw["effort"])[0] == rung.model
 

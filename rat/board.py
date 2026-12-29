@@ -9,7 +9,7 @@ import json
 import subprocess
 import time
 from collections.abc import Iterable
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from pathlib import Path
 
 from rat.ask import parse_ask
@@ -424,6 +424,7 @@ def board(
     )
     rank = {cid: n for n, cid in enumerate((c for c in queued if c not in running), 1)}
 
+    imports = cache(partial(imports_of, main_root))  # chats of one repo touch the same files
     all_edits = []
     for p in member_dirs:
         all_edits.extend(recent_edits(store, p, now=now))
@@ -486,7 +487,7 @@ def board(
             "status": status,
             "loopPath": steps,
             "touchedFiles": files,
-            "importedFiles": sorted({i for f in files for i in imports_of(main_root, f)} - set(files)) if main_root.is_dir() else [],
+            "importedFiles": sorted({i for f in files for i in imports(f)} - set(files)) if main_root.is_dir() else [],
             "settled": c.last_line,
             "updatedAtMinutesAgo": max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0,
         }
