@@ -95,7 +95,7 @@ function paint(
   metrics: { maxInside: number; maxChurn: number; churnById: ReadonlyMap<string, number>; pinCountById: ReadonlyMap<string, number> }
 ): [fill: string, opacity: number] {
   if (n.kind === 'chat') {
-    if (n.pastKey) return ['var(--ink-secondary)', 0.42];
+    if (n.pastKey) return ['var(--ink-secondary)', 0.65]; // the whole box is faded (`is-archived`)
     switch (n.status) {
       case 'running':
         return ['#F5F5F2', 0.96];
@@ -512,7 +512,7 @@ export class HexScene {
     shown.forEach((pin, idx) => {
       const px = b.x + (idx - (shown.length - 1) / 2) * spacing;
       const grp = el('g', {
-        class: `hex-chat-pin${pin.pulsing ? ' is-running' : ''}`,
+        class: `hex-chat-pin${pin.pulsing ? ' is-running' : ''}${pin.node.pastKey ? ' is-archived' : ''}`,
         'data-chat-pin': pin.chatId,
         'data-pin-status': pin.node.status ?? 'pinned',
         'data-testid': `hex-chat-pin-${pin.chatId}`,
@@ -619,7 +619,7 @@ export class HexScene {
       if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + 21 }, b.lines[0]));
       return text;
     }
-    const g = el('g', { 'data-hex': n.id, class: 'hex-box' });
+    const g = el('g', { 'data-hex': n.id, class: n.pastKey ? 'hex-box is-archived' : 'hex-box' });
     const high = (b.comb.height * 0.74) / 2;
     const count = b.comb.at.length;
     const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));

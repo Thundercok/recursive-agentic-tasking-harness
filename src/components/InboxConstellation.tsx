@@ -236,7 +236,7 @@ export function InboxConstellation({
               tabIndex={0}
               data-testid={`sky-star-${c.node.id}`}
               aria-label={`Open ${c.title} (${breakdownLabel(c)})`}
-              className={`sky-constellation${isHovered || isPicked ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}`}
+              className={`sky-constellation${isHovered || isPicked ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}${c.pastKey ? ' is-archived' : ''}`}
               onMouseEnter={() => {
                 cancelHide();
                 setHoveredId(c.node.id);

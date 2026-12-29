@@ -348,7 +348,7 @@ export function ChatOrbitView({
             <g
               key={p.node.id}
               transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              className={`orbit-body${isDim ? ' is-dim' : ''}`}
+              className={`orbit-body${isDim ? ' is-dim' : ''}${p.pastKey ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}`}
               role="button"
               tabIndex={0}
               data-testid={`chat-planet-${p.node.id}`}
@@ -368,7 +368,7 @@ export function ChatOrbitView({
               {/* Atmospheric glow */}
               <circle
                 r={p.r * (isHovered || isPicked ? 2.55 : 2.15)}
-                fill={TONE_HALO[p.tone]}
+                fill={p.pastKey && !isHovered && !isPicked ? 'none' : TONE_HALO[p.tone]}
                 className={isLive ? 'orbit-pulse' : undefined}
               />
 

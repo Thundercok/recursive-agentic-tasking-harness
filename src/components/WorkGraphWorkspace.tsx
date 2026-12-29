@@ -5622,7 +5622,7 @@ export function WorkGraphWorkspace({
                               setInspectedNodeId(null);
                               setInspectedShelvedKey(entry.key);
                             }}
-                            className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
+                            className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[11.5px] text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
                           >
                             <span className="min-w-0 flex-1 truncate">{entry.title || entry.key}</span>
                             <span className="shrink-0 font-mono text-[9px] uppercase text-[var(--muted)]">
