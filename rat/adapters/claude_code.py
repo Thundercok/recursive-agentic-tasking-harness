@@ -151,6 +151,7 @@ class _ModelCalls:
     """
 
     def __init__(self) -> None:
+        self.past_cap = False  # a possible answer crossed the turn cap (`_cap_note`)
         self._usage: dict[str, int] = {}
         self._billable: dict[str, int] = {}
         self._split: dict[str, TokenSplit] = {}
@@ -332,6 +333,16 @@ def _only_text(content: object) -> bool:
         isinstance(b, dict) and b.get("type") in ("text", "thinking") for b in content)
 
 
+def _cap_note(budget: Budget, calls, content: object) -> str:
+    """`turn_cap_hit`, but the first text past the cap gets through: it may be the answer, with only `result` to come.
+    A tool call after it stops the run."""
+    note = turn_cap_hit(budget, calls.billable or 0, calls.count, calls.first)
+    if note and not calls.past_cap and _only_text(content):
+        calls.past_cap = True
+        return ""
+    return note
+
+
 def _start_paragraph(event, parts: list[str], on_delta):
     """Text after a tool call is a new paragraph; joined as is, it read "tests pass.Now the docs". Returns `event`."""
     if isinstance(event, dict) and event.get("type") == "content_block_start":
@@ -456,7 +467,6 @@ class ClaudeCodeAdapter(AgentAdapter):
             step_idx = 0
             streamed_chars = 0
             loop_guard = ToolLoopGuard(_claude_loop_limit())
-            past_cap = False  # an answer crossed the cap; more work stops the run
             base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
 
             proc = lifeline.popen(
@@ -548,11 +558,8 @@ class ClaudeCodeAdapter(AgentAdapter):
                                 tokens, cache_read = c_tok, c_read
                                 context = c_tok
                         content = msg.get("content") if isinstance(msg, dict) else None
-                        cap_note = turn_cap_hit(budget, calls.billable or 0, calls.count, calls.first)
-                        # Text alone may be the answer, with only `result` to come; a tool call after it stops the run.
-                        if cap_note and not past_cap and _only_text(content):
-                            past_cap = True
-                        elif cap_note:
+                        cap_note = _cap_note(budget, calls, content)
+                        if cap_note:
                             stopped_reason, stopped_detail = "turn_cap", cap_note
                             terminate_process_group(proc)
                             break
