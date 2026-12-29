@@ -3,7 +3,7 @@
  * of them the chats about it, which hold their own chats. One rule draws every level, so going into a hexagon shows the
  * same kind of map again.
  */
-import type { WorkNode } from './workGraph';
+import { liesBack, type WorkNode } from './workGraph';
 
 /** `more` holds the files that do not fit on the level of its parent. */
 export type HexKind = 'root' | 'part' | 'file' | 'code' | 'chat' | 'more';
@@ -647,7 +647,7 @@ export function territoryChats(
       if (matched.has(targetId) || !visibleTerritories.has(targetId)) return;
       matched.add(targetId);
       const list = out.get(targetId) ?? [];
-      const style = chatPinStyle(n.status, Boolean(n.pastKey));
+      const style = chatPinStyle(n.status, liesBack(n.pastKey, n.status));
       list.push({
         chatId: n.id.startsWith('chat:') ? n.id.slice('chat:'.length) : n.id,
         node: n,

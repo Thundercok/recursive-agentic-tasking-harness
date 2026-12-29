@@ -1359,8 +1359,20 @@ export function WorkGraphWorkspace({
   );
 
   // 0-token Live Auto-Reload: gently polls lightweight line/usage + open chat every 30s when enabled & visible
+  // A chat at work in another app does not tell when it ends, so it is looked at again while one is
+  const appChatWorks = useMemo(() => everyNode.some((n) => n.source && n.status === 'running'), [everyNode]);
   useEffect(() => {
-    if (!liveWatch || !liveAvailable) return;
+    if (!liveAvailable) return;
+    let left = 0;
+    const onSight = () => {
+      if (document.visibilityState !== 'visible') left = Date.now();
+      else if (left && Date.now() - left > 15_000) onRefresh({ light: true });
+    };
+    document.addEventListener('visibilitychange', onSight);
+    return () => document.removeEventListener('visibilitychange', onSight);
+  }, [liveAvailable, onRefresh]);
+  useEffect(() => {
+    if (!(liveWatch || appChatWorks) || !liveAvailable) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (panDragRef.current || nodeDragRef.current || wireDrag) return;
@@ -1368,7 +1380,7 @@ export function WorkGraphWorkspace({
       if (inspectedNode) loadChat(inspectedNode, 0);
     }, 30000);
     return () => window.clearInterval(id);
-  }, [inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
+  }, [appChatWorks, inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
 
   // The chat the next message would go to: the open one, or the question picked on the canvas
   const answeredNode =
@@ -8484,7 +8496,9 @@ export function WorkGraphWorkspace({
           about={[
             inspectedShelvedItem.node?.source ? APP_NAMES[inspectedShelvedItem.node.source] : 'RAT',
             formatShortAge(inspectedShelvedItem.updatedMinutesAgo),
-            ...(inspectedShelvedItem.workStatus === 'done' ? [] : [inspectedShelvedItem.workStatus]),
+            ...(inspectedShelvedItem.workStatus === 'done'
+              ? []
+              : [inspectedShelvedItem.node?.status === 'running' ? 'at work now' : inspectedShelvedItem.workStatus]),
           ].join(' · ')}
           messages={
             loadedArchiveText[inspectedShelvedItem.key]?.messages?.length

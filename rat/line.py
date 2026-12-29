@@ -221,12 +221,13 @@ def _merge_chats(
 
 
 def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
-    """The chats of the other apps as jobs that are over: they are past work, like RAT's archived chats."""
+    """The chats of the other apps. They can be read here, not answered, like RAT's archived chats; one may be at work."""
     out = []
     for c in cards:
         minutes = max(0, round((now - c.updated) / 60))
         out.append({
-            "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source], "step": "you", "state": "finished",
+            "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
+            "step": "do" if c.working else "you", "state": "running" if c.working else "finished",
             "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
             "source": c.source, "files": list(c.files[:12]),
         })

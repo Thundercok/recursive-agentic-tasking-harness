@@ -4,11 +4,12 @@ A graph that shows only RAT's own chats is a part of the work. The apps' transcr
 each is kept in the state folder and read again only when the transcript changed. Read-only on the apps' files."""
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -22,6 +23,8 @@ STARTED = "started.json"
 READ_SECONDS = 4.0  # the first time there are gigabytes to read: what is left comes with the next call
 OTHER = "Other chats"  # a chat in no repository
 MAX_FILES = 40
+QUIET_SECONDS = 15 * 60  # in 2,700 steps of real turns two were silent for longer than 10 minutes
+TAIL_BYTES = 256_000
 _WORKTREES = (".claude", ".rat_worktrees", ".agent_p_worktrees")
 
 
@@ -35,6 +38,7 @@ class Card:
     last: str  # the end of the last answer, one line
     repo: str  # its folder's name
     files: tuple[str, ...]  # named from the repo's top
+    working: bool = False  # its last turn has not ended
 
 
 @lru_cache(maxsize=4096)
@@ -93,6 +97,49 @@ def _transcripts() -> Iterable[tuple[str, Path, str, list[str]]]:
         yield "antigravity", fp, title, folders
 
 
+def _turn_ended(source: str, row: dict) -> bool | None:
+    """Whether this row of a transcript ends a turn; None when it says nothing about that."""
+    if source == "antigravity":
+        if row.get("type") == "PLANNER_RESPONSE":
+            return not row.get("tool_calls")
+        return False if row.get("type") else None
+    message = row.get("message")
+    if row.get("type") not in ("user", "assistant") or row.get("isSidechain") or row.get("isMeta") or not isinstance(message, dict):
+        return None
+    if row["type"] == "assistant":
+        if "stop_reason" in message:
+            return message["stop_reason"] in ("end_turn", "stop_sequence", "refusal")
+        return not any(isinstance(b, dict) and b.get("type") == "tool_use" for b in message.get("content") or [])
+    content = message.get("content")
+    texts = [content] if isinstance(content, str) else [b.get("text") for b in content or [] if isinstance(b, dict)]
+    said = next((t.lstrip() for t in texts if isinstance(t, str) and t.strip()), "")
+    if said.startswith(("<command-", "<local-command")):  # /model and the like: no turn begins
+        return None
+    return said.startswith("[Request interrupted")
+
+
+def at_work(source: str, transcript: Path, updated: float, now: float) -> bool:
+    """The chat's last turn is under way. The time alone cannot say it: a chat at work is silent for minutes while a
+    command runs, and one that has just ended was written to a moment ago."""
+    if now - updated > QUIET_SECONDS:
+        return False
+    try:
+        with open(transcript, "rb") as fh:
+            fh.seek(max(0, os.fstat(fh.fileno()).st_size - TAIL_BYTES))
+            lines = fh.read().splitlines()
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # half a line: being written, or cut by the tail
+        ended = _turn_ended(source, row) if isinstance(row, dict) else None
+        if ended is not None:
+            return not ended
+    return True  # one long result fills the tail
+
+
 def cards(state_dir: Path, seconds: float = READ_SECONDS) -> list[Card]:
     """Every chat, newest first. Reads new transcripts for at most `seconds`; the rest are there on a later call."""
     kept, out, new = read_json_dict(state_dir / FILE), [], {}
@@ -118,7 +165,7 @@ def cards(state_dir: Path, seconds: float = READ_SECONDS) -> list[Card]:
         try:
             chat = new[key]["chat"] if key in new else None
             if chat:
-                out.append(_card(chat))
+                out.append(replace(_card(chat), working=at_work(source, fp, st.st_mtime, time.time())))
         except (KeyError, TypeError):
             new.pop(key, None)  # kept by another version: read again next time
             changed = True
