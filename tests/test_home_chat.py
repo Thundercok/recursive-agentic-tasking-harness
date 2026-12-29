@@ -111,3 +111,11 @@ def test_a_home_chat_keeps_the_short_memory_of_a_smaller_chat(home):
     got = subchat.profile_for(home.store, home.repo, "home-app")
     assert (got.rotate_tokens, got.recent_window) == (subchat.sub_profile().rotate_tokens, subchat.sub_profile().recent_window)
     assert subchat.profile_for(home.store, home.repo, "c-1").kind == "parent"
+
+
+def test_the_inbox_is_no_project_and_has_no_home_chat(home):
+    inbox = home.github / "_inbox"
+    inbox.mkdir()
+    home.store.record_project_visit(inbox, home.sessions.state)
+    _say(home, inbox, "c-1")
+    assert "home" not in _line(home)["_inbox"]

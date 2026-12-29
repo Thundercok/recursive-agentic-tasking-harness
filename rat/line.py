@@ -16,6 +16,7 @@ from pathlib import Path
 from rat.app_chats import APPS
 from rat.ask import parse_ask
 from rat.board import (
+    INBOX_DIR,
     _RENAMED_REPOS,
     _live_nodes,
     _load_chat_turns,
@@ -329,12 +330,8 @@ def _project_line(
     own = {**jobs.pop(), "title": title} if home else {
         "id": home_id(name), "title": title, "project": name, "agent": "rat", "step": "you", "state": "finished",
         "note": "", "summary": "", "minutes": 0, "empty": True}
-    return {
-        "project": name,
-        "counts": count_flows(store, member_dirs, extra_sdirs),
-        "home": own,
-        "jobs": jobs,
-    }
+    out = {"project": name, "counts": count_flows(store, member_dirs, extra_sdirs), "jobs": jobs}
+    return out if name == INBOX_DIR.name else {**out, "home": own}  # the Inbox is no project: its chats stand alone
 
 
 def last_touched(repo: Path) -> int:
@@ -455,7 +452,7 @@ def line(
         proj["jobs"] += _app_jobs(by_repo.get(main_root.name.lower(), []), main_root.name, now)
         proj["chosen"] = bool(own & {main_root, *member_dirs}) or proj["counts"]["turns"] > 0 or has_sessions(main_root, member_dirs)
         proj["path"], proj["touched"] = str(main_root), last_touched(main_root)
-        if proj["counts"]["turns"] > 0 or proj["jobs"] or not proj["home"].get("empty") or main_root == fallback_root or (
+        if proj["counts"]["turns"] > 0 or proj["jobs"] or not proj.get("home", {}).get("empty", True) or main_root == fallback_root or (
             include_all_archived and has_dir and (main_root / ".git").exists()
         ):
             projects.append(proj)
