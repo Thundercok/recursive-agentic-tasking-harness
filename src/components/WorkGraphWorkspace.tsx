@@ -2343,6 +2343,17 @@ export function WorkGraphWorkspace({
     []
   );
 
+  const openNodeChat = useCallback(
+    (nodeId: string) => {
+      setSelectedIds([nodeId]);
+      setInspectedShelvedKey(null);
+      setPendingMergePair(null);
+      if (inspectedNodeId === nodeId) focusOnNode(nodeId, layoutRef.current);
+      else setInspectedNodeId(nodeId);
+    },
+    [focusOnNode, inspectedNodeId]
+  );
+
   const handleNodeClick = useCallback(
     (e: React.MouseEvent, nodeId: string) => {
       e.stopPropagation();
@@ -2376,19 +2387,17 @@ export function WorkGraphWorkspace({
         setSelectedIds((prev) =>
           prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId]
         );
+      } else if (inspectedNodeId) {
+        openNodeChat(nodeId); // a chat is open: go straight to the other one
       } else {
-        setSelectedIds([nodeId]);
-        // Single click opens the chat and zooms onto the clicked node
+        // One click picks the step and a double click opens its chat. The graph must not move in between
+        cameraOwnedByUserRef.current = true;
         setInspectedShelvedKey(null);
         setPendingMergePair(null);
-        const alreadyFocused = inspectedNodeId === nodeId;
-        setInspectedNodeId(nodeId);
-        if (alreadyFocused) {
-          focusOnNode(nodeId, layoutRef.current);
-        }
+        setSelectedIds([nodeId]);
       }
     },
-    [commitOverlay, focusOnNode, inspectedNodeId, nodeById]
+    [commitOverlay, inspectedNodeId, nodeById, openNodeChat]
   );
 
   const handleNodeDoubleClick = useCallback(
@@ -2412,10 +2421,9 @@ export function WorkGraphWorkspace({
         );
         return;
       }
-      setSelectedIds([nodeId]);
-      setInspectedNodeId(nodeId);
+      if (!e.shiftKey) openNodeChat(nodeId);
     },
-    [commitOverlay, nodeById]
+    [commitOverlay, nodeById, openNodeChat]
   );
 
   const handleOutputPortPointerDown = useCallback(
