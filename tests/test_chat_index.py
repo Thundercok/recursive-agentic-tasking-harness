@@ -253,3 +253,19 @@ def test_a_known_index_is_fast(home):
     start = time.monotonic()
     assert len(home.cards()) == 200
     assert time.monotonic() - start < 1
+
+
+def test_a_fresh_start_leaves_out_the_other_apps_chats_from_before_it(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    monkeypatch.setattr(claude_log, "claude_home", lambda: home.claude)
+    monkeypatch.setattr(app_chats, "antigravity_home", lambda: home.agy)
+    old, new = home.claude_chat("old", home.repo, prompt="From before"), home.claude_chat("new", home.repo, prompt="From after")
+    now = time.time()
+    os.utime(old, (now - 7200, now - 7200))
+    state_dir = home.store.cfg.state_dir
+    assert {c.id for c in chat_index.cards(state_dir)} == {"claude:old", "claude:new"}
+    chat_index.start_fresh_at(state_dir, now - 3600)
+    assert [c.id for c in chat_index.cards(state_dir)] == ["claude:new"]
+    os.utime(old, (now, now))  # talked to again: it is part of the new start
+    assert {c.id for c in chat_index.cards(state_dir)} == {"claude:old", "claude:new"}
+    assert new.exists()

@@ -18,6 +18,7 @@ from rat.board import _RENAMED_REPOS, main_repo_root, resolve_moved_repo
 from rat.jsonio import atomic_write_json, read_json_dict
 
 FILE = "app_chats.json"  # {transcript: {"stamp": [mtime, size, listed title], "chat": _record() or None}}
+STARTED = "started.json"
 READ_SECONDS = 4.0  # the first time there are gigabytes to read: what is left comes with the next call
 OTHER = "Other chats"  # a chat in no repository
 MAX_FILES = 40
@@ -72,6 +73,16 @@ def _card(kept: dict) -> Card:
                 tuple(dict.fromkeys(f[len(top) + 1:] for f in wrote for name, top in [_home(os.path.dirname(f))] if name == repo)))
 
 
+def started_at(state_dir: Path) -> float:
+    """When the user started again with empty projects (tools/start_fresh.py): older chats of the other apps are left out."""
+    since = read_json_dict(state_dir / STARTED).get("since")
+    return float(since) if isinstance(since, (int, float)) else 0.0
+
+
+def start_fresh_at(state_dir: Path, since: float) -> None:
+    atomic_write_json(state_dir / STARTED, {"since": since})
+
+
 def _transcripts() -> Iterable[tuple[str, Path, str, list[str]]]:
     projects = claude_log.claude_home() / "projects"
     for fp in projects.glob("*/*.jsonl") if projects.is_dir() else ():
@@ -85,11 +96,13 @@ def _transcripts() -> Iterable[tuple[str, Path, str, list[str]]]:
 def cards(state_dir: Path, seconds: float = READ_SECONDS) -> list[Card]:
     """Every chat, newest first. Reads new transcripts for at most `seconds`; the rest are there on a later call."""
     kept, out, new = read_json_dict(state_dir / FILE), [], {}
-    until, changed = time.monotonic() + seconds, False
+    until, changed, since = time.monotonic() + seconds, False, started_at(state_dir)
     for source, fp, title, folders in _transcripts():
         try:
             st = fp.stat()
         except OSError:
+            continue
+        if st.st_mtime < since:
             continue
         key, stamp = str(fp), [st.st_mtime, st.st_size, title]
         entry = kept.get(key)
