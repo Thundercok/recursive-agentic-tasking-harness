@@ -2044,9 +2044,13 @@ export function registerRatCoreDiagnosticsRoutes(
       action?: unknown;
       value?: unknown;
       title?: unknown;
+      project?: unknown;
+      chatId?: unknown;
     };
 
     const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    const project = typeof body.project === 'string' ? body.project.trim().slice(0, 1024) : '';
+    const chatId = typeof body.chatId === 'string' ? body.chatId.trim().slice(0, 128) : '';
     if (!ALLOWED_CLI_ACTIONS.has(action)) {
       res.status(400).json({ ok: false, error: `Unsupported CLI action: ${action || '(empty)'}` });
       return;
@@ -2061,6 +2065,11 @@ export function registerRatCoreDiagnosticsRoutes(
       const refused = secretRefusal(title);
       if (refused) {
         res.status(400).json({ ok: false, error: refused });
+        return;
+      }
+      // The chat to rename is named by the caller: "the active chat" of the server's own folder is not the user's chat.
+      if (!project || !chatId) {
+        res.status(400).json({ ok: false, error: 'Rename needs the project and chatId of the chat to rename.' });
         return;
       }
     }
@@ -2138,13 +2147,15 @@ export function registerRatCoreDiagnosticsRoutes(
       '        eng.store.save_state(state)',
       '        print(json.dumps({"ok": True, "action": action, "budgetUsd": state.budget_usd, "summary": f"Budget cap set to {state.budget_usd if state.budget_usd else \'unlimited\'}", "output": f"budget_usd = {state.budget_usd}"}))',
       'elif action == "rename":',
+      '    from rat.board import find_project',
       '    title = str(p.get("title") or "").strip()[:140]',
-      '    cid = eng.store.get_active_chat(workdir, state)',
-      '    try:',
-      '        eng.store.rename_chat(workdir, cid, title)',
-      '    except Exception:',
-      '        pass',
-      '    print(json.dumps({"ok": True, "action": action, "summary": f"Renamed active chat to {title}", "output": title}))',
+      '    wanted, cid = str(p.get("project") or ""), str(p.get("chatId") or "")',
+      '    found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=eng.store) if wanted and cid else None',
+      '    if found is None or not found.is_dir() or not title or ":" in cid:',
+      '        print(json.dumps({"ok": False, "action": action, "error": "No RAT chat to rename: give the project and chatId of one."}))',
+      '    else:',
+      '        eng.store.rename_chat(found, cid, title)',
+      '        print(json.dumps({"ok": True, "action": action, "summary": f"Renamed chat to {title}", "output": title}))',
       'elif action in ("router", "ladder", "quota", "doctor", "cost", "skills", "jobs", "check"):',
       '    runtimes = eng.probe_runtimes()',
       '    lines = []',
@@ -2201,7 +2212,7 @@ export function registerRatCoreDiagnosticsRoutes(
 
     const result = await runRatCorePython(
       script,
-      { action, value: body.value ?? null, title: typeof body.title === 'string' ? body.title : '' },
+      { action, value: body.value ?? null, title: typeof body.title === 'string' ? body.title : '', project, chatId },
       8000
     );
 

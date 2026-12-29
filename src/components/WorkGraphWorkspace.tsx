@@ -4525,21 +4525,31 @@ export function WorkGraphWorkspace({
           showToast('Usage: /rename <new title>');
           return;
         }
-        if (focusedNode) {
-          commitOverlay(
-            (prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { title: rawArg }),
-            `Renamed to "${rawArg}".`,
-            true
-          );
+        if (!focusedNode) {
+          showToast('Select a node to rename.');
+          return;
         }
-        try {
-          await apiFetch('/api/rat/cli-action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'rename', title: rawArg }),
-          });
-        } catch {
-          // Local rename already committed
+        commitOverlay(
+          (prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { title: rawArg }),
+          `Renamed to "${rawArg}".`,
+          true
+        );
+        // The server renames the chat it is named; it used to rename the active chat of its own folder instead.
+        if (!focusedNode.source && !focusedNode.isCollapsedStack) {
+          try {
+            await apiFetch('/api/rat/cli-action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'rename',
+                title: rawArg,
+                project: focusedNode.repoId,
+                chatId: focusedNode.id,
+              }),
+            });
+          } catch {
+            // Local rename already committed
+          }
         }
         appendCliLog(rawInput, `Renamed to "${rawArg}"`, '');
         return;
