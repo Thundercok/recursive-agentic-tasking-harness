@@ -35,6 +35,7 @@ class Card:
     last: str  # the end of the last answer, one line
     repo: str  # its folder's name
     files: tuple[str, ...]  # named from the repo's top
+    folder: str = ""  # where it was opened
 
 
 @lru_cache(maxsize=4096)
@@ -70,7 +71,7 @@ def _card(kept: dict) -> Card:
     if repo not in homes:  # opened above the repositories, or in one to work on another: it belongs where it changed most
         repo = homes.most_common(1)[0][0] if homes else repo or OTHER
     return Card(kept["source"], kept["id"], kept["title"], kept["updated"], kept["turns"], kept["last"], repo,
-                tuple(dict.fromkeys(f[len(top) + 1:] for f in wrote for name, top in [_home(os.path.dirname(f))] if name == repo)))
+                tuple(dict.fromkeys(f[len(top) + 1:] for f in wrote for name, top in [_home(os.path.dirname(f))] if name == repo)), folder)
 
 
 def started_at(state_dir: Path) -> float:

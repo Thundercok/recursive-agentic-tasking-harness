@@ -1,6 +1,7 @@
 """A turn from the web app runs in its chat's own folder, with the chat's own settings, one at a time per folder."""
 from __future__ import annotations
 
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -175,3 +176,11 @@ def test_a_race_lane_works_in_a_copy_that_waits_for_apply(desk):
     desk.send(project="app", chatId="c-1", worktree=True)
     assert desk.ran[0].use_worktree
     assert SessionManager(desk.store).get_last_worktree(app, "c-1")[0] == copy
+
+
+def test_a_message_to_projects_runs_in_the_folder_that_holds_them(desk):
+    app = desk.folder("Github/app")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    out = desk.send(project="Github", chatId="home-Github", title="Projects", prompt="rename app")
+    assert (out["chatId"], out["workdir"]) == ("home-Github", str(desk.tmp / "Github"))
+    assert [c.title for c in desk.store.list_chats(desk.tmp / "Github")] == ["Projects"]

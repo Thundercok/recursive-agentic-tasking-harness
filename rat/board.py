@@ -15,6 +15,7 @@ from pathlib import Path
 from rat.ask import parse_ask
 from rat.config import WakeupConfig
 from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edits
+from rat.home_chat import PROJECTS
 from rat.lanes import canonical
 from rat.order import offers_order
 from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
@@ -126,6 +127,11 @@ def project_bases(cfg: WakeupConfig, known: Iterable[Path], fallback: Path | Non
     if fallback is not None and (home := main_repo_root(fallback).parent) not in (Path.home().resolve(), Path(home.anchor)):
         bases.append(home)
     return list(dict.fromkeys(bases))
+
+
+def projects_folder(cfg: WakeupConfig, known: Iterable[Path], fallback: Path | None = None) -> Path | None:
+    """The folder the chat called Projects works in; None when the projects do not lie together in one."""
+    return next((b.resolve() for b in project_bases(cfg, known, fallback) if b.is_dir()), None)
 
 
 def own_roots(cfg: WakeupConfig) -> list[Path]:
@@ -390,6 +396,8 @@ def find_project(
         raw_name = wanted.strip()
         if raw_name == INBOX_DIR.name:
             return INBOX_DIR.resolve()  # also before its first chat, when there is no folder yet
+        if raw_name == PROJECTS:
+            return projects_folder(store.cfg if store is not None else WakeupConfig(), known, fallback)
         canon_name = _RENAMED_REPOS.get(raw_name, raw_name) if allow_archived_slugs else raw_name
         names = {raw_name.lower(), canon_name.lower()}
         # Exact path match first

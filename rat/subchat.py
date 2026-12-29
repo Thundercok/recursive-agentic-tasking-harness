@@ -13,6 +13,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from rat.home_chat import is_home
 from rat.jsonio import atomic_write_json, file_lock
 
 SUBCHAT_AGENT = "subchat"   # agent name on the result-card turn added to the parent
@@ -90,7 +91,8 @@ def profile_for(store, project_dir: Path, chat_id: str) -> ChatProfile:
     link = load_links(store, project_dir).get(chat_id)
     if link and link.get("kind") == "brainstorm":
         return brainstorm_profile()
-    return sub_profile() if (link and link.get("parent")) else parent_profile()
+    # A home chat lives as long as its project: it is kept short, or it becomes the one giant chat
+    return sub_profile() if is_home(chat_id) or (link and link.get("parent")) else parent_profile()
 
 
 def create_subchat(store, project_dir: Path, parent_id: str, task: str) -> str:

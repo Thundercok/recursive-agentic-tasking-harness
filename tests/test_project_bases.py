@@ -9,6 +9,7 @@ import pytest
 
 from rat.board import add_project, find_project
 from rat.config import WakeupConfig
+from rat.home_chat import PROJECTS
 from rat.line import line
 from rat.store import SessionTurn, WorkspaceStore
 
@@ -20,7 +21,7 @@ def _repo(path: Path) -> Path:
 
 
 def _names(store: WorkspaceStore, fallback: Path) -> list[str]:
-    return [p["project"] for p in line(store, fallback=fallback, include_all_archived=True)["projects"]]
+    return [p["project"] for p in line(store, fallback=fallback, include_all_archived=True)["projects"] if p["project"] != PROJECTS]
 
 
 def test_the_folders_the_user_set_are_listed_and_only_those(tmp_path):
@@ -73,7 +74,9 @@ def test_a_project_is_the_users_once_they_picked_it_or_worked_in_it(tmp_path):
     store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
 
     def chosen() -> set[str]:
-        return {p["project"] for p in line(store, fallback=rat, include_all_archived=True)["projects"] if p["chosen"]}
+        got = {p["project"] for p in line(store, fallback=rat, include_all_archived=True)["projects"] if p["chosen"]}
+        assert (PROJECTS in got) == bool(got)  # the chat over them all comes with the first project
+        return got - {PROJECTS}
 
     assert chosen() == set()  # RAT itself is only a folder that was found, too
     add_project(store, str(app))

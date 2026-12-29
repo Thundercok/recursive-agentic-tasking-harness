@@ -30,12 +30,14 @@ from rat.board import (
     main_repo_root,
     own_roots,
     project_bases,
+    projects_folder,
     repos_in,
     resolve_moved_repo,
 )
 from rat.chat_index import Card, cards
 from rat.children import SETTLED, by_agent, name_of
 from rat.coupling import WINDOW_HOURS, epoch
+from rat.home_chat import PROJECTS, PROJECTS_TITLE, home_id, is_home
 from rat.lanes import canonical
 from rat.log import warn
 from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
@@ -44,6 +46,7 @@ from rat.turn_spec import live_turns
 
 ARCHIVED_WINDOW_SECONDS = WINDOW_HOURS * 3600
 MAX_JOBS_PER_REPO = 40
+AT_WORK_SECONDS = 60  # another app does not say that a chat runs, only when it was last written to
 
 # Working steps collapse into Do; add_test belongs to Prove; ask and finished turns belong to You.
 _WORK_NODES = frozenset({"do", "continue", "stronger", "fix", "go_on"})
@@ -221,12 +224,14 @@ def _merge_chats(
 
 
 def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
-    """The chats of the other apps as jobs that are over: they are past work, like RAT's archived chats."""
+    """The chats of the other apps. They are past work, like RAT's archived chats, but for one that is written to now."""
     out = []
     for c in cards:
         minutes = max(0, round((now - c.updated) / 60))
+        at_work = now - c.updated < AT_WORK_SECONDS
         out.append({
-            "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source], "step": "you", "state": "finished",
+            "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
+            "step": "do" if at_work else "you", "state": "running" if at_work else "finished",
             "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
             "source": c.source, "files": list(c.files[:12]),
         })
@@ -242,7 +247,9 @@ def _project_line(
     now: float,
     *,
     include_all_archived: bool = False,
+    name: str = "",
 ) -> dict:
+    name = name or main_root.name
     member_strs = {str(p) for p in member_dirs}
     cutoff = 0.0 if include_all_archived else (now - ARCHIVED_WINDOW_SECONDS)
 
@@ -250,7 +257,9 @@ def _project_line(
     by_id = _merge_chats(store, main_root, member_dirs, extra_sdirs, cutoff)
 
     max_jobs = len(by_id) if include_all_archived else MAX_JOBS_PER_REPO  # a graph of everything leaves nothing out
-    ordered = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)[:max_jobs]
+    newest = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)
+    home = next((item for item in newest if is_home(item[0].chat_id)), None)  # by any name: the repo may have been renamed
+    ordered = [item for item in newest if item is not home][:max_jobs]
 
     running = {
         s.chat_id: s
@@ -278,8 +287,9 @@ def _project_line(
 
     jobs: list[dict] = []
     links_of = cache(partial(load_links, store))
-    for c, chat_dir, is_arch, raw_sdir in ordered:
+    for c, chat_dir, is_arch, raw_sdir in [*ordered, *([home] if home else [])]:
         cid = c.chat_id
+        is_arch = is_arch and (home is None or c is not home[0])
         flow = (last_flow_in_session_dir(raw_sdir, cid) if raw_sdir is not None else store.last_flow(chat_dir, cid)) or {}
         title = _clean_title(c)
         agent = " · ".join(x for x in (canonical(c.last_agent) if c.last_agent else "", c.last_model) if x) or "rat"
@@ -299,7 +309,7 @@ def _project_line(
         job: dict = {
             "id": cid,
             "title": title,
-            "project": main_root.name,
+            "project": name,
             "agent": agent,
             "step": step,
             "state": kind,
@@ -315,9 +325,14 @@ def _project_line(
             job["archived"] = True
         jobs.append(job)
 
+    title = PROJECTS_TITLE if name == PROJECTS else name
+    own = {**jobs.pop(), "title": title} if home else {
+        "id": home_id(name), "title": title, "project": name, "agent": "rat", "step": "you", "state": "finished",
+        "note": "", "summary": "", "minutes": 0, "empty": True}
     return {
-        "project": main_root.name,
+        "project": name,
         "counts": count_flows(store, member_dirs, extra_sdirs),
+        "home": own,
         "jobs": jobs,
     }
 
@@ -371,8 +386,11 @@ def line(
                 if rc not in seen_resolved:
                     seen_resolved.add(rc)
                     resolved_paths.append(rc)
-        groups = group_projects_by_repo(resolved_paths)
+        above = projects_folder(store.cfg, resolved_paths, fallback)
+        groups = group_projects_by_repo(p for p in resolved_paths if p != above)
         known_repo_names = {root.name.lower() for root in groups}
+        if above is not None:  # a turn there leaves its folder among the sessions, as a project does
+            known_repo_names.add(above.name.lower())
         # Also include any session slug folder in sessions_dir that fell off recent_projects or whose repo moved/archived.
         if store.cfg.sessions_dir.is_dir():
             for sdir in sorted(store.cfg.sessions_dir.iterdir()):
@@ -401,13 +419,16 @@ def line(
                 groups.setdefault(vroot, [vroot])
                 known_repo_names.add(canon.lower())
     else:
+        above = None
         groups = group_projects_by_repo(raw_paths)
     fallback_root = main_repo_root(fallback) if fallback is not None else None
 
     by_repo: dict[str, list[Card]] = {}
     if include_all_archived:
         for card in cards(store.cfg.state_dir):
-            by_repo.setdefault(card.repo.lower(), []).append(card)
+            opened_above = above is not None and bool(card.folder) and Path(card.folder).resolve() == above
+            by_repo.setdefault(PROJECTS.lower() if opened_above else card.repo.lower(), []).append(card)
+    over_all = by_repo.pop(PROJECTS.lower(), [])
 
     # Picked by the user, or worked in through RAT; the others were only found on the disk
     own = {main_repo_root(p) for p in known_projects(state, extra=extra_dirs)}
@@ -434,7 +455,7 @@ def line(
         proj["jobs"] += _app_jobs(by_repo.get(main_root.name.lower(), []), main_root.name, now)
         proj["chosen"] = bool(own & {main_root, *member_dirs}) or proj["counts"]["turns"] > 0 or has_sessions(main_root, member_dirs)
         proj["path"], proj["touched"] = str(main_root), last_touched(main_root)
-        if proj["counts"]["turns"] > 0 or proj["jobs"] or main_root == fallback_root or (
+        if proj["counts"]["turns"] > 0 or proj["jobs"] or not proj["home"].get("empty") or main_root == fallback_root or (
             include_all_archived and has_dir and (main_root / ".git").exists()
         ):
             projects.append(proj)
@@ -443,6 +464,13 @@ def line(
     for name, left in by_repo.items():  # repositories that RAT never worked in, or that are gone
         if name not in seen_names:
             projects.append({"project": left[0].repo, "chosen": False, "counts": empty_counts(), "jobs": _app_jobs(left, left[0].repo, now)})
+
+    if above is not None:
+        proj = _project_line(store, state, above, [above], all_running, now, include_all_archived=True, name=PROJECTS)
+        proj["jobs"] += _app_jobs(over_all, PROJECTS, now)
+        # Somebody who has picked no project yet is asked for one first
+        chosen = bool(proj["jobs"]) or not proj["home"].get("empty") or any(p["chosen"] for p in projects)
+        projects.append({**proj, "chosen": chosen, "path": str(above), "touched": 0})
 
     return {
         "available": True,
@@ -455,11 +483,12 @@ def line_with_boards(store: WorkspaceStore, state: WakeupState, fallback: Path, 
     started one after the other for it; here they share one start and what the store has already read."""
     out = line(store, state, fallback=fallback, include_all_archived=archived)
     out["boards"] = []
-    for project in out["projects"][:boards]:
+    over_all = [p for p in out["projects"] if p["project"] == PROJECTS and not p["home"].get("empty")]
+    for project in [*[p for p in out["projects"] if p["project"] != PROJECTS][:boards], *(over_all if boards else [])]:
         try:
             found = find_project(state, project["project"], fallback, allow_archived_slugs=archived, store=store if archived else None)
             if found is not None:
-                out["boards"].append(board(store, found, state, include_archived=archived))
+                out["boards"].append({**board(store, found, state, include_archived=archived), "project": project["project"]})
         except Exception as exc:  # one broken repo must not hide the others
             warn("line: no board for %s: %s", project["project"], exc)
     return out
