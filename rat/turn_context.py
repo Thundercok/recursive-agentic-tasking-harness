@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rat import coupling, github_ctx, model_ladder, subchat
+from rat import chat_name, coupling, github_ctx, model_ladder, subchat
 from rat.adapters import adapter_class
 from rat.context_controller import (
     ContextDecision,
@@ -320,10 +320,10 @@ def prepare_turn_context(
             r_hits = [*r_hits, *news]  # remembered with the radar targets, so the thread is told once
 
     context_prompt = full_prompt
+    ask_name = role == "primary" and not lean and agent != "ollama"
     full_prompt = frame_prompt(
-        full_prompt,
-        mode,
-        radar_block=radar_block,
+        full_prompt, mode,
+        radar_block=chat_name.add_hint(radar_block, store.saved_title(workdir, chat_id), all_turns, prompt) if ask_name else radar_block,
         project_instructions=eff_proj_instructions,
         include_reply_style=not resumed_thread,
         default_style=default_style,

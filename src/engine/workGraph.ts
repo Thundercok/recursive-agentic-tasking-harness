@@ -663,6 +663,11 @@ export function deriveCleanNodeTitle(rawText: string, fallback = 'New work step'
   return clipped.charAt(0).toUpperCase() + clipped.slice(1);
 }
 
+/** The reply without the line RAT asks for to name a new chat (rat/chat_name.py), also while that line is half written. */
+export function withoutNameLine(reply: string): string {
+  return reply.replace(/\s*<chat-name>[^\n]*|\s*<(?:c|ch|cha|chat|chat-\w*)$/g, '');
+}
+
 /** A chat's saved name, whole: the card cuts what does not fit. Only a text of several lines is made into a name. */
 export function shownChatName(name: string, fallback = 'New work step'): string {
   const one = name.trim();
@@ -2122,7 +2127,7 @@ export function buildWorkGraphWorkspace(params: {
           base.rawLog = conv.messages.map((m) => ({
             id: m.id,
             role: m.role,
-            content: m.content,
+            content: m.role === 'assistant' ? withoutNameLine(m.content) : m.content,
             agent: m.execution?.agent,
           }));
           const isStreaming = conv.messages.some((m) => m.streaming);

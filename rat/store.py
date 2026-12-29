@@ -821,6 +821,10 @@ class WorkspaceStore(QuotaCache):
         state.active_chats[project_slug(project_dir)] = chat_id
         self.save_state(state)
 
+    def saved_title(self, project_dir: Path, chat_id: str) -> str:
+        """The name saved for the chat, "" without one."""
+        return self._load_titles(project_dir).get(chat_id, "")
+
     def get_chat_title(self, project_dir: Path, chat_id: str, turns: list[SessionTurn] | None = None) -> str:
         titles = self._load_titles(project_dir)
         if chat_id in titles:

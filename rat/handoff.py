@@ -154,7 +154,7 @@ def run_handoff(
 
     tokens_after = estimate_tokens(summary)
     old_title = engine.store.get_chat_title(project_dir, old_chat_id)
-    new_cid = engine.store.create_chat(project_dir, state, title=f"handoff: {old_title[:24]}")
+    new_cid = engine.store.create_chat(project_dir, state, title=f"handoff: {old_title.removeprefix('handoff: ')}"[:60])
     if old_events:
         engine.store.append_ledger_events(project_dir, old_events, chat_id=new_cid)
     engine.store.append_turn(
