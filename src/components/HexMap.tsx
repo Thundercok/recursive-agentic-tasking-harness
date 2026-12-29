@@ -453,9 +453,12 @@ function HexTrail({ tree, path, left, onGo }: { tree: HexTree; path: readonly He
                 <path key={d.id} d={dot(d.x, d.y, d.hub ? 4.4 : 3.2)} fill={d.chat ? 'var(--ink-secondary)' : 'var(--accent)'} fillOpacity={d.hub ? 1 : 0.25 + 0.6 * d.on} />
               ))}
               {next && <path d={dot(next.x, next.y, 6)} className="hex-here" />}
-              <text x={W / 2} y={H + 15}>
-                {cut(n.label, 16)}
-              </text>
+              {/* The one that is open has its name over the map */}
+              {i < maps.length - 1 && (
+                <text x={W / 2} y={H + 15}>
+                  {cut(n.label, 16)}
+                </text>
+              )}
             </g>
           </g>
         ))}

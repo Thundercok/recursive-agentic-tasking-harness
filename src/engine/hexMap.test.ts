@@ -302,3 +302,7 @@ test('the arrow keys reach every piece, and lead back', () => {
     if (right) assert.ok(boxes.find((b) => b.node.id === right)!.x > here.x, 'right leads to the right');
   }
 });
+
+test('a name in capitals gets the room it needs', () => {
+  assert.ok(nameWidth('OVERNIGHT_BENCHMARK.md') > nameWidth('overnight_benchmark.md') * 1.12);
+});

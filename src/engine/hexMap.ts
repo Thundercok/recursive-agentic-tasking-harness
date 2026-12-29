@@ -324,7 +324,8 @@ export function snap(u: number, v: number): [number, number] {
 const GAP = 9;
 
 /** Width of a name on the map, and of the few words of its state behind it. */
-export const nameWidth = (label: string): number => label.length * 8.1;
+export const nameWidth = (label: string): number =>
+  [...label].reduce((sum, c) => sum + (/[MWmw]/.test(c) ? 12.6 : /[A-Z]/.test(c) ? 10.4 : /[ilIjtfr.,…'|-]/.test(c) ? 5.6 : 8.7), 0);
 const STATE = { part: 34, chat: 58, root: 0, file: 0, code: 0, more: 0 };
 
 /** The two ends of a name: what tells `hooks.test.ts` from `hooks.ts` is at the end. */
@@ -451,8 +452,9 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
     const [x, y] = onScreen(b.x, b.y / (TILT * COS));
     return { ...b, x, y, box: { ...b.box, left: x - b.box.width / 2, top: y - b.box.height / 2 } };
   });
-  // The name stands over the outline, clear of its highest tile
-  const top = Math.min(...placed.map((b) => b.box.top)) - 100;
+  // The name stands over the outline, clear of its highest tile. The project has its name in the title of the page: only
+  // what it is for is written here
+  const top = Math.min(...placed.map((b) => b.box.top)) - (node.kind === 'root' ? 78 : 100);
   return [{ ...title, y: top + 20, box: { ...title.box, left: -150, top } }, ...placed];
 }
 

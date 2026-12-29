@@ -639,8 +639,9 @@ export class HexScene {
     const n = b.node;
     const text = el('g', { class: 'hex-text' });
     if (!b.piece) {
-      text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
-      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + 21 }, b.lines[0]));
+      const named = n.kind !== 'root';
+      if (named) text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
+      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + (named ? 21 : 0) }, b.lines[0]));
       return text;
     }
     const g = el('g', {
