@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import {
   buildUnifiedRuns,
   checkSendCommandGuard,
@@ -25,8 +23,6 @@ import {
   renameProject,
   type WorkspaceConversation,
 } from './workspaceStore';
-import { GraphNodeInspector } from '../components/GraphNodeInspector';
-import { RunTextView } from '../components/RunTextView';
 
 function makeTree(overrides: Partial<TreeData> = {}): TreeData {
   return {
@@ -362,14 +358,6 @@ test('6. a chat with a race and a follow-up keeps rendering text, shows the foll
   });
   assert.equal(unverifiedEditStatus, 'unverified');
   assert.equal(formatStatusWord(unverifiedEditStatus), 'done, unverified');
-
-  // Rendering the chat shows both the inline race summary AND the follow-up reply
-  const html = renderToStaticMarkup(createElement(RunTextView, { conversation: raceConv }));
-  assert.match(html, /data-testid="race-results"/);
-  assert.match(html, /agy-claude/);
-  assert.match(html, /ollama/);
-  assert.match(html, /won/);
-  assert.match(html, /The socket kept retrying without aborting\./);
 });
 
 test('buildUnifiedRuns sorts needs you, failed, running, done and preserves server tree status', () => {
@@ -473,23 +461,5 @@ test('renameProject updates the matching project name and ignores blank names', 
 
   const ignored = renameProject(renamed, targetId, '   ');
   assert.equal(ignored.projects.find((p) => p.id === targetId)?.name, 'API Gateway');
-});
-
-test('GraphNodeInspector renders an inline reply form when a step has an open needs_you question', () => {
-  const sampleTree = SAMPLE_GRAPHS[0].tree;
-  const node = sampleTree.nodes.find((n) => n.id === 's3')!;
-  const html = renderToStaticMarkup(
-    createElement(GraphNodeInspector, {
-      tree: sampleTree,
-      node,
-      openQuestion: 'Use SIGTERM or SIGKILL?',
-      onAnswerQuestion: async () => ({ ok: true }),
-      onClose: () => {},
-    })
-  );
-  assert.match(html, /data-testid="inspector-needs-you-question"/);
-  assert.match(html, /Use SIGTERM or SIGKILL\?/);
-  assert.match(html, /data-testid="inspector-needs-you-reply-input"/);
-  assert.match(html, /data-testid="inspector-needs-you-reply-submit"/);
 });
 

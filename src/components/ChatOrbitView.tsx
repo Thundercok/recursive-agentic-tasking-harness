@@ -557,20 +557,25 @@ export function ChatOrbitView({
 
         {/* Clickable mini-hex file moons fanned around the hovered/selected chat planet (HexMap heat palette) */}
         {activePlanet && activeFileMoons.length > 0 && (() => {
-          const fanR = Math.max(52, activePlanet.ringExtentX + 20);
-          const nearTop = activePlanet.y < room.top + 112;
-          const parentId = activePlanet.node.parentIds[0];
-          const parentOfActive =
-            activePlanet.ring === 'moon' && parentId
-              ? layout.planets.find((q) => q.node.id === parentId) ?? null
-              : null;
-          const centerAngle = parentOfActive
-            ? Math.atan2(activePlanet.y - parentOfActive.y, activePlanet.x - parentOfActive.x) +
-              (activePlanet.y < parentOfActive.y ? -0.35 : 0.35)
-            : nearTop
-              ? -Math.PI * 0.14
-              : -Math.PI * 0.54;
-          const stepA = activeFileMoons.length <= 2 ? 0.48 : Math.min(0.42, 1.48 / Math.max(1, activeFileMoons.length - 1));
+          const fanR = Math.max(68, activePlanet.ringExtentX + 36);
+          // Fan file moons strictly AWAY from the planet's own label so mini-hexes never cover the title!
+          const lp = activePlanet.labelPlacement;
+          const nearTop = activePlanet.y < room.top + 130;
+          const centerAngle =
+            lp === 'left'
+              ? nearTop
+                ? Math.PI * 0.22
+                : -Math.PI * 0.24
+              : lp === 'right'
+                ? nearTop
+                  ? Math.PI * 0.78
+                  : -Math.PI * 0.76
+                : lp === 'top'
+                  ? Math.PI * 0.5
+                  : nearTop
+                    ? -Math.PI * 0.14
+                    : -Math.PI * 0.5;
+          const stepA = activeFileMoons.length <= 2 ? 0.58 : Math.min(0.5, 1.85 / Math.max(1, activeFileMoons.length - 1));
           const startA = centerAngle - ((activeFileMoons.length - 1) * stepA) / 2;
 
           return (

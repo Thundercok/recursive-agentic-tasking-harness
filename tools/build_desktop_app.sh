@@ -109,21 +109,15 @@ if ! is_healthy; then
 fi
 
 # Open in a standalone chromeless app window when a Chromium browser is installed.
-# Force native arm64 on Apple Silicon so Chrome never accidentally inherits Rosetta 2 x86_64 emulation.
-ARCH_PREFIX=()
-if [ "\$(uname -m)" = "arm64" ] && command -v arch >/dev/null 2>&1; then
-  ARCH_PREFIX=(arch -arm64)
-fi
-
-for BIN in \\
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \\
-  "/Applications/Chromium.app/Contents/MacOS/Chromium" \\
-  "/Applications/Arc.app/Contents/MacOS/Arc"
+# Use macOS open -na so the app window survives cleanly after this launcher exits.
+for APP_PATH in \\
+  "/Applications/Google Chrome.app" \\
+  "/Applications/Brave Browser.app" \\
+  "/Applications/Chromium.app" \\
+  "/Applications/Arc.app"
 do
-  if [ -x "\$BIN" ]; then
-    nohup "\${ARCH_PREFIX[@]}" "\$BIN" --app="\$OPEN_URL" >/dev/null 2>&1 &
-    exit 0
+  if [ -d "\$APP_PATH" ]; then
+    open -na "\$APP_PATH" --args --app="\$OPEN_URL" && exit 0
   fi
 done
 

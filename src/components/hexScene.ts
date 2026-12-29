@@ -629,9 +629,11 @@ export class HexScene {
     const spots = b.comb.at.map((c) => onScreen(su + c[0] - b.comb.at[0][0], sv + c[1] - b.comb.at[0][1]));
     [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
     const state = stateOf(n);
-    const label = cut(n.label, 24);
+    const maxChars = n.kind === 'chat' ? 24 : Math.max(8, Math.min(24, Math.floor((b.box.width - 28 - (state ? state.length * 6.5 : 0)) / 7.8)));
+    const label = cut(n.label, maxChars);
     const y = Math.max(...spots.map((c) => c[1])) + 29;
     const name = el('text', { class: 'hex-name', x: b.x, y }, label);
+    if (label !== n.label) name.append(el('title', {}, n.label));
     if (state) name.append(el('tspan', { class: 'hex-state', dx: 6 }, state));
     text.append(name);
     b.lines.forEach((line, i) => text.append(el('text', { class: 'hex-about', x: b.x, y: y + 17 + i * 16 }, line)));

@@ -37,7 +37,7 @@ export function useProjectRepoGraph({
     const applyStubFallback = () => {
       const stub = getSampleRepoGraph(project, chats);
       if (stub) {
-        graphCache.set(project, stub);
+        // Do NOT cache stub fallbacks in graphCache so real live graphs replace them cleanly once loaded
         setGraph(stub);
         onReadyRef.current?.(true);
       } else if (!graphCache.has(project)) {

@@ -75,9 +75,18 @@ export function resolveAllowedArtifactPath(
   }
 
   const trimmed = rawPath.trim();
-  const normalizedRoots = allowedRoots
-    .filter(Boolean)
-    .map((r) => path.resolve(r));
+  const normalizedRoots = [
+    ...new Set(
+      allowedRoots.filter(Boolean).flatMap((r) => {
+        const res = path.resolve(r);
+        try {
+          return fs.existsSync(res) ? [res, fs.realpathSync(res)] : [res];
+        } catch {
+          return [res];
+        }
+      })
+    ),
+  ];
   if (normalizedRoots.length === 0) {
     return { ok: false, status: 403, error: 'No allowed workspace roots configured.' };
   }

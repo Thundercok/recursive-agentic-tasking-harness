@@ -265,119 +265,112 @@ export function CosmicChatInspectorRail({
       data-testid="chat-right-focus-panel"
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        top: '56px',
+        top: '104px',
         right: `${rightInsetPx}px`,
         width: `${widthPx}px`,
-        maxHeight: 'calc(100vh - 76px)',
+        maxHeight: 'calc(100vh - 122px)',
       }}
-      className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
+      className="pointer-events-auto fixed z-40 hidden flex-col gap-2.5 md:flex"
     >
-      <div className="flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md">
-        {/* Editorial Planet / Star Identity Header */}
-        <section className="border-b border-[var(--border)]/80 px-4 pt-3.5 pb-2.5">
-          <div className="flex items-start gap-3">
-            <svg width={52} height={46} viewBox="-29 -24 58 48" className="shrink-0 overflow-visible" aria-hidden="true">
-              <CosmicDefs />
-              <circle r={22} fill={TONE_HALO[tone]} opacity={0.78} />
-              {isInbox ? (
-                <>
-                  <line x1={-14} y1={0} x2={14} y2={0} stroke={TONE_DOT[tone]} strokeWidth={0.9} strokeOpacity={0.65} />
-                  <line x1={0} y1={-14} x2={0} y2={14} stroke={TONE_DOT[tone]} strokeWidth={0.9} strokeOpacity={0.65} />
-                  <circle r={6.5} fill={TONE_SPHERE[tone]} />
-                </>
-              ) : (
-                <>
-                  {/* Back wrap-ring arcs behind sphere */}
-                  {wrapRing.outerHalo ? (
-                    <path
-                      d={wrapRing.outerHalo.backPath}
-                      fill="none"
-                      stroke="var(--muted)"
-                      strokeWidth={0.8}
-                      strokeDasharray="2.5 2.5"
-                      strokeOpacity={0.5}
-                    />
-                  ) : null}
+      {/* Live Zoomed-In Hero Planet floating above the inspector menu (not a tiny thumbnail!) */}
+      <div className="relative flex flex-col items-center justify-center overflow-visible rounded-[12px] border border-[var(--border)]/70 bg-[var(--bg)]/88 px-4 pt-3 pb-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.34)] backdrop-blur-md">
+        <svg width={180} height={106} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
+          <CosmicDefs />
+          <ellipse cx={0} cy={0} rx={78} ry={30} fill="none" stroke="var(--ink)" strokeOpacity={0.07} strokeDasharray="3 5" />
+          <circle r={46} fill={TONE_HALO[tone]} opacity={0.85} className={tone === 'live' ? 'orbit-pulse' : undefined} />
+          {isInbox ? (
+            <>
+              <line x1={-34} y1={0} x2={34} y2={0} stroke={TONE_DOT[tone]} strokeWidth={1.1} strokeOpacity={0.7} />
+              <line x1={0} y1={-34} x2={0} y2={34} stroke={TONE_DOT[tone]} strokeWidth={1.1} strokeOpacity={0.7} />
+              <circle r={15} fill={TONE_SPHERE[tone]} />
+            </>
+          ) : (
+            <g transform="scale(2.1)">
+              {wrapRing.outerHalo ? (
+                <path
+                  d={wrapRing.outerHalo.backPath}
+                  fill="none"
+                  stroke="var(--muted)"
+                  strokeWidth={0.7}
+                  strokeDasharray="2.5 2.5"
+                  strokeOpacity={0.5}
+                />
+              ) : null}
+              <path
+                d={wrapRing.backTrackPath}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth={1.4}
+                strokeOpacity={0.55}
+              />
+              {wrapRing.segments.map((seg) =>
+                seg.backPath ? (
                   <path
-                    d={wrapRing.backTrackPath}
+                    key={`rb-${seg.index}`}
+                    d={seg.backPath}
                     fill="none"
-                    stroke="var(--border)"
-                    strokeWidth={1.6}
-                    strokeOpacity={0.55}
+                    stroke={RING_STROKE[seg.state]}
+                    strokeWidth={1.7}
+                    strokeLinecap="round"
+                    strokeOpacity={0.68}
                   />
-                  {wrapRing.segments.map((seg) =>
-                    seg.backPath ? (
-                      <path
-                        key={`rb-${seg.index}`}
-                        d={seg.backPath}
-                        fill="none"
-                        stroke={RING_STROKE[seg.state]}
-                        strokeWidth={1.85}
-                        strokeLinecap="round"
-                        strokeOpacity={0.68}
-                      />
-                    ) : null
-                  )}
-                  {/* Planet Sphere */}
-                  <circle r={10.5} fill={TONE_SPHERE[tone]} />
-                  {/* Front wrap-ring arcs crossing in front of sphere */}
-                  <path
-                    d={wrapRing.frontTrackPath}
-                    fill="none"
-                    stroke="var(--border)"
-                    strokeWidth={1.6}
-                    strokeOpacity={0.45}
-                  />
-                  {wrapRing.segments.map((seg) =>
-                    seg.frontPath ? (
-                      <path
-                        key={`rf-${seg.index}`}
-                        d={seg.frontPath}
-                        fill="none"
-                        stroke={RING_STROKE[seg.state]}
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                      />
-                    ) : null
-                  )}
-                  {wrapRing.outerHalo ? (
-                    <path
-                      d={wrapRing.outerHalo.frontPath}
-                      fill="none"
-                      stroke="var(--muted)"
-                      strokeWidth={0.85}
-                      strokeDasharray="2.5 2.5"
-                      strokeOpacity={0.65}
-                    />
-                  ) : null}
-                </>
+                ) : null
               )}
-            </svg>
+              <circle r={10.5} fill={TONE_SPHERE[tone]} />
+              <path
+                d={wrapRing.frontTrackPath}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth={1.4}
+                strokeOpacity={0.45}
+              />
+              {wrapRing.segments.map((seg) =>
+                seg.frontPath ? (
+                  <path
+                    key={`rf-${seg.index}`}
+                    d={seg.frontPath}
+                    fill="none"
+                    stroke={RING_STROKE[seg.state]}
+                    strokeWidth={1.85}
+                    strokeLinecap="round"
+                  />
+                ) : null
+              )}
+              {wrapRing.outerHalo ? (
+                <path
+                  d={wrapRing.outerHalo.frontPath}
+                  fill="none"
+                  stroke="var(--muted)"
+                  strokeWidth={0.75}
+                  strokeDasharray="2.5 2.5"
+                  strokeOpacity={0.65}
+                />
+              ) : null}
+            </g>
+          )}
+        </svg>
+        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
+          <span className="min-w-0 truncate">{isInbox ? 'Inbox star' : repoLabel}</span>
+          <span className="shrink-0 whitespace-nowrap" style={{ color: TONE_DOT[tone] }}>
+            {round > 1 ? `r${round} · ` : ''}
+            {formatNodeStatusLabel(node)}
+          </span>
+        </div>
+        <div className="mt-0.5 w-full text-center font-editorial text-[16px] leading-snug text-[var(--ink)]">
+          {node.title}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+          <span>{agentName(node.agent)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatShortAge(node.updatedMinutesAgo)}</span>
+          <span aria-hidden="true">·</span>
+          <span>~${estCostUsd.toFixed(2)}</span>
+        </div>
+      </div>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-                <span className="truncate">{isInbox ? 'Inbox star' : repoLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span style={{ color: TONE_DOT[tone] }}>
-                  {round > 1 ? `r${round} · ` : ''}
-                  {formatNodeStatusLabel(node)}
-                </span>
-              </div>
-              <div className="mt-0.5 line-clamp-2 font-editorial text-[15px] leading-snug text-[var(--ink)]">
-                {node.title}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                <span>{agentName(node.agent)}</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatShortAge(node.updatedMinutesAgo)}</span>
-                <span aria-hidden="true">·</span>
-                <span>~${estCostUsd.toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
-
-          {(onOpenFilesMap || onForkSubchat) ? (
-            <div className="mt-2.5 flex items-center gap-3 border-t border-[var(--border)]/60 pt-2 text-[11px]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md">
+        {(onOpenFilesMap || onForkSubchat) ? (
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-2 text-[11px]">
               {!isInbox && onOpenFilesMap ? (
                 <button
                   type="button"
@@ -403,7 +396,6 @@ export function CosmicChatInspectorRail({
               ) : null}
             </div>
           ) : null}
-        </section>
 
         {/* Dedicated 3-Tab Switcher */}
         <div
@@ -564,15 +556,15 @@ export function CosmicChatInspectorRail({
                     autoExpandFirst={Boolean(effectiveDiff)}
                     highlightPaths={node.sharedFile ? [node.sharedFile] : undefined}
                   />
-                  {/* Quick artifact chip actions */}
-                  <div className="space-y-1 pt-0.5">
+                  {/* Compact horizontal artifact action strip (avoids repeating the full vertical file list) */}
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {node.files.slice(0, 5).map((f) => {
                       const fileName = f.path.slice(f.path.lastIndexOf('/') + 1);
                       return (
                         <div
                           key={`act-${f.path}`}
                           data-testid={`artifact-file-${f.path}`}
-                          className="group flex items-center justify-between gap-1.5 rounded-[6px] px-1.5 py-1 hover:bg-[var(--bg-subtle)]"
+                          className="group inline-flex items-center gap-1 rounded-full border border-[var(--border)]/80 bg-[var(--bg-subtle)]/60 px-2 py-0.5 hover:border-[var(--accent)]/50"
                         >
                           <button
                             type="button"
