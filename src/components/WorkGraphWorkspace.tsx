@@ -2751,10 +2751,7 @@ export function WorkGraphWorkspace({
     setPendingSpawn(null);
     setSelectedDomainId(null);
     setSelectedIds([newId]);
-    // The first time, show where the answer will come: on the map alone it looked as if nothing had been said
-    if (beforeFirstTask) setInspectedNodeId(newId);
   }, [
-    beforeFirstTask,
     activeRepo.nodes.length,
     activeRepo.repoId,
     commitOverlay,
