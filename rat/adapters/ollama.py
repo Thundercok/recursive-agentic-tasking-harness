@@ -165,8 +165,6 @@ class OllamaAdapter(AgentAdapter):
     ) -> AgentResult:
         # The /api/chat tool loop is the default for every binary name (`ollama.exe` on Windows included);
         # RAT_OLLAMA_TOOLS=0 runs the plain `ollama run` CLI, which can't edit files.
-        # The /api/chat tool loop is the default for every binary name (`ollama.exe` on Windows included);
-        # RAT_OLLAMA_TOOLS=0 runs the plain `ollama run` CLI, which can't edit files.
         raw_tools_flag = os.environ.get("RAT_OLLAMA_TOOLS")
         use_tools = raw_tools_flag is None or raw_tools_flag.strip().lower() not in {"0", "false", "no", "off"}
         if use_tools:
