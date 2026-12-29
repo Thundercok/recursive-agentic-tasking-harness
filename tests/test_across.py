@@ -54,6 +54,7 @@ class World:
     def _submit(self, folder, chat_id, prompt, config=None, **kw):
         folder = Path(folder)
         self.sent.append((folder.name, chat_id, prompt))
+        children.new_request(self.store, folder, chat_id, prompt)  # as the real one does
         if chat_id != TOP and not prompt.startswith(WAKE_HEAD):
             self.work(folder, chat_id, prompt)
         text = self.says(folder, chat_id)

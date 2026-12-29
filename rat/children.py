@@ -141,7 +141,7 @@ def new_request(store, project: Path, chat_id: str, prompt: str) -> None:
     if prompt.startswith((WAKE_HEAD, "[JOB ")) or "family" not in subchat.load_links(store, project).get(chat_id, {}):
         return
     with editing(store, project) as links:
-        if not links.get(chat_id, {}).get("parent"):
+        if not {"parent", "above"} & links.get(chat_id, {}).keys():  # one opened from Projects works for that request
             links.pop(chat_id, None)
 
 
