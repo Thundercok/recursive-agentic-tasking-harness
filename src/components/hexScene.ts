@@ -1,4 +1,4 @@
-import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, combSpots, cut, isWorking, landOf, layLevel, onScreen, pathTo, pinSpots, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
+import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, combSpots, cut, isWorking, landOf, layLevel, nextPiece, onScreen, pathTo, pinSpots, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
 import { formatShortAge, liesBack } from '../engine/workGraph';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -200,6 +200,11 @@ export class HexScene {
     on('pointercancel', () => (this.drag = null));
     on('pointerleave', () => this.light(null));
     on('wheel', (e) => this.wheel(e), { passive: false });
+    on('keydown', (e) => this.steer(e));
+    on('focus', () => {
+      if (svg.matches(':focus-visible') && !this.hovered) this.light(nextPiece(this.boxes, null, 'right'));
+    });
+    on('blur', () => this.light(null));
     const key = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
       if (e.key !== 'Escape' || e.defaultPrevented || !svg.isConnected || svg.getClientRects().length === 0 || t?.closest('input, textarea, [contenteditable], [role="dialog"], [role="menu"]')) return;
@@ -306,7 +311,25 @@ export class HexScene {
     });
   }
 
+  /** The map without a mouse: arrows go from piece to piece, Enter goes in or opens, Escape goes out. */
+  private steer(e: KeyboardEvent): void {
+    const way = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const)[e.key as 'ArrowLeft'];
+    const at = this.hovered?.startsWith('pin:') ? null : this.hovered;
+    if (way) {
+      const to = nextPiece(this.boxes, at, way);
+      if (to) this.light(to);
+    } else if ((e.key === 'Enter' || e.key === ' ') && at && !this.busy) {
+      const goesIn = at !== this.focus && (this.tree.get(at)?.inside ?? 0) > 0;
+      if (goesIn) void this.go(at).then(() => this.light(nextPiece(this.boxes, null, 'right')));
+      else this.click(at);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   private light(id: string | null): void {
+    if (id && !id.startsWith('pin:')) this.svg.setAttribute('aria-activedescendant', `hex-${id}`);
+    else this.svg.removeAttribute('aria-activedescendant');
     const changed = this.hovered !== id;
     this.hovered = id;
     const isPin = Boolean(id && id.startsWith('pin:'));
@@ -399,10 +422,12 @@ export class HexScene {
     // The size the project itself has here is the size on every level, unless one is too large for it
     const room = Math.min(1.25, rw / w, rh / h);
     if (this.focus === ROOT) this.size = room;
-    const k = Math.min(this.size, room);
+    // On a phone the whole map would be too small to read: it is shown at a size that can be read, and dragged
+    const k = width < 640 ? Math.min(1, Math.max(room, 0.72)) : Math.min(this.size, room);
     this.fitted = k;
     this.moved = false;
-    this.view = { k, x: left + rw / 2 - k * (l + w / 2), y: top + rh / 2 - k * (t + h / 2) };
+    const middle = top + rh / 2 - k * (t + h / 2);
+    this.view = { k, x: left + rw / 2 - k * (l + w / 2), y: k * h > rh ? top - k * t : middle };
     this.place();
   }
 
@@ -516,7 +541,6 @@ export class HexScene {
         'data-testid': `hex-chat-pin-${pin.chatId}`,
         transform: `translate(${at1(px)} ${at1(py)})`,
         role: 'button',
-        tabindex: '0',
         'aria-label': `Open chat ${pin.node.label} (${stateOf(pin.node)})`,
       });
       // Soft status halo
@@ -619,7 +643,13 @@ export class HexScene {
       if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + 21 }, b.lines[0]));
       return text;
     }
-    const g = el('g', { 'data-hex': n.id, class: liesBack(n.pastKey, n.status) ? 'hex-box is-archived' : 'hex-box' });
+    const g = el('g', {
+      'data-hex': n.id,
+      class: liesBack(n.pastKey, n.status) ? 'hex-box is-archived' : 'hex-box',
+      id: `hex-${n.id}`,
+      role: 'button',
+      'aria-label': [n.label, stateOf(n), n.about, n.inside > 0 ? `${n.inside} inside` : ''].filter(Boolean).join(', '),
+    });
     const count = b.comb.at.length;
     const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
     const spots = combSpots(b);

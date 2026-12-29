@@ -225,7 +225,7 @@ export function HexMap({
 
   return (
     <div className="hex-map cosmic-canvas absolute inset-0 z-10" data-testid="hex-map">
-      <svg ref={svgRef} className="absolute inset-0 h-full w-full touch-none" role="img" aria-label={`Map of ${project}`}>
+      <svg ref={svgRef} className="hex-board absolute inset-0 h-full w-full touch-none outline-none" role="group" tabIndex={0} aria-label={`Map of ${project}. Arrow keys move, Enter goes in, Escape goes out.`}>
         <defs>
           <radialGradient id="hex-glow">
             <stop offset="0" stopColor="color-mix(in srgb, var(--accent), #FFC08F 40%)" stopOpacity=".30" />
@@ -322,7 +322,7 @@ export function HexMap({
       ) : totalLinks > 0 && !failed ? (
         <div
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)]"
+          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)] max-lg:hidden"
         >
           <span className="font-mono tabular-nums">{totalLinks.toLocaleString('en')} import link{totalLinks === 1 ? '' : 's'}</span>
           <span aria-hidden="true">·</span>

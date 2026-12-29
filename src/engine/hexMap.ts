@@ -456,6 +456,27 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
   return [{ ...title, y: top + 20, box: { ...title.box, left: -150, top } }, ...placed];
 }
 
+const WAYS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] } as const;
+
+/** The piece an arrow key leads to: the nearest one that lies more that way than aside. Without a start, the first one. */
+export function nextPiece(boxes: readonly HexBox[], from: string | null, way: keyof typeof WAYS): string | null {
+  const pieces = boxes.filter((b) => b.piece);
+  const here = pieces.find((b) => b.node.id === from);
+  if (!here) return [...pieces].sort((a, b) => a.y + a.x / 4 - b.y - b.x / 4)[0]?.node.id ?? null;
+  const [wx, wy] = WAYS[way];
+  let best: string | null = null;
+  let near = Infinity;
+  for (const b of pieces) {
+    const [dx, dy] = [b.x - here.x, b.y - here.y];
+    const along = dx * wx + dy * wy;
+    const aside = Math.abs(dx * wy) + Math.abs(dy * wx);
+    if (b === here || along <= 1 || aside > along * 2.2) continue;
+    const cost = along + aside * 1.6;
+    if (cost < near) [near, best] = [cost, b.node.id];
+  }
+  return best;
+}
+
 // ---- The land: every tile belongs to the nearest thing, so that the pieces fit together without a gap --------------
 
 type Point = [number, number];

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, onBoard, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, onBoard, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -278,5 +278,27 @@ test('the land is one block: nothing of it is cut off, and no strip of sea runs 
   for (const vs of columns.values()) {
     vs.sort((a, b) => a - b);
     for (let i = 1; i < vs.length; i++) assert.ok(vs[i] - vs[i - 1] < HEX * 3.2, 'a gap in the land');
+  }
+});
+
+test('the arrow keys reach every piece, and lead back', () => {
+  for (const id of [ROOT, 'part:tests', 'part:web']) {
+    const boxes = layLevel(build([chat('c-1')]), id).filter((b) => b.piece);
+    const first = nextPiece(boxes, null, 'right')!;
+    const seen = new Set([first]);
+    const todo = [first];
+    while (todo.length > 0) {
+      const at = todo.pop()!;
+      for (const way of ['left', 'right', 'up', 'down'] as const) {
+        const to = nextPiece(boxes, at, way);
+        if (!to || seen.has(to)) continue;
+        seen.add(to);
+        todo.push(to);
+      }
+    }
+    assert.equal(seen.size, boxes.length, `${id}: ${boxes.filter((b) => !seen.has(b.node.id)).map((b) => b.label)}`);
+    const here = boxes.find((b) => b.node.id === first)!;
+    const right = nextPiece(boxes, first, 'right');
+    if (right) assert.ok(boxes.find((b) => b.node.id === right)!.x > here.x, 'right leads to the right');
   }
 });
