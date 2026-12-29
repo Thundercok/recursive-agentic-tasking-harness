@@ -16,6 +16,8 @@ export type LabelPlacement = 'bottom' | 'left' | 'right' | 'top';
 export interface ChatOrbitInput {
   node: WorkNode;
   pastKey?: string;
+  /** Said under its name instead of its state, for a chat that holds others. */
+  says?: string;
 }
 
 export interface ChatPlanet {
@@ -90,7 +92,7 @@ export function chatOrbTone(n: WorkNode): ChatOrbTone {
   if (n.status === 'running' || n.status === 'queued') return 'live';
   if (n.status === 'red') return 'bad';
   if (n.status === 'needs_you') return 'attn';
-  if (n.status === 'done' || n.status === 'proven') return 'done';
+  if (n.status === 'proven' || (n.status === 'done' && !n.untouched)) return 'done';
   return 'calm';
 }
 
@@ -429,7 +431,7 @@ export function computeChatOrbitLayout(
       pastKey: c.pastKey,
       title,
       tone,
-      statusText: statusLabel(c.node, round),
+      statusText: c.says ?? statusLabel(c.node, round),
       ring,
       parentChatId: lineageParentOf.get(c.node.id) ?? null,
       fileCount,

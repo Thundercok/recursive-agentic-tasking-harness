@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { apiFetch, saveApiToken } from './engine/apiToken';
 import { makeId, type ConversationMessage, type WorkspaceConversation } from './engine/workspaceStore';
 import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
-import { SAMPLE_LINE_DATA, type LineData } from './engine/line';
+import { hasChat, SAMPLE_LINE_DATA, type LineData } from './engine/line';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
 import type { RepoTurnRequest } from './engine/repoTurn';
 import { STOPPED, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
@@ -309,7 +309,7 @@ function RatApp() {
       const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
       if (done.stub) {
         // Without a saved chat this copy is all there is of the step; in a real chat it would stay as if it had been said
-        const onlyHere = !lineRef.current.projects.some((p) => p.jobs.some((j) => j.id === request.chatId));
+        const onlyHere = !hasChat(lineRef.current, request.chatId);
         if (onlyHere) patchReply({ content: done.text, streaming: false });
         setWorkspace((prev) => ({
           ...prev,
