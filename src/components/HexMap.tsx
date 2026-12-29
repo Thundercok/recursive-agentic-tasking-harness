@@ -118,16 +118,20 @@ export function HexMap({
       .map(([filePath, count]) => ({ filePath, count }));
   }, [chats]);
 
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
   useEffect(() => {
+    // "+322 files" is no place to send a task to: the folder they are in is
+    const place = (n: HexNode): HexNode => (n.kind === 'more' ? pathTo(treeRef.current, n.id).filter((a) => a.kind !== 'more').pop() ?? n : n);
     const scene = new HexScene(
       svgRef.current!,
       {
         onFocus: (n) => {
           setFocus(n.id);
           setHoverInfo(null);
-          calls.current.onFocus(n);
+          calls.current.onFocus(place(n));
         },
-        onPick: (n) => calls.current.onPick(n),
+        onPick: (n) => calls.current.onPick(place(n)),
         onOpenChat: (chatId, pastKey) => {
           if (calls.current.onOpenChat) calls.current.onOpenChat(chatId, pastKey);
         },
@@ -174,7 +178,8 @@ export function HexMap({
   // What is inside a file is read when somebody goes into it
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
   const deep = path.length > 1;
-  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0) }), [deep, room]);
+  // Below the map stands the row of colour buttons: nothing may lie behind it, or it cannot be clicked
+  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0), bottom: room.bottom + 40 }), [deep, room]);
   const file = path.find((n) => n.kind === 'file')?.id.slice('file:'.length);
   useEffect(() => {
     if (!file || files[file]) return;

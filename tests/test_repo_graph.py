@@ -48,13 +48,14 @@ def test_the_parts_are_the_folders_and_a_folder_of_folders_opens(tmp_path):
     assert parts["core/a"]["last"]["at"] == 1_700_000_000
 
 
-def test_a_big_part_shows_its_latest_files_and_says_how_many_there_are(tmp_path):
+def test_every_file_of_a_big_part_is_there_the_latest_first(tmp_path):
     root = _repo(tmp_path)
     for i in range(90):
         (root / f"docs/p{i}.md").write_text("x")
     commit(root, "Many", 1_700_002_000)
     docs = next(p for p in repo_graph.repo_graph(_store(tmp_path), root)["parts"] if p["id"] == "docs")
-    assert docs["fileCount"] == 91 and len(docs["files"]) == repo_graph.MAX_FILES
+    assert docs["fileCount"] == 91 and len(docs["files"]) == 91
+    assert docs["files"][-1][0] == "docs/guide.md"  # changed before all the others
 
 
 def test_the_explanation_is_asked_once_and_kept(tmp_path):

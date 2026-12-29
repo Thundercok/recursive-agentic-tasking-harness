@@ -5,7 +5,8 @@
  */
 import type { WorkNode } from './workGraph';
 
-export type HexKind = 'root' | 'part' | 'file' | 'code' | 'chat';
+/** `more` holds the files that do not fit on the level of its parent. */
+export type HexKind = 'root' | 'part' | 'file' | 'code' | 'chat' | 'more';
 export type LoopStep = 'ok' | 'bad' | 'now';
 
 export interface HexNode {
@@ -59,6 +60,60 @@ export interface InsideFile {
 export const ROOT = 'root';
 const partId = (id: string) => `part:${id}`;
 const fileId = (path: string) => `file:${path}`;
+
+const LEVEL = 40; // things on one level: more cannot be read
+
+/**
+ * Files that do not fit on their level go one step further in, behind a hexagon that says how many there are: the latest
+ * stay in front, the rest are in the order of their names, in groups when there are many.
+ */
+function foldFiles(tree: Map<string, HexNode>, parts: NonNullable<RepoGraphPayload['parts']>): void {
+  const held = new Map<string, HexNode[]>();
+  for (const n of tree.values()) {
+    if (!n.parent) continue;
+    const kids = held.get(n.parent);
+    if (kids) kids.push(n);
+    else held.set(n.parent, [n]);
+  }
+  for (const p of parts) {
+    const id = p.id ? partId(p.id) : ROOT;
+    const kids = held.get(id) ?? [];
+    const files = kids.filter((n) => n.kind === 'file').sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+    const others = kids.length - files.length;
+    // Beside whole parts single files would drown: those of the project itself are always one step in
+    const keep = id === ROOT && parts.length > 1 ? 0 : kids.length <= LEVEL ? files.length : Math.max(0, LEVEL - 1 - others);
+    const rest = files.slice(keep);
+    const count = rest.length + Math.max(0, p.fileCount - p.files.length);
+    if (rest.length === 0) continue;
+    const more: HexNode = { id: `more:${id}`, parent: id, kind: 'more', label: keep > 0 ? `+${count} files` : `${count} files`, about: '', at: rest[0].at, inside: count };
+    tree.set(more.id, more);
+    if (rest.length <= LEVEL) {
+      for (const f of rest) f.parent = more.id;
+      continue;
+    }
+    rest.sort((a, b) => a.id.localeCompare(b.id));
+    const groups = Math.min(LEVEL, Math.ceil(rest.length / (LEVEL - 4)));
+    // Their folder, and a "test_" in front of nearly all of them, say nothing
+    const folder = `file:${p.id ? `${p.id}/` : ''}`.length;
+    const first = /^[a-z]+[_-]/i.exec(rest[rest.length >> 1].id.slice(folder))?.[0] ?? '';
+    const common = first && rest.filter((n) => n.id.startsWith(first, folder)).length > rest.length * 0.8 ? first : '';
+    const short = (n: HexNode) => n.id.slice(folder + (n.id.startsWith(common, folder) ? common.length : 0)).replace(/\.\w+$/, '').slice(0, 7);
+    for (let g = 0; g < groups; g++) {
+      const own = rest.slice(Math.floor((g * rest.length) / groups), Math.floor(((g + 1) * rest.length) / groups));
+      const group: HexNode = {
+        id: `more:${id}:${g}`,
+        parent: more.id,
+        kind: 'more',
+        label: `${short(own[0])} – ${short(own[own.length - 1])}`,
+        about: `${own.length} files`,
+        at: Math.max(...own.map((f) => f.at)),
+        inside: own.length,
+      };
+      tree.set(group.id, group);
+      for (const f of own) f.parent = group.id;
+    }
+  }
+}
 
 /** Where a chat hangs: under the chat that opened it, else in the part it was sent from, else where it changed most. */
 export function buildHexTree(
@@ -132,6 +187,7 @@ export function buildHexTree(
       seen.add(at.id);
     }
   }
+  foldFiles(tree, parts);
   const held = new Map<string, number>();
   for (const n of tree.values()) if (n.parent) held.set(n.parent, (held.get(n.parent) ?? 0) + 1);
   for (const n of tree.values()) n.inside = Math.max(n.inside, held.get(n.id) ?? 0);
@@ -154,10 +210,10 @@ export function loopOf(path: readonly string[], status: WorkNode['status']): { l
 }
 
 export function inside(tree: HexTree, id: string): HexNode[] {
-  const order = { chat: 0, part: 1, root: 1, file: 2, code: 2 };
+  const order = { chat: 0, part: 1, root: 1, file: 2, code: 2, more: 3 };
   const out = [...tree.values()].filter((n) => n.parent === id);
   const code = out.length > 0 && out.every((n) => n.kind === 'code'); // the order they are written in
-  return code ? out : out.sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at || a.id.localeCompare(b.id));
+  return code ? out : out.sort((a, b) => order[a.kind] - order[b.kind] || (a.kind === 'more' ? 0 : b.at - a.at) || a.id.localeCompare(b.id, undefined, { numeric: true }));
 }
 
 export function pathTo(tree: HexTree, id: string): HexNode[] {
@@ -266,7 +322,7 @@ export function snap(u: number, v: number): [number, number] {
 const GAP = 9;
 
 function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, own?: HexNode[]): HexBox {
-  const cells = (own ?? inside(tree, node.id)).slice(0, SHOWN);
+  const cells = (own ?? inside(tree, node.id).filter((n) => n.kind !== 'more')).slice(0, SHOWN);
   const realCount = own ? cells.length : Math.max(cells.length, node.inside);
   const c = comb(Math.max(1, Math.min(SHOWN, realCount)));
   // Size territory footprint proportionally to real file/child count rather than stretching tiny 1–2 file parts to fit long prose
@@ -354,7 +410,7 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
   if (!node) return [];
   const all = inside(tree, focus);
   const parts = all.filter((n) => n.kind !== 'file');
-  const list = node.kind === 'root' && parts.length > 0 ? parts : all.slice(0, 40);
+  const list = node.kind === 'root' && parts.length > 0 ? parts : all;
   const open = all.find((n) => opened(tree, n));
   const crowded = list.length > 16;
   const others = list.filter((n) => n !== open).map((n) => item(tree, n, focus, crowded));
@@ -477,7 +533,7 @@ export function visibleLinksAtLevel(
   if (rawLinks.length === 0 || boxes.length === 0) return [];
   const boxById = new Map<string, HexBox>();
   for (const b of boxes) {
-    if (b.piece) boxById.set(b.node.id, b);
+    if (b.piece && b.node.kind !== 'more') boxById.set(b.node.id, b);
   }
   if (boxById.size === 0) return [];
 
@@ -576,7 +632,7 @@ export function territoryChats(
   for (const b of boxes) {
     if (!b.piece) continue;
     visibleBoxIds.add(b.node.id);
-    if (b.node.kind === 'part' || b.node.kind === 'file') {
+    if (b.node.kind === 'part' || b.node.kind === 'file' || b.node.kind === 'more') {
       visibleTerritories.add(b.node.id);
     }
   }
