@@ -5,11 +5,21 @@ import type { TurnSetup } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { RawLogEntry, WorkNode } from '../engine/workGraph';
 
+export interface MadeFile {
+  path: string;
+  name: string;
+  bytes: number;
+}
+
 export interface ChatLog {
   messages: RawLogEntry[];
   latestDiff?: string;
   health?: ChatHealth | null;
   setup?: TurnSetup | null;
+  /** Every run of the chat, as the agents reported it. */
+  tokens?: number | null;
+  /** Files the agent made that no diff shows. */
+  made?: MadeFile[];
   /** The first read is on its way. A later read keeps what is there. */
   loading?: boolean;
 }
@@ -38,7 +48,7 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
           ...prev,
           // What is there stays when a later read finds nothing
           [id]: messages
-            ? { messages, latestDiff: data.latestDiff || undefined, health: data.health ?? null, setup: data.setup ?? null }
+            ? { messages, latestDiff: data.latestDiff || undefined, health: data.health ?? null, setup: data.setup ?? null, tokens: data.tokens ?? null, made: data.made ?? [] }
             : { ...(prev[id] ?? { messages: [] }), loading: false },
         }));
       } catch {

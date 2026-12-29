@@ -49,6 +49,9 @@ export interface RawLogEntry {
   diff?: string;
   tokens?: number | null;
   checkPassed?: boolean | null;
+  /** RAT wrote it itself (went on after a cap, moved to a stronger model); `detail` is why. */
+  by?: 'rat';
+  detail?: string;
 }
 
 export interface WorkNode {

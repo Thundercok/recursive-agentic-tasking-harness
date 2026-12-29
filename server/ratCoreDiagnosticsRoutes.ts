@@ -1134,6 +1134,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'from rat.ask import hide_ask',
       'from rat.board import extra_session_dirs_for_repo, find_project, load_turns_in_session_dir, repo_member_dirs',
       'from rat.config import load_config',
+      'from rat.desk_chat import made_files, only_asks_for_more, own_note, tokens_used',
       'from rat.health import evaluate_chat_health',
       'from rat.session import SessionManager',
       'from rat.store import WorkspaceStore',
@@ -1187,9 +1188,14 @@ export function registerRatCoreDiagnosticsRoutes(
       'msgs = []',
       'resolved_diffs = []',
       'for idx, t in enumerate(turns):',
-      '    if t.prompt:',
+      '    note = own_note(t.prompt)',
+      '    if note:  # RAT wrote this one, not the user',
+      '        msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "by": "rat", "content": note[0], "detail": note[1], "timestamp": t.timestamp})',
+      '    elif t.prompt:',
       '        msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "content": t.prompt[:12000], "timestamp": t.timestamp})',
       '    resp_body, _ = hide_ask(t.response or "")',
+      '    if only_asks_for_more(t):  # the next run is the stronger model; without one the reason is the answer',
+      '        resp_body = "" if idx + 1 < len(turns) else "This needs a stronger model: " + resp_body.strip().removeprefix("ESCALATE:").strip()',
       '    if t.refused:',
       '        back = re.search(r"resets [^·]+", resp_body)',
       '        resp_body = "Not delivered: the agent was out of turns" + (f", {back.group(0).strip()}" if back else "") + "."',
@@ -1214,7 +1220,7 @@ export function registerRatCoreDiagnosticsRoutes(
       'setup = {"agent": own.agent, "model": own.model, "mode": own.mode, "effort": own.effort}',
       'health = evaluate_chat_health(turns, cfg.chat_cap_for(turns[-1].agent)) if turns else None',
       'chat_health = {"level": health.level, "verdict": health.verdict(), "memoryPct": round(health.remaining_pct) if health.tokens_exact else None, "onTrackPct": health.on_track_pct} if health else None',
-      'print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000], "health": chat_health, "setup": setup}, ensure_ascii=False))',
+      'print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000], "health": chat_health, "setup": setup, "tokens": tokens_used(turns), "made": made_files(turns, home)}, ensure_ascii=False))',
     ].join('\n');
     const result = await runRatCorePython(script, { project, chatId }, 8000);
     if (!result.ok) {

@@ -1,0 +1,70 @@
+"""What the web app shows of a saved chat besides its words: which messages RAT wrote itself, what the chat really
+used, and which files it made."""
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import unquote
+
+from rat.coupling import epoch
+from rat.model_ladder import CONTINUE_PROMPT, ESCALATED_MARK, parse_escalate
+from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD, add_test_prompt
+from rat.store import SessionTurn
+
+_OWN_PROMPTS = (
+    (CONTINUE_PROMPT, "Reached its token limit and went on"),
+    (CHECK_FIX_HEAD, "The project check failed, so RAT asked for a fix"),
+    (RULE_FIX_HEAD, "The change broke a project rule, so RAT asked for a fix"),
+    (add_test_prompt(), "RAT asked for a test that proves the change"),
+)
+_ESCALATED = re.compile(re.escape(ESCALATED_MARK) + r"[^:\]]*:\s*(?:model asked:\s*)?([^\n]*?)\]?\s*(?:\n|$)")
+_FILE_TOKEN = re.compile(
+    r"\]\((?:file://)?([^()\n]+)\)|`([^`\n]+)`|(?<![\w/])([\w./~-]+\.(?:docx?|pdf|xlsx?|csv|tsv|pptx?|md|txt|png|jpe?g|html))\b")
+_BEFORE_FIRST = timedelta(minutes=30).total_seconds()  # a turn is saved when it ends; its files are older than that
+
+
+def own_note(prompt: str) -> tuple[str, str] | None:
+    """(what RAT did, why) when RAT and not the user wrote this message."""
+    words = re.sub(r"^\[[^\]\n]+\] ", "", prompt or "")
+    m = _ESCALATED.search(words)
+    if m:
+        return "Moved to a stronger model", m.group(1).strip()
+    return next(((note, "") for head, note in _OWN_PROMPTS if words.startswith(head)), None)
+
+
+def only_asks_for_more(turn: SessionTurn) -> bool:
+    """The reply is nothing but the cheap model's request for a stronger one."""
+    return bool(parse_escalate(turn.response)) and turn.response.strip().startswith("ESCALATE:") and not turn.diff
+
+
+def tokens_used(turns: Sequence[SessionTurn]) -> int | None:
+    """Tokens of every run of the chat, the ones without an answer too; None when no run reported any."""
+    return sum(t.tokens or 0 for t in turns) or None
+
+
+def made_files(turns: Sequence[SessionTurn], folder: Path) -> list[dict]:
+    """Files the answers name that exist and changed while the chat ran, newest first. A folder without git has no diff
+    to show them (the Inbox)."""
+    if not turns:
+        return []
+    since = epoch(turns[0].timestamp) - _BEFORE_FIRST
+    in_diffs = {ln[6:].strip() for t in turns for ln in t.diff.splitlines() if ln.startswith("+++ b/")}
+    found: dict[Path, float] = {}
+    for turn in turns:
+        for m in _FILE_TOKEN.finditer(turn.response or ""):
+            raw = unquote(next(g for g in m.groups() if g)).strip()
+            if "://" in raw or raw in in_diffs or len(raw) > 1024:
+                continue
+            path = Path(raw).expanduser()
+            path = path if path.is_absolute() else folder / path
+            try:
+                st = path.stat()
+                if path.is_file() and st.st_mtime >= since:
+                    found[path.resolve()] = st.st_mtime
+            except (OSError, ValueError):
+                continue
+    home = folder.resolve()
+    keep = [p for p in found if not (p.is_relative_to(home) and str(p.relative_to(home)) in in_diffs)]
+    return [{"path": str(p), "name": p.name, "bytes": p.stat().st_size} for p in sorted(keep, key=found.__getitem__, reverse=True)][:12]

@@ -7889,6 +7889,16 @@ export function WorkGraphWorkspace({
                     <>
                       {messages.length > 0 ? (
                         messages.map((entry) => {
+                          if (entry.by === 'rat') {
+                            return (
+                              <details key={entry.id} data-testid="rat-note" className="py-1 text-center text-[12px] text-[var(--muted)]">
+                                <summary className={`list-none ${entry.detail ? 'cursor-pointer hover:text-[var(--ink)]' : 'pointer-events-none'}`}>
+                                  {entry.content}
+                                </summary>
+                                {entry.detail && <p className="mx-auto mt-1 max-w-[520px]">{entry.detail}</p>}
+                              </details>
+                            );
+                          }
                           const rawWords = entry.role === 'user' ? ownWords(entry.content, inspectedNode.repoId) : '';
                           // Separate attached file/image paths from chat prose so user bubbles never dump raw paths
                           const attachedFiles: Array<{ path: string; name: string; ext: string }> = [];
