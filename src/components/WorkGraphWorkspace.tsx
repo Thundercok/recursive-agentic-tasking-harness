@@ -178,7 +178,6 @@ import { ChatHealthBars } from './ChatHealthBars';
 import { CheckpointItem } from './CheckpointItem';
 import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
-import { ChangedFiles } from './ChangedFiles';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
 import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
@@ -7243,6 +7242,8 @@ export function WorkGraphWorkspace({
                           const words = entry.role === 'user' ? ownWords(entry.content, inspectedNode.repoId) : '';
                           const pasteLines = words.replace(/\r\n/g, '\n').trim().split('\n').length;
                           const isLongPaste = pasteLines >= 5;
+                          const diffLines =
+                            entry.diff && entry.diff.trim() ? entry.diff.split('\n').length : 0;
 
                           if (entry.role === 'user') {
                             return (
@@ -7303,14 +7304,31 @@ export function WorkGraphWorkspace({
                                 {speakerGlyph}
                               </span>
                               <div className="min-w-0 flex-1 rounded-[16px] rounded-tl-[4px] border border-[var(--accent)]/30 bg-[var(--bg)] px-3.5 py-2 shadow-sm space-y-1.5">
-                              {/* Quiet inline speaker line + hover Fork */}
+                              {/* Quiet inline speaker line (click to expand diff) + hover Fork */}
                               <div className="flex items-center justify-between gap-2">
-                                <div className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)]">
-                                  <span className="font-semibold text-[var(--accent)]">{agentName(entry.agent || inspectedNode.agent)}</span>
-                                  {entry.tokens ? <span title="Tokens this turn used">· {Math.round(entry.tokens / 1000)}k</span> : null}
-                                  {entry.checkPassed === true && <span className="text-[var(--ok)]">· ✓ check passed</span>}
-                                  {entry.checkPassed === false && <span className="text-[var(--danger)]">· ✕ check failed</span>}
-                                </div>
+                                <details className="group min-w-0 flex-1">
+                                  <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
+                                    <span className="font-semibold text-[var(--accent)]">{agentName(entry.agent || inspectedNode.agent)}</span>
+                                    {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k</span> : null}
+                                    {entry.checkPassed === true && (
+                                      <span className="text-[var(--ok)]">· ✓</span>
+                                    )}
+                                    {entry.checkPassed === false && (
+                                      <span className="text-[var(--danger)]">· ✕</span>
+                                    )}
+                                    {diffLines > 0 && <span>· diff {diffLines}L</span>}
+                                  </summary>
+                                  {diffLines > 0 && entry.diff && (
+                                    <div className="mt-2">
+                                      <ExpandableFileDiffs
+                                        nodeId={`${inspectedNode.id}-${entry.id}`}
+                                        files={[]}
+                                        diff={entry.diff}
+                                        autoExpandFirst={true}
+                                      />
+                                    </div>
+                                  )}
+                                </details>
                                 {!inspectedNode.isCollapsedStack && (
                                   <button
                                     type="button"
@@ -7324,17 +7342,6 @@ export function WorkGraphWorkspace({
                                 )}
                               </div>
                               {entry.content && <MarkdownPreview content={entry.content} />}
-                              {entry.diff?.trim() && (
-                                <ChangedFiles
-                                  id={`${inspectedNode.id}-${entry.id}`}
-                                  diff={entry.diff}
-                                  undo={
-                                    entry === messages.at(-1) && !inspectedNode.logIsCopy && inspectedNode.status !== 'running'
-                                      ? { project: inspectedNode.repoId, chatId: inspectedNode.id, onDone: () => onRefresh() }
-                                      : undefined
-                                  }
-                                />
-                              )}
                               {(() => {
                                 const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
                                 if (proposed.length === 0) return null;
