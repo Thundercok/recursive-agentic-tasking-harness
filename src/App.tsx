@@ -704,7 +704,7 @@ function RatApp() {
             : c
         ),
       }));
-      const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note, steps: view.steps }));
+      const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
       if (!done.saved || done.refused) setUndelivered({ nodeId: request.chatId, text: request.prompt });
       if (!done.saved) {
         patchReply({ content: done.text || done.error, error: done.error, streaming: false });

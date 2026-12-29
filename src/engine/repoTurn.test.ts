@@ -35,8 +35,7 @@ describe('readRepoTurn', () => {
       { ok: true, saved: true, text: 'Đã sửa xong.', agent: 'claude' }
     );
     assert.ok(seen.some((v) => v.note.startsWith('Waiting')));
-    assert.ok(seen.some((v) => v.note === 'Changing a.py'));
-    assert.deepEqual(seen.at(-1)?.steps, ['Changing a.py']);
+    assert.ok(seen.some((v) => v.note === 'Edit a.py'));
     assert.equal(seen.at(-1)?.text, 'Đã sửa');
   });
 

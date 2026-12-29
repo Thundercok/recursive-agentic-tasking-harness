@@ -22,8 +22,6 @@ export interface RepoTurnView {
   agent: string;
   /** What it is doing now, until there is text to show. */
   note: string;
-  /** What it did so far, oldest first. */
-  steps?: string[];
 }
 
 export interface RepoTurnOutcome extends RepoTurnView {
@@ -44,21 +42,6 @@ export function newChatId(random: () => number = Math.random): string {
 
 /** Turns in one folder go one after the other. */
 export const WAITING_NOTE = 'Waiting for another step to finish…';
-
-const STEP_WORDS: Record<string, string> = {
-  read: 'Reading',
-  write: 'Writing',
-  edit: 'Changing',
-  run: 'Running',
-  search: 'Searching for',
-  plan: 'Planning',
-  delegate: 'Asking another agent:',
-};
-
-/** `edit tip.py` is the adapters' shorthand; the first thing a person sees an agent do should read as a sentence. */
-function stepInWords(verb: string, detail: string): string {
-  return `${STEP_WORDS[verb.toLowerCase()] ?? verb} ${detail}`.trim();
-}
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -89,11 +72,7 @@ export async function readRepoTurn(
       if (view.note === WAITING_NOTE) view.note = 'Starting…';
     }
     else if (event === 'queued') view.note = WAITING_NOTE;
-    else if (event === 'tool') {
-      const step = stepInWords(text(data.verb), text(data.detail));
-      if (step && step !== view.steps?.at(-1)) view.steps = [...(view.steps ?? []), step];
-      view.note = step || view.note;
-    }
+    else if (event === 'tool') view.note = `${text(data.verb)} ${text(data.detail)}`.trim() || view.note;
     else if (event === 'error') {
       outcome = { ...view, ok: false, saved: false, error: text(data.error) || 'The turn failed.' };
       return;

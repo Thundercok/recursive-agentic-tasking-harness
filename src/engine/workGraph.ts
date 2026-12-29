@@ -49,8 +49,6 @@ export interface RawLogEntry {
   diff?: string;
   tokens?: number | null;
   checkPassed?: boolean | null;
-  /** While its turn runs: what the agent did so far. */
-  steps?: string[];
 }
 
 export interface WorkNode {
@@ -2133,7 +2131,6 @@ export function buildWorkGraphWorkspace(params: {
             role: m.role,
             content: m.role === 'assistant' ? withoutNameLine(m.content) : m.content,
             agent: m.execution?.agent,
-            ...(m.streaming && m.steps ? { steps: m.steps } : {}),
           }));
           base.logIsCopy = base.id !== `conv-node-${conv.id}`;
           const isStreaming = conv.messages.some((m) => m.streaming);

@@ -180,7 +180,6 @@ import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
 import { ChangedFiles } from './ChangedFiles';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
-import { WorkingSteps } from './WorkingSteps';
 import { GithubMetaMap } from './GithubMetaMap';
 import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
 import { outOfTurns, type UsagePool } from '../engine/usage';
@@ -7324,8 +7323,7 @@ export function WorkGraphWorkspace({
                                   </button>
                                 )}
                               </div>
-                              {entry.steps && <WorkingSteps steps={entry.steps} now={entry.content} />}
-                              {entry.content && entry.content !== entry.steps?.at(-1) && <MarkdownPreview content={entry.content} />}
+                              {entry.content && <MarkdownPreview content={entry.content} />}
                               {entry.diff?.trim() && (
                                 <ChangedFiles
                                   id={`${inspectedNode.id}-${entry.id}`}
