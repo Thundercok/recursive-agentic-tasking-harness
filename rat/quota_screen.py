@@ -143,6 +143,13 @@ def fmt_duration(seconds: float | None) -> str:
     return f"{d}d {hh}h" if hh else f"{d}d"
 
 
+def clock_time(seconds: float) -> str:
+    """The local time that many seconds from now: '04:20', or 'Sat 04:20' on another day."""
+    now = time.time()
+    at, today = time.localtime(round(now + seconds)), time.localtime(now)
+    return time.strftime("%H:%M" if at[:3] == today[:3] else "%a %H:%M", at)
+
+
 def _pct_color(v: float) -> str:
     return C_ERROR if v < 15 else (C_WARN if v < 40 else C_OK)
 

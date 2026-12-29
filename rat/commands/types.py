@@ -25,6 +25,7 @@ class CommandContext:
     parked: bool = False
     dismissed_rot_chats: set[str] = field(default_factory=set)
     dismissed_topic_chats: set[str] = field(default_factory=set)
+    dismissed_quota_chats: set[str] = field(default_factory=set)  # "send to Claude anyway" was picked here
     seen_session: tuple[Path, str] | None = None  # (project, chat) at the last prompt
     prev_session: tuple[Path, str] | None = None  # the one before it, for /- and Ctrl-^
 
