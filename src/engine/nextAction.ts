@@ -79,14 +79,14 @@ export function describeDockButton(input: DockButtonInput): DockButton {
   if (draft) return { label: plain, disabled: false, click: 'send' };
   if (input.busy) return { label: 'Working…', disabled: true, click: 'none' };
   // With a question open its 1/2/0 buttons are the next thing; "Push" beside a question reads as an answer to it
-  if (!action || questionNodeId || (action.kind === 'answer' && !targetNodeId)) {
+  // It is about what is on screen: a button that spoke of another repo was read as being about this one
+  const picked = input.selectedIds.length === 1 && input.selectedIds[0] === targetNodeId;
+  const here = action?.repo === input.activeRepoId && (input.selectedIds.length === 0 || picked);
+  if (!action || !here || questionNodeId || (action.kind === 'answer' && !targetNodeId)) {
     return { label: plain, disabled: true, click: 'none' };
   }
 
-  const elsewhere =
-    action.repo !== input.activeRepoId ||
-    (targetNodeId !== null && !(input.selectedIds.length === 1 && input.selectedIds[0] === targetNodeId));
-  const where = action.repo === input.activeRepoId ? '' : ` · ${action.repo}`;
+  const elsewhere = targetNodeId !== null && !picked;
   if (action.kind === 'push' && !elsewhere && input.confirmingKey === action.key) {
     return {
       label: `Run ${action.command}?`,
@@ -108,7 +108,7 @@ export function describeDockButton(input: DockButtonInput): DockButton {
     answer: () => ({ label: `Answer: ${action.title}`, title: action.title }),
   }[action.kind]();
   return {
-    label: `${elsewhere ? '→ ' : ''}${say.label}${where}`,
+    label: `${elsewhere ? '→ ' : ''}${say.label}`,
     title: say.title,
     disabled: false,
     click: elsewhere || action.kind === 'answer' ? 'go' : action.kind === 'push' ? 'ask' : 'do',

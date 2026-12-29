@@ -38,14 +38,20 @@ describe('the dock button with an empty box', () => {
     for (const action of [fix, commit]) {
       assert.equal(button({ action, ...onStep }).click, 'do');
       assert.equal(button({ action, targetNodeId: 'c-1' }).click, 'go');
-      assert.equal(button({ action, targetNodeId: 'c-1', selectedIds: ['c-1', 'c-2'] }).click, 'go');
+      assert.equal(button({ action, targetNodeId: 'c-1', selectedIds: ['c-1', 'c-2'] }).click, 'none');
     }
   });
 
-  it('goes to another repo first and names it', () => {
-    const b = button({ action: push, activeRepoId: 'lib' });
-    assert.equal(b.click, 'go');
-    assert.equal(b.label, '→ Push 3 commits · app');
+  it('says nothing about another repo', () => {
+    for (const action of [fix, commit, push, answer]) {
+      assert.deepEqual(button({ action, targetNodeId: 'c-1', activeRepoId: 'lib' }), { label: 'Run', disabled: true, click: 'none' });
+    }
+  });
+
+  it('says nothing about another step while one is picked', () => {
+    for (const action of [fix, commit, push, answer]) {
+      assert.equal(button({ action, targetNodeId: 'c-1', selectedIds: ['c-2'] }).disabled, true);
+    }
   });
 
   it('shows the push command before it runs it', () => {
@@ -54,7 +60,7 @@ describe('the dock button with an empty box', () => {
     assert.equal(sure.click, 'do');
     assert.match(sure.label, /git push/);
     assert.equal(button({ action: push, confirmingKey: 'an older push' }).click, 'ask');
-    assert.equal(button({ action: push, confirmingKey: 'k1', activeRepoId: 'lib' }).click, 'go');
+    assert.equal(button({ action: push, confirmingKey: 'k1', activeRepoId: 'lib' }).click, 'none');
   });
 
   it('is grey while something runs', () => {

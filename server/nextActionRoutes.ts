@@ -23,7 +23,7 @@ export function registerNextActionRoutes(
     const repo = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
     const script = [
       ...LOAD,
-      'found = find_next(store, state, str(inp.get("repo") or ""))',
+      'found = find_next(store, state, str(inp.get("repo") or ""), only_open=True)',
       'print(json.dumps({"available": True, "action": as_json(store, found)}, ensure_ascii=False))',
     ].join('\n');
     const result = await runRatCorePython(script, { repo }, 15000);
