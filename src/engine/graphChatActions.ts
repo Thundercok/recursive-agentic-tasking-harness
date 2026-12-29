@@ -1,3 +1,5 @@
+import type { WorkNode } from './workGraph';
+
 /** Structured graph actions an agent can propose inside a ```rat-graph fenced block in chat. */
 
 export type GraphChatAction =
@@ -40,20 +42,47 @@ export function parseGraphChatActions(markdown: string): GraphChatAction[] {
   return out;
 }
 
-/** Human-readable one-line summary for a proposed graph action. */
-export function summarizeGraphAction(a: GraphChatAction): string {
+/** The reply without its action block: the card below it says the same in words. */
+export function withoutGraphBlocks(markdown: string): string {
+  return markdown.replace(BLOCK_RE, '').trim();
+}
+
+/** The actions that still change something, among the steps the user can see. */
+export function openGraphActions(
+  actions: readonly GraphChatAction[],
+  nodes: ReadonlyMap<string, Pick<WorkNode, 'title' | 'status'>>
+): GraphChatAction[] {
+  const out: GraphChatAction[] = [];
+  for (const a of actions) {
+    if (a.action === 'group') {
+      const nodeIds = a.nodeIds.filter((id) => nodes.has(id));
+      if (nodeIds.length > 0) out.push({ ...a, nodeIds });
+      continue;
+    }
+    const node = nodes.get(a.nodeId);
+    if (!node) continue;
+    if (a.action === 'done' && (node.status === 'done' || node.status === 'proven')) continue;
+    if (a.action === 'rename' && node.title === a.title) continue;
+    out.push(a);
+  }
+  return out;
+}
+
+/** One line per action, with the steps' names. */
+export function summarizeGraphAction(a: GraphChatAction, nodes?: ReadonlyMap<string, Pick<WorkNode, 'title'>>): string {
+  if (a.action === 'group') return `Group ${a.nodeIds.length} → "${a.title}"`;
+  const title = nodes?.get(a.nodeId)?.title;
+  const name = title ? ` "${title}"` : '';
   switch (a.action) {
-    case 'group':
-      return `Group ${a.nodeIds.length} → "${a.title}"`;
     case 'rename':
-      return `Rename → "${a.title}"`;
+      return `Rename${name} → "${a.title}"`;
     case 'done':
-      return `Mark done`;
+      return `Mark${name} done`;
     case 'reopen':
-      return `Reopen`;
+      return `Reopen${name}`;
     case 'shelve':
-      return `Shelve`;
+      return `Shelve${name}`;
     case 'bin':
-      return `Bin`;
+      return `Bin${name}`;
   }
 }

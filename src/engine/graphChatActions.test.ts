@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseGraphChatActions, summarizeGraphAction } from './graphChatActions.ts';
+import { openGraphActions, parseGraphChatActions, summarizeGraphAction, withoutGraphBlocks } from './graphChatActions.ts';
 
 test('parses valid rat-graph action block and ignores invalid entries', () => {
   const md = `Here is how I would MVC it:
@@ -26,4 +26,25 @@ test('parses valid rat-graph action block and ignores invalid entries', () => {
 test('returns empty array on malformed JSON or missing block', () => {
   assert.deepEqual(parseGraphChatActions('just plain text'), []);
   assert.deepEqual(parseGraphChatActions('```rat-graph\n{broken\n```'), []);
+});
+
+test('only what still changes something is offered, with the names of the steps', () => {
+  const nodes = new Map([
+    ['a', { title: 'Hi', status: 'pinned' as const }],
+    ['b', { title: 'Old', status: 'done' as const }],
+  ]);
+  const open = openGraphActions(
+    [
+      { action: 'bin', nodeId: 'a' },
+      { action: 'done', nodeId: 'b' },
+      { action: 'done', nodeId: 'in-the-bin' },
+      { action: 'group', title: 'G', nodeIds: ['a', 'gone'] },
+    ],
+    nodes
+  );
+  assert.deepEqual(open.map((a) => summarizeGraphAction(a, nodes)), ['Bin "Hi"', 'Group 1 → "G"']);
+});
+
+test('the reply is shown without its action block', () => {
+  assert.equal(withoutGraphBlocks('Clear these.\n\n```rat-graph\n[]\n```\n'), 'Clear these.');
 });

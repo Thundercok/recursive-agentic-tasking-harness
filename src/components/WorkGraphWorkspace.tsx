@@ -39,6 +39,7 @@ import {
   computeLineageSet,
   createEmptyWorkGraphOverlay,
   defaultWorkStatusForNode,
+  mergeArchiveStates,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
   expandStackInOverlay,
@@ -199,7 +200,7 @@ import { SetupLine } from './SetupLine';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
-import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
+import { openGraphActions, parseGraphChatActions, summarizeGraphAction, withoutGraphBlocks, type GraphChatAction } from '../engine/graphChatActions';
 import { outOfTurns, type UsagePool } from '../engine/usage';
 import { agentName, modeAfterSend } from '../engine/turnSetup';
 
@@ -2948,57 +2949,69 @@ export function WorkGraphWorkspace({
     singleSelectedNeedsYou,
   ]);
 
+  /** Every step in sight, in all projects: what is in the bin is gone for the agent's proposals too. */
+  const visibleNodes = useMemo(() => {
+    const binned = mergeArchiveStates(archiveState, overlay).binnedIds;
+    return new Map(
+      everyNode.filter((n) => !binned.has(n.archiveKey ?? workNodeArchiveKey(n.repoId, n.id))).map((n) => [n.id, n])
+    );
+  }, [archiveState, everyNode, overlay]);
+
   const applyGraphChatActions = useCallback(
-    (actions: readonly GraphChatAction[]) => {
-      if (actions.length === 0) return;
-      let applied = 0;
-      commitOverlay(
-        (prev) => {
-          let next = prev;
-          for (const act of actions) {
-            if (act.action === 'group') {
-              const validIds = act.nodeIds.filter((id) => activeRepo.nodes.some((n) => n.id === id));
-              if (validIds.length > 0) {
-                next = createGroupInOverlay(next, activeRepo.repoId, validIds, {
-                  title: act.title,
-                  repoNodes: activeRepo.nodes,
-                }).overlay;
-                // Clear stale positions so the new group lays out cleanly.
-                const cleaned = { ...(next.positions ?? {}) };
-                for (const id of validIds) delete cleaned[id];
-                next = { ...next, positions: cleaned };
-                applied += 1;
-              }
-            } else if (act.action === 'rename') {
-              next = patchWorkNodeInOverlay(next, act.nodeId, { title: act.title });
-              applied += 1;
-            } else if (act.action === 'done') {
-              next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'done' });
-              applied += 1;
-            } else if (act.action === 'reopen') {
-              next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'running' });
-              applied += 1;
-            } else if (act.action === 'bin') {
-              const target = activeRepo.nodes.find((n) => n.id === act.nodeId);
-              if (target) {
-                handleBinNodeRef.current(target);
-                applied += 1;
-              }
-            } else if (act.action === 'shelve') {
-              const target = activeRepo.nodes.find((n) => n.id === act.nodeId);
-              if (target) {
-                handleShelveNode(target);
-                applied += 1;
-              }
-            }
+    (proposed: readonly GraphChatAction[]) => {
+      const actions = openGraphActions(proposed, visibleNodes);
+      if (actions.length === 0) {
+        showToast('Nothing left to change: these steps are done or gone.');
+        return;
+      }
+      const before = overlayRef.current;
+      const undo: Array<() => void> = [];
+      const archive = (node: WorkNode, to: Partial<ArchiveStateMutation>, back: Partial<ArchiveStateMutation>) => {
+        const at = { key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id), repo: node.repoId, title: node.title };
+        mutateArchive({ ...at, ...to } as ArchiveStateMutation);
+        undo.push(() => mutateArchive({ ...at, ...back } as ArchiveStateMutation));
+      };
+      commitOverlay((prev) => {
+        let next = prev;
+        for (const act of actions) {
+          if (act.action === 'group') {
+            const ids = act.nodeIds.filter((id) => activeRepo.nodes.some((n) => n.id === id));
+            if (ids.length === 0) continue;
+            next = createGroupInOverlay(next, activeRepo.repoId, ids, { title: act.title, repoNodes: activeRepo.nodes }).overlay;
+            // Clear stale positions so the new group lays out cleanly.
+            const cleaned = { ...(next.positions ?? {}) };
+            for (const id of ids) delete cleaned[id];
+            next = { ...next, positions: cleaned };
+          } else if (act.action === 'rename') {
+            next = patchWorkNodeInOverlay(next, act.nodeId, { title: act.title });
+          } else if (act.action === 'done') {
+            next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'done', step: 'you', needsYouQuestion: null });
+          } else if (act.action === 'reopen') {
+            next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'running' });
           }
-          return next;
+        }
+        return next;
+      });
+      const changedOverlay = overlayRef.current !== before;
+      for (const act of actions) {
+        if (act.action === 'group') continue;
+        const node = visibleNodes.get(act.nodeId)!;
+        if (act.action === 'bin') archive(node, { action: 'bin' }, { action: 'unbin' });
+        else if (act.action === 'shelve') archive(node, { visibility: 'shelved' }, { visibility: 'active' });
+        else if (act.action === 'done') {
+          archive(node, { visibility: 'active', workStatus: 'done' }, { visibility: 'active', workStatus: defaultWorkStatusForNode(node) });
+        }
+      }
+      const what = actions.map((a) => summarizeGraphAction(a, visibleNodes));
+      showToast(what.length === 1 ? `${what[0]}: done.` : `${what.length} changes made.`, undefined, {
+        label: 'Undo',
+        run: () => {
+          if (changedOverlay) commitOverlay(() => before);
+          undo.forEach((back) => back());
         },
-        applied > 0 ? `Applied ${applied} graph change(s).` : 'No matching nodes to update.',
-        true
-      );
+      });
     },
-    [activeRepo.nodes, activeRepo.repoId, commitOverlay, handleShelveNode]
+    [activeRepo.nodes, activeRepo.repoId, commitOverlay, mutateArchive, showToast, visibleNodes]
   );
 
   const handleUntangleGraph = useCallback(() => {
@@ -3007,7 +3020,7 @@ export function WorkGraphWorkspace({
         `${i + 1}. [id=${item.node.id}] [${item.repoId}] ${item.node.title}${item.node.needsYouQuestion ? ` — "${item.node.needsYouQuestion}"` : ''}`
     );
     const activeLines = activeRepo.nodes
-      .filter((n) => n.status !== 'done')
+      .filter((n) => n.status !== 'done' && visibleNodes.has(n.id))
       .slice(0, 16)
       .map((n, i) => {
         const files = (n.files ?? []).slice(0, 2).join(', ');
@@ -3072,8 +3085,7 @@ export function WorkGraphWorkspace({
     overlay.positions,
     positionedById,
     selectedAgent,
-    waitingItems,
-  ]);
+    waitingItems, visibleNodes]);
   const handleUntangleGraphRef = useRef(handleUntangleGraph);
   handleUntangleGraphRef.current = handleUntangleGraph;
 
@@ -8033,7 +8045,7 @@ export function WorkGraphWorkspace({
                                   </button>
                                 )}
                               </div>
-                              {entry.content && <MarkdownPreview content={entry.content} />}
+                              {withoutGraphBlocks(entry.content) && <MarkdownPreview content={withoutGraphBlocks(entry.content)} />}
                               {(diffLines > 0 || entry.checkPassed !== undefined) ? (
                                 <TurnActivityTimeline
                                   entry={entry}
@@ -8055,6 +8067,7 @@ export function WorkGraphWorkspace({
                               {(() => {
                                 const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
                                 if (proposed.length === 0) return null;
+                                const open = openGraphActions(proposed, visibleNodes);
                                 return (
                                   <div
                                     data-testid="graph-actions-card"
@@ -8062,21 +8075,22 @@ export function WorkGraphWorkspace({
                                   >
                                     <div className="mb-2 flex items-center justify-between gap-2">
                                       <span className="font-medium text-[var(--ink)]">
-                                        Proposed graph changes ({proposed.length})
+                                        {open.length > 0 ? `Proposed graph changes (${open.length})` : 'Graph changes'}
                                       </span>
-                                      <button
+                                      {open.length > 0 && <button
                                         type="button"
                                         data-testid="apply-graph-actions-btn"
                                         onClick={() => applyGraphChatActions(proposed)}
                                         className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
                                       >
                                         Apply to graph
-                                      </button>
+                                      </button>}
                                     </div>
                                     <ul className="space-y-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
-                                      {proposed.map((act, i) => (
-                                        <li key={i}>· {summarizeGraphAction(act)}</li>
+                                      {open.map((act, i) => (
+                                        <li key={i}>· {summarizeGraphAction(act, visibleNodes)}</li>
                                       ))}
+                                      {open.length === 0 && <li>Nothing left to change: these steps are done or gone.</li>}
                                     </ul>
                                   </div>
                                 );
