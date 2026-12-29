@@ -469,7 +469,6 @@ export function WorkGraphWorkspace({
   const [showHiddenRepos, setShowHiddenRepos] = useState(false);
   const commitOverlayRef = useRef<(updater: (prev: WorkGraphOverlay) => WorkGraphOverlay, toastMessage?: string, allowUndo?: boolean) => void>(() => {});
   const handleBinNodeRef = useRef<(node: WorkNode) => void>(() => {});
-  const handlePinNoteRef = useRef<() => void>(() => {});
 
   const persistDeskMeta = useCallback(
     (patch: {
@@ -2810,18 +2809,6 @@ export function WorkGraphWorkspace({
     const raw = [imgPrefix, text].filter(Boolean).join('\n\n');
     if (!raw) return;
 
-    // In Inbox, pressing Run/Enter saves a quick note directly unless it's a /slash command or replying to an open Deep chat.
-    if (
-      activeRepo.repoId === '_inbox' &&
-      dockImages.length === 0 &&
-      !text.startsWith('/') &&
-      !singleSelectedNeedsYou &&
-      !inspectedNode
-    ) {
-      handlePinNoteRef.current();
-      return;
-    }
-
     // Intercept RAT CLI slash commands (/build, /plan, /effort, /agent, /race, /group, /autogroup, /merge, /quota, /diet, /lean, /doctor, /handoff, /trim, /undo, etc.)
     if (text.startsWith('/') && dockImages.length === 0) {
       setPromptDraft('');
@@ -3147,7 +3134,6 @@ export function WorkGraphWorkspace({
     promptDraft,
     selectedNodes,
   ]);
-  handlePinNoteRef.current = handlePinNote;
 
   const handleOpenSplitForNode = useCallback(
     (node: WorkNode) => {
