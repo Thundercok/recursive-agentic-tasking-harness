@@ -18,7 +18,9 @@ export const MapLand = memo(function MapLand({ layout, litIds = [] }: MapLandPro
       ]),
     [layout.regions, layout.loosePast]
   );
-  return land.map((t) => {
+  // Lit land last: a neighbour drawn after it would cover their common border
+  const isLit = (id: string) => id !== '' && litIds.includes(id);
+  return [...land.filter((t) => !isLit(t.id)), ...land.filter((t) => isLit(t.id))].map((t) => {
     const region = layout.regionById[t.id];
     const held = region?.needsYouCount
       ? 'asks'
@@ -28,7 +30,7 @@ export const MapLand = memo(function MapLand({ layout, litIds = [] }: MapLandPro
           ? 'quiet'
           : 'known';
     return (
-      <g key={t.id} data-held={held} data-lit={t.id !== '' && litIds.includes(t.id) ? '' : undefined}>
+      <g key={t.id} data-held={held} data-lit={isLit(t.id) ? '' : undefined}>
         {t.tones.map((d, i) => (
           <path key={i} d={d} className={`tone-${i}`} />
         ))}

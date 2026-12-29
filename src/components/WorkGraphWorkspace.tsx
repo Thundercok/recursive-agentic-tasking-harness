@@ -154,8 +154,8 @@ import {
   type CliLogItem,
 } from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
-import { DomainInspectorDrawer } from './DomainInspectorDrawer';
 import { AnswerChoices } from './AnswerChoices';
+import { AreaCard } from './AreaCard';
 import { AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
 import { useNextAction } from '../hooks/useNextAction';
@@ -229,6 +229,8 @@ interface ToastState {
 }
 
 const DOCK_BOTTOM_INSET = 132;
+/** The area card (300px) and the space beside it. */
+const AREA_CARD_ROOM = 332;
 /** Below this zoom the 13.5px step titles are too small to read. */
 const READABLE_SCALE = 0.62;
 
@@ -345,6 +347,7 @@ export function WorkGraphWorkspace({
   const [inspectedShelvedKey, setInspectedShelvedKey] = useState<string | null>(null);
   const [activeCollision, setActiveCollision] = useState<CollisionRef | null>(null);
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
+  const [areaCardSide, setAreaCardSide] = useState<'left' | 'right'>('right');
   const [capGraphByRepo, setCapGraphByRepo] = useState<Record<string, CapabilityGraphPayload>>(
     () => readGraphSnapshot()?.capability ?? {}
   );
@@ -1623,7 +1626,7 @@ export function WorkGraphWorkspace({
   const unifiedLayoutRef = useRef(unifiedLayout);
   unifiedLayoutRef.current = unifiedLayout;
 
-  // Shows a whole area next to its panel, whatever its size
+  // Shows a whole area, whatever its size
   const focusOnDomain = useCallback(
     (domainId: string) => {
       const region = unifiedLayoutRef.current?.regionById[domainId];
@@ -1644,11 +1647,11 @@ export function WorkGraphWorkspace({
           },
           rect.width,
           rect.height,
-          { padding: 32, minScale: 0.24, maxScale: 1.0, bottomInset: 0 }
+          { padding: 56, minScale: 0.24, maxScale: 1.0, bottomInset: dockHeight }
         )
       );
     },
-    [commitTransform, triggerCameraAnimation]
+    [commitTransform, dockHeight, triggerCameraAnimation]
   );
 
   const openPastChat = useCallback((key: string) => {
@@ -1668,13 +1671,25 @@ export function WorkGraphWorkspace({
       setSelectedEdgeId(null);
       setSelectedIds([]);
       setSelectedDomainId(domainId);
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          focusOnDomain(domainId);
-        });
-      });
+      cameraOwnedByUserRef.current = true;
+      const box = unifiedLayoutRef.current?.regionById[domainId];
+      const view = canvasRef.current?.getBoundingClientRect();
+      if (!box || !view) return;
+      const onScreen = () => {
+        const { x, y, scale } = transformRef.current;
+        const left = box.x * scale + x;
+        const top = box.y * scale + y;
+        return { left, top, right: left + box.width * scale, bottom: top + box.height * scale };
+      };
+      // The graph moves only for an area that is out of view, such as one picked from a list
+      let at = onScreen();
+      if (at.left < 0 || at.top < 0 || at.right > view.width || at.bottom > view.height - dockHeight) {
+        focusOnDomain(domainId);
+        at = onScreen();
+      }
+      setAreaCardSide(at.right > view.width - AREA_CARD_ROOM && at.left > AREA_CARD_ROOM ? 'left' : 'right');
     },
-    [focusOnDomain]
+    [dockHeight, focusOnDomain]
   );
 
   const centerOnNode = useCallback(
@@ -1693,12 +1708,12 @@ export function WorkGraphWorkspace({
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         scale: targetScale,
-        bottomInset: inspectedNodeId || selectedDomainId ? 0 : dockHeight,
+        bottomInset: inspectedNodeId ? 0 : dockHeight,
       });
       triggerCameraAnimation();
       commitTransform(next);
     },
-    [commitTransform, dockHeight, inspectedNodeId, layout, selectedDomainId, triggerCameraAnimation]
+    [commitTransform, dockHeight, inspectedNodeId, layout, triggerCameraAnimation]
   );
 
   // The open chat's card stands right above its vitals. Put it there again whenever the window or the graph changes:
@@ -1758,6 +1773,7 @@ export function WorkGraphWorkspace({
   // Opening a repo: pick the step that has waited longest, so its question is ready in the dock
   useEffect(() => {
     cameraOwnedByUserRef.current = false;
+    setSelectedDomainId(null);
     patchGraphSnapshot({ activeRepoId: activeRepo.repoId });
     if (pendingCenterNodeIdRef.current) return;
     const waiting = activeRepo.nodes
@@ -2318,6 +2334,7 @@ export function WorkGraphWorkspace({
           rafSchedulerRef.current?.commitNow();
         } else {
           setSelectedIds([]);
+          setSelectedDomainId(null);
           setInspectedNodeId(null);
           setSplitDrafts(null);
           setPendingSpawn(null);
@@ -2353,6 +2370,7 @@ export function WorkGraphWorkspace({
   const openNodeChat = useCallback(
     (nodeId: string) => {
       setSelectedIds([nodeId]);
+      setSelectedDomainId(null);
       setInspectedShelvedKey(null);
       setPendingMergePair(null);
       if (inspectedNodeId === nodeId) focusOnNode(nodeId, layoutRef.current);
@@ -2399,6 +2417,7 @@ export function WorkGraphWorkspace({
       } else {
         // One click picks the step and a double click opens its chat. The graph must not move in between
         cameraOwnedByUserRef.current = true;
+        setSelectedDomainId(null);
         setInspectedShelvedKey(null);
         setPendingMergePair(null);
         setSelectedIds([nodeId]);
@@ -2630,6 +2649,9 @@ export function WorkGraphWorkspace({
     }
   }, []);
 
+  /** A new step says which area it is for. */
+  const inArea = useCallback((text: string) => (selectedDomain ? `[${selectedDomain.label}] ${text}` : text), [selectedDomain]);
+
   const handleSubmitDock = useCallback(() => {
     const text = promptDraft.trim();
     const imgPrefix = dockImages.map((img) => img.path).join('\n');
@@ -2682,13 +2704,14 @@ export function WorkGraphWorkspace({
       return;
     }
 
+    const task = inArea(raw);
     const parentNodes = selectedNodes;
     const parentIds = parentNodes.map((p) => p.id);
-    const title = deriveCleanNodeTitle(raw);
-    const summary = deriveDistilledSummary(raw);
+    const title = deriveCleanNodeTitle(task);
+    const summary = deriveDistilledSummary(task);
     const handoffPrompt = buildWorkNodeHandoffPrompt({
       repoId: activeRepo.repoId,
-      prompt: raw,
+      prompt: task,
       parents: parentNodes,
     });
 
@@ -2712,7 +2735,7 @@ export function WorkGraphWorkspace({
       step: 'do',
       agent: selectedAgent,
       files: [],
-      rawInput: raw,
+      rawInput: task,
       rawLog: [
         {
           id: `log-${Date.now().toString(36)}`,
@@ -2754,6 +2777,7 @@ export function WorkGraphWorkspace({
     setPromptDraft('');
     setDockImages([]);
     setPendingSpawn(null);
+    setSelectedDomainId(null);
     setSelectedIds([newId]);
   }, [
     activeRepo.nodes.length,
@@ -2761,6 +2785,7 @@ export function WorkGraphWorkspace({
     commitOverlay,
     dockImages,
     handleResolveNeedsYou,
+    inArea,
     inspectedNode,
     laneSettings,
     onAnswerWorkStep,
@@ -2905,8 +2930,8 @@ export function WorkGraphWorkspace({
   handleUntangleGraphRef.current = handleUntangleGraph;
 
   const handlePinNote = useCallback(() => {
-    const raw = promptDraft.trim();
-    if (!raw) return;
+    if (!promptDraft.trim()) return;
+    const raw = inArea(promptDraft.trim());
     const parentNodes = selectedNodes.filter((n) => !n.isCollapsedStack);
     const parentIds = parentNodes.map((p) => p.id);
     const title = deriveCleanNodeTitle(raw, 'Pinned note');
@@ -2948,8 +2973,10 @@ export function WorkGraphWorkspace({
     );
     setPromptDraft('');
     setPendingSpawn(null);
+    setSelectedDomainId(null);
     setSelectedIds([newId]);
   }, [
+    inArea,
     activeRepo.nodes.length,
     activeRepo.repoId,
     commitOverlay,
@@ -6551,8 +6578,8 @@ export function WorkGraphWorkspace({
             );
           })()}
 
-          {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for collision resolver, merge panel, or domain inspector) */}
-          {!resolvedCollisionPair && !resolvedPendingMerge && !selectedDomain && (
+          {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for collision resolver or merge panel) */}
+          {!resolvedCollisionPair && !resolvedPendingMerge && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             style={
@@ -6672,6 +6699,21 @@ export function WorkGraphWorkspace({
                         ×
                       </button>
                     </div>
+                  </>
+                ) : selectedDomain ? (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="text-[var(--muted)]">New step in</span>{' '}
+                      <span className="font-medium text-[var(--ink)]">{selectedDomain.label}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Clear area"
+                      onClick={() => setSelectedDomainId(null)}
+                      className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      ×
+                    </button>
                   </>
                 ) : selectedNodes.length >= 2 ? (
                   <>
@@ -7004,7 +7046,7 @@ export function WorkGraphWorkspace({
       </div>
 
       {/* Draggable Split Divider (Desktop >= md, hidden during centered floating Deep Chat) */}
-      {(resolvedCollisionPair || resolvedPendingMerge || selectedDomain) && (
+      {(resolvedCollisionPair || resolvedPendingMerge) && (
         <div
           role="separator"
           tabIndex={0}
@@ -7514,7 +7556,8 @@ export function WorkGraphWorkspace({
       )}
 
       {!inspectedNode && !resolvedPendingMerge && !resolvedCollisionPair && selectedDomain && (
-        <DomainInspectorDrawer
+        <AreaCard
+          key={selectedDomain.id}
           domain={selectedDomain}
           graph={activeCapabilityGraph}
           workNodes={
@@ -7526,7 +7569,8 @@ export function WorkGraphWorkspace({
             effectiveProjectMap.subsystems.find((s) => s.id === selectedDomain.id) ?? null
           }
           briefLoadingId={briefLoadingId}
-          customWidthPx={customChatWidthPx}
+          side={areaCardSide}
+          bottomInset={dockHeight}
           onSelectDomain={(nextId) => handleSelectDomain(nextId)}
           onJumpToWorkNode={(nodeId) => {
             setSelectedDomainId(null);
@@ -7549,13 +7593,6 @@ export function WorkGraphWorkspace({
               return;
             }
             showToast(`Chat "${nodeId}" is archived outside the active canvas.`);
-          }}
-          onStartTaskInDomain={(dom) => {
-            setSelectedDomainId(null);
-            setPromptDraft(`[${dom.label}] `);
-            window.requestAnimationFrame(() => {
-              promptInputRef.current?.focus();
-            });
           }}
           onGenerateBrief={(sub) => void handleGenerateSubsystemBrief(sub)}
           onRefreshGraph={() => {
