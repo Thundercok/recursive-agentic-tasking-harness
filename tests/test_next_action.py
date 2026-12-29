@@ -334,12 +334,20 @@ def _prompt(tmp_path, monkeypatch, action, keys, *, ask=None, running=False, wor
         with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
             p = TerminalPrompter(engine, sessions, runtime, view, None)
             task = asyncio.ensure_future(p.prompt_once(tmp_path, "c"))
-            await asyncio.sleep(0.3)
+
+            async def until(ready):
+                end = time.monotonic() + 10  # a busy machine may need long; a quick one is done at once
+                while not ready() and time.monotonic() < end:
+                    await asyncio.sleep(0.02)
+
+            await until(lambda: p.session.app.is_running and (running or p._watch is not None and p._watch.action == action))
             grey = _ANSI.sub("", p.session.placeholder().value)
+            buf = p.session.default_buffer
             for key in keys:
+                before = buf.text
                 inp.send_text(key)
-                await asyncio.sleep(0.1)
-            text = p.session.default_buffer.text
+                await until(lambda: task.done() or buf.text != before)  # noqa: B023 - awaited before the next key
+            text = buf.text
             if task.done():
                 return grey, text, task.result()
             task.cancel()
