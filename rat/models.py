@@ -208,8 +208,7 @@ def runs_on(agent: str, model: str) -> bool:
     if lane == "ollama":
         return not (alias or claude or gemini)
     if lane.startswith("agy-"):
-        wrong_pool = gemini if lane == "agy-claude" else claude and lane != "agy-cheap"
-        return not (alias or local or wrong_pool)
+        return not (alias or local)  # Claude and Gemini models both run on every agy lane
     return True
 
 

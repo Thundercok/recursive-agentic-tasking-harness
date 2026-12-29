@@ -473,6 +473,8 @@ class WakeupEngine:
             bypass_budget=bypass_budget, lean=lean, role=role,
         )
         pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
+        if downgraded:
+            model = None  # it belongs to the lane that is short of quota, and could draw on that quota from here too
         ladder_plan = self._ladder_plan(prompt, workdir, chat_id, chat_key, pinned_agent, model, role, lean, downgraded,
                                         recent_turns, ordered)
         pinned_agent, model = apply_ladder(pinned_agent, model, ladder_plan)

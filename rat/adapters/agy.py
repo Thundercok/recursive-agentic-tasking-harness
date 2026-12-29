@@ -257,6 +257,7 @@ class AgyStreamReducer:
         self.model_calls = 0
         self.streamed_chars = 0
         self.live_exact_tokens: int | None = None
+        self.first_call_tokens = 0  # what the first of them cost: the lane's own instructions, when nothing was cached
         self.calls_tokens = 0  # sum of every model call's billable context (per call, not cumulative)
         self.context: int | None = None
         self.tokens: int | None = None
@@ -313,6 +314,7 @@ class AgyStreamReducer:
                         self.context = ctx
                     billable = billable_tokens_from_usage(su_usage)
                     if billable:
+                        self.first_call_tokens = self.first_call_tokens or billable
                         self.calls_tokens += billable
                     if has_cache_usage(su_usage):
                         self.saw_cache_field = True
@@ -356,7 +358,8 @@ class AgyStreamReducer:
                         if self.on_step is not None:
                             verb, h_sum, r_det = extract_agy_step(tname, su, self.workdir)
                             self.on_step(self.step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
-            cap_note = turn_cap_hit(self.budget, self.calls_tokens or self.current_burn()[0], self.model_calls)
+            cap_note = turn_cap_hit(self.budget, self.calls_tokens or self.current_burn()[0], self.model_calls,
+                                    self.first_call_tokens)
             if cap_note:
                 self.stopped_reason = "turn_cap"
                 self.stopped_detail = cap_note
