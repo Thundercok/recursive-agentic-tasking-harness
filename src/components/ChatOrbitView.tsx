@@ -874,12 +874,6 @@ export function ChatOrbitView({
                   <span>{(hovered.totalTokens / 1000).toFixed(1)}k tok</span>
                 </>
               )}
-              {hovered.estimatedCostUsd !== null && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>~${hovered.estimatedCostUsd.toFixed(2)}</span>
-                </>
-              )}
             </div>
 
             {parentPlanet && (

@@ -627,7 +627,7 @@ export function WorkGraphWorkspace({
       const msgs = loaded && loaded.length > 0 ? loaded : node.rawLog ?? [];
       const header = `# ${node.title}\n\n- Repo: ${node.repoId}\n- Agent: ${node.agent}\n- Status: ${node.status}\n\n---\n\n`;
       const body = msgs
-        .map((m) => `### ${m.role === 'user' ? 'You' : (m as { agent?: string }).agent || node.agent}\n\n${m.content}\n`)
+        .map((m) => `### ${(m as RawLogEntry).by === 'rat' ? 'RAT' : m.role === 'user' ? 'You' : (m as { agent?: string }).agent || node.agent}\n\n${m.content}\n`)
         .join('\n');
       return header + body;
     },
@@ -8174,6 +8174,7 @@ export function WorkGraphWorkspace({
                   messages={messages}
                   effectiveDiff={effectiveDiff}
                   health={cached?.health ?? null}
+                  tokens={cached?.tokens ?? null}
                   handoffBusy={assistBusy === 'handoff'}
                   onFreshChat={() => void handleSmartHandoff(inspectedNode)}
                   checkpointSlot={renderCheckpoint(inspectedNode)}

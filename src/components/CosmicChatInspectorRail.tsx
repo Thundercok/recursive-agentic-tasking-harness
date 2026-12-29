@@ -104,6 +104,8 @@ export interface CosmicChatInspectorRailProps {
   messages: readonly RawLogEntry[];
   effectiveDiff?: string;
   health?: ChatHealth | null;
+  /** Every run of the chat, also one that ended without an answer; null when no agent reported any. */
+  tokens?: number | null;
   handoffBusy: boolean;
   onFreshChat: () => void;
   checkpointSlot: ReactNode;
@@ -129,6 +131,7 @@ export function CosmicChatInspectorRail({
   messages,
   effectiveDiff,
   health,
+  tokens = null,
   handoffBusy,
   onFreshChat,
   checkpointSlot,
@@ -193,14 +196,9 @@ export function CosmicChatInspectorRail({
   }, [messages]);
 
   const totalArtifacts = node.files.length + attachedDocs.length;
-  const totalTokens = useMemo(
-    () => messages.reduce((sum, m) => sum + (m.tokens ?? 0), 0),
-    [messages]
-  );
-  const estCostUsd = useMemo(() => {
-    const tokens = totalTokens > 0 ? totalTokens : messages.length * 1900;
-    return (tokens / 1_000_000) * 6.0;
-  }, [totalTokens, messages.length]);
+  // What RAT wrote itself is not a turn of the user's
+  const turns = messages.filter((m) => m.role === 'user' && m.by !== 'rat').length;
+  const usedText = tokens ? `${Math.round(tokens / 1000)}k` : '—';
 
   const copyFilePath = async (filePath: string) => {
     try {
@@ -219,7 +217,7 @@ export function CosmicChatInspectorRail({
       `- **Project:** ${repoLabel}`,
       `- **Status:** ${formatNodeStatusLabel(node)} (Round ${round})`,
       `- **Agent:** ${agentName(node.agent)}`,
-      `- **Estimated tokens / cost:** ${totalTokens > 0 ? totalTokens.toLocaleString() : 'n/a'} (~$${estCostUsd.toFixed(2)})`,
+      `- **Tokens:** ${tokens ? tokens.toLocaleString() : 'not reported'}`,
       '',
     ];
     if (node.summary) {
@@ -246,7 +244,7 @@ export function CosmicChatInspectorRail({
     if (messages.length > 0) {
       lines.push('## Conversation Log', '');
       for (const m of messages) {
-        lines.push(`### ${m.role === 'user' ? 'User' : agentName(node.agent)}`);
+        lines.push(`### ${m.by === 'rat' ? 'RAT' : m.role === 'user' ? 'User' : agentName(node.agent)}`);
         lines.push(ownWords(m.content, repoId) || m.content);
         lines.push('');
       }
@@ -363,8 +361,12 @@ export function CosmicChatInspectorRail({
           <span>{agentName(node.agent)}</span>
           <span aria-hidden="true">·</span>
           <span>{formatShortAge(node.updatedMinutesAgo)}</span>
-          <span aria-hidden="true">·</span>
-          <span>~${estCostUsd.toFixed(2)}</span>
+          {tokens ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{usedText} tokens</span>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -658,20 +660,16 @@ export function CosmicChatInspectorRail({
                 />
               ) : null}
 
-              <div className="grid grid-cols-2 gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2.5 font-mono text-[11px] tabular-nums">
+              <div className="grid grid-cols-3 gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2.5 font-mono text-[11px] tabular-nums">
                 <div>
                   <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Turns</div>
-                  <div className="text-[var(--ink)] font-medium">{messages.length}</div>
+                  <div className="text-[var(--ink)] font-medium">{turns}</div>
                 </div>
                 <div>
                   <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Tokens</div>
                   <div className="text-[var(--ink)] font-medium">
-                    {totalTokens > 0 ? `${Math.round(totalTokens / 1000)}k` : `${Math.max(1, messages.length * 2)}k`}
+                    {usedText}
                   </div>
-                </div>
-                <div>
-                  <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Est. cost</div>
-                  <div className="text-[var(--ink)] font-medium">${estCostUsd.toFixed(2)}</div>
                 </div>
                 <div>
                   <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Round / Step</div>

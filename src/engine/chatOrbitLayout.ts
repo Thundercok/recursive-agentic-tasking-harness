@@ -32,8 +32,6 @@ export interface ChatPlanet {
   loop: Array<'ok' | 'bad' | 'now'>;
   /** Logged tokens across turns (0 when unlogged). */
   totalTokens: number;
-  /** Estimated USD cost when tokens are logged (null when 0). */
-  estimatedCostUsd: number | null;
   /** Shared files currently edited by 2+ active chats. */
   conflictFiles: string[];
   x: number;
@@ -109,20 +107,8 @@ export function chatArtifactCount(n: WorkNode): number {
   return files + diffs + checks;
 }
 
-function planetTokenStats(n: WorkNode): { totalTokens: number; estimatedCostUsd: number | null } {
-  let totalTokens = 0;
-  for (const entry of n.rawLog ?? []) {
-    if (typeof entry.tokens === 'number' && Number.isFinite(entry.tokens) && entry.tokens > 0) {
-      totalTokens += entry.tokens;
-    }
-  }
-  if (totalTokens <= 0) return { totalTokens: 0, estimatedCostUsd: null };
-  // Blended frontier model rate (~$6 / 1M tokens) for quick order-of-magnitude visibility
-  const ratePerMillion = n.agent?.toLowerCase().includes('gemini') ? 3.5 : 6.0;
-  return {
-    totalTokens,
-    estimatedCostUsd: Number(((totalTokens / 1_000_000) * ratePerMillion).toFixed(3)),
-  };
+function tokensOf(n: WorkNode): number {
+  return (n.rawLog ?? []).reduce((sum, e) => sum + (typeof e.tokens === 'number' && e.tokens > 0 ? e.tokens : 0), 0);
 }
 
 function loopInfo(n: WorkNode): { loop: Array<'ok' | 'bad' | 'now'>; round: number } {
@@ -435,7 +421,7 @@ export function computeChatOrbitLayout(
     const ringMult = round > 1 ? 1.19 : 1;
     const ringExtentX = Number((rxBase * ringMult).toFixed(1));
     const ringExtentY = Number(Math.max(r, rxBase * 0.44 * ringMult).toFixed(1));
-    const { totalTokens, estimatedCostUsd } = planetTokenStats(c.node);
+    const totalTokens = tokensOf(c.node);
     const title = cleanTitle(c.node.title);
     const labelLines = shortLines(title, ring === 'moon' ? 17 : 21, 2);
     return {
@@ -451,7 +437,6 @@ export function computeChatOrbitLayout(
       round,
       loop,
       totalTokens,
-      estimatedCostUsd,
       conflictFiles: conflictFilesByChat.get(c.node.id) ?? [],
       x,
       y,
