@@ -10,6 +10,7 @@ from typing import Literal
 
 from rat.config import RUNTIME_BINARIES, WakeupConfig
 from rat.outcomes import RuntimeStatus
+from rat.quota_screen import used_up_note
 from rat.resource_policy import quota_trust
 from rat.store import WorkspaceStore
 
@@ -19,6 +20,10 @@ def _gemini_signed_in() -> bool:
     if any(os.environ.get(k) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")):
         return True
     return (Path.home() / ".gemini" / "oauth_creds.json").is_file()
+
+
+def _none_left(*windows: float | None) -> bool:
+    return any(w is not None and w <= 0.0 for w in windows)
 
 
 def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeStatus, ...]:
@@ -66,10 +71,9 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
                     q_age = max(0, now - int(upd))
             trust = quota_trust("agy", q_src, q_age, d7_rem is not None or h5_rem is not None)
             low: list[str] = []
-            if d7_rem is not None and d7_rem <= 0.0:
+            if _none_left(d7_rem, h5_rem) and (used_up := used_up_note(store, cfg, q_lane)):
                 healthy = False
-                cred = store.read_credits()
-                note = f"on credits (~{cred} left)" if cred is not None else "0% included -> burning credits"
+                note = used_up
             else:
                 if d7_rem is not None and d7_rem < floor:
                     healthy = False
@@ -94,7 +98,10 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
             if h5_rem is not None and h5_rem < floor:
                 healthy = False
                 low.append(f"5h {h5_rem:.0f}%")
-            if low:
+            if _none_left(d7_rem, h5_rem) and (used_up := used_up_note(store, cfg, "claude")):
+                healthy = False
+                note = used_up
+            elif low:
                 note = "quota low (" + ", ".join(low) + ")"
             elif d7_rem is not None or h5_rem is not None:
                 note = f"7d {d7_rem:.0f}% · 5h {h5_rem:.0f}%" if (d7_rem is not None and h5_rem is not None) else "ready"
