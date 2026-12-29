@@ -1589,7 +1589,7 @@ export function WorkGraphWorkspace({
       if (animate) triggerCameraAnimation();
       commitTransform(fitted);
     },
-    [commitTransform, inspectedNodeId, layout.bounds, triggerCameraAnimation]
+    [commitTransform, dockHeight, inspectedNodeId, layout.bounds, triggerCameraAnimation]
   );
 
   const focusOnNode = useCallback(
@@ -1691,7 +1691,7 @@ export function WorkGraphWorkspace({
       triggerCameraAnimation();
       commitTransform(next);
     },
-    [commitTransform, inspectedNodeId, layout, selectedDomainId, triggerCameraAnimation]
+    [commitTransform, dockHeight, inspectedNodeId, layout, selectedDomainId, triggerCameraAnimation]
   );
 
   // The open chat's card stands right above its vitals. Put it there again whenever the window or the graph changes:
@@ -1704,6 +1704,10 @@ export function WorkGraphWorkspace({
     const raf = window.requestAnimationFrame(() => focusOnNode(inspectedNodeId, layoutRef.current));
     return () => window.cancelAnimationFrame(raf);
   }, [canvasSize.width, canvasSize.height, focusOnNode, inspectedNodeId, openCardX, openCardY]);
+
+  // Through a ref: a new fit function must not cancel the glide that is about to start
+  const fitRef = useRef(fitGraphToViewport);
+  fitRef.current = fitGraphToViewport;
 
   // Ready to type once a chat is open, and glide back to the full graph on close
   useEffect(() => {
@@ -1733,7 +1737,7 @@ export function WorkGraphWorkspace({
       let innerRaf = 0;
       const outerRaf = window.requestAnimationFrame(() => {
         innerRaf = window.requestAnimationFrame(() => {
-          fitGraphToViewport(layoutRef.current.bounds, true);
+          fitRef.current(layoutRef.current.bounds, true);
         });
       });
       return () => {
@@ -1742,7 +1746,7 @@ export function WorkGraphWorkspace({
       };
     }
     return undefined;
-  }, [fitGraphToViewport, inspectedNodeId]);
+  }, [inspectedNodeId]);
 
   // Opening a repo: pick the step that has waited longest, so its question is ready in the dock
   useEffect(() => {
@@ -1757,6 +1761,7 @@ export function WorkGraphWorkspace({
 
   // Frame the graph on open and again whenever its size changes, unless the user moved the camera
   const { minX, minY, maxX, maxY } = layout.bounds;
+  const framedOnStepRef = useRef(false);
   useEffect(() => {
     if (inspectedNodeId || selectedDomainId || cameraOwnedByUserRef.current) return;
     if (nodeDragRef.current || wireDrag) return;
@@ -1769,15 +1774,24 @@ export function WorkGraphWorkspace({
         return;
       }
       fitGraphToViewport(layoutRef.current.bounds);
+      framedOnStepRef.current = false;
       // A big graph fitted whole is unreadable: go to the step that needs an answer instead.
       const waitingId = selectedIds[0];
       if (transformRef.current.scale < READABLE_SCALE && waitingId) {
+        framedOnStepRef.current = true;
         centerOnNode(waitingId, layoutRef.current);
       }
     });
     return () => window.cancelAnimationFrame(raf);
-    // Not on every line typed into the box, only when a question's answers come or go
-  }, [activeRepo.repoId, canvasSize.width, canvasSize.height, dockHeight > 240, minX, minY, maxX, maxY]);
+  }, [activeRepo.repoId, canvasSize.width, canvasSize.height, minX, minY, maxX, maxY]);
+
+  // A question makes the message box taller: move the whole graph clear of it, but not on every line typed into the box
+  const questionInDock = answeredNode?.status === 'needs_you' && dockHeight > DOCK_BOTTOM_INSET + 16;
+  useEffect(() => {
+    if (inspectedNodeId || selectedDomainId || cameraOwnedByUserRef.current || framedOnStepRef.current) return;
+    const raf = window.requestAnimationFrame(() => fitRef.current(layoutRef.current.bounds));
+    return () => window.cancelAnimationFrame(raf);
+  }, [questionInDock]);
 
   useEffect(() => {
     cameraOwnedByUserRef.current = false;
@@ -7331,7 +7345,7 @@ export function WorkGraphWorkspace({
               className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
             >
               {/* Compact floating card — shrink-wraps around content (no empty white column) */}
-              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
+              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)]">
                 {/* Vitals */}
                 <section className="pb-3">
                   <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
