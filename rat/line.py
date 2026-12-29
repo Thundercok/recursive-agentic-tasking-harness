@@ -229,7 +229,7 @@ def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
             "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
             "step": "do" if c.working else "you", "state": "running" if c.working else "finished",
             "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
-            "source": c.source, "files": list(c.files[:12]),
+            "source": c.source, "files": list(c.recent or c.files if c.working else c.files[:12]),
         })
     return out
 

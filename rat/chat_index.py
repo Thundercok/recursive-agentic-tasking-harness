@@ -25,6 +25,7 @@ OTHER = "Other chats"  # a chat in no repository
 MAX_FILES = 40
 QUIET_SECONDS = 15 * 60  # in 2,700 steps of real turns two were silent for longer than 10 minutes
 TAIL_BYTES = 256_000
+RECENT_SECONDS = 3600
 _WORKTREES = (".claude", ".rat_worktrees", ".agent_p_worktrees")
 
 
@@ -39,6 +40,7 @@ class Card:
     repo: str  # its folder's name
     files: tuple[str, ...]  # named from the repo's top
     working: bool = False  # its last turn has not ended
+    recent: tuple[str, ...] = ()  # of its files, those written in its last hour, the latest first
 
 
 @lru_cache(maxsize=4096)
@@ -64,7 +66,9 @@ def _record(chat: app_chats.AppChat, full_id: str) -> dict:
     last = next((" ".join(t.answer.replace("**", "").split()) for t in reversed(chat.turns) if t.answer.strip()), "")
     return {"source": chat.source, "id": f"{chat.source}:{full_id}", "title": _safe_redact(chat.title), "updated": chat.updated,
             "turns": len(chat.turns), "last": _safe_redact(last[:200]), "folder": chat.folder,
-            "wrote": [f for f in chat.files if "/.gemini/antigravity/" not in f][:MAX_FILES]}
+            "wrote": [f for f in chat.files if "/.gemini/antigravity/" not in f][:MAX_FILES],
+            "recent": [f for f, at in sorted(chat.wrote, key=lambda w: w[1], reverse=True)
+                       if chat.updated - at < RECENT_SECONDS and "/.gemini/antigravity/" not in f][:MAX_FILES]}
 
 
 def _card(kept: dict) -> Card:
@@ -73,8 +77,12 @@ def _card(kept: dict) -> Card:
     homes = Counter(r for f in wrote if (r := _home(os.path.dirname(f))[0]))
     if repo not in homes:  # opened above the repositories, or in one to work on another: it belongs where it changed most
         repo = homes.most_common(1)[0][0] if homes else repo or OTHER
+
+    def named(paths: list[str]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(f[len(top) + 1:] for f in paths for name, top in [_home(os.path.dirname(f))] if name == repo))
+
     return Card(kept["source"], kept["id"], kept["title"], kept["updated"], kept["turns"], kept["last"], repo,
-                tuple(dict.fromkeys(f[len(top) + 1:] for f in wrote for name, top in [_home(os.path.dirname(f))] if name == repo)))
+                named(wrote), recent=named(kept.get("recent") or []))
 
 
 def started_at(state_dir: Path) -> float:

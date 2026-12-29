@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -41,6 +42,7 @@ class AppChat:
     turns: tuple[Exchange, ...]
     folder: str = ""  # where it ran
     files: tuple[str, ...] = ()  # the files it wrote, as full paths
+    wrote: tuple[tuple[str, float], ...] = ()  # each of them with the time it was last written
     path: str = ""  # its transcript
 
 
@@ -66,9 +68,16 @@ def _added(command: str, folder: str) -> list[str]:
     return [str(Path(folder) / n) for n in names if not n.startswith(("-", "$")) and "*" not in n and Path(n).suffix]
 
 
+def _time(row: dict, key: str) -> float:
+    try:
+        return datetime.fromisoformat(str(row.get(key)).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def read_claude(transcript: Path) -> AppChat | None:
     title, asked, folder = "", "", ""
-    files: dict[str, None] = {}
+    files: dict[str, float] = {}
     said: list[str] = []
     turns: list[Exchange] = []
 
@@ -106,14 +115,14 @@ def read_claude(transcript: Path) -> AppChat | None:
                     if wrote and b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
                         target = b["input"].get("file_path") or b["input"].get("notebook_path")
                         if b.get("name") in ("Edit", "MultiEdit", "Write", "NotebookEdit") and target:
-                            files[str(target)] = None
+                            files[str(target)] = _time(row, "timestamp")
                         elif b.get("name") == "Bash":
-                            files |= dict.fromkeys(_added(str(b["input"].get("command") or ""), str(row.get("cwd") or folder)))
+                            files |= dict.fromkeys(_added(str(b["input"].get("command") or ""), str(row.get("cwd") or folder)), _time(row, "timestamp"))
     close()
     if not turns:
         return None
     return AppChat("claude", transcript.stem[:8], title or " ".join(turns[0].prompt.split())[:60], transcript.stat().st_mtime, tuple(turns),
-                   folder, tuple(files), str(transcript))
+                   folder, tuple(files), tuple(files.items()), str(transcript))
 
 
 def _claude_chats(project: Path) -> list[AppChat]:
@@ -163,7 +172,7 @@ def antigravity_titles() -> dict[str, tuple[str, list[str]]]:
 
 def read_antigravity(transcript: Path, title: str, folders: list[str]) -> AppChat | None:
     turns: list[tuple[str, list[str]]] = []
-    files: dict[str, None] = {}
+    files: dict[str, float] = {}
     updated = transcript.stat().st_mtime
     for line in transcript.read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
@@ -176,7 +185,7 @@ def read_antigravity(transcript: Path, title: str, folders: list[str]) -> AppCha
             args = call.get("args") if isinstance(call, dict) and call.get("name") in _AGY_WRITES else None
             target = (args.get("TargetFile") or args.get("Path")) if isinstance(args, dict) else None
             if target:
-                files[str(target).strip('"')] = None
+                files[str(target).strip('"')] = _time(row, "created_at")
         content = row.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
@@ -190,7 +199,7 @@ def read_antigravity(transcript: Path, title: str, folders: list[str]) -> AppCha
         return None
     cid = transcript.parents[2].name
     return AppChat("antigravity", cid[:8], title or " ".join(done[0].prompt.split())[:60], updated, done,
-                   folders[0] if folders else "", tuple(files), str(transcript))
+                   folders[0] if folders else "", tuple(files), tuple(files.items()), str(transcript))
 
 
 def _antigravity_chats(project: Path) -> list[AppChat]:

@@ -7,6 +7,7 @@ import re
 import sqlite3
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -305,3 +306,16 @@ def test_an_antigravity_chat_at_work_is_a_running_job(home):
     jobs = {j["id"]: j for p in out["projects"] for j in p["jobs"]}
     assert (jobs["antigravity:a1"]["state"], jobs["antigravity:a1"]["step"]) == ("running", "do")  # its last step calls a tool
     assert (jobs["claude:s1"]["state"], jobs["claude:s1"]["archived"]) == ("finished", True)
+
+
+def test_a_chat_at_work_is_where_it_writes_now(home):
+    def edit(name: str, minute: int) -> dict:
+        at = datetime.fromtimestamp(time.time() - 60 * minute, timezone.utc).isoformat().replace("+00:00", "Z")
+        return {**_row("assistant", [{"type": "tool_use", "name": "Edit", "input": {"file_path": str(home.repo / name)}}], stop_reason="tool_use"), "timestamp": at}
+
+    fp = home.claude_chat("s1", home.repo)
+    rows = [edit("ui/old.py", 300), *(edit(f"ui/m{n}.py", 30 - n) for n in range(20)), edit("ui/m3.py", 1)]
+    fp.write_text(fp.read_text() + "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+    out = line(home.store, home.sessions.state, fallback=home.repo, include_all_archived=True)
+    files = next(j for p in out["projects"] for j in p["jobs"] if j["id"] == "claude:s1")["files"]
+    assert files[:2] == ["ui/m3.py", "ui/m19.py"] and len(files) == 20 and "ui/old.py" not in files
