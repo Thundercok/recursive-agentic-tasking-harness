@@ -3477,6 +3477,7 @@ export function WorkGraphWorkspace({
     };
   }, [openChatId]);
   const isReplyingInDeepChat = Boolean(inspectedNode);
+  const chatIsNarrow = canvasSize.width < 768; // the chat then fills the canvas
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
     [canvasSize.width, canvasSize.height]
@@ -6211,7 +6212,7 @@ export function WorkGraphWorkspace({
           {/* Quiet Top-Right Canvas Bar (Files | Chats · CLI · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center gap-2"
+            className={`pointer-events-auto absolute top-3.5 right-4 z-30 items-center gap-2 ${inspectedNode && chatIsNarrow ? 'hidden' : 'flex'}`}
           >
             {showMap && (
               <div
@@ -7783,14 +7784,17 @@ export function WorkGraphWorkspace({
           <div
             className="pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0"
             style={{
-              ...(canvasSize.width >= 768
-                ? {
+              ...(chatIsNarrow
+                ? window.innerWidth >= 768
+                  ? { left: '220px', width: 'calc(100vw - 220px)' } // beside the sidebar, not over it
+                  : {}
+                : {
                     left: `${220 + deepChatStage.chatLeft - 28}px`,
                     width: `${deepChatStage.chatWidth + 56}px`,
-                  }
-                : {}),
-              background:
-                'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+                  }),
+              background: chatIsNarrow
+                ? 'var(--bg)'
+                : 'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
             }}
           >
           <div
@@ -7860,8 +7864,11 @@ export function WorkGraphWorkspace({
             </div>
           </div>
 
-              {canvasSize.width < 768 && (
-                <div className="max-h-[45vh] shrink-0 overflow-y-auto px-6 pb-2">
+              {chatIsNarrow && (
+                <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-6 pb-2">
+                  <summary className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--ink)]">
+                    {loadedLogs[inspectedNode.id]?.health ? `On track ${loadedLogs[inspectedNode.id].health!.onTrackPct}%` : 'About this chat'}
+                  </summary>
                   {loadedLogs[inspectedNode.id]?.health && (
                     <ChatHealthBars
                       health={loadedLogs[inspectedNode.id].health!}
@@ -7870,7 +7877,7 @@ export function WorkGraphWorkspace({
                     />
                   )}
                   {renderCheckpoint(inspectedNode)}
-                </div>
+                </details>
               )}
             <div className="flex min-h-0 flex-1 flex-col">
               <div
