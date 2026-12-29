@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ROOT, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
+import type { WorkNode } from './workGraph';
+
+const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
+  id, parent, label: id || 'app', about, fileCount: files, last: { subject: '', at: 100 },
+  files: Array.from({ length: files }, (_, i): [string, number, number] => [`${id ? `${id}/` : ''}f${i}.py`, 100 - i, 2]),
+});
+const GRAPH: RepoGraphPayload = {
+  available: true, project: 'app', about: 'An app.',
+  parts: [part('', null, 3), part('core', '', 2), ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((k) => part(`core/${k}`, 'core', 4)), part('docs', '', 12), part('tests', '', 60), part('web', '', 1), part('tools', '', 8)],
+};
+const chat = (id: string, over: Partial<WorkNode> = {}): { node: WorkNode } => ({
+  node: { id, repoId: 'app', title: id, summary: '', parentIds: [], files: [], status: 'done', step: 'you', agent: 'claude', updatedMinutesAgo: 1, createdOrder: 0, ...over } as WorkNode,
+});
+const build = (chats: Array<{ node: WorkNode }> = [], from: Record<string, string> = {}) => buildHexTree(GRAPH, {}, chats, from, 1000);
+
+function assertNoOverlap(boxes: HexBox[]): void {
+  for (const [i, a] of boxes.entries())
+    for (const b of boxes.slice(i + 1)) {
+      const w = Math.min(a.box.left + a.box.width, b.box.left + b.box.width) - Math.max(a.box.left, b.box.left);
+      const h = Math.min(a.box.top + a.box.height, b.box.top + b.box.height) - Math.max(a.box.top, b.box.top);
+      assert.ok(w < 2 || h < 2 || (a.hub && b.hub), `${a.node.label} and ${b.node.label} overlap by ${w} x ${h}`);
+    }
+}
+
+test('on every level nothing lies on anything else, and the same tree gives the same map', () => {
+  const tree = build([chat('c-1'), chat('c-2')]);
+  for (const id of [ROOT, 'part:core', 'part:docs', 'part:tests', 'part:web', 'chat:c-1']) {
+    assertNoOverlap(layLevel(tree, id));
+    assert.deepEqual(layLevel(tree, id), layLevel(tree, id));
+  }
+});
+
+test('a folder of folders is drawn open, and its parts are joined to it', () => {
+  const boxes = layLevel(build(), ROOT);
+  assert.equal(boxes.filter((b) => b.joined === 'part:core').length, 9);
+  assert.deepEqual(boxes.filter((b) => b.hub).map((b) => b.node.id), [ROOT, 'part:core']);
+  assert.ok(boxes.some((b) => b.node.id === 'part:docs' && b.joined === ROOT));
+});
+
+test('a chat hangs under the chat that opened it, where it was sent from, or where it changed most', () => {
+  const tree = build(
+    [
+      chat('c-1', { files: [{ path: 'docs/f1.py' }, { path: 'docs/f2.py' }, { path: 'web/f0.py' }] }),
+      chat('c-2', { openedBy: 'c-1' }),
+      chat('c-3', { parentIds: ['c-2'] }),
+      chat('c-4'),
+      chat('c-5', { files: [{ path: 'core/a/deep/new.py' }] }),
+      chat('c-6'),
+    ],
+    { 'c-4': 'part:core/b' }
+  );
+  const parent = (id: string) => tree.get(`chat:${id}`)?.parent;
+  assert.deepEqual(['c-1', 'c-2', 'c-3', 'c-4', 'c-5', 'c-6'].map(parent), ['part:docs', 'chat:c-1', 'chat:c-2', 'part:core/b', 'part:core/a', ROOT]);
+  assert.deepEqual(pathTo(tree, 'chat:c-3').map((n) => n.label), ['app', 'docs', 'c-1', 'c-2', 'c-3']);
+});
+
+test('chats that name each other as parent do not hang the map', () => {
+  const tree = build([chat('c-1', { parentIds: ['c-2'] }), chat('c-2', { parentIds: ['c-1'] })]);
+  assert.ok(pathTo(tree, 'chat:c-1')[0].id === ROOT && pathTo(tree, 'chat:c-2')[0].id === ROOT);
+});
+
+test('everything around a working agent knows of it', () => {
+  const work = atWork(build([chat('c-1', { files: [{ path: 'core/a/f0.py' }] }), chat('c-2', { openedBy: 'c-1', status: 'running' })]));
+  assert.deepEqual([...work.keys()].sort(), ['chat:c-1', 'chat:c-2', 'part:core', 'part:core/a', ROOT].sort());
+});
+
+test('a round ends where something had to be fixed', () => {
+  assert.deepEqual(loopOf(['do', 'rules', 'check', 'fix', 'check'], 'running'), { loop: ['ok', 'now'], round: 2 });
+  assert.deepEqual(loopOf(['do', 'check'], 'red'), { loop: ['ok', 'bad'], round: 1 });
+  assert.deepEqual(loopOf([], 'done'), { loop: ['ok'], round: 1 });
+});
+
+test('chats come first, then what was changed last', () => {
+  const list = inside(build([chat('c-1', { files: [{ path: 'docs/f1.py' }] })]), 'part:docs');
+  assert.equal(list[0].id, 'chat:c-1');
+  assert.equal(list[1].id, 'file:docs/f0.py');
+});
+
+test('a comb holds as many hexagons as asked, and text is folded evenly or says that there was more', () => {
+  for (const n of [1, 2, 7, 19]) assert.equal(comb(n).at.length, n);
+  assert.deepEqual(shortLines('Nhận diện vật cản và người quen', 22, 2), ['Nhận diện vật cản', 'và người quen']);
+  assert.ok(shortLines('one two three four five six seven eight nine ten eleven', 14, 2)[1].endsWith('…'));
+});
+
+test('a chat sent from a part does not repeat the part in its name', () => {
+  const tree = build([chat('c-1', { title: '[docs] Read the guide' }), chat('c-2', { title: '[docs]' })]);
+  assert.equal(tree.get('chat:c-1')!.label, 'Read the guide');
+  assert.equal(tree.get('chat:c-2')!.label, '[docs]');
+});

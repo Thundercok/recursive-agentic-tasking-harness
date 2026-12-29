@@ -63,6 +63,8 @@ export interface WorkNode {
   files: TouchedFileStat[];
   waitsFor?: string;
   sharedFile?: string;
+  /** The steps its last turn went through, as RAT logged them: do, rules, check, fix, check, prove. */
+  loopPath?: string[];
   needsYouQuestion?: string;
   offersGoOnOrder?: boolean;
   quickActions?: QuickActionOption[];
@@ -1893,6 +1895,7 @@ export function buildWorkGraphWorkspace(params: {
               sMatch.needsYouQuestion || job.question || sMatch.settled || job.summary || mapped.title
             );
           }
+          if (sMatch.loopPath?.length) mapped.loopPath = sMatch.loopPath;
           if (sMatch.status === 'failed') mapped.status = 'red';
           else if (sMatch.status === 'proven') mapped.status = 'proven';
           if (sMatch.needsYouQuestion && !mapped.needsYouQuestion) {

@@ -98,7 +98,7 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
             "parent": None if not p else p.split("/")[0] if "/" in p else "",
             "about": about.get(p, ""),
             "fileCount": len(fs),
-            "files": [[f, changed.get(f, 0), _count_inside(root / f)] for f in sorted(fs, key=lambda f: (-changed.get(f, 0), f))[:MAX_FILES]],
+            "files": [[f, changed.get(f, 0), *_glance(root / f)] for f in sorted(fs, key=lambda f: (-changed.get(f, 0), f))[:MAX_FILES]],
             "last": last.get(p) or {"subject": "", "at": 0},
         } for p, fs in parts.items()],
     }
@@ -116,9 +116,10 @@ def _text(path: Path) -> str:
         return ""
 
 
-def _count_inside(path: Path) -> int:
+def _glance(path: Path) -> tuple[int, str]:
+    """How many things are inside a file, and what it says about itself."""
     found = _INSIDE.get(path.suffix)
-    return len(found.findall(_text(path))) if found else 0
+    return (len(found.findall(_text(path))), _safe_redact(_hint(path)).rstrip(".")) if found else (0, "")
 
 
 def inside_file(root: Path, name: str) -> list[dict]:

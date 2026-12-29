@@ -159,6 +159,7 @@ import { AreaCard } from './AreaCard';
 import { APP_NAMES, AreaLayer } from './AreaLayer';
 import { FirstTaskCard } from './FirstTaskCard';
 import { describeDockButton } from '../engine/nextAction';
+import { ROOT as MAP_ROOT, type HexNode } from '../engine/hexMap';
 import { areasWithWork, type FirstTask } from '../engine/firstTask';
 import { chatMessages, ownWords } from '../engine/chatLog';
 import { useChatLogs } from '../hooks/useChatLogs';
@@ -167,6 +168,7 @@ import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
+import { HexMap } from './HexMap';
 import { MarkdownPreview } from './MarkdownPreview';
 import { ProjectPicker } from './ProjectPicker';
 import { PastChatView } from './PastChatView';
@@ -240,6 +242,34 @@ const DOCK_BOTTOM_INSET = 132;
 const AREA_CARD_ROOM = 332;
 /** Below this zoom the 13.5px step titles are too small to read. */
 const READABLE_SCALE = 0.62;
+
+const GRAPH_VIEW_KEY = 'rat_graph_view';
+const SENT_FROM_KEY = 'rat_sent_from';
+
+function readLocal(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null; // storage can be blocked by the browser
+  }
+}
+
+function writeLocal(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // not kept, then
+  }
+}
+
+function readSentFrom(): Record<string, string> {
+  try {
+    const kept: unknown = JSON.parse(readLocal(SENT_FROM_KEY) ?? '{}');
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? (kept as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
 
 function statusDotColor(status: WorkNode['status']): string {
   switch (status) {
@@ -764,6 +794,7 @@ export function WorkGraphWorkspace({
   const answerRef = useRef<(node: WorkNode, answer: string) => void>(() => {});
   // The message box, with the answers of a question above it: the graph and the chat keep clear of it
   const [dockHeight, setDockHeight] = useState(DOCK_BOTTOM_INSET);
+  const mapRoom = useMemo(() => ({ left: 16, top: 52, right: 16, bottom: dockHeight + 6 }), [dockHeight]);
   const dockObserverRef = useRef<ResizeObserver | null>(null);
   const dockRef = useCallback((el: HTMLDivElement | null) => {
     dockObserverRef.current?.disconnect();
@@ -1181,6 +1212,24 @@ export function WorkGraphWorkspace({
   const areasLoading = liveAvailable && !capGraphByRepo[activeRepo.repoId];
   // Before a project's first step its map would hold only earlier chats: the question comes first, they open from there
   const [pastMapOpenIn, setPastMapOpenIn] = useState<string | null>(null);
+  // The project as hexagons inside hexagons, or the cards; where a chat was sent from is kept until its files tell
+  const [graphView, setGraphView] = useState<'map' | 'cards'>(() => (readLocal(GRAPH_VIEW_KEY) === 'cards' ? 'cards' : 'map'));
+  const [mapFailedFor, setMapFailedFor] = useState<string | null>(null);
+  const [mapPlace, setMapPlace] = useState<HexNode | null>(null);
+  const [sentFrom, setSentFrom] = useState<Record<string, string>>(readSentFrom);
+  const mapOn =
+    liveAvailable &&
+    graphView === 'map' &&
+    !showPicker &&
+    !zoomRootId &&
+    !['', '_inbox', 'Github', mapFailedFor].includes(activeRepo.repoId);
+  const mapChats = useMemo(
+    () => [...repoAntiClutter.foregroundNodes.map((node) => ({ node })), ...pastChats.map((p) => ({ node: p.node, pastKey: p.key }))],
+    [pastChats, repoAntiClutter.foregroundNodes]
+  );
+  /** The part, file or function one is in on the map; a chat there is one of the picked steps instead. */
+  const mapPart = mapOn && mapPlace && mapPlace.kind !== 'chat' && mapPlace.kind !== 'root' ? mapPlace : null;
+  useEffect(() => setMapPlace(null), [activeRepo.repoId]);
   const beforeFirstTask =
     Boolean(lineData) &&
     activeRepo.repoId !== '_inbox' &&
@@ -2634,7 +2683,15 @@ export function WorkGraphWorkspace({
   }, []);
 
   /** A new step says which area it is for. */
-  const inArea = useCallback((text: string) => (selectedDomain ? `[${selectedDomain.label}] ${text}` : text), [selectedDomain]);
+  const inArea = useCallback(
+    (text: string) =>
+      mapPart && selectedIds.length === 0
+        ? `[${mapPart.id.replace(/^\w+:/, '').replaceAll('#', ' ')}] ${text}`
+        : selectedDomain
+          ? `[${selectedDomain.label}] ${text}`
+          : text,
+    [mapPart, selectedDomain, selectedIds.length]
+  );
 
   const handleSubmitDock = useCallback(() => {
     const text = promptDraft.trim();
@@ -2762,8 +2819,17 @@ export function WorkGraphWorkspace({
     setDockImages([]);
     setPendingSpawn(null);
     setSelectedDomainId(null);
-    setSelectedIds([newId]);
+    if (mapPart && parentIds.length === 0) {
+      setSentFrom((prev) => {
+        const next = Object.fromEntries([...Object.entries(prev), [newId, mapPart.id]].slice(-400));
+        writeLocal(SENT_FROM_KEY, JSON.stringify(next));
+        return next;
+      });
+    }
+    if (!mapOn) setSelectedIds([newId]); // on the map one stays where one is, and the chat grows there
   }, [
+    mapOn,
+    mapPart,
     activeRepo.nodes.length,
     activeRepo.repoId,
     commitOverlay,
@@ -3213,7 +3279,19 @@ export function WorkGraphWorkspace({
 
   const noWorkYet =
     workspace.totalCounts.turns === 0 && [...foregroundCountByRepo.values()].every((c) => c.count === 0);
-  const showFirstTask = !showPicker && beforeFirstTask && !inspectedNode && !inspectedShelvedItem;
+  const showMap = mapOn && !inspectedNode && !inspectedShelvedItem;
+  const handleMapFocus = (n: HexNode) => {
+    setMapPlace(n);
+    setSelectedDomainId(null);
+    setSelectedIds(n.kind === 'chat' && !n.pastKey ? [n.id.slice('chat:'.length)] : []);
+  };
+  const handleMapPick = (n: HexNode) => {
+    if (n.kind !== 'chat') return handleMapFocus(n);
+    if (n.pastKey) return openPastChat(n.pastKey);
+    setSelectedIds([n.id.slice('chat:'.length)]);
+    setInspectedNodeId(n.id.slice('chat:'.length));
+  };
+  const showFirstTask = !mapOn && !showPicker && beforeFirstTask && !inspectedNode && !inspectedShelvedItem;
   const pickFirstTask = (task: FirstTask) => {
     setPromptDraft(task.prompt);
     setSelectedMode(task.mode);
@@ -5651,6 +5729,23 @@ export function WorkGraphWorkspace({
             )}
           </div>
 
+          {mapOn && (
+            <div className={showMap ? undefined : 'hidden'}>
+              <HexMap
+                key={activeRepo.repoId}
+                project={activeRepo.repoId}
+                version={lineData}
+                chats={mapChats}
+                sentFrom={sentFrom}
+                pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                room={mapRoom}
+                onFocus={handleMapFocus}
+                onPick={handleMapPick}
+                onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
+              />
+            </div>
+          )}
+
           {showFirstTask && (
             <FirstTaskCard
               project={activeRepo.repoId}
@@ -5695,6 +5790,8 @@ export function WorkGraphWorkspace({
                 CLI
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+              {!showMap && (
+                <>
               <button
                 type="button"
                 data-testid="canvas-fit-btn"
@@ -5719,6 +5816,8 @@ export function WorkGraphWorkspace({
                 {Math.round(transform.scale * 100)}%
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+                </>
+              )}
               <button
                 type="button"
                 data-testid="canvas-more-btn"
@@ -5749,6 +5848,22 @@ export function WorkGraphWorkspace({
                 aria-label="Canvas options"
                 className="absolute top-full right-0 mt-1.5 z-40 w-[212px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] py-1 shadow-[0_6px_20px_rgba(20,20,19,0.1)] text-[12.5px] text-[var(--ink-secondary)]"
               >
+                {liveAvailable && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="canvas-view-toggle"
+                    onClick={() => {
+                      const next = graphView === 'map' ? 'cards' : 'map';
+                      setGraphView(next);
+                      writeLocal(GRAPH_VIEW_KEY, next);
+                      setCanvasMenuOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    {graphView === 'map' ? 'Show steps as cards' : 'Show the map'}
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -6733,6 +6848,10 @@ export function WorkGraphWorkspace({
                       </button>
                     </div>
                   </>
+                ) : mapPart && selectedIds.length === 0 ? (
+                  <span className="min-w-0 truncate text-[var(--muted)]">
+                    New task in <span className="font-medium text-[var(--ink)]">{mapPart.label}</span>
+                  </span>
                 ) : selectedDomain ? (
                   <>
                     <span className="min-w-0 truncate text-[var(--ink-secondary)]">

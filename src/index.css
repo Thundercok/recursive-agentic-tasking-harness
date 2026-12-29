@@ -184,3 +184,39 @@ button:active:not(:disabled) {
 
 /* In the small map a border is a hair, not a scaled line */
 [data-testid="graph-minimap"] .coast { vector-effect: non-scaling-stroke; stroke-width: 0.7; }
+
+/* ---- The project as a map of hexagons (components/hexScene.ts) ---- */
+.hex-map text { font-family: inherit; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.hex-text.middle text, .hex-mini-map text { text-anchor: middle; }
+.hex-text.end text { text-anchor: end; }
+.hex-name { font-size: 15px; font-weight: 600; fill: var(--ink); }
+.hex-state { font-size: 12px; font-weight: 400; fill: var(--muted); }
+.hex-about { font-size: 13px; fill: var(--ink-secondary); }
+.hex-map .hex-title { font-family: var(--font-serif); font-size: 22px; fill: var(--ink); }
+.hex-ground-0 { fill: color-mix(in srgb, var(--bg), var(--bg-subtle) 50%); }
+.hex-ground-1 { fill: color-mix(in srgb, var(--bg), var(--bg-subtle) 85%); }
+.hex-ground-2 { fill: color-mix(in srgb, var(--bg-subtle), var(--ink) 1.2%); }
+.hex-shore { fill: none; stroke: color-mix(in srgb, var(--border), var(--muted) 10%); stroke-width: 1.1; stroke-linecap: round; }
+.hex-hit { fill: transparent; }
+.hex-box.lit .hex-hit { fill: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
+.hex-box .hex-hit.on { fill: var(--bg-hover); }
+.hex-link { fill: none; stroke: var(--accent); stroke-width: 1.5; pointer-events: none; }
+.hex-link.chat { stroke: var(--ink-secondary); stroke-dasharray: 2 5; stroke-linecap: round; }
+.hex-link.working { stroke: var(--ink); stroke-dasharray: 2 6; stroke-linecap: round; }
+.hex-unit { fill: var(--ink); pointer-events: none; }
+.hex-base { fill: color-mix(in srgb, var(--bg), #000 25%); }
+.hex-box { cursor: pointer; }
+.hex-box.lit .hex-top { stroke: var(--ink); stroke-width: .9; }
+.hex-mini { fill: var(--accent); fill-opacity: .55; pointer-events: none; }
+.hex-mini.dark { fill: #000; fill-opacity: .38; }
+.hex-loop path { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke: var(--ok); }
+.hex-loop .bad { stroke: var(--danger); }
+.hex-loop .now { stroke: var(--ink); }
+.hex-beam { fill: var(--ink); fill-opacity: .06; pointer-events: none; }
+.hex-mini-map { cursor: pointer; outline: none; }
+.hex-mini-map rect { fill: color-mix(in srgb, var(--bg) 88%, transparent); stroke: var(--border); }
+.hex-mini-map.here rect { stroke: var(--ink-secondary); }
+.hex-mini-map:hover rect, .hex-mini-map:focus-visible rect { stroke: var(--ink); }
+.hex-mini-map text { font-size: 12px; fill: var(--muted); }
+.hex-mini-map.here text { fill: var(--ink); }
+.hex-here { fill: none; stroke: var(--ink); stroke-width: 1.4; }

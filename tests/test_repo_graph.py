@@ -42,7 +42,7 @@ def test_the_parts_are_the_folders_and_a_folder_of_folders_opens(tmp_path):
     parts = {p["id"]: p for p in g["parts"]}
     assert set(parts) == {"", "core", "core/a", "core/b", "core/c", "docs"}  # not the archive, nor what npm put there
     assert parts["core/a"]["parent"] == "core" and parts["docs"]["parent"] == "" and parts[""]["parent"] is None
-    assert parts["docs"]["files"] == [["docs/guide.md", 1_700_001_000, 0]]
+    assert parts["docs"]["files"] == [["docs/guide.md", 1_700_001_000, 0, "Guide"]]
     assert parts["docs"]["last"] == {"subject": "Docs: say more", "at": 1_700_001_000}
     assert parts["core/a"]["last"]["subject"] == ""  # its commit touched every part, so it says nothing about this one
     assert parts["core/a"]["last"]["at"] == 1_700_000_000
