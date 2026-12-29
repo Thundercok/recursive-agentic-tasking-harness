@@ -11,6 +11,7 @@ import pytest
 from rat import across, children, desk_children, folder_lock, jobs, subchat
 from rat.children import Refused, WAKE_HEAD
 from rat.config import WakeupConfig
+from rat.desk_chat import own_note
 from rat.home_chat import PROJECTS
 from rat.line import line
 from rat.runtime import ExecutionManager, deliver_subchat_result
@@ -222,3 +223,13 @@ def test_the_commands_the_agent_runs(w: World, monkeypatch, capsys):
     monkeypatch.setenv("RAT_JOB_PROJECT", str(w.repos["alpha"]))
     assert across.main(["open", "--", "beta=x: y"]) == 1
     assert "only in the chat called Projects" in capsys.readouterr().err
+
+
+def test_every_turn_of_projects_says_the_rule_and_a_direct_edit_is_named(w: World, monkeypatch):
+    monkeypatch.setattr(jobs, "OWNER_PID", 1)
+    with jobs.for_chat(w.store.cfg.state_dir, w.base, TOP):
+        assert "Do not edit files inside the projects" in across.reminder(w.store, w.base)
+        assert across.reminder(w.store, w.repos["alpha"]) == ""
+    edits = ["beta/app.py", str(w.base / "alpha" / "app.py"), "NOTES.md", "../elsewhere/x.py"]
+    assert across.edited_from_above(w.base, edits) == ["alpha", "beta"]
+    assert own_note(f"{across.DIRECT_HEAD} alpha, beta") == ("Edited directly in the project, not on a branch: alpha, beta", "")

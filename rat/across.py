@@ -247,6 +247,25 @@ def prompt_hint(store: WorkspaceStore, folder: Path, chat_id: str) -> str:
     )
 
 
+def reminder(store: WorkspaceStore, folder: Path) -> str:
+    """Said in every turn of Projects: its thread lives for months, and by then the instructions are far away."""
+    if jobs._chat.get() is None or not jobs.OWNER_PID or not holds_projects(store, folder):
+        return ""
+    return ("[PROJECTS] Do not edit files inside the projects from this chat, however small the change: work a project can do by itself "
+            f"goes down with `{shlex.quote(sys.executable)} -m rat.across open -- '<project>=<short name>: <job>'` ('*' for all projects), "
+            "also when an earlier try failed. Then end your turn.")
+
+
+def edited_from_above(folder: Path, edits: Sequence[str]) -> list[str]:
+    """The projects in which the agent of Projects itself edited one of these files, so past the branches and the question."""
+    names = projects_in(folder)
+    seen = {Path(os.path.relpath(folder / e, folder)).parts[:1] for e in edits}
+    return [n for n in names if (n,) in seen]
+
+
+DIRECT_HEAD = "[EDITED DIRECTLY]"
+
+
 def main(args: list[str]) -> int:
     words = args[2:] if args[:2] == ["open", "--"] else args[1:]
     if args[:1] not in (["open"], ["merge"]) or (args[0] == "open" and not words):

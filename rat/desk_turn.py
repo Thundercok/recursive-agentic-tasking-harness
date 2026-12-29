@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from rat import children, desk_children, jobs
+from rat import across, children, desk_children, jobs
 from rat.application import RatApplication
 from rat.ask import parse_ask
 from rat.automode import resolve_mode
@@ -26,7 +26,7 @@ from rat.folder_lock import folder_to_itself
 from rat.order import offers_order, order_line
 from rat.runtime import deliver_subchat_result
 from rat.session import SessionManager
-from rat.store import WakeupState, WorkspaceStore, last_answered
+from rat.store import SessionTurn, WakeupState, WorkspaceStore, last_answered
 
 Emit = Callable[[str, dict[str, Any]], None]
 
@@ -106,8 +106,15 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     def go() -> dict[str, Any]:
         desk_children.drop_orphans(store, folder, chat_id)
         children.new_request(store, folder, chat_id, prompt)
+        edits: list[str] = []
+
+        def on_event(ev: ExecutionEvent) -> None:
+            if ev.type == "tool" and ev.data.get("verb") in ("edit", "write"):
+                edits.append(str(ev.data.get("detail") or ""))
+            emit(ev.type, ev.data)
+
         try:
-            done = RatApplication(engine).execute(turn, on_event=lambda ev: emit(ev.type, ev.data))
+            done = RatApplication(engine).execute(turn, on_event=on_event)
         except Exception as exc:
             deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, None, str(exc) or type(exc).__name__)
             raise
@@ -119,6 +126,8 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
             sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
         last = store.load_turns(folder, chat_id=chat_id, limit=1)
+        if edits and across.holds_projects(store, folder) and (names := across.edited_from_above(folder, edits)):
+            store.append_turn(folder, SessionTurn.make("rat", f"{across.DIRECT_HEAD} {', '.join(names)}", "", "ok"), chat_id=chat_id)
         refused = bool(last) and last[-1].refused
         return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
 
