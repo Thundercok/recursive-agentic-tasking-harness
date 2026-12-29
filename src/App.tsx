@@ -67,6 +67,7 @@ import {
   applyArchiveMutationToState,
   createEmptyArchiveState,
   createEmptyWorkGraphOverlay,
+  putAwayUnsentCopy,
   settleStepInOverlay,
   unsentStepInOverlay,
   type ArchiveEntryRecord,
@@ -703,11 +704,13 @@ function RatApp() {
       if (!done.saved || done.refused) setUndelivered({ nodeId: request.chatId, text: request.prompt });
       if (!done.saved) {
         patchReply({ content: done.text || done.error, error: done.error, streaming: false });
-        setWorkspace((prev) =>
-          prev.workGraphOverlay
-            ? { ...prev, workGraphOverlay: unsentStepInOverlay(prev.workGraphOverlay, request.chatId, done.error) }
-            : prev
-        );
+        setWorkspace((prev) => ({
+          ...prev,
+          conversations: putAwayUnsentCopy(prev.conversations, prev.workGraphOverlay, convId, request.chatId, done.text),
+          ...(prev.workGraphOverlay
+            ? { workGraphOverlay: unsentStepInOverlay(prev.workGraphOverlay, request.chatId, done.error) }
+            : {}),
+        }));
         notify(`${request.title || 'The turn'}: ${done.error}`);
         return;
       }

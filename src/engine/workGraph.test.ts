@@ -38,6 +38,7 @@ import {
   type BoardProjectPayload,
   type WorkNode,
   settleStepInOverlay,
+  putAwayUnsentCopy,
 } from './workGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import { emptyCounts, type LineData } from './line';
@@ -712,6 +713,25 @@ test('a step made here and its real RAT chat are one step, with the real state',
   assert.equal(nodes[0].needsYouQuestion, 'Ship it?');
   assert.equal(nodes[0].title, 'Mine'); // the user's own rename stays
   assert.deepEqual(nodes[0].parentIds, ['c-parent']);
+});
+
+test('an answer that was not sent leaves no second step on the canvas', () => {
+  const said = { id: 'm1', role: 'user' as const, content: '1', createdAt: '' };
+  const copy = {
+    id: 'conv-1', projectId: 'p', title: '[rat] Fix it', archived: false, createdAt: '', updatedAt: '',
+    messages: [said, { id: 'm2', role: 'assistant' as const, content: 'Could not reach the server.', error: 'x', createdAt: '' }],
+  };
+  const none = createEmptyWorkGraphOverlay();
+  assert.deepEqual(putAwayUnsentCopy([copy], none, 'conv-1', 'c-00ff00', ''), []);
+  // what the agent already said is kept, off the canvas
+  assert.deepEqual(putAwayUnsentCopy([copy], none, 'conv-1', 'c-00ff00', 'Half a reply').map((c) => c.archived), [true]);
+  // a step made here has only this copy, and so does a conversation that is a step itself
+  const made = addWorkNodeInOverlay(none, { ...makeNode('c-00ff00', [], 1), repoId: 'rat', conversationId: 'conv-1' });
+  assert.deepEqual(putAwayUnsentCopy([copy], made, 'conv-1', 'c-00ff00', ''), [copy]);
+  assert.deepEqual(putAwayUnsentCopy([copy], none, 'conv-1', 'conv-node-conv-1', ''), [copy]);
+  // another answer to the same step still runs in it
+  const busy = { ...copy, messages: [...copy.messages, { id: 'm3', role: 'assistant' as const, content: '', createdAt: '', streaming: true }] };
+  assert.deepEqual(putAwayUnsentCopy([busy], none, 'conv-1', 'c-00ff00', ''), [busy]);
 });
 
 test('smaller chats hang under the chat that opened them and say what they wait for', () => {

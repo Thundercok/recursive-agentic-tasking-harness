@@ -1564,6 +1564,24 @@ export function unsentStepInOverlay(overlay: WorkGraphOverlay, nodeId: string, e
     : settleStepInOverlay(overlay, nodeId);
 }
 
+/**
+ * The desk's own copy of a turn that was not sent. An existing step has its real chat, so the copy would stand beside it
+ * as a second step: it goes, or into the archive when the agent already said something.
+ */
+export function putAwayUnsentCopy(
+  conversations: WorkspaceConversation[],
+  overlay: WorkGraphOverlay | undefined,
+  convId: string,
+  nodeId: string,
+  heard: string
+): WorkspaceConversation[] {
+  const copy = conversations.find((c) => c.id === convId);
+  const isTheStep = nodeId === `conv-node-${convId}` || overlay?.addedNodes.some((n) => n.id === nodeId);
+  if (!copy || isTheStep || copy.messages.some((m) => m.streaming)) return conversations;
+  if (!heard.trim() && copy.messages.length <= 2) return conversations.filter((c) => c !== copy);
+  return conversations.map((c) => (c === copy ? { ...c, archived: true } : c));
+}
+
 export function setNodePositionInOverlay(
   overlay: WorkGraphOverlay,
   nodeId: string,
