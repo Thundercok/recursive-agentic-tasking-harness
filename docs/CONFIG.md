@@ -50,12 +50,13 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
-| `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py` |
+| `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
+| `RAT_PROJECTS_ROOT` |  | `server/artifactRoutes.ts` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
-| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `server/localStore.ts`, `tools/install_rat.sh` … |
+| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `server/env.ts`, `tools/install_rat.sh` … |
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `30000`. | `rat/subchat.py` |
