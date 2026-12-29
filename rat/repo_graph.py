@@ -79,7 +79,7 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
                 changed.setdefault(f, int(at))
         for p in touched:
             last.setdefault(p, {"subject": _safe_redact(subject) if len(touched) <= _SWEEP else "", "at": int(at)})
-    for f in _git(root, "diff", "--name-only", "HEAD").splitlines():  # changed, and not committed yet
+    for f in _git(root, "diff", "--no-ext-diff", "--no-color", "--name-only", "HEAD").splitlines():  # changed, and not committed yet
         if f in home and (root / f).is_file():
             at = int((root / f).stat().st_mtime)
             changed[f] = max(at, changed.get(f, 0))
