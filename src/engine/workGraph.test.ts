@@ -39,6 +39,8 @@ import {
   type WorkNode,
   settleStepInOverlay,
   putAwayUnsentCopy,
+  shownChatName,
+  withoutNameLine,
 } from './workGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import { emptyCounts, type LineData } from './line';
@@ -732,6 +734,20 @@ test('an answer that was not sent leaves no second step on the canvas', () => {
   // another answer to the same step still runs in it
   const busy = { ...copy, messages: [...copy.messages, { id: 'm3', role: 'assistant' as const, content: '', createdAt: '', streaming: true }] };
   assert.deepEqual(putAwayUnsentCopy([busy], none, 'conv-1', 'c-00ff00', ''), [busy]);
+});
+
+test('the line that names a chat is not shown while the reply arrives', () => {
+  assert.equal(withoutNameLine('Done.\n\n<chat-name>Fix the shuffle</chat-name>'), 'Done.');
+  assert.equal(withoutNameLine('Done.\n<chat-na'), 'Done.');
+  assert.equal(withoutNameLine('a < b'), 'a < b');
+});
+
+test('a chat keeps its whole name, and only a pasted text is shortened to one', () => {
+  assert.equal(shownChatName('Hold back when the photo is not certain at all'), 'Hold back when the photo is not certain at all');
+  assert.equal(shownChatName('Does recursion really save tokens?'), 'Does recursion really save tokens?');
+  assert.equal(shownChatName('## Fix the `m` command'), 'Fix the m command');
+  assert.equal(shownChatName('  ', 'c-1'), 'c-1');
+  assert.ok(shownChatName('First line of a long note about many things at once\nand a second line').length <= 54);
 });
 
 test('the last line of a card does not repeat its status', () => {

@@ -19,6 +19,7 @@ import shutil
 import textwrap
 from dataclasses import dataclass, field
 
+from rat import chat_name
 from rat.style import BOLD, C_ACCENT, C_BRIGHT, C_MUTED, C_OK, C_TEXT, C_WARN, RESET
 
 MAX_OPTIONS = 9  # keys 1-9; the prompt asks for 2-4
@@ -41,7 +42,8 @@ class Ask:
 
 
 def hide_ask(text: str, in_ask: bool = False) -> tuple[str, bool]:
-    """Drop <ask>…</ask> spans from `text`. `in_ask` carries an open block across streamed chunks."""
+    """Drop <ask>…</ask> spans and the chat's name line from `text`. `in_ask` carries an open block across streamed chunks."""
+    text = chat_name.take(text)[0]
     out: list[str] = []
     pos = 0
     for m in _TAG_RE.finditer(text):

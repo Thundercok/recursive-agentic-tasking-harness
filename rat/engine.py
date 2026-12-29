@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from rat import envfile, handoff, jobs, probe, routing
+from rat import chat_name, envfile, handoff, jobs, probe, routing
 from rat.adapters import get_adapter
 from rat.adapters.base import Budget
 from rat.budget_guard import evaluate_chat_budget
@@ -513,6 +513,12 @@ class WakeupEngine:
             on_node=on_node, repairs=repairs,
         )
         cancelled = cancelled or outcome.check_note == "cancelled"
+        reply, name = chat_name.take(outcome.response_text)
+        if reply != outcome.response_text:
+            outcome = replace(outcome, response_text=reply)
+        if name and chat_name.is_placeholder(self.store.saved_title(workdir, chat_id),
+                                             all_turns[0].prompt if all_turns else saved_as or prompt):
+            self.store.rename_chat(workdir, chat_id, name)
 
         if ladder_plan is not None and not cancelled:
             original = self._ladder_turns().get(chat_key, (ladder_plan, prompt))[1]
