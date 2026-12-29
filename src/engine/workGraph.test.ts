@@ -38,6 +38,7 @@ import {
   type BoardProjectPayload,
   type WorkNode,
   settleStepInOverlay,
+  unsentStepInOverlay,
   patchWorkNodeInOverlay,
   putAwayUnsentCopy,
   shownChatName,
@@ -680,6 +681,20 @@ test('a failed job is red without any board data, and a finished one is not', ()
   assert.deepEqual(ws.repos[0].nodes.map((n) => n.status), ['red', 'proven', 'done', 'done']);
 });
 
+test('a message that could not be sent does not turn a finished chat red', () => {
+  const made = (status: WorkNode['status']): WorkNode => ({ ...makeNode('c-00ff00', [], 1), repoId: 'rat', status });
+  const sent = (status: WorkNode['status']) => {
+    const overlay = addWorkNodeInOverlay(createEmptyWorkGraphOverlay(), made(status));
+    return unsentStepInOverlay(
+      { ...overlay, nodePatches: { 'c-00ff00': { status: 'running', conversationId: 'conv-2' } } },
+      'c-00ff00',
+      'Could not reach the server.'
+    ).nodePatches['c-00ff00'];
+  };
+  assert.equal(sent('done'), undefined); // answered before: it goes back to what RAT knows
+  assert.equal(sent('running')?.status, 'red'); // its very first message
+});
+
 test('a chat cut off at its token limit is stopped, not failed', () => {
   const ws = buildWorkGraphWorkspace({
     sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
@@ -741,7 +756,7 @@ test('an answer that was not sent leaves no second step on the canvas', () => {
   // what the agent already said is kept, off the canvas
   assert.deepEqual(putAwayUnsentCopy([copy], none, 'conv-1', 'c-00ff00', 'Half a reply').map((c) => c.archived), [true]);
   // a step made here has only this copy, and so does a conversation that is a step itself
-  const made = addWorkNodeInOverlay(none, { ...makeNode('c-00ff00', [], 1), repoId: 'rat', conversationId: 'conv-1' });
+  const made = addWorkNodeInOverlay(none, { ...makeNode('c-00ff00', [], 1), repoId: 'rat', status: 'running', conversationId: 'conv-1' });
   assert.deepEqual(putAwayUnsentCopy([copy], made, 'conv-1', 'c-00ff00', ''), [copy]);
   assert.deepEqual(putAwayUnsentCopy([copy], none, 'conv-1', 'conv-node-conv-1', ''), [copy]);
   // another answer to the same step still runs in it

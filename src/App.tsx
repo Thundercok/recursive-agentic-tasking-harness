@@ -63,8 +63,8 @@ function RatApp() {
 
   const persistence = useWorkspacePersistence(notify);
   const { workspace, setWorkspace } = persistence;
-  const workspaceRef = useRef(workspace);
-  workspaceRef.current = workspace;
+  const lineRef = useRef(lineData);
+  lineRef.current = lineData;
 
   const working = useMemo(
     () => workspace.conversations.some((c) => c.messages.some((m) => m.streaming)),
@@ -308,12 +308,12 @@ function RatApp() {
       }));
       const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
       if (done.stub) {
-        const madeHere = workspaceRef.current.workGraphOverlay?.addedNodes.some((n) => n.id === request.chatId);
-        // RAT has no chat for a step made here, so this copy is all there is of it; in a real chat it would stay as if said
-        if (madeHere) patchReply({ content: done.text, streaming: false });
+        // Without a saved chat this copy is all there is of the step; in a real chat it would stay as if it had been said
+        const onlyHere = !lineRef.current.projects.some((p) => p.jobs.some((j) => j.id === request.chatId));
+        if (onlyHere) patchReply({ content: done.text, streaming: false });
         setWorkspace((prev) => ({
           ...prev,
-          ...(madeHere ? {} : { conversations: prev.conversations.filter((c) => c.id !== convId) }),
+          ...(onlyHere ? {} : { conversations: prev.conversations.filter((c) => c.id !== convId) }),
           workGraphOverlay: prev.workGraphOverlay && settleStepInOverlay(prev.workGraphOverlay, request.chatId),
         }));
         note('Stubs are on: no agent ran. Turn them off in Settings.');

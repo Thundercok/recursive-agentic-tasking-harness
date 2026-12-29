@@ -1580,9 +1580,14 @@ export function settleStepInOverlay(before: WorkGraphOverlay, nodeId: string): W
   return { ...overlay, nodePatches: Object.keys(kept).length > 0 ? { ...others, [nodeId]: kept } : others };
 }
 
+/** A step made here whose first message has not come through yet; after that it is a chat like any other. */
+function neverAnswered(overlay: WorkGraphOverlay | undefined, nodeId: string): boolean {
+  return Boolean(overlay?.addedNodes.some((n) => n.id === nodeId && n.status === 'running'));
+}
+
 /** The turn never started: an existing step goes back to what RAT knows, a new one says why it is not running. */
 export function unsentStepInOverlay(overlay: WorkGraphOverlay, nodeId: string, error: string): WorkGraphOverlay {
-  return overlay.addedNodes.some((n) => n.id === nodeId)
+  return neverAnswered(overlay, nodeId)
     ? patchWorkNodeInOverlay(overlay, nodeId, { status: 'red', summary: error })
     : settleStepInOverlay(overlay, nodeId);
 }
@@ -1599,7 +1604,7 @@ export function putAwayUnsentCopy(
   heard: string
 ): WorkspaceConversation[] {
   const copy = conversations.find((c) => c.id === convId);
-  const isTheStep = nodeId === `conv-node-${convId}` || overlay?.addedNodes.some((n) => n.id === nodeId);
+  const isTheStep = nodeId === `conv-node-${convId}` || neverAnswered(overlay, nodeId);
   if (!copy || isTheStep || copy.messages.some((m) => m.streaming)) return conversations;
   if (!heard.trim() && copy.messages.length <= 2) return conversations.filter((c) => c !== copy);
   return conversations.map((c) => (c === copy ? { ...c, archived: true } : c));
