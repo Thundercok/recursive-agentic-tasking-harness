@@ -197,7 +197,8 @@ import { CheckpointItem } from './CheckpointItem';
 import { ModelPicker } from './ModelPicker';
 import { SetupLine } from './SetupLine';
 import { ChatTree } from './ChatTree';
-import { chatItems, projectsSky, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
+import { UniverseView } from './UniverseView';
+import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
@@ -3821,8 +3822,6 @@ export function WorkGraphWorkspace({
     showHiddenRepos, showQuietPlates, workspace.repos,
   ]);
 
-  const sky = useMemo(() => projectsSky(chatTree.root), [chatTree.root]);
-
   const openRowKey = inspectedShelvedItem?.node
     ? `chat:${inspectedShelvedItem.repoId}:${inspectedShelvedItem.node.id}`
     : !inspectedNode
@@ -6050,21 +6049,14 @@ export function WorkGraphWorkspace({
               }
             >
               {activeRepo.repoId === 'Github' ? (
-                <ErrorBoundary compact scopeLabel="Projects Orbit">
-                  <ChatOrbitView
-                    project="Github"
-                    title={activeRepoName}
-                    about={sky.about}
-                    chats={sky.chats}
-                    pickedChatId={null}
-                    liveAvailable={false /* no files of its own to read */}
+                <ErrorBoundary compact scopeLabel="Projects">
+                  <UniverseView
+                    root={chatTree.root}
                     room={mapRoom}
                     dimmed={cosmicSplitChat}
-                    onOpenChat={(chatId) => {
-                      const item = sky.items.get(chatId);
-                      if (item?.kind === 'project') handleSelectRepo(item.repoId);
-                      else if (item) openTreeItem(item);
-                    }}
+                    onEnter={(item) => handleSelectRepo(item.repoId)}
+                    onOpenChat={openTreeItem}
+                    onMenu={openTreeMenu}
                   />
                 </ErrorBoundary>
               ) : graphView === 'files' ? (

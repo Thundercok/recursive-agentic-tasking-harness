@@ -1,6 +1,5 @@
 /** The sidebar: one tree of chats. Projects holds the projects, a project its chats, a chat the smaller ones it opened. */
 
-import type { ChatOrbitInput } from './chatOrbitLayout';
 import type { WorkNode } from './workGraph';
 
 export type ChatMark = 'waiting' | 'running' | 'failed' | '';
@@ -63,15 +62,15 @@ export function chatItems(chats: readonly TreeChat[], pinned: readonly string[] 
   return [...top, ...sorted.flatMap((c) => (placed.has(c.node.id) ? [] : [item(c)]))];
 }
 
-function ownMark(node?: WorkNode): ChatMark {
+export function chatMark(node?: WorkNode): ChatMark {
   if (!node) return '';
   if (waits(node)) return 'waiting';
   return node.status === 'running' ? 'running' : node.status === 'red' ? 'failed' : '';
 }
 
 /** What a folded row says of itself and all that is inside it: the most pressing of them. */
-function markWithInside(item: TreeItem): ChatMark {
-  const all = [ownMark(item.node), ...item.inside.map(markWithInside)];
+export function markWithInside(item: TreeItem): ChatMark {
+  const all = [chatMark(item.node), ...item.inside.map(markWithInside)];
   return (['waiting', 'running', 'failed'] as const).find((m) => all.includes(m)) ?? '';
 }
 
@@ -82,7 +81,7 @@ export function treeRows(root: TreeItem, flipped: ReadonlySet<string>, showAll: 
   const rows: TreeRow[] = [];
   const add = (item: TreeItem, depth: number) => {
     const open = item.inside.length > 0 && opensByItself(item) !== flipped.has(item.key);
-    rows.push({ item, depth, open, mark: open ? ownMark(item.node) : markWithInside(item) });
+    rows.push({ item, depth, open, mark: open ? chatMark(item.node) : markWithInside(item) });
     if (!open) return;
     const projects = item.inside.filter((i) => i.kind !== 'chat');
     const chats = item.inside.filter((i) => i.kind === 'chat');
@@ -97,45 +96,4 @@ export function treeRows(root: TreeItem, flipped: ReadonlySet<string>, showAll: 
   };
   add(root, 0);
   return rows;
-}
-
-const MOONS = 2; // more, and their names lie over each other
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const everyChat = (item: TreeItem): TreeItem[] => item.inside.flatMap((i) => [i, ...everyChat(i)]);
-
-/** Projects as the planet map draws a project: each project a planet, its most pressing chats the moons around it. */
-export function projectsSky(root: TreeItem): { chats: ChatOrbitInput[]; about: string; items: Map<string, TreeItem> } {
-  const items = new Map<string, TreeItem>();
-  const pressing: ChatMark[] = ['waiting', 'running', 'failed', ''];
-  const status = { waiting: 'needs_you', running: 'running', failed: 'red', '': 'done' } as const;
-  // Files are named from the top of their own project: two projects that both changed README.md share nothing
-  const body = (item: TreeItem, more: Partial<WorkNode>): WorkNode => ({
-    ...item.node!, parentIds: [], openedBy: undefined, files: [], sharedFile: undefined, ...more,
-  });
-  const chats = root.inside.flatMap((item): ChatOrbitInput[] => {
-    if (!item.node) return [];
-    items.set(item.node.id, item);
-    if (item.kind === 'chat') return [{ node: body(item, {}), ...(item.pastKey ? { pastKey: item.pastKey } : {}) }];
-    const inside = everyChat(item);
-    const marks = [item.node, ...inside.map((i) => i.node)].map(ownMark);
-    const n = (mark: ChatMark) => marks.filter((m) => m === mark).length;
-    const says = n('waiting') > 0 ? 'needs you' : n('running') > 0 ? `${n('running')} running` : inside.length > 0 ? count(inside.length, 'chat') : 'no chats yet';
-    const ages = [...(inside.length > 0 ? [] : [item.node]), ...inside.flatMap((i) => (i.node ? [i.node] : []))].map((c) => c.updatedMinutesAgo);
-    const planet = body(item, {
-      title: item.label, summary: `${count(inside.length, 'chat')} inside.`, status: status[markWithInside(item)], untouched: inside.length === 0 && item.node.untouched, updatedMinutesAgo: Math.min(...ages), loopPath: [], rawLog: [],
-    });
-    const moons = [...item.inside]
-      .sort((a, b) => pressing.indexOf(markWithInside(a)) - pressing.indexOf(markWithInside(b)))
-      .slice(0, MOONS);
-    return [
-      { node: planet, says },
-      ...moons.flatMap((m): ChatOrbitInput[] => {
-        if (!m.node) return [];
-        items.set(m.node.id, m);
-        return [{ node: body(m, { openedBy: planet.id, parentIds: [planet.id] }), ...(m.pastKey ? { pastKey: m.pastKey } : {}) }];
-      }),
-    ];
-  });
-  const projects = root.inside.filter((i) => i.kind === 'project').length;
-  return { chats, about: `${count(projects, 'project')} · ${count(everyChat(root).length - projects, 'chat')}`, items };
 }

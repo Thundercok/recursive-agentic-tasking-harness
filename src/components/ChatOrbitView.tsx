@@ -28,10 +28,6 @@ import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './Cosmi
 
 export interface ChatOrbitViewProps {
   project: string;
-  /** The name on the sun, when that is not the project's own. */
-  title?: string;
-  /** The line under it, when the chats shown are only some of those there are; the filter goes away with it. */
-  about?: string;
   version?: unknown;
   chats: readonly ChatOrbitInput[];
   pickedChatId: string | null;
@@ -109,8 +105,6 @@ function labelCoords(p: ChatPlanet): {
 
 export function ChatOrbitView({
   project,
-  title = project,
-  about,
   version,
   chats,
   pickedChatId,
@@ -197,8 +191,8 @@ export function ChatOrbitView({
   }, [chats]);
 
   const layout = useMemo(
-    () => computeChatOrbitLayout(title, filteredChats, size.width, size.height, room),
-    [filteredChats, title, room, size.height, size.width]
+    () => computeChatOrbitLayout(project, filteredChats, size.width, size.height, room),
+    [filteredChats, project, room, size.height, size.width]
   );
 
   const miniMap = useMemo(() => buildCornerMiniMapLayout(graph, 188, 86), [graph]);
@@ -259,7 +253,7 @@ export function ChatOrbitView({
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         className="orbit-enter absolute inset-0 h-full w-full"
         role="img"
-        aria-label={`Chats in ${title}`}
+        aria-label={`Chats in ${project}`}
       >
         <CosmicDefs />
         <CosmicStarfield width={layout.width} height={layout.height} count={150} seed={7331} />
@@ -323,7 +317,7 @@ export function ChatOrbitView({
             </text>
           ))}
           <text x={textX} y={titleY + core.titleLines.length * titleLineH + 10} className="orbit-sun-about">
-            {about ?? core.statsLine}
+            {core.statsLine}
           </text>
           {onOpenFiles && (
             <text x={textX} y={titleY + core.titleLines.length * titleLineH + 34} className="orbit-sun-meta">
@@ -778,7 +772,7 @@ export function ChatOrbitView({
       )}
 
       {/* Calm bottom-right filter controls */}
-      {!dimmed && !about && totalCounts.total > 0 && (
+      {!dimmed && totalCounts.total > 0 && (
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
           className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/82 p-0.5 text-[11px] backdrop-blur-md"
@@ -810,7 +804,7 @@ export function ChatOrbitView({
           <div className="flex flex-col items-center gap-2 text-center opacity-80">
             <MessageSquarePlus className="h-5 w-5 text-[var(--accent)]" />
             <p className="font-editorial text-[19px] text-[var(--ink-secondary)]">
-              {totalCounts.total === 0 ? `No chats in ${title} yet.` : 'No chats match this filter.'}
+              {totalCounts.total === 0 ? `No chats in ${project} yet.` : 'No chats match this filter.'}
             </p>
             <p className="text-[12px] text-[var(--muted)]">
               {totalCounts.total === 0 ? 'Describe a task below to launch the first planet.' : 'Switch back to All to view every chat.'}

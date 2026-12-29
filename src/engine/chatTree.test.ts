@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatItems, projectsSky, treeRows, type TreeItem } from './chatTree';
+import { chatItems, treeRows, type TreeItem } from './chatTree';
 import { emptyCounts, hasChat, type LineJob } from './line';
 import { buildWorkGraphWorkspace, formatNodeStatusLabel, getWaitingNodesAcrossRepos, type WorkNode } from './workGraph';
 
@@ -74,18 +74,4 @@ test('the talk of another chat in the project is not taken for the home chat', (
 test("the project's own chat counts as a chat RAT has, also before anything was said in it", () => {
   const line = { available: true, projects: [{ project: 'app', counts: emptyCounts(), jobs: [job('c-1', 'Fix it')], home: job('home-app', 'app', { empty: true }) }] };
   assert.deepEqual(['home-app', 'c-1', 'c-2'].map((id) => hasChat(line, id)), [true, true, false]);
-});
-
-test('Projects is drawn with each project as a planet and its most pressing chats around it', () => {
-  const inside = [chat('d1', 1), chat('d2', 2), chat('d3', 3), chat('run', 9, { status: 'running', files: [{ path: 'README.md' }] })];
-  const home = chat('home-app', 0).node;
-  const empty: TreeItem = { ...project([], chat('home-b', 0).node), key: 'project:b', repoId: 'b', label: 'b' };
-  const { chats, about, items } = projectsSky(projects(project(chatItems(inside), home), empty, ...chatItems([chat('own', 5)])));
-  assert.deepEqual(chats.map((c) => [c.node.title, c.node.openedBy ?? '', c.says ?? '', c.node.status]), [
-    ['app', '', '1 running', 'running'], ['run', 'home-app', '', 'running'], ['d1', 'home-app', '', 'done'],
-    ['b', '', 'no chats yet', 'done'], ['own', '', '', 'done'],
-  ]);
-  assert.equal(about, '2 projects · 5 chats');
-  assert.ok(chats.every((c) => c.node.files.length === 0));
-  assert.equal(items.get('home-app')?.repoId, 'app');
 });

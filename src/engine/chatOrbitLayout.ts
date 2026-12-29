@@ -16,8 +16,6 @@ export type LabelPlacement = 'bottom' | 'left' | 'right' | 'top';
 export interface ChatOrbitInput {
   node: WorkNode;
   pastKey?: string;
-  /** Said under its name instead of its state, for a chat that holds others. */
-  says?: string;
 }
 
 export interface ChatPlanet {
@@ -431,7 +429,7 @@ export function computeChatOrbitLayout(
       pastKey: c.pastKey,
       title,
       tone,
-      statusText: c.says ?? statusLabel(c.node, round),
+      statusText: statusLabel(c.node, round),
       ring,
       parentChatId: lineageParentOf.get(c.node.id) ?? null,
       fileCount,
