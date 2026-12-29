@@ -19,6 +19,7 @@ from rat.board import (
     _RENAMED_REPOS,
     _live_nodes,
     _load_chat_turns,
+    bad_end,
     board,
     extra_session_dirs_for_repo,
     find_project,
@@ -163,8 +164,8 @@ def _clean_title(c: ChatMeta) -> str:
 
 def _finished_note(c: ChatMeta, flow: dict, minutes: int) -> str:
     end = str(flow.get("end") or "")
-    if c.failed or (end == "failed" and not c.refused):
-        return "failed"
+    if bad := bad_end(c, flow):
+        return bad
     if "proven" in ((flow.get("order") or {}).get("proof"), end):
         return "proven"
     if end == "passed":

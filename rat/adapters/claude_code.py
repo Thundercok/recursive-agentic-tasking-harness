@@ -327,6 +327,11 @@ def _helper_args(model: str | None) -> list[str]:
     return ["--agents", json.dumps(HELPER_AGENTS)]
 
 
+def _only_text(content: object) -> bool:
+    return isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "text" for b in content) and all(
+        isinstance(b, dict) and b.get("type") in ("text", "thinking") for b in content)
+
+
 def _start_paragraph(event, parts: list[str], on_delta):
     """Text after a tool call is a new paragraph; joined as is, it read "tests pass.Now the docs". Returns `event`."""
     if isinstance(event, dict) and event.get("type") == "content_block_start":
@@ -451,6 +456,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             step_idx = 0
             streamed_chars = 0
             loop_guard = ToolLoopGuard(_claude_loop_limit())
+            past_cap = False  # an answer crossed the cap; more work stops the run
             base_est = base_ctx_tokens if base_ctx_tokens > 0 else max(4_000, len(task) // 3 + 3_000)
 
             proc = lifeline.popen(
@@ -541,12 +547,15 @@ class ClaudeCodeAdapter(AgentAdapter):
                             if c_tok:
                                 tokens, cache_read = c_tok, c_read
                                 context = c_tok
+                        content = msg.get("content") if isinstance(msg, dict) else None
                         cap_note = turn_cap_hit(budget, calls.billable or 0, calls.count, calls.first)
-                        if cap_note:
+                        # Text alone may be the answer, with only `result` to come; a tool call after it stops the run.
+                        if cap_note and not past_cap and _only_text(content):
+                            past_cap = True
+                        elif cap_note:
                             stopped_reason, stopped_detail = "turn_cap", cap_note
                             terminate_process_group(proc)
                             break
-                        content = msg.get("content") if isinstance(msg, dict) else None
                         if isinstance(content, list):
                             for blk in content:
                                 if not isinstance(blk, dict):

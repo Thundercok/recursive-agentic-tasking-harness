@@ -269,12 +269,19 @@ class AgyStreamReducer:
         self.stopped_reason = ""
         self.stopped_detail = ""
         self.result_error = False
+        self.text_step: object = None  # the step index of the last streamed text
+        self.past_cap = False  # an answer crossed the cap; the next event that is not `result` stops the run
 
     def current_burn(self) -> tuple[int, bool]:
         if self.live_exact_tokens is not None:
             return self.live_exact_tokens, True
         step_overhead = self.step_idx * max(3_500, self.base_est // 8)
         return self.base_est + step_overhead + (self.streamed_chars // 4), False
+
+    def _may_be_the_answer(self, step: object) -> bool:
+        """A finished reply with text is the last thing before `result`, unless the agent goes on working."""
+        return (isinstance(step, dict) and step.get("step_type") == "agent_response" and step.get("state") == "DONE"
+                and step.get("step_index") is not None and step.get("step_index") == self.text_step)
 
     def feed_line(self, ln: str) -> str:
         """Consume one stdout line; return `'continue'`, `'stop'` (guard/cap hit), or `'done'` (result seen)."""
@@ -328,6 +335,8 @@ class AgyStreamReducer:
                             )
                     if isinstance(su.get("text_delta"), str):
                         delta = su["text_delta"]
+                        if delta.strip():
+                            self.text_step = su.get("step_index")
                         self.streamed_parts.append(delta)
                         self.streamed_chars += len(delta)
                         if self.on_delta is not None:
@@ -360,6 +369,9 @@ class AgyStreamReducer:
                             self.on_step(self.step_idx, verb, h_sum, r_det, st_state, b_tok, b_ex, el)
             cap_note = turn_cap_hit(self.budget, self.calls_tokens or self.current_burn()[0], self.model_calls,
                                     self.first_call_tokens)
+            if cap_note and not self.past_cap and self._may_be_the_answer(su):
+                self.past_cap = True
+                return "continue"
             if cap_note:
                 self.stopped_reason = "turn_cap"
                 self.stopped_detail = cap_note

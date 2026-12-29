@@ -269,6 +269,16 @@ def last_flow_in_session_dir(sdir: Path, cid: str) -> dict | None:
     return None
 
 
+def bad_end(c: ChatMeta, flow: dict) -> str:
+    """"failed", "stopped" when its cap cut the last run off (nothing was wrong with it), or ""."""
+    path = flow.get("path") or []
+    if c.capped:
+        return "stopped"
+    if c.failed and path and path[-1].get("fact") == "capped":  # saved before turns kept `capped`
+        return "" if c.last_line else "stopped"
+    return "failed" if c.failed or (flow.get("end") == "failed" and not c.refused) else ""
+
+
 def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[ChatMeta, bool]]:
     """Read `(ChatMeta, is_archived)` directly from a `sessions/<slug>` folder (even when original path moved)."""
     from datetime import datetime, timezone
@@ -345,8 +355,9 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
             last[-1].model if last else "",
             line_txt,
             asks,
-            bool(last) and last[-1].verdict == "rejected",
+            bool(last) and last[-1].failed,
             refused,
+            bool(last) and last[-1].capped,
         )
         out.append((meta, cid in arch_set))
     out.sort(key=lambda pair: pair[0].updated_at, reverse=True)
@@ -483,8 +494,8 @@ def board(
                 status = "queued"
             elif c.asks and not is_arch:
                 status = "needs_you"
-            elif c.failed or (flow.get("end") == "failed" and not c.refused):
-                status = "failed"
+            elif bad := bad_end(c, flow):
+                status = bad
             else:
                 status = "proven" if "proven" in ((flow.get("order") or {}).get("proof"), flow.get("end")) else "done"
         files = touched.get(cid, [])

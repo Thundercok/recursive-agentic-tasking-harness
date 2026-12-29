@@ -106,7 +106,8 @@ export interface BoardSessionRecord {
   id: string;
   title: string;
   agent: string;
-  status: 'running' | 'queued' | 'needs_you' | 'failed' | 'proven' | 'done';
+  /** `stopped`: a token cap cut the run off before its answer. */
+  status: 'running' | 'queued' | 'needs_you' | 'failed' | 'stopped' | 'proven' | 'done';
   loopPath?: string[];
   activeNode?: string;
   queueRank?: number;
@@ -1712,6 +1713,9 @@ export function expandStackInOverlay(
 // Live Data Ingestion + Overlay Application
 // ---------------------------------------------------------------------------
 
+/** Shown as "Stopped", not "Failed" (`formatNodeStatusLabel`). */
+const CUT_OFF = { status: 'red', summary: 'Stopped. It reached its token limit before it was done. Send "continue" to go on.' } as const;
+
 function extractSharedFileFromRelation(relation?: string): string | undefined {
   if (!relation) return undefined;
   const touched = /(?:also touched|imports|touches|edits|shared)\s+([\w./-]+\.[a-z0-9]+)/i.exec(
@@ -1897,6 +1901,7 @@ export function buildWorkGraphWorkspace(params: {
           }
           if (sMatch.loopPath?.length) mapped.loopPath = sMatch.loopPath;
           if (sMatch.status === 'failed') mapped.status = 'red';
+          else if (sMatch.status === 'stopped') Object.assign(mapped, CUT_OFF);
           else if (sMatch.status === 'proven') mapped.status = 'proven';
           if (sMatch.needsYouQuestion && !mapped.needsYouQuestion) {
             mapped.needsYouQuestion = sMatch.needsYouQuestion;
@@ -1941,7 +1946,7 @@ export function buildWorkGraphWorkspace(params: {
       for (const s of boardSessions) {
         if (existingNodeIds.has(s.id)) continue;
         const st: WorkNodeStatus =
-          s.status === 'failed'
+          s.status === 'failed' || s.status === 'stopped'
             ? 'red'
             : s.status === 'needs_you'
               ? 'needs_you'
@@ -1958,7 +1963,7 @@ export function buildWorkGraphWorkspace(params: {
           repoId: lp.project,
           parentIds: s.queuedBehindId ? [s.queuedBehindId] : [],
           title: shownChatName(s.title),
-          summary: s.settled || s.needsYouQuestion || 'Active session.',
+          summary: s.status === 'stopped' ? CUT_OFF.summary : s.settled || s.needsYouQuestion || 'Active session.',
           status: st,
           step: WORK_STEPS.includes(lastStep) ? lastStep : 'do',
           agent: s.agent || 'claude',

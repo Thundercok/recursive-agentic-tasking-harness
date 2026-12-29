@@ -92,6 +92,7 @@ def record_turn(
             check_passed=outcome.check.passed if outcome.check is not None else None,
             raw_path=str(outcome.raw_path),
             model=outcome.model or "",
+            capped=outcome.result.stopped_reason == "turn_cap",
         ),
         chat_id=chat_id,
     )

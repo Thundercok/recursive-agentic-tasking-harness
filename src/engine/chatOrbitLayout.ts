@@ -144,7 +144,7 @@ function statusLabel(n: WorkNode, round: number): string {
   if (n.status === 'running') return `${prefix}running`;
   if (n.status === 'queued') return `${prefix}queued`;
   if (n.status === 'needs_you') return 'needs you';
-  if (n.status === 'red') return `${prefix}failed`;
+  if (n.status === 'red') return `${prefix}${n.summary?.startsWith('Stopped.') ? 'stopped' : 'failed'}`;
   if (n.status === 'done' || n.status === 'proven') return 'done';
   return 'pinned';
 }

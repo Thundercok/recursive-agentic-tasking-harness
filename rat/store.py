@@ -61,6 +61,7 @@ class ChatMeta:
     asks: bool = False  # the last reply waits on you
     failed: bool = False  # the last turn was rejected
     refused: bool = False  # the last message never got an answer (`SessionTurn.refused`); the rest is from before it
+    capped: bool = False  # the last turn was cut off at its cap (`SessionTurn.capped`)
 
 
 _LIMIT_HIT = re.compile(r"\s*You['’]ve hit your [\w -]{0,40}limit\b", re.I)  # Claude Code's own words, at the start of its reply
@@ -107,6 +108,12 @@ class SessionTurn:
     model: str = ""
     # A retry inside one user turn: everything the turn changed so far (`diff` is this attempt's part of it).
     turn_diff: str | None = None
+    # A turn cap cut the run off before its answer. The verdict is "rejected" then, but nothing was found wrong.
+    capped: bool = False
+
+    @property
+    def failed(self) -> bool:
+        return self.verdict == "rejected" and not self.capped
 
     @property
     def refused(self) -> bool:
@@ -136,6 +143,7 @@ class SessionTurn:
         raw_path: str = "",
         model: str = "",
         turn_diff: str | None = None,
+        capped: bool = False,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -154,6 +162,7 @@ class SessionTurn:
             raw_path=raw_path,
             model=model or "",
             turn_diff=turn_diff,
+            capped=capped,
         )
 
 
@@ -653,7 +662,7 @@ class WorkspaceStore(QuotaCache):
 
         line, asks = reply_preview(last[-1].response) if last else ("", False)
         meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "",
-                        line, asks, bool(last) and last[-1].verdict == "rejected", refused)
+                        line, asks, bool(last) and last[-1].failed, refused, bool(last) and last[-1].capped)
         self._chat_meta_cache[key] = (*sig, meta)
         return meta
 
@@ -1204,6 +1213,7 @@ def _parse_turns(lines: list[str]) -> list[SessionTurn]:
                     raw_path=str(d.get("raw_path") or ""),
                     model=str(d.get("model") or ""),
                     turn_diff=d["turn_diff"] if isinstance(d.get("turn_diff"), str) else None,
+                    capped=d.get("capped") is True,
                 )
             )
         except Exception:

@@ -680,6 +680,18 @@ test('a failed job is red without any board data, and a finished one is not', ()
   assert.deepEqual(ws.repos[0].nodes.map((n) => n.status), ['red', 'proven', 'done', 'done']);
 });
 
+test('a chat cut off at its token limit is stopped, not failed', () => {
+  const ws = buildWorkGraphWorkspace({
+    sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+    lineData: { available: true, projects: [{ project: 'rat', counts: emptyCounts(), jobs: [] }] },
+    boardPayloads: [
+      { available: true, project: 'rat', sessions: [{ id: 'cut', title: 'Cut', agent: 'agy-gemini', status: 'stopped' }], couplings: [] },
+    ],
+    liveAvailable: true,
+  });
+  assert.equal(formatNodeStatusLabel(ws.repos[0].nodes[0]), '■ Stopped');
+});
+
 test('a step made here and its real RAT chat are one step, with the real state', () => {
   const made: WorkNode = {
     ...makeNode('c-00ff00', ['c-parent'], 1),

@@ -92,6 +92,19 @@ def test_how_a_chat_ended(world: World):
     assert by["plain"]["loopPath"] == [] and by["plain"]["settled"] == "done" and pairs == []
 
 
+def test_a_cut_off_chat_is_stopped_not_failed(world: World):
+    """The terminal says "hit its turn cap"; the board called the same chat failed."""
+    world.store.append_turn(world.proj, SessionTurn.make("agy-gemini", "ask", "", "rejected", capped=True), chat_id="cut")
+    # Saved before `capped` existed: the last step of the flow says it, and a reply means the answer was written.
+    world.turn("old", "All done.", verdict="rejected")
+    world.turn("old_empty", "", verdict="rejected")
+    for chat in ("old", "old_empty"):
+        capped = FlowResult("stopped", "the run hit its cap", (Step("continue", "capped", False),), False)
+        world.store.append_flow(world.proj, chat, capped, tokens=1, check_seconds=None)
+    by, _ = world.get()
+    assert {c: s["status"] for c, s in by.items()} == {"cut": "stopped", "old": "done", "old_empty": "stopped"}
+
+
 def test_a_question_is_on_the_card(world: World):
     world.turn("go", "Parser fixed.\n<ask>\nWhat next?\n1. Add the tests *\n2. Clean up the lexer\n</ask>")
     world.turn("yes", "Ready.\n<ask>\nPush to main?\n1. Yes, push *\n2. No\n</ask>")
