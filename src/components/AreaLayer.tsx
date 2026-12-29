@@ -91,7 +91,6 @@ export const AreaLayer = memo(function AreaLayer({
               stroke={outgoing ? 'var(--accent)' : 'var(--muted)'}
               strokeOpacity={isFocused ? 0.8 : 0.32}
               strokeWidth={isFocused ? 1.6 : 1.1}
-              className="area-route"
               markerEnd={`url(#area-arrow-${outgoing ? 'accent' : 'muted'})`}
             />
           );
@@ -135,7 +134,7 @@ export const AreaLayer = memo(function AreaLayer({
               style={place}
               className={`area-box pointer-events-auto absolute top-0 left-0 flex items-center justify-between gap-2 rounded-[8px] border bg-[var(--bg)] px-3 text-left hover:border-[var(--ink-secondary)] cursor-pointer ${border}`}
             >
-              <span className="area-name truncate text-[12.5px] text-[var(--ink-secondary)]">{domain.label}</span>
+              <span className="truncate text-[12.5px] text-[var(--ink-secondary)]">{domain.label}</span>
               <span className={`shrink-0 font-mono text-[11px] tabular-nums ${work.tone}`}>
                 {work.text || domain.fileCount}
               </span>
@@ -154,7 +153,7 @@ export const AreaLayer = memo(function AreaLayer({
               {...button}
               className="pointer-events-auto flex h-[36px] w-full items-center justify-between gap-3 rounded-t-[11px] px-4 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer"
             >
-              <span className="area-name truncate text-[13px] font-medium text-[var(--ink)]">{domain.label}</span>
+              <span className="truncate text-[13px] font-medium text-[var(--ink)]">{domain.label}</span>
               <span className={`shrink-0 font-mono text-[11px] tabular-nums ${work.tone}`}>{work.text}</span>
             </button>
           </div>
@@ -169,7 +168,7 @@ export const AreaLayer = memo(function AreaLayer({
             width: layout.loosePast.width,
             height: layout.loosePast.height,
           }}
-          className="area-box area-name pointer-events-none absolute top-0 left-0 flex items-start rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)] px-4 pt-2.5 text-[13px] font-medium text-[var(--ink)]"
+          className="area-box pointer-events-none absolute top-0 left-0 flex items-start rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)] px-4 pt-2.5 text-[13px] font-medium text-[var(--ink)]"
         >
           No files on record
         </div>
@@ -192,8 +191,7 @@ export const AreaLayer = memo(function AreaLayer({
           }`}
         >
           <span
-            data-age={node.updatedMinutesAgo < 1440 ? 'day' : node.updatedMinutesAgo < 10080 ? 'week' : 'old'}
-            className={`past-dot h-1.5 w-1.5 shrink-0 rounded-full ${node.status === 'red' ? 'bg-[var(--danger)]' : 'bg-[var(--muted)]'}`}
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${node.status === 'red' ? 'bg-[var(--danger)]' : 'bg-[var(--muted)]'}`}
           />
           <span className="min-w-0 flex-1 truncate">{node.title}</span>
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">

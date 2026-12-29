@@ -111,7 +111,7 @@ export function GraphMinimap({
       data-testid="graph-minimap"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`pointer-events-auto absolute right-4 z-20 hidden lg:block overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 shadow-[0_2px_10px_rgba(20,20,19,0.06)] transition-[bottom] duration-150 hud ${
+      className={`pointer-events-auto absolute right-4 z-20 hidden lg:block overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 shadow-[0_2px_10px_rgba(20,20,19,0.06)] transition-[bottom] duration-150 ${
         liftedAboveDock ? 'bottom-[152px]' : 'bottom-4'
       }`}
     >

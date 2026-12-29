@@ -21,7 +21,6 @@ import {
   type Point2D,
 } from '../engine/graphGestures';
 import type { ViewportTransform } from '../engine/graphLayout';
-import { readLook } from '../engine/look';
 import { buildHarnessDiagnosis, type LineData } from '../engine/line';
 import {
   chatFamilies,
@@ -360,7 +359,7 @@ export function WorkGraphWorkspace({
   const [checkpointFor, setCheckpointFor] = useState<string | null>(null);
   const [liveWatch, setLiveWatch] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
-  const [minimapVisible, setMinimapVisible] = useState(() => readLook(window.localStorage) === 'map');
+  const [minimapVisible, setMinimapVisible] = useState(false);
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: 1080,
@@ -5488,7 +5487,7 @@ export function WorkGraphWorkspace({
             backgroundPosition: `${transform.x}px ${transform.y}px`,
             touchAction: 'none',
           }}
-          className="map-sea relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
+          className="relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
         >
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
@@ -5510,7 +5509,7 @@ export function WorkGraphWorkspace({
               type="button"
               onClick={() => setZoomRootId(null)}
               title={activeRepo.repoId}
-              className={`map-title hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              className={`hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -6264,7 +6263,6 @@ export function WorkGraphWorkspace({
                   data-testid={`graph-node-${node.id}`}
                   aria-label={`${node.title}, ${formatNodeStatusLabel(node)}, ${node.agent}`}
                   aria-pressed={isSelected}
-                  data-status={node.status}
                   onPointerDown={(e) => handleNodePointerDown(e, p)}
                   onClick={(e) => handleNodeClick(e, node.id)}
                   onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
@@ -6376,7 +6374,7 @@ export function WorkGraphWorkspace({
                         ? '4px 4px 0 -1px var(--bg-subtle), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--bg-subtle), 8px 8px 0 0 var(--border)'
                         : undefined,
                   }}
-                  className={`step-card group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
+                  className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
                     isSettled
                       ? 'bg-[var(--bg-subtle)]/90'
                       : 'bg-white dark:bg-[#1E1E1C] shadow-[0_1px_4px_rgba(20,20,19,0.06)]'
@@ -6561,7 +6559,7 @@ export function WorkGraphWorkspace({
                   }}
                 />
               )}
-              <div className="hud rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
               {/* Context Header Strip inside top of dock: the question that waits, or what the message goes to */}
               {answeredNode?.status === 'needs_you' ? (
               <AnswerChoices
@@ -7330,10 +7328,10 @@ export function WorkGraphWorkspace({
                 width: `${DEEP_CHAT_CARD_W}px`,
                 maxHeight: `calc(100vh - ${deepChatStage.panelTop + 20}px)`,
               }}
-              className="hud pointer-events-auto fixed z-40 hidden flex-col md:flex"
+              className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
             >
               {/* Compact floating card — shrink-wraps around content (no empty white column) */}
-              <div className="hud-body flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
+              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
                 {/* Vitals */}
                 <section className="pb-3">
                   <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">

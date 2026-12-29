@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { applyLook, readLook, type Look } from '../engine/look';
+import { applyLook, applyTheme, readLook, readTheme, type Look, type Theme } from '../engine/look';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { PWAInstallControl } from './PWAInstallControl';
 
@@ -20,6 +20,46 @@ interface SettingsViewProps {
   onToggleStubMode: () => void;
   onExportWorkspace: () => void;
   onImportWorkspace: (file: File) => void;
+}
+
+interface LookRowProps<T extends string> {
+  title: string;
+  hint: string;
+  options: Record<T, string>;
+  value: T;
+  testId: string;
+  buttonHeight: string;
+  onPick: (value: T) => void;
+}
+
+/** One choice about how the Desk is drawn. It shows at once and is kept. */
+function LookRow<T extends string>({ title, hint, options, value, testId, buttonHeight, onPick }: LookRowProps<T>) {
+  return (
+    <section className="flex items-start justify-between gap-4 border-b border-[var(--border)] pb-6">
+      <div>
+        <h2 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h2>
+        <p className="mt-1 text-[13px] text-[var(--muted)]">{hint}</p>
+      </div>
+      <div className="flex shrink-0 gap-1.5">
+        {(Object.keys(options) as T[]).map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={value === name}
+            data-testid={`${testId}-${name}`}
+            onClick={() => onPick(name)}
+            className={`${buttonHeight} rounded-[6px] px-3.5 text-[13px] font-medium cursor-pointer ${
+              value === name
+                ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
+                : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            {options[name]}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export function SettingsView({
@@ -43,6 +83,7 @@ export function SettingsView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const newProjectInputRef = useRef<HTMLInputElement | null>(null);
   const [look, setLook] = useState<Look>(() => readLook(window.localStorage));
+  const [theme, setTheme] = useState<Theme>(() => readTheme(window.localStorage));
   const [newProjectName, setNewProjectName] = useState('');
   const [projectDrafts, setProjectDrafts] = useState<Record<string, string>>({});
 
@@ -280,33 +321,30 @@ export function SettingsView({
         </section>
 
         {/* Look */}
-        <section className="flex items-start justify-between gap-4 border-b border-[var(--border)] pb-6">
-          <div>
-            <h2 className="text-[14px] font-semibold text-[var(--ink)]">Look</h2>
-            <p className="mt-1 text-[13px] text-[var(--muted)]">Map is dark, with land under the graph. Paper is the plain look.</p>
-          </div>
-          <div className="flex shrink-0 gap-1.5">
-            {(['map', 'paper'] as const).map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={look === name}
-                data-testid={`settings-look-${name}`}
-                onClick={() => {
-                  applyLook(name);
-                  setLook(name);
-                }}
-                className={`${controlH} rounded-[6px] px-3.5 text-[13px] font-medium cursor-pointer ${
-                  look === name
-                    ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
-                    : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                {name === 'map' ? 'Map' : 'Paper'}
-              </button>
-            ))}
-          </div>
-        </section>
+        <LookRow
+          title="Colours"
+          hint="Dark or light, whatever the computer is set to."
+          options={{ dark: 'Dark', light: 'Light' }}
+          value={theme}
+          testId="settings-theme"
+          buttonHeight={controlH}
+          onPick={(next) => {
+            applyTheme(next);
+            setTheme(next);
+          }}
+        />
+        <LookRow
+          title="Graph"
+          hint="Areas on six-sided tiles, or in plain boxes."
+          options={{ map: 'Tiles', paper: 'Boxes' }}
+          value={look}
+          testId="settings-look"
+          buttonHeight={controlH}
+          onPick={(next) => {
+            applyLook(next);
+            setLook(next);
+          }}
+        />
 
         {/* Stubs */}
         <section className="flex items-start justify-between gap-4">
