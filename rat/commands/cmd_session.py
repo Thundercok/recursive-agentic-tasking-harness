@@ -556,6 +556,7 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
         tree = T.run_tree_interruptible(
             ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"], force_split=opts["split"],
             max_usd=opts["max_usd"], max_tokens=opts["max_tokens"], parallel=opts["parallel"], on_event=on_event,
+            chat_id=getattr(ctx, "chat_id", ""),
             on_cancel=lambda: print(f"\n{C_WARN}  ⊘ cancelling /tree… (resume with /tree resume <id>){RESET}",
                                     flush=True))
     except (FileNotFoundError, T.StillRunning) as exc:
@@ -609,7 +610,7 @@ async def _cmd_tree_live(line: str, ctx: CommandContext) -> CommandResult | None
             return CommandResult()
     start = partial(T.run_tree, ctx.engine, ctx.cwd, opts.get("goal"), resume_id=opts["resume"],
                     force_split=opts["split"], max_usd=opts["max_usd"], max_tokens=opts["max_tokens"],
-                    parallel=opts["parallel"])
+                    parallel=opts["parallel"], chat_id=getattr(ctx, "chat_id", ""))
     return await _watch_tree(ctx, _start_tree(ctx, skey, start), skey)
 
 

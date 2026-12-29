@@ -178,6 +178,9 @@ async def pin_prompt_slices_async(ctx: CommandContext, raw_prompt: str, *, for_d
 _STATUS_WORD = {"asks": C_WARN, "error": C_ERROR, "unread": C_OK, "working": C_ACCENT, "ready": C_MUTED}
 
 
+_LINK_LINE = {"waiting": "waits its turn", "open": "waits for its smaller chats", "running": "working…"}
+
+
 def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> list[tuple[str, str]]:
     """^O's rows, one line each: `state · project / title · last line of the reply`, what waits on you first
     (list_all_sessions sorts them). `by_key` is filled with each row's SessionSummary."""
@@ -199,8 +202,8 @@ def chat_items(ctx: CommandContext, by_key: dict[str, object] | None = None) -> 
         last = s.last_line or ("(no reply yet)" if s.status != "working" else (s.live_detail or "working…"))
         if s.queued_count:
             last = f"{s.queued_count} queued · {last}"
-        if s.status != "working" and link_status in ("waiting", "open"):
-            last = "waits its turn" if link_status == "waiting" else "waits for its smaller chats"
+        if s.status != "working" and link_status in _LINK_LINE:
+            last = _LINK_LINE[link_status]
         used = 2 + 7 + 3 + _vis_len(proj) + 3 + len(pad) + _vis_len(title) + 3
         last = _fit_plain(" ".join(last.split()), max(8, room - used))
         items.append((
