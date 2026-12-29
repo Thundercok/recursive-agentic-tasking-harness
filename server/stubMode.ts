@@ -348,6 +348,23 @@ export function buildStubCoreStatus(webDiet: TokenDietLedger): Record<string, un
   };
 }
 
+/** A chat turn while stubs are on: the events of a real one, with a placeholder reply. No agent runs, RAT saves nothing. */
+export async function streamStubTurn(opts: {
+  prompt: string;
+  project: string;
+  mode: string;
+  writeSse: (event: string, data: unknown) => void;
+  signal: AbortSignal;
+}): Promise<void> {
+  const reply = buildStubChatMarkdown({ prompt: opts.prompt, mode: opts.mode, projectName: opts.project, attachmentNames: [] });
+  opts.writeSse('route', { agent: 'stub' });
+  for (let i = 0; i < reply.length && !opts.signal.aborted; i += 40) {
+    opts.writeSse('delta', { text: reply.slice(i, i + 40) });
+    await sleep(12, opts.signal);
+  }
+  if (!opts.signal.aborted) opts.writeSse('result', { ok: true, stub: true, outcome: { response: reply, agent: 'stub' } });
+}
+
 function buildSampleDiff(prompt: string, lane: string): string {
   const kw = extractKeywords(prompt)[0] || 'feature';
   return [

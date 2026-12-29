@@ -31,6 +31,8 @@ export interface RepoTurnOutcome extends RepoTurnView {
   saved: boolean;
   /** The agent's limit was empty, so it never saw the message. */
   refused?: boolean;
+  /** Stubs are on: a placeholder reply, no agent ran and RAT saved nothing. */
+  stub?: boolean;
 }
 
 /** Like the chat ids RAT makes itself: c- and six hex digits. */
@@ -87,7 +89,8 @@ export async function readRepoTurn(
         text: text(done.response) || view.text,
         agent: text(done.agent) || view.agent,
         ok: true,
-        saved: true,
+        saved: data.stub !== true,
+        ...(data.stub === true ? { stub: true } : {}),
         ...(data.refused === true ? { refused: true } : {}),
         error: '',
       };

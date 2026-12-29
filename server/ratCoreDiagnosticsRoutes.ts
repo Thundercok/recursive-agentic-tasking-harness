@@ -3,7 +3,7 @@ import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_EFFORTS, ALLOWED_RAT_MODES, MODEL,
 import { secretRefusal } from './secretGuard.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { createEmptyDietLedger, mergeDietLedgers, type TokenDietLedger } from '../src/engine/tokenDiet.ts';
-import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
+import { buildStubCoreStatus, isStubModeEnabled, streamStubTurn } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
 
@@ -1528,6 +1528,13 @@ export function registerRatCoreDiagnosticsRoutes(
       clearInterval(heartbeat);
       if (!res.writableEnded) controller.abort();
     });
+
+    if (isStubModeEnabled()) {
+      await streamStubTurn({ prompt, project, mode: mode ?? 'build', writeSse, signal: controller.signal });
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
+      return;
+    }
 
     // Which folder the chat works in, its own settings and the queue per folder are rat/desk_turn.py's
     const script = 'from rat.desk_turn import main; main()';
