@@ -1551,7 +1551,12 @@ export function patchWorkNodeInOverlay(
 }
 
 /** The step's real chat has the outcome now: drop what was only assumed while the turn ran. */
-export function settleStepInOverlay(overlay: WorkGraphOverlay, nodeId: string): WorkGraphOverlay {
+export function settleStepInOverlay(before: WorkGraphOverlay, nodeId: string): WorkGraphOverlay {
+  // A step made here is not at work any more either; until RAT's list has its chat this is all there is to show
+  const made = before.addedNodes.some((n) => n.id === nodeId && n.status === 'running');
+  const overlay = made
+    ? { ...before, addedNodes: before.addedNodes.map((n) => (n.id === nodeId ? { ...n, status: 'done' as const } : n)) }
+    : before;
   const patch = overlay.nodePatches[nodeId];
   if (!patch) return overlay;
   const {

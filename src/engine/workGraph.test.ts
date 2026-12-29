@@ -38,6 +38,7 @@ import {
   type BoardProjectPayload,
   type WorkNode,
   settleStepInOverlay,
+  patchWorkNodeInOverlay,
   putAwayUnsentCopy,
   shownChatName,
   withoutNameLine,
@@ -780,6 +781,21 @@ test('a step made here whose chat is no longer in RAT does not work for ever', (
     lineData: { available: true, projects: [{ project: 'rat', counts: emptyCounts(), jobs: [] }] },
   }).repos.flatMap((r) => r.nodes.map((n) => n.id));
   assert.deepEqual(build(true), ['c-now', 'note-1']);
+  // one whose turn has just ended stays, also when RAT's list does not have it yet
+  const ended = settleStepInOverlay(overlay, 'c-gone');
+  assert.equal(ended.addedNodes.find((n) => n.id === 'c-gone')?.status, 'done');
+  assert.equal(ended.addedNodes.find((n) => n.id === 'c-now')?.status, 'running');
+});
+
+test('the second message to a step made here is shown while it runs', () => {
+  const made: WorkNode = { ...makeNode('c-1', [], 1), repoId: 'rat', status: 'done', conversationId: 'conv-first' };
+  const overlay = patchWorkNodeInOverlay(addWorkNodeInOverlay(createEmptyWorkGraphOverlay(), made), 'c-1', { status: 'running', conversationId: 'conv-second' });
+  const second = { id: 'conv-second', projectId: 'p', title: '[rat] x', archived: false, createdAt: '', updatedAt: '',
+    messages: [{ id: 'm', role: 'user' as const, content: 'fix it', createdAt: '' }, { id: 'n', role: 'assistant' as const, content: 'Starting…', createdAt: '', streaming: true }] };
+  const job = { id: 'c-1', title: 'X', project: 'rat', agent: 'claude', step: 'you' as const, state: 'needs_you' as const, note: '', minutes: 1 };
+  const [node, ...others] = buildWorkGraphWorkspace({ sampleRepos: [], conversations: [second], liveAvailable: true, overlay,
+    lineData: { available: true, projects: [{ project: 'rat', counts: emptyCounts(), jobs: [job] }] } as never }).repos[0].nodes;
+  assert.deepEqual([node.status, node.logIsCopy, node.rawLog?.map((m) => m.content), others.length], ['running', true, ['fix it', 'Starting…'], 0]);
 });
 
 test('smaller chats hang under the chat that opened them and say what they wait for', () => {

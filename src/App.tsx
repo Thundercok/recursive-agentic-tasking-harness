@@ -723,6 +723,10 @@ function RatApp() {
         note('Not delivered: the agent is out of turns.');
         notify("Not delivered: the agent is out of turns. Your message is back in that chat's box.");
       }
+      if (!done.refused && !done.text.trim()) {
+        note('The agent ended without an answer.');
+        setUndelivered({ nodeId: request.chatId, text: request.prompt });
+      }
       await refreshLineData();
       setWorkspace((prev) => {
         const conv = prev.conversations.find((c) => c.id === convId);

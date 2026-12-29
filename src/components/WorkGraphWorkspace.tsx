@@ -2554,7 +2554,7 @@ export function WorkGraphWorkspace({
             step: 'do',
             needsYouQuestion: null,
             summary: `Answered: "${trimmed.slice(0, 120)}". Continuing run.`,
-            conversationId: node.conversationId ?? convId,
+            conversationId: convId, // this turn's copy; the one before is gone
             updatedMinutesAgo: 0,
           }),
         nextWaiting
@@ -2656,7 +2656,7 @@ export function WorkGraphWorkspace({
             status: 'running',
             step: 'do',
             needsYouQuestion: null,
-            conversationId: inspectedNode.conversationId ?? convId,
+            conversationId: convId, // this turn's copy; the one before is gone
             updatedMinutesAgo: 0,
           }),
         undefined,
@@ -3909,7 +3909,7 @@ export function WorkGraphWorkspace({
               status: 'running',
               step: 'do',
               needsYouQuestion: null,
-              conversationId: focusedNode.conversationId ?? convId,
+              conversationId: convId, // this turn's copy; the one before is gone
               updatedMinutesAgo: 0,
             }),
           `Retrying "${focusedNode.title}".`,
