@@ -144,6 +144,7 @@ import {
 } from '../engine/capabilityGraph';
 import {
   computeUnifiedGraphLayout,
+  type PastChat,
   type UnifiedGraphLayout,
 } from '../engine/unifiedGraph';
 import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
@@ -354,7 +355,7 @@ export function WorkGraphWorkspace({
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
   const [loadedArchiveText, setLoadedArchiveText] = useState<
-    Record<string, { content: string; loading?: boolean }>
+    Record<string, { content: string; messages?: WorkNode['rawLog']; loading?: boolean }>
   >({});
   const [inspectorTab, setInspectorTab] = useState<'checkpoint' | 'chat'>('checkpoint');
   const [liveWatch, setLiveWatch] = useState(false);
@@ -1121,15 +1122,26 @@ export function WorkGraphWorkspace({
     return fallbackCapabilityGraph;
   }, [activeRepo.repoId, capGraphByRepo, fallbackCapabilityGraph, liveAvailable]);
 
+  // Past chats of every app: RAT's archived ones, Claude Code's and Antigravity's
+  const pastChats = useMemo<PastChat[]>(
+    () =>
+      zoomRootId
+        ? []
+        : repoAntiClutter.allShelvedItems.flatMap((item) => (item.node ? [{ key: item.key, node: item.node }] : [])),
+    [repoAntiClutter.allShelvedItems, zoomRootId]
+  );
+  const areasLoading = liveAvailable && !capGraphByRepo[activeRepo.repoId];
+
   // Areas and work steps share one layout. A repo without area data yet falls back to steps only.
   const unifiedLayout = useMemo<UnifiedGraphLayout | null>(
     () =>
-      activeCapabilityGraph.nodes.length === 0
+      activeCapabilityGraph.nodes.length === 0 && (areasLoading || pastChats.length === 0 || groupedDisplayNodes.length > 0)
         ? null
         : computeUnifiedGraphLayout({
             domains: activeCapabilityGraph.nodes,
             domainEdges: activeCapabilityGraph.edges,
             workNodes: groupedDisplayNodes,
+            pastChats,
             groups: activeRepoGroups,
             customPositions: mergedPositions,
             userEdgeKeys,
@@ -1140,8 +1152,10 @@ export function WorkGraphWorkspace({
       activeCapabilityGraph.edges,
       activeCapabilityGraph.nodes,
       activeRepoGroups,
+      areasLoading,
       groupedDisplayNodes,
       mergedPositions,
+      pastChats,
       userEdgeKeys,
     ]
   );
@@ -1286,7 +1300,7 @@ export function WorkGraphWorkspace({
 
   // Lazily fetch external archive transcript (0 tokens) when previewing a live archive entry
   useEffect(() => {
-    if (!inspectedShelvedItem || inspectedShelvedItem.kind !== 'archive') return;
+    if (!inspectedShelvedItem) return;
     if (inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]) return;
     if (!liveAvailable) return;
 
@@ -1296,6 +1310,17 @@ export function WorkGraphWorkspace({
     setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: true } }));
     void (async () => {
       try {
+        if (inspectedShelvedItem.node) {
+          const chat = await apiFetch(
+            `/api/rat/chat?project=${encodeURIComponent(inspectedShelvedItem.repoId)}&chatId=${encodeURIComponent(id)}`
+          );
+          const data = chat.ok ? ((await chat.json()) as { messages?: WorkNode['rawLog'] }) : {};
+          setLoadedArchiveText((prev) => ({
+            ...prev,
+            [targetKey]: { content: '', messages: data.messages ?? [], loading: false },
+          }));
+          return;
+        }
         const res = await apiFetch(
           `/api/rat/archive/read?source=${encodeURIComponent(src)}&id=${encodeURIComponent(id)}&maxChars=8000`
         );
@@ -1622,6 +1647,12 @@ export function WorkGraphWorkspace({
     },
     [commitTransform, triggerCameraAnimation]
   );
+
+  const openPastChat = useCallback((key: string) => {
+    setSelectedDomainId(null);
+    setInspectedNodeId(null);
+    setInspectedShelvedKey(key);
+  }, []);
 
   const handleSelectDomain = useCallback(
     (domainId: string) => {
@@ -4986,7 +5017,11 @@ export function WorkGraphWorkspace({
 
               {/* All archived / shelved conversations (Antigravity, Claude Code, RAT) — always accessible */}
               {effectiveArchiveEntries.length > 0 && (() => {
-                const scoped = activeRepo.repoId === 'Github'
+                const scoped = workspace.source !== 'sample'
+                  ? (activeRepo.repoId === 'Github' ? [...allShelvedAcrossRepos.values()] : repoAntiClutter.allShelvedItems)
+                      .filter((item) => item.node)
+                      .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo)
+                  : activeRepo.repoId === 'Github'
                   ? effectiveArchiveEntries
                   : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
                 if (scoped.length === 0) return null;
@@ -5002,7 +5037,7 @@ export function WorkGraphWorkspace({
                     </button>
                     {showArchivedChats && (
                       <div className="ml-2 mt-0.5 max-h-48 space-y-0.5 overflow-y-auto border-l border-[var(--border)] pl-2">
-                        {scoped.slice(0, 60).map((entry) => (
+                        {scoped.map((entry) => (
                           <button
                             key={entry.key}
                             type="button"
@@ -5013,9 +5048,9 @@ export function WorkGraphWorkspace({
                             }}
                             className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
                           >
-                            <span className="min-w-0 flex-1 truncate">{entry.title || entry.id}</span>
+                            <span className="min-w-0 flex-1 truncate">{entry.title || entry.key}</span>
                             <span className="shrink-0 font-mono text-[9px] uppercase text-[var(--muted)]">
-                              {entry.source === 'antigravity' ? 'agy' : entry.source === 'claude' ? 'cl' : 'rat'}
+                              {entry.key.includes('antigravity:') ? 'agy' : entry.key.includes('claude:') ? 'cl' : 'rat'}
                             </span>
                           </button>
                         ))}
@@ -5403,7 +5438,7 @@ export function WorkGraphWorkspace({
                 </>
               )}
             </span>
-            {repoAntiClutter.repoGhostItems.length > 0 && (
+            {repoAntiClutter.repoGhostItems.length > 0 && !unifiedLayout?.pastRows.length && (
               <div className="relative ml-1">
                 <button
                   type="button"
@@ -5816,6 +5851,8 @@ export function WorkGraphWorkspace({
                     inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null
                   }
                   onSelectArea={handleSelectDomain}
+                  openPastKey={inspectedShelvedKey}
+                  onOpenPast={openPastChat}
                 />
               </div>
             )}
@@ -6302,7 +6339,8 @@ export function WorkGraphWorkspace({
             {/* Tier 2: Dimmed "+N shelved" ghost badges anchored cleanly beside related foreground nodes */}
             {layout.nodes.map((p) => {
               const ghostItems = repoAntiClutter.ghostByNodeId[p.node.id];
-              if (!ghostItems || ghostItems.length === 0) return null;
+              // Past chats have a line of their own on this canvas
+              if (!ghostItems || ghostItems.length === 0 || unifiedLayout?.pastRows.length) return null;
               const anchorKey = `node:${p.node.id}`;
               const isOpen = openGhostAnchor === anchorKey;
               return (
@@ -7816,7 +7854,7 @@ export function WorkGraphWorkspace({
               });
               return;
             }
-            const archivedHit = repoAntiClutter.repoGhostItems.find(
+            const archivedHit = repoAntiClutter.allShelvedItems.find(
               (item) => item.entryId === nodeId || item.key === nodeId
             );
             if (archivedHit) {
@@ -7852,7 +7890,7 @@ export function WorkGraphWorkspace({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
                 <span>
-                  {inspectedShelvedItem.tier === 'deep_background' ? 'Deep archive' : 'Shelved'}
+                  {inspectedShelvedItem.node ? 'Past chat' : inspectedShelvedItem.tier === 'deep_background' ? 'Deep archive' : 'Shelved'}
                 </span>
                 <span>·</span>
                 <span className="capitalize">{inspectedShelvedItem.workStatus}</span>
@@ -7865,14 +7903,17 @@ export function WorkGraphWorkspace({
                 {inspectedShelvedItem.title}
               </h2>
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]">
-                <button
-                  type="button"
-                  data-testid="shelved-drawer-restore-btn"
-                  onClick={() => handleRestoreShelvedItem(inspectedShelvedItem)}
-                  className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
-                >
-                  Restore to canvas
-                </button>
+                {/* A chat of another app can be read here, not answered */}
+                {!inspectedShelvedItem.node?.source && (
+                  <button
+                    type="button"
+                    data-testid="shelved-drawer-restore-btn"
+                    onClick={() => handleRestoreShelvedItem(inspectedShelvedItem)}
+                    className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                  >
+                    Restore to canvas
+                  </button>
+                )}
                 {inspectedShelvedItem.workStatus !== 'done' && (
                   <button
                     type="button"
@@ -7904,13 +7945,16 @@ export function WorkGraphWorkspace({
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4 text-[13px]">
-            <div>
-              <div className="text-[11px] font-medium text-[var(--muted)]">Summary</div>
-              <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
-                {inspectedShelvedItem.summary}
-              </p>
-            </div>
+          {/* Room below: the message box floats over the end */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-48 space-y-4 text-[13px]">
+            {!inspectedShelvedItem.node && (
+              <div>
+                <div className="text-[11px] font-medium text-[var(--muted)]">Summary</div>
+                <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
+                  {inspectedShelvedItem.summary}
+                </p>
+              </div>
+            )}
 
             {inspectedShelvedItem.files.length > 0 && (
               <div>
@@ -7927,7 +7971,7 @@ export function WorkGraphWorkspace({
 
             <div className="border-t border-[var(--border)] pt-3">
               <div className="text-[11px] font-medium text-[var(--muted)]">
-                Transcript / notes preview
+                {inspectedShelvedItem.node ? 'Chat' : 'Transcript / notes preview'}
               </div>
               {(() => {
                 const fetched = loadedArchiveText[inspectedShelvedItem.key];
@@ -7946,15 +7990,16 @@ export function WorkGraphWorkspace({
                     </pre>
                   );
                 }
-                if (inspectedShelvedItem.node?.rawLog && inspectedShelvedItem.node.rawLog.length > 0) {
+                const thread = fetched?.messages?.length ? fetched.messages : inspectedShelvedItem.node?.rawLog;
+                if (thread && thread.length > 0) {
                   return (
                     <div className="mt-2 space-y-2 text-[12px]">
-                      {inspectedShelvedItem.node.rawLog.map((entry) => (
+                      {thread.map((entry) => (
                         <div key={entry.id} className="text-[var(--ink-secondary)]">
                           <span className="font-mono text-[11px] text-[var(--muted)]">
                             {entry.role === 'user' ? 'you' : entry.agent || inspectedShelvedItem.source}:{' '}
                           </span>
-                          <span className="whitespace-pre-wrap">{entry.content}</span>
+                          <MarkdownPreview content={entry.content} />
                         </div>
                       ))}
                     </div>

@@ -17,6 +17,9 @@ from rat.board import _RENAMED_REPOS, main_repo_root, resolve_moved_repo
 
 _NOISE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 _SUMMARY = "This session is being continued from a previous conversation"
+_WRITES = re.compile(rb'"name":"(?:Edit|MultiEdit|Write|NotebookEdit)"')
+_GIT_ADD = re.compile(r"\bgit add ([^&|;\n<>]+)")  # files changed by a shell command show only here
+_AGY_WRITES = {"write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 APPS = {"claude": "Claude Code", "antigravity": "Antigravity"}
 RECALL_TURNS, RECALL_CHARS = 6, 8000
@@ -36,6 +39,9 @@ class AppChat:
     title: str
     updated: float
     turns: tuple[Exchange, ...]
+    folder: str = ""  # where it ran
+    files: tuple[str, ...] = ()  # the files it wrote, as full paths
+    path: str = ""  # its transcript
 
 
 def _folders(project: Path) -> list[Path]:
@@ -50,8 +56,19 @@ def _folders(project: Path) -> list[Path]:
     return [d for d in projects.iterdir() if d.name in names or any(d.name.startswith(f"{n}--") for n in names)]
 
 
-def _read_claude(transcript: Path) -> AppChat | None:
-    title, asked = "", ""
+def _added(command: str, folder: str) -> list[str]:
+    """The files a shell command names after `git add`; not a folder or a pattern, which say too little."""
+    if moved := re.search(r"\bcd [\"']?([^\"'&|;\n]+)", command):
+        folder = str(Path(folder) / Path(moved.group(1).strip()).expanduser())
+    if "$" in folder or not any((d / ".git").exists() for d in (Path(folder), *Path(folder).parents)):
+        return []  # a guess at the folder would put the files in a repository that is not theirs
+    names = [w.strip("\"'") for found in _GIT_ADD.findall(command) for w in found.split()]
+    return [str(Path(folder) / n) for n in names if not n.startswith(("-", "$")) and "*" not in n and Path(n).suffix]
+
+
+def read_claude(transcript: Path) -> AppChat | None:
+    title, asked, folder = "", "", ""
+    files: dict[str, None] = {}
     said: list[str] = []
     turns: list[Exchange] = []
 
@@ -63,7 +80,9 @@ def _read_claude(transcript: Path) -> AppChat | None:
         for line in fh:
             if not asked and b'"turnOrigin":"sdk"' in line:
                 return None  # started by a program, such as RAT
-            if not (b'"turnOrigin":"human"' in line or (asked and b'"type":"assistant"' in line and b'"type":"text"' in line)
+            wrote = b'"type":"tool_use"' in line and (b"git add " in line or _WRITES.search(line) is not None)
+            if not (wrote or b'"turnOrigin":"human"' in line
+                    or (asked and b'"type":"assistant"' in line and b'"type":"text"' in line)
                     or b'"customTitle":' in line[:300]):
                 continue  # tool results and records of the requests are most of the file
             try:
@@ -77,15 +96,24 @@ def _read_claude(transcript: Path) -> AppChat | None:
             elif row.get("type") == "user":
                 text = _NOISE.sub("", claude_log.typed_text(row) or "").strip()
                 if text and not text.startswith(_SUMMARY):
+                    folder = folder or str(row.get("cwd") or "")
                     close()
                     asked, said = text, []
             elif row.get("type") == "assistant" and isinstance(row.get("message"), dict):
-                said += [str(b.get("text")) for b in row["message"].get("content") or []
-                         if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+                blocks = [b for b in row["message"].get("content") or [] if isinstance(b, dict)]
+                said += [str(b.get("text")) for b in blocks if b.get("type") == "text" and b.get("text")]
+                for b in blocks:
+                    if wrote and b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+                        target = b["input"].get("file_path") or b["input"].get("notebook_path")
+                        if b.get("name") in ("Edit", "MultiEdit", "Write", "NotebookEdit") and target:
+                            files[str(target)] = None
+                        elif b.get("name") == "Bash":
+                            files |= dict.fromkeys(_added(str(b["input"].get("command") or ""), str(row.get("cwd") or folder)))
     close()
     if not turns:
         return None
-    return AppChat("claude", transcript.stem[:8], title or " ".join(turns[0].prompt.split())[:60], transcript.stat().st_mtime, tuple(turns))
+    return AppChat("claude", transcript.stem[:8], title or " ".join(turns[0].prompt.split())[:60], transcript.stat().st_mtime, tuple(turns),
+                   folder, tuple(files), str(transcript))
 
 
 def _claude_chats(project: Path) -> list[AppChat]:
@@ -93,7 +121,7 @@ def _claude_chats(project: Path) -> list[AppChat]:
     for folder in _folders(project):
         for transcript in folder.glob("*.jsonl"):
             try:
-                chat = _read_claude(transcript)
+                chat = read_claude(transcript)
             except OSError:
                 continue
             if chat is not None:
@@ -105,59 +133,80 @@ def antigravity_home() -> Path:
     return Path.home() / ".gemini" / "antigravity"
 
 
-def _antigravity_titles(project: Path) -> dict[str, str]:
-    """Conversation id -> title, for the conversations whose workspace is this repository or a worktree in it."""
-    root = main_repo_root(project)
+def antigravity_titles() -> dict[str, tuple[str, list[str]]]:
+    """Conversation id -> (title, workspace folders). The runs of its command line are left out: a program started them."""
     database = antigravity_home() / "conversation_summaries.db"
     if not database.is_file():
         return {}
-    out: dict[str, str] = {}
+    out: dict[str, tuple[str, list[str]]] = {}
     try:
         db = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=1)
         try:
-            rows = db.execute("select conversation_id, title, preview, workspace_uris from conversation_summaries").fetchall()
+            columns = {row[1] for row in db.execute("pragma table_info(conversation_summaries)")}
+            app = "app_data_dir" if "app_data_dir" in columns else "''"
+            rows = db.execute(f"select conversation_id, title, preview, workspace_uris, {app} from conversation_summaries").fetchall()
         finally:
             db.close()
     except sqlite3.Error:
         return {}
-    for cid, title, preview, workspaces in rows:
+    for cid, title, preview, workspaces, app_dir in rows:
+        if app_dir == "antigravity-cli":
+            continue
         try:
             uris = json.loads(workspaces or "[]")
         except ValueError:
-            continue
-        for uri in uris if isinstance(uris, list) else []:
-            folder = resolve_moved_repo(Path(unquote(urlsplit(str(uri)).path))).resolve()  # a renamed repo is often a link
-            if folder == root or root in folder.parents:
-                out[str(cid)] = str(title or preview or "").strip()
+            uris = []
+        folders = [unquote(urlsplit(str(uri)).path) for uri in uris] if isinstance(uris, list) else []
+        out[str(cid)] = (str(title or preview or "").strip(), folders)
     return out
 
 
-def _antigravity_chats(project: Path) -> list[AppChat]:
-    out: list[AppChat] = []
-    for cid, title in _antigravity_titles(project).items():
-        transcript = antigravity_home() / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
-        turns: list[tuple[str, list[str]]] = []
+def read_antigravity(transcript: Path, title: str, folders: list[str]) -> AppChat | None:
+    turns: list[tuple[str, list[str]]] = []
+    files: dict[str, None] = {}
+    updated = transcript.stat().st_mtime
+    for line in transcript.read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
-            updated = transcript.stat().st_mtime
-            lines = transcript.read_text(encoding="utf-8", errors="replace").split("\n")
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        for call in row.get("tool_calls") or []:
+            args = call.get("args") if isinstance(call, dict) and call.get("name") in _AGY_WRITES else None
+            target = (args.get("TargetFile") or args.get("Path")) if isinstance(args, dict) else None
+            if target:
+                files[str(target).strip('"')] = None
+        content = row.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if row.get("type") == "USER_INPUT":
+            request = _REQUEST.search(content)
+            turns.append((request.group(1) if request else content.strip(), []))
+        elif row.get("type") == "PLANNER_RESPONSE" and turns:
+            turns[-1][1].append(content.strip())
+    done = tuple(Exchange(asked, said[-1] if said else "", "\n".join(said)) for asked, said in turns if asked)
+    if not done:  # a helper that Antigravity started itself has no messages from the user
+        return None
+    cid = transcript.parents[2].name
+    return AppChat("antigravity", cid[:8], title or " ".join(done[0].prompt.split())[:60], updated, done,
+                   folders[0] if folders else "", tuple(files), str(transcript))
+
+
+def _antigravity_chats(project: Path) -> list[AppChat]:
+    root = main_repo_root(project)
+    out: list[AppChat] = []
+    for cid, (title, folders) in antigravity_titles().items():
+        # a renamed repo is often a link
+        homes = [resolve_moved_repo(Path(f)).resolve() for f in folders]
+        if not any(h == root or root in h.parents for h in homes):
+            continue
+        try:
+            chat = read_antigravity(antigravity_home() / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl", title, folders)
         except OSError:
             continue  # listed, but its transcript is gone
-        for line in lines:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            content = row.get("content") if isinstance(row, dict) else None
-            if not isinstance(content, str) or not content.strip():
-                continue
-            if row.get("type") == "USER_INPUT":
-                request = _REQUEST.search(content)
-                turns.append((request.group(1) if request else content.strip(), []))
-            elif row.get("type") == "PLANNER_RESPONSE" and turns:
-                turns[-1][1].append(content.strip())
-        done = tuple(Exchange(asked, said[-1] if said else "", "\n".join(said)) for asked, said in turns if asked)
-        if done:  # a helper that Antigravity started itself has no messages from the user
-            out.append(AppChat("antigravity", cid[:8], title or " ".join(done[0].prompt.split())[:60], updated, done))
+        if chat is not None:
+            out.append(chat)
     return out
 
 

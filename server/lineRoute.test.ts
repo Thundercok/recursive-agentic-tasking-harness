@@ -32,11 +32,15 @@ test(
   { skip: !venvPython(ROOT_DIR) && 'no .venv (run uv sync)' },
   async (t) => {
     const state = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-line-'));
-    const prev = process.env.RAT_STATE_DIR;
-    process.env.RAT_STATE_DIR = state;
+    // HOME and CLAUDE_CONFIG_DIR too: the line also holds the chats of Claude Code and Antigravity on this machine
+    const own = { RAT_STATE_DIR: state, HOME: state, CLAUDE_CONFIG_DIR: state };
+    const prev = Object.keys(own).map((name) => [name, process.env[name]] as const);
+    Object.assign(process.env, own);
     t.after(() => {
-      if (prev === undefined) delete process.env.RAT_STATE_DIR;
-      else process.env.RAT_STATE_DIR = prev;
+      for (const [name, value] of prev) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       fs.rmSync(state, { recursive: true, force: true });
     });
 

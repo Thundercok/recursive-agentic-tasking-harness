@@ -30,6 +30,18 @@ export interface UnifiedDomainRegion {
   provenCount: number;
 }
 
+/** A chat that is over, from RAT or another app: one line in the area it changed. */
+export interface PastChat {
+  key: string;
+  node: WorkNode;
+}
+
+export interface PastChatRow extends PastChat {
+  x: number;
+  y: number;
+  width: number;
+}
+
 /** A manual group the user made. Expanded groups get their own box on the canvas. */
 export interface UnifiedGroupInput {
   id: string;
@@ -58,6 +70,10 @@ export interface UnifiedGraphLayout {
   domainEdges: UnifiedDomainEdge[];
   nodes: PositionedNode[];
   edges: LayoutEdge[];
+  /** Every past chat, each once. */
+  pastRows: PastChatRow[];
+  /** The box around the past chats that changed no file. */
+  loosePast: { x: number; y: number; width: number; height: number; count: number } | null;
   domainIdByWorkNodeId: Record<string, string>;
   connectedDomainsById: Record<string, ReadonlySet<string>>;
   domainEdgeIdsByDomainId: Record<string, ReadonlySet<string>>;
@@ -84,6 +100,9 @@ const SHELF_MARGIN_TOP = 44;
 const SHELF_MIN_WIDTH = 820;
 const CANVAS_PAD = 40;
 const MAX_CALM_EDGES = 9;
+export const PAST_ROW_H = 22;
+const PAST_GAP_TOP = 14; // between the cards and the past chats of one area
+const PAST_PAD_BOTTOM = 12;
 const MAX_SHARED_LINKS = 6;
 
 // Preferred architectural columns for RAT's 9 real subsystems (left-to-right flow: Surface -> Orchestration -> Execution -> Core)
@@ -201,7 +220,9 @@ function cubicMidpoint(
  */
 export function assignWorkNodesToDomains(
   workNodes: readonly WorkNode[],
-  domains: readonly CapabilityNode[]
+  domains: readonly CapabilityNode[],
+  /** Put a chat that changed no known file in some area anyway. */
+  guess = true
 ): Record<string, string> {
   const result: Record<string, string> = {};
   if (domains.length === 0 || workNodes.length === 0) return result;
@@ -321,6 +342,8 @@ export function assignWorkNodesToDomains(
     }
     if (!changed) break;
   }
+
+  if (!guess) return result;
 
   // Pass 3: fallback to 'map' (if present) or first domain so no work node is ever orphaned
   const fallbackDom = domainIdSet.has('map') ? 'map' : domains[0].id;
@@ -507,6 +530,13 @@ export function layoutStepsInBox(members: readonly WorkNode[]): InnerLayout {
   };
 }
 
+/** How many columns a list of past chats takes, next to `cardCols` columns of cards. */
+function pastColumns(count: number, cardCols: number): number {
+  return Math.min(count, Math.max(cardCols, count <= 8 ? 1 : count <= 24 ? 2 : 3));
+}
+
+const columnsWidth = (cols: number): number => cols * NODE_WIDTH + Math.max(0, cols - 1) * INNER_GAP_X;
+
 function buildSmartWorkEdgePath(
   src: PositionedNode,
   dst: PositionedNode
@@ -648,6 +678,7 @@ export function computeUnifiedGraphLayout(params: {
   domains: readonly CapabilityNode[];
   domainEdges: readonly CapabilityEdge[];
   workNodes: readonly WorkNode[];
+  pastChats?: readonly PastChat[];
   groups?: readonly UnifiedGroupInput[];
   customPositions?: Readonly<Record<string, NodePosition>>;
   userEdgeKeys?: ReadonlySet<string>;
@@ -657,14 +688,17 @@ export function computeUnifiedGraphLayout(params: {
     domains,
     domainEdges: rawDomainEdges,
     workNodes,
+    pastChats = [],
     groups = [],
     customPositions = {},
     userEdgeKeys = new Set<string>(),
     explicitCouplings = [],
   } = params;
 
-  if (domains.length === 0) {
+  if (domains.length === 0 && pastChats.length === 0) {
     return {
+      pastRows: [],
+      loosePast: null,
       regions: [],
       regionById: {},
       domainEdges: [],
@@ -706,6 +740,13 @@ export function computeUnifiedGraphLayout(params: {
     else ownByDomain.get(domId)?.push(wn);
   }
 
+  const pastArea = assignWorkNodesToDomains(pastChats.map((p) => p.node), domains, false);
+  const pastByDomain = new Map<string, PastChat[]>(domains.map((d) => [d.id, []]));
+  const loose: PastChat[] = [];
+  for (const p of [...pastChats].sort((a, b) => a.node.updatedMinutesAgo - b.node.updatedMinutesAgo)) {
+    (pastByDomain.get(pastArea[p.node.id]) ?? loose).push(p);
+  }
+
   const domainIds = new Set(domains.map((d) => d.id));
   const linkedDomains = new Set<string>();
   for (const e of rawDomainEdges) {
@@ -720,6 +761,8 @@ export function computeUnifiedGraphLayout(params: {
   interface Box {
     domain: CapabilityNode | null;
     members: WorkNode[];
+    past: PastChat[];
+    pastCols: number;
     inner: InnerLayout;
     width: number;
     height: number;
@@ -733,18 +776,28 @@ export function computeUnifiedGraphLayout(params: {
   let looseCol = 0;
   for (const d of domains) {
     const members = ownByDomain.get(d.id)!;
-    if (members.length === 0 && !linkedDomains.has(d.id)) {
+    const past = pastByDomain.get(d.id)!;
+    if (members.length === 0 && past.length === 0 && !linkedDomains.has(d.id)) {
       shelf.push(d);
       continue;
     }
     const inner = layoutStepsInBox(members);
     const hasWork = members.length > 0;
+    const pastCols = pastColumns(past.length, Math.round((inner.width + INNER_GAP_X) / (NODE_WIDTH + INNER_GAP_X)));
+    const pastHeight = Math.ceil(past.length / Math.max(1, pastCols)) * PAST_ROW_H;
     boxes.push({
       domain: d,
       members,
+      past,
+      pastCols,
       inner,
-      width: hasWork ? inner.width + AREA_PAD_X * 2 : QUIET_AREA_W,
-      height: hasWork ? AREA_HEADER_H + inner.height + AREA_PAD_BOTTOM : QUIET_AREA_H,
+      width: hasWork || past.length > 0 ? Math.max(inner.width, columnsWidth(pastCols)) + AREA_PAD_X * 2 : QUIET_AREA_W,
+      height:
+        past.length > 0
+          ? AREA_HEADER_H + inner.height + (hasWork ? PAST_GAP_TOP : 0) + pastHeight + PAST_PAD_BOTTOM
+          : hasWork
+            ? AREA_HEADER_H + inner.height + AREA_PAD_BOTTOM
+            : QUIET_AREA_H,
       // Without import data there is no left-to-right order, so working areas sit side by side.
       col: hasImports ? (colById.get(d.id) ?? 0) : looseCol++ % 3,
       rank: RAT_PREFERRED_ROW_ORDER[d.id] ?? (hasWork ? 0 : 1),
@@ -762,6 +815,8 @@ export function computeUnifiedGraphLayout(params: {
     boxes.push({
       domain: null,
       members,
+      past: [],
+      pastCols: 0,
       inner,
       width: inner.width + GROUP_PAD_X * 2,
       height: GROUP_PAD_TOP + inner.height + GROUP_PAD_BOTTOM,
@@ -785,6 +840,14 @@ export function computeUnifiedGraphLayout(params: {
   const regions: UnifiedDomainRegion[] = [];
   const regionById: Record<string, UnifiedDomainRegion> = {};
   const positionedNodes: PositionedNode[] = [];
+  const pastRows: PastChatRow[] = [];
+  const placePast = (past: readonly PastChat[], cols: number, x: number, y: number) => {
+    const perCol = Math.ceil(past.length / Math.max(1, cols)); // newest first, down each column
+    past.forEach((p, i) => {
+      const at = { x: x + Math.floor(i / perCol) * (NODE_WIDTH + INNER_GAP_X), y: y + (i % perCol) * PAST_ROW_H };
+      pastRows.push({ ...p, ...at, width: NODE_WIDTH });
+    });
+  };
 
   const workIds = new Set(workNodes.map((n) => n.id));
   const incomingWork = new Set<string>();
@@ -835,8 +898,10 @@ export function computeUnifiedGraphLayout(params: {
           cIdx,
           rIdx,
           { x, y, width: box.width, height: box.height },
-          box.members.length > 0
+          box.members.length > 0 || box.past.length > 0
         );
+        const below = box.members.length > 0 ? box.inner.height + PAST_GAP_TOP : 0;
+        placePast(box.past, box.pastCols, x + AREA_PAD_X, y + AREA_HEADER_H + below);
       }
       const padX = box.domain ? AREA_PAD_X : GROUP_PAD_X;
       const padTop = box.domain ? AREA_HEADER_H : GROUP_PAD_TOP;
@@ -882,6 +947,20 @@ export function computeUnifiedGraphLayout(params: {
         false
       );
     });
+  }
+
+  let loosePast: UnifiedGraphLayout['loosePast'] = null;
+  if (loose.length > 0) {
+    const cols = Math.min(loose.length, loose.length <= 8 ? 1 : loose.length <= 24 ? 3 : 4);
+    const below = Math.max(CANVAS_PAD - SHELF_MARGIN_TOP, ...regions.map((r) => r.y + r.height));
+    loosePast = {
+      x: CANVAS_PAD,
+      y: below + SHELF_MARGIN_TOP,
+      width: columnsWidth(cols) + AREA_PAD_X * 2,
+      height: AREA_HEADER_H + Math.ceil(loose.length / cols) * PAST_ROW_H + PAST_PAD_BOTTOM,
+      count: loose.length,
+    };
+    placePast(loose, cols, loosePast.x + AREA_PAD_X, loosePast.y + AREA_HEADER_H);
   }
 
   // Build Architectural AST Edges between domain regions
@@ -1073,7 +1152,7 @@ export function computeUnifiedGraphLayout(params: {
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const r of regions) {
+  for (const r of loosePast ? [...regions, loosePast] : regions) {
     minX = Math.min(minX, r.x);
     minY = Math.min(minY, r.y);
     maxX = Math.max(maxX, r.x + r.width);
@@ -1104,6 +1183,8 @@ export function computeUnifiedGraphLayout(params: {
     domainEdges: positionedDomainEdges,
     nodes: positionedNodes,
     edges: workEdges,
+    pastRows,
+    loosePast,
     domainIdByWorkNodeId,
     connectedDomainsById,
     domainEdgeIdsByDomainId,

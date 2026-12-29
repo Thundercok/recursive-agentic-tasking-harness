@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterable
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from rat.board import (
     main_repo_root,
     resolve_moved_repo,
 )
+from rat.app_chats import APPS
+from rat.chat_index import Card, cards
 from rat.coupling import WINDOW_HOURS, epoch
 from rat.lanes import canonical
 from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
@@ -170,9 +173,14 @@ def _merge_chats(
     by_id: dict[str, tuple[ChatMeta, Path, bool, Path | None]] = {}
 
     def keep(c: ChatMeta, chat_dir: Path, archived: bool, sdir: Path | None) -> None:
-        prev = by_id.get(c.chat_id)
-        if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
-            by_id[c.chat_id] = (c, chat_dir, archived, sdir)
+        prev, new = by_id.get(c.chat_id), (c, chat_dir, archived, sdir)
+        if prev is not None and epoch(c.updated_at) <= epoch(prev[0].updated_at):
+            prev, new = new, prev
+        by_id[c.chat_id] = new
+        if prev is not None and c.chat_id == "default":  # every folder had one: another chat, not an older copy
+            home = prev[3] or store._project_dir(prev[1])
+            uid = f"default@{home.name}"
+            by_id[uid] = (replace(prev[0], chat_id=uid), prev[1], True, home)
 
     for p in member_dirs:
         for c in store.list_chats(p, include_archived=False):
@@ -184,6 +192,19 @@ def _merge_chats(
         for c, is_arch in list_chats_in_session_dir(store, sdir):
             keep(c, main_root, is_arch, sdir)
     return by_id
+
+
+def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
+    """The chats of the other apps as jobs that are over: they are past work, like RAT's archived chats."""
+    out = []
+    for c in cards:
+        minutes = max(0, round((now - c.updated) / 60))
+        out.append({
+            "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source], "step": "you", "state": "finished",
+            "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
+            "source": c.source, "files": list(c.files[:12]),
+        })
+    return out
 
 
 def _project_line(
@@ -202,7 +223,7 @@ def _project_line(
     extra_sdirs = extra_session_dirs_for_repo(store, main_root, member_dirs) if include_all_archived else []
     by_id = _merge_chats(store, main_root, member_dirs, extra_sdirs, cutoff)
 
-    max_jobs = 80 if include_all_archived else MAX_JOBS_PER_REPO
+    max_jobs = len(by_id) if include_all_archived else MAX_JOBS_PER_REPO  # a graph of everything leaves nothing out
     ordered = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)[:max_jobs]
 
     running = {
@@ -341,6 +362,11 @@ def line(
         groups = group_projects_by_repo(raw_paths)
     fallback_root = main_repo_root(fallback) if fallback is not None else None
 
+    by_repo: dict[str, list[Card]] = {}
+    if include_all_archived:
+        for card in cards(store.cfg.state_dir):
+            by_repo.setdefault(card.repo.lower(), []).append(card)
+
     projects: list[dict] = []
     seen_names: set[str] = set()
     for main_root, member_dirs in groups.items():
@@ -357,11 +383,16 @@ def line(
             store, state, main_root, member_dirs, all_running, now,
             include_all_archived=include_all_archived,
         )
+        proj["jobs"] += _app_jobs(by_repo.get(main_root.name.lower(), []), main_root.name, now)
         if proj["counts"]["turns"] > 0 or proj["jobs"] or main_root == fallback_root or (
             include_all_archived and has_dir and (main_root / ".git").exists()
         ):
             projects.append(proj)
             seen_names.add(main_root.name.lower())
+
+    for name, left in by_repo.items():  # repositories that RAT never worked in, or that are gone
+        if name not in seen_names:
+            projects.append({"project": left[0].repo, "counts": empty_counts(), "jobs": _app_jobs(left, left[0].repo, now)})
 
     return {
         "available": True,

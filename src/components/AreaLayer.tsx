@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
-import type { UnifiedDomainRegion, UnifiedGraphLayout } from '../engine/unifiedGraph';
+import { PAST_ROW_H, type UnifiedDomainRegion, type UnifiedGraphLayout } from '../engine/unifiedGraph';
+import { formatShortAge } from '../engine/workGraph';
 
 interface AreaLayerProps {
   layout: UnifiedGraphLayout;
@@ -8,7 +9,12 @@ interface AreaLayerProps {
   /** Area of the step being read; its import lines stay visible. */
   activeAreaId: string | null;
   onSelectArea: (areaId: string) => void;
+  /** Past chat open in the side panel. */
+  openPastKey: string | null;
+  onOpenPast: (key: string) => void;
 }
+
+const APP_NAMES = { claude: 'Claude', antigravity: 'Antigravity' } as const;
 
 function workSummary(region: UnifiedDomainRegion): { text: string; tone: string } {
   if (region.needsYouCount > 0) {
@@ -30,6 +36,8 @@ export const AreaLayer = memo(function AreaLayer({
   selectedAreaId,
   activeAreaId,
   onSelectArea,
+  openPastKey,
+  onOpenPast,
 }: AreaLayerProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const focusId = hoveredId ?? selectedAreaId ?? activeAreaId;
@@ -142,6 +150,47 @@ export const AreaLayer = memo(function AreaLayer({
           </div>
         );
       })}
+
+      {layout.loosePast && (
+        <div
+          data-testid="past-no-files"
+          style={{
+            transform: `translate3d(${layout.loosePast.x}px, ${layout.loosePast.y}px, 0)`,
+            width: layout.loosePast.width,
+            height: layout.loosePast.height,
+          }}
+          className="pointer-events-none absolute top-0 left-0 flex items-start rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)] px-4 pt-2.5 text-[13px] font-medium text-[var(--ink)]"
+        >
+          No files on record
+        </div>
+      )}
+
+      {layout.pastRows.map(({ key, node, x, y, width }) => (
+        <button
+          key={key}
+          type="button"
+          data-testid={`past-${node.id}`}
+          title={`${node.title}\n${node.source ? APP_NAMES[node.source] : 'RAT'} · ${formatShortAge(node.updatedMinutesAgo)}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenPast(key);
+          }}
+          style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width, height: PAST_ROW_H }}
+          className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-2 rounded-[5px] px-1.5 text-left text-[11.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
+            openPastKey === key ? 'bg-[var(--bg-hover)] text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${node.status === 'red' ? 'bg-[var(--danger)]' : 'bg-[var(--muted)]'}`}
+          />
+          <span className="min-w-0 flex-1 truncate">{node.title}</span>
+          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+            {node.source ? `${APP_NAMES[node.source]} · ` : ''}
+            {formatShortAge(node.updatedMinutesAgo)}
+          </span>
+        </button>
+      ))}
 
       {hoveredId && focusEdges && (
         <svg width={1} height={1} className="pointer-events-none absolute top-0 left-0 overflow-visible" aria-hidden="true">

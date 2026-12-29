@@ -5,6 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from rat import claude_log
 from rat.config import WakeupConfig
 from rat.project_map import build_project_map, save_cached_brief
 from rat.store import SessionTurn, WorkspaceStore
@@ -25,7 +26,7 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
-def test_project_map_groups_subsystems_commits_and_cross_tool_chats(tmp_path: Path) -> None:
+def test_project_map_groups_subsystems_commits_and_cross_tool_chats(tmp_path: Path, monkeypatch) -> None:
     repo = (tmp_path / "trisense-demo").resolve()
     (repo / "ecp").mkdir(parents=True)
     (repo / "android").mkdir(parents=True)
@@ -48,15 +49,16 @@ def test_project_map_groups_subsystems_commits_and_cross_tool_chats(tmp_path: Pa
         chat_id="c-ecp1",
     )
 
-    claude_root = tmp_path / "claude_projects"
-    cproj = claude_root / f"-Users-me-Documents-Github-{repo.name}"
+    monkeypatch.setattr(claude_log, "claude_home", lambda: tmp_path / "claude")
+    cproj = tmp_path / "claude" / "projects" / "x"
     cproj.mkdir(parents=True)
     (cproj / "sess-android.jsonl").write_text(
-        json.dumps({"prompt": "Refactor android/MainActivity.kt Compose layout"}) + "\n",
+        json.dumps({"type": "user", "turnOrigin": "human", "cwd": str(repo),
+                    "message": {"content": "Refactor android/MainActivity.kt Compose layout"}}, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
 
-    result = build_project_map(repo, cfg=cfg, store=store, state=st, claude_root=claude_root)
+    result = build_project_map(repo, cfg=cfg, store=store, state=st)
     assert result["available"] is True
     assert result["project"] == repo.name
     assert result["head"] != ""
@@ -70,6 +72,6 @@ def test_project_map_groups_subsystems_commits_and_cross_tool_chats(tmp_path: Pa
 
     # Cached brief persists and loads cleanly on next call
     save_cached_brief(state_dir, repo, "ecp", "Done: scene graph ready.\nNext: add bench.", result["head"])
-    result2 = build_project_map(repo, cfg=cfg, store=store, state=st, claude_root=claude_root)
+    result2 = build_project_map(repo, cfg=cfg, store=store, state=st)
     by_id2 = {s["id"]: s for s in result2["subsystems"]}
     assert by_id2["ecp"]["brief"].startswith("Done: scene graph ready.")

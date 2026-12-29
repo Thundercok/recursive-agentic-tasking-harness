@@ -20,13 +20,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from rat.archive import _extract_light_title, _safe_redact, default_roots
+from rat.archive import _safe_redact
 from rat.board import (
-    _RENAMED_REPOS,
     extra_session_dirs_for_repo,
     list_chats_in_session_dir,
     repo_member_dirs,
 )
+from rat.chat_index import cards_of
 from rat.config import WakeupConfig, load_config
 from rat.coupling import epoch
 from rat.jsonio import atomic_write_json, read_json_dict
@@ -309,44 +309,16 @@ def _collect_rat_chats(
     return out
 
 
-def _collect_claude_chats(claude_root: Path, repo_name: str, limit: int = 20) -> list[tuple[SubsystemChatRef, str, list[str]]]:
-    if not claude_root.is_dir():
-        return []
-    wanted_names = {repo_name.lower()}
-    for old_name, new_name in _RENAMED_REPOS.items():
-        if new_name.lower() == repo_name.lower():
-            wanted_names.add(old_name.lower())
-
-    files: list[tuple[float, Path]] = []
-    for proj_dir in claude_root.iterdir():
-        if not proj_dir.is_dir():
-            continue
-        pname = proj_dir.name.lower()
-        if not any(f"-{w}" in pname or pname.endswith(w) for w in wanted_names):
-            continue
-        for fp in proj_dir.glob("*.jsonl"):
-            if fp.is_file():
-                try:
-                    files.append((fp.stat().st_mtime, fp))
-                except OSError:
-                    continue
-    files.sort(key=lambda t: t[0], reverse=True)
-    out: list[tuple[SubsystemChatRef, str, list[str]]] = []
-    for mtime, fp in files[:limit]:
-        rel = fp.relative_to(claude_root).as_posix()
-        title = _extract_light_title("claude", rel, fp)
-        out.append((
-            SubsystemChatRef(
-                source="claude",
-                id=fp.stem,
-                title=title[:80],
-                updated_at=mtime,
-                archive_key=f"claude:{rel}",
-            ),
-            f"{rel} {title}",
-            [],
-        ))
-    return out
+def _collect_app_chats(state_dir: Path, repo_name: str) -> list[tuple[SubsystemChatRef, str, list[str]]]:
+    """The repo's chats in Claude Code and Antigravity, with the top folders each one wrote in."""
+    return [
+        (
+            SubsystemChatRef(source=c.source, id=c.id, title=c.title[:80], updated_at=c.updated, archive_key=c.id, archived=True),
+            c.title,
+            list(dict.fromkeys(f.split("/", 1)[0] for f in c.files if "/" in f)),
+        )
+        for c in cards_of(state_dir, repo_name)
+    ]
 
 
 def build_project_map(
@@ -355,9 +327,8 @@ def build_project_map(
     cfg: WakeupConfig | None = None,
     store: WorkspaceStore | None = None,
     state: WakeupState | None = None,
-    claude_root: Path | None = None,
 ) -> dict:
-    """Build a 0-token subsystem map of `repo` combining git commits and RAT/Claude chats."""
+    """Build a 0-token subsystem map of `repo` combining git commits with the chats of RAT, Claude Code and Antigravity."""
     resolved = repo.resolve()
     eff_cfg = cfg or load_config()
     eff_store = store or WorkspaceStore(eff_cfg)
@@ -403,11 +374,10 @@ def build_project_map(
             if len(sub.commits) < 4:
                 sub.commits.append(commit)
 
-    # Collect RAT + Claude Code chats and assign them via real diff touched dirs first, then title/text keywords
-    eff_claude = claude_root if claude_root is not None else default_roots(root).claude
+    # Every chat goes to the folders it really changed, else to those its title names
     all_chats: list[tuple[SubsystemChatRef, str, list[str]]] = [
         *_collect_rat_chats(eff_store, eff_state, root, members),
-        *_collect_claude_chats(eff_claude, root.name, limit=25),
+        *_collect_app_chats(eff_cfg.state_dir, root.name),
     ]
     all_chats.sort(key=lambda pair: pair[0].updated_at, reverse=True)
 
@@ -418,11 +388,10 @@ def build_project_map(
         if not matched_subs:
             matched_subs = _match_subsystem(blob, ordered_ids)
         if not matched_subs:
-            if len(unmatched) < 16:
-                unmatched.append(chat_ref)
+            unmatched.append(chat_ref)
             continue
         for sid in matched_subs[:2]:
-            if chat_ref.archive_key not in seen_in_sub[sid] and len(subsystems_by_id[sid].chats) < 12:
+            if chat_ref.archive_key not in seen_in_sub[sid]:
                 seen_in_sub[sid].add(chat_ref.archive_key)
                 subsystems_by_id[sid].chats.append(chat_ref)
 
@@ -666,8 +635,19 @@ def _tie_commits(root: Path, file_to_node: dict[str, str], node_meta: dict[str, 
 def _tie_chats(
     store: WorkspaceStore, root: Path, members: list[Path], file_to_node: dict[str, str], node_meta: dict[str, dict],
 ) -> None:
-    """Add a chat to an area only when its own diff touched a file there."""
+    """Add a chat to an area only when it changed a file there. The chats of the other apps count like RAT's own."""
     seen_chat_in_node: dict[str, set[str]] = defaultdict(set)
+
+    def areas(files: Iterable[str]) -> set[str]:
+        tops = ((rel, Path(rel).parts[0] if Path(rel).parts else "") for rel in files)
+        return {nid for rel, top in tops if (nid := file_to_node.get(rel) or (top if top in node_meta else ""))}
+
+    def tie(files: Iterable[str], chat: dict) -> None:
+        for nid in areas(files):
+            if chat["id"] not in seen_chat_in_node[nid]:
+                seen_chat_in_node[nid].add(chat["id"])
+                node_meta[nid]["chats"].append(chat)
+
     for m in members:
         pdir = store._project_dir(m)
         sdirs = [pdir] if pdir.is_dir() else []
@@ -681,26 +661,15 @@ def _tie_chats(
                     lines, _ = tail_lines(fp, 8)
                 except OSError:
                     continue
-                touched_nodes: set[str] = set()
-                for t in _parse_turns(lines):
-                    for ln in (t.diff or "").splitlines():
-                        if ln.startswith("+++ b/"):
-                            rel = ln[6:].strip()
-                            nid = file_to_node.get(rel)
-                            if not nid and Path(rel).parts and Path(rel).parts[0] in node_meta:
-                                nid = Path(rel).parts[0]
-                            if nid:
-                                touched_nodes.add(nid)
-                for nid in touched_nodes:
-                    if meta.chat_id not in seen_chat_in_node[nid] and len(node_meta[nid]["chats"]) < 8:
-                        seen_chat_in_node[nid].add(meta.chat_id)
-                        title = (meta.title or meta.chat_id).strip()
-                        node_meta[nid]["chats"].append({
-                            "id": meta.chat_id,
-                            "title": _safe_redact(title[:72]),
-                            "archived": is_arch,
-                            "status": "needs_you" if (meta.asks and not is_arch) else ("failed" if meta.failed else "done"),
-                        })
+                written = [ln[6:].strip() for t in _parse_turns(lines) for ln in (t.diff or "").splitlines() if ln.startswith("+++ b/")]
+                tie(written, {
+                    "id": meta.chat_id,
+                    "title": _safe_redact((meta.title or meta.chat_id).strip()[:72]),
+                    "archived": is_arch,
+                    "status": "needs_you" if (meta.asks and not is_arch) else ("failed" if meta.failed else "done"),
+                })
+    for c in cards_of(store.cfg.state_dir, root.name):
+        tie(c.files, {"id": c.id, "title": c.title[:72], "archived": True, "status": "done", "source": c.source})
 
 
 def build_capability_graph(
@@ -709,7 +678,6 @@ def build_capability_graph(
     cfg: WakeupConfig | None = None,
     store: WorkspaceStore | None = None,
     state: WakeupState | None = None,
-    claude_root: Path | None = None,
 ) -> dict:
     """Build a 0-token capability-level dependency graph with real AST import edges & tied chats.
 

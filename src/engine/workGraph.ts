@@ -70,6 +70,8 @@ export interface WorkNode {
   stackedNodeIds?: string[];
   /** True when ingested from archived/shelved backend slices (?archived=1). */
   archived?: boolean;
+  /** The app the chat was held in, when that was not RAT: it can be read here, not answered. */
+  source?: 'claude' | 'antigravity';
   /** Optional canonical archive key when materialized from an external archive entry. */
   archiveKey?: string;
   updatedMinutesAgo: number;
@@ -1732,6 +1734,7 @@ function mapLineJobToWorkNode(
       agent: m.execution?.agent,
     })),
     ...(job.archived ? { archived: true } : {}),
+    ...(job.source ? { source: job.source } : {}),
     updatedMinutesAgo: job.minutes,
     createdOrder: index,
   };
@@ -1834,7 +1837,7 @@ export function buildWorkGraphWorkspace(params: {
       const nodes: WorkNode[] = lp.jobs.map((job, idx) => {
         const sMatch =
           sessionById.get(job.id) ??
-          sessionByTitle.get(job.title.trim().toLowerCase());
+          (job.source ? undefined : sessionByTitle.get(job.title.trim().toLowerCase()));
         const boardMatch = boardByTitle.get(job.title.trim().toLowerCase());
         const convMatch = conversations.find(
           (c) =>
@@ -1845,7 +1848,7 @@ export function buildWorkGraphWorkspace(params: {
         const mapped = mapLineJobToWorkNode(
           job,
           idx,
-          sMatch?.touchedFiles ?? boardMatch?.files,
+          sMatch?.touchedFiles ?? job.files ?? boardMatch?.files,
           convMatch
         );
         if (sMatch) {
@@ -2346,6 +2349,13 @@ function parseMinutesAgoFromIso(iso?: string | null, fallback = 60): number {
   return Math.max(0, diff);
 }
 
+/** The chat an archive entry is the transcript of, as the graph names it; '' for a log or a document. */
+function appChatId(entry: ArchiveEntryRecord): string {
+  if (entry.source === 'claude') return `claude:${(entry.id.split('/').pop() ?? '').replace(/\.jsonl$/, '')}`;
+  if (entry.source === 'antigravity') return `antigravity:${entry.id.split('/')[0]}`;
+  return '';
+}
+
 /**
  * Classifies a repository's WorkNodes and external archive entries into the 3 visual tiers:
  * 1. Foreground (`visibility === 'active'`, not binned)
@@ -2418,8 +2428,9 @@ export function classifyRepoAntiClutter(params: {
   // External archive entries matching this repository (excluding worknode duplicates & binned)
   const repoLower = repo.repoId.toLowerCase();
   const repoArchiveEntries: ArchiveEntryRecord[] = [];
+  const appChatIds = new Set(repo.nodes.filter((n) => n.source).map((n) => n.id));
   for (const entry of archiveEntries) {
-    if (seenKeys.has(entry.key)) continue;
+    if (seenKeys.has(entry.key) || appChatIds.has(appChatId(entry))) continue;
     const entryRepo = (stateItems[entry.key]?.repo ?? entry.repo ?? '').toLowerCase();
     if (entryRepo && entryRepo !== repoLower) continue;
     if (!entryRepo) continue;

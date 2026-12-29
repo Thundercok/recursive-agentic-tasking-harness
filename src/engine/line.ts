@@ -27,6 +27,10 @@ export interface LineJob {
   relation?: string;
   /** True when the session comes from the archived/shelved slice (?archived=1). */
   archived?: boolean;
+  /** The app the chat was held in, when that was not RAT. */
+  source?: 'claude' | 'antigravity';
+  /** The files such a chat wrote, named from the repo's top. */
+  files?: string[];
 }
 
 export interface LineProject {

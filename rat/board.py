@@ -148,6 +148,8 @@ _RENAMED_REPOS = {
     "aio-messenger-cli": "discrete-messenger",
     "rat-harness": "recursive-agentic-tasking-harness",
     "recursive-agentic-tasking": "recursive-agentic-tasking-harness",
+    "structured-multi-step-reasoning": "tool-lm",
+    "multi-step-structured-reasoning": "tool-lm",
 }
 
 
@@ -164,15 +166,22 @@ def resolve_moved_repo(p: Path) -> Path:
     return p
 
 
+def names_of_repo(main_root: Path) -> set[str]:
+    """Every name this repository has had, lower case: a rename leaves a link behind, or stands in `_RENAMED_REPOS`."""
+    names = {main_root.name.lower()}
+    if main_root.parent.is_dir():
+        names |= {p.name.lower() for p in main_root.parent.iterdir() if p.is_symlink() and p.resolve() == main_root}
+    while older := {was.lower() for was, now in _RENAMED_REPOS.items() if now.lower() in names} - names:
+        names |= older
+    return names
+
+
 def extra_session_dirs_for_repo(store: WorkspaceStore, main_root: Path, member_dirs: list[Path]) -> list[Path]:
     """Session slug folders in `store.cfg.sessions_dir` belonging to `main_root` (including pre-move/rename slugs)."""
     sroot = store.cfg.sessions_dir
     if not sroot.is_dir():
         return []
-    wanted_names = {main_root.name.lower()}
-    for old_name, new_name in _RENAMED_REPOS.items():
-        if new_name.lower() == main_root.name.lower():
-            wanted_names.add(old_name.lower())
+    wanted_names = names_of_repo(main_root)
     known_pdirs = {store._project_dir(m) for m in member_dirs}
     out: list[Path] = []
     for sdir in sorted(sroot.iterdir()):
