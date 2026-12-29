@@ -10,7 +10,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from rat.lanes import lane_name
+from rat.lanes import lane_name, quota_pool
 from rat.log import warn
 from rat.pastes import collapse
 from rat.commands import (
@@ -32,6 +32,7 @@ from rat.picker import inline_select, inline_select_async
 from rat.claude_log import learned_push, refresh_in_background
 from rat.next_action import NextAction, commit_files, commit_message, fix_prompt, read_next
 from rat.order import parse_order
+from rat.quota_screen import build_quota_report, clock_time
 from rat.rules import Rule, RulesError, add_rule
 from rat.runtime import ExecutionManager
 from rat.session import SessionConfig, SessionManager, session_key
@@ -254,7 +255,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
     )
     from rat.resource_policy import classify_task
 
-    if not ordered and not ctx.runtime.is_running(skey) and not await _lane_drift_gate(ctx):
+    if not await _lane_gates(ctx, prompt_text, ordered):
         return
 
     cfg_now = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
@@ -413,6 +414,52 @@ async def _lane_drift_gate(ctx: CommandContext) -> bool:
         _invalidate_toolbar_cache()
         print(f"{C_ACCENT}  lane ▸ {last_label}{RESET}")
     return True
+
+
+async def _lane_gates(ctx: CommandContext, prompt_text: str, ordered: bool) -> bool:
+    """The questions about the lane a message goes to. False: cancelled."""
+    running = ctx.runtime.is_running(session_key(ctx.cwd, ctx.chat_id))
+    if not ordered and not running and not await _lane_drift_gate(ctx):
+        return False
+    return await _out_of_quota_gate(ctx, prompt_text)
+
+
+async def _out_of_quota_gate(ctx: CommandContext, prompt_text: str) -> bool:
+    """Ask before sending to Claude while its usage limit is empty: it would only refuse. False: cancelled.
+
+    Only a chat pinned to Claude needs this. Routing passes over an empty lane by itself, and Antigravity's readings are
+    estimates and its lanes go on with credits."""
+    cfg = ctx.sessions.get_config(ctx.cwd, ctx.chat_id)
+    if quota_pool(cfg.agent, cfg.model) != "claude":
+        return True
+    skey = session_key(ctx.cwd, ctx.chat_id)
+    engine = ctx.engine
+    claude = next(q for q in build_quota_report(engine.store, engine.cfg) if q.pool == "claude")
+    if claude.status != "blocked":
+        ctx.dismissed_quota_chats.discard(skey)
+        return True
+    last = engine.store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
+    if skey in ctx.dismissed_quota_chats and not (last and last[-1].refused):
+        return True
+
+    ready = {r.name for r in engine.probe_runtimes() if r.available and r.healthy}
+    other = next((n for n in engine.cfg.default_order if n in ready and quota_pool(n) not in (None, "claude")), None)
+    items = [("cancel", "Keep the text, send nothing"), ("anyway", "Send to Claude anyway")]
+    if other:
+        items.insert(0, ("switch", f"Switch this chat to {other} and send"))
+    back = f" · back at {clock_time(claude.recover_in)}" if claude.recover_in is not None else ""
+    pick, _ = await inline_select_async(f"! Claude is out of turns{back}", items)
+    if pick == "switch" and other:
+        # No model: the old one belongs to Claude Code, and another lane stops at once on a name it does not know.
+        ctx.sessions.set_config(ctx.cwd, ctx.chat_id, SessionConfig(other, None, cfg.mode, cfg.effort))
+        _invalidate_toolbar_cache()
+        print(f"{C_ACCENT}  lane ▸ {other}{RESET}")
+        return True
+    if pick == "anyway":
+        ctx.dismissed_quota_chats.add(skey)
+        return True
+    ctx.sessions.set_draft(ctx.cwd, ctx.chat_id, prompt_text)
+    return False
 
 
 def _submit_steer(
