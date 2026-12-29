@@ -368,6 +368,10 @@ def snapshot_tree(workdir: Path, ignored: Sequence[str] = ()) -> str | None:
 _DIFF_ARGS = ("-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative",
               "--src-prefix=a/", "--dst-prefix=b/", "-M")
 
+# What running Python or opening a folder in Finder leaves behind: in a repository without a .gitignore it was listed as
+# the agent's change, ahead of the file the agent did change
+_NOT_WORK = (":(top)", ":(top,exclude,glob)**/__pycache__/**", ":(top,exclude,glob)**/*.pyc", ":(top,exclude,glob)**/.DS_Store")
+
 
 def diff_between(workdir: Path, before: str, after: str) -> str:
     """Unified diff of what changed between two snapshots (excludes changes that predate `before`).
@@ -375,7 +379,7 @@ def diff_between(workdir: Path, before: str, after: str) -> str:
     Binary files appear as one `Binary files ... differ` line, not base85 blobs, so the diff stays small.
     Output is capped at MAX_DIFF_BYTES so huge archives cannot exhaust memory or bloat raw run logs.
     """
-    return _git(workdir, *_DIFF_ARGS, before, after, max_bytes=MAX_DIFF_BYTES).stdout
+    return _git(workdir, *_DIFF_ARGS, before, after, "--", *_NOT_WORK, max_bytes=MAX_DIFF_BYTES).stdout
 
 
 def _drop_binary_stanzas(patch: str) -> str:

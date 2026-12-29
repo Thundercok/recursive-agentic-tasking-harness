@@ -27,6 +27,9 @@ from rat.board import (
     last_flow_in_session_dir,
     list_chats_in_session_dir,
     main_repo_root,
+    own_roots,
+    project_bases,
+    repos_in,
     resolve_moved_repo,
 )
 from rat.chat_index import Card, cards
@@ -336,6 +339,9 @@ def line(
         for q in (state.queued_messages or [])
         if q.get("project")
     )
+    roots = own_roots(store.cfg)
+    if fallback is not None and roots and main_repo_root(fallback).parent not in roots:
+        fallback = None  # RAT's own folder is not a project of somebody who keeps theirs elsewhere
     raw_paths = known_projects(state, fallback=fallback, extra=extra_dirs)
     if include_all_archived:
         resolved_paths: list[Path] = []
@@ -345,15 +351,13 @@ def line(
             if rp not in seen_resolved:
                 seen_resolved.add(rp)
                 resolved_paths.append(rp)
-        github_bases = {main_repo_root(p).parent for p in resolved_paths if p.is_dir() and main_repo_root(p).parent.name == "Github"}
-        for base in github_bases:
-            if base.is_dir():
-                for child in sorted(base.iterdir()):
-                    if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():
-                        rc = child.resolve()
-                        if rc not in seen_resolved:
-                            seen_resolved.add(rc)
-                            resolved_paths.append(rc)
+        bases = project_bases(store.cfg, resolved_paths, fallback)
+        for base in bases:
+            for child in repos_in(base):
+                rc = child.resolve()
+                if rc not in seen_resolved:
+                    seen_resolved.add(rc)
+                    resolved_paths.append(rc)
         groups = group_projects_by_repo(resolved_paths)
         known_repo_names = {root.name.lower() for root in groups}
         # Also include any session slug folder in sessions_dir that fell off recent_projects or whose repo moved/archived.
@@ -373,7 +377,7 @@ def line(
                 if any(store._project_dir(m) == sdir for members in groups.values() for m in members):
                     continue
                 found_disk: Path | None = None
-                for base in github_bases:
+                for base in bases:
                     for cand in (base / canon, base / "_archive" / canon):
                         if cand.is_dir():
                             found_disk = cand.resolve()

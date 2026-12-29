@@ -214,6 +214,9 @@ function cubicMidpoint(
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+/** The area of steps that belong to no single one: they changed no file, or files outside every area. */
+export const WHOLE_PROJECT = '_whole';
+
 /**
  * Deterministically assigns each WorkNode to its primary CapabilityNode domain
  * using touched files, sharedFile hints, capability chat links, and parent inheritance.
@@ -346,7 +349,7 @@ export function assignWorkNodesToDomains(
   if (!guess) return result;
 
   // Pass 3: fallback to 'map' (if present) or first domain so no work node is ever orphaned
-  const fallbackDom = domainIdSet.has('map') ? 'map' : domains[0].id;
+  const fallbackDom = [WHOLE_PROJECT, 'map'].find((id) => domainIdSet.has(id)) ?? domains[0].id;
   for (const wn of workNodes) {
     if (!result[wn.id]) {
       result[wn.id] = fallbackDom;
@@ -773,7 +776,6 @@ export function computeUnifiedGraphLayout(params: {
   const boxes: Box[] = [];
   const shelf: CapabilityNode[] = [];
 
-  let looseCol = 0;
   for (const d of domains) {
     const members = ownByDomain.get(d.id)!;
     const past = pastByDomain.get(d.id)!;
@@ -798,8 +800,7 @@ export function computeUnifiedGraphLayout(params: {
           : hasWork
             ? AREA_HEADER_H + inner.height + AREA_PAD_BOTTOM
             : QUIET_AREA_H,
-      // Without import data there is no left-to-right order, so working areas sit side by side.
-      col: hasImports ? (colById.get(d.id) ?? 0) : looseCol++ % 3,
+      col: colById.get(d.id) ?? 0,
       rank: RAT_PREFERRED_ROW_ORDER[d.id] ?? (hasWork ? 0 : 1),
       label: d.label,
     });
@@ -820,9 +821,17 @@ export function computeUnifiedGraphLayout(params: {
       inner,
       width: inner.width + GROUP_PAD_X * 2,
       height: GROUP_PAD_TOP + inner.height + GROUP_PAD_BOTTOM,
-      col: hasImports ? col : looseCol++ % 3,
+      col,
       rank: -1,
       label: gid,
+    });
+  }
+
+  if (!hasImports) {
+    // No left-to-right order without import data: side by side, two in a row while that is enough to fill the screen
+    const perRow = boxes.length <= 4 ? 2 : 3;
+    boxes.forEach((b, i) => {
+      b.col = i % perRow;
     });
   }
 

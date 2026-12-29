@@ -16,6 +16,7 @@ from rat.runtime import format_step_phrase
 from rat.session import session_key
 from rat.ui import _print_color_diff, render_markdown_ansi
 from rat.ui.blocks import _fit_plain
+from rat.undo_turn import last_change
 from rat.worktree import git_toplevel, snapshot_tree, undo_patch
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
@@ -369,20 +370,9 @@ def _cmd_undo(line: str, ctx: CommandContext) -> CommandResult | None:
     if root is None:
         print(f"{C_WARN}  /undo requires a git repository{RESET}")
         return CommandResult()
-    turns = store.load_turns(ctx.cwd, chat_id=ctx.chat_id, limit=1)
-    diff_txt = turns[-1].change if (turns and turns[-1].change.strip()) else ""
-    if turns and "[diff cut: whole diff in " in diff_txt:
-        import re as _re
-
-        m = _re.search(r"\[diff cut: whole diff in ([^\]]+)\]", diff_txt)
-        if m:
-            p = Path(m.group(1).strip())
-            if not p.is_file():
-                print(f"{C_WARN}  cannot undo: the raw log was cleaned{RESET}")
-                return CommandResult()
-            diff_txt = p.read_text(encoding="utf-8", errors="surrogateescape")
-    elif turns and not diff_txt and turns[-1].raw_path and not Path(turns[-1].raw_path).is_file():
-        print(f"{C_WARN}  cannot undo: the raw log was cleaned{RESET}")
+    diff_txt, why = last_change(store, ctx.cwd, ctx.chat_id)
+    if why == "the raw log was cleaned":
+        print(f"{C_WARN}  cannot undo: {why}{RESET}")
         return CommandResult()
     ok, msg = undo_patch(root, diff_txt)
     if not ok:

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CapabilityNode } from './capabilityGraph';
 import { FIRST_TASKS, areasWithWork } from './firstTask';
+import { WHOLE_PROJECT, assignWorkNodesToDomains } from './unifiedGraph';
 import type { WorkNode } from './workGraph';
 
 const area = (id: string, files: string[]): CapabilityNode => ({ id, label: id, files, chats: [] }) as unknown as CapabilityNode;
@@ -26,9 +27,11 @@ test('steps that changed no file are not said to be about some area', () => {
   assert.deepEqual(areasWithWork(AREAS, [step('talk', [])], []), []);
 });
 
-test('next to steps that do have an area, one without files still gets a place', () => {
-  const ids = areasWithWork(AREAS, [step('talk', []), step('a', ['docs/guide.md'])], []).map((d) => d.id);
-  assert.ok(ids.includes('docs') && ids.length === 2);
+test('a step that is in none of the areas stands in one for the whole project, not in a guessed one', () => {
+  const steps = [step('talk', []), step('top', ['README.md']), step('a', ['docs/guide.md'])];
+  const areas = areasWithWork(AREAS, steps, []);
+  assert.deepEqual(areas.map((d) => d.id), ['docs', WHOLE_PROJECT]);
+  assert.deepEqual(assignWorkNodesToDomains(steps, areas), { talk: WHOLE_PROJECT, top: WHOLE_PROJECT, a: 'docs' });
 });
 
 test('the first suggested task only reads, so trying it can break nothing', () => {

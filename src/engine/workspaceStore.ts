@@ -67,6 +67,8 @@ export interface ConversationMessage {
   content: string;
   createdAt: string;
   streaming?: boolean;
+  /** While streaming: what the agent did so far. */
+  steps?: string[];
   error?: string;
   reviewStatus?: 'signed';
   signedAt?: string;

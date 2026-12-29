@@ -235,4 +235,16 @@ describe('unifiedGraph engine (Architecture + Work Graph as ONE canvas)', () => 
     assertNothingOverlaps(layout);
     assert.ok(ms < 250, `${ms.toFixed(1)} ms`);
   });
+
+  it('puts a few areas two in a row, so that they can be read without zooming', () => {
+    const domains = ['a', 'b', 'c'].map(area);
+    const layout = computeUnifiedGraphLayout({
+      domains,
+      domainEdges: [],
+      workNodes: domains.map((d) => step(`s-${d.id}`, { files: [{ path: `${d.id}/a.py` }] })),
+    });
+    assertNothingOverlaps(layout);
+    assert.equal(new Set(layout.regions.map((r) => r.x)).size, 2);
+    assert.ok(layout.bounds.width < 850, `${layout.bounds.width} wide`);
+  });
 });

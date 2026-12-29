@@ -475,6 +475,56 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  // Add a folder to the projects RAT knows, wherever it is.
+  app.post('/api/rat/projects', async (req, res) => {
+    const folder: unknown = req.body?.path;
+    if (typeof folder !== 'string' || !folder.trim() || folder.length > 2000) {
+      res.status(400).json({ ok: false, error: 'Give the path of a folder.' });
+      return;
+    }
+    const script = [
+      'import json, sys',
+      'from rat.board import add_project',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'try:',
+      '    out = {"ok": True, "project": add_project(WorkspaceStore(load_config()), json.loads(sys.stdin.read())["path"])}',
+      'except ValueError as exc:',
+      '    out = {"ok": False, "error": str(exc)}',
+      'print(json.dumps(out, ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { path: folder }, 8000);
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.reason });
+      return;
+    }
+    const added = result.data as { ok: boolean };
+    res.status(added.ok ? 200 : 400).json(added);
+  });
+
+  // Undo a chat's last turn, in that chat's own project. The diff is RAT's record of the turn, never the caller's.
+  app.post('/api/rat/chat/undo', async (req, res) => {
+    const { project, chatId } = (req.body ?? {}) as { project?: unknown; chatId?: unknown };
+    if (typeof project !== 'string' || !project || typeof chatId !== 'string' || !/^[\w.@-]{1,128}$/.test(chatId)) {
+      res.status(400).json({ ok: false, files: [], message: 'project and chatId are required.' });
+      return;
+    }
+    const script = [
+      'import json, sys',
+      'from rat.config import load_config',
+      'from rat.store import WorkspaceStore',
+      'from rat.undo_turn import undo_last',
+      'inp = json.loads(sys.stdin.read())',
+      'print(json.dumps(undo_last(WorkspaceStore(load_config()), inp["project"], inp["chatId"]), ensure_ascii=False))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { project, chatId }, 20000);
+    if (!result.ok) {
+      res.status(502).json({ ok: false, files: [], message: result.reason });
+      return;
+    }
+    res.json(result.data);
+  });
+
   // Turns left per usage limit, with the refill time (rat/turns_left.py). 0 tokens.
   app.get('/api/rat/vitals', async (_req, res) => {
     const script = [

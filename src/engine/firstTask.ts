@@ -1,5 +1,5 @@
 import type { CapabilityNode } from './capabilityGraph';
-import { assignWorkNodesToDomains } from './unifiedGraph';
+import { WHOLE_PROJECT, assignWorkNodesToDomains } from './unifiedGraph';
 import type { WorkNode } from './workGraph';
 import type { CliMode } from './workGraphCli';
 
@@ -13,11 +13,13 @@ export function areasWithWork(
   pastChats: readonly WorkNode[]
 ): CapabilityNode[] {
   const used = new Set(Object.values(assignWorkNodesToDomains([...steps, ...pastChats], areas, false)));
-  // Once areas are drawn every step needs one to stand in, so the layout guesses for a step that changed no file
-  if (used.size > 0 || pastChats.length > 0) {
-    for (const id of Object.values(assignWorkNodesToDomains(steps, areas))) used.add(id);
+  const drawn = areas.filter((a) => used.has(a.id));
+  // Once areas are drawn, a step that is in none of them needs a place too, and a guessed area would be a false one
+  const homeless = Object.keys(assignWorkNodesToDomains(steps, drawn, false)).length < steps.length;
+  if (homeless && (drawn.length > 0 || pastChats.length > 0)) {
+    drawn.push({ id: WHOLE_PROJECT, label: 'Whole project', files: [], fileCount: 0, commits: [], chats: [] });
   }
-  return areas.filter((a) => used.has(a.id));
+  return drawn;
 }
 
 export interface FirstTask {

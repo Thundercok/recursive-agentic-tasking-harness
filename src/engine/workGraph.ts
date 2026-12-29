@@ -9,6 +9,7 @@ import {
   type Step,
 } from './line';
 import type { GraphBounds } from './graphLayout';
+import { WAITING_NOTE } from './repoTurn';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
 export const NODE_WIDTH = 248;
@@ -48,6 +49,8 @@ export interface RawLogEntry {
   diff?: string;
   tokens?: number | null;
   checkPassed?: boolean | null;
+  /** While its turn runs: what the agent did so far. */
+  steps?: string[];
 }
 
 export interface WorkNode {
@@ -909,6 +912,7 @@ export function formatNodeStatusLabel(node: WorkNode): string {
     case 'red':
       return node.summary.startsWith('Stopped.') ? '■ Stopped' : '✕ Failed';
     case 'running':
+      if (node.logIsCopy && node.rawLog?.at(-1)?.content === WAITING_NOTE) return '◌ Waiting';
       return `● ${RUNNING_LABELS[node.step === 'you' ? 'do' : node.step]}`;
   }
 }
@@ -2129,6 +2133,7 @@ export function buildWorkGraphWorkspace(params: {
             role: m.role,
             content: m.role === 'assistant' ? withoutNameLine(m.content) : m.content,
             agent: m.execution?.agent,
+            ...(m.streaming && m.steps ? { steps: m.steps } : {}),
           }));
           base.logIsCopy = base.id !== `conv-node-${conv.id}`;
           const isStreaming = conv.messages.some((m) => m.streaming);

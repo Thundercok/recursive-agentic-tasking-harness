@@ -13,6 +13,7 @@ from functools import cache, lru_cache, partial
 from pathlib import Path
 
 from rat.ask import parse_ask
+from rat.config import WakeupConfig
 from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edits
 from rat.lanes import canonical
 from rat.order import offers_order
@@ -114,6 +115,42 @@ def known_projects(state: WakeupState, fallback: Path | None = None,
             seen.add(rp)
             out.append(rp)
     return out
+
+
+def project_bases(cfg: WakeupConfig, known: Iterable[Path], fallback: Path | None = None) -> list[Path]:
+    """The folders whose repositories are the user's projects: those of RAT_PROJECTS_DIR, else the ones that hold a
+    project RAT knows and are called Github, and the one RAT itself was put in, unless that is the home folder."""
+    if roots := own_roots(cfg):
+        return roots
+    bases = [root.parent for p in known if p.is_dir() and (root := main_repo_root(p)).parent.name == "Github"]
+    if fallback is not None and (home := main_repo_root(fallback).parent) not in (Path.home().resolve(), Path(home.anchor)):
+        bases.append(home)
+    return list(dict.fromkeys(bases))
+
+
+def own_roots(cfg: WakeupConfig) -> list[Path]:
+    """The project folders the user set; none when they are RAT's defaults, or not there."""
+    if cfg.project_roots == WakeupConfig().project_roots:
+        return []
+    return [r.resolve() for r in cfg.project_roots if r.is_dir()]
+
+
+def repos_in(base: Path) -> list[Path]:
+    return [c for c in sorted(base.iterdir()) if c.is_dir() and not c.name.startswith(".") and (c / ".git").exists()] if base.is_dir() else []
+
+
+def add_project(store: WorkspaceStore, folder: str) -> str:
+    """Add the folder a person typed to the projects RAT knows; returns the name the web app calls it by."""
+    text = folder.strip().strip("'\"")
+    path = Path(text).expanduser()
+    if not text or not path.is_absolute():
+        raise ValueError("Give the whole path of the folder, such as ~/code/my-app.")
+    if not path.is_dir():
+        raise ValueError(f"There is no folder at {path}.")
+    if path.resolve() in (Path.home().resolve(), Path(path.anchor)):
+        raise ValueError("That is your whole home folder or disk. Pick the folder of one project.")
+    store.record_project_visit(path, store.load_state())
+    return main_repo_root(path).name
 
 
 def group_projects_by_repo(paths: Iterable[Path]) -> dict[Path, list[Path]]:
@@ -333,20 +370,11 @@ def find_project(
              for p in dict.fromkeys([state.last_project, *(state.recent_projects or [])]) if p]
     if fallback is not None:
         known.append(fallback.resolve())
-    github_bases = {main_repo_root(p).parent for p in known if p.is_dir() and main_repo_root(p).parent.name == "Github"}
     if allow_archived_slugs:
-        for base in github_bases:
-            if base.is_dir():
-                for child in sorted(base.iterdir()):
-                    if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():
-                        if child not in known:
-                            known.append(child)
-                arch_base = base / "_archive"
-                if arch_base.is_dir():
-                    for child in sorted(arch_base.iterdir()):
-                        if child.is_dir() and not child.name.startswith("."):
-                            if child not in known:
-                                known.append(child)
+        for base in project_bases(store.cfg if store is not None else WakeupConfig(), known, fallback):
+            archived = base / "_archive"
+            folders = [c for c in sorted(archived.iterdir()) if c.is_dir() and not c.name.startswith(".")] if archived.is_dir() else []
+            known.extend(c for c in [*repos_in(base), *folders] if c not in known)
     if wanted:
         raw_name = wanted.strip()
         if raw_name == INBOX_DIR.name:

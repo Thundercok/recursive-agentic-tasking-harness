@@ -175,6 +175,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     if (!isProduction) {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
+        root: ROOT_DIR, // its own folder, wherever it was started from
         server: {
           middlewareMode: true,
           hmr: false,
