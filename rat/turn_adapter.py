@@ -8,7 +8,7 @@ from typing import Callable
 from rat.adapters import AgyAdapter, get_adapter
 from rat.adapters.base import AgentResult, Budget
 from rat.config import WakeupConfig
-from rat.models import default_effort_for_model
+from rat.models import default_effort_for_model, runs_on
 from rat.turn_budget import claude_default_effort, claude_default_model
 
 _CLAUDE = ("claude", "claude_code")
@@ -19,6 +19,8 @@ def resolve_model_effort(
     cfg: WakeupConfig, agent: str, model: str | None, effort: str | None, cheap_agy_model: Callable[[], str],
     task_tier: str | None = None,
 ) -> tuple[str | None, str | None]:
+    if model and not runs_on(agent, model):  # the turn was moved here from another lane, and its model came along
+        model = None
     eff_model = model or (cfg.local_model if agent == "ollama" else (cheap_agy_model() if agent == "agy-cheap" else None))
     tier = (task_tier or "").strip().lower()
     if not eff_model and agent in _CLAUDE:
