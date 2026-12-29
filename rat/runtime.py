@@ -548,7 +548,7 @@ class ExecutionManager:
             for cid, link in links.items():
                 if children.by_agent(link) and link["status"] == "running" and children.is_mine(link):
                     self._note_lost(project, cid, link)
-            for cid, link in links.items():
+            for link in links.values():
                 if children.by_agent(link) and link["status"] in children.SETTLED and not link.get("noted"):
                     link["noted"] = True
                     self._note_child(project, link, link["status"])
