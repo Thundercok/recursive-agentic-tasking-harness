@@ -140,7 +140,7 @@ export class HexScene {
   destroy(): void {
     cancelAnimationFrame(this.frame);
     this.off.forEach((f) => f());
-    this.svg.replaceChildren();
+    this.svg.querySelectorAll(':scope > g').forEach((g) => g.remove()); // not the <defs>: the light is in there
   }
 
   setRoom(room: Room): void {
@@ -385,17 +385,11 @@ export class HexScene {
   private drawCell(g: SVGElement, n: HexNode, x: number, y: number, r: number, working: boolean): void {
     const [fill, opacity] = paint(n);
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
-    const high = (hot || working ? 3 : 1.6) * (r / HEX);
     const top = r === HEX ? TOP : hexPath(r - 1);
     if (hot || working) g.append(el('circle', { cx: x, cy: y, r: r * 2.1, fill: 'url(#hex-glow)' }));
     const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` });
-    // An opaque base first, so that a dim hexagon still hides the land and the side of the one behind it
-    cell.append(
-      el('path', { d: top, transform: `translate(0 ${high})`, class: 'hex-base' }),
-      el('path', { d: top, transform: `translate(0 ${high})`, fill, 'fill-opacity': opacity * 0.42 }),
-      el('path', { d: top, class: 'hex-base' }),
-      el('path', { d: top, fill, 'fill-opacity': opacity, class: 'hex-top' })
-    );
+    // Nothing dark below it: that would cover the light of the ones beside it
+    cell.append(el('path', { d: top, fill, 'fill-opacity': opacity, class: 'hex-top' }));
     const minis = Math.min(7, n.inside);
     if (minis > 0) {
       const q = r * 0.235;
@@ -410,7 +404,7 @@ export class HexScene {
     const n = b.node;
     const center = n.id === this.focus;
     const g = el('g', { 'data-hex': n.id, class: 'hex-box' });
-    if (center) this.drawCell(g, { ...n, at: n.kind === 'root' ? Date.now() / 1000 : n.at }, b.x, b.y, 20, isWorking(n));
+    if (center) this.drawCell(g, { ...n, at: n.kind === 'root' ? Date.now() / 1000 : n.at }, b.x, b.y, 19, isWorking(n));
     else {
       if (!b.hub) g.append(el('rect', { class: `hex-hit${n.id === this.picked ? ' on' : ''}`, x: b.box.left, y: b.box.top, width: b.box.width, height: b.box.height, rx: 10 }));
       else g.append(el('rect', { class: 'hex-hit', x: b.box.left, y: b.box.top, width: b.box.width, height: b.box.height, rx: 10 }));

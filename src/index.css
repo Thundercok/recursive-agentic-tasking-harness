@@ -204,11 +204,10 @@ button:active:not(:disabled) {
 .hex-link.chat { stroke: var(--ink-secondary); stroke-dasharray: 2 5; stroke-linecap: round; }
 .hex-link.working { stroke: var(--ink); stroke-dasharray: 2 6; stroke-linecap: round; }
 .hex-unit { fill: var(--ink); pointer-events: none; }
-.hex-base { fill: color-mix(in srgb, var(--bg), #000 25%); }
 .hex-box { cursor: pointer; }
 .hex-box.lit .hex-top { stroke: var(--ink); stroke-width: .9; }
 .hex-mini { fill: var(--accent); fill-opacity: .55; pointer-events: none; }
-.hex-mini.dark { fill: #000; fill-opacity: .38; }
+.hex-mini.dark { fill: #5B2716; fill-opacity: .62; }
 .hex-loop path { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke: var(--ok); }
 .hex-loop .bad { stroke: var(--danger); }
 .hex-loop .now { stroke: var(--ink); }

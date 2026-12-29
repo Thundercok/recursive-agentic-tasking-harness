@@ -135,7 +135,7 @@ export function HexMap({ project, version, chats, sentFrom, pickedChatId, room, 
       <svg ref={svgRef} className="absolute inset-0 h-full w-full touch-none" role="img" aria-label={`Map of ${project}`}>
         <defs>
           <radialGradient id="hex-glow">
-            <stop offset="0" stopColor="var(--accent)" stopOpacity=".34" />
+            <stop offset="0" stopColor="color-mix(in srgb, var(--accent), #FFC08F 40%)" stopOpacity=".30" />
             <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
           </radialGradient>
         </defs>
