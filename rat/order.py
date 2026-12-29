@@ -156,6 +156,17 @@ def goal_of(turns: Sequence[SessionTurn]) -> str:
 
 # ── what RAT sends ──────────────────────────────────────────────────────────
 
+def size_of(prompt: str, turns: Sequence[SessionTurn]) -> str:
+    """The tier of the work a prompt stands for. "Continue" or "làm đi" is as big as the request it goes on with: sized
+    by its own words, the second half of a big task got a small task's cap and was cut again."""
+    from rat.resource_policy import classify_task
+
+    text = prompt.strip()
+    if text and (_is_rats_own(text) or _norm(text).rstrip(".!") in _GO_AHEADS):
+        text = goal_of(turns) or text
+    return classify_task(text).tier if text else "routine"
+
+
 def order_text(goal: str, order: Order) -> str:
     text = (
         f"You have an order. Goal: {goal}. It is finished when: {order.finish}.\n"

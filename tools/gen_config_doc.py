@@ -74,7 +74,7 @@ WHAT = {
     "RAT_CLAUDE_STREAM_INPUT": "`0` stops sending a message you type during a Claude turn into that running turn.",
     "RAT_TURN_TOKEN_CAP": "Safety stop: tokens one turn may use (default 200k/500k/1M by task size; `0` disables). "
                           "Enforced on agy turns.",
-    "RAT_MAX_MODEL_CALLS": "Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). "
+    "RAT_MAX_MODEL_CALLS": "Safety stop: model calls one turn may make (default 10/16/28 by task size, 15/16/32 on the ladder; `0` disables). "
                            "Enforced on agy turns.",
     "RAT_CONTEXT_POLICY": "`0` stops rat from starting a fresh agent conversation when resuming the old one would "
                           "cost more (idle cache, bloated thread).",

@@ -101,7 +101,8 @@ def build_exec_kwargs(
         kw["on_route"] = on_route
     if ladder_plan is not None:
         kw["budget"] = Budget(
-            max_steps=10, max_seconds=default_timeout,
+            max_steps=10,
+            max_seconds=default_timeout * (2 if ladder_plan.tier == "complex" else 1),  # its calls take about 8 s each
             turn_token_cap=ladder_plan.cap_tokens, max_model_calls=ladder_plan.max_model_calls,
         )
     return kw

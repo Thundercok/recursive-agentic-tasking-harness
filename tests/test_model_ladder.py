@@ -327,7 +327,7 @@ def test_engine_routes_by_rung_and_caps_the_turn(tmp_path: Path, monkeypatch) ->
     eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini")
     first = calls[-1]
     assert (first["agent"], first["model"]) == ("agy-gemini", "gemini-4-neon-medium")  # the default ceiling
-    assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 15
+    assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 32
     assert first["call_meta"]["route_reason"].startswith("ladder neon-medium")
     assert ml.escalate_instruction() not in first["prompt"]  # at the ceiling there is nowhere to climb
     ml.save_ladder(eng.store, work, "c", replace(ON, ceiling=2))

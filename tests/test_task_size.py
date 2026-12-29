@@ -1,0 +1,42 @@
+"""A follow-up message has the size of the task it goes on with, and a big task is not cut after 15 model calls."""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+from rat import model_ladder as ml
+from rat.config import WakeupConfig
+from rat.order import size_of
+from rat.resource_policy import classify_task
+from rat.store import SessionTurn, WorkspaceStore
+
+BIG = "Refactor the verifier across all modules, migrate the callers and debug the race condition in the runtime"
+
+
+def _turn(prompt: str) -> SessionTurn:
+    return SessionTurn.make("claude_code", prompt, "Working on it.", "rejected")
+
+
+def test_a_follow_up_keeps_the_size_of_its_task() -> None:
+    assert classify_task(BIG).tier == "complex" and classify_task(ml.CONTINUE_PROMPT).tier != "complex"
+    for follow_up in (ml.CONTINUE_PROMPT, "làm đi", "OK", "continue"):
+        assert size_of(follow_up, [_turn(BIG)]) == "complex"
+    assert size_of(ml.CONTINUE_PROMPT, [_turn(BIG), _turn(ml.CONTINUE_PROMPT)]) == "complex"
+
+
+def test_a_new_request_has_its_own_size() -> None:
+    assert size_of("fix the typo in README", [_turn(BIG)]) == classify_task("fix the typo in README").tier
+    assert size_of("continue", []) == classify_task("continue").tier
+    assert size_of("", [_turn(BIG)]) == "routine"
+
+
+def test_the_call_cap_goes_by_size_unless_the_user_set_one(tmp_path) -> None:
+    on = ml.LadderSettings(enabled=True)
+    assert [ml.plan_turn(on, t, "claude").max_model_calls for t in ml.TIERS] == [15, 16, 32]
+    assert ml.plan_turn(replace(on, max_model_calls=9), "complex", "claude").max_model_calls == 9
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path))
+    fp = ml.save_ladder(store, tmp_path, "c", replace(on, max_model_calls=20))
+    assert ml.load_ladder(store, tmp_path, "c").max_model_calls == 20
+    fp.write_text(json.dumps({"enabled": True, "max_model_calls": 15}), encoding="utf-8")  # saved with the old default
+    assert ml.load_ladder(store, tmp_path, "c").max_model_calls is None
+    assert "15/16/32" in ml.format_settings(on)

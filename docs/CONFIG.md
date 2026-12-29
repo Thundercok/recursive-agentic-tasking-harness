@@ -43,7 +43,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
 | `RAT_LOOP_LIMIT` |  | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
-| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 20/40/60 by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
+| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 10/16/28 by task size, 15/16/32 on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |

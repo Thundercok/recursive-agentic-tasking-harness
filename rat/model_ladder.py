@@ -58,7 +58,10 @@ LANE_LADDERS: dict[str, tuple[Rung, ...]] = {
 }
 TIER_RUNG: dict[str, int] = {"light": 0, "routine": 1, "complex": 2}
 DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 120_000, "complex": 300_000}
-DEFAULT_MAX_MODEL_CALLS = 15
+# By tier, as for turns without a ladder. It was 15 for every size, and from 23 to 28 December that cut 10 of 13 big
+# Claude tasks in the middle; they needed 17 to 31 calls.
+DEFAULT_MODEL_CALLS: dict[str, int] = {"light": 15, "routine": 16, "complex": 32}
+OLD_MAX_MODEL_CALLS = 15  # what chats saved before that hold without the user having chosen it
 DEFAULT_CEILING = 1  # sonnet / neon-medium / sonnet-medium: opus-class rungs only when the chat raises the ceiling
 TOP = max(len(r) for r in LANE_LADDERS.values()) - 1
 ESCALATED_MARK = "[Escalated from "
@@ -81,7 +84,7 @@ class LadderSettings:
     profile: Profile = "big"
     ceiling: int = DEFAULT_CEILING
     caps: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_CAPS))
-    max_model_calls: int = DEFAULT_MAX_MODEL_CALLS
+    max_model_calls: int | None = None      # None: by tier (DEFAULT_MODEL_CALLS)
     kept_rung: int | None = None            # the rung an earlier climb reached; the chat's floor until the topic changes
 
 
@@ -184,7 +187,7 @@ def plan_turn(
     cap = max(int(caps.get(t, DEFAULT_CAPS.get(t, 120_000))) for t in (tier, rung_tier))
     return LadderPlan(
         tier=tier, rung=rung, ceiling=ceiling, lane=rungs[rung].lane, model=rungs[rung].model,
-        cap_tokens=cap, max_model_calls=max(1, int(settings.max_model_calls)),
+        cap_tokens=cap, max_model_calls=settings.max_model_calls or DEFAULT_MODEL_CALLS[tier],
         reason=f"ladder {rungs[rung].label}: {reason}",
     )
 
@@ -320,7 +323,7 @@ def load_ladder(store, project_dir: Path, chat_id: str = "default") -> LadderSet
         profile=prof if prof in ("big", "small") else "big",
         ceiling=ceiling,
         caps=caps,
-        max_model_calls=calls if isinstance(calls, int) and calls > 0 else DEFAULT_MAX_MODEL_CALLS,
+        max_model_calls=calls if isinstance(calls, int) and calls > 0 and calls != OLD_MAX_MODEL_CALLS else None,
         kept_rung=_clamp(kept) if isinstance(kept, int) else None,
     )
 
@@ -358,4 +361,5 @@ def format_settings(s: LadderSettings, lane: str | None = None, model: str | Non
     caps = " · ".join(f"{t} {s.caps.get(t, 0) // 1000}k" for t in TIERS)
     kept = f" · kept on {rung_label(lane, s.kept_rung)}" if s.kept_rung is not None and pin is None else ""
     shown = f"{shown} · climbs without asking" if pin is None else f"{rungs[pin].label} (pinned)"
-    return f"ladder {s.profile}: {shown} · turn caps {caps} · ≤{s.max_model_calls} model calls{kept}"
+    calls = s.max_model_calls or "/".join(str(DEFAULT_MODEL_CALLS[t]) for t in TIERS)
+    return f"ladder {s.profile}: {shown} · turn caps {caps} · ≤{calls} model calls{kept}"

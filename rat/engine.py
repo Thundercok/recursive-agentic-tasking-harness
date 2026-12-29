@@ -31,6 +31,7 @@ from rat.learned_router import LearnedRouter
 from rat.routing_log import append_turn
 from rat.lanes import canonical
 from rat import model_ladder
+from rat.order import size_of
 from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, score_candidate
 from rat.log import warn
 from rat.prompt_cache import (
@@ -331,7 +332,7 @@ class WakeupEngine:
                 bypass_tiers = set()
         plan = model_ladder.plan_turn(
             settings,
-            classify_task(prompt).tier if prompt else "routine",
+            size_of(prompt, list(recent_turns or ())),
             pinned_agent,
             model,
             bypass_tiers=bypass_tiers,
