@@ -44,7 +44,7 @@ def test_bare_arg_commands_print_usage_not_a_prompt(ctx: CommandContext, capsys)
 
 def test_unknown_lines_are_prompts(ctx: CommandContext) -> None:
     assert dispatch_command("fix the login bug", ctx).handled is False
-    assert dispatch_command("/nosuchcommand", ctx).handled is False
+    assert dispatch_command("/nosuchcommand in the login page", ctx).handled is False
 
 
 @pytest.mark.parametrize("mode", ["build", "plan", "architect", "ask"])
