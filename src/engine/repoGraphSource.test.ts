@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { RepoGraphPayload } from './hexMap';
-import { createRepoGraphSource } from './repoGraphSource';
+import { createRepoGraphSource, shownGraph } from './repoGraphSource';
 
 const graph = (about: string): RepoGraphPayload => ({
   available: true,
@@ -53,4 +53,28 @@ test('projects do not wait for each other', () => {
   source.refresh('a');
   source.refresh('b');
   assert.deepEqual(asked.map((a) => a.project), ['a', 'b']);
+});
+
+test('a read that fails says so, keeps the last map, and can be tried again', async () => {
+  const { asked, read } = server();
+  const source = createRepoGraphSource(read);
+  source.refresh('app');
+  await asked[0].fail();
+  assert.deepEqual(source.state('app'), { graph: null, failed: true });
+  source.refresh('app');
+  await asked[1].answer(graph('good'));
+  assert.equal(source.state('app').failed, false);
+  source.refresh('app');
+  await asked[2].answer(null); // the server answered with an error
+  assert.equal(source.state('app').failed, true);
+  assert.equal(source.state('app').graph?.about, 'good');
+});
+
+test('a real project is never drawn from made-up data', () => {
+  const sample = () => graph('made up');
+  assert.equal(shownGraph({ graph: null, failed: true }, true, sample), null);
+  assert.equal(shownGraph({ graph: null, failed: false }, true, sample), null);
+  assert.equal(shownGraph({ graph: { available: false }, failed: false }, true, sample), null);
+  assert.equal(shownGraph({ graph: graph('real'), failed: true }, true, sample)?.about, 'real');
+  assert.equal(shownGraph({ graph: null, failed: false }, false, sample)?.about, 'made up');
 });

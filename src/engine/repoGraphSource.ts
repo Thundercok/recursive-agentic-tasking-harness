@@ -2,10 +2,21 @@ import { apiFetch } from './apiToken';
 import type { RepoGraphPayload } from './hexMap';
 
 export interface RepoGraphState {
+  /** The last map that was read; null until there is one. */
   graph: RepoGraphPayload | null;
+  /** The last read did not work, so what is shown may be old. */
+  failed: boolean;
 }
 
-const EMPTY: RepoGraphState = { graph: null };
+export const usable = (graph: RepoGraphPayload | null): boolean => Boolean(graph?.available && graph.parts?.some((p) => p.files.length > 0));
+
+/** What to draw. The sample is for looking at the app without a server; a real project is drawn from its files or not at all. */
+export function shownGraph(state: RepoGraphState, live: boolean, sample: () => RepoGraphPayload | null): RepoGraphPayload | null {
+  if (!live) return sample();
+  return usable(state.graph) ? state.graph : null;
+}
+
+const EMPTY: RepoGraphState = { graph: null, failed: false };
 
 /**
  * The map data of every project, read once at a time. A read takes seconds, and the chat list changes more often than
@@ -16,8 +27,9 @@ export function createRepoGraphSource(read: (project: string) => Promise<RepoGra
   const watchers = new Map<string, Set<() => void>>();
   const reading = new Map<string, { again: boolean }>();
 
-  const set = (project: string, state: RepoGraphState) => {
-    states.set(project, state);
+  const state = (project: string): RepoGraphState => states.get(project) ?? EMPTY;
+  const set = (project: string, next: RepoGraphState) => {
+    states.set(project, next);
     watchers.get(project)?.forEach((tell) => tell());
   };
 
@@ -29,11 +41,12 @@ export function createRepoGraphSource(read: (project: string) => Promise<RepoGra
     }
     const turn = { again: false };
     reading.set(project, turn);
+    if (state(project).failed) set(project, { ...state(project), failed: false }); // trying again: say so
     void read(project)
       .then((graph) => {
-        if (graph) set(project, { graph });
+        set(project, graph ? { graph, failed: false } : { ...state(project), failed: true });
       })
-      .catch(() => {})
+      .catch(() => set(project, { ...state(project), failed: true }))
       .finally(() => {
         reading.delete(project);
         if (turn.again) refresh(project);
@@ -42,7 +55,7 @@ export function createRepoGraphSource(read: (project: string) => Promise<RepoGra
 
   return {
     refresh,
-    state: (project: string): RepoGraphState => states.get(project) ?? EMPTY,
+    state,
     watch(project: string, tell: () => void): () => void {
       const all = watchers.get(project) ?? new Set();
       watchers.set(project, all.add(tell));

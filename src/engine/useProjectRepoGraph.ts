@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { apiFetch } from './apiToken';
 import type { RepoGraphPayload } from './hexMap';
-import { repoGraphs } from './repoGraphSource';
+import { repoGraphs, shownGraph, usable, type RepoGraphState } from './repoGraphSource';
 import { getSampleRepoGraph } from './sampleRepoGraph';
 import type { WorkNode } from './workGraph';
 
@@ -18,7 +18,13 @@ export interface UseProjectRepoGraphOptions {
   onReady?: (ready: boolean) => void;
 }
 
-const usable = (graph: RepoGraphPayload | null): boolean => Boolean(graph?.available && graph.parts?.some((p) => p.files.length > 0));
+/** How reading a project's files goes, for saying so where the map would be. */
+export function useRepoGraphState(project: string): RepoGraphState {
+  return useSyncExternalStore(
+    useCallback((tell) => repoGraphs.watch(project, tell), [project]),
+    () => repoGraphs.state(project)
+  );
+}
 
 export function useProjectRepoGraph({
   project,
@@ -31,19 +37,13 @@ export function useProjectRepoGraph({
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
 
-  const live = useSyncExternalStore(
-    useCallback((tell) => repoGraphs.watch(project, tell), [project]),
-    () => repoGraphs.state(project)
-  );
+  const live = useRepoGraphState(project);
   useEffect(() => {
     if (liveAvailable) repoGraphs.refresh(project);
   }, [liveAvailable, project, version]);
 
-  const sample = useMemo(
-    () => (liveAvailable && (!live.graph || usable(live.graph)) ? null : getSampleRepoGraph(project, chats)),
-    [chats, live.graph, liveAvailable, project]
-  );
-  const graph = liveAvailable && usable(live.graph) ? live.graph : sample;
+  const sample = useMemo(() => (liveAvailable ? null : getSampleRepoGraph(project, chats)), [chats, liveAvailable, project]);
+  const graph = shownGraph(live, liveAvailable, () => sample);
 
   const answered = !liveAvailable || live.graph !== null;
   useEffect(() => {
