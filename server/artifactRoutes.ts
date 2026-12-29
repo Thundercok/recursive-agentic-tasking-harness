@@ -24,6 +24,12 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const BLOCKED_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.npmrc']);
 const BLOCKED_BASENAMES = new Set(['.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519']);
 
+/** Keys and passwords are not shown, not even from a folder that may be read. */
+function isSecretPath(file: string): boolean {
+  const name = path.basename(file).toLowerCase();
+  return BLOCKED_BASENAMES.has(name) || name.startsWith('.env.') || file.split(path.sep).some((part) => BLOCKED_SEGMENTS.has(part.toLowerCase()));
+}
+
 export interface PathGuardResult {
   ok: true;
   resolvedPath: string;
@@ -67,7 +73,6 @@ export function defaultAllowedArtifactRoots(project = ''): string[] {
   add(ROOT_DIR);
   add(path.join(ratStateDir(), 'attachments'));
   add(projectFolder('_inbox'));
-  add(path.join(os.homedir(), '.rat'));
   add(path.join(os.tmpdir(), 'rat-uploads'));
   if (process.env.RAT_PROJECTS_ROOT) add(process.env.RAT_PROJECTS_ROOT);
   return [...roots];
@@ -117,16 +122,8 @@ export function resolveAllowedArtifactPath(
     return { ok: false, status: 403, error: 'Path is outside the allowed workspace directories.' };
   }
 
-  // Reject sensitive filenames & secret directories even inside workspace
-  const segments = candidate.split(path.sep);
-  const baseName = path.basename(candidate).toLowerCase();
-  if (
-    BLOCKED_BASENAMES.has(baseName) ||
-    baseName.startsWith('.env.') ||
-    segments.some((seg) => BLOCKED_SEGMENTS.has(seg.toLowerCase()))
-  ) {
-    return { ok: false, status: 403, error: 'Access to sensitive credential files is blocked.' };
-  }
+  const secret = { ok: false, status: 403, error: 'Access to sensitive credential files is blocked.' } as const;
+  if (isSecretPath(candidate)) return secret;
 
   // If the file exists on disk, also verify its realpath does not escape via symlink
   if (fs.existsSync(candidate)) {
@@ -139,6 +136,7 @@ export function resolveAllowedArtifactPath(
     if (!isInsideRoots(real)) {
       return { ok: false, status: 403, error: 'Symlink target escapes allowed workspace directories.' };
     }
+    if (isSecretPath(real)) return secret; // a link can have any name: what counts is the file behind it
     return { ok: true, resolvedPath: real };
   }
 
@@ -323,8 +321,11 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
   };
 }
 
-function sanitizeDownloadFilename(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140) || 'artifact';
+/** The name twice: plain letters for old programs, and the real one, with its accents, for every browser of today. */
+export function attachmentHeader(name: string): string {
+  const plain = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140) || 'artifact';
+  const real = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${plain}"; filename*=UTF-8''${real}`;
 }
 
 export function registerArtifactRoutes(
@@ -567,8 +568,7 @@ export function registerArtifactRoutes(
       res.status(413).json({ ok: false, error: 'File exceeds download limit.' });
       return;
     }
-    const safeName = sanitizeDownloadFilename(path.basename(guard.resolvedPath));
-    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('Content-Disposition', attachmentHeader(path.basename(guard.resolvedPath)));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(guard.resolvedPath);
   });
