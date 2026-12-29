@@ -218,9 +218,9 @@ def prepare_turn_context(
     if glob_instructions:
         proj_instructions = f"{glob_instructions}\n\n{proj_instructions}".strip()
     if not lean and mode == "build":
-        from rat import children, jobs
+        from rat import across, jobs
         # How to hand off a long command and parts of the job; empty outside a chat turn.
-        hint = "\n\n".join(filter(None, (jobs.prompt_hint(), children.prompt_hint(store, workdir, chat_id))))
+        hint = "\n\n".join(filter(None, (jobs.prompt_hint(), across.prompt_hint(store, workdir, chat_id))))
         if hint:
             proj_instructions = f"{proj_instructions.strip()}\n\n{hint}" if proj_instructions.strip() else hint
     dedup_history_saved = 0

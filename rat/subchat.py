@@ -93,7 +93,7 @@ def profile_for(store, project_dir: Path, chat_id: str) -> ChatProfile:
     if link and link.get("kind") == "brainstorm":
         return brainstorm_profile()
     # A home chat lives as long as its project: it is kept short, or it becomes the one giant chat
-    return sub_profile() if is_home(chat_id) or (link and link.get("parent")) else parent_profile()
+    return sub_profile() if is_home(chat_id) or (link and (link.get("parent") or link.get("above"))) else parent_profile()
 
 
 def create_subchat(store, project_dir: Path, parent_id: str, task: str) -> str:

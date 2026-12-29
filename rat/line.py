@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
@@ -24,6 +24,7 @@ from rat.board import (
     board,
     extra_session_dirs_for_repo,
     find_project,
+    job_copies,
     group_projects_by_repo,
     known_projects,
     last_flow_in_session_dir,
@@ -178,10 +179,12 @@ def _finished_note(c: ChatMeta, flow: dict, minutes: int) -> str:
     return _format_elapsed(minutes)
 
 
-def _add_family(job: dict, links: dict[str, dict]) -> None:
+def _add_family(job: dict, links: dict[str, dict], above_links: Callable[[Path], dict[str, dict]]) -> None:
     """Which chat opened this one, and what a chat that is not working now waits for (rat.children)."""
     link = links.get(job["id"]) or {}
-    if link.get("parent"):
+    if link.get("above"):  # opened from Projects, where it is written how it stands
+        link = above_links(Path(link["above"])).get(job["id"]) or {}
+    elif link.get("parent"):
         job["openedBy"] = str(link["parent"])
     if job["state"] != "finished":
         return
@@ -319,7 +322,7 @@ def _project_line(
         if question:
             job["question"] = question
         if raw_sdir is None:
-            _add_family(job, links_of(chat_dir))
+            _add_family(job, links_of(chat_dir), links_of)
         if is_arch:
             job["archived"] = True
         jobs.append(job)
@@ -436,6 +439,7 @@ def line(
     for main_root, member_dirs in groups.items():
         if main_root.name.lower() in seen_names:
             continue
+        member_dirs += [p for p in job_copies(main_root) if p not in member_dirs]
         has_dir = main_root.is_dir() or any(p.is_dir() for p in member_dirs)
         has_saved_sessions = include_all_archived and (
             any(store._project_dir(p).is_dir() for p in member_dirs)

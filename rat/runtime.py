@@ -528,15 +528,18 @@ class ExecutionManager:
         with self._lock:
             if self._draining:
                 return
-        files = self.engine.cfg.sessions_dir.glob("*/_subchats.json")
-        for fp in files if only is None else [self.engine.store._project_dir(only) / "_subchats.json"]:
+        from rat.children import with_copies
+
+        store = self.engine.store
+        for fp in (self.engine.cfg.sessions_dir.glob("*/_subchats.json") if only is None
+                   else [store._project_dir(p) / "_subchats.json" for p in with_copies(store, only)]):
             try:
                 self._run_children_of(fp)
             except Exception:
                 warn("runtime: smaller chats of %s not run", fp.parent.name)
 
     def _run_children_of(self, links_file: Path) -> None:
-        from rat import children, subchat
+        from rat import across, children, subchat
 
         store = self.engine.store
         links = read_json_dict(links_file)
@@ -549,12 +552,14 @@ class ExecutionManager:
             children.skip_over_cap(store, project, links)
             for cid, link in links.items():
                 if children.by_agent(link) and link["status"] == "running" and children.is_mine(link):
-                    self._note_lost(project, cid, link)
+                    self._note_lost(children.folder_of(project, link), cid, link)
             for link in links.values():
                 if children.by_agent(link) and link["status"] in children.SETTLED and not link.get("noted"):
                     link["noted"] = True
+                    if link.get("in"):
+                        across.commit_done(link)
                     self._note_child(project, link, link["status"])
-            wake = {p: children.wake_message(links, p) for p in children.finished_parents(links)
+            wake = {p: children.wake_message(links, p, across.wake_note(links, p)) for p in children.finished_parents(links)
                     if not self.is_running(session_key(project, p))}
             for parent in wake:
                 for link in links.values():
@@ -562,17 +567,20 @@ class ExecutionManager:
                         link["told"] = True
                 if children.by_agent(links.get(parent)):
                     links[parent]["status"] = "running"
-            child = None if wake or self.running_in(project) else children.next_waiting(links)
+            places = {project, *(children.folder_of(project, link) for link in links.values())}
+            child = None if wake or any(self.running_in(p) for p in places) else children.next_waiting(links)
             if child is not None:
                 links[child]["status"] = "running"
                 self._note_child(project, links[child], "started")
         for parent, message in wake.items():
+            children.goes_on(store, links, parent)
             self.submit(project, parent, message)
         if child is not None:
             cfg = self.sessions.get_config(project, links[child]["parent"])
             cfg = replace(cfg, mode="build") if cfg.mode == AUTO else cfg
-            self.sessions.set_config(project, child, cfg, as_default=False)
-            self.submit(project, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
+            folder = children.folder_of(project, links[child])
+            self.sessions.set_config(folder, child, cfg, as_default=False)
+            self.submit(folder, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
 
     def _note_child(self, project: Path, link: dict, how: str) -> None:
         from rat.children import name_of

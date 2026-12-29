@@ -70,8 +70,41 @@ def _family(links: Links, family: str) -> list[str]:
     return [cid for cid, link in links.items() if by_agent(link) and link.get("family") == family]
 
 
-def _tokens(store, project: Path, chat_ids: Sequence[str]) -> int:
-    return sum(t.tokens or 0 for cid in chat_ids for t in store.load_turns(project, chat_id=cid))
+def folder_of(project: Path, link: dict) -> Path:
+    """Where a smaller chat works: with the chat that opened it, or in a project's copy (rat.across)."""
+    return Path(link.get("in") or project)
+
+
+def with_copies(store, project: Path) -> list[Path]:
+    """This folder, and the copies in other projects where chats opened from it work: their links hold what these opened."""
+    copies = (Path(link["in"]) for link in subchat.load_links(store, project).values() if link.get("in") and not link.get("told"))
+    return [project, *(c for c in copies if c.is_dir())]
+
+
+def goes_on(store, links: Links, chat_id: str) -> None:
+    """A chat opened from Projects is woken by its own smaller chats: where it is written how it stands, it runs again."""
+    if above := links.get(chat_id, {}).get("above"):
+        with editing(store, Path(above)) as over:
+            if by_agent(over.get(chat_id)) and not over[chat_id].get("told"):
+                over[chat_id]["status"] = "running"
+
+
+def family_of(links: Links, chat_id: str) -> str:
+    """The request this chat works for: one of the user, and every chat opened for it."""
+    return str(links.setdefault(_top(links, chat_id), {}).setdefault("family", uuid.uuid4().hex[:8]))
+
+
+def spent(store, project: Path, links: Links, family: str) -> int:
+    """Tokens of every chat opened for one request, also of those that work in other projects and what these opened."""
+    above = next((Path(link["above"]) for link in links.values() if link.get("above") and link.get("family") == family), None)
+    if above is not None:
+        return spent(store, above, subchat.load_links(store, above), family)
+    total = 0
+    for cid in _family(links, family):
+        folder = folder_of(project, links[cid])
+        inside = [c for c in _family(subchat.load_links(store, folder), family)] if links[cid].get("in") else []
+        total += sum(t.tokens or 0 for c in (cid, *inside) for t in store.load_turns(folder, chat_id=c))
+    return total
 
 
 def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], owner: int) -> list[str]:
@@ -82,14 +115,13 @@ def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], ow
     with editing(store, project) as links:
         if len(subchat.ancestors(links, parent_id)) + 1 >= MAX_LEVELS:
             raise Refused(f"this chat is at the deepest level ({MAX_LEVELS})")
-        top = links.setdefault(_top(links, parent_id), {})
-        family = str(top.setdefault("family", uuid.uuid4().hex[:8]))
+        family = family_of(links, parent_id)
         members = _family(links, family)
         if sum(links[c]["parent"] == parent_id for c in members) + len(tasks) > MAX_CHILDREN:
             raise Refused(f"a chat opens at most {MAX_CHILDREN} smaller ones")
         if len(members) + len(tasks) > MAX_FAMILY:
             raise Refused(f"one request opens at most {MAX_FAMILY} chats")
-        if _tokens(store, project, members) >= loop_token_budget():
+        if spent(store, project, links, family) >= loop_token_budget():
             raise Refused(f"the shared cap of {loop_token_budget():,} tokens is used up")
         made = []
         for task in tasks:
@@ -124,6 +156,8 @@ def turn_ended(store, project: Path, chat_id: str, *, ok: bool, cancelled: bool,
     links = subchat.load_links(store, project)
     if links.get(chat_id, {}).get("by") == "tree":
         return True
+    if above := links.get(chat_id, {}).get("above"):  # opened from Projects: how it ended is kept there
+        return _ended_below(store, project, Path(above), chat_id, ok=ok, cancelled=cancelled, card=card, text=text)
     child = by_agent(links.get(chat_id))
     if not child and not (cancelled and _waits_for(links, chat_id)):
         return False
@@ -134,16 +168,34 @@ def turn_ended(store, project: Path, chat_id: str, *, ok: bool, cancelled: bool,
                     links[cid].update(status="cancelled", told=True)
         link = links.get(chat_id, {})
         if child and not link.get("told"):
-            ask = parse_ask(text or "")[1]
-            if cancelled:
-                link.update(status="cancelled", card=card)
-            elif _waits_for(links, chat_id):
-                link["status"] = "open"
-            elif ask is not None and ask.from_agent:
-                link["status"] = "asks"
-            else:
-                link.update(status="done" if ok else "failed", card=card)
+            _note_end(link, bool(_waits_for(links, chat_id)), ok=ok, cancelled=cancelled, card=card, text=text)
     return child
+
+
+def _ended_below(store, project: Path, above: Path, chat_id: str, *, ok: bool, cancelled: bool, card: str, text: str) -> bool:
+    with editing(store, project) as links:
+        if cancelled:
+            for cid in _waits_for(links, chat_id):
+                if links[cid]["status"] == "waiting":
+                    links[cid].update(status="cancelled", told=True)
+        waits = bool(_waits_for(links, chat_id))
+    with editing(store, above) as links:
+        link = links.get(chat_id)
+        if link and not link.get("told"):
+            _note_end(link, waits, ok=ok, cancelled=cancelled, card=card, text=text)
+    return True
+
+
+def _note_end(link: dict, waits: bool, *, ok: bool, cancelled: bool, card: str, text: str) -> None:
+    ask = parse_ask(text or "")[1]
+    if cancelled:
+        link.update(status="cancelled", card=card)
+    elif waits:
+        link["status"] = "open"
+    elif ask is not None and ask.from_agent:
+        link["status"] = "asks"
+    else:
+        link.update(status="done" if ok else "failed", card=card)
 
 
 def is_mine(link: dict) -> bool:
@@ -162,7 +214,7 @@ def drop_stale(links: Links) -> None:
 def skip_over_cap(store, project: Path, links: Links) -> None:
     for family in {link["family"] for link in links.values() if by_agent(link) and link["status"] == "waiting"}:
         members = _family(links, family)
-        if _tokens(store, project, members) < loop_token_budget():
+        if spent(store, project, links, family) < loop_token_budget():
             continue
         for cid in members:
             if links[cid]["status"] == "waiting":
@@ -183,14 +235,17 @@ def finished_parents(links: Links) -> list[str]:
     return [p for p in parents if all(links[c]["status"] in SETTLED and is_mine(links[c]) for c in _waits_for(links, p))]
 
 
-def wake_message(links: Links, parent_id: str) -> str:
+GO_ON = ("\n\nGo on with your task from these results. Look at what they changed before you build on it, and do yourself what "
+         "failed or was skipped.")
+
+
+def wake_message(links: Links, parent_id: str, then: str = "") -> str:
     kids = [links[c] for c in _waits_for(links, parent_id)]
     how = ", ".join(f"{n} {word}" for word in ("done", "failed", "cancelled", "skipped")
                     if (n := sum(k["status"] == word for k in kids)))
     # "@name" in a prompt attaches that file; a result must not do that
     cards = "\n\n".join(str(k.get("card") or f"[{k['status']}] {k['task']}") for k in kids).replace("@", "@\u200b")
-    return (f"{WAKE_HEAD}: {how}]\n\n{cards}\n\nGo on with your task from these results. Look at what they changed "
-            "before you build on it, and do yourself what failed or was skipped.")
+    return f"{WAKE_HEAD}: {how}]\n\n{cards}{then or GO_ON}"
 
 
 def waiting_parents(links: Links) -> set[str]:
@@ -212,23 +267,31 @@ def prompt_hint(store, project: Path, chat_id: str) -> str:
     )
 
 
-def main(args: list[str]) -> int:
+def chat_of_this_turn():
+    """(store, folder, chat id) of the turn whose agent runs this command; None outside one."""
     from rat.config import load_config
     from rat.store import WorkspaceStore
 
-    tasks = args[2:] if args[:2] == ["open", "--"] else args[1:] if args[:1] == ["open"] else []
     project, chat_id = os.environ.get("RAT_JOB_PROJECT", ""), os.environ.get("RAT_JOB_CHAT", "")
-    if not tasks:
-        print("usage: python -m rat.children open -- '<job>' ['<job>' ...]", file=sys.stderr)
-        return 2
     if not project or not chat_id:
-        print("no chat to open them under: this works only inside a RAT chat", file=sys.stderr)
-        return 1
+        return None
     cfg = load_config()
     if raw := os.environ.get("RAT_JOBS_DIR"):
         cfg = replace(cfg, state_dir=Path(raw).parent)
+    return WorkspaceStore(cfg), Path(project), chat_id
+
+
+def main(args: list[str]) -> int:
+    tasks = args[2:] if args[:2] == ["open", "--"] else args[1:] if args[:1] == ["open"] else []
+    if not tasks:
+        print("usage: python -m rat.children open -- '<job>' ['<job>' ...]", file=sys.stderr)
+        return 2
+    here = chat_of_this_turn()
+    if here is None:
+        print("no chat to open them under: this works only inside a RAT chat", file=sys.stderr)
+        return 1
     try:
-        made = open_children(WorkspaceStore(cfg), Path(project), chat_id, tasks, int(os.environ.get("RAT_JOB_OWNER") or 0))
+        made = open_children(*here, tasks, int(os.environ.get("RAT_JOB_OWNER") or 0))
     except Refused as why:
         print(f"not opened: {why}; do the work here", file=sys.stderr)
         return 1

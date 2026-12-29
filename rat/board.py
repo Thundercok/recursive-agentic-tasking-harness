@@ -176,12 +176,20 @@ def group_projects_by_repo(paths: Iterable[Path]) -> dict[Path, list[Path]]:
     return groups
 
 
+JOB_COPIES = ".rat_worktrees"
+
+
+def job_copies(root: Path) -> list[Path]:
+    """Copies of a repository in which chats opened from Projects work now (rat.across): <root>/.rat_worktrees/<request>/<name>."""
+    return [p.resolve() for p in sorted((root / JOB_COPIES).glob(f"*/{root.name}")) if (p / ".git").is_file()]
+
+
 def repo_member_dirs(project: Path, state: WakeupState) -> tuple[Path, list[Path]]:
     """Return `(main_root, member_dirs)` for `project`, merging any known worktrees of the same repo."""
     resolved = project.resolve()
     root = main_repo_root(resolved)
     members: list[Path] = []
-    for candidate in (root, resolved, *known_projects(state)):
+    for candidate in (root, resolved, *job_copies(root), *known_projects(state)):
         if candidate not in members and main_repo_root(candidate) == root:
             members.append(candidate)
     return root, members

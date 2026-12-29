@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from rat import jobs, subchat
+from rat import across, jobs, subchat
 from rat.children import Links, by_agent, editing, finished_parents, is_mine
 from rat.folder_lock import try_folder
 from rat.log import warn
@@ -28,10 +28,13 @@ def _pid_file(store: WorkspaceStore, folder: Path) -> Path:
     return store._project_dir(folder) / "_runner.json"
 
 
-def _unfinished(links: Links) -> bool:
-    """Is there a chat to start, one that runs, or one to tell that its smaller chats have ended?"""
+def _unfinished(store: WorkspaceStore, links: Links) -> bool:
+    """Is there a chat to start, one that runs, or one to tell that its smaller chats have ended? Also in other projects."""
     return bool(finished_parents(links)) or any(
-        by_agent(link) and link["status"] in ("waiting", "running") and is_mine(link) for link in links.values())
+        by_agent(link) and is_mine(link) and (
+            link["status"] in ("waiting", "running")
+            or bool(link["status"] == "open" and link.get("in") and _unfinished(store, subchat.load_links(store, Path(link["in"])))))
+        for link in links.values())
 
 
 def _start(folder: Path) -> int:
@@ -44,20 +47,31 @@ def _start(folder: Path) -> int:
 
 def hand_over(store: WorkspaceStore, folder: Path) -> bool:
     """Give the smaller chats this process opened, and those nobody runs any more, to the folder's runner."""
-    if not subchat.load_links(store, folder):
+    known = subchat.load_links(store, folder)
+    if above := next((link["above"] for link in known.values() if link.get("above")), ""):
+        return hand_over(store, Path(above))  # a copy in which a chat opened from Projects works: one runner for them all
+    if not known:
         return False
     with editing(store, folder) as links:
-        if not _unfinished(links):
+        if not _unfinished(store, links):
             return False
         fp = _pid_file(store, folder)
         pid = host_of(str(fp))[0]
         if not pid:
             pid = _start(folder)
             write_pid_file(fp, pid)
+        _give(links, pid)
         for link in links.values():
-            if by_agent(link) and not link.get("told") and is_mine(link):
-                link.update(owner=pid, boot=jobs._boot_time())
+            if link.get("in") and not link.get("told"):
+                with editing(store, Path(link["in"])) as below:
+                    _give(below, pid)
     return True
+
+
+def _give(links: Links, pid: int) -> None:
+    for link in links.values():
+        if by_agent(link) and not link.get("told") and is_mine(link):
+            link.update(owner=pid, boot=jobs._boot_time())
 
 
 def drop_orphans(store: WorkspaceStore, folder: Path, chat_id: str) -> None:
@@ -85,12 +99,23 @@ def stop(store: WorkspaceStore, folder: Path, chat_id: str) -> int:
                 kept += links[cid]["status"] == "waiting"
                 if links[cid]["status"] in ("waiting", "running", "open"):
                     links[cid]["status"] = "cancelled"
+        copies = {c: Path(links[c]["in"]) for c in below if links[c].get("in")}
+        above = links.get(chat_id, {}).get("above")
+    if above:
+        with editing(store, Path(above)) as over:
+            if (link := over.get(chat_id)) and link["status"] == "waiting":
+                link.update(status="cancelled")
+                kept += 1
     turns = [t for t in live_turns(store.cfg.state_dir / "turns")
              if t.chat_id in {chat_id, *below} and Path(t.project_dir).resolve() == folder.resolve()]
     for turn in turns:
         if pid := host_of(turn.pid_path)[0]:
             _signal_host(pid)
-    return len(turns) + kept
+    stopped = len(turns) + kept + sum(stop(store, copy, cid) for cid, copy in copies.items())
+    if copies and not turns:
+        with editing(store, folder) as links:
+            across.tidy(links)
+    return stopped
 
 
 def run_until_done(store: WorkspaceStore, manager: ExecutionManager, folder: Path, poll_s: float = POLL_S) -> None:
@@ -103,7 +128,7 @@ def run_until_done(store: WorkspaceStore, manager: ExecutionManager, folder: Pat
                     manager.run_children(folder)
         if manager.working_count() == 0:
             with editing(store, folder) as links:
-                if not _unfinished(links):
+                if not _unfinished(store, links):
                     _pid_file(store, folder).unlink(missing_ok=True)
                     return
         time.sleep(poll_s)
