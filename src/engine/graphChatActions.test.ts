@@ -38,9 +38,11 @@ test('only what still changes something is offered, with the names of the steps'
       { action: 'bin', nodeId: 'a' },
       { action: 'done', nodeId: 'b' },
       { action: 'done', nodeId: 'in-the-bin' },
+      { action: 'shelve', nodeId: 'b' },
       { action: 'group', title: 'G', nodeIds: ['a', 'gone'] },
     ],
-    nodes
+    nodes,
+    new Set(['b'])
   );
   assert.deepEqual(open.map((a) => summarizeGraphAction(a, nodes)), ['Bin "Hi"', 'Group 1 → "G"']);
 });

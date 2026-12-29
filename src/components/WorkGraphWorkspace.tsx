@@ -2950,16 +2950,17 @@ export function WorkGraphWorkspace({
   ]);
 
   /** Every step in sight, in all projects: what is in the bin is gone for the agent's proposals too. */
-  const visibleNodes = useMemo(() => {
-    const binned = mergeArchiveStates(archiveState, overlay).binnedIds;
-    return new Map(
-      everyNode.filter((n) => !binned.has(n.archiveKey ?? workNodeArchiveKey(n.repoId, n.id))).map((n) => [n.id, n])
-    );
+  const [visibleNodes, shelvedIds] = useMemo(() => {
+    const { binnedIds, items } = mergeArchiveStates(archiveState, overlay);
+    const keyOf = (n: WorkNode) => n.archiveKey ?? workNodeArchiveKey(n.repoId, n.id);
+    const seen = everyNode.filter((n) => !binnedIds.has(keyOf(n)));
+    const shelved = seen.filter((n) => items[keyOf(n)]?.visibility === 'shelved');
+    return [new Map(seen.map((n) => [n.id, n])), new Set(shelved.map((n) => n.id))] as const;
   }, [archiveState, everyNode, overlay]);
 
   const applyGraphChatActions = useCallback(
     (proposed: readonly GraphChatAction[]) => {
-      const actions = openGraphActions(proposed, visibleNodes);
+      const actions = openGraphActions(proposed, visibleNodes, shelvedIds);
       if (actions.length === 0) {
         showToast('Nothing left to change: these steps are done or gone.');
         return;
@@ -3011,7 +3012,7 @@ export function WorkGraphWorkspace({
         },
       });
     },
-    [activeRepo.nodes, activeRepo.repoId, commitOverlay, mutateArchive, showToast, visibleNodes]
+    [activeRepo.nodes, activeRepo.repoId, commitOverlay, mutateArchive, shelvedIds, showToast, visibleNodes]
   );
 
   const handleUntangleGraph = useCallback(() => {
@@ -8102,7 +8103,7 @@ export function WorkGraphWorkspace({
                               {(() => {
                                 const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
                                 if (proposed.length === 0) return null;
-                                const open = openGraphActions(proposed, visibleNodes);
+                                const open = openGraphActions(proposed, visibleNodes, shelvedIds);
                                 return (
                                   <div
                                     data-testid="graph-actions-card"

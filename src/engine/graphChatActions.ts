@@ -50,7 +50,8 @@ export function withoutGraphBlocks(markdown: string): string {
 /** The actions that still change something, among the steps the user can see. */
 export function openGraphActions(
   actions: readonly GraphChatAction[],
-  nodes: ReadonlyMap<string, Pick<WorkNode, 'title' | 'status'>>
+  nodes: ReadonlyMap<string, Pick<WorkNode, 'title' | 'status'>>,
+  shelved: ReadonlySet<string> = new Set()
 ): GraphChatAction[] {
   const out: GraphChatAction[] = [];
   for (const a of actions) {
@@ -63,6 +64,7 @@ export function openGraphActions(
     if (!node) continue;
     if (a.action === 'done' && (node.status === 'done' || node.status === 'proven')) continue;
     if (a.action === 'rename' && node.title === a.title) continue;
+    if (a.action === 'shelve' && shelved.has(a.nodeId)) continue;
     out.push(a);
   }
   return out;
