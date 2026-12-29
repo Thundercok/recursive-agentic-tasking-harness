@@ -287,6 +287,11 @@ def expand_surgical_attachments(
             attached.append((p, 0, False))
             continue
 
+        if p.suffix.lower() in {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".odt", ".rtf"}:
+            blocks.append(f"[FILE: {p}]")
+            attached.append((p, 0, False))
+            continue
+
         try:
             raw_bytes = p.read_bytes()
             if b"\x00" in raw_bytes[:1024]:

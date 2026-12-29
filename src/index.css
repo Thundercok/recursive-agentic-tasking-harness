@@ -216,3 +216,107 @@ button:active:not(:disabled) {
 .hex-mini-map text { font-size: 12px; fill: var(--muted); }
 .hex-mini-map.here text { fill: var(--ink); }
 .hex-here { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+
+/* ---- The project as planets and orbits (components/OrbitMap.tsx) ---- */
+.orbit-map text { font-family: inherit; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.orbit-stars circle { fill: var(--ink); }
+/* ---- Unified cosmic canvas used by ChatOrbitView & InboxConstellation ---- */
+.cosmic-canvas {
+  background: radial-gradient(ellipse at 50% 42%, #191918 0%, #141413 58%, #0F0F0E 100%);
+}
+:root[data-theme="light"] .cosmic-canvas {
+  background: radial-gradient(ellipse at 50% 42%, #F5F4F0 0%, #ECEBE6 65%, #E4E2DC 100%);
+}
+.cosmic-canvas text { font-family: inherit; paint-order: stroke; stroke: #141413; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+:root[data-theme="light"] .cosmic-canvas text { stroke: #ECEBE6; }
+.orbit-arc { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 1; transition: stroke-opacity .18s ease, stroke .18s ease; }
+.orbit-arc.is-guide { stroke-opacity: .075; stroke-dasharray: 2 6; }
+.orbit-arc-label { text-anchor: middle; font-size: 9.5px; font-weight: 600; letter-spacing: .16em; fill: var(--muted); fill-opacity: .55; stroke: none !important; }
+.orbit-file-hex-badge { fill: var(--bg-subtle); stroke: var(--ink-secondary); stroke-width: 1; stroke-opacity: .6; }
+.orbit-arc.is-core { stroke: var(--ink); stroke-opacity: .16; }
+.orbit-arc.is-chats { stroke: var(--accent); stroke-opacity: .24; stroke-dasharray: 4 5; }
+.orbit-arc.is-lit { stroke-opacity: .38; stroke: var(--ink); }
+.orbit-chat-tether { stroke: var(--accent); stroke-opacity: .20; stroke-width: 1; stroke-dasharray: 3 4; pointer-events: none; }
+.orbit-sub-ring { fill: none; stroke: var(--ink); stroke-opacity: .18; stroke-width: 1; }
+
+.orbit-sun-title { text-anchor: end; font-family: var(--font-serif) !important; font-size: 26px; fill: #FFF7F2; stroke: none !important; }
+.orbit-sun-about { text-anchor: end; font-size: 12px; fill: #F9DDD2; fill-opacity: .94; stroke: none !important; }
+.orbit-sun-back { text-anchor: end; font-size: 10px; font-weight: 600; letter-spacing: .16em; fill: #F9DDD2; fill-opacity: .84; stroke: none !important; }
+.orbit-sun-meta { text-anchor: end; font-size: 11px; font-weight: 500; fill: #FFF7F2; fill-opacity: .90; stroke: none !important; }
+.orbit-project-title { font-family: var(--font-serif); font-size: 21px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); line-height: 1.2; }
+:root[data-theme="light"] .orbit-sun-title { fill: #2E140B; }
+:root[data-theme="light"] .orbit-sun-about,
+:root[data-theme="light"] .orbit-sun-back,
+:root[data-theme="light"] .orbit-sun-meta { fill: #4E2416; }
+
+.orbit-body { cursor: pointer; outline: none; transition: opacity .18s ease; }
+.orbit-body.is-dim { opacity: .42; }
+.orbit-label-main { text-anchor: middle; font-size: 13px; font-weight: 600; fill: var(--ink); }
+.orbit-label-moon { text-anchor: middle; font-size: 11.5px; font-weight: 600; fill: var(--ink); }
+.orbit-label-about { text-anchor: middle; font-size: 11px; fill: var(--ink-secondary); }
+.orbit-label-age { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.orbit-loop-track { fill: none; stroke: var(--ink); stroke-opacity: .12; stroke-width: 2.6; }
+.orbit-ring-select { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.2; stroke-dasharray: 3 3; }
+
+.orbit-chat-badge { fill: var(--bg-subtle); stroke: var(--border); stroke-width: 1.2; }
+.orbit-chat-badge.is-live { fill: var(--ink); stroke: var(--bg); }
+.orbit-chat-badge.is-attn { fill: var(--accent); stroke: var(--bg); }
+.orbit-chat-badge-text { text-anchor: middle; font-size: 9.5px; font-weight: 700; fill: var(--ink); stroke: none !important; }
+.orbit-chat-badge.is-live + .orbit-chat-badge-text { fill: var(--bg); }
+.orbit-chat-badge.is-attn + .orbit-chat-badge-text { fill: #141413; }
+
+.orbit-chat-pill { fill: color-mix(in srgb, var(--bg-subtle) 92%, transparent); stroke: var(--border); stroke-width: 1.1; transition: stroke .18s ease, fill .18s ease; }
+.orbit-chat-pill.is-attn { stroke: color-mix(in srgb, var(--accent) 55%, var(--border)); fill: color-mix(in srgb, var(--accent) 12%, var(--bg-subtle)); }
+.orbit-chat-pill.is-live { stroke: color-mix(in srgb, var(--ink) 45%, var(--border)); }
+.orbit-chat-pill.is-lit { stroke: var(--ink); stroke-width: 1.4; fill: var(--bg-hover); }
+.orbit-chat-pill-text { font-size: 11.5px; font-weight: 500; fill: var(--ink); stroke: none !important; text-anchor: start; }
+
+.orbit-edge { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-linecap: round; pointer-events: none; transition: stroke-opacity .18s ease, stroke-width .18s ease, stroke .18s ease; }
+.orbit-edge.is-rest { stroke: var(--accent); stroke-opacity: .22; }
+.orbit-edge.is-chat { stroke: var(--accent); stroke-opacity: .18; stroke-dasharray: 3 4; }
+.orbit-edge.is-dim { stroke-opacity: .035; }
+.orbit-edge.is-out { stroke: var(--accent); stroke-opacity: .9; }
+.orbit-edge.is-in { stroke: var(--ok); stroke-opacity: .9; }
+.orbit-edge.is-chat-lit { stroke: var(--accent); stroke-opacity: .85; stroke-dasharray: 4 3; }
+
+@keyframes orbit-enter {
+  from { opacity: 0; transform: scale(.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+.orbit-enter { animation: orbit-enter .22s ease-out; transform-origin: center; }
+
+@keyframes orbit-pulse {
+  0%, 100% { transform: scale(1); opacity: .72; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+.orbit-pulse { animation: orbit-pulse 2.4s ease-in-out infinite; transform-origin: 0 0; }
+.orbit-hover-card { animation: orbit-enter .14s ease-out; }
+
+/* ---- Inbox mode: starry sky of constellations (components/InboxConstellation.tsx) ---- */
+.sky-map {
+  background: radial-gradient(ellipse at 50% 42%, #191918 0%, #131312 58%, #0E0E0D 100%);
+}
+:root[data-theme="light"] .sky-map {
+  background: radial-gradient(ellipse at 50% 42%, #F4F3EF 0%, #ECEBE5 65%, #E4E2DB 100%);
+}
+.sky-map text { font-family: inherit; paint-order: stroke; stroke: #121211; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+:root[data-theme="light"] .sky-map text { stroke: #ECEBE5; }
+.sky-dust circle { fill: #F5F5F2; }
+:root[data-theme="light"] .sky-dust circle { fill: #3A3A37; }
+@keyframes sky-twinkle {
+  0%, 100% { opacity: .25; }
+  50% { opacity: 1; }
+}
+.sky-twinkle { animation: sky-twinkle 3.8s ease-in-out infinite; }
+.sky-title { font-family: var(--font-serif); font-size: 22px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); line-height: 1.2; }
+.sky-constellation { cursor: pointer; outline: none; transition: opacity .2s ease; }
+.sky-constellation.is-dim { opacity: .28; }
+.sky-line { stroke: #F5F5F2; stroke-opacity: .24; stroke-width: 1; transition: stroke-opacity .2s ease, stroke-width .2s ease, stroke .2s ease; }
+.sky-line.is-lit { stroke: var(--accent); stroke-opacity: .88; stroke-width: 1.4; }
+.sky-bridge { stroke: var(--ink); stroke-opacity: .06; stroke-width: 1; stroke-dasharray: 3 5; pointer-events: none; }
+.sky-bridge.is-lit { stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.2; }
+.sky-select-ring { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.2; stroke-dasharray: 3 3; }
+.sky-label-major { text-anchor: middle; font-size: 13px; font-weight: 600; fill: var(--ink); }
+.sky-label-mid { text-anchor: middle; font-size: 12px; font-weight: 500; fill: var(--ink-secondary); }
+.sky-label-minor { text-anchor: middle; font-size: 11px; fill: var(--muted); }
+.sky-label-meta { text-anchor: middle; font-size: 10px; fill: var(--muted); }

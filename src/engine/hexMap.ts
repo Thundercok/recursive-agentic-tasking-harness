@@ -43,6 +43,8 @@ export interface RepoGraphPayload {
     files: Array<[path: string, at: number, inside: number, about?: string]>;
     last: { subject: string; at: number };
   }>;
+  /** Static import edges `[fromPath, toPath]` between files inside the project. */
+  links?: Array<[from: string, to: string]>;
 }
 
 export interface InsideFile {

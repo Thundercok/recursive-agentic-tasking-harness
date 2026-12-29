@@ -18,10 +18,13 @@ from rat.store import WorkspaceStore, project_slug
 
 MAX_FILES = 61  # what fits in a hexagon of hexagons, five a side
 MAX_PARTS = 18
+MAX_LINKS = 2500
 COMMITS = 400
 _SWEEP = 3  # a commit that touched more parts than this says nothing about one of them
 _DOC = re.compile(r'^(?:#!.*\n|#.*\n|\s)*(?:"""|\'\'\')\s*(.+?)(?:"""|\'\'\'|\n\s*\n|(?<=[.!?])\s)', re.DOTALL)
 _HEADING = re.compile(r"(?m)^#\s+(.+)$")
+_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts")
+_JS_IMPORT = re.compile(r"""(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)""")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -65,8 +68,110 @@ def _kept(store: WorkspaceStore, root: Path) -> Path:
     return store.cfg.state_dir / "repo_graphs" / f"{project_slug(root)}.json"
 
 
+def _resolve_py(src: str, module: str | None, level: int, file_set: set[str]) -> list[str]:
+    bases: list[str] = []
+    if level > 0:
+        cur = Path(src).parent
+        for _ in range(level - 1):
+            cur = cur.parent
+        prefix = "" if str(cur) == "." else cur.as_posix()
+        rel = module.replace(".", "/") if module else ""
+        joined = f"{prefix}/{rel}".strip("/")
+        bases.append(joined)
+    elif module:
+        bases.append(module.replace(".", "/"))
+    hits: list[str] = []
+    for b in bases:
+        if not b:
+            continue
+        for cand in (f"{b}.py", f"{b}/__init__.py"):
+            if cand in file_set:
+                hits.append(cand)
+                break
+    return hits
+
+
+def _resolve_js(src: str, spec: str, file_set: set[str]) -> str | None:
+    if not spec.startswith("."):
+        return None
+    base = (Path(src).parent / spec).as_posix()
+    parts: list[str] = []
+    for seg in base.split("/"):
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            else:
+                return None
+        else:
+            parts.append(seg)
+    norm = "/".join(parts)
+    cands = [norm, *(f"{norm}{ext}" for ext in _JS_SUFFIXES), *(f"{norm}/index{ext}" for ext in _JS_SUFFIXES)]
+    # Also handle TypeScript ESM `.js` imports pointing at `.ts`/`.tsx` sources
+    if norm.endswith(".js"):
+        stem = norm[:-3]
+        cands.extend([f"{stem}.ts", f"{stem}.tsx", f"{stem}.mts"])
+    for c in cands:
+        if c in file_set:
+            return c
+    return None
+
+
+def _links(root: Path, files: list[str]) -> list[list[str]]:
+    """Static import edges [from_file, to_file] between tracked source files in this repo."""
+    file_set = set(files)
+    edges: set[tuple[str, str]] = set()
+    # Scan non-test, non-doc code first so large test/doc folders never starve real module edges
+    ordered = sorted(files, key=lambda p: (1 if p.split("/")[0] in {"tests", "docs", "evals"} else 0, p))
+    for f in ordered:
+        if len(edges) >= MAX_LINKS:
+            break
+        suffix = Path(f).suffix
+        if suffix == ".py":
+            text = _text(root / f)
+            if not text:
+                continue
+            try:
+                tree = ast.parse(text)
+            except (SyntaxError, ValueError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        for target in _resolve_py(f, alias.name, 0, file_set):
+                            if target != f:
+                                edges.add((f, target))
+                elif isinstance(node, ast.ImportFrom):
+                    targets = _resolve_py(f, node.module, node.level, file_set)
+                    for target in targets:
+                        if target != f:
+                            edges.add((f, target))
+                    # Also handle `from pkg import submod`
+                    for alias in node.names:
+                        if alias.name == "*":
+                            continue
+                        sub = f"{node.module}.{alias.name}" if node.module else alias.name
+                        for target in _resolve_py(f, sub, node.level, file_set):
+                            if target != f:
+                                edges.add((f, target))
+        elif suffix in _JS_SUFFIXES:
+            text = _text(root / f)
+            if not text:
+                continue
+            for m in _JS_IMPORT.finditer(text):
+                spec = m.group(1) or m.group(2)
+                if not spec:
+                    continue
+                target = _resolve_js(f, spec, file_set)
+                if target and target != f:
+                    edges.add((f, target))
+    return [[a, b] for a, b in sorted(edges)[:MAX_LINKS]]
+
+
 def repo_graph(store: WorkspaceStore, root: Path) -> dict:
-    parts = _parts(_files(root))
+    all_files = _files(root)
+    parts = _parts(all_files)
     home = {f: p for p, fs in parts.items() for f in fs}
     changed: dict[str, int] = {}
     last: dict[str, dict] = {}
@@ -101,6 +206,7 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
             "files": [[f, changed.get(f, 0), *_glance(root / f)] for f in sorted(fs, key=lambda f: (-changed.get(f, 0), f))[:MAX_FILES]],
             "last": last.get(p) or {"subject": "", "at": 0},
         } for p, fs in parts.items()],
+        "links": _links(root, all_files),
     }
 
 

@@ -168,7 +168,10 @@ import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
+import { FileText } from 'lucide-react';
 import { HexMap } from './HexMap';
+import { ChatOrbitView } from './ChatOrbitView';
+import { InboxConstellation } from './InboxConstellation';
 import { MarkdownPreview } from './MarkdownPreview';
 import { ProjectPicker } from './ProjectPicker';
 import { PastChatView } from './PastChatView';
@@ -1212,14 +1215,19 @@ export function WorkGraphWorkspace({
   const areasLoading = liveAvailable && !capGraphByRepo[activeRepo.repoId];
   // Before a project's first step its map would hold only earlier chats: the question comes first, they open from there
   const [pastMapOpenIn, setPastMapOpenIn] = useState<string | null>(null);
-  // The project as hexagons inside hexagons, or the cards; where a chat was sent from is kept until its files tell
-  const [graphView, setGraphView] = useState<'map' | 'cards'>(() => (readLocal(GRAPH_VIEW_KEY) === 'cards' ? 'cards' : 'map'));
+  // Separate menus: `chats` = planetary orbits (OrbitMap), `files` = interlocking hexagon map (HexMap), `cards` = legacy card graph
+  const [graphView, setGraphView] = useState<'files' | 'chats' | 'cards'>(() => {
+    const saved = readLocal(GRAPH_VIEW_KEY);
+    if (saved === 'cards') return 'cards';
+    if (saved === 'files') return 'files';
+    return 'chats';
+  });
   const [mapFailedFor, setMapFailedFor] = useState<string | null>(null);
   const [mapPlace, setMapPlace] = useState<HexNode | null>(null);
   const [sentFrom, setSentFrom] = useState<Record<string, string>>(readSentFrom);
   const mapOn =
     liveAvailable &&
-    graphView === 'map' &&
+    graphView !== 'cards' &&
     !showPicker &&
     !zoomRootId &&
     !['', '_inbox', 'Github', mapFailedFor].includes(activeRepo.repoId);
@@ -2649,34 +2657,41 @@ export function WorkGraphWorkspace({
   const dockSlashSuggestionsRef = useRef<WorkGraphCliCommandDef[]>([]);
 
   const handleAttachDockImages = useCallback(async (files: File[]) => {
-    const imgs = files.filter((f) => f.type.startsWith('image/'));
-    if (imgs.length === 0) return;
+    const allowedDocExts = ['.doc', '.docx', '.pdf', '.xlsx', '.xls', '.csv', '.tsv', '.txt', '.md', '.json', '.rtf', '.odt'];
+    const isAllowedDoc = (f: File) => {
+      const lower = (f.name || '').toLowerCase();
+      return allowedDocExts.some((ext) => lower.endsWith(ext));
+    };
+    const accepted = files.filter((f) => f.type.startsWith('image/') || isAllowedDoc(f));
+    if (accepted.length === 0) return;
     setUploadingImage(true);
     try {
-      for (const file of imgs) {
+      for (const file of accepted) {
+        const isImg = file.type.startsWith('image/');
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('Could not read image.'));
+          reader.onerror = () => reject(new Error('Could not read file.'));
           reader.readAsDataURL(file);
         });
-        const res = await apiFetch('/api/rat/images', {
+        const endpoint = isImg ? '/api/rat/images' : '/api/rat/files';
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dataUrl, filename: file.name || 'pasted.png' }),
+          body: JSON.stringify({ dataUrl, filename: file.name || (isImg ? 'pasted.png' : 'document') }),
         });
         const data = (await res.json()) as { ok?: boolean; path?: string; name?: string; error?: string };
         if (!res.ok || !data.ok || !data.path) {
-          showToast(data.error || 'Could not attach image.');
+          showToast(data.error || (isImg ? 'Could not attach image.' : 'Could not attach file.'));
           continue;
         }
         setDockImages((prev) => [
           ...prev,
-          { path: data.path!, name: data.name || file.name || 'image', preview: dataUrl },
+          { path: data.path!, name: data.name || file.name || (isImg ? 'image' : 'file'), preview: isImg ? dataUrl : '' },
         ]);
       }
     } catch {
-      showToast('Could not attach image.');
+      showToast('Could not attach file.');
     } finally {
       setUploadingImage(false);
     }
@@ -3280,6 +3295,8 @@ export function WorkGraphWorkspace({
   const noWorkYet =
     workspace.totalCounts.turns === 0 && [...foregroundCountByRepo.values()].every((c) => c.count === 0);
   const showMap = mapOn && !inspectedNode && !inspectedShelvedItem;
+  const inboxSkyOn = activeRepo.repoId === '_inbox' && graphView !== 'cards' && !showPicker && !zoomRootId;
+  const showInboxSky = inboxSkyOn && !inspectedNode && !inspectedShelvedItem;
   const handleMapFocus = (n: HexNode) => {
     setMapPlace(n);
     setSelectedDomainId(null);
@@ -5731,17 +5748,51 @@ export function WorkGraphWorkspace({
 
           {mapOn && (
             <div className={showMap ? undefined : 'hidden'}>
-              <HexMap
-                key={activeRepo.repoId}
-                project={activeRepo.repoId}
-                version={lineData}
+              {graphView === 'files' ? (
+                <HexMap
+                  key={`hex-${activeRepo.repoId}`}
+                  project={activeRepo.repoId}
+                  version={lineData}
+                  chats={mapChats}
+                  sentFrom={sentFrom}
+                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                  room={mapRoom}
+                  onFocus={handleMapFocus}
+                  onPick={handleMapPick}
+                  onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
+                />
+              ) : (
+                <ChatOrbitView
+                  key={`chatorbit-${activeRepo.repoId}`}
+                  project={activeRepo.repoId}
+                  chats={mapChats}
+                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                  room={mapRoom}
+                  onOpenChat={(chatId, pastKey) => {
+                    if (pastKey) return openPastChat(pastKey);
+                    setSelectedIds([chatId]);
+                    setInspectedNodeId(chatId);
+                  }}
+                  onOpenFiles={() => {
+                    setGraphView('files');
+                    writeLocal(GRAPH_VIEW_KEY, 'files');
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          {inboxSkyOn && (
+            <div className={showInboxSky ? undefined : 'hidden'}>
+              <InboxConstellation
                 chats={mapChats}
-                sentFrom={sentFrom}
                 pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
                 room={mapRoom}
-                onFocus={handleMapFocus}
-                onPick={handleMapPick}
-                onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
+                onOpenChat={(chatId, pastKey) => {
+                  if (pastKey) return openPastChat(pastKey);
+                  setSelectedIds([chatId]);
+                  setInspectedNodeId(chatId);
+                }}
               />
             </div>
           )}
@@ -5769,11 +5820,54 @@ export function WorkGraphWorkspace({
             />
           )}
 
-          {/* Quiet Top-Right Canvas Bar (CLI · Fit · 100% · ⋯) */}
+          {/* Quiet Top-Right Canvas Bar (Files | Chats · CLI · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center"
+            className="pointer-events-auto absolute top-3.5 right-4 z-30 flex items-center gap-2"
           >
+            {showMap && (
+              <div
+                role="tablist"
+                aria-label="Map mode"
+                data-testid="map-mode-switcher"
+                className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={graphView === 'chats'}
+                  data-testid="mode-chats-orbit-btn"
+                  onClick={() => {
+                    setGraphView('chats');
+                    writeLocal(GRAPH_VIEW_KEY, 'chats');
+                  }}
+                  className={`rounded-[6px] px-2.5 py-0.5 transition-colors cursor-pointer ${
+                    graphView === 'chats'
+                      ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
+                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  Chats
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={graphView === 'files'}
+                  data-testid="mode-files-hex-btn"
+                  onClick={() => {
+                    setGraphView('files');
+                    writeLocal(GRAPH_VIEW_KEY, 'files');
+                  }}
+                  className={`rounded-[6px] px-2.5 py-0.5 transition-colors cursor-pointer ${
+                    graphView === 'files'
+                      ? 'bg-[var(--accent-subtle)] font-medium text-[var(--ink)]'
+                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  Files
+                </button>
+              </div>
+            )}
             <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
               <button
                 type="button"
@@ -5790,7 +5884,7 @@ export function WorkGraphWorkspace({
                 CLI
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-              {!showMap && (
+              {!showMap && !showInboxSky && (
                 <>
               <button
                 type="button"
@@ -5854,14 +5948,14 @@ export function WorkGraphWorkspace({
                     role="menuitem"
                     data-testid="canvas-view-toggle"
                     onClick={() => {
-                      const next = graphView === 'map' ? 'cards' : 'map';
+                      const next = graphView === 'cards' ? 'chats' : 'cards';
                       setGraphView(next);
                       writeLocal(GRAPH_VIEW_KEY, next);
                       setCanvasMenuOpen(false);
                     }}
                     className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                   >
-                    {graphView === 'map' ? 'Show steps as cards' : 'Show the map'}
+                    {graphView === 'cards' ? 'Show the map' : 'Show steps as cards'}
                   </button>
                 )}
                 <button
@@ -6979,8 +7073,14 @@ export function WorkGraphWorkspace({
                       key={`${img.path}-${idx}`}
                       className="group relative flex items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-1 pr-2 text-[11px] text-[var(--ink-secondary)]"
                     >
-                      <img src={img.preview} alt={img.name} className="h-8 w-8 rounded-[4px] object-cover" />
-                      <span className="max-w-[120px] truncate">{img.name}</span>
+                      {img.preview ? (
+                        <img src={img.preview} alt={img.name} className="h-8 w-8 rounded-[4px] object-cover" />
+                      ) : (
+                        <span className="flex h-8 w-8 items-center justify-center rounded-[4px] bg-[var(--bg)] text-[var(--accent)]">
+                          <FileText className="h-4 w-4" />
+                        </span>
+                      )}
+                      <span className="max-w-[160px] truncate">{img.name}</span>
                       <button
                         type="button"
                         aria-label={`Remove ${img.name}`}
@@ -7001,7 +7101,7 @@ export function WorkGraphWorkspace({
                 <input
                   ref={dockImageInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/*,.doc,.docx,.pdf,.xlsx,.xls,.csv,.tsv,.txt,.md,.json,.rtf,.odt"
                   multiple
                   className="hidden"
                   onChange={(e) => {
@@ -7015,8 +7115,8 @@ export function WorkGraphWorkspace({
                   data-testid="dock-image-btn"
                   disabled={uploadingImage}
                   onClick={() => dockImageInputRef.current?.click()}
-                  title="Attach or paste image (Cmd+V)"
-                  aria-label="Attach image"
+                  title="Attach file or image (Cmd+V)"
+                  aria-label="Attach file or image"
                   className="mb-0.5 flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[7px] border border-[var(--border)] text-[14px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer"
                 >
                   {uploadingImage ? '…' : '+'}
@@ -7054,12 +7154,12 @@ export function WorkGraphWorkspace({
                     }
                   }}
                   onDragOver={(e) => {
-                    if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.type.startsWith('image/'))) {
+                    if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) {
                       e.preventDefault();
                     }
                   }}
                   onDrop={(e) => {
-                    const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+                    const files = Array.from(e.dataTransfer?.files ?? []);
                     if (files.length > 0) {
                       e.preventDefault();
                       void handleAttachDockImages(files);
@@ -7148,8 +7248,8 @@ export function WorkGraphWorkspace({
           </div>
           )}
 
-          {/* Interactive 2D Overview Minimap (hidden by default; shown when enabled in ⋯ menu or >15 nodes) */}
-          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && (
+          {/* Interactive 2D Overview Minimap (only on card-graph view; never float over OrbitMap or Inbox sky) */}
+          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && !showMap && !showInboxSky && (
             <GraphMinimap
               nodes={layout.nodes}
               areas={unifiedLayout}
@@ -7376,7 +7476,34 @@ export function WorkGraphWorkspace({
                     <>
                       {messages.length > 0 ? (
                         messages.map((entry) => {
-                          const words = entry.role === 'user' ? ownWords(entry.content, inspectedNode.repoId) : '';
+                          const rawWords = entry.role === 'user' ? ownWords(entry.content, inspectedNode.repoId) : '';
+                          // Separate attached file/image paths from chat prose so user bubbles never dump raw paths
+                          const attachedFiles: Array<{ path: string; name: string; ext: string }> = [];
+                          const textLines: string[] = [];
+                          if (entry.role === 'user') {
+                            let readingLeadingPaths = true;
+                            for (const line of rawWords.replace(/\r\n/g, '\n').split('\n')) {
+                              const trimmed = line.trim();
+                              const isAttachmentPath =
+                                readingLeadingPaths &&
+                                /^\/[^\n]+\.(doc|docx|pdf|xlsx|xls|csv|tsv|txt|md|json|rtf|odt|png|jpe?g|gif|webp|bmp)$/i.test(trimmed);
+                              if (isAttachmentPath) {
+                                const base = trimmed.slice(trimmed.lastIndexOf('/') + 1);
+                                const dot = base.lastIndexOf('.');
+                                attachedFiles.push({
+                                  path: trimmed,
+                                  name: base.replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, ''),
+                                  ext: dot >= 0 ? base.slice(dot + 1).toUpperCase() : 'FILE',
+                                });
+                              } else if (readingLeadingPaths && trimmed === '' && attachedFiles.length > 0) {
+                                continue;
+                              } else {
+                                readingLeadingPaths = false;
+                                textLines.push(line);
+                              }
+                            }
+                          }
+                          const words = entry.role === 'user' ? textLines.join('\n').trim() : rawWords;
                           const pasteLines = words.replace(/\r\n/g, '\n').trim().split('\n').length;
                           const isLongPaste = pasteLines >= 5;
                           const diffLines =
@@ -7386,8 +7513,25 @@ export function WorkGraphWorkspace({
                             return (
                               <div
                                 key={entry.id}
-                                className="group/turn ml-auto flex max-w-[82%] items-end justify-end gap-2 py-0.5"
+                                className="group/turn ml-auto flex max-w-[82%] flex-col items-end gap-1.5 py-0.5"
                               >
+                                {attachedFiles.length > 0 && (
+                                  <div className="flex flex-wrap justify-end gap-1.5">
+                                    {attachedFiles.map((af) => (
+                                      <div
+                                        key={af.path}
+                                        title={af.path}
+                                        className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)]"
+                                      >
+                                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                        <span className="max-w-[200px] truncate">{af.name}</span>
+                                        <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[9px] text-[var(--muted)]">
+                                          {af.ext}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                                 <div className="min-w-0 rounded-[16px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[var(--ink)] shadow-sm">
                                   <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--muted)]">
                                     {!inspectedNode.isCollapsedStack && (
@@ -7403,7 +7547,9 @@ export function WorkGraphWorkspace({
                                     )}
                                     <span>You</span>
                                   </div>
-                                  {isLongPaste ? (
+                                  {!words ? (
+                                    <span className="text-[12px] text-[var(--muted)]">Attached {attachedFiles.length} file{attachedFiles.length === 1 ? '' : 's'}</span>
+                                  ) : isLongPaste ? (
                                     <details>
                                       <summary className="cursor-pointer text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
                                         <span className="font-mono text-[11px] text-[var(--muted)]">

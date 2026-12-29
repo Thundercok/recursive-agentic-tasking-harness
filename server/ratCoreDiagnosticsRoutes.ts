@@ -667,6 +667,57 @@ export function registerRatCoreDiagnosticsRoutes(
     res.json(result.data);
   });
 
+  app.post('/api/rat/files', async (req, res) => {
+    const body = (req.body ?? {}) as { dataUrl?: unknown; filename?: unknown };
+    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+    const filename = typeof body.filename === 'string' ? body.filename : 'document';
+    const match = /^data:[^;,]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ ok: false, error: 'Unsupported or missing file data URL.' });
+      return;
+    }
+    const b64 = match[1].replace(/\s+/g, '');
+    if (b64.length > 11_500_000) {
+      res.status(413).json({ ok: false, error: 'File is too large (max 8 MB).' });
+      return;
+    }
+    const script = [
+      'import base64, hashlib, json, re, sys, time',
+      'from pathlib import Path',
+      'from rat.config import load_config',
+      'ALLOWED = {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".csv", ".tsv", ".txt", ".md", ".json", ".rtf", ".odt"}',
+      'payload = json.loads(sys.stdin.read() or "{}")',
+      'raw_name = Path(str(payload.get("filename") or "file")).name',
+      'ext = Path(raw_name).suffix.lower()',
+      'if ext not in ALLOWED:',
+      '    print(json.dumps({"ok": False, "error": f"Unsupported file type: {ext or raw_name}"}))',
+      '    raise SystemExit(0)',
+      'data = base64.b64decode(str(payload.get("b64") or ""))',
+      'if not data:',
+      '    print(json.dumps({"ok": False, "error": "Empty file."}))',
+      '    raise SystemExit(0)',
+      'stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(raw_name).stem).strip("._-")[:80] or "file"',
+      'tag = hashlib.sha256(data[:4096] + str(len(data)).encode()).hexdigest()[:8]',
+      'out_dir = load_config().state_dir / "attachments"',
+      'out_dir.mkdir(parents=True, exist_ok=True)',
+      'out_name = f"{time.strftime(\'%Y%m%d-%H%M%S\')}-{tag}-{stem}{ext}"',
+      'dest = out_dir / out_name',
+      'dest.write_bytes(data)',
+      'print(json.dumps({"ok": True, "path": str(dest), "name": raw_name, "size": len(data)}))',
+    ].join('\n');
+    const result = await runRatCorePython(script, { filename, b64 }, 15000);
+    if (!result.ok) {
+      res.status(500).json({ ok: false, error: result.reason });
+      return;
+    }
+    const payload = result.data as { ok?: boolean };
+    if (payload.ok === false) {
+      res.status(400).json(result.data);
+      return;
+    }
+    res.json(result.data);
+  });
+
   // Live read-only archive over Claude Code chats, Antigravity transcripts, RAT state logs, and repo docs.
   const parseQueryFiles = (raw: unknown): string[] => {
     if (Array.isArray(raw)) {

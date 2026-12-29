@@ -108,3 +108,17 @@ def test_a_file_changed_just_now_counts_before_it_is_committed(tmp_path):
     (root / "core/b/y.py").write_text("y = 2\n")
     part = next(p for p in repo_graph.repo_graph(_store(tmp_path), root)["parts"] if p["id"] == "core/b")
     assert part["files"][0][1] > 1_700_002_000 and part["last"]["at"] == part["files"][0][1]
+
+
+def test_repo_graph_extracts_python_and_ts_import_links(tmp_path):
+    root = _repo(tmp_path)
+    (root / "core/a/x.py").write_text("from core.b import y\nfrom ..c import z\n")
+    (root / "src").mkdir()
+    (root / "src/app.tsx").write_text("import { util } from './util';\n")
+    (root / "src/util.ts").write_text("export const util = 1;\n")
+    commit(root, "add imports", 1_700_002_000)
+    g = repo_graph.repo_graph(_store(tmp_path), root)
+    links = [tuple(e) for e in g["links"]]
+    assert ("core/a/x.py", "core/b/y.py") in links
+    assert ("core/a/x.py", "core/c/z.py") in links
+    assert ("src/app.tsx", "src/util.ts") in links
