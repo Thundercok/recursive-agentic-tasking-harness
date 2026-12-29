@@ -1,0 +1,156 @@
+"""The graph the web app opens a project with: its parts and their files, when each was last changed, and in one plain
+line what each part is for. The structure comes from git and costs no tokens; the lines are asked of the cheapest model once."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Callable
+
+from rat.archive import _safe_redact
+from rat.jsonio import atomic_write_json, read_json_dict
+from rat.project_map import _IGNORE_DIRS
+from rat.store import WorkspaceStore, project_slug
+
+MAX_FILES = 61  # what fits in a hexagon of hexagons, five a side
+MAX_PARTS = 18
+COMMITS = 400
+_SWEEP = 3  # a commit that touched more parts than this says nothing about one of them
+_DOC = re.compile(r'^(?:#!.*\n|#.*\n|\s)*(?:"""|\'\'\')\s*(.+?)(?:"""|\'\'\'|\n\s*\n|(?<=[.!?])\s)', re.DOTALL)
+_HEADING = re.compile(r"(?m)^#\s+(.+)$")
+
+
+def _git(root: Path, *args: str) -> str:
+    try:
+        out = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", *args], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout if out.returncode == 0 else ""
+
+
+def _files(root: Path) -> list[str]:
+    listed = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    return [f for f in listed if not any(p.startswith(".") or p in _IGNORE_DIRS for p in f.split("/")) and (root / f).is_file()]
+
+
+def _parts(files: list[str]) -> dict[str, list[str]]:
+    """Folder -> its files; "" holds the files at the top. A folder of three or more folders opens, the fullest first."""
+    top: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        top[f.split("/")[0] if "/" in f else ""].append(f)
+    top.setdefault("", [])
+    out = dict(top)
+    for name in sorted((n for n in top if n), key=lambda n: -len(top[n])):
+        inner: dict[str, list[str]] = defaultdict(list)
+        for f in top[name]:
+            bits = f.split("/")
+            inner[f"{name}/{bits[1]}" if len(bits) > 2 else name].append(f)
+        inside = [k for k in inner if k != name]
+        if len(inside) >= 3 and len(out) + len(inside) <= MAX_PARTS:
+            out |= {name: inner.get(name, []), **{k: inner[k] for k in inside}}
+    return out
+
+
+def _label(part: str) -> str:
+    word = part.split("/")[-1].replace("_", " ").replace("-", " ")
+    return word if any(c.isupper() for c in word) else word[:1].upper() + word[1:]
+
+
+def _kept(store: WorkspaceStore, root: Path) -> Path:
+    return store.cfg.state_dir / "repo_graphs" / f"{project_slug(root)}.json"
+
+
+def repo_graph(store: WorkspaceStore, root: Path) -> dict:
+    parts = _parts(_files(root))
+    home = {f: p for p, fs in parts.items() for f in fs}
+    changed: dict[str, int] = {}
+    last: dict[str, dict] = {}
+    for block in _git(root, "log", f"-n{COMMITS}", "--no-merges", "--name-only", "--format=%x00%ct%x09%s").split("\0")[1:]:
+        head, _, names = block.partition("\n")
+        at, _, subject = head.partition("\t")
+        touched = {home[f] for f in names.splitlines() if f in home}
+        for f in names.splitlines():
+            if f in home:
+                changed.setdefault(f, int(at))
+        for p in touched:
+            last.setdefault(p, {"subject": _safe_redact(subject) if len(touched) <= _SWEEP else "", "at": int(at)})
+    said = read_json_dict(_kept(store, root))
+    about = said.get("parts") if isinstance(said.get("parts"), dict) else {}
+    return {
+        "available": True,
+        "project": root.name,
+        "about": said.get("project") or "",
+        "explained": bool(said),
+        "parts": [{
+            "id": p,
+            "label": _label(p) if p else root.name,
+            "parent": None if not p else p.split("/")[0] if "/" in p else "",
+            "about": about.get(p, ""),
+            "fileCount": len(fs),
+            "files": [[f, changed.get(f, 0)] for f in sorted(fs, key=lambda f: (-changed.get(f, 0), f))[:MAX_FILES]],
+            "last": last.get(p) or {"subject": "", "at": 0},
+        } for p, fs in parts.items()],
+    }
+
+
+def _hint(path: Path) -> str:
+    """What a file says about itself: the first sentence of its docstring, or its first heading."""
+    try:
+        head = path.read_text(encoding="utf-8", errors="replace")[:1500]
+    except OSError:
+        return ""
+    found = _DOC.match(head) if path.suffix == ".py" else _HEADING.search(head) if path.suffix == ".md" else None
+    return " ".join(found.group(1).split())[:140] if found else ""
+
+
+def _question(root: Path, parts: dict[str, list[str]], language: str) -> str:
+    readme = next((f for f in parts[""] if f.lower().startswith("readme")), None)
+    about = (root / readme).read_text(encoding="utf-8", errors="replace")[:1800] if readme else ""
+    rows = []
+    for p, fs in parts.items():
+        if not p:
+            continue
+        if not fs:
+            rows.append(f"{p}: only the folders below it")
+            continue
+        hints = [h for f in fs[:12] if (h := _hint(root / f))][:5]
+        kinds = Counter(Path(f).suffix for f in fs).most_common(2)
+        rows.append(f"{p}: files {', '.join(Path(f).name for f in fs[:8])} ({len(fs)}, mostly {kinds[0][0] or 'no suffix'})" + (f"; they say: {' | '.join(hints)}" if hints else ""))
+    return _safe_redact(
+        "Explain a software project to its owner, who is in a hurry and reads no jargon.\n"
+        f"Write in the language {language}. For the whole project: one sentence, at most 20 words. For each part: what it is for, at most 7 words, "
+        "starting with a verb, no file names, no abbreviations, no full stop.\n"
+        'Answer with JSON only: {"project": "...", "parts": {"<part>": "..."}}\n\n'
+        f"README:\n{about}\n\nParts:\n" + "\n".join(rows))
+
+
+def ask_cheap(engine) -> Callable[[str], str]:
+    """One call to the cheapest lane, in an empty folder: everything it needs is in the question."""
+    def ask(prompt: str) -> str:
+        with tempfile.TemporaryDirectory(prefix="rat-explain-") as empty:
+            return engine.execute_once("agy-cheap", prompt, Path(empty), use_worktree=False, mode="ask").response_text or ""
+    return ask
+
+
+def explain(store: WorkspaceStore, root: Path, language: str, ask: Callable[[str], str]) -> dict:
+    """The kept explanation of a project; asked for the first time only. {} when the answer was no explanation."""
+    kept = read_json_dict(_kept(store, root))
+    if kept:
+        return kept
+    parts = _parts(_files(root))
+    answer = ask(_question(root, parts, language))
+    try:
+        said = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
+    except ValueError:
+        return {}
+    if not isinstance(said, dict) or not isinstance(said.get("project"), str) or not isinstance(said.get("parts"), dict):
+        return {}
+    out = {"project": said["project"].strip()[:240],
+           "parts": {p: t.strip().rstrip(".")[:80] for p, t in said["parts"].items() if p in parts and isinstance(t, str)}}
+    _kept(store, root).parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(_kept(store, root), out)
+    return out
