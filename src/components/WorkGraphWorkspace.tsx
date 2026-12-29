@@ -21,6 +21,7 @@ import {
   type Point2D,
 } from '../engine/graphGestures';
 import type { ViewportTransform } from '../engine/graphLayout';
+import { giveBackDraft, NEW_TASK, setDraft, type ChatDrafts } from '../engine/chatDrafts';
 import { buildHarnessDiagnosis, type LineData } from '../engine/line';
 import {
   chatFamilies,
@@ -638,10 +639,14 @@ export function WorkGraphWorkspace({
   const [dockImages, setDockImages] = useState<Array<{ path: string; name: string; preview: string }>>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
   const dockImageInputRef = useRef<HTMLInputElement>(null);
-  const [promptDraft, setPromptDraft] = useState('');
-  // Give an undelivered message back, but never over something typed since
+  const [drafts, setDrafts] = useState<ChatDrafts>({});
+  const draftKeyRef = useRef(NEW_TASK);
+  const setPromptDraft = useCallback(
+    (text: string, chatId = draftKeyRef.current) => setDrafts((prev) => setDraft(prev, chatId, text)),
+    []
+  );
   useEffect(() => {
-    if (undelivered) setPromptDraft((cur) => cur || undelivered.text);
+    if (undelivered) setDrafts((prev) => giveBackDraft(prev, undelivered.nodeId, undelivered.text));
   }, [undelivered]);
   const [selectedAgent, setSelectedAgent] = useState<CliLane>(() => {
     try {
@@ -1266,6 +1271,8 @@ export function WorkGraphWorkspace({
   const answeredNode =
     inspectedNode ??
     (selectedNodes.length === 1 && selectedNodes[0].status === 'needs_you' ? selectedNodes[0] : null);
+  draftKeyRef.current = answeredNode?.id ?? NEW_TASK;
+  const promptDraft = drafts[draftKeyRef.current] ?? '';
 
   // Auto-fetch real terminal chat history (0 tokens) for that chat
   useEffect(() => {
@@ -3476,7 +3483,7 @@ export function WorkGraphWorkspace({
           setSelectedIds([node.id]);
           setPendingSpawn(null);
           setInspectedNodeId(null);
-          setPromptDraft(data.handoff);
+          setPromptDraft(data.handoff, node.status === 'needs_you' ? node.id : NEW_TASK);
           showToast(`Prepared 3-line handoff (${data.engine || 'local'}).`);
           window.setTimeout(() => promptInputRef.current?.focus(), 30);
         }

@@ -711,7 +711,7 @@ function RatApp() {
         notify(`${request.title || 'The turn'}: ${done.error}`);
         return;
       }
-      if (done.refused) notify('Not delivered: the agent is out of turns. Your message is back in the box.');
+      if (done.refused) notify("Not delivered: the agent is out of turns. Your message is back in that chat's box.");
       await refreshLineData();
       setWorkspace((prev) => {
         const conv = prev.conversations.find((c) => c.id === convId);
