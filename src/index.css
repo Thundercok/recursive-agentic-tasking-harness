@@ -187,20 +187,19 @@ button:active:not(:disabled) {
 
 /* ---- The project as a map of hexagons (components/hexScene.ts) ---- */
 .hex-map text { font-family: inherit; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
-.hex-text.middle text, .hex-mini-map text { text-anchor: middle; }
-.hex-text.end text { text-anchor: end; }
+.hex-text text, .hex-mini-map text { text-anchor: middle; }
 .hex-name { font-size: 15px; font-weight: 600; fill: var(--ink); }
 .hex-state { font-size: 12px; font-weight: 400; fill: var(--muted); }
 .hex-about { font-size: 13px; fill: var(--ink-secondary); }
 .hex-map .hex-title { font-family: var(--font-serif); font-size: 22px; fill: var(--ink); }
-.hex-tile { fill: color-mix(in srgb, var(--bg), var(--ink) 2.5%); stroke: color-mix(in srgb, var(--bg), var(--ink) 6.5%); stroke-width: .6; }
-.hex-tile.mine { fill: color-mix(in srgb, var(--bg), var(--ink) 6%); stroke: color-mix(in srgb, var(--bg), var(--ink) 10%); }
-.hex-hit { fill: transparent; }
-.hex-box.lit .hex-hit { fill: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
-.hex-box .hex-hit.on { fill: var(--bg-hover); }
-.hex-link { fill: none; stroke: var(--accent); stroke-width: 1.5; pointer-events: none; }
-.hex-link.chat { stroke: var(--ink-secondary); stroke-dasharray: 2 5; stroke-linecap: round; }
-.hex-link.working { stroke: var(--ink); stroke-dasharray: 2 6; stroke-linecap: round; }
+.hex-piece { --lift: 0%; cursor: pointer; fill: color-mix(in srgb, var(--bg), var(--ink) calc(3% + var(--tone) + var(--lift))); stroke: color-mix(in srgb, var(--bg), var(--ink) calc(4.6% + var(--tone) + var(--lift))); stroke-width: .7; }
+.hex-piece.mine { --lift: 3%; }
+.hex-piece.lit, .hex-piece.on { --lift: 7%; }
+.hex-seam { fill: none; stroke: var(--bg); stroke-width: 2.4; stroke-linecap: round; pointer-events: none; }
+.hex-seam.folder { stroke: color-mix(in srgb, var(--border), var(--muted) 55%); stroke-width: 1.6; }
+.hex-outline { fill: none; stroke: color-mix(in srgb, var(--border), var(--muted) 55%); stroke-width: 1.6; stroke-linecap: round; pointer-events: none; }
+.hex-side { fill: color-mix(in srgb, var(--bg-subtle), #000 38%); pointer-events: none; }
+.hex-round { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.4; pointer-events: none; }
 .hex-unit { fill: var(--ink); pointer-events: none; }
 .hex-box { cursor: pointer; }
 .hex-box.lit .hex-top { stroke: var(--ink); stroke-width: .9; }

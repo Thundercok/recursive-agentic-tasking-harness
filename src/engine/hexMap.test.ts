@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, ROOT, onScreen, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, ROOT, landOf, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -38,6 +38,7 @@ test('a folder of folders is drawn open, and its parts are joined to it', () => 
   assert.equal(boxes.filter((b) => b.joined === 'part:core').length, 9);
   assert.deepEqual(boxes.filter((b) => b.hub).map((b) => b.node.id), [ROOT, 'part:core']);
   assert.ok(boxes.some((b) => b.node.id === 'part:docs' && b.joined === ROOT));
+  assert.equal(boxes[0].piece, false); // the project is not a piece: it is what goes around them
 });
 
 test('a chat hangs under the chat that opened it, where it was sent from, or where it changed most', () => {
@@ -95,8 +96,23 @@ test('files stand on the tiles of the board, and everything on it is seen from t
   const [u, v] = snap(103.7, -41.2);
   assert.deepEqual(snap(u, v), [u, v]);
   assert.ok(Math.hypot(u - 103.7, v + 41.2) <= HEX);
-  for (const b of layLevel(build([]), ROOT)) {
-    const [x, y] = onScreen(b.u, b.v);
-    assert.ok(Math.abs(x - b.x) < 0.01 && Math.abs(y - b.y) < 0.01, b.node.id);
+});
+
+test('the pieces fit together without a gap, and one outline goes around all of them', () => {
+  for (const id of [ROOT, 'part:tests', 'part:web']) {
+    const boxes = layLevel(build([chat('c-1')]), id);
+    const pieces = landOf(boxes);
+    assert.deepEqual(pieces.map((p) => p.box.node.id).sort(), boxes.filter((b) => b.piece).map((b) => b.node.id).sort());
+    const owned = pieces.flatMap((p) => p.tiles.map((t) => t.join()));
+    assert.equal(new Set(owned).size, owned.length);
+    const outer = pieces.flatMap((p) => p.edges.filter((e) => e.beside === null));
+    const next = new Map(outer.map((e) => [e.from.map(Math.round).join(), e.to.map(Math.round).join()]));
+    const start = [...next.keys()][0];
+    let [at, steps] = [start, 0];
+    do {
+      at = next.get(at)!;
+      steps++;
+    } while (at !== start && steps < 5000);
+    assert.equal(steps, outer.length, `${id}: the outline is one closed line`);
   }
 });

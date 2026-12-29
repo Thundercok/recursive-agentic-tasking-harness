@@ -1,4 +1,4 @@
-import { HEX, ROOT, atWork, comb, cut, isWorking, layLevel, onBoard, onScreen, pathTo, snap, tileAt, type HexBox, type HexNode, type HexTree } from '../engine/hexMap';
+import { HEX, ROOT, TILE, around, atWork, comb, cut, isWorking, landOf, layLevel, onBoard, onScreen, pathTo, snap, type HexBox, type HexNode, type HexTree } from '../engine/hexMap';
 import { formatShortAge } from '../engine/workGraph';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -30,6 +30,8 @@ const at1 = (v: number) => v.toFixed(1);
 /** A six-sided tile lying on the board, around 0 0. */
 const lying = (r: number) => corners(r).map(([u, v]) => onScreen(u, v));
 const outline = (pts: number[][], dx = 0, dy = 0) => `M${pts.map(([x, y]) => `${at1(x + dx)} ${at1(y + dy)}`).join('L')}Z`;
+
+const THICK = 7;
 
 /** A flat stone on the board: its top, and the sides one sees. The light comes from the left, for everything. */
 function stone(r: number, high: number, color: string): SVGElement[] {
@@ -260,14 +262,14 @@ export class HexScene {
   fit(): void {
     const { width, height } = this.svg.getBoundingClientRect();
     if (!width || this.boxes.length === 0) return;
-    const l = Math.min(...this.boxes.map((b) => b.box.left)) - 58;
-    const t = Math.min(...this.boxes.map((b) => b.box.top)) - 44;
-    const w = Math.max(...this.boxes.map((b) => b.box.left + b.box.width)) + 58 - l;
+    const l = Math.min(...this.boxes.map((b) => b.box.left)) - 44;
+    const t = Math.min(...this.boxes.map((b) => b.box.top)) - 10;
+    const w = Math.max(...this.boxes.map((b) => b.box.left + b.box.width)) + 44 - l;
     const h = Math.max(...this.boxes.map((b) => b.box.top + b.box.height)) + 44 - t;
     const { left, top, right, bottom } = this.room;
     const [rw, rh] = [Math.max(200, width - left - right), Math.max(160, height - top - bottom)];
     // The size the project itself has here is the size on every level, unless one is too large for it
-    const room = Math.min(1, rw / w, rh / h);
+    const room = Math.min(1.25, rw / w, rh / h);
     if (this.focus === ROOT) this.size = room;
     const k = Math.min(this.size, room);
     this.fitted = k;
@@ -341,78 +343,61 @@ export class HexScene {
     const { tree, focus } = this;
     this.boxes = layLevel(tree, focus);
     const work = atWork(tree);
-    const [land, links, combs] = [el('g'), el('g', { class: 'hex-links' }), el('g')];
+    const [land, things] = [el('g'), el('g')];
     this.units = [];
-    this.drawLand(land);
-    const byId = new Map(this.boxes.map((b) => [b.node.id, b]));
-    for (const b of this.boxes) {
-      const hub = b.joined ? byId.get(b.joined) : undefined;
-      if (hub) this.drawLink(links, hub, b, work.get(b.node.id) ?? 0);
-      combs.append(this.drawBox(b, work));
-    }
-    this.cam.replaceChildren(land, links, combs, ...this.units.map((u) => u.unit));
+    this.drawLand(land, work);
+    for (const b of this.boxes) things.append(this.drawBox(b, work));
+    this.cam.replaceChildren(land, ...this.units.map((u) => u.unit), things);
     this.place();
     cancelAnimationFrame(this.frame);
     if (this.units.length > 0) this.march();
   }
 
-  /** The board itself: tiles that show near the things on it and fade out around them; a folder drawn open lies in more light. */
-  private drawLand(g: SVGElement): void {
-    const open = this.boxes.find((b) => b.hub && b.joined);
-    const spots = this.boxes.map((b) => {
-      const mine = b === open || (open && b.joined === open.node.id);
-      const text = Math.max(Math.min(26, b.node.label.length) * 7.6 + 24, ...b.lines.map((l) => l.length * 6.2));
-      const [near, far] = b.side ? [b.x - (b.side * b.comb.width) / 2, b.textX + b.side * text] : [b.x - 40, b.x + (b.joined ? 90 : 40)];
-      return { mine, l: Math.min(near, far), r: Math.max(near, far), t: b.y - b.box.height / 2 + 12, b: b.y + (b.side || b.joined ? b.box.height / 2 - 12 : 90) };
-    });
-    const pad = 110;
-    const [l, r2, t, b2] = [Math.min(...spots.map((s) => s.l)) - pad, Math.max(...spots.map((s) => s.r)) + pad, Math.min(...spots.map((s) => s.t)) - pad, Math.max(...spots.map((s) => s.b)) + pad];
-    const ends = [onBoard(l, t), onBoard(r2, t), onBoard(l, b2), onBoard(r2, b2)];
-    const STEPS = 8;
-    const all = Array.from({ length: STEPS + 1 }, () => '');
-    const folder = Array.from({ length: STEPS + 1 }, () => '');
-    const tile = lying(HEX);
-    const [colW, rowH] = [tileAt(1, 0)[0], tileAt(0, 1)[1]];
-    for (let r = Math.floor(Math.min(...ends.map((e) => e[1])) / rowH); r <= Math.max(...ends.map((e) => e[1])) / rowH; r++)
-      for (let q = Math.floor(Math.min(...ends.map((e) => e[0])) / colW); q <= Math.max(...ends.map((e) => e[0])) / colW; q++) {
-        const [x, y] = onScreen(...tileAt(q, r));
-        let [sum, own] = [0, 0];
-        for (const s of spots) {
-          const near = Math.exp(-((Math.hypot(Math.max(s.l - x, 0, x - s.r), Math.max(s.t - y, 0, y - s.b)) / 46) ** 2));
-          sum = Math.max(sum, near);
-          if (s.mine) own = Math.max(own, near);
-        }
-        const step = Math.round(sum * STEPS);
-        if (step > 0) all[step] += outline(tile, x, y);
-        const inner = Math.round(own * STEPS);
-        if (inner > 0) folder[inner] += outline(tile, x, y);
+  /** The pieces, the seams between them, and the one outline that holds them all. */
+  private drawLand(g: SVGElement, work: Map<string, number>): void {
+    const pieces = landOf(this.boxes);
+    const open = this.boxes.find((b) => b.hub && b.piece);
+    const inFolder = (b: HexBox) => b === open || (open !== undefined && b.joined === open.node.id);
+    const seg = (a: number[], b: number[]) => `M${a.map(at1).join(' ')}L${b.map(at1).join(' ')}`;
+    const lines = { seam: '', folder: '', outline: '' };
+    const walls = el('g');
+    const tops = el('g');
+    pieces.forEach((p, i) => {
+      const n = p.box.node;
+      const mine = inFolder(p.box);
+      const hot = work.has(n.id) || (n.kind !== 'chat' && warmth(n.at) === 1);
+      tops.append(
+        el('path', {
+          d: p.tiles.map(([x, y]) => outline(TILE, x, y)).join(''),
+          'data-hex': n.id,
+          class: `hex-piece${mine ? ' mine' : ''}${hot ? ' hot' : ''}${n.id === this.picked ? ' on' : ''}`,
+          style: `--tone:${(i % 3) * 0.9}%`,
+        })
+      );
+      for (const e of p.edges) {
+        if (!e.beside) {
+          lines.outline += seg(e.from, e.to);
+          if (e.to[0] < e.from[0]) walls.append(el('path', { d: `${seg(e.from, e.to)}v${THICK}L${at1(e.from[0])} ${at1(e.from[1] + THICK)}Z`, class: 'hex-side' }));
+        } else if (mine !== inFolder(e.beside)) {
+          if (mine) lines.folder += seg(e.from, e.to);
+        } else if (p.box.node.id < e.beside.node.id) lines.seam += seg(e.from, e.to);
       }
-    all.forEach((d, i) => d && g.append(el('path', { d, class: 'hex-tile', opacity: i / STEPS })));
-    folder.forEach((d, i) => d && g.append(el('path', { d, class: 'hex-tile mine', opacity: i / STEPS })));
-  }
-
-  private drawLink(g: SVGElement, hub: HexBox, b: HexBox, working: number): void {
-    // Drawn on the board, so that it lies on it like the tiles do
-    const from = hub.u + (b.side || -1) * (hub.node.id === this.focus ? 16 : hub.comb.width / 2 + 4);
-    const to = b.hub ? b.u + b.comb.width / 2 + 4 : b.u - b.side * (b.comb.width / 2 + 5);
-    const mid = (from + to) / 2;
-    const on = (u: number, v: number) => onScreen(u, v).map(at1).join(' ');
-    const path = el('path', {
-      d: b.hub ? `M${on(from, hub.v)}L${on(to, b.v)}` : `M${on(from, hub.v)}C${on(mid, hub.v)} ${on(mid, b.v)} ${on(to, b.v)}`,
-      class: `hex-link${b.node.kind === 'chat' ? ' chat' : ''}${working ? ' working' : ''}`,
-      'stroke-opacity': working || b.hub ? 0.7 : b.node.kind === 'chat' ? 0.5 : warmth(b.node.at) === 1 ? 0.55 : 0.22,
-    }) as SVGPathElement;
-    g.append(path);
-    const count = Math.min(3, working);
-    for (let i = 0; i < count; i++) this.units.push({ unit: unitStone(), path, from: i / count });
+      const count = Math.min(3, work.get(n.id) ?? 0);
+      if (count > 0) {
+        const path = el('path', { d: `M${around(p).map((c) => c.map(at1).join(' ')).join('L')}Z`, class: 'hex-round' }) as SVGPathElement;
+        tops.append(path);
+        for (let k = 0; k < count; k++) this.units.push({ unit: unitStone(), path, from: k / count });
+      }
+    });
+    g.append(walls, tops, el('path', { d: lines.seam, class: 'hex-seam' }), el('path', { d: lines.folder, class: 'hex-seam folder' }), el('path', { d: lines.outline, class: 'hex-outline' }));
   }
 
   private march(): void {
     const step = () => {
-      const t = performance.now() / (this.calm ? 9000 : 2600);
+      const t = performance.now() / (this.calm ? 24000 : 11000);
       for (const { unit, path, from } of this.units) {
         const u = (t + from) % 1;
-        const at = path.getPointAtLength(path.getTotalLength() * (u < 0.5 ? u * 2 : 2 - u * 2)); // there and back: a loop
+        const at = path.getPointAtLength(path.getTotalLength() * u); // around what it works on, again and again
         unit.setAttribute('transform', `translate(${at.x} ${at.y})`);
       }
       this.frame = requestAnimationFrame(step);
@@ -420,12 +405,10 @@ export class HexScene {
     step();
   }
 
-  private drawCell(g: SVGElement, n: HexNode, x: number, y: number, r: number, working: boolean, center = false): void {
+  private drawCell(g: SVGElement, n: HexNode, x: number, y: number, r: number, working: boolean): void {
     const [fill, opacity] = paint(n);
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
-    const glow = center ? 4 : 2.2;
-    if (hot || working || center) g.append(el('ellipse', { cx: x, cy: y, rx: r * glow, ry: r * glow * 0.8, fill: 'url(#hex-glow)' }));
-    if (center) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
+    if (hot || working) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
     const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` });
     const high = 4; // one size and one thickness for everything; what matters more is brighter, not bigger
     const color = opacity >= 0.95 ? fill : `color-mix(in srgb, ${fill} ${Math.round(opacity * 100)}%, var(--bg))`;
@@ -443,46 +426,33 @@ export class HexScene {
 
   private drawBox(b: HexBox, work: Map<string, number>): SVGElement {
     const n = b.node;
-    const center = n.id === this.focus;
-    const g = el('g', { 'data-hex': n.id, class: 'hex-box' });
-    if (center) this.drawCell(g, { ...n, at: n.kind === 'root' ? Date.now() / 1000 : n.at }, ...onScreen(...snap(b.u, b.v)), HEX, isWorking(n), true);
-    else {
-      if (!b.hub) g.append(el('rect', { class: `hex-hit${n.id === this.picked ? ' on' : ''}`, x: b.box.left, y: b.box.top, width: b.box.width, height: b.box.height, rx: 10 }));
-      else g.append(el('rect', { class: 'hex-hit', x: b.box.left, y: b.box.top, width: b.box.width, height: b.box.height, rx: 10 }));
-      const count = b.comb.at.length;
-      const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 ? { ...n, inside: 0 } : n));
-      // The comb stands on the tiles of the board, not between them
-      const [u, v] = snap(b.u + b.comb.at[0][0], b.v + b.comb.at[0][1]);
-      const spots = b.comb.at.map((c) => onScreen(u + c[0] - b.comb.at[0][0], v + c[1] - b.comb.at[0][1]));
-      [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
+    const text = el('g', { class: 'hex-text' });
+    if (!b.piece) {
+      text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
+      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + 21 }, b.lines[0]));
+      return text;
     }
-    const text = el('g', { class: `hex-text${center || b.hub ? ' middle' : b.side < 0 ? ' end' : ''}` });
-    if (center) {
-      const words = cut(n.label.replace(/[-_]/g, ' '), 44).split(' ').reduce<string[]>((out, w) => {
-        const last = out[out.length - 1];
-        if (last !== undefined && last.length + w.length < 13) out[out.length - 1] = `${last} ${w}`;
-        else out.push(w);
-        return out;
-      }, []);
-      words.slice(0, 3).forEach((w, i) => text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y + 38 + i * 24 }, w)));
-    } else if (b.hub) {
-      const y = b.y + b.comb.height / 2 + 18;
-      text.append(el('text', { class: 'hex-name', x: b.x, y }, cut(n.label, 18)));
-      b.lines.forEach((line, i) => text.append(el('text', { class: 'hex-about', x: b.x, y: y + 18 + i * 16 }, line)));
-    } else {
-      const state = stateOf(n);
-      const label = cut(n.label, state ? 20 : 26);
-      let y = b.y - b.textHeight / 2 + 14;
-      const name = el('text', { class: 'hex-name', x: b.textX, y }, label);
-      if (state) name.append(el('tspan', { class: 'hex-state', dx: 6 }, state));
-      text.append(name);
-      if (n.kind === 'chat' && !n.pastKey && n.loop) {
-        const v = corners(6.5);
-        const mark = el('g', { transform: `translate(${b.textX + b.side * (label.length * 8 + state.length * 6.4 + 24)} ${y - 5})`, class: 'hex-loop' });
-        v.forEach((c, i) => mark.append(el('path', { d: `M${c}L${v[(i + 1) % 6]}`, class: n.loop![Math.floor((i * n.loop!.length) / 6)] })));
-        text.append(mark);
-      }
-      b.lines.forEach((line, i) => text.append(el('text', { class: 'hex-about', x: b.textX, y: (y += i ? 17 : 19) }, line)));
+    const g = el('g', { 'data-hex': n.id, class: 'hex-box' });
+    const high = (b.comb.height * 0.74) / 2;
+    const count = b.comb.at.length;
+    const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
+    // The comb stands on the tiles of the land, not between them
+    const [u, v] = onBoard(b.x, b.box.top + high + 3);
+    const [su, sv] = snap(u + b.comb.at[0][0], v + b.comb.at[0][1]);
+    const spots = b.comb.at.map((c) => onScreen(su + c[0] - b.comb.at[0][0], sv + c[1] - b.comb.at[0][1]));
+    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
+    const state = stateOf(n);
+    const label = cut(n.label, 24);
+    const y = Math.max(...spots.map((c) => c[1])) + 29;
+    const name = el('text', { class: 'hex-name', x: b.x, y }, label);
+    if (state) name.append(el('tspan', { class: 'hex-state', dx: 6 }, state));
+    text.append(name);
+    b.lines.forEach((line, i) => text.append(el('text', { class: 'hex-about', x: b.x, y: y + 17 + i * 16 }, line)));
+    if (n.kind === 'chat' && !n.pastKey && n.loop) {
+      const c = corners(6.5);
+      const mark = el('g', { transform: `translate(${b.x - (label.length * 8 + state.length * 6.4) / 2 - 16} ${y - 5})`, class: 'hex-loop' });
+      c.forEach((p, i) => mark.append(el('path', { d: `M${p}L${c[(i + 1) % 6]}`, class: n.loop![Math.floor((i * n.loop!.length) / 6)] })));
+      text.append(mark);
     }
     g.append(text);
     return g;
