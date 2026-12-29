@@ -6627,17 +6627,7 @@ export function WorkGraphWorkspace({
                 onJumpToItem={inspectedNode ? handleOpenTriageItem : handleShowTriageItem}
                 onAnswer={handleResolveNeedsYou}
               >
-                {inspectedNode ? (
-                  inspectedNode.conversationId && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRawLog(inspectedNode)}
-                      className="text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
-                    >
-                      Open full thread ↗
-                    </button>
-                  )
-                ) : (
+                {!inspectedNode && (
                   <button
                     type="button"
                     data-testid="dock-review-diff-btn"
@@ -6678,15 +6668,6 @@ export function WorkGraphWorkspace({
                       </span>
                     </span>
                     <div className="flex shrink-0 items-center gap-2.5">
-                      {inspectedNode.conversationId && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenRawLog(inspectedNode)}
-                          className="text-[11.5px] text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
-                        >
-                          Open full thread ↗
-                        </button>
-                      )}
                       <button
                         type="button"
                         aria-label="Close chat"
@@ -7433,15 +7414,19 @@ export function WorkGraphWorkspace({
                       ...adjacentNodes.parents.map((n) => n.id),
                       ...adjacentNodes.children.map((n) => n.id),
                     ]);
-                    const siblings = (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
-                      .filter((n) => !linkedIds.has(n.id))
-                      .slice(0, 6);
+                    // Chats of one repo have the repo in common; those in the Inbox have nothing
+                    const siblings =
+                      activeRepo.repoId === '_inbox'
+                        ? []
+                        : (classifiedByRepo.get(activeRepo.repoId)?.foregroundNodes ?? [])
+                            .filter((n) => !linkedIds.has(n.id))
+                            .slice(0, 6);
                     if (
                       adjacentNodes.parents.length === 0 &&
                       adjacentNodes.children.length === 0 &&
                       siblings.length === 0
                     ) {
-                      return <p className="text-[11.5px] text-[var(--muted)]">No other chats in this plate.</p>;
+                      return <p className="text-[11.5px] text-[var(--muted)]">No related chats.</p>;
                     }
                     return (
                       <div className="space-y-1">

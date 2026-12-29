@@ -734,6 +734,13 @@ test('an answer that was not sent leaves no second step on the canvas', () => {
   assert.deepEqual(putAwayUnsentCopy([busy], none, 'conv-1', 'c-00ff00', ''), [busy]);
 });
 
+test('the last line of a card does not repeat its status', () => {
+  const card = (over: Partial<WorkNode>): WorkNode => ({ ...makeNode('c-1', [], 1), files: [], sharedFile: undefined, updatedMinutesAgo: 660, ...over });
+  assert.equal(formatNodeEvidence(card({ status: 'red' })), '11h');
+  assert.equal(formatNodeEvidence(card({ status: 'done', files: [{ path: 'src/App.tsx' }] as WorkNode['files'] })), 'src/App.tsx');
+  assert.equal(formatNodeEvidence(card({ status: 'needs_you', sharedFile: 'rat/line.py' })), 'shared rat/line.py');
+});
+
 test('smaller chats hang under the chat that opened them and say what they wait for', () => {
   const job = (id: string, over: object) => ({
     id, project: 'app', title: id, agent: 'claude', step: 'do' as const, state: 'finished' as const, note: '', summary: id, minutes: 1, ...over,

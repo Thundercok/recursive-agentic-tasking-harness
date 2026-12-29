@@ -1452,6 +1452,7 @@ export function formatFileStat(file: TouchedFileStat): string {
   return parts.join(' ');
 }
 
+/** The last line of a card. Its status stands at the top already. */
 export function formatNodeEvidence(node: WorkNode): string {
   if (node.isCollapsedStack) {
     return `${node.files.length} ${node.files.length === 1 ? 'file' : 'files'} · click to expand`;
@@ -1462,7 +1463,7 @@ export function formatNodeEvidence(node: WorkNode): string {
       : `Context pinned · ${formatShortAge(node.updatedMinutesAgo)}`;
   }
   if (node.status === 'needs_you') {
-    return node.sharedFile ? `Needs answer · shared ${node.sharedFile}` : 'Waiting for your answer';
+    return node.sharedFile ? `shared ${node.sharedFile}` : 'Waiting for your answer';
   }
   if (node.waitsFor) {
     return `waits for ${node.waitsFor}`;
@@ -1475,25 +1476,14 @@ export function formatNodeEvidence(node: WorkNode): string {
   }
   const totalAdded = node.files.reduce((s, f) => s + (f.added ?? 0), 0);
   const totalRemoved = node.files.reduce((s, f) => s + (f.removed ?? 0), 0);
-  const prefix =
-    node.status === 'proven'
-      ? 'Proven'
-      : node.status === 'done'
-        ? 'Done'
-        : node.status === 'red'
-          ? 'Failed'
-          : node.status === 'queued'
-            ? 'Queued'
-            : 'Running';
-
   if (node.files.length > 0) {
     const fileLabel = `${node.files.length} ${node.files.length === 1 ? 'file' : 'files'}`;
     if (totalAdded > 0 || totalRemoved > 0) {
-      return `${prefix} · ${fileLabel} +${totalAdded} −${totalRemoved}`;
+      return `${fileLabel} +${totalAdded} −${totalRemoved}`;
     }
-    return `${prefix} · ${node.files[0].path}`;
+    return node.files[0].path;
   }
-  return `${prefix} · ${formatShortAge(node.updatedMinutesAgo)}`;
+  return formatShortAge(node.updatedMinutesAgo);
 }
 
 export function formatShortAge(minutes: number): string {
