@@ -663,6 +663,12 @@ export function deriveCleanNodeTitle(rawText: string, fallback = 'New work step'
   return clipped.charAt(0).toUpperCase() + clipped.slice(1);
 }
 
+/** A chat's saved name, whole: the card cuts what does not fit. Only a text of several lines is made into a name. */
+export function shownChatName(name: string, fallback = 'New work step'): string {
+  const one = name.trim();
+  return one.includes('\n') || one.length > 80 ? deriveCleanNodeTitle(one, fallback) : cleanLineForProse(one) || fallback;
+}
+
 /**
  * Distills a long pasted prompt/conversation into a compact 2–4 line summary
  * stored on the node for downstream context inheritance.
@@ -1873,7 +1879,7 @@ export function buildWorkGraphWorkspace(params: {
         );
         if (sMatch) {
           if (sMatch.title && !sMatch.title.toLowerCase().startsWith('[pasted')) {
-            mapped.title = deriveCleanNodeTitle(sMatch.title, mapped.title);
+            mapped.title = shownChatName(sMatch.title, mapped.title);
           } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
             mapped.title = deriveCleanNodeTitle(
               sMatch.needsYouQuestion || job.question || sMatch.settled || job.summary || mapped.title
@@ -1940,7 +1946,7 @@ export function buildWorkGraphWorkspace(params: {
           id: s.id,
           repoId: lp.project,
           parentIds: s.queuedBehindId ? [s.queuedBehindId] : [],
-          title: deriveCleanNodeTitle(s.title),
+          title: shownChatName(s.title),
           summary: s.settled || s.needsYouQuestion || 'Active session.',
           status: st,
           step: WORK_STEPS.includes(lastStep) ? lastStep : 'do',
@@ -2484,7 +2490,7 @@ export function classifyRepoAntiClutter(params: {
         archiveKey: entry.key,
         repoId: repo.repoId,
         parentIds,
-        title: deriveCleanNodeTitle(rec?.title || entry.title || entry.id),
+        title: shownChatName(rec?.title || entry.title || entry.id),
         summary: entry.summary || `Restored from ${entry.source} archive.`,
         status: workStatus === 'done' ? 'done' : 'pinned',
         step: 'you',
