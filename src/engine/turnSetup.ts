@@ -19,6 +19,14 @@ export interface SetupText {
 
 const READ_ONLY = new Set(['plan', 'architect', 'ask']); // enforced by RAT, not only asked for
 
+/**
+ * The mode of the message after this one. A read-only mode kept on until it was switched off, for every chat: answers to
+ * a plan ("yes, write it") were sent read-only as well, and the agent could only say that it may not.
+ */
+export function modeAfterSend<M extends string>(mode: M): M | 'build' {
+  return READ_ONLY.has(mode) ? 'build' : mode;
+}
+
 export function describeSetup(setup: TurnSetup): SetupText {
   const agent = setup.agent && setup.agent !== 'auto' ? setup.agent : 'RAT picks the agent';
   const model = setup.model && setup.model !== 'default' ? setup.model : '';
@@ -27,7 +35,7 @@ export function describeSetup(setup: TurnSetup): SetupText {
   return {
     agent: [agent, model, effort].filter(Boolean).join(' · '),
     mode: setup.mode.charAt(0).toUpperCase() + setup.mode.slice(1),
-    allows: readOnly ? 'read-only' : setup.mode === 'auto' ? 'RAT picks per message' : 'can edit files',
+    allows: readOnly ? 'read-only, this message' : setup.mode === 'auto' ? 'RAT picks per message' : 'can edit files',
     readOnly,
   };
 }

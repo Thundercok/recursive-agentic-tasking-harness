@@ -158,6 +158,8 @@ import { AnswerChoices } from './AnswerChoices';
 import { AreaCard } from './AreaCard';
 import { AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
+import { chatMessages } from '../engine/chatLog';
+import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
 import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
@@ -175,8 +177,8 @@ import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
 import { parseGraphChatActions, summarizeGraphAction, type GraphChatAction } from '../engine/graphChatActions';
-import { outOfTurns, type ChatHealth, type UsagePool } from '../engine/usage';
-import { agentName, type TurnSetup } from '../engine/turnSetup';
+import { outOfTurns, type UsagePool } from '../engine/usage';
+import { agentName, modeAfterSend } from '../engine/turnSetup';
 
 /** A new step: which chat it becomes, and in which repo. */
 export type DispatchWorkStep = Omit<RepoTurnRequest, 'project'> & { repoId: string };
@@ -296,9 +298,9 @@ export function WorkGraphWorkspace({
   liveAvailable,
   loading,
   onRefresh,
-  onDispatchWorkStep,
-  onAnswerWorkStep,
-  onSendNodeChat,
+  onDispatchWorkStep: dispatchStep,
+  onAnswerWorkStep: answerStep,
+  onSendNodeChat: sendNodeChat,
   onOpenRawLog,
   onOpenLegacyRuns,
   onOpenSettings,
@@ -356,6 +358,8 @@ export function WorkGraphWorkspace({
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
+  const everyNode = useMemo(() => workspace.repos.flatMap((r) => r.nodes), [workspace.repos]);
+  const { logs: loadedLogs, kept: keptTurns, load: loadChat } = useChatLogs(liveAvailable, everyNode);
   const [loadedArchiveText, setLoadedArchiveText] = useState<
     Record<string, { content: string; messages?: WorkNode['rawLog']; loading?: boolean }>
   >({});
@@ -371,7 +375,6 @@ export function WorkGraphWorkspace({
   });
   const [assistBusy, setAssistBusy] = useState<string | null>(null);
   const [zoomRootId, setZoomRootId] = useState<string | null>(null);
-  const [loadedLogs, setLoadedLogs] = useState<Record<string, { messages: WorkNode['rawLog']; latestDiff?: string; health?: ChatHealth | null; setup?: TurnSetup | null; loading?: boolean }>>({});
   const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
@@ -660,15 +663,7 @@ export function WorkGraphWorkspace({
     }
     return 'agy-gemini';
   });
-  const [selectedMode, setSelectedMode] = useState<CliMode>(() => {
-    try {
-      const saved = window.localStorage.getItem('rat_selected_mode');
-      if (saved) return saved as CliMode;
-    } catch {
-      // ignore
-    }
-    return 'build';
-  });
+  const [selectedMode, setSelectedMode] = useState<CliMode>('build');
   const [selectedEffort, setSelectedEffort] = useState<CliEffort>(() => {
     try {
       const saved = window.localStorage.getItem('rat_selected_effort');
@@ -688,17 +683,27 @@ export function WorkGraphWorkspace({
   useEffect(() => {
     try {
       window.localStorage.setItem('rat_selected_agent', selectedAgent);
-      window.localStorage.setItem('rat_selected_mode', selectedMode);
       window.localStorage.setItem('rat_selected_effort', selectedEffort);
       window.localStorage.setItem('rat_selected_model', selectedModel);
     } catch {
       // ignore
     }
-  }, [selectedAgent, selectedMode, selectedEffort, selectedModel]);
+  }, [selectedAgent, selectedEffort, selectedModel]);
   // What the dock shows is what a new step runs with
   const laneSettings = useMemo(
     () => ({ agent: selectedAgent, mode: selectedMode, effort: selectedEffort, model: selectedModel || undefined }),
     [selectedAgent, selectedEffort, selectedMode, selectedModel]
+  );
+  // Every message goes out through these three; a read-only mode ends with the message it was picked for
+  const messageSent = useCallback(<T,>(chat: T): T => {
+    setSelectedMode(modeAfterSend);
+    return chat;
+  }, []);
+  const onDispatchWorkStep = useCallback((...a: Parameters<typeof dispatchStep>) => messageSent(dispatchStep(...a)), [dispatchStep, messageSent]);
+  const onAnswerWorkStep = useCallback((...a: Parameters<typeof answerStep>) => messageSent(answerStep(...a)), [answerStep, messageSent]);
+  const onSendNodeChat = useCallback(
+    (...a: Parameters<typeof answerStep>) => messageSent((sendNodeChat ?? answerStep)(...a)),
+    [answerStep, messageSent, sendNodeChat]
   );
   const [pendingMergePair, setPendingMergePair] = useState<{
     nodeAId: string;
@@ -1233,42 +1238,10 @@ export function WorkGraphWorkspace({
       if (document.visibilityState !== 'visible') return;
       if (panDragRef.current || nodeDragRef.current || wireDrag) return;
       onRefresh({ light: true });
-      if (inspectedNode && !inspectedNode.isCollapsedStack && inspectedNode.status !== 'pinned') {
-        const targetId = inspectedNode.id;
-        const targetRepo = inspectedNode.repoId;
-        void (async () => {
-          try {
-            const res = await apiFetch(
-              `/api/rat/chat?project=${encodeURIComponent(targetRepo)}&chatId=${encodeURIComponent(targetId)}`
-            );
-            if (!res.ok) return;
-            const data = (await res.json()) as {
-              available?: boolean;
-              messages?: WorkNode['rawLog'];
-              latestDiff?: string;
-              health?: ChatHealth | null;
-              setup?: TurnSetup | null;
-            };
-            if (data.available && Array.isArray(data.messages)) {
-              setLoadedLogs((prev) => ({
-                ...prev,
-                [targetId]: {
-                  messages: data.messages,
-                  latestDiff: data.latestDiff || undefined,
-                  health: data.health ?? null,
-                  setup: data.setup ?? null,
-                  loading: false,
-                },
-              }));
-            }
-          } catch {
-            // Keep existing messages silently during transient reload hiccups.
-          }
-        })();
-      }
+      if (inspectedNode) loadChat(inspectedNode, 0);
     }, 30000);
     return () => window.clearInterval(id);
-  }, [inspectedNode, liveAvailable, liveWatch, onRefresh, wireDrag]);
+  }, [inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
 
   // The chat the next message would go to: the open one, or the question picked on the canvas
   const answeredNode =
@@ -1277,46 +1250,21 @@ export function WorkGraphWorkspace({
   draftKeyRef.current = answeredNode?.id ?? NEW_TASK;
   const promptDraft = drafts[draftKeyRef.current] ?? '';
 
-  // Auto-fetch real terminal chat history (0 tokens) for that chat
+  // Read the chat as soon as its step is picked, so that it is there when a second click opens it
+  const pickedNode = inspectedNode ?? (selectedNodes.length === 1 ? selectedNodes[0] : null);
+  const pickedId = pickedNode?.id;
   useEffect(() => {
-    if (!answeredNode || answeredNode.isCollapsedStack || answeredNode.status === 'pinned') return;
-    if (loadedLogs[answeredNode.id]) return;
-    if (!liveAvailable) return;
-
-    const targetId = answeredNode.id;
-    const targetRepo = answeredNode.repoId;
-    setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: true } }));
-    void (async () => {
-      try {
-        const res = await apiFetch(
-          `/api/rat/chat?project=${encodeURIComponent(targetRepo)}&chatId=${encodeURIComponent(targetId)}`
-        );
-        if (!res.ok) {
-          setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: false } }));
-          return;
-        }
-        const data = (await res.json()) as {
-          available?: boolean;
-          messages?: WorkNode['rawLog'];
-          latestDiff?: string;
-          health?: ChatHealth | null;
-          setup?: TurnSetup | null;
-        };
-        setLoadedLogs((prev) => ({
-          ...prev,
-          [targetId]: {
-            messages: data.available && Array.isArray(data.messages) ? data.messages : [],
-            latestDiff: data.latestDiff || undefined,
-            health: data.health ?? null,
-            setup: data.setup ?? null,
-            loading: false,
-          },
-        }));
-      } catch {
-        setLoadedLogs((prev) => ({ ...prev, [targetId]: { messages: [], loading: false } }));
-      }
-    })();
-  }, [answeredNode, liveAvailable, loadedLogs]);
+    if (pickedNode) loadChat(pickedNode);
+  }, [pickedId, loadChat]);
+  // A pointer that rests on a chat is about to open it
+  const restTimerRef = useRef(0);
+  const readOnRest = (node: WorkNode) => ({
+    onPointerEnter: () => {
+      window.clearTimeout(restTimerRef.current);
+      restTimerRef.current = window.setTimeout(() => loadChat(node, 60_000), 90);
+    },
+    onPointerLeave: () => window.clearTimeout(restTimerRef.current),
+  });
 
   // Lazily fetch external archive transcript (0 tokens) when previewing a live archive entry
   useEffect(() => {
@@ -2679,7 +2627,7 @@ export function WorkGraphWorkspace({
 
     // Universal single input box: when a Deep chat is open, send straight into that conversation using the currently selected lane/model.
     if (inspectedNode) {
-      const sender = onSendNodeChat ?? onAnswerWorkStep;
+      const sender = onSendNodeChat;
       const convId = sender(inspectedNode, raw, laneSettings);
       commitOverlay(
         (prev) =>
@@ -3296,7 +3244,7 @@ export function WorkGraphWorkspace({
   const dockButton = describeDockButton({
     draft: promptDraft,
     questionNodeId: singleSelectedNeedsYou?.id ?? null,
-    action: nextAction,
+    action: selectedDomain ? null : nextAction, // with an area picked the box is for a new step there
     targetNodeId: nextTargetId,
     activeRepoId: activeRepo.repoId,
     selectedIds: validSelectedIds,
@@ -3789,7 +3737,7 @@ export function WorkGraphWorkspace({
         const nextMode = command as CliMode;
         setSelectedMode(nextMode);
         appendCliLog(`/${command}`, `Switched mode to /${nextMode}`, `mode = ${nextMode}`);
-        showToast(`Mode set to /${nextMode}.`);
+        showToast(nextMode === 'build' ? 'Mode set to /build.' : `/${nextMode} for the next message.`);
         return;
       }
 
@@ -3918,7 +3866,7 @@ export function WorkGraphWorkspace({
           return;
         }
         const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
-        const sender = onSendNodeChat ?? onAnswerWorkStep;
+        const sender = onSendNodeChat;
         const convId = sender(focusedNode, retryMsg, laneSettings);
         commitOverlay(
           (prev) =>
@@ -3940,7 +3888,7 @@ export function WorkGraphWorkspace({
           showToast('Select a node and provide steering text: /steer <instruction>');
           return;
         }
-        const sender = onSendNodeChat ?? onAnswerWorkStep;
+        const sender = onSendNodeChat;
         sender(focusedNode, `[STEER] ${rawArg}`, laneSettings);
         showToast(`Steered "${focusedNode.title}".`);
         appendCliLog(rawInput, `Sent steering instruction to "${focusedNode.title}"`, rawArg);
@@ -5085,6 +5033,7 @@ export function WorkGraphWorkspace({
                             type="button"
                             data-testid={`rail-chat-${chat.id}`}
                             style={{ paddingLeft: 6 + depth * 12 }}
+                            {...readOnRest(chat)}
                             onClick={() => {
                               setSelectedIds([chat.id]);
                               setInspectedNodeId(chat.id);
@@ -6319,6 +6268,7 @@ export function WorkGraphWorkspace({
                   data-testid={`graph-node-${node.id}`}
                   aria-label={`${node.title}, ${formatNodeStatusLabel(node)}, ${node.agent}`}
                   aria-pressed={isSelected}
+                  {...readOnRest(node)}
                   onPointerDown={(e) => handleNodePointerDown(e, p)}
                   onClick={(e) => handleNodeClick(e, node.id)}
                   onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
@@ -7179,13 +7129,10 @@ export function WorkGraphWorkspace({
                 {/* Full conversation thread (local or fetched live from /api/rat/chat) */}
                 {(() => {
                   const cached = loadedLogs[inspectedNode.id];
-                  const messages =
-                    inspectedNode.rawLog && inspectedNode.rawLog.length > 0
-                      ? inspectedNode.rawLog
-                      : cached?.messages ?? [];
+                  const messages = chatMessages(inspectedNode, cached?.messages ?? [], keptTurns[inspectedNode.id]);
                   const effectiveDiff = inspectedNode.diff || cached?.latestDiff;
 
-                  if (cached?.loading) {
+                  if (cached?.loading && messages.length === 0) {
                     return (
                       <p className="text-[12.5px] text-[var(--muted)]">
                         Loading conversation from terminal logs…
@@ -7351,7 +7298,7 @@ export function WorkGraphWorkspace({
                         </p>
                       )}
 
-                      {effectiveDiff && !messages.some((m) => m.diff && m.diff.trim()) && (
+                      {effectiveDiff && !inspectedNode.logIsCopy && !messages.some((m) => m.diff && m.diff.trim()) && (
                         <div className="pt-2">
                           <ExpandableFileDiffs
                             nodeId={`${inspectedNode.id}-chat-diff`}
@@ -7434,6 +7381,7 @@ export function WorkGraphWorkspace({
                           <button
                             key={`side-parent-${p.id}`}
                             type="button"
+                            {...readOnRest(p)}
                             onClick={() => handleJumpToAdjacentNode(p)}
                             className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                           >
@@ -7449,6 +7397,7 @@ export function WorkGraphWorkspace({
                           <button
                             key={`side-child-${c.id}`}
                             type="button"
+                            {...readOnRest(c)}
                             onClick={() => handleJumpToAdjacentNode(c)}
                             className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                           >
@@ -7471,6 +7420,7 @@ export function WorkGraphWorkspace({
                               <button
                                 key={`side-sibling-${s.id}`}
                                 type="button"
+                                {...readOnRest(s)}
                                 onClick={() => handleJumpToAdjacentNode(s)}
                                 className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                               >
@@ -7770,7 +7720,7 @@ export function WorkGraphWorkspace({
         onClose={() => setCliDrawerOpen(false)}
         onChangeMode={(m) => {
           setSelectedMode(m);
-          showToast(`Mode set to /${m}.`);
+          showToast(m === 'build' ? 'Mode set to /build.' : `/${m} for the next message.`);
         }}
         onChangeEffort={(ef) => {
           setSelectedEffort(ef);

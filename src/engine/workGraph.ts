@@ -68,6 +68,8 @@ export interface WorkNode {
   diff?: string;
   rawInput?: string;
   rawLog?: RawLogEntry[];
+  /** `rawLog` is the desk's copy of the turn under way, not the chat. */
+  logIsCopy?: boolean;
   conversationId?: string;
   isCollapsedStack?: boolean;
   stackedNodeIds?: string[];
@@ -2130,6 +2132,7 @@ export function buildWorkGraphWorkspace(params: {
             content: m.role === 'assistant' ? withoutNameLine(m.content) : m.content,
             agent: m.execution?.agent,
           }));
+          base.logIsCopy = base.id !== `conv-node-${conv.id}`;
           const isStreaming = conv.messages.some((m) => m.streaming);
           const lastAssistant = [...conv.messages]
             .reverse()

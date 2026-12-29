@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentName, describeSetup } from './turnSetup.ts';
+import { agentName, describeSetup, modeAfterSend } from './turnSetup.ts';
 
 test('the agent, model and effort read as one line', () => {
   assert.equal(
@@ -18,7 +18,12 @@ test('each mode says what it may do to the files', () => {
   const allows = (mode: string) => describeSetup({ agent: 'claude', model: '', mode, effort: 'low' }).allows;
   assert.equal(allows('build'), 'can edit files');
   assert.equal(allows('auto'), 'RAT picks per message');
-  for (const mode of ['plan', 'architect', 'ask']) assert.equal(allows(mode), 'read-only');
+  for (const mode of ['plan', 'architect', 'ask']) assert.equal(allows(mode), 'read-only, this message');
+});
+
+test('a read-only mode is for one message: the answer to a plan may carry it out', () => {
+  for (const mode of ['plan', 'architect', 'ask'] as const) assert.equal(modeAfterSend(mode), 'build');
+  assert.equal(modeAfterSend('build'), 'build');
 });
 
 test('agents go by the name people know', () => {
