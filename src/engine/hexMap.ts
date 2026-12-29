@@ -241,6 +241,8 @@ export interface HexBox {
   node: HexNode;
   /** The one gone into, or a folder of folders whose parts are drawn as well. */
   hub: boolean;
+  /** Its name as it is written here: whole, but for a long file name, which is cut in the middle. */
+  label: string;
   /** What it is inside of on this level. */
   joined: string | null;
   /** Whether it has land of its own; the one gone into has none, it is the outline around all of them. */
@@ -321,29 +323,31 @@ export function snap(u: number, v: number): [number, number] {
 
 const GAP = 9;
 
+/** Width of a name on the map, and of the few words of its state behind it. */
+export const nameWidth = (label: string): number => label.length * 8.1;
+const STATE = { part: 34, chat: 58, root: 0, file: 0, code: 0, more: 0 };
+
+/** The two ends of a name: what tells `hooks.test.ts` from `hooks.ts` is at the end. */
+export function cutMiddle(name: string, most: number): string {
+  if (name.length <= most) return name;
+  const tail = Math.min(Math.ceil(most / 2), Math.max(0, name.length - (name.search(/[._-][^._-]*\.\w+$|\.\w+$/) + 1 || name.length)) + 1);
+  return `${name.slice(0, most - 1 - tail)}…${name.slice(-tail).replace(/^[._-]+/, '')}`;
+}
+
 function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, own?: HexNode[]): HexBox {
   const cells = (own ?? inside(tree, node.id).filter((n) => n.kind !== 'more')).slice(0, SHOWN);
   const realCount = own ? cells.length : Math.max(cells.length, node.inside);
   const c = comb(Math.max(1, Math.min(SHOWN, realCount)));
-  // Size territory footprint proportionally to real file/child count rather than stretching tiny 1–2 file parts to fit long prose
-  const footprint =
-    node.kind === 'part'
-      ? realCount <= 1
-        ? c.width + 18
-        : c.width + Math.min(46, Math.sqrt(realCount) * 7.2)
-      : c.width + 14;
-  const statePad = node.kind === 'part' ? 24 : node.kind === 'chat' ? 58 : 0;
-  const labelCap = node.kind === 'part' && realCount <= 2 ? 14 : 22;
-  const labelWidth = Math.min(labelCap, node.label.length) * 7.5 + statePad;
-  const minW = node.kind === 'chat' ? 116 : node.kind === 'part' && realCount <= 2 ? 64 : 80;
-  const width = Math.max(footprint, labelWidth, minW) + 8;
+  const label = node.kind === 'chat' ? cut(node.label, 24) : node.kind === 'file' || node.kind === 'code' ? cutMiddle(node.label, crowded ? 19 : 24) : node.label;
+  // As wide as its name or its comb, whichever is wider; with room beside the comb for the marks of chats
+  const width = Math.max(c.width + 2 * PIN.room, nameWidth(label) + STATE[node.kind], 72) + 8;
   // Wrap/truncate `about` to fit the actual territory width (full prose shown on hover when tight)
-  const aboutChars = Math.max(11, Math.floor((width - 8) / 6.3));
-  const maxLines = crowded || own || (node.kind === 'part' && realCount <= 2) ? 1 : 2;
-  const lines = node.about ? shortLines(node.about, aboutChars, maxLines) : [];
+  const aboutChars = Math.max(16, Math.floor((width - 8) / 6.3));
+  const lines = node.about ? shortLines(node.about, aboutChars, crowded || own || (node.kind === 'part' && realCount <= 2) ? 1 : 2) : [];
   return {
     node,
     hub: Boolean(own),
+    label,
     joined,
     piece: true,
     x: 0,
@@ -351,8 +355,28 @@ function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, ow
     comb: c,
     cells,
     lines,
-    box: { left: 0, top: 0, width, height: c.height * TILT + 22 + lines.length * 16 },
+    box: { left: 0, top: 0, width: Math.max(width, ...lines.map((l) => l.length * 6.3)), height: c.height * TILT + 30 + lines.length * 16 },
   };
+}
+
+/** Where the hexagons of a thing stand: on the tiles of the land, not between them. */
+export function combSpots(b: HexBox): Array<[number, number]> {
+  const [u, v] = onBoard(b.x, b.box.top + (b.comb.height * TILT) / 2 + 3);
+  const [first] = b.comb.at;
+  const [su, sv] = snap(u + first[0], v + first[1]);
+  return b.comb.at.map((c) => onScreen(su + c[0] - first[0], sv + c[1] - first[1]));
+}
+
+const PIN = { step: 13, room: 16 };
+
+/** Where the marks of chats stand: beside the hexagons of their own piece, in a second column when it is low. */
+export function pinSpots(b: HexBox, count: number): Array<[number, number]> {
+  const comb = combSpots(b);
+  const [up, down] = [Math.min(...comb.map((c) => c[1])), Math.max(...comb.map((c) => c[1]))];
+  const right = Math.max(...comb.map((c) => c[0])) + HEX + 9;
+  const high = Math.max(1, Math.floor((down - up) / PIN.step) + 1);
+  const top = (up + down) / 2 - 3 - ((Math.min(high, count) - 1) * PIN.step) / 2; // half way down: far from the names above and below
+  return Array.from({ length: count }, (_, i) => [right + Math.floor(i / high) * PIN.step, top + (i % high) * PIN.step]);
 }
 
 interface Block {
@@ -421,7 +445,7 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
     const folder = ways(own.filter((n) => n.kind !== 'file').map((n) => item(tree, n, open.id, false))).map((w) => joinBlocks(name, w, false));
     block = others.length === 0 ? best(folder) : best(folder.flatMap((f) => ways(others).flatMap((o) => [joinBlocks(f, o, true), joinBlocks(f, o, false)])));
   } else block = others.length > 0 ? best(ways(others)) : rows([{ ...item(tree, node, focus, false, []), hub: false, lines: [] }], 1);
-  const title: HexBox = { node, hub: true, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: shortLines(node.about, 90, 1), box: { left: 0, top: 0, width: 300, height: 50 } };
+  const title: HexBox = { node, hub: true, label: node.label, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: shortLines(node.about, 90, 1), box: { left: 0, top: 0, width: 300, height: 50 } };
   // Rows follow the directions of the board, so that they lie on it like the tiles do
   const placed = block.boxes.map((b) => {
     const [x, y] = onScreen(b.x, b.y / (TILT * COS));
@@ -464,16 +488,28 @@ export function landOf(level: readonly HexBox[]): Piece[] {
     return [at, near];
   };
   const owner = new Map<string, number>();
-  for (let row = r0; row <= r1; row++) {
-    const found: Array<[q: number, at: number]> = [];
-    let [first, last] = [Infinity, -Infinity];
+  const owners = new Map<string, number>(); // the nearest thing for every tile, land or not
+  const land = new Set<string>();
+  for (let row = r0; row <= r1; row++)
     for (let q = q0; q <= q1; q++) {
       const [at, near] = nearest(...onScreen(...tileAt(q, row)));
-      found.push([q, at]);
-      if (near <= REACH) [first, last] = [Math.min(first, q), q];
+      owners.set(`${q},${row}`, at);
+      if (near <= REACH) land.add(`${q},${row}`);
     }
-    for (const [q, at] of found) if (q >= first && q <= last) owner.set(`${q},${row}`, at); // no bays and no holes
-  }
+  // Between two tiles of a row, or of a column, lies no sea: one block, whatever the lengths of the rows of things
+  const close = (line: string[]) => {
+    const first = line.findIndex((k) => land.has(k));
+    if (first < 0) return;
+    let last = line.length - 1;
+    while (!land.has(line[last])) last--;
+    for (let i = first; i <= last; i++) land.add(line[i]);
+  };
+  const span = (from: number, to: number, step = 1) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step);
+  const acrossRows = () => span(r0, r1).forEach((row) => close(span(q0, q1).map((q) => `${q},${row}`)));
+  acrossRows();
+  for (const q of span(q0, q1)) for (const odd of [0, 1]) close(span(r0 + (((r0 & 1) !== odd ? 1 : 0)), r1, 2).map((row) => `${q},${row}`));
+  acrossRows();
+  for (const key of land) owner.set(key, owners.get(key)!);
   const pieces: Piece[] = boxes.map((box) => ({ box, tiles: [], edges: [] }));
   for (const [key, at] of owner) {
     const [q, row] = key.split(',').map(Number);
@@ -518,6 +554,18 @@ export interface HexLinkEdge {
   y2: number;
   cx: number;
   cy: number;
+}
+
+/** How many links there are with an end inside this. */
+export function linksWithin(tree: HexTree, links: ReadonlyArray<readonly [string, string]>, id: string): number {
+  if (id === ROOT) return links.length;
+  const known = new Map<string, boolean>();
+  const isIn = (file: string): boolean => {
+    let answer = known.get(file);
+    if (answer === undefined) known.set(file, (answer = pathTo(tree, fileId(file)).some((n) => n.id === id)));
+    return answer;
+  };
+  return links.filter(([a, b]) => isIn(a) || isIn(b)).length;
 }
 
 /**

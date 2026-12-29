@@ -123,3 +123,12 @@ def test_repo_graph_extracts_python_and_ts_import_links(tmp_path):
     assert ("core/a/x.py", "core/b/y.py") in links
     assert ("core/a/x.py", "core/c/z.py") in links
     assert ("src/app.tsx", "src/util.ts") in links
+
+
+def test_two_parts_of_the_same_name_can_be_told_apart(tmp_path):
+    root = _repo(tmp_path)
+    (root / "a").mkdir()
+    (root / "a" / "k.py").write_text("k = 1\n")
+    commit(root, "Another a", 1_700_002_000)
+    labels = {p["id"]: p["label"] for p in repo_graph.repo_graph(_store(tmp_path), root)["parts"]}
+    assert labels["a"] == "A" and labels["core/a"] == "core/a" and labels["core/b"] == "B"

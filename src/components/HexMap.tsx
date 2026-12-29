@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
+import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
 import { repoGraphs } from '../engine/repoGraphSource';
 import { useProjectRepoGraph, useRepoGraphState } from '../engine/useProjectRepoGraph';
@@ -214,7 +214,7 @@ export function HexMap({
     };
   }, [file, files, liveAvailable, project]);
 
-  const totalLinks = graph?.links?.length ?? 0;
+  const totalLinks = useMemo(() => linksWithin(tree, graph?.links ?? [], focus), [focus, graph?.links, tree]);
 
   return (
     <div className="hex-map cosmic-canvas absolute inset-0 z-10" data-testid="hex-map">
@@ -317,7 +317,7 @@ export function HexMap({
           style={{ left: room.left, bottom: room.bottom + 14 }}
           className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)]"
         >
-          <span className="font-mono tabular-nums">{totalLinks} import links</span>
+          <span className="font-mono tabular-nums">{totalLinks.toLocaleString('en')} import link{totalLinks === 1 ? '' : 's'}</span>
           <span aria-hidden="true">·</span>
           <span>Hover a tile or pin · Click to drill in or open chat</span>
         </div>
