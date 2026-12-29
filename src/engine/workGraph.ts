@@ -32,9 +32,12 @@ export interface TouchedFileStat {
 }
 
 export interface QuickActionOption {
-  key: '1' | '2' | '0';
+  /** '1' and up for the answers the chat offers; '0' lets it go on by itself. */
+  key: string;
   label: string;
   prompt: string;
+  /** The answer the agent would take. */
+  recommended?: boolean;
 }
 
 export interface RawLogEntry {
@@ -1875,11 +1878,12 @@ export function buildWorkGraphWorkspace(params: {
           }
           if (Array.isArray(sMatch.needsYouOptions) && sMatch.needsYouOptions.length > 0) {
             const realOpts: QuickActionOption[] = sMatch.needsYouOptions
-              .slice(0, 2)
+              .slice(0, 9)
               .map((label, i) => ({
-                key: (i === 0 ? '1' : '2') as '1' | '2',
-                label: label.length > 48 ? `${label.slice(0, 45).trim()}…` : label,
+                key: String(i + 1),
+                label,
                 prompt: String(i + 1),
+                ...(sMatch.needsYouRecommended === i ? { recommended: true } : {}),
               }));
             if (sMatch.offersGoOnOrder !== false) {
               realOpts.push({ key: '0', label: 'Go on until proven', prompt: '0' });

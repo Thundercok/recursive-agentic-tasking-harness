@@ -151,3 +151,22 @@ button:active:not(:disabled) {
   }
 }
 
+
+/* The answers to a question lie like a hand of cards; the one under the pointer comes up */
+@media (min-width: 640px) {
+  .answer-card {
+    transform: translateY(var(--drop, 0)) rotate(var(--tilt, 0deg));
+    transition: transform 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+  }
+  .answer-card:hover,
+  .answer-card:focus-visible {
+    transform: translateY(-10px);
+    border-color: var(--ink);
+    box-shadow: 0 10px 24px rgba(20, 20, 19, 0.14);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .answer-card {
+    transition: none;
+  }
+}

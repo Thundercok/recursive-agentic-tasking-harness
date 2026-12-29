@@ -154,6 +154,7 @@ import {
 } from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { DomainInspectorDrawer } from './DomainInspectorDrawer';
+import { AnswerHand } from './AnswerHand';
 import { AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
 import { useNextAction } from '../hooks/useNextAction';
@@ -162,7 +163,6 @@ import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
-import { NeedsYouTriageCard } from './NeedsYouTriageCard';
 import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import { UsageCard } from './UsageCard';
@@ -734,6 +734,17 @@ export function WorkGraphWorkspace({
     null
   );
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const answerRef = useRef<(node: WorkNode, answer: string) => void>(() => {});
+  // The message box, with the answers of a question above it: the graph and the chat keep clear of it
+  const [dockHeight, setDockHeight] = useState(DOCK_BOTTOM_INSET);
+  const dockObserverRef = useRef<ResizeObserver | null>(null);
+  const dockRef = useCallback((el: HTMLDivElement | null) => {
+    dockObserverRef.current?.disconnect();
+    dockObserverRef.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    dockObserverRef.current = new ResizeObserver(() => setDockHeight(Math.round(el.offsetHeight) + 16));
+    dockObserverRef.current.observe(el);
+  }, []);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const cameraAnimTimerRef = useRef<number | null>(null);
@@ -1573,7 +1584,7 @@ export function WorkGraphWorkspace({
         padding: rect.width < 520 ? 20 : 40,
         minScale: 0.24,
         maxScale: 1.0,
-        bottomInset: inspectedNodeId ? 0 : DOCK_BOTTOM_INSET,
+        bottomInset: inspectedNodeId ? 0 : dockHeight,
       });
       if (animate) triggerCameraAnimation();
       commitTransform(fitted);
@@ -1675,7 +1686,7 @@ export function WorkGraphWorkspace({
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         scale: targetScale,
-        bottomInset: inspectedNodeId || selectedDomainId ? 0 : DOCK_BOTTOM_INSET,
+        bottomInset: inspectedNodeId || selectedDomainId ? 0 : dockHeight,
       });
       triggerCameraAnimation();
       commitTransform(next);
@@ -1765,7 +1776,8 @@ export function WorkGraphWorkspace({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [activeRepo.repoId, canvasSize.width, canvasSize.height, minX, minY, maxX, maxY]);
+    // Not on every line typed into the box, only when a question's answers come or go
+  }, [activeRepo.repoId, canvasSize.width, canvasSize.height, dockHeight > 240, minX, minY, maxX, maxY]);
 
   useEffect(() => {
     cameraOwnedByUserRef.current = false;
@@ -1879,8 +1891,8 @@ export function WorkGraphWorkspace({
 
       if (inInput) return;
 
-      // 1 / 2 / 0 quick answers when a needs_you node is selected
-      if (['1', '2', '0'].includes(e.key) && validSelectedIds.length === 1) {
+      // The number on an answer card picks it when a needs_you node is selected
+      if (/^[0-9]$/.test(e.key) && validSelectedIds.length === 1) {
         const cur = nodeById.get(validSelectedIds[0]);
         if (cur?.status === 'needs_you') {
           const actions = cur.quickActions ?? [
@@ -1893,37 +1905,7 @@ export function WorkGraphWorkspace({
           const match = actions.find((a) => a.key === e.key);
           if (match) {
             e.preventDefault();
-            const convId = onAnswerWorkStep(cur, match.prompt, laneSettings);
-            const nextWaiting = pickNextAfterResolve(waitingItems, cur.id);
-            const wasInspecting = inspectedNodeId === cur.id;
-            commitOverlay(
-              (prev) =>
-                patchWorkNodeInOverlay(prev, cur.id, {
-                  status: 'running',
-                  step: 'do',
-                  needsYouQuestion: null,
-                  summary: `Answered: "${match.prompt.slice(0, 120)}". Continuing run.`,
-                  conversationId: cur.conversationId ?? convId,
-                  updatedMinutesAgo: 0,
-                }),
-              nextWaiting
-                ? `Resolved "${cur.title}". Next: ${nextWaiting.node.title}`
-                : `Resolved "${cur.title}". All caught up — 0 waiting.`,
-              true
-            );
-            if (nextWaiting && wasInspecting) {
-              setSelectedIds([nextWaiting.node.id]);
-              setInspectedNodeId(nextWaiting.node.id);
-              if (nextWaiting.repoId === activeRepo.repoId) {
-                centerOnNode(nextWaiting.node.id);
-              } else {
-                pendingCenterNodeIdRef.current = nextWaiting.node.id;
-                setActiveRepoId(nextWaiting.repoId);
-              }
-            } else if (nextWaiting && nextWaiting.repoId === activeRepo.repoId) {
-              setSelectedIds([nextWaiting.node.id]);
-              centerOnNode(nextWaiting.node.id);
-            }
+            answerRef.current(cur, match.prompt);
           }
           return;
         }
@@ -2527,6 +2509,20 @@ export function WorkGraphWorkspace({
     [activeRepo.repoId, centerOnNode]
   );
 
+  /** The same as opening a waiting question, but it stays on the canvas. */
+  const handleShowTriageItem = useCallback(
+    (item: WaitingQueueItem) => {
+      setSelectedIds([item.node.id]);
+      if (item.repoId === activeRepo.repoId) {
+        centerOnNode(item.node.id);
+      } else {
+        pendingCenterNodeIdRef.current = item.node.id;
+        setActiveRepoId(item.repoId);
+      }
+    },
+    [activeRepo.repoId, centerOnNode]
+  );
+
   const handleResolveNeedsYou = useCallback(
     (node: WorkNode, answer: string) => {
       const trimmed = answer.trim();
@@ -2552,16 +2548,14 @@ export function WorkGraphWorkspace({
       setPromptDraft('');
       if (nextWaiting && wasInspecting) {
         handleOpenTriageItem(nextWaiting);
-      } else if (nextWaiting && nextWaiting.repoId === activeRepo.repoId) {
-        setSelectedIds([nextWaiting.node.id]);
-        centerOnNode(nextWaiting.node.id);
+      } else if (nextWaiting) {
+        handleShowTriageItem(nextWaiting);
       }
     },
     [
-      activeRepo.repoId,
-      centerOnNode,
       commitOverlay,
       handleOpenTriageItem,
+      handleShowTriageItem,
       inspectedNodeId,
       laneSettings,
       onAnswerWorkStep,
@@ -2569,6 +2563,7 @@ export function WorkGraphWorkspace({
     ]
   );
 
+  answerRef.current = handleResolveNeedsYou;
   const runSlashRef = useRef<(cmd: string) => Promise<void> | void>(() => {});
   const dockSlashSuggestionsRef = useRef<WorkGraphCliCommandDef[]>([]);
 
@@ -6543,6 +6538,7 @@ export function WorkGraphWorkspace({
             }`}
           >
             <div
+              ref={dockRef}
               data-testid="floating-prompt-dock"
               className="pointer-events-auto w-full max-w-[680px]"
             >
@@ -6561,6 +6557,17 @@ export function WorkGraphWorkspace({
                       void handleRunSlashCommand(`/${cmd.name}`);
                     }
                   }}
+                />
+              )}
+              {answeredNode?.status === 'needs_you' && (
+                <AnswerHand
+                  node={answeredNode}
+                  position={Math.max(0, triageQueue.currentIndex) + 1}
+                  total={triageQueue.items.length}
+                  prevItem={triageQueue.prev}
+                  nextItem={triageQueue.next}
+                  onJumpToItem={inspectedNode ? handleOpenTriageItem : handleShowTriageItem}
+                  onAnswer={handleResolveNeedsYou}
                 />
               )}
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
@@ -6598,65 +6605,34 @@ export function WorkGraphWorkspace({
                     </div>
                   </>
                 ) : singleSelectedNeedsYou ? (
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 font-medium text-[var(--accent)] [overflow-wrap:anywhere]">
-                        {singleSelectedNeedsYou.title}:{' '}
-                        <span className="font-normal text-[var(--ink)]">
-                          {singleSelectedNeedsYou.needsYouQuestion ||
-                            'Needs your direction to continue.'}
-                        </span>
-                      </span>
-                      <div className="flex shrink-0 items-center gap-2 text-[11.5px]">
-                        <button
-                          type="button"
-                          data-testid="dock-review-diff-btn"
-                          onClick={() => {
-                            setInspectedShelvedKey(null);
-                            setInspectedNodeId(singleSelectedNeedsYou.id);
-                            setCheckpointFor(singleSelectedNeedsYou.id);
-                          }}
-                          className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                        >
-                          Review diff
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Clear selection"
-                          onClick={() => setSelectedIds([])}
-                          className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </div>
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="text-[var(--muted)]">Answering</span>{' '}
+                      <span className="font-medium text-[var(--ink)]">{singleSelectedNeedsYou.title}</span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2.5 text-[11.5px]">
+                      <button
+                        type="button"
+                        data-testid="dock-review-diff-btn"
+                        onClick={() => {
+                          setInspectedShelvedKey(null);
+                          setInspectedNodeId(singleSelectedNeedsYou.id);
+                          setCheckpointFor(singleSelectedNeedsYou.id);
+                        }}
+                        className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        Review diff
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Clear selection"
+                        onClick={() => setSelectedIds([])}
+                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
                     </div>
-
-                    {/* 1 / 2 / 0 Quick-Pick Buttons inside Dock */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        singleSelectedNeedsYou.quickActions ?? [
-                          { key: '1', label: 'Option 1', prompt: '1' },
-                          { key: '2', label: 'Option 2', prompt: '2' },
-                          { key: '0', label: 'Go on until proven', prompt: '0' },
-                        ]
-                      ).map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          data-testid={`dock-quick-${opt.key}`}
-                          onClick={() =>
-                            handleResolveNeedsYou(singleSelectedNeedsYou, opt.prompt)
-                          }
-                          className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[12px] text-[var(--ink)] hover:border-[var(--ink-secondary)] whitespace-nowrap cursor-pointer"
-                        >
-                          <span className="mr-1.5 font-mono text-[11px] text-[var(--accent)]">
-                            {opt.key}
-                          </span>
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  </>
                 ) : selectedNodes.length >= 2 ? (
                   <>
                     <span className="min-w-0 truncate text-[var(--ink-secondary)]">
@@ -6863,7 +6839,7 @@ export function WorkGraphWorkspace({
                       : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
                       : singleSelectedNeedsYou
-                      ? 'Reply or pick 1 / 2 / 0 above…'
+                      ? 'Or type your own answer…'
                       : nextAction
                       ? 'Describe a task…' // the button is wide now
                       : selectedNodes.length > 1
@@ -7127,10 +7103,11 @@ export function WorkGraphWorkspace({
               <div
                 ref={chatScrollRef}
                 data-testid="deep-chat-scroll"
-                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-56 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 style={{
                   // The message box floats over the end of the chat: fade out behind it, so no text shows below it
-                  maskImage: 'linear-gradient(to bottom, black calc(100% - 130px), transparent calc(100% - 95px))',
+                  maskImage: `linear-gradient(to bottom, black calc(100% - ${dockHeight - 20}px), transparent calc(100% - ${dockHeight - 55}px))`,
+                  paddingBottom: dockHeight + 60,
                 }}
               >
                 <div className="mx-auto w-full max-w-[680px] space-y-3.5">
@@ -7322,18 +7299,6 @@ export function WorkGraphWorkspace({
                     </>
                   );
                 })()}
-                {inspectedNode.status === 'needs_you' && (
-                  <NeedsYouTriageCard
-                    node={inspectedNode}
-                    repoId={inspectedNode.repoId}
-                    queueIndex={Math.max(0, triageQueue.currentIndex)}
-                    queueTotal={triageQueue.items.length}
-                    prevItem={triageQueue.prev}
-                    nextItem={triageQueue.next}
-                    onJumpToItem={handleOpenTriageItem}
-                    onResolve={handleResolveNeedsYou}
-                  />
-                )}
                 </div>
               </div>
             </div>
