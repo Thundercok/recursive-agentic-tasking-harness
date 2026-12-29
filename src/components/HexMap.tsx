@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
+import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
 import { repoGraphs } from '../engine/repoGraphSource';
 import { useProjectRepoGraph, useRepoGraphState } from '../engine/useProjectRepoGraph';
@@ -139,25 +139,32 @@ export function HexMap({
   useEffect(() => {
     sceneRef.current?.setHeatmap(heatmapMode, churnById);
   }, [churnById, heatmapMode]);
+  // What was picked elsewhere is gone to once, as soon as it is on the map. The files are read again and again, and that
+  // must not take somebody who has gone on back to it.
+  const goTo = pickedFilePath
+    ? `file:${pickedFilePath}`
+    : pickedPartId
+      ? pickedPartId.startsWith('part:')
+        ? pickedPartId
+        : `part:${pickedPartId}`
+      : pickedChatId
+        ? `chat:${pickedChatId}`
+        : null;
+  const wentTo = useRef<string | null>(null);
   useEffect(() => {
-    if (tree.size === 0) return;
-    if (pickedFilePath) {
-      sceneRef.current?.reveal(`file:${pickedFilePath}`);
-    } else if (pickedPartId) {
-      const partNodeId = pickedPartId.startsWith('part:') ? pickedPartId : `part:${pickedPartId}`;
-      if (tree.has(partNodeId)) {
-        void sceneRef.current?.go(partNodeId);
-      }
-    } else if (pickedChatId) {
-      sceneRef.current?.reveal(`chat:${pickedChatId}`);
-    }
-  }, [pickedChatId, pickedFilePath, pickedPartId, tree]);
+    if (!goTo) wentTo.current = null;
+    if (!goTo || goTo === wentTo.current || !tree.has(goTo)) return;
+    wentTo.current = goTo;
+    if (goTo.startsWith('part:')) void sceneRef.current?.go(goTo);
+    else sceneRef.current?.reveal(goTo);
+  }, [goTo, tree]);
 
+  const resetDone = useRef(resetTick); // a new map starts at the project
   useEffect(() => {
-    if (resetTick > 0 && tree.size > 0) {
-      void sceneRef.current?.go(ROOT);
-    }
-  }, [resetTick, tree]);
+    if (resetTick === resetDone.current) return;
+    resetDone.current = resetTick;
+    void sceneRef.current?.go(ROOT);
+  }, [resetTick]);
 
   // What is inside a file is read when somebody goes into it
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
@@ -198,11 +205,11 @@ export function HexMap({
     };
   }, [file, files, liveAvailable, project]);
 
-  const totalLinks = graph?.links?.length ?? 0;
+  const totalLinks = useMemo(() => linksWithin(tree, graph?.links ?? [], focus), [focus, graph?.links, tree]);
 
   return (
     <div className="hex-map cosmic-canvas absolute inset-0 z-10" data-testid="hex-map">
-      <svg ref={svgRef} className="absolute inset-0 h-full w-full touch-none" role="img" aria-label={`Map of ${project}`}>
+      <svg ref={svgRef} className="hex-board absolute inset-0 h-full w-full touch-none outline-none" role="group" tabIndex={0} aria-label={`Map of ${project}. Arrow keys move, Enter goes in, Escape goes out.`}>
         <defs>
           <radialGradient id="hex-glow">
             <stop offset="0" stopColor="color-mix(in srgb, var(--accent), #FFC08F 40%)" stopOpacity=".30" />
@@ -313,9 +320,9 @@ export function HexMap({
       ) : totalLinks > 0 && !failed ? (
         <div
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)]"
+          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)] max-lg:hidden"
         >
-          <span className="font-mono tabular-nums">{totalLinks} import links</span>
+          <span className="font-mono tabular-nums">{totalLinks.toLocaleString('en')} import link{totalLinks === 1 ? '' : 's'}</span>
           <span aria-hidden="true">·</span>
           <span>Hover a tile or pin · Click to drill in or open chat</span>
         </div>
@@ -421,9 +428,12 @@ function HexTrail({ tree, path, left, onGo }: { tree: HexTree; path: readonly He
                 <path key={d.id} d={dot(d.x, d.y, d.hub ? 4.4 : 3.2)} fill={d.chat ? 'var(--ink-secondary)' : 'var(--accent)'} fillOpacity={d.hub ? 1 : 0.25 + 0.6 * d.on} />
               ))}
               {next && <path d={dot(next.x, next.y, 6)} className="hex-here" />}
-              <text x={W / 2} y={H + 15}>
-                {cut(n.label, 16)}
-              </text>
+              {/* The one that is open has its name over the map */}
+              {i < maps.length - 1 && (
+                <text x={W / 2} y={H + 15}>
+                  {cut(n.label, 16)}
+                </text>
+              )}
             </g>
           </g>
         ))}

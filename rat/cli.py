@@ -112,7 +112,7 @@ def cmd_status(engine: WakeupEngine) -> int:
             glyph, state = _c("●", C_OK), ("local" if r.name == "ollama" else "ready")
         elif r.available:
             if r.d7_rem is not None and r.d7_rem <= 0.0:
-                glyph, state = _c("✕", C_ERROR), "credits"
+                glyph, state = _c("✕", C_ERROR), "blocked"
             else:
                 glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "low")
         elif r.binary:  # on PATH, but rat cannot run it (the codex placeholder)

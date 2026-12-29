@@ -1,4 +1,4 @@
-import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, cut, isWorking, landOf, layLevel, onBoard, onScreen, pathTo, snap, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
+import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, combSpots, cut, isWorking, landOf, layLevel, nextPiece, onScreen, pathTo, pinSpots, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
 import { chatsOnMap, createTints } from '../engine/hexChats';
 import { formatShortAge, liesBack } from '../engine/workGraph';
 import { drawChats, pickChats, type SharedSpot } from './hexChats';
@@ -203,8 +203,12 @@ export class HexScene {
     on('wheel', (e) => this.wheel(e), { passive: false });
     on('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && this.press(e.target as Element)) e.preventDefault();
+      else this.steer(e);
     });
-    on('focusin', (e) => this.light(this.idOf(e.target as Element)));
+    on('focusin', (e) => {
+      if (e.target !== svg) this.light(this.idOf(e.target as Element)); // a bar or a staff
+      else if (svg.matches(':focus-visible') && !this.hovered) this.light(nextPiece(this.boxes, null, 'right'));
+    });
     on('focusout', () => this.light(null));
     const key = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
@@ -330,7 +334,25 @@ export class HexScene {
     });
   }
 
+  /** The map without a mouse: arrows go from piece to piece, Enter goes in or opens, Escape goes out. */
+  private steer(e: KeyboardEvent): void {
+    const way = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const)[e.key as 'ArrowLeft'];
+    const at = /^(pin|shared):/.test(this.hovered ?? '') ? null : this.hovered;
+    if (way) {
+      const to = nextPiece(this.boxes, at, way);
+      if (to) this.light(to);
+    } else if ((e.key === 'Enter' || e.key === ' ') && at && !this.busy) {
+      const goesIn = at !== this.focus && (this.tree.get(at)?.inside ?? 0) > 0;
+      if (goesIn) void this.go(at).then(() => this.light(nextPiece(this.boxes, null, 'right')));
+      else this.click(at);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   private light(id: string | null): void {
+    if (id && !/^(pin|shared):/.test(id)) this.svg.setAttribute('aria-activedescendant', `hex-${id}`);
+    else this.svg.removeAttribute('aria-activedescendant');
     const changed = this.hovered !== id;
     this.hovered = id;
     const isPin = Boolean(id && id.startsWith('pin:'));
@@ -431,10 +453,12 @@ export class HexScene {
     // The size the project itself has here is the size on every level, unless one is too large for it
     const room = Math.min(1.25, rw / w, rh / h);
     if (this.focus === ROOT) this.size = room;
-    const k = Math.min(this.size, room);
+    // On a phone the whole map would be too small to read: it is shown at a size that can be read, and dragged
+    const k = width < 640 ? Math.min(1, Math.max(room, 0.72)) : Math.min(this.size, room);
     this.fitted = k;
     this.moved = false;
-    this.view = { k, x: left + rw / 2 - k * (l + w / 2), y: top + rh / 2 - k * (t + h / 2) };
+    const middle = top + rh / 2 - k * (t + h / 2);
+    this.view = { k, x: left + rw / 2 - k * (l + w / 2), y: k * h > rh ? top - k * t : middle };
     this.place();
   }
 
@@ -544,11 +568,9 @@ export class HexScene {
 
   private drawTerritoryPins(g: SVGElement, b: HexBox, pins: readonly TerritoryChatPin[]): void {
     const shown = pins.slice(0, 5);
-    const spacing = 14.5;
-    // Float pins neatly above the top edge of the comb against the dark territory floor so they never obscure hex tiles
-    const py = b.box.top - 10;
+    const spots = pinSpots(b, shown.length);
     shown.forEach((pin, idx) => {
-      const px = b.x + (idx - (shown.length - 1) / 2) * spacing;
+      const [px, py] = spots[idx];
       const grp = el('g', {
         class: `hex-chat-pin${pin.pulsing ? ' is-running' : ''}${liesBack(pin.node.pastKey, pin.node.status) ? ' is-archived' : ''}`,
         'data-chat-pin': pin.chatId,
@@ -556,7 +578,6 @@ export class HexScene {
         'data-testid': `hex-chat-pin-${pin.chatId}`,
         transform: `translate(${at1(px)} ${at1(py)})`,
         role: 'button',
-        tabindex: '0',
         'aria-label': `Open chat ${pin.node.label} (${stateOf(pin.node)})`,
       });
       // Soft status halo
@@ -633,7 +654,9 @@ export class HexScene {
     const targetNode = this.heatmapMode === 'recency' ? n : (this.tree.get(ownerId) ?? n);
     const [fill, opacity] = paint(targetNode, this.heatmapMode, this.levelMetrics);
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
-    if (hot || working) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
+    // Its light says "changed just now", so it belongs to the colours that say when
+    const glow = working || (hot && (this.heatmapMode === 'recency' || n.kind === 'chat'));
+    if (glow) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
     const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`, 'data-cell': n.id });
     const high = 4; // one size and one thickness for everything; what matters more is brighter, not bigger
     const color = opacity >= 0.95 ? fill : `color-mix(in srgb, ${fill} ${Math.round(opacity * 100)}%, var(--bg))`;
@@ -653,22 +676,24 @@ export class HexScene {
     const n = b.node;
     const text = el('g', { class: 'hex-text' });
     if (!b.piece) {
-      text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
-      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + 21 }, b.lines[0]));
+      const named = n.kind !== 'root';
+      if (named) text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
+      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + (named ? 21 : 0) }, b.lines[0]));
       return text;
     }
-    const g = el('g', { 'data-hex': n.id, class: liesBack(n.pastKey, n.status) ? 'hex-box is-archived' : 'hex-box' });
-    const high = (b.comb.height * 0.74) / 2;
+    const g = el('g', {
+      'data-hex': n.id,
+      class: liesBack(n.pastKey, n.status) ? 'hex-box is-archived' : 'hex-box',
+      id: `hex-${n.id}`,
+      role: 'button',
+      'aria-label': [n.label, stateOf(n), n.about, n.inside > 0 ? `${n.inside} inside` : ''].filter(Boolean).join(', '),
+    });
     const count = b.comb.at.length;
     const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
-    // The comb stands on the tiles of the land, not between them
-    const [u, v] = onBoard(b.x, b.box.top + high + 3);
-    const [su, sv] = snap(u + b.comb.at[0][0], v + b.comb.at[0][1]);
-    const spots = b.comb.at.map((c) => onScreen(su + c[0] - b.comb.at[0][0], sv + c[1] - b.comb.at[0][1]));
+    const spots = combSpots(b);
     [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
     const state = stateOf(n);
-    const maxChars = n.kind === 'chat' ? 24 : Math.max(8, Math.min(24, Math.floor((b.box.width - 28 - (state ? state.length * 6.5 : 0)) / 7.8)));
-    const label = cut(n.label, maxChars);
+    const label = b.label;
     const y = Math.max(...spots.map((c) => c[1])) + 29;
     const name = el('text', { class: 'hex-name', x: b.x, y }, label);
     if (label !== n.label) name.append(el('title', {}, n.label));

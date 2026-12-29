@@ -215,6 +215,8 @@ button:active:not(:disabled) {
 .hex-round { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.4; pointer-events: none; }
 .hex-unit { fill: var(--ink); pointer-events: none; }
 .hex-box { cursor: pointer; }
+.hex-board:focus-visible .hex-box.lit .hex-name { text-decoration: underline; text-underline-offset: 4px; }
+.hex-board:focus-visible .hex-piece.lit { --lift: 11%; }
 .hex-box.lit .hex-top { stroke: var(--ink); stroke-width: .9; }
 .hex-mini { fill: var(--accent); fill-opacity: .55; pointer-events: none; }
 .hex-mini.dark { fill: #5B2716; fill-opacity: .62; }

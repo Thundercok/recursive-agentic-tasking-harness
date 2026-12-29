@@ -18,7 +18,7 @@ from rat.store import WorkspaceStore, project_slug
 
 MAX_FILES = 3000  # of one part; the map folds what does not fit on a level, so this only stops a folder of data
 MAX_PARTS = 18
-MAX_LINKS = 2500
+MAX_LINKS = 20_000  # only stops a repository of generated code
 COMMITS = 400
 _SWEEP = 3  # a commit that touched more parts than this says nothing about one of them
 _DOC = re.compile(r'^(?:#!.*\n|#.*\n|\s)*(?:"""|\'\'\')\s*(.+?)(?:"""|\'\'\'|\n\s*\n|(?<=[.!?])\s)', re.DOTALL)
@@ -190,6 +190,7 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
             changed[f] = max(at, changed.get(f, 0))
             if at > last.get(home[f], {"at": 0})["at"]:
                 last[home[f]] = {"subject": "", "at": at}
+    names = [_label(p) for p in parts]
     said = read_json_dict(_kept(store, root))
     about = said.get("parts") if isinstance(said.get("parts"), dict) else {}
     return {
@@ -199,7 +200,7 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
         "explained": bool(said),
         "parts": [{
             "id": p,
-            "label": _label(p) if p else root.name,
+            "label": (p if names.count(_label(p)) > 1 and "/" in p else _label(p)) if p else root.name,  # "src/tools" beside "Tools"
             "parent": None if not p else p.split("/")[0] if "/" in p else "",
             "about": about.get(p, ""),
             "fileCount": len(fs),

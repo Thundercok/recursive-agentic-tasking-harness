@@ -5,6 +5,8 @@ import json
 import re
 import time
 
+import pytest
+
 from rat.commands.cmd_settings import render_quota_screen
 from rat.config import WakeupConfig
 from rat.quota_screen import build_quota_report, fmt_duration
@@ -130,3 +132,19 @@ def test_pace_is_shown_for_low_pool_with_drop(tmp_path) -> None:
     p = _pool(report, "claude")
     assert p.eta_s is not None
     assert p.status == "ok"
+
+
+@pytest.mark.parametrize("d7,h5,credits", [(0.0, 0.0, None), (0.0, 60.0, 1200), (60.0, 0.0, None), (60.0, 60.0, None)])
+def test_status_and_quota_agree_on_what_is_used_up(tmp_path, monkeypatch, d7, h5, credits):
+    from rat import probe
+
+    monkeypatch.setattr(probe.shutil, "which", lambda name: f"/x/{name}")
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    store = WorkspaceStore(cfg)
+    store.write_agy_limit("agy-claude", d7, h5)
+    if credits is not None:
+        store.write_credits(credits)
+    lane = next(r for r in probe.probe_runtimes(cfg, store) if r.name == "agy-claude")
+    blocked = next(p for p in build_quota_report(store, cfg) if p.pool == "agy-claude").status == "blocked"
+    assert blocked == lane.note.startswith("used up") and (not blocked or not lane.healthy)
+    assert "burning" not in lane.note and ("1,200 AI credits left" in lane.note) == (credits is not None)

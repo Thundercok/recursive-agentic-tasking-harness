@@ -23,7 +23,7 @@ ENTER, ESC = "\r", "\x1b"
 
 def _lane(name: str, d7: float | None = 60.0, h5: float | None = 80.0, *, available: bool = True) -> RuntimeStatus:
     healthy = available and all(v is None or v >= 10 for v in (d7, h5))
-    note = "ready" if healthy else ("0% included -> burning credits" if d7 is not None and d7 <= 0 else "quota low (7d ~4%)")
+    note = "ready" if healthy else ("used up · back in 2d 10h" if d7 is not None and d7 <= 0 else "quota low (7d ~4%)")
     return RuntimeStatus(name, available, f"/x/{name}" if available else None, healthy, note, d7_rem=d7, h5_rem=h5)
 
 

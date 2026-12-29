@@ -22,6 +22,7 @@ _IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]{2,}(?![A-Za-z0-9
 _ASCII_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_./-]{2,}(?![A-Za-z0-9_])")
 _BACKTICK_RE = re.compile(r"`([A-Za-z0-9_./:-]{2,})`")
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+_DOCUMENT_EXTS = {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".odt", ".rtf"}
 _CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go"}
 _STOPWORDS: frozenset[str] = frozenset({
     "the", "and", "for", "that", "this", "with", "from", "have", "has", "had",
@@ -282,13 +283,8 @@ def expand_surgical_attachments(
             continue
         seen.add((p, spec_key))
 
-        if p.suffix.lower() in _IMAGE_EXTS:
-            blocks.append(f"[IMAGE: {p}]")
-            attached.append((p, 0, False))
-            continue
-
-        if p.suffix.lower() in {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".odt", ".rtf"}:
-            blocks.append(f"[FILE: {p}]")
+        if kind := "IMAGE" if p.suffix.lower() in _IMAGE_EXTS else "FILE" if p.suffix.lower() in _DOCUMENT_EXTS else "":
+            blocks.append(f"[{kind}: {p}]")
             attached.append((p, 0, False))
             continue
 
