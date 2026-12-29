@@ -52,7 +52,7 @@ function statusColor(status: WorkNode['status']): string {
     case 'needs_you':
       return 'var(--accent)';
     case 'running':
-      return '#2E6B4E';
+      return 'var(--ok)';
     case 'red':
       return 'var(--danger)';
     case 'queued':
@@ -122,7 +122,7 @@ export function BranchMergePanel({
               {summary.totalFiles} file{summary.totalFiles === 1 ? '' : 's'}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums text-[#2E6B4E]">+{summary.totalAdded}</span>
+            <span className="tabular-nums text-[var(--ok)]">+{summary.totalAdded}</span>
             <span className="tabular-nums text-[var(--danger)]">−{summary.totalRemoved}</span>
             {summary.conflictingFiles.length > 0 && (
               <>
@@ -273,7 +273,7 @@ export function BranchMergePanel({
                   </div>
                   <div className="shrink-0 flex items-center gap-1.5 tabular-nums text-[11px]">
                     {entry.totalAdded > 0 && (
-                      <span className="text-[#2E6B4E]">+{entry.totalAdded}</span>
+                      <span className="text-[var(--ok)]">+{entry.totalAdded}</span>
                     )}
                     {entry.totalRemoved > 0 && (
                       <span className="text-[var(--danger)]">−{entry.totalRemoved}</span>

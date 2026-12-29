@@ -227,7 +227,7 @@ export function ExpandableFileDiffs({
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
                   {item.added !== undefined && item.added > 0 && (
-                    <span className="text-[#2E6B4E] dark:text-[#58A87F]">+{item.added}</span>
+                    <span className="text-[var(--ok)]">+{item.added}</span>
                   )}
                   {item.removed !== undefined && item.removed > 0 && (
                     <span className="text-[var(--danger)]">-{item.removed}</span>

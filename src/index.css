@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* The map look is dark on any system */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    @slot;
+  }
+  &:where([data-look="map"], [data-look="map"] *) {
+    @slot;
+  }
+}
+
 :root {
   color-scheme: light dark;
   --bg: #F8F8F6;
@@ -38,6 +48,27 @@
     --danger: #E06C65;
     --ok: #6FB592;
   }
+}
+
+:root[data-look="map"] {
+  color-scheme: dark;
+  --bg: #111B1C;
+  --bg-sidebar: #0C1415;
+  --bg-subtle: #18262A;
+  --bg-hover: #22343A;
+  --border: #2B4046;
+  --ink: #F1F4EC;
+  --ink-secondary: #C6D1CC;
+  --muted: #8CA09F;
+  --accent: #F2A65A;
+  --btn-primary: #F2A65A;
+  --btn-primary-ink: #16120C;
+  --accent-subtle: rgba(242, 166, 90, 0.14);
+  --warning: #E9C46A;
+  --danger: #F07A6A;
+  --ok: #7CCB93;
+  --sea: #0A1518;
+  --land: #1A2B29;
 }
 
 *,
@@ -151,3 +182,142 @@ button:active:not(:disabled) {
   }
 }
 
+/* ── The map look ─────────────────────────────────────────────────────────
+   The graph is land in a night sea: the areas are countries, the ones with work
+   in them are lit, and panels stand over it with marked corners. */
+.map-land {
+  display: none;
+}
+[data-look="map"] .map-land {
+  display: block;
+}
+[data-look="map"] .map-sea {
+  background-color: var(--sea);
+}
+.map-land .tone-0 { fill: #1B2C2B; }
+.map-land .tone-1 { fill: #1E302E; }
+.map-land .tone-2 { fill: #192927; }
+.map-land .coast {
+  fill: none;
+  stroke: #3B5855;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.map-land [data-held="quiet"] .tone-0 { fill: #142122; }
+.map-land [data-held="quiet"] .tone-1 { fill: #162425; }
+.map-land [data-held="quiet"] .tone-2 { fill: #131F20; }
+.map-land [data-held="quiet"] .coast { stroke: #26393B; }
+.map-land [data-held="busy"] .tone-0,
+.map-land [data-held="asks"] .tone-0 { fill: #29443D; }
+.map-land [data-held="busy"] .tone-1,
+.map-land [data-held="asks"] .tone-1 { fill: #2D4A42; }
+.map-land [data-held="busy"] .tone-2,
+.map-land [data-held="asks"] .tone-2 { fill: #263F39; }
+.map-land [data-held="busy"] .coast { stroke: #6C9A86; }
+.map-land [data-held="asks"] .coast { stroke: var(--accent); stroke-width: 2; }
+.map-land [data-lit] .coast { stroke: var(--ink); stroke-width: 2; }
+
+/* In the small map a border is a hair, not a scaled line */
+[data-testid="graph-minimap"] .coast { vector-effect: non-scaling-stroke; stroke-width: 0.7; }
+[data-look="map"] .map-title { background: transparent; }
+
+[data-look="map"] .area-box {
+  background: transparent;
+  border-color: transparent;
+}
+[data-look="map"] .area-name {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+[data-look="map"] .area-route {
+  stroke-dasharray: 2 7;
+  stroke-linecap: round;
+  stroke-width: 2.2;
+}
+
+/* Past chats are lights on the land: the newer, the brighter */
+[data-look="map"] .past-dot { background: #6F8B80; }
+[data-look="map"] .past-dot[data-age="week"] { background: #D8C795; }
+[data-look="map"] .past-dot[data-age="day"] {
+  background: #FFE2A8;
+  box-shadow: 0 0 7px 1px rgba(255, 214, 138, 0.75);
+}
+
+/* Steps stand on the land as plates, with their state down the side */
+[data-look="map"] .step-card {
+  --side: #55736C;
+  border: 1px solid #40605A;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--side) 4px, #13201F 4px);
+  box-shadow: 0 6px 0 -2px rgba(4, 10, 11, 0.55), 0 12px 22px rgba(4, 10, 11, 0.5);
+}
+[data-look="map"] .step-card[data-status="needs_you"] { --side: var(--accent); border-color: var(--accent); }
+[data-look="map"] .step-card[data-status="running"] { --side: #7FB8E6; border-color: #5E8DB3; }
+[data-look="map"] .step-card[data-status="red"] { --side: var(--danger); border-color: var(--danger); }
+[data-look="map"] .step-card[data-status="proven"],
+[data-look="map"] .step-card[data-status="done"] { --side: var(--ok); }
+[data-look="map"] .step-card[data-status="needs_you"]::after {
+  content: "!";
+  position: absolute;
+  top: -17px;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--btn-primary-ink);
+  font: 700 16px/1 var(--font-serif);
+  box-shadow: 0 0 18px rgba(242, 166, 90, 0.65);
+}
+
+/* Corner marks: on panels, and around the step that is picked */
+[data-look="map"] .hud,
+[data-look="map"] .step-card[aria-pressed="true"] {
+  --mark: #7E9C97;
+  --m: 14px;
+}
+[data-look="map"] .hud:not(.absolute, .fixed) {
+  position: relative;
+}
+[data-look="map"] .hud {
+  border-radius: 4px;
+  background-color: rgba(14, 23, 24, 0.95);
+  box-shadow: 0 14px 34px rgba(3, 8, 9, 0.55);
+}
+[data-look="map"] .step-card[aria-pressed="true"] {
+  --mark: var(--ink);
+  --tw-ring-shadow: 0 0 #0000;
+}
+[data-look="map"] .hud::before,
+[data-look="map"] .step-card[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--mark) 0 0) 0 0 / var(--m) 2px,
+    linear-gradient(var(--mark) 0 0) 0 0 / 2px var(--m),
+    linear-gradient(var(--mark) 0 0) 100% 0 / var(--m) 2px,
+    linear-gradient(var(--mark) 0 0) 100% 0 / 2px var(--m),
+    linear-gradient(var(--mark) 0 0) 0 100% / var(--m) 2px,
+    linear-gradient(var(--mark) 0 0) 0 100% / 2px var(--m),
+    linear-gradient(var(--mark) 0 0) 100% 100% / var(--m) 2px,
+    linear-gradient(var(--mark) 0 0) 100% 100% / 2px var(--m);
+  background-repeat: no-repeat;
+}
+[data-look="map"] .step-card[aria-pressed="true"]::before {
+  inset: -9px;
+}
+[data-look="map"] .hud > .hud-body {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+[data-look="map"] * {
+  scrollbar-width: thin;
+  scrollbar-color: #3B5855 transparent;
+}

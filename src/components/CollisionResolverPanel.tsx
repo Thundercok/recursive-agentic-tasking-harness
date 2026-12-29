@@ -19,7 +19,7 @@ function statusColor(status: WorkNode['status']): string {
     case 'needs_you':
       return 'var(--accent)';
     case 'running':
-      return '#2E6B4E';
+      return 'var(--ok)';
     case 'red':
       return 'var(--danger)';
     case 'queued':

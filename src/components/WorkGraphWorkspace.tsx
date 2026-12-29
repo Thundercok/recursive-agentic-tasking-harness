@@ -21,6 +21,7 @@ import {
   type Point2D,
 } from '../engine/graphGestures';
 import type { ViewportTransform } from '../engine/graphLayout';
+import { readLook } from '../engine/look';
 import { buildHarnessDiagnosis, type LineData } from '../engine/line';
 import {
   chatFamilies,
@@ -240,7 +241,7 @@ function statusDotColor(status: WorkNode['status']): string {
     case 'running':
       return 'var(--accent)';
     case 'proven':
-      return '#2E6B4E';
+      return 'var(--ok)';
     case 'done':
       return '#4E8D68';
     case 'pinned':
@@ -359,7 +360,7 @@ export function WorkGraphWorkspace({
   const [checkpointFor, setCheckpointFor] = useState<string | null>(null);
   const [liveWatch, setLiveWatch] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<CanvasViewMode>('all');
-  const [minimapVisible, setMinimapVisible] = useState(false);
+  const [minimapVisible, setMinimapVisible] = useState(() => readLook(window.localStorage) === 'map');
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: 1080,
@@ -1581,7 +1582,7 @@ export function WorkGraphWorkspace({
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
       const fitted = computeResponsiveFitViewport(targetBounds, rect.width, rect.height, {
-        padding: rect.width < 520 ? 20 : 40,
+        padding: rect.width < 520 ? 20 : 56, // room for the coast around the areas
         minScale: 0.24,
         maxScale: 1.0,
         bottomInset: inspectedNodeId ? 0 : dockHeight,
@@ -5487,7 +5488,7 @@ export function WorkGraphWorkspace({
             backgroundPosition: `${transform.x}px ${transform.y}px`,
             touchAction: 'none',
           }}
-          className="relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
+          className="map-sea relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
         >
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
@@ -5509,7 +5510,7 @@ export function WorkGraphWorkspace({
               type="button"
               onClick={() => setZoomRootId(null)}
               title={activeRepo.repoId}
-              className={`hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              className={`map-title hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -5661,7 +5662,7 @@ export function WorkGraphWorkspace({
                     <span
                       aria-hidden="true"
                       className={`h-1.5 w-1.5 rounded-full ${
-                        liveWatch ? 'bg-[#2E6B4E] dark:bg-[#58A87F]' : 'bg-[var(--muted)]/50'
+                        liveWatch ? 'bg-[var(--ok)]' : 'bg-[var(--muted)]/50'
                       }`}
                     />
                     Live sync
@@ -5839,7 +5840,7 @@ export function WorkGraphWorkspace({
               const isEditing = editingGroupId === group.id;
               const toneStyles: Record<string, string> = {
                 stone: 'border-[var(--border)] bg-[var(--bg-subtle)]/55',
-                sage: 'border-[#2E6B4E]/30 bg-[#2E6B4E]/[0.045]',
+                sage: 'border-[var(--ok)]/30 bg-[var(--ok)]/[0.045]',
                 amber: 'border-[var(--warning)]/35 bg-[var(--warning)]/[0.055]',
                 terracotta: 'border-[var(--accent)]/35 bg-[var(--accent-subtle)]/55',
                 slate: 'border-[#4B5563]/30 bg-[#4B5563]/[0.05]',
@@ -6263,6 +6264,7 @@ export function WorkGraphWorkspace({
                   data-testid={`graph-node-${node.id}`}
                   aria-label={`${node.title}, ${formatNodeStatusLabel(node)}, ${node.agent}`}
                   aria-pressed={isSelected}
+                  data-status={node.status}
                   onPointerDown={(e) => handleNodePointerDown(e, p)}
                   onClick={(e) => handleNodeClick(e, node.id)}
                   onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
@@ -6374,7 +6376,7 @@ export function WorkGraphWorkspace({
                         ? '4px 4px 0 -1px var(--bg-subtle), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--bg-subtle), 8px 8px 0 0 var(--border)'
                         : undefined,
                   }}
-                  className={`group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
+                  className={`step-card group pointer-events-auto absolute top-0 left-0 flex flex-col justify-between rounded-[10px] px-3.5 py-2.5 text-left select-none transition-all cursor-pointer ${
                     isSettled
                       ? 'bg-[var(--bg-subtle)]/90'
                       : 'bg-white dark:bg-[#1E1E1C] shadow-[0_1px_4px_rgba(20,20,19,0.06)]'
@@ -6421,7 +6423,7 @@ export function WorkGraphWorkspace({
                           : node.status === 'red'
                             ? 'font-medium text-[var(--danger)]'
                             : node.status === 'proven'
-                              ? 'text-[#2E6B4E] dark:text-[#58A87F]'
+                              ? 'text-[var(--ok)]'
                               : 'text-[var(--ink-secondary)]'
                       }`}
                     >
@@ -6559,7 +6561,7 @@ export function WorkGraphWorkspace({
                   }}
                 />
               )}
-              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
+              <div className="hud rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
               {/* Context Header Strip inside top of dock: the question that waits, or what the message goes to */}
               {answeredNode?.status === 'needs_you' ? (
               <AnswerChoices
@@ -6915,9 +6917,10 @@ export function WorkGraphWorkspace({
           )}
 
           {/* Interactive 2D Overview Minimap (hidden by default; shown when enabled in ⋯ menu or >15 nodes) */}
-          {(minimapVisible || layout.nodes.length > 15) && (
+          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && (
             <GraphMinimap
               nodes={layout.nodes}
+              areas={unifiedLayout}
               bounds={layout.bounds}
               transform={transform}
               viewportWidth={canvasSize.width}
@@ -7327,10 +7330,10 @@ export function WorkGraphWorkspace({
                 width: `${DEEP_CHAT_CARD_W}px`,
                 maxHeight: `calc(100vh - ${deepChatStage.panelTop + 20}px)`,
               }}
-              className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
+              className="hud pointer-events-auto fixed z-40 hidden flex-col md:flex"
             >
               {/* Compact floating card — shrink-wraps around content (no empty white column) */}
-              <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
+              <div className="hud-body flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/94 px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-sm">
                 {/* Vitals */}
                 <section className="pb-3">
                   <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">

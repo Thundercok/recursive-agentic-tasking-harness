@@ -23,7 +23,7 @@ function statusIndicatorColor(status: string): string {
     case 'needs_you':
       return 'var(--accent)';
     case 'running':
-      return '#2E6B4E';
+      return 'var(--ok)';
     case 'red':
     case 'failed':
       return 'var(--danger)';

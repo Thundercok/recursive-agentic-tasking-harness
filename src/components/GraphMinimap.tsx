@@ -1,10 +1,14 @@
 import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { GraphBounds, ViewportTransform } from '../engine/graphLayout';
 import type { PositionedNode, WorkNodeStatus } from '../engine/workGraph';
+import type { UnifiedGraphLayout } from '../engine/unifiedGraph';
 import { computeMinimapModel, minimapPointToTransform } from '../engine/workGraphTriage';
+import { MapLand } from './MapLand';
 
 interface GraphMinimapProps {
   nodes: readonly PositionedNode[];
+  /** The areas behind the steps, when the repo has them. */
+  areas: UnifiedGraphLayout | null;
   bounds: GraphBounds;
   transform: ViewportTransform;
   viewportWidth: number;
@@ -27,7 +31,7 @@ function miniNodeFill(status: WorkNodeStatus, isSelected: boolean): string {
     case 'running':
       return 'var(--ink-secondary)';
     case 'proven':
-      return '#2E6B4E';
+      return 'var(--ok)';
     case 'queued':
       return 'var(--muted)';
     default:
@@ -37,6 +41,7 @@ function miniNodeFill(status: WorkNodeStatus, isSelected: boolean): string {
 
 export function GraphMinimap({
   nodes,
+  areas,
   bounds,
   transform,
   viewportWidth,
@@ -106,7 +111,7 @@ export function GraphMinimap({
       data-testid="graph-minimap"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`pointer-events-auto absolute right-4 z-20 hidden lg:block overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 shadow-[0_2px_10px_rgba(20,20,19,0.06)] transition-[bottom] duration-150 ${
+      className={`pointer-events-auto absolute right-4 z-20 hidden lg:block overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/95 shadow-[0_2px_10px_rgba(20,20,19,0.06)] transition-[bottom] duration-150 hud ${
         liftedAboveDock ? 'bottom-[152px]' : 'bottom-4'
       }`}
     >
@@ -122,6 +127,15 @@ export function GraphMinimap({
         onPointerCancel={handlePointerUp}
         className="block cursor-crosshair select-none"
       >
+        {areas && (
+          <g
+            className="map-land"
+            transform={`translate(${model.offsetX - model.worldMinX * model.scale} ${model.offsetY - model.worldMinY * model.scale}) scale(${model.scale})`}
+          >
+            <MapLand layout={areas} />
+          </g>
+        )}
+
         {/* Subtle graph nodes */}
         {model.nodes.map((n) => {
           const isSel = selectedSet.has(n.id);

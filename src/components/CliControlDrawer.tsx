@@ -326,7 +326,7 @@ export function CliControlDrawer({
                       <span className="text-[12.5px] font-medium text-[var(--ink)]">{toggle.label}</span>
                       <span
                         className={`font-mono text-[10.5px] ${
-                          toggle.on ? 'text-[#2E6B4E]' : 'text-[var(--muted)]'
+                          toggle.on ? 'text-[var(--ok)]' : 'text-[var(--muted)]'
                         }`}
                       >
                         {toggle.on ? 'ON' : 'OFF'}
@@ -426,7 +426,7 @@ export function CliControlDrawer({
                 <span className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Token Diet savings
                 </span>
-                <span className="font-mono text-[12.5px] font-medium tabular-nums text-[#2E6B4E]">
+                <span className="font-mono text-[12.5px] font-medium tabular-nums text-[var(--ok)]">
                   {fmtNum(diet?.total_saved_tokens)} tokens saved
                 </span>
               </div>
@@ -665,7 +665,7 @@ export function CliControlDrawer({
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className={`inline-block h-1.5 w-1.5 rounded-full ${
-                            rt.available && rt.healthy ? 'bg-[#2E6B4E]' : 'bg-[var(--muted)]/50'
+                            rt.available && rt.healthy ? 'bg-[var(--ok)]' : 'bg-[var(--muted)]/50'
                           }`}
                         />
                         <span className="font-medium text-[var(--ink)]">{rt.name}</span>
@@ -718,7 +718,7 @@ export function CliControlDrawer({
                 {(extra?.envKeys ?? []).map((ek) => (
                   <div key={ek.key} className="flex items-center justify-between border-b border-[var(--border)]/45 pb-1">
                     <span className="text-[var(--ink-secondary)]">{ek.key}</span>
-                    <span className={ek.configured ? 'text-[#2E6B4E]' : 'text-[var(--muted)]'}>
+                    <span className={ek.configured ? 'text-[var(--ok)]' : 'text-[var(--muted)]'}>
                       {ek.configured ? 'configured' : 'unset'}
                     </span>
                   </div>
@@ -807,7 +807,7 @@ export function CliControlDrawer({
                   >
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
                       <span className="font-medium text-[var(--ink)]">{entry.command}</span>
-                      <span className={entry.ok ? 'text-[#2E6B4E]' : 'text-[var(--danger)]'}>
+                      <span className={entry.ok ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}>
                         {entry.at}
                       </span>
                     </div>

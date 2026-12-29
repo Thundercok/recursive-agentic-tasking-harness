@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { applyLook, readLook, type Look } from '../engine/look';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { PWAInstallControl } from './PWAInstallControl';
 
@@ -41,6 +42,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const newProjectInputRef = useRef<HTMLInputElement | null>(null);
+  const [look, setLook] = useState<Look>(() => readLook(window.localStorage));
   const [newProjectName, setNewProjectName] = useState('');
   const [projectDrafts, setProjectDrafts] = useState<Record<string, string>>({});
 
@@ -275,6 +277,35 @@ export function SettingsView({
               </button>
             </div>
           )}
+        </section>
+
+        {/* Look */}
+        <section className="flex items-start justify-between gap-4 border-b border-[var(--border)] pb-6">
+          <div>
+            <h2 className="text-[14px] font-semibold text-[var(--ink)]">Look</h2>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">Map is dark, with land under the graph. Paper is the plain look.</p>
+          </div>
+          <div className="flex shrink-0 gap-1.5">
+            {(['map', 'paper'] as const).map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={look === name}
+                data-testid={`settings-look-${name}`}
+                onClick={() => {
+                  applyLook(name);
+                  setLook(name);
+                }}
+                className={`${controlH} rounded-[6px] px-3.5 text-[13px] font-medium cursor-pointer ${
+                  look === name
+                    ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
+                    : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {name === 'map' ? 'Map' : 'Paper'}
+              </button>
+            ))}
+          </div>
         </section>
 
         {/* Stubs */}
