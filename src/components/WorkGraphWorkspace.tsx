@@ -210,8 +210,6 @@ export interface WorkGraphWorkspaceProps {
   onDispatchWorkStep: (params: DispatchWorkStep) => string;
   onAnswerWorkStep: (node: WorkNode, reply: string, lane?: Pick<RepoTurnRequest, 'agent' | 'mode' | 'effort' | 'model'>) => string;
   onSendNodeChat?: (node: WorkNode, message: string, lane?: Pick<RepoTurnRequest, 'agent' | 'mode' | 'effort' | 'model'>) => string;
-  onOpenRawLog: (node: WorkNode) => void;
-  onOpenLegacyRuns: () => void;
   onOpenSettings: () => void;
 }
 
@@ -310,8 +308,6 @@ export function WorkGraphWorkspace({
   onDispatchWorkStep: dispatchStep,
   onAnswerWorkStep: answerStep,
   onSendNodeChat: sendNodeChat,
-  onOpenRawLog,
-  onOpenLegacyRuns,
   onOpenSettings,
 }: WorkGraphWorkspaceProps) {
   const [overlay, setOverlay] = useState<WorkGraphOverlay>(
@@ -5241,7 +5237,7 @@ export function WorkGraphWorkspace({
         })()}
       </nav>
 
-      {/* Bottom of Rail: Turns left + Harness Stats Popover + Legacy chats + Settings */}
+      {/* Bottom of Rail: Turns left + Harness Stats Popover + Settings */}
       <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
         <UsageCard pools={usage} activePool={selectedAgent} onRefresh={onRefreshUsage} />
 
@@ -5412,15 +5408,6 @@ export function WorkGraphWorkspace({
           </div>
         )}
 
-        {!noWorkYet && (
-        <button
-          type="button"
-          onClick={onOpenLegacyRuns}
-          className="flex w-full items-center rounded-[6px] px-2 py-1.5 text-left text-[var(--muted)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)] cursor-pointer"
-        >
-          Legacy chats
-        </button>
-        )}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -6358,12 +6345,6 @@ export function WorkGraphWorkspace({
                           onSelect: () => {
                             setInspectedNodeId(node.id);
                           },
-                        },
-                        {
-                          id: 'raw',
-                          label: 'Open full thread',
-                          disabled: !node.conversationId,
-                          onSelect: () => onOpenRawLog(node),
                         },
                         {
                           id: 'pin',
