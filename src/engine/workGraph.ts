@@ -891,6 +891,14 @@ export function isSettledStatus(status: WorkNodeStatus): boolean {
   return status === 'proven' || status === 'done' || status === 'pinned';
 }
 
+/** What a running step is at, for somebody who does not know RAT's own names for its steps. */
+const RUNNING_LABELS: Record<Exclude<Step, 'you'>, string> = {
+  do: 'Working',
+  rules: 'Checking the rules',
+  check: 'Running the check',
+  prove: 'Proving the fix',
+};
+
 export function formatNodeStatusLabel(node: WorkNode): string {
   switch (node.status) {
     case 'proven':
@@ -906,7 +914,7 @@ export function formatNodeStatusLabel(node: WorkNode): string {
     case 'red':
       return '✕ Failed';
     case 'running':
-      return `● ${WORK_STEP_LABELS[node.step === 'you' ? 'do' : node.step]}`;
+      return `● ${RUNNING_LABELS[node.step === 'you' ? 'do' : node.step]}`;
   }
 }
 
@@ -1753,11 +1761,7 @@ function mapLineJobToWorkNode(
     needsYouQuestion: job.question,
     quickActions:
       status === 'needs_you'
-        ? [
-            { key: '1', label: 'Option 1', prompt: '1' },
-            { key: '2', label: 'Option 2', prompt: '2' },
-            { key: '0', label: 'Go on until proven', prompt: '0' },
-          ]
+        ? [{ key: '0', label: 'Go on until proven', prompt: '0' }] // its own answers are added from the board
         : undefined,
     conversationId: conversation?.id,
     rawLog: conversation?.messages.map((m) => ({
@@ -1963,13 +1967,9 @@ export function buildWorkGraphWorkspace(params: {
           offersGoOnOrder: s.offersGoOnOrder,
           quickActions:
             st === 'needs_you'
-              ? [
-                  { key: '1', label: 'Option 1', prompt: '1' },
-                  { key: '2', label: 'Option 2', prompt: '2' },
-                  ...(s.offersGoOnOrder === false
-                    ? []
-                    : [{ key: '0' as const, label: 'Go on until proven', prompt: '0' }]),
-                ]
+              ? s.offersGoOnOrder === false
+                ? []
+                : [{ key: '0', label: 'Go on until proven', prompt: '0' }]
               : undefined,
           ...(s.archived ? { archived: true } : {}),
           updatedMinutesAgo: s.updatedAtMinutesAgo ?? 0,
@@ -2658,7 +2658,14 @@ export function classifyRepoAntiClutter(params: {
     });
   }
 
+  const nodeIds = new Set(repo.nodes.map((n) => n.id));
   for (const entry of repoArchiveEntries) {
+    // RAT's session folder also holds its own files (flows.log, _chats.json, ledgers), and the chats already on the map
+    const inSession = entry.source === 'rat_state' ? /^sessions\/[^/]+\/(.+)$/.exec(entry.id) : null;
+    if (inSession) {
+      const chat = /^([^_./][^./]*)\.jsonl$/.exec(inSession[1]);
+      if (!chat || nodeIds.has(chat[1])) continue;
+    }
     const rec = stateItems[entry.key];
     const age =
       entry.updatedMinutesAgo ?? parseMinutesAgoFromIso(rec?.updated_at ?? entry.updated_at, 120);

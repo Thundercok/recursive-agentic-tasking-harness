@@ -774,3 +774,28 @@ test('smaller chats hang under the chat that opened them and say what they wait 
   assert.deepEqual(byId.get('first')!.parentIds, ['top']);
   assert.equal(formatNodeEvidence(byId.get('top')!), '1 of 2 smaller chats done');
 });
+
+test('a question without listed answers offers none, instead of an "Option 1" that means nothing', () => {
+  const lineData = {
+    projects: [
+      {
+        project: 'app',
+        counts: emptyCounts(),
+        jobs: [{ id: 'c-1', title: 'Explain', project: 'app', agent: 'claude', step: 'you', state: 'needs_you', note: '', minutes: 0, question: 'Want more detail?' }],
+      },
+    ],
+  };
+  const node = buildWorkGraphWorkspace({ sampleRepos: [], lineData: lineData as never, liveAvailable: true }).repos[0].nodes[0];
+  assert.equal(node.status, 'needs_you');
+  assert.ok(!(node.quickActions ?? []).some((a) => /^Option/.test(a.label)));
+});
+
+test('RAT\'s own files and chats already on the map are not shown as shelved chats', () => {
+  const repo = { ...SAMPLE_WORK_GRAPH_REPOS[0], nodes: [{ ...SAMPLE_WORK_GRAPH_REPOS[0].nodes[0], id: 'c-1' }] };
+  const entry = (id: string) => ({ ...SAMPLE_ARCHIVE_ENTRIES[0], key: `rat_state:${id}`, source: 'rat_state' as const, id, repo: repo.repoId, visibility: 'shelved' as const });
+  const { allShelvedItems } = classifyRepoAntiClutter({
+    repo,
+    archiveEntries: ['flows.log', '_chats.json', 'c-2.ledger.json', 'c-1.jsonl', 'c-2.jsonl'].map((f) => entry(`sessions/app_1/${f}`)),
+  });
+  assert.deepEqual(allShelvedItems.map((i) => i.entryId), ['sessions/app_1/c-2.jsonl']);
+});

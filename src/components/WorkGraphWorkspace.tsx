@@ -157,7 +157,9 @@ import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { AnswerChoices } from './AnswerChoices';
 import { AreaCard } from './AreaCard';
 import { AreaLayer } from './AreaLayer';
+import { FirstTaskCard } from './FirstTaskCard';
 import { describeDockButton } from '../engine/nextAction';
+import { areasWithWork, type FirstTask } from '../engine/firstTask';
 import { chatMessages } from '../engine/chatLog';
 import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
@@ -1154,17 +1156,31 @@ export function WorkGraphWorkspace({
     [repoAntiClutter.allShelvedItems, zoomRootId]
   );
   const areasLoading = liveAvailable && !capGraphByRepo[activeRepo.repoId];
+  // Before a project's first step its map would hold only earlier chats: the question comes first, they open from there
+  const [pastMapOpenIn, setPastMapOpenIn] = useState<string | null>(null);
+  const beforeFirstTask =
+    Boolean(lineData) &&
+    activeRepo.repoId !== '_inbox' &&
+    activeRepo.repoId !== 'Github' &&
+    !zoomRootId &&
+    (foregroundCountByRepo.get(activeRepo.repoId)?.count ?? activeRepo.nodes.length) === 0 &&
+    pastMapOpenIn !== activeRepo.repoId;
+  const pastOnMap = useMemo(() => (beforeFirstTask ? [] : pastChats), [beforeFirstTask, pastChats]);
+  const workedAreas = useMemo(
+    () => areasWithWork(activeCapabilityGraph.nodes, groupedDisplayNodes, pastOnMap.map((p) => p.node)),
+    [activeCapabilityGraph.nodes, groupedDisplayNodes, pastOnMap]
+  );
 
   // Areas and work steps share one layout. A repo without area data yet falls back to steps only.
   const unifiedLayout = useMemo<UnifiedGraphLayout | null>(
     () =>
-      activeCapabilityGraph.nodes.length === 0 && (areasLoading || pastChats.length === 0 || groupedDisplayNodes.length > 0)
+      workedAreas.length === 0 && (areasLoading || pastOnMap.length === 0 || groupedDisplayNodes.length > 0)
         ? null
         : computeUnifiedGraphLayout({
-            domains: activeCapabilityGraph.nodes,
-            domainEdges: activeCapabilityGraph.edges,
+            domains: workedAreas,
+            domainEdges: [], // what imports what is about the code, not about the work
             workNodes: groupedDisplayNodes,
-            pastChats,
+            pastChats: pastOnMap,
             groups: activeRepoGroups,
             customPositions: mergedPositions,
             userEdgeKeys,
@@ -1172,14 +1188,13 @@ export function WorkGraphWorkspace({
           }),
     [
       activeBoardCouplings,
-      activeCapabilityGraph.edges,
-      activeCapabilityGraph.nodes,
       activeRepoGroups,
       areasLoading,
       groupedDisplayNodes,
       mergedPositions,
-      pastChats,
+      pastOnMap,
       userEdgeKeys,
+      workedAreas,
     ]
   );
 
@@ -1880,14 +1895,7 @@ export function WorkGraphWorkspace({
       if (/^[0-9]$/.test(e.key) && validSelectedIds.length === 1) {
         const cur = nodeById.get(validSelectedIds[0]);
         if (cur?.status === 'needs_you') {
-          const actions = cur.quickActions ?? [
-            { key: '1', label: 'Option 1', prompt: '1' },
-            { key: '2', label: 'Option 2', prompt: '2' },
-            ...(cur.offersGoOnOrder === false
-              ? []
-              : [{ key: '0' as const, label: 'Go on until proven', prompt: '0' }]),
-          ];
-          const match = actions.find((a) => a.key === e.key);
+          const match = (cur.quickActions ?? []).find((a) => a.key === e.key);
           if (match) {
             e.preventDefault();
             answerRef.current(cur, match.prompt);
@@ -2718,7 +2726,7 @@ export function WorkGraphWorkspace({
         ? `Merged ${parentIds.length} branches into "${title}".`
         : parentIds.length === 1
           ? `Branched "${title}".`
-          : `Added root "${title}".`,
+          : `Started "${title}".`,
       true
     );
 
@@ -2727,7 +2735,10 @@ export function WorkGraphWorkspace({
     setPendingSpawn(null);
     setSelectedDomainId(null);
     setSelectedIds([newId]);
+    // The first time, show where the answer will come: on the map alone it looked as if nothing had been said
+    if (beforeFirstTask) setInspectedNodeId(newId);
   }, [
+    beforeFirstTask,
     activeRepo.nodes.length,
     activeRepo.repoId,
     commitOverlay,
@@ -3172,6 +3183,17 @@ export function WorkGraphWorkspace({
     },
     [customChatWidthPx, focusOnNode, getAvailableSplitWidth, handleSplitDoubleClick, inspectedNodeId]
   );
+
+  // --- Before the first task ---
+
+  const noWorkYet =
+    workspace.totalCounts.turns === 0 && [...foregroundCountByRepo.values()].every((c) => c.count === 0);
+  const showFirstTask = beforeFirstTask && !inspectedNode && !inspectedShelvedItem;
+  const pickFirstTask = (task: FirstTask) => {
+    setPromptDraft(task.prompt);
+    setSelectedMode(task.mode);
+    promptInputRef.current?.focus();
+  };
 
   // --- The one next thing (Run button with an empty box) ---
 
@@ -4815,6 +4837,8 @@ export function WorkGraphWorkspace({
       </div>
 
       {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes + 1-click Triage flow) */}
+      {!noWorkYet && (
+        <>
       <div className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
         <span>Waiting on you</span>
         <button
@@ -4861,6 +4885,8 @@ export function WorkGraphWorkspace({
           })
         )}
       </div>
+        </>
+      )}
 
       {/* Recursive Tree: Inbox (no-project notes) + Github ▸ active plates ▸ quiet folded */}
       <nav aria-label="Workspace tree" className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-2 space-y-0.5">
@@ -5108,7 +5134,8 @@ export function WorkGraphWorkspace({
               {githubExpanded && (
                 <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border)] pl-2">
                   {activePlates.map(renderPlateRow)}
-                  {quietPlates.length > 0 && (
+                  {noWorkYet && quietPlates.map(renderPlateRow)}
+                  {!noWorkYet && quietPlates.length > 0 && (
                     <>
                       <button
                         type="button"
@@ -5116,7 +5143,7 @@ export function WorkGraphWorkspace({
                         className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         <span>{showQuietPlates ? '▾' : '▸'}</span>
-                        <span>Quiet ({quietPlates.length})</span>
+                        <span>More projects ({quietPlates.length})</span>
                       </button>
                       {showQuietPlates && quietPlates.map(renderPlateRow)}
                     </>
@@ -5252,6 +5279,7 @@ export function WorkGraphWorkspace({
           </div>
         )}
 
+        {!noWorkYet && (
         <button
           type="button"
           data-testid="harness-stats-toggle"
@@ -5267,6 +5295,7 @@ export function WorkGraphWorkspace({
             {workspace.totalCounts.turns}t
           </span>
         </button>
+        )}
 
         {harnessOpen && (
           <div
@@ -5351,6 +5380,7 @@ export function WorkGraphWorkspace({
           </div>
         )}
 
+        {!noWorkYet && (
         <button
           type="button"
           onClick={onOpenLegacyRuns}
@@ -5358,6 +5388,7 @@ export function WorkGraphWorkspace({
         >
           Legacy chats
         </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -5539,8 +5570,7 @@ export function WorkGraphWorkspace({
               </span>
             ))}
             <span className="ml-1 hidden rounded-[6px] bg-[var(--bg)] font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline">
-              {activeCapabilityGraph.nodes.length > 0 && `${activeCapabilityGraph.nodes.length} areas · `}
-              {`${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
+              {visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
@@ -5556,7 +5586,7 @@ export function WorkGraphWorkspace({
                 </>
               )}
             </span>
-            {repoAntiClutter.repoGhostItems.length > 0 && !unifiedLayout?.pastRows.length && (
+            {repoAntiClutter.repoGhostItems.length > 0 && !beforeFirstTask && !unifiedLayout?.pastRows.length && (
               <div className="relative ml-1">
                 <button
                   type="button"
@@ -5578,6 +5608,15 @@ export function WorkGraphWorkspace({
               </div>
             )}
           </div>
+
+          {showFirstTask && (
+            <FirstTaskCard
+              project={activeRepo.repoId}
+              onPick={pickFirstTask}
+              earlierChats={pastChats.length}
+              onShowEarlier={() => setPastMapOpenIn(activeRepo.repoId)}
+            />
+          )}
 
           {/* Quiet Top-Right Canvas Bar (CLI · Fit · 100% · ⋯) */}
           <div
@@ -6580,6 +6619,19 @@ export function WorkGraphWorkspace({
                 {!inspectedNode && (
                   <button
                     type="button"
+                    data-testid="dock-open-chat-btn"
+                    onClick={() => {
+                      setInspectedShelvedKey(null);
+                      setInspectedNodeId(answeredNode.id);
+                    }}
+                    className="whitespace-nowrap text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Read the answer
+                  </button>
+                )}
+                {!inspectedNode && answeredNode.files.length > 0 && (
+                  <button
+                    type="button"
                     data-testid="dock-review-diff-btn"
                     onClick={() => {
                       setInspectedShelvedKey(null);
@@ -6742,13 +6794,13 @@ export function WorkGraphWorkspace({
                   </>
                 ) : (
                   <span className="min-w-0 truncate text-[var(--muted)]">
-                    New root in{' '}
+                    New task in{' '}
                     <span className="font-medium text-[var(--ink)]">
                       {activeRepo.repoId}
                     </span>
-                    <span className="ml-2 hidden sm:inline text-[11px]">
-                      · Click any node to branch, or paste external notes directly
-                    </span>
+                    {visibleRepoNodes.length > 0 && (
+                      <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
+                    )}
                   </span>
                 )}
               </div>
@@ -6816,7 +6868,7 @@ export function WorkGraphWorkspace({
                           ? 'Prompt to merge selected branches'
                           : selectedNodes.length === 1
                             ? `Branch next step from ${selectedNodes[0].title}`
-                            : `New root step in ${activeRepo.repoId}`
+                            : `New task in ${activeRepo.repoId}`
                   }
                   data-testid="dock-prompt-input"
                   value={promptDraft}
@@ -6853,9 +6905,11 @@ export function WorkGraphWorkspace({
                       : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
                       : singleSelectedNeedsYou
-                      ? 'Or type your own answer…'
-                      : nextAction
-                      ? 'Describe a task…' // the button is wide now
+                      ? singleSelectedNeedsYou.quickActions?.length
+                        ? 'Or type your own answer…'
+                        : 'Type your answer…'
+                      : nextAction || showFirstTask
+                      ? 'Describe a task…'
                       : selectedNodes.length > 1
                         ? 'Combine selected branches or type /merge, /group…'
                         : selectedNodes.length === 1
