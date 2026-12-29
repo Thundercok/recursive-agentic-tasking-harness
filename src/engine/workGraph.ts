@@ -1837,8 +1837,8 @@ export function buildWorkGraphWorkspace(params: {
   } = params;
 
   const activeOverlay = overlay ?? createEmptyWorkGraphOverlay();
-  // Projects without a chat are real too: the sample is only for a desk that has no RAT behind it
-  const useLive = liveAvailable && lineData.projects.length > 0;
+  // No project yet, or none with a chat, is real too: the sample is only for a desk that has no RAT behind it
+  const useLive = liveAvailable;
 
   let baseRepos: RepoWorkGraph[];
   if (useLive) {

@@ -155,7 +155,6 @@ import {
 } from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { AnswerChoices } from './AnswerChoices';
-import { AddProject } from './AddProject';
 import { AreaCard } from './AreaCard';
 import { APP_NAMES, AreaLayer } from './AreaLayer';
 import { FirstTaskCard } from './FirstTaskCard';
@@ -169,6 +168,7 @@ import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
+import { ProjectPicker } from './ProjectPicker';
 import { PastChatView } from './PastChatView';
 import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
@@ -323,18 +323,25 @@ export function WorkGraphWorkspace({
     }
   }, [savedOverlay]);
 
+  // The user's own projects; those RAT only found on the disk are offered when they pick one
+  const [justPicked, setJustPicked] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  const ownLine = useMemo<LineData>(
+    () => ({ ...lineData, projects: lineData.projects.filter((p) => p.chosen !== false || justPicked.includes(p.project)) }),
+    [justPicked, lineData]
+  );
   const workspace = useMemo(
     () =>
       buildWorkGraphWorkspace({
         sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
-        lineData,
+        lineData: ownLine,
         boardPayloads,
         conversations,
         projects,
         liveAvailable,
         overlay,
       }),
-    [lineData, boardPayloads, conversations, projects, liveAvailable, overlay]
+    [ownLine, boardPayloads, conversations, projects, liveAvailable, overlay]
   );
 
   const effectiveArchiveEntries = useMemo<readonly ArchiveEntryRecord[]>(
@@ -954,16 +961,27 @@ export function WorkGraphWorkspace({
     showToast('Redid change.');
   }, [onChangeOverlay, overlay, showToast]);
 
+  const listedRepos = useMemo(
+    () => workspace.repos.filter((r) => showHiddenRepos || !hiddenRepos.includes(r.repoId)),
+    [hiddenRepos, showHiddenRepos, workspace.repos]
+  );
+  const showPicker = liveAvailable && (picking || listedRepos.length === 0);
+  const foundProjects = useMemo(() => {
+    const listed = new Set(listedRepos.map((r) => r.repoId));
+    return lineData.projects
+      .filter((p) => p.path && p.project !== '_inbox' && !listed.has(p.project))
+      .sort((a, b) => (b.touched ?? 0) - (a.touched ?? 0));
+  }, [lineData.projects, listedRepos]);
   const activeRepo: RepoWorkGraph = useMemo(() => {
     return (
-      workspace.repos.find((r) => r.repoId === activeRepoId) ??
-      workspace.repos[0] ?? {
-        repoId: 'rat',
+      listedRepos.find((r) => r.repoId === activeRepoId) ??
+      listedRepos[0] ?? {
+        repoId: '',
         counts: workspace.totalCounts,
         nodes: [],
       }
     );
-  }, [activeRepoId, workspace.repos, workspace.totalCounts]);
+  }, [activeRepoId, listedRepos, workspace.totalCounts]);
 
   const waitingItems = useMemo(
     () => getWaitingNodesAcrossRepos(workspace, archiveState, overlay),
@@ -3195,7 +3213,7 @@ export function WorkGraphWorkspace({
 
   const noWorkYet =
     workspace.totalCounts.turns === 0 && [...foregroundCountByRepo.values()].every((c) => c.count === 0);
-  const showFirstTask = beforeFirstTask && !inspectedNode && !inspectedShelvedItem;
+  const showFirstTask = !showPicker && beforeFirstTask && !inspectedNode && !inspectedShelvedItem;
   const pickFirstTask = (task: FirstTask) => {
     setPromptDraft(task.prompt);
     setSelectedMode(task.mode);
@@ -3368,6 +3386,7 @@ export function WorkGraphWorkspace({
   // --- Rail Selection Handlers ---
 
   const handleSelectRepo = useCallback((repoId: string) => {
+    setPicking(false);
     setActiveRepoId(repoId);
     // Clicking the open repo reframes it and keeps the picked step
     if (repoId === activeRepoIdRef.current) {
@@ -5167,23 +5186,27 @@ export function WorkGraphWorkspace({
                       {showQuietPlates && quietPlates.map(renderPlateRow)}
                     </>
                   )}
-                  {hiddenRepos.length > 0 && (
+                  {hiddenRepos.some((id) => workspace.repos.some((r) => r.repoId === id)) && (
                     <button
                       type="button"
                       onClick={() => setShowHiddenRepos((v) => !v)}
                       className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                     >
-                      <span>{showHiddenRepos ? 'Hide hidden' : `Hidden (${hiddenRepos.length})`}</span>
+                      <span>{showHiddenRepos ? 'Hide hidden' : `Hidden (${workspace.repos.filter((r) => hiddenRepos.includes(r.repoId)).length})`}</span>
                     </button>
                   )}
                   {liveAvailable && (
-                    <AddProject
-                      onAdded={(project) => {
-                        toggleHideRepo(project, false);
-                        setOpenWhenListed(project);
-                        onRefresh();
+                    <button
+                      type="button"
+                      data-testid="add-project-open"
+                      onClick={() => {
+                        setPicking(true);
+                        setMobileRailOpen(false);
                       }}
-                    />
+                      className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[12.5px] text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span aria-hidden="true">+</span> Add a project
+                    </button>
                   )}
                 </div>
               )}
@@ -5634,6 +5657,20 @@ export function WorkGraphWorkspace({
               onPick={pickFirstTask}
               earlierChats={pastChats.length}
               onShowEarlier={() => setPastMapOpenIn(activeRepo.repoId)}
+            />
+          )}
+
+          {showPicker && (
+            <ProjectPicker
+              found={foundProjects}
+              onPicked={(project) => {
+                setJustPicked((prev) => [...prev, project]);
+                toggleHideRepo(project, false);
+                setOpenWhenListed(project);
+                setPicking(false);
+                onRefresh();
+              }}
+              onCancel={listedRepos.length > 0 ? () => setPicking(false) : undefined}
             />
           )}
 
@@ -6581,7 +6618,7 @@ export function WorkGraphWorkspace({
           })()}
 
           {/* ONE Universal Floating Bottom Prompt Dock (shared by Graph & centered Deep Chat; hidden only for collision resolver or merge panel) */}
-          {!resolvedCollisionPair && !resolvedPendingMerge && (
+          {!resolvedCollisionPair && !resolvedPendingMerge && !showPicker && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             style={

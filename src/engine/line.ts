@@ -39,6 +39,11 @@ export interface LineProject {
   project: string;
   counts: LineCounts;
   jobs: LineJob[];
+  /** False for a folder RAT only found: the user has not picked it, nor worked in it. */
+  chosen?: boolean;
+  path?: string;
+  /** When somebody last committed there, in seconds. */
+  touched?: number;
 }
 
 export interface LineData {
