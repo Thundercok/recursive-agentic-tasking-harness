@@ -765,6 +765,21 @@ test('a step whose agent works says so, and what it does just now', () => {
     { id: 'u', role: 'user', content: 'go' }, { id: 'a', role: 'assistant', content: 'Read src/App.tsx\nmore' }] };
   assert.equal(formatNodeStatusLabel(node), '● Working');
   assert.equal(formatNodeEvidence(node), 'Read src/App.tsx');
+  assert.equal(formatNodeStatusLabel({ ...node, status: 'red', summary: 'Stopped. What it already changed in the files stays.' }), '■ Stopped');
+  assert.equal(formatNodeStatusLabel({ ...node, status: 'red', summary: 'claude exited' }), '✕ Failed');
+});
+
+test('a step made here whose chat is no longer in RAT does not work for ever', () => {
+  const step = (id: string, over: Partial<WorkNode> = {}): WorkNode => ({ ...makeNode(id, [], 1), repoId: 'rat', status: 'running', conversationId: `conv-${id}`, ...over });
+  const overlay = [step('c-gone'), step('c-now'), step('note-1', { status: 'pinned', conversationId: undefined })].reduce(
+    (o, n) => addWorkNodeInOverlay(o, n), createEmptyWorkGraphOverlay());
+  const turn = { id: 'conv-c-now', projectId: 'p', title: '[rat] x', archived: false, createdAt: '', updatedAt: '',
+    messages: [{ id: 'm', role: 'assistant' as const, content: 'Starting…', createdAt: '', streaming: true }] };
+  const build = (liveAvailable: boolean) => buildWorkGraphWorkspace({
+    sampleRepos: [], conversations: [turn], liveAvailable, overlay,
+    lineData: { available: true, projects: [{ project: 'rat', counts: emptyCounts(), jobs: [] }] },
+  }).repos.flatMap((r) => r.nodes.map((n) => n.id));
+  assert.deepEqual(build(true), ['c-now', 'note-1']);
 });
 
 test('smaller chats hang under the chat that opened them and say what they wait for', () => {

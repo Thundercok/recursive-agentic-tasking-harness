@@ -907,7 +907,7 @@ export function formatNodeStatusLabel(node: WorkNode): string {
     case 'queued':
       return '◌ Queued';
     case 'red':
-      return '✕ Failed';
+      return node.summary.startsWith('Stopped.') ? '■ Stopped' : '✕ Failed';
     case 'running':
       return `● ${WORK_STEP_LABELS[node.step === 'you' ? 'do' : node.step]}`;
   }
@@ -1834,17 +1834,8 @@ export function buildWorkGraphWorkspace(params: {
   } = params;
 
   const activeOverlay = overlay ?? createEmptyWorkGraphOverlay();
-  const hasLiveJobs = lineData.projects.some((p) => (p.jobs?.length ?? 0) > 0);
-  const hasLiveBoardTasks = boardPayloads.some(
-    (b) =>
-      (b.sessions?.length ?? 0) +
-        (b.tasks?.length ?? 0) +
-        (b.active?.length ?? 0) +
-        (b.done?.length ?? 0) >
-      0
-  );
-  const useLive =
-    liveAvailable && lineData.projects.length > 0 && (hasLiveJobs || hasLiveBoardTasks);
+  // Projects without a chat are real too: the sample is only for a desk that has no RAT behind it
+  const useLive = liveAvailable && lineData.projects.length > 0;
 
   let baseRepos: RepoWorkGraph[];
   if (useLive) {
@@ -2077,6 +2068,9 @@ export function buildWorkGraphWorkspace(params: {
   const repoMap = new Map<string, RepoWorkGraph>(baseRepos.map((r) => [r.repoId, r]));
 
   for (const added of activeOverlay.addedNodes) {
+    // Its turn is over (the desk's copy is gone) and RAT has no such chat: it was moved away, and nobody works on it
+    const underWay = conversations.some((c) => c.id === added.conversationId);
+    if (useLive && added.status === 'running' && !underWay && !repoMap.get(added.repoId)?.nodes.some((n) => n.id === added.id)) continue;
     let repo = repoMap.get(added.repoId);
     if (!repo) {
       repo = { repoId: added.repoId, counts: emptyCounts(), nodes: [] };

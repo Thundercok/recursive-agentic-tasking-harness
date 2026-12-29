@@ -1232,6 +1232,8 @@ export function WorkGraphWorkspace({
     [validSelectedIds, nodeById]
   );
 
+  const activeRepoName = plateTitles[activeRepo.repoId] || (activeRepo.repoId === '_inbox' ? 'Inbox' : activeRepo.repoId);
+
   const inspectedNode = useMemo(
     () => (inspectedNodeId ? nodeById.get(inspectedNodeId) ?? null : null),
     [inspectedNodeId, nodeById]
@@ -4931,6 +4933,8 @@ export function WorkGraphWorkspace({
             return c > 0 || pinnedPlates.includes(repo.repoId) || activeRepo.repoId === repo.repoId;
           });
           const quietPlates = allPlates.filter((repo) => !activePlates.includes(repo));
+          // Folded away only when there is enough else to see: after a fresh start every project was behind "Quiet"
+          const foldQuiet = activePlates.length >= 5;
           const isRootCurrent = activeRepo.repoId === 'Github';
           const rootLabel = plateTitles['Github'] || 'Github';
 
@@ -5117,7 +5121,8 @@ export function WorkGraphWorkspace({
               {githubExpanded && (
                 <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border)] pl-2">
                   {activePlates.map(renderPlateRow)}
-                  {quietPlates.length > 0 && (
+                  {!foldQuiet && quietPlates.map(renderPlateRow)}
+                  {foldQuiet && quietPlates.length > 0 && (
                     <>
                       <button
                         type="button"
@@ -5514,22 +5519,22 @@ export function WorkGraphWorkspace({
               type="button"
               data-testid="mobile-workgraph-menu"
               onClick={() => setMobileRailOpen(true)}
-              aria-label={`Repositories, now ${activeRepo.repoId}`}
+              aria-label={`Repositories, now ${activeRepoName}`}
               className="max-w-full truncate rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-subtle)] md:hidden cursor-pointer"
             >
-              {activeRepo.repoId} ▾
+              {activeRepoName} ▾
             </button>
             <button
               type="button"
               onClick={() => setZoomRootId(null)}
-              title={activeRepo.repoId}
+              title={activeRepoName}
               className={`hidden min-w-0 max-w-full truncate rounded-[6px] bg-[var(--bg)] font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
               }`}
             >
-              {activeRepo.repoId}
+              {activeRepoName}
             </button>
             {zoomBreadcrumb.map((crumb, idx) => (
               <span key={crumb.id} className="inline-flex items-center gap-1.5">
@@ -6751,12 +6756,9 @@ export function WorkGraphWorkspace({
                   </>
                 ) : (
                   <span className="min-w-0 truncate text-[var(--muted)]">
-                    New root in{' '}
+                    New step in{' '}
                     <span className="font-medium text-[var(--ink)]">
-                      {activeRepo.repoId}
-                    </span>
-                    <span className="ml-2 hidden sm:inline text-[11px]">
-                      · Click any node to branch, or paste external notes directly
+                      {activeRepoName}
                     </span>
                   </span>
                 )}
@@ -6825,7 +6827,7 @@ export function WorkGraphWorkspace({
                           ? 'Prompt to merge selected branches'
                           : selectedNodes.length === 1
                             ? `Branch next step from ${selectedNodes[0].title}`
-                            : `New root step in ${activeRepo.repoId}`
+                            : `New step in ${activeRepoName}`
                   }
                   data-testid="dock-prompt-input"
                   value={promptDraft}
