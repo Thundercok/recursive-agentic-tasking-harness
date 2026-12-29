@@ -12,6 +12,8 @@ interface MarkdownPreviewProps {
   content: string;
   emptyPlaceholder?: string;
   className?: string;
+  /** Opens a file the text links to; without it such a link is plain text. */
+  onOpenFile?: (path: string) => void;
 }
 
 const SYNTAX_COLOR: Record<SyntaxTokenKind, string> = {
@@ -24,7 +26,7 @@ const SYNTAX_COLOR: Record<SyntaxTokenKind, string> = {
   type: 'text-[var(--ink-secondary)]',
 };
 
-function renderInlineTokens(tokens: InlineToken[]) {
+function renderInlineTokens(tokens: InlineToken[], onOpenFile?: (path: string) => void) {
   return tokens.map((tok, idx) => {
     switch (tok.type) {
       case 'bold':
@@ -47,6 +49,20 @@ function renderInlineTokens(tokens: InlineToken[]) {
           >
             {tok.text}
           </code>
+        );
+      case 'file':
+        return onOpenFile ? (
+          <button
+            key={idx}
+            type="button"
+            title={tok.path}
+            onClick={() => onOpenFile(tok.path)}
+            className="text-left text-[var(--accent)] underline underline-offset-2 [overflow-wrap:anywhere] cursor-pointer"
+          >
+            {tok.text}
+          </button>
+        ) : (
+          <span key={idx}>{tok.text}</span>
         );
       case 'link':
         return (
@@ -130,7 +146,9 @@ export function MarkdownPreview({
   content,
   emptyPlaceholder = 'Nothing to show yet.',
   className = '',
+  onOpenFile,
 }: MarkdownPreviewProps) {
+  const inline = (tokens: InlineToken[]) => renderInlineTokens(tokens, onOpenFile);
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   if (blocks.length === 0) {
@@ -145,27 +163,27 @@ export function MarkdownPreview({
             if (block.level === 1) {
               return (
                 <h1 key={idx} className="pt-1 text-[18px] font-semibold text-[var(--ink)]">
-                  {renderInlineTokens(block.tokens)}
+                  {inline(block.tokens)}
                 </h1>
               );
             }
             if (block.level === 2) {
               return (
                 <h2 key={idx} className="pt-1 text-[16px] font-semibold text-[var(--ink)]">
-                  {renderInlineTokens(block.tokens)}
+                  {inline(block.tokens)}
                 </h2>
               );
             }
             return (
               <h3 key={idx} className="text-[14px] font-semibold text-[var(--ink)]">
-                {renderInlineTokens(block.tokens)}
+                {inline(block.tokens)}
               </h3>
             );
 
           case 'paragraph':
             return (
               <p key={idx} className="break-words text-[var(--ink)]">
-                {renderInlineTokens(block.tokens)}
+                {inline(block.tokens)}
               </p>
             );
 
@@ -174,7 +192,7 @@ export function MarkdownPreview({
               <ul key={idx} className="list-disc space-y-1 pl-5 marker:text-[var(--muted)]">
                 {block.items.map((item, i) => (
                   <li key={i} className="break-words">
-                    {renderInlineTokens(item)}
+                    {inline(item)}
                   </li>
                 ))}
               </ul>
@@ -185,7 +203,7 @@ export function MarkdownPreview({
               <ol key={idx} start={block.start} className="list-decimal space-y-1 pl-5 marker:text-[var(--muted)]">
                 {block.items.map((item, i) => (
                   <li key={i} className="break-words">
-                    {renderInlineTokens(item)}
+                    {inline(item)}
                   </li>
                 ))}
               </ol>
@@ -197,7 +215,7 @@ export function MarkdownPreview({
                 key={idx}
                 className="border-l-2 border-[var(--border)] pl-3.5 text-[14px] text-[var(--ink-secondary)]"
               >
-                {renderInlineTokens(block.tokens)}
+                {inline(block.tokens)}
               </blockquote>
             );
 
@@ -212,7 +230,7 @@ export function MarkdownPreview({
                     <tr className="border-b border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)]">
                       {block.headers.map((header, hIdx) => (
                         <th key={hIdx} className="whitespace-nowrap px-3 py-2 font-medium">
-                          {renderInlineTokens(header)}
+                          {inline(header)}
                         </th>
                       ))}
                     </tr>
@@ -222,7 +240,7 @@ export function MarkdownPreview({
                       <tr key={rIdx}>
                         {row.map((cell, cIdx) => (
                           <td key={cIdx} className="px-3 py-2 text-[var(--ink)]">
-                            {renderInlineTokens(cell)}
+                            {inline(cell)}
                           </td>
                         ))}
                       </tr>

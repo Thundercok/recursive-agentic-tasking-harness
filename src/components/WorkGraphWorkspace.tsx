@@ -3599,6 +3599,19 @@ export function WorkGraphWorkspace({
     [activeMention, promptDraft, setPromptDraft]
   );
 
+  const revealFile = useCallback(
+    async (filePath: string) => {
+      const res = await apiFetch('/api/rat/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath, project: activeRepo.repoId }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!data?.ok) showToast(data?.error || 'Could not show the file.');
+    },
+    [activeRepo.repoId, showToast]
+  );
+
   const handleAttachPathToReply = useCallback(
     (filePath: string) => {
       const next = promptDraft.trim() ? `${promptDraft.trimEnd()} @${filePath} ` : `@${filePath} `;
@@ -8055,7 +8068,12 @@ export function WorkGraphWorkspace({
                                   </button>
                                 )}
                               </div>
-                              {withoutGraphBlocks(entry.content) && <MarkdownPreview content={withoutGraphBlocks(entry.content)} />}
+                              {withoutGraphBlocks(entry.content) && (
+                                <MarkdownPreview
+                                  content={withoutGraphBlocks(entry.content)}
+                                  onOpenFile={(filePath) => setArtifactViewer({ filePath, project: activeRepo.repoId, diffText: entry.diff })}
+                                />
+                              )}
                               {(diffLines > 0 || entry.checkPassed !== undefined) ? (
                                 <TurnActivityTimeline
                                   entry={entry}
@@ -8175,6 +8193,7 @@ export function WorkGraphWorkspace({
                   effectiveDiff={effectiveDiff}
                   health={cached?.health ?? null}
                   tokens={cached?.tokens ?? null}
+                  made={cached?.made}
                   handoffBusy={assistBusy === 'handoff'}
                   onFreshChat={() => void handleSmartHandoff(inspectedNode)}
                   checkpointSlot={renderCheckpoint(inspectedNode)}
@@ -8202,6 +8221,7 @@ export function WorkGraphWorkspace({
                     })
                   }
                   onAttachToReply={handleAttachPathToReply}
+                  onRevealFile={(filePath) => void revealFile(filePath)}
                   onResolveConflict={(sharedFile) => handleResolveSharedFile(sharedFile)}
                   onOpenFilesMap={
                     activeRepo.repoId !== '_inbox'

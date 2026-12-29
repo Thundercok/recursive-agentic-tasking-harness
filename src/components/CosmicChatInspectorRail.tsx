@@ -19,6 +19,7 @@ import { loopOf } from '../engine/hexMap';
 import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
+import type { MadeFile } from '../hooks/useChatLogs';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs, miniHexPath } from './CosmicDefs';
@@ -95,6 +96,8 @@ const RING_STROKE = {
   attn: '#D97757',
 };
 
+const NO_FILES: readonly MadeFile[] = [];
+
 type InspectorTab = 'files' | 'vitals' | 'related';
 
 export interface CosmicChatInspectorRailProps {
@@ -106,6 +109,8 @@ export interface CosmicChatInspectorRailProps {
   health?: ChatHealth | null;
   /** Every run of the chat, also one that ended without an answer; null when no agent reported any. */
   tokens?: number | null;
+  /** Files the agent made that no diff shows. */
+  made?: readonly MadeFile[];
   handoffBusy: boolean;
   onFreshChat: () => void;
   checkpointSlot: ReactNode;
@@ -117,6 +122,7 @@ export interface CosmicChatInspectorRailProps {
   onOpenFileInMap?: (filePath: string) => void;
   onPreviewFile?: (filePath: string, diffText?: string) => void;
   onAttachToReply?: (filePath: string) => void;
+  onRevealFile?: (filePath: string) => void;
   onResolveConflict?: (sharedFile: string) => void;
   onOpenFilesMap?: () => void;
   onForkSubchat?: () => void;
@@ -132,6 +138,7 @@ export function CosmicChatInspectorRail({
   effectiveDiff,
   health,
   tokens = null,
+  made = NO_FILES,
   handoffBusy,
   onFreshChat,
   checkpointSlot,
@@ -143,6 +150,7 @@ export function CosmicChatInspectorRail({
   onOpenFileInMap,
   onPreviewFile,
   onAttachToReply,
+  onRevealFile,
   onResolveConflict,
   onOpenFilesMap,
   onForkSubchat,
@@ -195,7 +203,7 @@ export function CosmicChatInspectorRail({
     return { passed, failed };
   }, [messages]);
 
-  const totalArtifacts = node.files.length + attachedDocs.length;
+  const totalArtifacts = node.files.length + attachedDocs.length + made.length;
   // What RAT wrote itself is not a turn of the user's
   const turns = messages.filter((m) => m.role === 'user' && m.by !== 'rat').length;
   const usedText = tokens ? `${Math.round(tokens / 1000)}k` : '—';
@@ -459,6 +467,40 @@ export function CosmicChatInspectorRail({
                 </div>
               ) : null}
 
+              {/* What the agent made comes first: it is what one opens the chat for */}
+              {made.length > 0 ? (
+                <div className="space-y-1.5" data-testid="made-files">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.11em] text-[var(--muted)]">Made in this chat</span>
+                  <div className="space-y-1">
+                    {made.map((file) => (
+                      <div
+                        key={file.path}
+                        className="flex items-center gap-1.5 rounded-[7px] border border-[var(--ok)]/45 bg-[var(--bg-subtle)]/40 px-2 py-1.5 text-[11.5px]"
+                      >
+                        <button
+                          type="button"
+                          title={file.path}
+                          onClick={() => onPreviewFile?.(file.path)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-[var(--ink)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ok)]" />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
+                        </button>
+                        {onRevealFile ? (
+                          <button
+                            type="button"
+                            onClick={() => onRevealFile(file.path)}
+                            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            Show in Finder
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Uploaded Inputs */}
               {attachedDocs.length > 0 ? (
                 <div className="space-y-1.5">
@@ -625,7 +667,7 @@ export function CosmicChatInspectorRail({
                     })}
                   </div>
                 </div>
-              ) : attachedDocs.length === 0 ? (
+              ) : attachedDocs.length + made.length === 0 ? (
                 <p className="text-[11.5px] text-[var(--muted)]">
                   No files or attachments recorded yet.
                 </p>

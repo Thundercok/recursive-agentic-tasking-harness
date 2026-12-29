@@ -3,7 +3,8 @@ export type InlineToken =
   | { type: 'bold'; text: string }
   | { type: 'italic'; text: string }
   | { type: 'code'; text: string }
-  | { type: 'link'; text: string; href: string };
+  | { type: 'link'; text: string; href: string }
+  | { type: 'file'; text: string; path: string };
 
 export type MarkdownBlock =
   | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; tokens: InlineToken[] }
@@ -43,6 +44,20 @@ export function sanitizeMarkdownHref(rawUrl: string): string | null {
   }
 }
 
+/** The file a link in an answer points to: `file:///a/b.docx`, `/a/b.docx:12` or `src/a.ts#L4`; null for any other link. */
+export function linkedFile(target: string): string | null {
+  let path = target.trim();
+  if (/^file:\/\//i.test(path)) path = path.replace(/^file:\/\/(localhost)?/i, '');
+  else if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('#') || path.startsWith('//')) return null;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // a stray % is part of the name
+  }
+  path = path.replace(/(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)$/, '');
+  return /[^/]\.[a-z0-9]{1,8}$/i.test(path) ? path : null;
+}
+
 const INLINE_PATTERN =
   // Emphasis needs a non-space after the opener and before the closer, so "a * b * c" and "*.ts or *.md" stay text.
   /(`[^`\n]+`|\*\*(?!\s)[^*\n]+?(?<!\s)\*\*|(?<!\w)__(?!\s)[^_\n]+?(?<!\s)__(?!\w)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))+\)|\*(?!\s)[^*\n]+?(?<!\s)\*|(?<!\w)_(?!\s)[^_\n]+?(?<!\s)_(?!\w))/g;
@@ -78,7 +93,8 @@ export function parseInlineMarkdown(text: string): InlineToken[] {
         if (safeHref) {
           tokens.push({ type: 'link', text: linkMatch[1], href: safeHref });
         } else {
-          tokens.push({ type: 'text', text: linkMatch[1] });
+          const path = linkedFile(linkMatch[2]);
+          tokens.push(path ? { type: 'file', text: linkMatch[1], path } : { type: 'text', text: linkMatch[1] });
         }
       } else {
         tokens.push({ type: 'text', text: raw });
