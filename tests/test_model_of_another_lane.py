@@ -46,7 +46,7 @@ def test_a_quota_switch_leaves_the_model_behind(tmp_path, monkeypatch) -> None:
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setattr(eng, "choose_agent", lambda **kw: kw["preferred"])
     for moved, want in ((True, None), (False, "claude-sonnet-5-5-high")):
-        monkeypatch.setattr(engine_mod, "check_budget", lambda *a, **k: BudgetVerdict("agy-gemini", moved))
+        monkeypatch.setattr(engine_mod, "check_budget", lambda *a, moved=moved, **k: BudgetVerdict("agy-gemini", moved))
         _, model, _ = eng._plan_route("fix it", tmp_path, "c", eng.store.load_state(), "k", "agy-claude", "claude-sonnet-5-5-high",
                                       [], bypass_budget=False, lean=False, role="check_fix")
         assert model == want
