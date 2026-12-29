@@ -133,13 +133,17 @@ export function computeDocxIntegrity(opts: {
   const wordDeltaPct =
     inputWordCount > 0 ? Number(((Math.abs(wordDelta) / inputWordCount) * 100).toFixed(1)) : 0;
 
-  const outExact = new Set(outBody);
+  // Counted, not only looked up: a sentence that stood there twice has to be there twice
+  const left = new Map<string, number>();
+  for (const p of outBody) left.set(p, (left.get(p) ?? 0) + 1);
   let unchangedCount = 0;
   const alteredBodyParagraphs: DocxAlteredParagraph[] = [];
 
   for (let i = 0; i < inBody.length; i++) {
     const before = inBody[i];
-    if (outExact.has(before)) {
+    const copies = left.get(before) ?? 0;
+    if (copies > 0) {
+      left.set(before, copies - 1);
       unchangedCount++;
       continue;
     }

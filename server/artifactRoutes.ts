@@ -13,7 +13,7 @@ import {
   type DocxParagraph,
   type DocxTableData,
 } from '../src/engine/docxIntegrity.ts';
-import { ROOT_DIR } from './env.ts';
+import { ROOT_DIR, ratStateDir } from './env.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,10 +35,21 @@ export interface PathGuardError {
   error: string;
 }
 
+/** The folder of a project by its name, where RAT looks for projects; `_inbox` is the one of chats without a project. */
+function projectFolder(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!/^[\w][\w. -]*$/.test(name) || name.includes('..')) return undefined;
+  if (name === '_inbox') return path.join(os.homedir(), 'github', '_inbox'); // rat.board.INBOX_DIR
+  const bases = env.RAT_PROJECTS_DIR
+    ? env.RAT_PROJECTS_DIR.split(path.delimiter)
+    : [path.join(os.homedir(), 'Documents', 'Github'), path.join(os.homedir(), 'Projects')];
+  return bases.map((b) => path.join(b, name)).find((p) => fs.existsSync(p));
+}
+
 /**
- * Default set of confined base roots allowed for preview, download, and reveal operations.
+ * The folders preview, download and reveal may read: the project of the chat first (relative paths belong to it), then
+ * the files the user attached, the Inbox and this app's own folder.
  */
-export function defaultAllowedArtifactRoots(): string[] {
+export function defaultAllowedArtifactRoots(project = ''): string[] {
   const roots = new Set<string>();
   const add = (p: string | undefined) => {
     if (!p || !p.trim()) return;
@@ -52,7 +63,10 @@ export function defaultAllowedArtifactRoots(): string[] {
       // Ignore unreachable optional root
     }
   };
+  add(projectFolder(project));
   add(ROOT_DIR);
+  add(path.join(ratStateDir(), 'attachments'));
+  add(projectFolder('_inbox'));
   add(path.join(os.homedir(), '.rat'));
   add(path.join(os.tmpdir(), 'rat-uploads'));
   if (process.env.RAT_PROJECTS_ROOT) add(process.env.RAT_PROJECTS_ROOT);
@@ -139,6 +153,7 @@ path = sys.argv[1]
 paragraphs = []
 tables = []
 has_auto_toc = False
+texts = []
 
 try:
     import docx  # type: ignore
@@ -170,9 +185,11 @@ try:
         xml_str = xml_bytes.decode("utf-8", errors="ignore")
         if re.search(r"\\bTOC\\b", xml_str) and ("instrText" in xml_str or "fldSimple" in xml_str):
             has_auto_toc = True
+        root = ET.fromstring(xml_bytes)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        # Every paragraph with text, in tables too: what the comparison needs
+        texts = [t for t in ("".join(x.text or "" for x in p.findall(".//w:t", ns)).strip() for p in root.iter("{%s}p" % ns["w"])) if t]
         if not paragraphs:
-            root = ET.fromstring(xml_bytes)
-            ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
             for idx, p in enumerate(root.findall(".//w:body/w:p", ns)):
                 txt = "".join(t.text or "" for t in p.findall(".//w:t", ns)).strip()
                 if not txt:
@@ -196,7 +213,7 @@ abbrevs = []
 seen_ab = set()
 for tbl in tables:
     hdr = " ".join(tbl.get("headers", [])).lower()
-    if "abbrev" in hdr or "acronym" in hdr or "term" in hdr:
+    if "abbrev" in hdr or "acronym" in hdr or "term" in hdr or "viết tắt" in hdr:
         for r in tbl.get("rows", [])[:40]:
             if len(r) >= 2 and r[0] and r[0] not in seen_ab:
                 seen_ab.add(r[0])
@@ -204,11 +221,13 @@ for tbl in tables:
 
 full_text = " ".join(p["text"] for p in paragraphs)
 citations = len(re.findall(r"\\[[0-9,\\s-]+\\]|\\([A-Z][a-z]+\\s+et\\s+al\\.,?\\s+\\d{4}\\)", full_text))
-has_abbrev_table = len(abbrevs) > 0 or any("abbreviation" in p["text"].lower() for p in paragraphs if p.get("headingLevel"))
+has_abbrev_table = len(abbrevs) > 0 or any(w in p["text"].lower() for p in paragraphs if p.get("headingLevel") for w in ("abbreviation", "viết tắt"))
 
 print(json.dumps({
     "ok": True,
     "paragraphs": paragraphs[:400],
+    "headings": sum(1 for p in paragraphs if p.get("headingLevel")),
+    "texts": texts,
     "tables": tables,
     "hasAutoToc": has_auto_toc,
     "hasAbbreviationsTable": has_abbrev_table,
@@ -240,6 +259,16 @@ except Exception as exc:
     print(json.dumps({"ok": False, "error": str(exc)}))
 `;
 
+/** An old .doc is no zip archive; macOS reads its text. */
+async function textOfOldDoc(resolvedPath: string): Promise<string[]> {
+  if (process.platform !== 'darwin') throw new Error('An old .doc file can only be read on a Mac. Save it as .docx first.');
+  const { stdout } = await execFileAsync('textutil', ['-convert', 'txt', '-stdout', resolvedPath], {
+    timeout: 12_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  return stdout.split(/[\r\n\f\v\u2028\u2029]+/).map((line) => line.trim()).filter(Boolean);
+}
+
 async function extractDocxFromDisk(resolvedPath: string): Promise<{
   paragraphs: DocxParagraph[];
   tables: DocxTableData[];
@@ -247,7 +276,22 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
   hasAbbreviationsTable: boolean;
   abbreviations: Array<{ term: string; expansion: string }>;
   citationsCount: number;
+  headings: number;
+  texts: string[];
 }> {
+  if (/\.doc$/i.test(resolvedPath)) {
+    const texts = await textOfOldDoc(resolvedPath);
+    return {
+      paragraphs: texts.slice(0, 400).map((text, index) => ({ index, text })),
+      tables: [],
+      hasAutoToc: false,
+      hasAbbreviationsTable: false,
+      abbreviations: [],
+      citationsCount: 0,
+      headings: 0,
+      texts,
+    };
+  }
   const { stdout } = await execFileAsync('python3', ['-c', DOCX_EXTRACT_PY, resolvedPath], {
     timeout: 12_000,
     maxBuffer: 8 * 1024 * 1024,
@@ -261,6 +305,8 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
     hasAbbreviationsTable?: boolean;
     abbreviations?: Array<{ term: string; expansion: string }>;
     citationsCount?: number;
+    headings?: number;
+    texts?: string[];
   };
   if (!parsed.ok) {
     throw new Error(parsed.error || 'Could not parse document.');
@@ -272,6 +318,8 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
     hasAbbreviationsTable: Boolean(parsed.hasAbbreviationsTable),
     abbreviations: parsed.abbreviations ?? [],
     citationsCount: parsed.citationsCount ?? 0,
+    headings: parsed.headings ?? 0,
+    texts: parsed.texts ?? [],
   };
 }
 
@@ -283,12 +331,13 @@ export function registerArtifactRoutes(
   app: Express,
   allowedRootsOverride?: readonly string[]
 ): void {
-  const getRoots = () => allowedRootsOverride ?? defaultAllowedArtifactRoots();
+  const getRoots = (project: unknown) =>
+    allowedRootsOverride ?? defaultAllowedArtifactRoots(typeof project === 'string' ? project : '');
 
   app.get('/api/rat/preview', async (req: Request, res: Response) => {
     const rawPath = String(req.query.path ?? '');
     const pageNum = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
-    const guard = resolveAllowedArtifactPath(rawPath, getRoots());
+    const guard = resolveAllowedArtifactPath(rawPath, getRoots(req.query.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;
@@ -461,45 +510,50 @@ export function registerArtifactRoutes(
     }
   });
 
+  // Compares a document with the one it was made from: of the given inputs, the one that is kept best. `report` is null
+  // when none of them is its source.
   app.get('/api/rat/docx-integrity', async (req: Request, res: Response) => {
-    const inGuard = resolveAllowedArtifactPath(String(req.query.inputPath ?? ''), getRoots());
-    const outGuard = resolveAllowedArtifactPath(String(req.query.outputPath ?? ''), getRoots());
-    if (!inGuard.ok) {
-      res.status(inGuard.status).json({ ok: false, error: inGuard.error });
+    const roots = getRoots(req.query.project);
+    const output = resolveAllowedArtifactPath(String(req.query.output ?? ''), roots);
+    const asked = ([] as unknown[]).concat(req.query.input ?? []).slice(0, 6);
+    const inputs = asked.map((p) => resolveAllowedArtifactPath(String(p), roots));
+    const refused = [output, ...inputs].find((g) => !g.ok);
+    if (inputs.length === 0 || (refused && !refused.ok)) {
+      res
+        .status(refused && !refused.ok ? refused.status : 400)
+        .json({ ok: false, error: refused && !refused.ok ? refused.error : 'Name at least one input document.' });
       return;
     }
-    if (!outGuard.ok) {
-      res.status(outGuard.status).json({ ok: false, error: outGuard.error });
-      return;
-    }
-    if (!fs.existsSync(inGuard.resolvedPath) || !fs.existsSync(outGuard.resolvedPath)) {
-      res.status(404).json({ ok: false, error: 'One or both document paths do not exist on disk.' });
+    const paths = [output, ...inputs].flatMap((g) => (g.ok ? [g.resolvedPath] : []));
+    if (paths.some((p) => !fs.existsSync(p))) {
+      res.status(404).json({ ok: false, error: 'One of the documents is no longer on disk.' });
       return;
     }
     try {
-      const [inDoc, outDoc] = await Promise.all([
-        extractDocxFromDisk(inGuard.resolvedPath),
-        extractDocxFromDisk(outGuard.resolvedPath),
-      ]);
-      const report = computeDocxIntegrity({
-        inputName: path.basename(inGuard.resolvedPath),
-        outputName: path.basename(outGuard.resolvedPath),
-        inputBodyParagraphs: inDoc.paragraphs.filter((p) => !p.headingLevel).map((p) => p.text),
-        outputBodyParagraphs: outDoc.paragraphs.filter((p) => !p.headingLevel).map((p) => p.text),
-        inputHeadingsCount: inDoc.paragraphs.filter((p) => p.headingLevel).length,
-        outputHeadingsCount: outDoc.paragraphs.filter((p) => p.headingLevel).length,
-        hasAutoToc: outDoc.hasAutoToc,
-        hasAbbreviationsTable: outDoc.hasAbbreviationsTable,
-        citationsCount: outDoc.citationsCount,
-      });
-      res.json({ ok: true, report });
+      const [made, ...sources] = await Promise.all(paths.map(extractDocxFromDisk));
+      const reports = sources.map((source, i) =>
+        computeDocxIntegrity({
+          inputName: path.basename(paths[i + 1]).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, ''),
+          outputName: path.basename(paths[0]),
+          inputBodyParagraphs: source.texts,
+          outputBodyParagraphs: made.texts,
+          inputHeadingsCount: source.headings,
+          outputHeadingsCount: made.headings,
+          hasAutoToc: made.hasAutoToc,
+          hasAbbreviationsTable: made.hasAbbreviationsTable,
+          citationsCount: made.citationsCount,
+        })
+      );
+      const best = reports.sort((a, b) => b.unchangedParagraphPct - a.unchangedParagraphPct || b.totalBodyParagraphs - a.totalBodyParagraphs)[0];
+      const isSource = best.totalBodyParagraphs > 0 && best.unchangedParagraphPct >= 40;
+      res.json({ ok: true, report: isSource ? best : null });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Integrity diff failed.' });
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'The documents could not be compared.' });
     }
   });
 
   app.get('/api/rat/download', (req: Request, res: Response) => {
-    const guard = resolveAllowedArtifactPath(String(req.query.path ?? ''), getRoots());
+    const guard = resolveAllowedArtifactPath(String(req.query.path ?? ''), getRoots(req.query.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;
@@ -520,8 +574,8 @@ export function registerArtifactRoutes(
   });
 
   app.post('/api/rat/reveal', async (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { path?: unknown };
-    const guard = resolveAllowedArtifactPath(typeof body.path === 'string' ? body.path : '', getRoots());
+    const body = (req.body ?? {}) as { path?: unknown; project?: unknown };
+    const guard = resolveAllowedArtifactPath(typeof body.path === 'string' ? body.path : '', getRoots(body.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;

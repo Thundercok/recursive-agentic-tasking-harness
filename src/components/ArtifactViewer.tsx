@@ -28,6 +28,8 @@ import {
   buildSampleArtifactPreview,
   type ArtifactPreviewPayload,
 } from '../engine/docxIntegrity';
+import { apiFetch } from '../engine/apiToken';
+import { compareDocs } from '../hooks/useDocxIntegrity';
 import { DocxIntegrityCard } from './DocxIntegrityCard';
 
 export interface ArtifactViewerRequest {
@@ -35,7 +37,8 @@ export interface ArtifactViewerRequest {
   displayName?: string;
   project?: string;
   diffText?: string;
-  compareInputPath?: string;
+  /** For a Word file the agent made: the documents it may come from. */
+  compareInputs?: string[];
 }
 
 export interface ArtifactViewerProps {
@@ -221,54 +224,30 @@ export function ArtifactViewer({
     setCollapsedHunks({});
     setDiffMode(req.diffText ? 'unified' : 'file');
 
-    if (!liveAvailable || req.filePath.startsWith('/Users/desk/uploads/')) {
+    if (!liveAvailable) {
       setPayload(buildSampleArtifactPreview(req.filePath, req.diffText));
       setLoading(false);
       return;
     }
 
+    // A file that cannot be read is said to be so: a sample in its place looked like the file itself
     try {
-      const qs = new URLSearchParams({ path: req.filePath });
-      if (req.project) qs.set('project', req.project);
-      const res = await fetch(`/api/rat/preview?${qs.toString()}`);
-      if (res.ok) {
-        const data = (await res.json()) as ArtifactPreviewPayload;
-        if (data && data.ok) {
-          // If compareInputPath is provided for a .docx, fetch live integrity report
-          if (data.kind === 'docx' && req.compareInputPath && !data.integrity) {
-            try {
-              const iqs = new URLSearchParams({
-                input: req.compareInputPath,
-                output: req.filePath,
-              });
-              if (req.project) iqs.set('project', req.project);
-              const iRes = await fetch(`/api/rat/docx-integrity?${iqs.toString()}`);
-              if (iRes.ok) {
-                const iData = await iRes.json();
-                if (iData?.ok && iData.report) {
-                  data.integrity = iData.report;
-                }
-              }
-            } catch {
-              // ignore optional integrity fetch error
-            }
-          }
-          setPayload(data);
-          setLoading(false);
-          return;
+      const qs = new URLSearchParams({ path: req.filePath, project: req.project ?? '' });
+      const res = await apiFetch(`/api/rat/preview?${qs.toString()}`);
+      const data = (await res.json().catch(() => null)) as ArtifactPreviewPayload | null;
+      if (res.ok && data?.ok) {
+        setPayload(data);
+        if (data.kind === 'docx' && req.compareInputs?.length) {
+          const integrity = await compareDocs(req.filePath, req.compareInputs, req.project);
+          if (integrity) setPayload({ ...data, integrity });
         }
-      }
-      // Graceful fallback for sample / virtual workspace files not on local disk
-      const fallback = buildSampleArtifactPreview(req.filePath, req.diffText);
-      setPayload(fallback);
-    } catch (err) {
-      // Offline / network fallback for sample files
-      const fallback = buildSampleArtifactPreview(req.filePath, req.diffText);
-      if (fallback.ok) {
-        setPayload(fallback);
+      } else if (req.diffText?.trim()) {
+        setPayload({ ...buildSampleArtifactPreview(req.filePath, req.diffText), isSampleFallback: false }); // the diff itself
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to load document preview');
+        setError(data?.error || 'This file could not be read.');
       }
+    } catch {
+      setError('Could not reach RAT.');
     } finally {
       setLoading(false);
     }
@@ -333,8 +312,8 @@ export function ArtifactViewer({
 
   const displayName =
     request.displayName ||
-    payload?.name ||
-    request.filePath.slice(request.filePath.lastIndexOf('/') + 1);
+    // RAT puts the time and a number in front of an attached file's name
+    (payload?.name || request.filePath.slice(request.filePath.lastIndexOf('/') + 1)).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, '');
 
   const handleCopyPath = async () => {
     try {
@@ -358,7 +337,7 @@ export function ArtifactViewer({
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (payload?.isSampleFallback && payload.text) {
       const blob = new Blob([payload.text], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -371,10 +350,18 @@ export function ArtifactViewer({
     }
     const qs = new URLSearchParams({ path: request.filePath });
     if (request.project) qs.set('project', request.project);
+    // A plain link would leave out the API token
+    const res = await apiFetch(`/api/rat/download?${qs.toString()}`).catch(() => null);
+    if (!res?.ok) {
+      setRevealStatus('Could not download the file');
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');
-    a.href = `/api/rat/download?${qs.toString()}`;
+    a.href = url;
     a.download = displayName;
     a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleReveal = async () => {
@@ -677,7 +664,8 @@ export function ArtifactViewer({
                         ~<strong className="font-semibold text-[var(--ink)]">{payload.docx.estimatedPages}</strong>{' '}
                         pages
                       </span>
-                      <span>
+                      {/* Of an old .doc only the text can be read, so nothing is said about the rest */}
+                      {payload.ext !== 'DOC' && <><span>
                         Auto TOC:{' '}
                         <strong className={payload.docx.hasAutoToc ? 'text-[var(--ok)]' : 'text-[var(--warning)]'}>
                           {payload.docx.hasAutoToc ? '✓ Present' : '✕ Missing'}
@@ -686,9 +674,9 @@ export function ArtifactViewer({
                       <span>
                         Abbreviations:{' '}
                         <strong className={payload.docx.hasAbbreviationsTable ? 'text-[var(--ok)]' : 'text-[var(--muted)]'}>
-                          {payload.docx.hasAbbreviationsTable ? `✓ ${payload.docx.abbreviations.length}` : 'None'}
+                          {payload.docx.hasAbbreviationsTable ? `✓ ${payload.docx.abbreviations.length || ''}` : 'None'}
                         </strong>
-                      </span>
+                      </span></>}
                     </div>
 
                     {/* Content Integrity Verification Card */}

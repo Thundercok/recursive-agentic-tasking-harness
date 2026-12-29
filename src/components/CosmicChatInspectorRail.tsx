@@ -14,12 +14,12 @@ import {
 } from 'lucide-react';
 import { chatOrbTone, type ChatOrbTone } from '../engine/chatOrbitLayout';
 import { ownWords } from '../engine/chatLog';
-import { buildSampleArtifactPreview } from '../engine/docxIntegrity';
 import { loopOf } from '../engine/hexMap';
 import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
+import { useDocxIntegrity } from '../hooks/useDocxIntegrity';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs, miniHexPath } from './CosmicDefs';
@@ -175,17 +175,10 @@ export function CosmicChatInspectorRail({
 
   const attachedDocs = useMemo(() => extractAttachedDocs(messages, repoId), [messages, repoId]);
 
-  const docxCandidate = useMemo(() => {
-    const outDoc = node.files.find((f) => /\.(docx|doc)$/i.test(f.path))?.path;
-    if (outDoc) return outDoc;
-    const inDoc = attachedDocs.find((d) => /\.(docx|doc)$/i.test(d.path))?.path;
-    return inDoc ?? null;
-  }, [node.files, attachedDocs]);
-
-  const docxIntegrityReport = useMemo(() => {
-    if (!docxCandidate) return null;
-    return buildSampleArtifactPreview(docxCandidate).integrity ?? null;
-  }, [docxCandidate]);
+  // The Word file the agent made, against the ones the user gave it
+  const madeDoc = made.find((f) => /\.docx$/i.test(f.path))?.path ?? null;
+  const givenDocs = useMemo(() => attachedDocs.filter((d) => /\.docx?$/i.test(d.path)).map((d) => d.path), [attachedDocs]);
+  const docxIntegrityReport = useDocxIntegrity(madeDoc, givenDocs, repoId);
 
   const diffCount = useMemo(() => {
     const logDiffs = messages.filter((m) => m.diff && m.diff.trim()).length;
@@ -370,10 +363,7 @@ export function CosmicChatInspectorRail({
           <span aria-hidden="true">·</span>
           <span>{formatShortAge(node.updatedMinutesAgo)}</span>
           {tokens ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{usedText} tokens</span>
-            </>
+            <span className="whitespace-nowrap">· {usedText} tokens</span>
           ) : null}
         </div>
       </div>
@@ -501,6 +491,23 @@ export function CosmicChatInspectorRail({
                 </div>
               ) : null}
 
+              {/* The made Word file against the user's own */}
+              {docxIntegrityReport && madeDoc ? (
+                <div className="space-y-1.5">
+                  <DocxIntegrityCard report={docxIntegrityReport} compact />
+                  {onPreviewFile ? (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewFile(madeDoc)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <Eye size={12} />
+                      Open full document outline &amp; pages
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Uploaded Inputs */}
               {attachedDocs.length > 0 ? (
                 <div className="space-y-1.5">
@@ -570,23 +577,6 @@ export function CosmicChatInspectorRail({
                       </div>
                     ))}
                   </div>
-                </div>
-              ) : null}
-
-              {/* Content Integrity Card for .docx / .doc workflows */}
-              {docxIntegrityReport && docxCandidate ? (
-                <div className="space-y-1.5">
-                  <DocxIntegrityCard report={docxIntegrityReport} compact />
-                  {onPreviewFile ? (
-                    <button
-                      type="button"
-                      onClick={() => onPreviewFile(docxCandidate)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      <Eye size={12} />
-                      Open full document outline &amp; pages
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
 

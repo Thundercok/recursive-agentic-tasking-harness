@@ -83,6 +83,11 @@ export function parsePort(raw: string | undefined): number {
   return n;
 }
 
+/** RAT's state folder (chats, attachments, run log), as rat/config.py finds it. */
+export function ratStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.RAT_STATE_DIR || env.WAKEUP_STATE_DIR || path.join(os.homedir(), '.local', 'state', 'rat');
+}
+
 export const PORT = (() => {
   try {
     return parsePort(process.env.PORT);

@@ -1,8 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Express } from 'express';
-import { webStateFile } from './env.ts';
+import { ratStateDir, webStateFile } from './env.ts';
 
 export interface WorkspaceDiskPayload {
   version: 1;
@@ -136,7 +135,7 @@ function readWorkspaceDisk(): WorkspaceDiskPayload | null {
 
 /** When the user started again with empty projects (tools/start_fresh.py writes it into RAT's state), in ms; 0 if never. */
 export function readFreshSince(env: NodeJS.ProcessEnv = process.env): number {
-  const stateDir = env.RAT_STATE_DIR || env.WAKEUP_STATE_DIR || path.join(os.homedir(), '.local', 'state', 'rat');
+  const stateDir = ratStateDir(env);
   try {
     const { since } = JSON.parse(fs.readFileSync(path.join(stateDir, 'started.json'), 'utf8')) as { since?: unknown };
     return typeof since === 'number' && since > 0 ? Math.round(since * 1000) : 0;

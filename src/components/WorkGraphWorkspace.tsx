@@ -8217,7 +8217,10 @@ export function WorkGraphWorkspace({
                     setArtifactViewer({
                       filePath,
                       project: activeRepo.repoId,
-                      diffText: diffText || effectiveDiff,
+                      diffText,
+                      compareInputs: cached?.made?.some((f) => f.path === filePath)
+                        ? extractAttachedDocs(messages, activeRepo.repoId).map((d) => d.path).filter((p) => /\.docx?$/i.test(p))
+                        : undefined,
                     })
                   }
                   onAttachToReply={handleAttachPathToReply}

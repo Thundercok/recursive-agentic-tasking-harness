@@ -36,7 +36,7 @@ export function DocxIntegrityCard({
             className={allClean ? 'text-[var(--ok)] shrink-0' : 'text-[var(--warning)] shrink-0'}
           />
           <span className="text-[12px] font-semibold text-[var(--ink)] truncate">
-            Content Integrity Check
+            Text kept
           </span>
         </div>
         <span
@@ -60,10 +60,12 @@ export function DocxIntegrityCard({
         </span>
       </div>
 
+      <p className="px-3 pt-2 text-[11px] text-[var(--muted)] [overflow-wrap:anywhere]">Compared with {report.inputName}</p>
+
       {/* Metrics strip */}
       <div className={`grid ${compact ? 'grid-cols-2' : 'grid-cols-3'} gap-x-3 gap-y-2 px-3 py-2.5 text-[11.5px]`}>
         <div>
-          <div className="text-[10px] uppercase tracking-[0.06em] text-[var(--muted)]">Body words</div>
+          <div className="text-[10px] uppercase tracking-[0.06em] text-[var(--muted)]">Words</div>
           <div className="font-mono text-[12px] font-medium text-[var(--ink)] tabular-nums">
             {report.inputWordCount.toLocaleString()} → {report.outputWordCount.toLocaleString()}
             <span className="ml-1 text-[10.5px] text-[var(--muted)]">
@@ -126,7 +128,6 @@ export function DocxIntegrityCard({
               {report.alteredBodyParagraphs.length} body paragraph
               {report.alteredBodyParagraphs.length === 1 ? '' : 's'} changed from source
             </span>
-            <span className="font-mono text-[10px] opacity-80">{report.inputName}</span>
           </button>
 
           {showAltered ? (
