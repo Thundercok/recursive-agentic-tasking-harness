@@ -9,6 +9,8 @@ interface AreaLayerProps {
   /** Area of the step being read; its import lines stay visible. */
   activeAreaId: string | null;
   onSelectArea: (areaId: string) => void;
+  /** False while a chat is open: small text behind it reads as a glitch. */
+  showPast: boolean;
   /** Past chat open in the side panel. */
   openPastKey: string | null;
   onOpenPast: (key: string) => void;
@@ -36,6 +38,7 @@ export const AreaLayer = memo(function AreaLayer({
   selectedAreaId,
   activeAreaId,
   onSelectArea,
+  showPast,
   openPastKey,
   onOpenPast,
 }: AreaLayerProps) {
@@ -165,7 +168,7 @@ export const AreaLayer = memo(function AreaLayer({
         </div>
       )}
 
-      {layout.pastRows.map(({ key, node, x, y, width }) => (
+      {showPast && layout.pastRows.map(({ key, node, x, y, width }) => (
         <button
           key={key}
           type="button"

@@ -1683,7 +1683,18 @@ export function WorkGraphWorkspace({
     [commitTransform, inspectedNodeId, layout, selectedDomainId, triggerCameraAnimation]
   );
 
-  // Smoothly zoom onto clicked node once the wide chat/inspector layout settles, and glide back to full graph on close
+  // The open chat's card stands right above its vitals. Put it there again whenever the window or the graph changes:
+  // placed only once, it stayed where it was and the chat covered it
+  const openCard = inspectedNodeId ? positionedById.get(inspectedNodeId) : undefined;
+  const openCardX = openCard?.x;
+  const openCardY = openCard?.y;
+  useEffect(() => {
+    if (!inspectedNodeId || openCardX === undefined || openCardY === undefined) return;
+    const raf = window.requestAnimationFrame(() => focusOnNode(inspectedNodeId, layoutRef.current));
+    return () => window.cancelAnimationFrame(raf);
+  }, [canvasSize.width, canvasSize.height, focusOnNode, inspectedNodeId, openCardX, openCardY]);
+
+  // Ready to type once a chat is open, and glide back to the full graph on close
   useEffect(() => {
     const prevId = prevInspectedNodeIdRef.current;
     if (prevId === inspectedNodeId) return;
@@ -1693,7 +1704,6 @@ export function WorkGraphWorkspace({
       let innerRaf = 0;
       const outerRaf = window.requestAnimationFrame(() => {
         innerRaf = window.requestAnimationFrame(() => {
-          focusOnNode(inspectedNodeId, layoutRef.current);
           if (
             typeof window !== 'undefined' &&
             window.matchMedia?.('(pointer: fine)').matches
@@ -1721,7 +1731,7 @@ export function WorkGraphWorkspace({
       };
     }
     return undefined;
-  }, [fitGraphToViewport, focusOnNode, inspectedNodeId]);
+  }, [fitGraphToViewport, inspectedNodeId]);
 
   // Opening a repo: pick the step that has waited longest, so its question is ready in the dock
   useEffect(() => {
@@ -5959,6 +5969,7 @@ export function WorkGraphWorkspace({
                     inspectedNodeId ? unifiedLayout.domainIdByWorkNodeId[inspectedNodeId] ?? null : null
                   }
                   onSelectArea={handleSelectDomain}
+                  showPast={!inspectedNode}
                   openPastKey={inspectedShelvedKey}
                   onOpenPast={openPastChat}
                 />
