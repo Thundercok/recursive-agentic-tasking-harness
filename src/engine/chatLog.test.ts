@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatMessages, endedCopies } from './chatLog';
-import type { RawLogEntry } from './workGraph';
+import { chatMessages, endedCopies, ownWords } from './chatLog';
+import { buildWorkNodeHandoffPrompt, type RawLogEntry, type WorkNode } from './workGraph';
 
 const say = (id: string, role: 'user' | 'assistant', content = id): RawLogEntry => ({ id, role, content });
 const saved = [say('old question', 'user'), say('old answer', 'assistant')];
@@ -21,6 +21,16 @@ test('a step whose only log is its own shows that, until RAT has a chat for it',
   assert.deepEqual(ids(chatMessages({ rawLog: turn }, [])), ['new question', 'Starting…']);
   assert.deepEqual(ids(chatMessages({ rawLog: turn }, saved)), ['old question', 'old answer']);
   assert.deepEqual(chatMessages({}, []), []);
+});
+
+test('my message is shown as I wrote it, without the repo the desk puts in front', () => {
+  assert.equal(ownWords('[beauty] make it fair', 'beauty'), 'make it fair');
+  assert.equal(ownWords('[beauty] [Docs] make it fair', 'beauty'), '[Docs] make it fair');
+  assert.equal(ownWords('[todo] make it fair', 'beauty'), '[todo] make it fair');
+  const parent = { id: 'c-1', repoId: 'beauty', parentIds: [], title: 'Scores', summary: 'Done.', status: 'done', files: [] } as unknown as WorkNode;
+  const sent = buildWorkNodeHandoffPrompt({ repoId: 'beauty', prompt: 'now the tests\n\nNext step:\nnone', parents: [parent] });
+  assert.equal(ownWords(sent, 'beauty'), 'now the tests\n\nNext step:\nnone');
+  assert.equal(ownWords('Inherited context is hard', 'beauty'), 'Inherited context is hard');
 });
 
 test('a turn has ended when its copy is gone', () => {

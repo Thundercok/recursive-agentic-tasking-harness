@@ -17,7 +17,7 @@ interface AreaLayerProps {
   onOpenPast: (key: string) => void;
 }
 
-const APP_NAMES = { claude: 'Claude', antigravity: 'Antigravity' } as const;
+export const APP_NAMES = { claude: 'Claude', antigravity: 'Antigravity' } as const;
 
 function workSummary(region: UnifiedDomainRegion): { text: string; tone: string } {
   if (region.needsYouCount > 0) {

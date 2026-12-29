@@ -156,9 +156,9 @@ import {
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { AnswerChoices } from './AnswerChoices';
 import { AreaCard } from './AreaCard';
-import { AreaLayer } from './AreaLayer';
+import { APP_NAMES, AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
-import { chatMessages } from '../engine/chatLog';
+import { chatMessages, ownWords } from '../engine/chatLog';
 import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
 import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
@@ -166,6 +166,7 @@ import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
 import { MarkdownPreview } from './MarkdownPreview';
+import { PastChatView } from './PastChatView';
 import { SlashCommandMenu } from './SlashCommandMenu';
 import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import { UsageCard } from './UsageCard';
@@ -194,6 +195,9 @@ export interface WorkGraphWorkspaceProps {
   usage?: readonly UsagePool[] | null;
   /** A message that never reached its agent; it goes back into the box. */
   undelivered?: { nodeId: string; text: string } | null;
+  /** Why the last message of a chat came to nothing, by chat. */
+  turnNotes?: Record<string, string>;
+  onStopTurn?: (chatId: string) => void;
   onRefreshUsage?: () => void;
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
@@ -292,6 +296,8 @@ export function WorkGraphWorkspace({
   projects,
   usage = null,
   undelivered = null,
+  turnNotes = {},
+  onStopTurn,
   onRefreshUsage,
   savedOverlay,
   onChangeOverlay,
@@ -1256,6 +1262,8 @@ export function WorkGraphWorkspace({
   useEffect(() => {
     if (pickedNode) loadChat(pickedNode);
   }, [pickedId, loadChat]);
+  // With nothing typed, the button of a chat whose agent works stops it
+  const stoppable = pickedNode?.logIsCopy && pickedNode.status === 'running' && !promptDraft.trim() && dockImages.length === 0 && Boolean(onStopTurn);
   // A pointer that rests on a chat is about to open it
   const restTimerRef = useRef(0);
   const readOnRest = (node: WorkNode) => ({
@@ -1605,6 +1613,7 @@ export function WorkGraphWorkspace({
   const openPastChat = useCallback((key: string) => {
     setSelectedDomainId(null);
     setInspectedNodeId(null);
+    setSelectedIds([]); // the message box is about no other step meanwhile
     setInspectedShelvedKey(key);
   }, []);
 
@@ -2718,7 +2727,7 @@ export function WorkGraphWorkspace({
         ? `Merged ${parentIds.length} branches into "${title}".`
         : parentIds.length === 1
           ? `Branched "${title}".`
-          : `Added root "${title}".`,
+          : `Started "${title}".`,
       true
     );
 
@@ -3329,11 +3338,11 @@ export function WorkGraphWorkspace({
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         // In an empty box Enter does the shown thing: never from a held key, nor for one that appeared this instant
-        if (!promptDraft.trim() && (e.repeat || !nextSettled())) return;
+        if (stoppable || (!promptDraft.trim() && (e.repeat || !nextSettled()))) return; // Enter never stops an agent
         handleDockButtonRef.current();
       }
     },
-    [confirmingPushKey, dockSlashIndex, handlePinNote, nextSettled, promptDraft]
+    [confirmingPushKey, dockSlashIndex, handlePinNote, nextSettled, promptDraft, stoppable]
   );
 
   // --- Rail Selection Handlers ---
@@ -6871,6 +6880,17 @@ export function WorkGraphWorkspace({
                   </span>
                 )}
 
+                {stoppable ? (
+                <button
+                  type="button"
+                  data-testid="dock-stop-btn"
+                  title="Stops the agent. What it already changed in the files stays."
+                  onClick={() => onStopTurn?.(pickedNode!.id)}
+                  className="shrink-0 rounded-[7px] border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--danger)] hover:text-[var(--danger)] cursor-pointer"
+                >
+                  Stop
+                </button>
+                ) : (
                 <button
                   type="button"
                   data-testid="dock-send-btn"
@@ -6885,6 +6905,7 @@ export function WorkGraphWorkspace({
                 >
                   {isReplyingInDeepChat ? 'Send' : dockButton.label}
                 </button>
+                )}
               </div>
               <div className="flex items-center justify-between gap-2">
                   <div className="relative min-w-0">
@@ -7144,12 +7165,9 @@ export function WorkGraphWorkspace({
                     <>
                       {messages.length > 0 ? (
                         messages.map((entry) => {
-                          const isLongPaste =
-                            entry.role === 'user' &&
-                            entry.content.replace(/\r\n/g, '\n').trim().split('\n').length >= 5;
-                          const pasteLines = isLongPaste
-                            ? entry.content.replace(/\r\n/g, '\n').trim().split('\n').length
-                            : 0;
+                          const words = entry.role === 'user' ? ownWords(entry.content, inspectedNode.repoId) : '';
+                          const pasteLines = words.replace(/\r\n/g, '\n').trim().split('\n').length;
+                          const isLongPaste = pasteLines >= 5;
                           const diffLines =
                             entry.diff && entry.diff.trim() ? entry.diff.split('\n').length : 0;
 
@@ -7180,14 +7198,14 @@ export function WorkGraphWorkspace({
                                         <span className="font-mono text-[11px] text-[var(--muted)]">
                                           Pasted · {pasteLines} lines —{' '}
                                         </span>
-                                        {deriveCleanNodeTitle(entry.content, 'Long note')}
+                                        {deriveCleanNodeTitle(words, 'Long note')}
                                       </summary>
                                       <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[11.5px] text-[var(--ink-secondary)]">
-                                        {entry.content}
+                                        {words}
                                       </pre>
                                     </details>
                                   ) : (
-                                    <MarkdownPreview content={entry.content} />
+                                    <MarkdownPreview content={words} />
                                   )}
                                 </div>
                               </div>
@@ -7295,6 +7313,12 @@ export function WorkGraphWorkspace({
                       ) : (
                         <p className="text-[12.5px] text-[var(--muted)]">
                           No messages recorded yet. Type below to start chatting on this node.
+                        </p>
+                      )}
+
+                      {turnNotes[inspectedNode.id] && (
+                        <p role="status" data-testid="turn-note" className="text-[12.5px] text-[var(--danger)]">
+                          {turnNotes[inspectedNode.id].replace(/[.\s]+$/, '')}. Your message is back in the box.
                         </p>
                       )}
 
@@ -7539,139 +7563,47 @@ export function WorkGraphWorkspace({
       )}
 
       {!inspectedNode && !resolvedPendingMerge && !resolvedCollisionPair && !selectedDomain && inspectedShelvedItem && (
-        <aside
-          aria-label="Shelved item preview"
-          data-testid="shelved-preview-drawer"
-          className="fixed inset-y-0 right-0 z-40 flex h-full w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] md:static md:w-[372px]"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
-                <span>
-                  {inspectedShelvedItem.node ? 'Past chat' : inspectedShelvedItem.tier === 'deep_background' ? 'Deep archive' : 'Shelved'}
-                </span>
-                <span>·</span>
-                <span className="capitalize">{inspectedShelvedItem.workStatus}</span>
-                <span>·</span>
-                <span>{inspectedShelvedItem.source}</span>
-                <span>·</span>
-                <span>{formatShortAge(inspectedShelvedItem.updatedMinutesAgo)}</span>
-              </div>
-              <h2 className="mt-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
-                {inspectedShelvedItem.title}
-              </h2>
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]">
-                {/* A chat of another app can be read here, not answered */}
-                {!inspectedShelvedItem.node?.source && (
-                  <button
-                    type="button"
-                    data-testid="shelved-drawer-restore-btn"
-                    onClick={() => handleRestoreShelvedItem(inspectedShelvedItem)}
-                    className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
-                  >
-                    Restore to canvas
-                  </button>
-                )}
-                {inspectedShelvedItem.workStatus !== 'done' && (
-                  <button
-                    type="button"
-                    data-testid="shelved-drawer-done-btn"
-                    onClick={() => handleMarkShelvedDone(inspectedShelvedItem)}
-                    className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    Mark done
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-testid="shelved-drawer-bin-btn"
-                  onClick={() => handleBinShelvedItem(inspectedShelvedItem)}
-                  className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
-                >
-                  Bin
+        <PastChatView
+          key={inspectedShelvedItem.key}
+          title={inspectedShelvedItem.title}
+          about={[
+            inspectedShelvedItem.node?.source ? APP_NAMES[inspectedShelvedItem.node.source] : 'RAT',
+            formatShortAge(inspectedShelvedItem.updatedMinutesAgo),
+            ...(inspectedShelvedItem.workStatus === 'done' ? [] : [inspectedShelvedItem.workStatus]),
+          ].join(' · ')}
+          messages={
+            loadedArchiveText[inspectedShelvedItem.key]?.messages?.length
+              ? loadedArchiveText[inspectedShelvedItem.key].messages!
+              : inspectedShelvedItem.node?.rawLog ?? []
+          }
+          text={inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]?.content || (inspectedShelvedItem.node ? '' : inspectedShelvedItem.summary)}
+          empty={loadedArchiveText[inspectedShelvedItem.key]?.loading ? 'Reading the chat…' : 'Nothing was kept of this chat.'}
+          agent={inspectedShelvedItem.node?.agent ?? inspectedShelvedItem.source}
+          files={inspectedShelvedItem.files}
+          style={{
+            bottom: dockHeight + 12,
+            ...(canvasSize.width >= 768 ? { left: 220 + deepChatStage.chatLeft, width: deepChatStage.chatWidth, right: 'auto' } : {}),
+          }}
+          onClose={() => setInspectedShelvedKey(null)}
+          actions={
+            <>
+              {/* A chat of another app can be read here, not answered */}
+              {!inspectedShelvedItem.node?.source && (
+                <button type="button" data-testid="past-chat-restore" onClick={() => handleRestoreShelvedItem(inspectedShelvedItem)} className="font-medium text-[var(--accent)] hover:underline cursor-pointer">
+                  Go on with it
                 </button>
-              </div>
-            </div>
-            <button
-              type="button"
-              aria-label="Close shelved preview"
-              data-testid="shelved-drawer-close-btn"
-              onClick={() => setInspectedShelvedKey(null)}
-              className="shrink-0 rounded-[5px] px-2 py-0.5 text-[15px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              ×
-            </button>
-          </div>
-
-          {/* Room below: the message box floats over the end */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-48 space-y-4 text-[13px]">
-            {!inspectedShelvedItem.node && (
-              <div>
-                <div className="text-[11px] font-medium text-[var(--muted)]">Summary</div>
-                <p className="mt-1.5 leading-relaxed text-[var(--ink-secondary)]">
-                  {inspectedShelvedItem.summary}
-                </p>
-              </div>
-            )}
-
-            {inspectedShelvedItem.files.length > 0 && (
-              <div>
-                <div className="text-[11px] font-medium text-[var(--muted)]">Related files</div>
-                <ul className="mt-1.5 space-y-1 font-mono text-[12px] text-[var(--ink-secondary)]">
-                  {inspectedShelvedItem.files.map((fp) => (
-                    <li key={fp} className="truncate">
-                      {fp}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="border-t border-[var(--border)] pt-3">
-              <div className="text-[11px] font-medium text-[var(--muted)]">
-                {inspectedShelvedItem.node ? 'Chat' : 'Transcript / notes preview'}
-              </div>
-              {(() => {
-                const fetched = loadedArchiveText[inspectedShelvedItem.key];
-                const body = inspectedShelvedItem.content || fetched?.content || '';
-                if (fetched?.loading) {
-                  return (
-                    <p className="mt-2 text-[12px] text-[var(--muted)]">
-                      Loading archive content…
-                    </p>
-                  );
-                }
-                if (body) {
-                  return (
-                    <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
-                      {body}
-                    </pre>
-                  );
-                }
-                const thread = fetched?.messages?.length ? fetched.messages : inspectedShelvedItem.node?.rawLog;
-                if (thread && thread.length > 0) {
-                  return (
-                    <div className="mt-2 space-y-2 text-[12px]">
-                      {thread.map((entry) => (
-                        <div key={entry.id} className="text-[var(--ink-secondary)]">
-                          <span className="font-mono text-[11px] text-[var(--muted)]">
-                            {entry.role === 'user' ? 'you' : entry.agent || inspectedShelvedItem.source}:{' '}
-                          </span>
-                          <MarkdownPreview content={entry.content} />
-                        </div>
-                      ))}
-                    </div>
-                  );
-                }
-                return (
-                  <p className="mt-2 text-[12px] text-[var(--muted)]">
-                    No raw transcript stored for this archive entry.
-                  </p>
-                );
-              })()}
-            </div>
-          </div>
-        </aside>
+              )}
+              {inspectedShelvedItem.workStatus !== 'done' && (
+                <button type="button" data-testid="past-chat-done" onClick={() => handleMarkShelvedDone(inspectedShelvedItem)} className="hover:text-[var(--ink)] cursor-pointer">
+                  Mark done
+                </button>
+              )}
+              <button type="button" data-testid="past-chat-bin" onClick={() => handleBinShelvedItem(inspectedShelvedItem)} className="hover:text-[var(--danger)] cursor-pointer">
+                Bin
+              </button>
+            </>
+          }
+        />
       )}
 
       <WeaponWheel

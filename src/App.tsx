@@ -13,7 +13,7 @@ import type { PaletteItem, PaletteScope } from './engine/commandPalette';
 import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
 import { SAMPLE_LINE_DATA, type LineData } from './engine/line';
 import type { RepoTurnRequest } from './engine/repoTurn';
-import { useRepoTurns } from './hooks/useRepoTurns';
+import { STOPPED, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { isPrimaryModifier, onApplePlatform } from './engine/keyboardShortcuts';
 import {
   deriveConversationIdFromRun,
@@ -668,6 +668,8 @@ function RatApp() {
 
   const startRepoTurn = useRepoTurns();
   const [undelivered, setUndelivered] = useState<{ nodeId: string; text: string } | null>(null);
+  /** Why the last message of a chat came to nothing; shown in that chat until the next one. */
+  const [turnNotes, setTurnNotes] = useState<Record<string, string>>({});
 
   // The step's own chat, in its own repo. The conversation here only shows the turn while it runs: once RAT has
   // saved the turn, the chat on the canvas is the real one and this copy goes away.
@@ -675,6 +677,8 @@ function RatApp() {
     async (convId: string, request: RepoTurnRequest) => {
       const now = new Date().toISOString();
       const replyId = makeId('msg');
+      const note = (text: string) => setTurnNotes(({ [request.chatId]: _old, ...rest }) => (text ? { ...rest, [request.chatId]: text } : rest));
+      note('');
       const patchReply = (patch: Partial<ConversationMessage>) =>
         setWorkspace((prev) => ({
           ...prev,
@@ -711,10 +715,14 @@ function RatApp() {
             ? { workGraphOverlay: unsentStepInOverlay(prev.workGraphOverlay, request.chatId, done.error) }
             : {}),
         }));
-        notify(`${request.title || 'The turn'}: ${done.error}`);
+        note(done.error);
+        if (done.error !== STOPPED) notify(`${request.title || 'The turn'}: ${done.error}`);
         return;
       }
-      if (done.refused) notify("Not delivered: the agent is out of turns. Your message is back in that chat's box.");
+      if (done.refused) {
+        note('Not delivered: the agent is out of turns.');
+        notify("Not delivered: the agent is out of turns. Your message is back in that chat's box.");
+      }
       await refreshLineData();
       setWorkspace((prev) => {
         const conv = prev.conversations.find((c) => c.id === convId);
@@ -1632,6 +1640,8 @@ function RatApp() {
             projects={workspace.projects}
             usage={usage}
             undelivered={undelivered}
+            turnNotes={turnNotes}
+            onStopTurn={stopRepoTurns}
             onRefreshUsage={() => void refreshUsage({ sync: true })}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}

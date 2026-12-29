@@ -740,6 +740,9 @@ test('the line that names a chat is not shown while the reply arrives', () => {
   assert.equal(withoutNameLine('Done.\n\n<chat-name>Fix the shuffle</chat-name>'), 'Done.');
   assert.equal(withoutNameLine('Done.\n<chat-na'), 'Done.');
   assert.equal(withoutNameLine('a < b'), 'a < b');
+  assert.equal(withoutNameLine('Ready.\n\n<ask>\nGo on?\n1. Yes *\n2. No\n</ask>'), 'Ready.');
+  assert.equal(withoutNameLine('Ready.\n<ask>\nGo'), 'Ready.');
+  assert.equal(withoutNameLine('Ready.\n<as'), 'Ready.');
 });
 
 test('a chat keeps its whole name, and only a pasted text is shortened to one', () => {
@@ -755,6 +758,13 @@ test('the last line of a card does not repeat its status', () => {
   assert.equal(formatNodeEvidence(card({ status: 'red' })), '11h');
   assert.equal(formatNodeEvidence(card({ status: 'done', files: [{ path: 'src/App.tsx' }] as WorkNode['files'] })), 'src/App.tsx');
   assert.equal(formatNodeEvidence(card({ status: 'needs_you', sharedFile: 'rat/line.py' })), 'shared rat/line.py');
+});
+
+test('a step whose agent works says so, and what it does just now', () => {
+  const node: WorkNode = { ...makeNode('c-1', [], 1), status: 'running', step: 'do', sharedFile: 'x.ts', logIsCopy: true, rawLog: [
+    { id: 'u', role: 'user', content: 'go' }, { id: 'a', role: 'assistant', content: 'Read src/App.tsx\nmore' }] };
+  assert.equal(formatNodeStatusLabel(node), '● Working');
+  assert.equal(formatNodeEvidence(node), 'Read src/App.tsx');
 });
 
 test('smaller chats hang under the chat that opened them and say what they wait for', () => {

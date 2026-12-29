@@ -3,6 +3,15 @@ import { apiFetch } from '../engine/apiToken';
 import { readRepoTurn, type RepoTurnOutcome, type RepoTurnRequest, type RepoTurnView } from '../engine/repoTurn';
 
 const DRAW_EVERY_MS = 250;
+/** The error of a turn the user stopped. */
+export const STOPPED = 'Stopped. What it already changed in the files stays.';
+
+const listening = new Map<string, Set<AbortController>>();
+
+/** Ends the turns of a chat that this page started: the server stops the agent once nobody listens. */
+export function stopRepoTurns(chatId: string): void {
+  listening.get(chatId)?.forEach((ctl) => ctl.abort());
+}
 
 /** Runs turns in the steps' own repos. Several may run; the server queues those that share a folder. */
 export function useRepoTurns() {
@@ -19,6 +28,9 @@ export function useRepoTurns() {
 
   return useCallback(
     async (request: RepoTurnRequest, onView: (view: RepoTurnView) => void): Promise<RepoTurnOutcome> => {
+      const ctl = new AbortController();
+      const mine = listening.get(request.chatId) ?? new Set();
+      listening.set(request.chatId, mine.add(ctl));
       const failed = (error: string): RepoTurnOutcome => ({ ok: false, saved: false, text: '', agent: '', note: '', error });
       running.current += 1;
       let drawnAt = 0;
@@ -27,6 +39,7 @@ export function useRepoTurns() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(request),
+          signal: ctl.signal,
         });
         if (!res.ok || !res.body) {
           const data = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -39,8 +52,9 @@ export function useRepoTurns() {
           onView(view);
         });
       } catch {
-        return failed('Could not reach the server.');
+        return failed(ctl.signal.aborted ? STOPPED : 'Could not reach the server.');
       } finally {
+        mine.delete(ctl);
         running.current -= 1;
       }
     },

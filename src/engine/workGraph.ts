@@ -340,10 +340,10 @@ export interface WaitingNodeItem {
 export const WORK_STEPS: readonly Step[] = ['do', 'rules', 'check', 'prove', 'you'] as const;
 
 export const WORK_STEP_LABELS: Record<Step, string> = {
-  do: 'Do',
-  rules: 'Rules',
-  check: 'Check',
-  prove: 'Prove',
+  do: 'Working',
+  rules: 'Checking the rules',
+  check: 'Checking',
+  prove: 'Proving',
   you: 'You',
 };
 
@@ -665,9 +665,12 @@ export function deriveCleanNodeTitle(rawText: string, fallback = 'New work step'
   return clipped.charAt(0).toUpperCase() + clipped.slice(1);
 }
 
-/** The reply without the line RAT asks for to name a new chat (rat/chat_name.py), also while that line is half written. */
+/**
+ * The reply without what is meant for RAT: the line that names a new chat (rat/chat_name.py) and the question block, which
+ * is shown with its answers above the message box. Also while they are half written.
+ */
 export function withoutNameLine(reply: string): string {
-  return reply.replace(/\s*<chat-name>[^\n]*|\s*<(?:c|ch|cha|chat|chat-\w*)$/g, '');
+  return reply.replace(/\s*<chat-name>[^\n]*|\s*<ask>[\s\S]*?(?:<\/ask>|$)|\s*<(?:a|as|ask|c|ch|cha|chat|chat-\w*)$/g, '');
 }
 
 /** A chat's saved name, whole: the card cuts what does not fit. Only a text of several lines is made into a name. */
@@ -1483,6 +1486,10 @@ export function formatNodeEvidence(node: WorkNode): string {
   }
   if (node.status === 'queued' && node.queueNote) {
     return node.queueNote;
+  }
+  if (node.status === 'running' && node.logIsCopy) {
+    const doing = node.rawLog?.at(-1)?.content.trim().split('\n')[0];
+    if (doing) return doing;
   }
   if (node.sharedFile) {
     return `shared ${node.sharedFile}`;
