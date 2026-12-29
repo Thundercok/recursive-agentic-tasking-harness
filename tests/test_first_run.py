@@ -294,7 +294,41 @@ def test_run_says_where_the_changes_are_when_a_worktree_is_kept(no_agents, agent
     assert cli.main(["run", "--agent", "claude", "edit it"]) == 0
     text = capsys.readouterr().out
     assert "rat-task/rat-claude-1" in text and "your files are unchanged" in text
-    assert f"git -C {wt} diff --cached HEAD | git -C " in text and " apply" in text
+    assert f"git -C {wt} add -A && git -C {wt} " in text and " --binary --cached HEAD | git -C " in text
+    assert " apply" in text
+
+
+def test_run_apply_command_carries_binary_files_whatever_the_git_config(tmp_path, monkeypatch):
+    import shlex
+    import subprocess
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[diff]\n\tnoprefix = true\n[color]\n\tdiff = always\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *a):
+        subprocess.run(["git", *a], cwd=cwd, env=env, check=True, capture_output=True)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "a.txt").write_text("one\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "--detach", str(wt))
+    (wt / "a.txt").write_text("one\ntwo\n")
+    (wt / "b.bin").write_bytes(bytes(range(256)) * 4)
+
+    line = cli._apply_worktree_command(shlex.quote(str(wt)), shlex.quote(str(repo)))
+    done = subprocess.run(["bash", "-c", line], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert (repo / "a.txt").read_text() == "one\ntwo\n"
+    assert (repo / "b.bin").read_bytes() == bytes(range(256)) * 4
 
 
 @pytest.mark.parametrize("flags,name", [(["--agent", "claude"], "claude"), (["--local"], "ollama")])

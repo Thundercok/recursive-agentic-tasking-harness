@@ -424,12 +424,24 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
         on = f" (branch {wt_branch})" if wt_branch else ""
         if diff:
             print(_c(f"changes kept in {wt_path}{on}; your files are unchanged. Apply them with:\n"
-                     f"  git -C {wt} add -A && git -C {wt} diff --cached HEAD | git -C {top} apply", C_ACCENT))
+                     f"  {_apply_worktree_command(wt, top)}", C_ACCENT))
         else:
             print(_c(f"worktree kept at {wt_path}{on}; the agent made no changes.", C_ACCENT))
         drop_branch = f" && git -C {top} branch -D {q(str(wt_branch))}" if wt_branch else ""
         print(_c(f"remove it when you are done:\n  git -C {top} worktree remove --force {wt}{drop_branch}", C_MUTED))
     return 0 if out.verdict.status != "rejected" and out.result.exit_code == 0 else 1
+
+
+def _apply_worktree_command(wt: str, top: str) -> str:
+    """Shell line that copies a kept worktree's edits into the user's checkout (both paths already shell-quoted).
+
+    --binary carries new or changed binary files (without it git apply refuses the whole patch), and RAT's
+    _DIFF_ARGS keep the user's diff.noprefix / color.diff / diff.external settings from breaking the patch.
+    """
+    from rat.worktree import _DIFF_ARGS
+
+    diff_args = " ".join(shlex.quote(a) for a in _DIFF_ARGS)
+    return f"git -C {wt} add -A && git -C {wt} {diff_args} --binary --cached HEAD | git -C {top} apply"
 
 
 def _print_quota_readings(engine: WakeupEngine) -> None:
