@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { QuickActionOption, WorkNode } from '../engine/workGraph';
+import type { WorkNode } from '../engine/workGraph';
 import type { WaitingQueueItem } from '../engine/workGraphTriage';
 
 interface AnswerChoicesProps {
@@ -14,12 +14,6 @@ interface AnswerChoicesProps {
   /** What else the message box offers for this chat, at the end of the question's line. */
   children?: ReactNode;
 }
-
-/** What to offer when RAT does not know the chat's own answers. */
-const PLAIN: readonly QuickActionOption[] = [
-  { key: '1', label: 'Option 1', prompt: '1' },
-  { key: '2', label: 'Option 2', prompt: '2' },
-];
 
 const NAV = 'px-1 text-[14px] leading-none hover:text-[var(--ink)] cursor-pointer';
 
@@ -56,7 +50,7 @@ export function AnswerChoices({ node, position, total, prevItem, nextItem, onJum
       </div>
       {/* Short answers share a line, a long one takes its own */}
       <div className="-mx-1.5 mt-1 flex flex-wrap gap-x-2">
-        {(node.quickActions ?? PLAIN).map((a) => (
+        {(node.quickActions ?? []).map((a) => (
           <button
             key={a.key}
             type="button"

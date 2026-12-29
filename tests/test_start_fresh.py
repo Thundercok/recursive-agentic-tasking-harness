@@ -37,14 +37,16 @@ def _machine(tmp: Path) -> tuple[Path, Path, Path, Path]:
 
 def test_everything_is_kept_and_rat_starts_empty(tmp_path):
     link, claude, agy, store = _machine(tmp_path)
+    (tmp_path / "desk.json").write_text("{}")
     before = time.time()
-    kept = start_fresh.start_fresh(link, claude, agy, store, "2026-12-30")
+    kept = start_fresh.start_fresh(link, claude, agy, tmp_path / "desk.json", store, "2026-12-30")
 
     assert (kept / "rat" / "sessions" / "app_1" / "c-1.jsonl").read_text() == '{"prompt": "hi"}\n'
     assert (kept / "rat" / "raw" / "run.json").exists() and (kept / "rat" / "runlog.jsonl").exists()
     assert (kept / "claude-code" / "-app" / "s.jsonl").exists()
     assert (kept / "antigravity" / "brain" / "x" / "t.jsonl").exists()
     assert (kept / "antigravity" / "conversation_summaries.db").exists()
+    assert (kept / "web-desk" / "desk.json").exists()
     assert (claude / "projects" / "-app" / "s.jsonl").exists() and (agy / "brain" / "x" / "t.jsonl").exists()  # the apps keep theirs
     assert json.loads((kept / "manifest.json").read_text())["rat"]["files"] == 5
     assert kept.stat().st_mode & 0o077 == 0  # chats can hold secrets
@@ -60,7 +62,7 @@ def test_it_never_writes_over_an_earlier_store(tmp_path):
     link, claude, agy, store = _machine(tmp_path)
     (store / "2026-12-30").mkdir(parents=True)
     with pytest.raises(SystemExit):
-        start_fresh.start_fresh(link, claude, agy, store, "2026-12-30")
+        start_fresh.start_fresh(link, claude, agy, tmp_path / "desk.json", store, "2026-12-30")
     assert (link / "sessions" / "app_1" / "c-1.jsonl").exists()
 
 
@@ -68,5 +70,5 @@ def test_it_waits_for_a_running_turn(tmp_path, monkeypatch):
     link, claude, agy, store = _machine(tmp_path)
     monkeypatch.setattr(start_fresh, "live_turns", lambda d: iter([object()]))
     with pytest.raises(SystemExit):
-        start_fresh.start_fresh(link, claude, agy, store, "2026-12-30")
+        start_fresh.start_fresh(link, claude, agy, tmp_path / "desk.json", store, "2026-12-30")
     assert (link / "sessions").exists() and not store.exists()

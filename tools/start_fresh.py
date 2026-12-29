@@ -1,7 +1,7 @@
 """Keep every chat and log for training, and start RAT again with empty projects.
 
 RAT's whole state folder is moved, not copied, to `~/.local/state/rat-training/<day>/rat`. The chats of Claude Code and
-Antigravity are cloned next to it, because those apps clean up after themselves. Nothing is deleted, and no repository is touched.
+Antigravity and the Web Desk's own chats are copied next to it, because those apps clean up after themselves. Nothing is deleted, and no repository is touched.
 The new state keeps only settings and the agents' limits.
 
 To go back: move `<day>/rat` to where the state folder was.
@@ -18,7 +18,8 @@ import time
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
 
 from rat.app_chats import antigravity_home  # noqa: E402
 from rat.chat_index import start_fresh_at  # noqa: E402
@@ -57,7 +58,7 @@ def _count(files: dict[str, int]) -> dict[str, int]:
     return {"files": len(files), "bytes": sum(files.values())}
 
 
-def start_fresh(state: Path, claude: Path, antigravity: Path, store: Path, day: str) -> Path:
+def start_fresh(state: Path, claude: Path, antigravity: Path, desk: Path, store: Path, day: str) -> Path:
     """Move the state to `<store>/<day>` and leave an empty one in its place. Returns that folder."""
     real, kept = state.resolve(), store / day
     if kept.exists():
@@ -75,6 +76,8 @@ def start_fresh(state: Path, claude: Path, antigravity: Path, store: Path, day: 
         if (antigravity / part).exists():
             agy |= {f"{part}/{k}": v for k, v in _clone(antigravity / part, kept / "antigravity" / part).items()}
     manifest["antigravity"] = _count(agy)
+    if desk.is_file():
+        manifest["web-desk"] = _count(_clone(desk, kept / "web-desk" / desk.name))
 
     new = real.with_name(real.name + ".new")
     new.mkdir(mode=0o700)
@@ -100,7 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default=date.today().isoformat(), help="name of the kept folder (default: today)")
     args = ap.parse_args(argv)
     state = default_state_dir()
-    kept = start_fresh(state, claude_home(), antigravity_home(), state.resolve().parent / "rat-training", args.name)
+    kept = start_fresh(state, claude_home(), antigravity_home(), REPO / ".rat_workspace.json",
+                       state.resolve().parent / "rat-training", args.name)
     print((kept / "manifest.json").read_text(encoding="utf-8"))
     print(f"kept in {kept}")
     return 0

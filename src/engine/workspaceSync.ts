@@ -169,13 +169,17 @@ export function hasSubstantiveBrowserData(bundle: PersistedWorkspaceBundle): boo
  * - Otherwise keep default/browser state cleanly.
  */
 export function reconcileWorkspaceBundles(
-  browserBundle: PersistedWorkspaceBundle,
-  serverRaw: unknown | null
+  fromBrowser: PersistedWorkspaceBundle,
+  serverRaw: unknown | null,
+  /** When the user started again with empty projects (ms); 0 when they never did. */
+  freshSince = 0
 ): {
   resolved: PersistedWorkspaceBundle;
   source: 'server' | 'merge-browser' | 'migrate-browser' | 'browser';
 } {
-  const serverBundle = normalizeWorkspaceBundle(serverRaw);
+  const browserBundle = leaveOutBefore(fromBrowser, freshSince);
+  const fromServer = normalizeWorkspaceBundle(serverRaw);
+  const serverBundle = fromServer && leaveOutBefore(fromServer, freshSince);
   if (serverBundle) {
     const merged = mergeOfflineEdits(serverBundle, browserBundle);
     return merged ? { resolved: merged, source: 'merge-browser' } : { resolved: serverBundle, source: 'server' };
@@ -190,6 +194,26 @@ const ts = (iso: string | undefined): number => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) ? t : 0;
 };
+
+/**
+ * The workspace without what was last touched before `since`. Applied to the browser's copy as well as the server's: a
+ * browser that was closed during the fresh start would otherwise bring the old chats back.
+ */
+export function leaveOutBefore(bundle: PersistedWorkspaceBundle, since: number): PersistedWorkspaceBundle {
+  if (!since) return bundle;
+  const { workGraphOverlay, ...rest } = bundle;
+  const kept = bundle.conversations.filter((c) => ts(c.updatedAt) >= since);
+  const conversations = kept.length > 0 ? kept : createDefaultSnapshot().conversations.map((c) => ({ ...c, projectId: bundle.activeProjectId }));
+  return {
+    ...rest,
+    conversations,
+    activeConversationId: conversations.some((c) => c.id === bundle.activeConversationId)
+      ? bundle.activeConversationId
+      : conversations[0].id,
+    notes: bundle.notes.filter((n) => ts(n.updatedAt) >= since),
+    ...(workGraphOverlay && ts(workGraphOverlay.updatedAt) >= since ? { workGraphOverlay } : {}),
+  };
+}
 
 /**
  * Threads and notes the browser changed after the server copy was last saved (edits made while the server was

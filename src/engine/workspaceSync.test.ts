@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDefaultSnapshot, type WorkspaceSnapshot } from './workspaceStore';
+import { createEmptyWorkGraphOverlay } from './workGraph';
 import {
   buildWorkspaceBundle,
   compactWorkspaceForStorage,
+  leaveOutBefore,
   parseImportedWorkspace,
   reconcileWorkspaceBundles,
   serializeWorkspaceForExport,
@@ -225,4 +227,32 @@ test('merging a browser copy keeps the older server messages it no longer holds'
   assert.equal(msgs.length, 61);
   assert.equal(msgs.at(-1)?.id, 'm-new');
   assert.equal(msgs[0].id, 'msg-1');
+});
+
+test('after a fresh start, chats and notes from before it are left out and later ones stay', () => {
+  const base = buildWorkspaceBundle(createDefaultSnapshot(), [], []);
+  const chat = (id: string, updatedAt: string) => ({ ...base.conversations[0], id, title: id, createdAt: updatedAt, updatedAt });
+  const note = (id: string, updatedAt: string) => ({ id, title: id, content: '', tags: [], createdAt: updatedAt, updatedAt });
+  const bundle = {
+    ...base,
+    conversations: [chat('old', '2026-12-28T10:00:00Z'), chat('new', '2026-12-30T10:00:00Z')],
+    activeConversationId: 'old',
+    notes: [note('n-old', '2026-12-28T10:00:00Z'), note('n-new', '2026-12-30T10:00:00Z')],
+    workGraphOverlay: { ...createEmptyWorkGraphOverlay(), updatedAt: '2026-12-28T10:00:00Z' },
+  };
+  const fresh = leaveOutBefore(bundle, Date.parse('2026-12-29T00:00:00Z'));
+  assert.deepEqual(fresh.conversations.map((c) => c.id), ['new']);
+  assert.equal(fresh.activeConversationId, 'new');
+  assert.deepEqual(fresh.notes.map((n) => n.id), ['n-new']);
+  assert.equal(fresh.workGraphOverlay, undefined);
+  assert.equal(leaveOutBefore(bundle, 0), bundle);
+});
+
+test('a fresh start with nothing after it leaves one empty chat, never none', () => {
+  const base = buildWorkspaceBundle(createDefaultSnapshot(), [], []);
+  const old = { ...base, conversations: base.conversations.map((c) => ({ ...c, title: 'old', updatedAt: '2026-12-01T00:00:00Z' })) };
+  const fresh = leaveOutBefore(old, Date.parse('2026-12-29T00:00:00Z'));
+  assert.equal(fresh.conversations.length, 1);
+  assert.equal(fresh.conversations[0].messages.length, 0);
+  assert.equal(fresh.activeConversationId, fresh.conversations[0].id);
 });

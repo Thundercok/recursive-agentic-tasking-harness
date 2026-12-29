@@ -105,12 +105,14 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           ok?: boolean;
           exists?: boolean;
           workspace?: unknown;
+          freshSince?: number;
         };
         if (cancelled) return;
 
         const { resolved, source } = reconcileWorkspaceBundles(
           browserBundle,
-          data.exists ? data.workspace : null
+          data.exists ? data.workspace : null,
+          data.freshSince ?? 0
         );
 
         hydratedRef.current = true;
