@@ -95,12 +95,11 @@ def _cmd_ref(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
-INBOX_DIR = Path.home() / "github" / "_inbox"
-
-
 @command("/inbox")
 def _cmd_inbox(line: str, ctx: CommandContext) -> CommandResult | None:
     """Projectless chats: a shared folder for chats that belong to no project."""
+    from rat.board import INBOX_DIR
+
     INBOX_DIR.mkdir(parents=True, exist_ok=True)
     return _cmd_cd(f"/cd {INBOX_DIR}", ctx)
 

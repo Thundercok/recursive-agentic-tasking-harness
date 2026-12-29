@@ -316,6 +316,10 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
     return out
 
 
+# Chats that belong to no project. The web app calls the project by this folder's name
+INBOX_DIR = Path.home() / "github" / "_inbox"
+
+
 def find_project(
     state: WakeupState,
     wanted: str = "",
@@ -345,6 +349,8 @@ def find_project(
                                 known.append(child)
     if wanted:
         raw_name = wanted.strip()
+        if raw_name == INBOX_DIR.name:
+            return INBOX_DIR.resolve()  # also before its first chat, when there is no folder yet
         canon_name = _RENAMED_REPOS.get(raw_name, raw_name) if allow_archived_slugs else raw_name
         names = {raw_name.lower(), canon_name.lower()}
         # Exact path match first

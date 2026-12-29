@@ -45,6 +45,8 @@ def _folder_of_chat(store: WorkspaceStore, folders: Iterable[Path], chat_id: str
 def place(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str, beside: Iterable[str] = ()) -> Path:
     """Where a turn of `chat_id` runs. A new chat goes where the chats it follows (`beside`) work, else to the repo."""
     found = find_project(state, project, Path("."), allow_archived_slugs=True, store=store)
+    if found is not None and found.name == "_inbox":  # board.INBOX_DIR: its first chat makes it
+        found.mkdir(parents=True, exist_ok=True)
     if found is None or not found.is_dir():
         raise ValueError(f"RAT does not know a folder for {project!r}.")
     root, members = repo_member_dirs(found, state)
