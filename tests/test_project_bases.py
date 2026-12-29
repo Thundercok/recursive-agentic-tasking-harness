@@ -1,6 +1,7 @@
 """The Web Desk lists the projects of a person whose folder is not called "Github", and lets them add one from anywhere."""
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 from rat.board import add_project, find_project
 from rat.config import WakeupConfig
 from rat.line import line
-from rat.store import WorkspaceStore
+from rat.store import SessionTurn, WorkspaceStore
 
 
 def _repo(path: Path) -> Path:
@@ -65,3 +66,26 @@ def test_a_folder_that_is_not_there_is_refused_in_plain_words(tmp_path, bad):
 def test_the_home_folder_itself_is_not_a_project(tmp_path):
     with pytest.raises(ValueError):
         add_project(WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state")), str(Path.home()))
+
+
+def test_a_project_is_the_users_once_they_picked_it_or_worked_in_it(tmp_path):
+    rat, app, idle = (_repo(tmp_path / "code" / n) for n in ("rat", "app", "idle"))
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+
+    def chosen() -> set[str]:
+        return {p["project"] for p in line(store, fallback=rat, include_all_archived=True)["projects"] if p["chosen"]}
+
+    assert chosen() == set()  # RAT itself is only a folder that was found, too
+    add_project(store, str(app))
+    assert chosen() == {"app"}
+    store.append_turn(idle, SessionTurn.make("claude", "go", "Done.", "verified"), chat_id="c-1")
+    assert chosen() == {"app", "idle"}
+
+
+def test_a_found_project_says_where_it_is_and_when_it_was_last_worked_on(tmp_path):
+    rat, app = _repo(tmp_path / "code" / "rat"), _repo(tmp_path / "code" / "app")
+    os.utime(app / ".git" / "HEAD", (1_000_000, 1_000_000))
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    found = {p["project"]: p for p in line(store, fallback=rat, include_all_archived=True)["projects"]}
+    assert found["app"]["path"] == str(app.resolve())
+    assert found["rat"]["touched"] > found["app"]["touched"] == 1_000_000

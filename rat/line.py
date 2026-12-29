@@ -321,6 +321,18 @@ def _project_line(
     }
 
 
+def last_touched(repo: Path) -> int:
+    """When somebody last committed or switched branch in a repository; 0 when that cannot be read. Not the index: looking
+    at a repository rewrites it."""
+    times = []
+    for name in ("HEAD", "logs/HEAD"):
+        try:
+            times.append((repo / ".git" / name).stat().st_mtime)
+        except OSError:
+            continue
+    return int(max(times, default=0))
+
+
 def line(
     store: WorkspaceStore,
     state: WakeupState | None = None,
@@ -396,6 +408,12 @@ def line(
         for card in cards(store.cfg.state_dir):
             by_repo.setdefault(card.repo.lower(), []).append(card)
 
+    # Picked by the user, or worked in through RAT; the others were only found on the disk
+    own = {main_repo_root(p) for p in known_projects(state, extra=extra_dirs)}
+
+    def has_sessions(root: Path, members: list[Path]) -> bool:
+        return any(any(store._project_dir(p).glob("*.jsonl")) for p in {root, *members})
+
     projects: list[dict] = []
     seen_names: set[str] = set()
     for main_root, member_dirs in groups.items():
@@ -413,6 +431,8 @@ def line(
             include_all_archived=include_all_archived,
         )
         proj["jobs"] += _app_jobs(by_repo.get(main_root.name.lower(), []), main_root.name, now)
+        proj["chosen"] = bool(own & {main_root, *member_dirs}) or proj["counts"]["turns"] > 0 or has_sessions(main_root, member_dirs)
+        proj["path"], proj["touched"] = str(main_root), last_touched(main_root)
         if proj["counts"]["turns"] > 0 or proj["jobs"] or main_root == fallback_root or (
             include_all_archived and has_dir and (main_root / ".git").exists()
         ):
@@ -421,7 +441,7 @@ def line(
 
     for name, left in by_repo.items():  # repositories that RAT never worked in, or that are gone
         if name not in seen_names:
-            projects.append({"project": left[0].repo, "counts": empty_counts(), "jobs": _app_jobs(left, left[0].repo, now)})
+            projects.append({"project": left[0].repo, "chosen": False, "counts": empty_counts(), "jobs": _app_jobs(left, left[0].repo, now)})
 
     return {
         "available": True,
