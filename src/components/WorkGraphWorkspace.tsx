@@ -154,7 +154,7 @@ import {
 } from './CliControlDrawer';
 import { CollisionResolverPanel } from './CollisionResolverPanel';
 import { DomainInspectorDrawer } from './DomainInspectorDrawer';
-import { AnswerHand } from './AnswerHand';
+import { AnswerChoices } from './AnswerChoices';
 import { AreaLayer } from './AreaLayer';
 import { describeDockButton } from '../engine/nextAction';
 import { useNextAction } from '../hooks/useNextAction';
@@ -6559,19 +6559,59 @@ export function WorkGraphWorkspace({
                   }}
                 />
               )}
-              {answeredNode?.status === 'needs_you' && (
-                <AnswerHand
-                  node={answeredNode}
-                  position={Math.max(0, triageQueue.currentIndex) + 1}
-                  total={triageQueue.items.length}
-                  prevItem={triageQueue.prev}
-                  nextItem={triageQueue.next}
-                  onJumpToItem={inspectedNode ? handleOpenTriageItem : handleShowTriageItem}
-                  onAnswer={handleResolveNeedsYou}
-                />
-              )}
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
-              {/* Context Header Strip inside top of dock */}
+              {/* Context Header Strip inside top of dock: the question that waits, or what the message goes to */}
+              {answeredNode?.status === 'needs_you' ? (
+              <AnswerChoices
+                node={answeredNode}
+                position={Math.max(0, triageQueue.currentIndex) + 1}
+                total={triageQueue.items.length}
+                prevItem={triageQueue.prev}
+                nextItem={triageQueue.next}
+                onJumpToItem={inspectedNode ? handleOpenTriageItem : handleShowTriageItem}
+                onAnswer={handleResolveNeedsYou}
+              >
+                {inspectedNode ? (
+                  inspectedNode.conversationId && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRawLog(inspectedNode)}
+                      className="text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      Open full thread ↗
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="dock-review-diff-btn"
+                    onClick={() => {
+                      setInspectedShelvedKey(null);
+                      setInspectedNodeId(answeredNode.id);
+                      setCheckpointFor(answeredNode.id);
+                    }}
+                    className="whitespace-nowrap text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Review diff
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={inspectedNode ? 'Close chat' : 'Clear selection'}
+                  onClick={() => {
+                    if (inspectedNode) {
+                      setInspectedNodeId(null);
+                      setSplitDrafts(null);
+                    } else {
+                      setSelectedIds([]);
+                    }
+                  }}
+                  className="hover:text-[var(--ink)] cursor-pointer"
+                >
+                  ×
+                </button>
+              </AnswerChoices>
+              ) : (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
                 {inspectedNode ? (
                   <>
@@ -6598,35 +6638,6 @@ export function WorkGraphWorkspace({
                           setInspectedNodeId(null);
                           setSplitDrafts(null);
                         }}
-                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </>
-                ) : singleSelectedNeedsYou ? (
-                  <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="text-[var(--muted)]">Answering</span>{' '}
-                      <span className="font-medium text-[var(--ink)]">{singleSelectedNeedsYou.title}</span>
-                    </span>
-                    <div className="flex shrink-0 items-center gap-2.5 text-[11.5px]">
-                      <button
-                        type="button"
-                        data-testid="dock-review-diff-btn"
-                        onClick={() => {
-                          setInspectedShelvedKey(null);
-                          setInspectedNodeId(singleSelectedNeedsYou.id);
-                          setCheckpointFor(singleSelectedNeedsYou.id);
-                        }}
-                        className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                      >
-                        Review diff
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Clear selection"
-                        onClick={() => setSelectedIds([])}
                         className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         ×
@@ -6739,6 +6750,7 @@ export function WorkGraphWorkspace({
                   </span>
                 )}
               </div>
+              )}
 
               {dockImages.length > 0 && (
                 <div data-testid="dock-image-strip" className="flex flex-wrap items-center gap-2 pb-1">
