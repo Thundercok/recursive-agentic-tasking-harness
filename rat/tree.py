@@ -37,7 +37,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, NoReturn
 
@@ -706,6 +706,8 @@ class TreeRun:
                 node.result = envfile.text_from_space(node.result, workdir, space.path)
             answer, change = self._answers.pop(node.id, (None, ""))
             if self.chats is not None and answer is not None:
+                if space is not None:
+                    answer = replace(answer, text=envfile.text_from_space(answer.text, workdir, space.path))
                 self.chats.attempt(node, answer, ok, change if ok or space is None else "")
 
     def _agent_and_check(self, node: Node, prompt: str, check: str, space: LeafSpace | None) -> bool:

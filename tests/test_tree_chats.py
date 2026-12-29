@@ -131,3 +131,46 @@ def test_a_step_without_a_name_is_called_by_its_goal(engine, proj: Path) -> None
     _run(engine, proj, Fake(planner=[plan(leaf("1", "read the pages", check="t1"), leaf("step-2", "write them", check="t2"))]),
          force_split=True)
     assert {"↳ read the pages", "↳ write them"} <= set(_family(engine, proj))
+
+
+def test_asking_a_finished_step_changes_neither_its_state_nor_the_chats_above(engine, proj: Path) -> None:
+    from rat.runtime import deliver_subchat_result
+
+    _run(engine, proj, Fake(planner=[plan(leaf("storage", check="t1"), leaf("cli", check="t2"))]), force_split=True)
+    links = subchat.load_links(engine.store, proj)
+    step = next(c for c in links if engine.store.get_chat_title(proj, c) == "↳ storage")
+    above = {c: len(engine.store.load_turns(proj, chat_id=c)) for c in (links[step]["parent"], TOP)}
+    for ok in (True, False):
+        out = SimpleNamespace(response_text="storage.py", result=SimpleNamespace(exit_code=0 if ok else 1))
+        deliver_subchat_result(engine.store, proj, step, "storage", out, None, cancelled=not ok)
+    assert subchat.load_links(engine.store, proj) == links
+    assert {c: len(engine.store.load_turns(proj, chat_id=c)) for c in above} == above
+
+
+def test_a_step_says_where_its_files_are_now_not_in_its_gone_worktree(engine, proj: Path) -> None:
+    import subprocess
+
+    def git(*a: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=proj, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    (proj / "README.md").write_text("x")
+    git("add", ".")
+    git("commit", "-qm", "one")
+    fake = Fake(planner=[plan(leaf("storage", files=["storage.py"]), leaf("cli", files=["cli.py"]))])
+
+    def call(prompt, role, mode, meta):
+        if role != "planner":
+            made = Path(meta["workdir"]) / f"{meta['node_id']}.py"
+            made.write_text("x = 1\n")
+            return T.CallResult(text=f"Created [{made.name}](file://{made}).", ok=True, tokens=10, cost_usd=0.0)
+        return fake.call(prompt, role, mode, meta)
+
+    from rat import leaf_space
+
+    hooks = T.Hooks(call=call, check=lambda *_a: T.CheckOutcome(True, 0, ""),
+                    open_space=lambda leaf, done: leaf_space.open_space(proj, f"tree-x-{leaf.id}", files=leaf.files, finished=done))
+    T.run_tree(engine, proj, "ship the notes app", hooks=hooks, chat_id=TOP, force_split=True)
+    turn, = _turns(engine, proj, "↳ storage")
+    assert ".rat_worktrees" not in turn.response and f"file://{proj}/storage.py" in turn.response
+    assert "+x = 1" in turn.diff

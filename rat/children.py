@@ -119,8 +119,11 @@ def _waits_for(links: Links, chat_id: str) -> list[str]:
 
 
 def turn_ended(store, project: Path, chat_id: str, *, ok: bool, cancelled: bool, card: str, text: str) -> bool:
-    """Note how a chat's turn ended. True when the chat was opened by an agent: its result goes up with the wake-up."""
+    """Note how a chat's turn ended. True when nothing is to be sent up now: the result of a chat opened by an agent
+    goes up with the wake-up, and a /tree step has ended with its tree, so what is said there later is only an answer."""
     links = subchat.load_links(store, project)
+    if links.get(chat_id, {}).get("by") == "tree":
+        return True
     child = by_agent(links.get(chat_id))
     if not child and not (cancelled and _waits_for(links, chat_id)):
         return False
