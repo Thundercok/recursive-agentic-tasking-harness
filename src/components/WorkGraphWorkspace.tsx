@@ -6093,7 +6093,11 @@ export function WorkGraphWorkspace({
                     onPreviewFile={(filePath) =>
                       setArtifactViewer({ filePath, project: activeRepo.repoId })
                     }
-                    onResolveConflict={(filePath) => handleResolveSharedFile(filePath)}
+                    onResolveConflict={(filePath, chatIds) => {
+                      // A chat of another app can be looked at here, but not queued or merged
+                      if (activeRepo.nodes.some((n) => n.source && chatIds.includes(n.id))) setArtifactViewer({ filePath, project: activeRepo.repoId });
+                      else handleResolveSharedFile(filePath, chatIds);
+                    }}
                     onReady={(ready) => setMapFailedFor(ready ? null : activeRepo.repoId)}
                   />
                 </ErrorBoundary>

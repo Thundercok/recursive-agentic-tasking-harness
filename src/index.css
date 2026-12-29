@@ -20,6 +20,13 @@
   --warning: #E0A24E;
   --danger: #E06C65;
   --ok: #6FB592;
+  /* One for each chat at work on the map; soft, and none that means something already */
+  --chat-1: #F5F0E1;
+  --chat-2: #9CC7DE;
+  --chat-3: #C9B6E4;
+  --chat-4: #E6D690;
+  --chat-5: #B9D3B4;
+  --chat-6: #E3B4C6;
   --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
 }
 
@@ -40,6 +47,12 @@
   --warning: #A65E18;
   --danger: #B43B35;
   --ok: #2E6B4E;
+  --chat-1: #6B6253;
+  --chat-2: #2F7597;
+  --chat-3: #7459A8;
+  --chat-4: #A07C12;
+  --chat-5: #55794E;
+  --chat-6: #A64D70;
 }
 
 *,
@@ -226,6 +239,24 @@ button:active:not(:disabled) {
 .hex-link.is-in .hex-link-dot { fill: var(--ok); fill-opacity: .95; }
 
 /* Status-colored live chat pins on HexMap territories */
+.hex-mine { transition: opacity .16s ease; }
+.hex-mine .hex-mini, .hex-mine .hex-mini.dark { fill: #1a1917; fill-opacity: .38; }
+.hex-bar, .hex-peg { cursor: pointer; outline: none; transition: opacity .16s ease; }
+.hex-bar line { stroke-width: 1.2; stroke-opacity: .55; }
+.hex-bar rect { fill: color-mix(in srgb, var(--bg) 90%, transparent); }
+.hex-map .hex-bar text { font-size: 12.5px; font-weight: 600; fill: var(--ink); stroke: none; text-anchor: start; }
+.hex-map .hex-bar .hex-bar-count { font-weight: 400; fill: var(--muted); }
+.hex-bar:hover rect, .hex-bar:focus-visible rect { fill: var(--bg-hover); }
+.hex-peg line { stroke: var(--ink); stroke-width: 1.7; }
+.hex-peg ellipse { fill: var(--ink); }
+.hex-peg-asks { fill: var(--accent); }
+.hex-peg-rim { fill: none; stroke: var(--bg); stroke-width: 1.6; }
+.hex-peg:hover .hex-peg-rim, .hex-peg:focus-visible .hex-peg-rim { stroke: var(--ink); }
+.hex-map .hex-peg text { font-size: 11px; font-weight: 700; fill: #1a1917; stroke: none; text-anchor: middle; }
+.hex-picked .hex-mine, .hex-picked .hex-bar, .hex-picked .hex-peg { opacity: .16; }
+.hex-picked .hex-on, .hex-picked .hex-peg:hover { opacity: 1; }
+.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-path { stroke-opacity: .07; }
+.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-dot { fill-opacity: .1; }
 .hex-chat-pin { cursor: pointer; outline: none; }
 .hex-chat-pin .hex-pin-core { transition: stroke-width .15s ease, stroke .15s ease; }
 .hex-chat-pin.lit .hex-pin-core, .hex-chat-pin:hover .hex-pin-core { stroke: var(--ink); stroke-width: 2; }

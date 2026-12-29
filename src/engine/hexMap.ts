@@ -27,6 +27,8 @@ export interface HexNode {
   pastKey?: string;
   /** Territory (`part:...`) and file (`file:...`) ids directly touched by this chat. */
   touchedTargets?: string[];
+  /** How many files it changed, also those that are not on the map yet. */
+  changed?: number;
 }
 
 export type HexTree = ReadonlyMap<string, HexNode>;
@@ -174,6 +176,7 @@ export function buildHexTree(
       ...loopOf(node.loopPath ?? [], node.status),
       ...(pastKey ? { pastKey } : {}),
       ...(touched.size > 0 ? { touchedTargets: [...touched] } : {}),
+      ...(node.files.length > 0 ? { changed: node.files.length } : {}),
     });
   }
   // A chat whose chain of parents runs in a circle, or ends nowhere, hangs on the project

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Eye } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { ROOT, buildHexTree, cut, layLevel, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
@@ -31,8 +31,8 @@ interface HexMapProps {
   onOpenChat?: (chatId: string, pastKey?: string) => void;
   /** Opens a file directly in the slide-over Artifact Viewer. */
   onPreviewFile?: (filePath: string) => void;
-  /** Opens shared-file conflict resolver when clicking a conflict indicator. */
-  onResolveConflict?: (filePath: string) => void;
+  /** A click on the staff over a file that several chats change. */
+  onResolveConflict?: (filePath: string, chatIds: string[]) => void;
   /** Whether there is a map to show: a folder without files has none. */
   onReady: (ready: boolean) => void;
 }
@@ -73,8 +73,8 @@ export function HexMap({
   const [focus, setFocus] = useState(ROOT);
   const [hoverInfo, setHoverInfo] = useState<HexHoverInfo | null>(null);
   const [heatmapMode, setHeatmapMode] = useState<HexHeatmapMode>('recency');
-  const calls = useRef({ onFocus, onPick, onOpenChat, onReady });
-  calls.current = { onFocus, onPick, onOpenChat, onReady };
+  const calls = useRef({ onFocus, onPick, onOpenChat, onReady, onResolveConflict });
+  calls.current = { onFocus, onPick, onOpenChat, onReady, onResolveConflict };
 
   const tree = useMemo<HexTree>(
     () => (graph ? buildHexTree(graph, files, chats, sentFrom, Date.now() / 1000) : new Map()),
@@ -101,23 +101,6 @@ export function HexMap({
     return out;
   }, [chats, graph]);
 
-  // Shared-file conflicts across active chats
-  const conflicts = useMemo(() => {
-    const owners = new Map<string, number>();
-    for (const { node } of chats) {
-      if (!['running', 'queued', 'needs_you', 'red'].includes(node.status)) continue;
-      const seen = new Set<string>();
-      for (const f of node.files ?? []) {
-        if (!f.path || seen.has(f.path)) continue;
-        seen.add(f.path);
-        owners.set(f.path, (owners.get(f.path) ?? 0) + 1);
-      }
-    }
-    return [...owners.entries()]
-      .filter(([, count]) => count >= 2)
-      .map(([filePath, count]) => ({ filePath, count }));
-  }, [chats]);
-
   const treeRef = useRef(tree);
   treeRef.current = tree;
   useEffect(() => {
@@ -135,6 +118,7 @@ export function HexMap({
         onOpenChat: (chatId, pastKey) => {
           if (calls.current.onOpenChat) calls.current.onOpenChat(chatId, pastKey);
         },
+        onShared: (filePath, chatIds) => calls.current.onResolveConflict?.(filePath, chatIds),
         onHover: (info) => setHoverInfo(info),
       },
       room
@@ -257,7 +241,21 @@ export function HexMap({
       <HexTrail tree={tree} path={path} left={room.left} onGo={(id) => void sceneRef.current?.go(id)} />
 
       {/* Live readout for hovered chat pin, static import dependencies, or full territory description */}
-      {hoverInfo?.isChatPin ? (
+      {hoverInfo?.shared ? (
+        <div
+          data-testid="hex-shared-readout"
+          style={{ left: room.left, bottom: room.bottom + 14 }}
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+        >
+          <div className="font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
+            {hoverInfo.shared.files.slice(0, 4).map((f) => f.slice(f.lastIndexOf('/') + 1)).join(', ')}
+            {hoverInfo.shared.files.length > 4 ? ` +${hoverInfo.shared.files.length - 4}` : ''}
+          </div>
+          <div className="mt-0.5 text-[var(--ink-secondary)]">
+            Changed by {hoverInfo.shared.chats.length} chats at once: {hoverInfo.shared.chats.join(' and ')}
+          </div>
+        </div>
+      ) : hoverInfo?.isChatPin ? (
         <div
           data-testid="hex-chat-pin-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
@@ -273,7 +271,7 @@ export function HexMap({
           <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
             <span style={{ color: hoverInfo.chatColor }}>{hoverInfo.chatStatus || 'chat'}</span>
             <span aria-hidden="true">·</span>
-            <span>Click pin to open chat</span>
+            <span>Click to open the chat</span>
           </div>
         </div>
       ) : hoverInfo && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0 || hoverInfo.node.about) ? (
@@ -322,29 +320,6 @@ export function HexMap({
           <span>Hover a tile or pin · Click to drill in or open chat</span>
         </div>
       ) : null}
-
-      {/* Shared-File Conflict Radar chip in Files view */}
-      {conflicts.length > 0 && (
-        <div
-          style={{ right: room.right, top: room.top + 8 }}
-          className="absolute z-20 flex flex-wrap items-center gap-1.5"
-        >
-          {conflicts.slice(0, 2).map((c) => (
-            <button
-              key={c.filePath}
-              type="button"
-              data-testid={`hex-conflict-chip-${c.filePath}`}
-              onClick={() => onResolveConflict?.(c.filePath)}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)]/88 px-2.5 py-1 text-[11px] font-medium text-[var(--warning)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span className="font-mono tabular-nums">
-                {c.count} chats editing {c.filePath}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
 
       {/* Preview button when focused inside a specific file */}
       {file && onPreviewFile && (

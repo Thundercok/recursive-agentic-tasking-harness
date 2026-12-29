@@ -1,5 +1,7 @@
 import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, cut, isWorking, landOf, layLevel, onBoard, onScreen, pathTo, snap, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
+import { chatsOnMap, createTints } from '../engine/hexChats';
 import { formatShortAge, liesBack } from '../engine/workGraph';
+import { drawChats, pickChats, type SharedSpot } from './hexChats';
 
 const NS = 'http://www.w3.org/2000/svg';
 type Attrs = Record<string, string | number>;
@@ -14,6 +16,8 @@ export interface HexHoverInfo {
   isChatPin?: boolean;
   chatStatus?: string;
   chatColor?: string;
+  /** True for a staff between chats that change the same files. */
+  shared?: { files: string[]; chats: string[] };
 }
 
 export interface SceneCalls {
@@ -23,6 +27,8 @@ export interface SceneCalls {
   onPick: (node: HexNode) => void;
   /** Clicking a live chat pin on a territory jumps straight to that chat. */
   onOpenChat?: (chatId: string, pastKey?: string) => void;
+  /** A staff over one file that several chats change. */
+  onShared?: (filePath: string, chatIds: string[]) => void;
   /** Optional hover feedback for static import link readout, chat pins, and full descriptions. */
   onHover?: (info: HexHoverInfo | null) => void;
 }
@@ -153,6 +159,8 @@ export class HexScene {
   private busy = false;
   private quietUntil = 0;
   private cam = el('g');
+  private shared: SharedSpot[] = [];
+  private readonly tints = createTints();
   private drag: { x: number; y: number; far: number } | null = null;
   private readonly calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   private readonly off: Array<() => void> = [];
@@ -185,21 +193,19 @@ export class HexScene {
       const d = this.drag;
       this.drag = null;
       if (!d || d.far >= 5) return;
-      const pinId = this.pinAt(e);
-      if (pinId) {
-        const pinNode = this.tree.get(`chat:${pinId}`);
-        if (pinNode) {
-          if (this.calls.onOpenChat) this.calls.onOpenChat(pinId, pinNode.pastKey);
-          else this.calls.onPick(pinNode);
-        }
-        return;
-      }
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      if (hit && this.press(hit)) return;
       const id = this.idAt(e);
       if (id) this.click(id);
     });
     on('pointercancel', () => (this.drag = null));
     on('pointerleave', () => this.light(null));
     on('wheel', (e) => this.wheel(e), { passive: false });
+    on('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && this.press(e.target as Element)) e.preventDefault();
+    });
+    on('focusin', (e) => this.light(this.idOf(e.target as Element)));
+    on('focusout', () => this.light(null));
     const key = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
       if (e.key !== 'Escape' || e.defaultPrevented || !svg.isConnected || svg.getClientRects().length === 0 || t?.closest('input, textarea, [contenteditable], [role="dialog"], [role="menu"]')) return;
@@ -282,14 +288,32 @@ export class HexScene {
     }
   }
 
-  private pinAt(e: { clientX: number; clientY: number }): string | null {
-    return document.elementFromPoint(e.clientX, e.clientY)?.closest<SVGElement>('[data-chat-pin]')?.dataset.chatPin ?? null;
+  /** The mark of a chat, or a staff between chats: whether there was one. */
+  private press(at: Element): boolean {
+    const pinId = at.closest<SVGElement>('[data-chat-pin]')?.dataset.chatPin;
+    if (pinId) {
+      const pinNode = this.tree.get(`chat:${pinId}`);
+      if (pinNode && this.calls.onOpenChat) this.calls.onOpenChat(pinId, pinNode.pastKey);
+      else if (pinNode) this.calls.onPick(pinNode);
+      return true;
+    }
+    const spot = this.shared[Number(at.closest<SVGElement>('[data-shared]')?.dataset.shared ?? NaN)];
+    if (!spot) return false;
+    // Several files: one step further in each of them has its own
+    if (spot.files.length > 1 && spot.boxId !== this.focus && (this.tree.get(spot.boxId)?.inside ?? 0) > 0) void this.go(spot.boxId);
+    else this.calls.onShared?.(spot.files[0].path, spot.files[0].chats);
+    return true;
   }
 
   private idAt(e: { clientX: number; clientY: number }): string | null {
-    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    return this.idOf(document.elementFromPoint(e.clientX, e.clientY));
+  }
+
+  private idOf(hit: Element | null): string | null {
     const pin = hit?.closest<SVGElement>('[data-chat-pin]')?.dataset.chatPin;
     if (pin) return `pin:${pin}`;
+    const shared = hit?.closest<SVGElement>('[data-shared]')?.dataset.shared;
+    if (shared) return `shared:${shared}`;
     return hit?.closest<SVGElement>('[data-hex]')?.dataset.hex ?? null;
   }
 
@@ -324,9 +348,17 @@ export class HexScene {
     } else if (id) {
       this.cam.querySelectorAll(`[data-hex="${CSS.escape(id)}"]`).forEach((e) => e.classList.add('lit'));
     }
+    const spot = id?.startsWith('shared:') ? this.shared[Number(id.slice('shared:'.length))] : undefined;
+    const own = pinChatId && this.cam.querySelector(`.hex-bar[data-chat-pin="${CSS.escape(pinChatId)}"]`) ? [pinChatId] : null;
+    pickChats(this.cam, spot?.chats ?? own, Boolean(spot));
     this.svg.style.cursor = id ? 'pointer' : 'grab';
-    this.syncLinkHighlight(isPin ? null : (id ?? this.picked));
+    this.syncLinkHighlight(isPin || spot ? null : (id ?? this.picked));
     if (changed && this.calls.onHover) {
+      if (spot) {
+        const chats = spot.chats.map((c) => this.tree.get(`chat:${c}`)?.label ?? c);
+        this.calls.onHover({ node: this.tree.get(spot.boxId) ?? this.tree.get(ROOT)!, outgoing: [], incoming: [], shared: { files: spot.files.map((f) => f.path), chats } });
+        return;
+      }
       if (isPin && pinChatId) {
         const chatNode = this.tree.get(`chat:${pinChatId}`) ?? null;
         if (!chatNode) {
@@ -492,14 +524,20 @@ export class HexScene {
     ];
     this.drawLand(land, work);
     this.drawLinks(linksLayer);
+    for (const b of this.boxes) things.append(this.drawBox(b, work));
+    // The other colours say something else about a hexagon, so the chats' own stay away from them
+    const cells = [...things.querySelectorAll<SVGElement>('[data-cell]')];
+    const plan = this.heatmapMode === 'recency' ? chatsOnMap(tree, cells.map((c) => c.dataset.cell!), this.tints) : null;
+    const named = new Set(plan?.chats.map((c) => c.id));
     for (const b of this.boxes) {
-      things.append(this.drawBox(b, work));
-      const pins = pinsByTerritory.get(b.node.id);
+      const pins = pinsByTerritory.get(b.node.id)?.filter((p) => !named.has(p.chatId)); // a bar says it already
       if (pins && pins.length > 0) {
         this.drawTerritoryPins(pinsLayer, b, pins);
       }
     }
     this.cam.replaceChildren(land, linksLayer, things, pinsLayer);
+    this.shared = plan ? drawChats(this.cam, tree, cells, plan).shared : [];
+    this.cam.classList.toggle('hex-has-chats', named.size > 0);
     this.syncLinkHighlight(this.hovered && !this.hovered.startsWith('pin:') ? this.hovered : this.picked);
     this.place();
   }
@@ -596,7 +634,7 @@ export class HexScene {
     const [fill, opacity] = paint(targetNode, this.heatmapMode, this.levelMetrics);
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
     if (hot || working) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
-    const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` });
+    const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`, 'data-cell': n.id });
     const high = 4; // one size and one thickness for everything; what matters more is brighter, not bigger
     const color = opacity >= 0.95 ? fill : `color-mix(in srgb, ${fill} ${Math.round(opacity * 100)}%, var(--bg))`;
     cell.append(...stone(r - 0.8, high, color));
