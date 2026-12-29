@@ -155,25 +155,32 @@ export function HexMap({
   useEffect(() => {
     sceneRef.current?.setHeatmap(heatmapMode, churnById);
   }, [churnById, heatmapMode]);
+  // What was picked elsewhere is gone to once, as soon as it is on the map. The files are read again and again, and that
+  // must not take somebody who has gone on back to it.
+  const goTo = pickedFilePath
+    ? `file:${pickedFilePath}`
+    : pickedPartId
+      ? pickedPartId.startsWith('part:')
+        ? pickedPartId
+        : `part:${pickedPartId}`
+      : pickedChatId
+        ? `chat:${pickedChatId}`
+        : null;
+  const wentTo = useRef<string | null>(null);
   useEffect(() => {
-    if (tree.size === 0) return;
-    if (pickedFilePath) {
-      sceneRef.current?.reveal(`file:${pickedFilePath}`);
-    } else if (pickedPartId) {
-      const partNodeId = pickedPartId.startsWith('part:') ? pickedPartId : `part:${pickedPartId}`;
-      if (tree.has(partNodeId)) {
-        void sceneRef.current?.go(partNodeId);
-      }
-    } else if (pickedChatId) {
-      sceneRef.current?.reveal(`chat:${pickedChatId}`);
-    }
-  }, [pickedChatId, pickedFilePath, pickedPartId, tree]);
+    if (!goTo) wentTo.current = null;
+    if (!goTo || goTo === wentTo.current || !tree.has(goTo)) return;
+    wentTo.current = goTo;
+    if (goTo.startsWith('part:')) void sceneRef.current?.go(goTo);
+    else sceneRef.current?.reveal(goTo);
+  }, [goTo, tree]);
 
+  const resetDone = useRef(resetTick); // a new map starts at the project
   useEffect(() => {
-    if (resetTick > 0 && tree.size > 0) {
-      void sceneRef.current?.go(ROOT);
-    }
-  }, [resetTick, tree]);
+    if (resetTick === resetDone.current) return;
+    resetDone.current = resetTick;
+    void sceneRef.current?.go(ROOT);
+  }, [resetTick]);
 
   // What is inside a file is read when somebody goes into it
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
