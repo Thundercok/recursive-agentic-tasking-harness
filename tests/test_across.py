@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ from rat.config import WakeupConfig
 from rat.desk_chat import own_note
 from rat.home_chat import PROJECTS
 from rat.line import line
-from rat.runtime import ExecutionManager, deliver_subchat_result
+from rat.runtime import ExecutionManager, deliver_subchat_result, session_key
 from rat.session import SessionManager
 from rat.store import SessionTurn, WorkspaceStore
 
@@ -153,6 +155,40 @@ def test_a_chat_in_a_project_opens_smaller_ones_there(w: World, monkeypatch):
     assert children.spent(w.store, w.base, links, w.links()["alpha"]["family"]) == 4000
     copy = Path(w.links()["alpha"]["in"])
     assert children.spent(w.store, copy, subchat.load_links(w.store, copy), w.links()["alpha"]["family"]) == 4000
+
+
+def test_projects_are_worked_on_side_by_side_but_a_folder_by_one_chat_at_a_time(w: World, monkeypatch):
+    for name in ("delta", "epsilon"):
+        w.repos[name] = w._repo(name)
+    now: list[Path] = []
+    seen: list[list[Path]] = []
+
+    def work(folder, cid, prompt):
+        if "big job" in prompt:
+            children.open_children(w.store, folder, cid, ["one: do a part", "two: do a part"], owner=os.getpid())
+        time.sleep(0.15)
+
+    def submit(folder, chat_id, prompt, config=None, **kw):
+        folder, key = Path(folder), session_key(Path(folder), chat_id)
+        w.em._runs[key] = SimpleNamespace(project_dir=folder)
+        now.append(folder)
+        seen.append(list(now))
+
+        def turn():
+            w._submit(folder, chat_id, prompt)
+            now.remove(folder)
+            del w.em._runs[key]
+
+        threading.Thread(target=turn).start()
+
+    w.work = work
+    monkeypatch.setattr(w.em, "submit", submit)
+    w.open("*=small: small job", "alpha=big: big job")
+    w.run()
+    assert max(map(len, seen)) == children.AT_ONCE == 3
+    assert all(len(set(at)) == len(at) for at in seen)  # never two in one folder
+    assert seen[-1] == [w.base] and "5 done" in w.sent[-1][2]  # Projects goes on when all have ended, alone
+    assert sum(f == "Github" for f, _, _ in w.sent) == 1
 
 
 def _jobs(w: World) -> dict[str, dict]:

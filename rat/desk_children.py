@@ -122,10 +122,9 @@ def run_until_done(store: WorkspaceStore, manager: ExecutionManager, folder: Pat
     while True:
         while not manager.event_queue.empty():
             manager.event_queue.get_nowait()  # nobody looks at this process
-        if manager.working_count() == 0:
-            with try_folder(store, folder) as free:  # a web turn or a terminal may be editing here
-                if free:
-                    manager.run_children(folder)
+        with try_folder(store, folder) as free:  # a web turn, a terminal or a chat of this runner may be editing here
+            if free:
+                manager.run_children(folder)
         if manager.working_count() == 0:
             with editing(store, folder) as links:
                 if not _unfinished(store, links):
