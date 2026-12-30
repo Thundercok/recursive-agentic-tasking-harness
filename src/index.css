@@ -335,6 +335,9 @@ button:active:not(:disabled) {
 /* Archived chats lie back in the sky, the map and the list until one points at them or opens them */
 .is-archived { opacity: .34; transition: opacity .2s ease; }
 .is-archived:hover, .is-archived:focus-visible, .is-archived.lit, .is-archived.is-lit { opacity: 1; }
+/* A name without room beside its neighbours, until one points at it */
+.orbit-body.is-tucked:not(.is-lit):not(:hover) text:is(.orbit-label-main, .orbit-label-moon, .orbit-label-about, .orbit-label-age),
+.orbit-file-moon:not(:hover):not(:focus-visible) .orbit-file-moon-label.is-tucked { opacity: 0; }
 .orbit-label-main { text-anchor: middle; font-size: 13px; font-weight: 600; fill: var(--ink); }
 .orbit-label-moon { text-anchor: middle; font-size: 11.5px; font-weight: 600; fill: var(--ink); }
 .orbit-label-about { text-anchor: middle; font-size: 11px; fill: var(--ink-secondary); }

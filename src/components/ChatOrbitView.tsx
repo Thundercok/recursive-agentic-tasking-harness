@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import {
   computeChatOrbitLayout,
+  planetBodyRect,
+  planetLabelRect,
+  rectsOverlap,
   type ChatOrbTone,
   type ChatOrbitInput,
   type ChatPlanet,
@@ -76,6 +79,9 @@ const RING_STEP_STROKE: Record<RingStepState, string> = {
   now: 'var(--ink)',
   attn: 'var(--accent)',
 };
+
+const MINI_MAP_W = 188;
+const MINI_MAP_H = 114;
 
 const RING_LABEL: Record<'active' | 'recent' | 'earlier', string> = {
   active: 'ACTIVE',
@@ -190,12 +196,18 @@ export function ChatOrbitView({
     return { total: chats.length, active, done };
   }, [chats]);
 
-  const layout = useMemo(
-    () => computeChatOrbitLayout(project, filteredChats, size.width, size.height, room),
-    [filteredChats, project, room, size.height, size.width]
-  );
-
   const miniMap = useMemo(() => buildCornerMiniMapLayout(graph, 188, 86), [graph]);
+  // On a narrow screen it would lie on the chats, and the Files button is right above
+  const showMiniMap = !dimmed && size.width >= 768 && miniMap.territories.length > 0;
+
+  const layout = useMemo(
+    () =>
+      computeChatOrbitLayout(project, filteredChats, size.width, size.height, {
+        ...room,
+        corner: showMiniMap ? { width: MINI_MAP_W, height: MINI_MAP_H + 14 } : undefined,
+      }),
+    [filteredChats, project, room, showMiniMap, size.height, size.width]
+  );
 
   const { core } = layout;
   const textX = layout.width - room.right - 26;
@@ -252,7 +264,7 @@ export function ChatOrbitView({
         {/* Orbital arcs with quiet astronomical labels */}
         <g aria-hidden="true">
           {layout.arcs.map((arc) => {
-            const labelY = Math.max(room.top + 58, 72);
+            const labelY = room.top + 22; // above the highest chat
             const lx = core.cx - Math.sqrt(Math.max(0, arc.radius * arc.radius - (core.cy - labelY) ** 2));
             return (
               <g key={arc.id}>
@@ -295,11 +307,13 @@ export function ChatOrbitView({
               {line}
             </text>
           ))}
-          <text x={textX} y={titleY + core.titleLines.length * titleLineH + 10} className="orbit-sun-about">
-            {core.statsLine}
-          </text>
+          {core.statsLines.map((line, i) => (
+            <text key={line} x={textX} y={titleY + core.titleLines.length * titleLineH + 10 + i * 16} className="orbit-sun-about">
+              {line}
+            </text>
+          ))}
           {onOpenFiles && (
-            <text x={textX} y={titleY + core.titleLines.length * titleLineH + 34} className="orbit-sun-meta">
+            <text x={textX} y={titleY + core.titleLines.length * titleLineH + 18 + core.statsLines.length * 16} className="orbit-sun-meta">
               Open Files map →
             </text>
           )}
@@ -327,7 +341,7 @@ export function ChatOrbitView({
             <g
               key={p.node.id}
               transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              className={`orbit-body${isDim ? ' is-dim' : ''}${liesBack(p.pastKey, p.node.status) ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}`}
+              className={`orbit-body${isDim ? ' is-dim' : ''}${liesBack(p.pastKey, p.node.status) ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}${p.labelTucked ? ' is-tucked' : ''}`}
               role="button"
               tabIndex={0}
               data-testid={`chat-planet-${p.node.id}`}
@@ -572,6 +586,15 @@ export function ChatOrbitView({
                 const hexFill = `color-mix(in srgb, var(--accent) ${heatPct}%, var(--bg-subtle))`;
                 const onRight = Math.cos(a) >= 0;
                 const labelX = onRight ? 13 : -13;
+                // The card of the chat one points at lists its files; elsewhere a name needs free room
+                const at = { x: activePlanet.x + mx + labelX, y: activePlanet.y + my };
+                const nameW = Math.min(14, moon.label.length) * 5.6;
+                const nameRect = { left: onRight ? at.x : at.x - nameW, right: onRight ? at.x + nameW : at.x, top: at.y - 6, bottom: at.y + 6 };
+                const named =
+                  !hovered &&
+                  !layout.planets.some(
+                    (p) => p !== activePlanet && (rectsOverlap(nameRect, planetBodyRect(p), 2) || (!p.labelTucked && rectsOverlap(nameRect, planetLabelRect(p), 2)))
+                  );
                 const jumpToFile = () => {
                   if (moon.filePath && onOpenFile) onOpenFile(moon.filePath, moon.partId);
                   else if (moon.partId && onOpenTerritory) onOpenTerritory(moon.partId);
@@ -622,7 +645,7 @@ export function ChatOrbitView({
                         x={labelX}
                         y={3.5}
                         textAnchor={onRight ? 'start' : 'end'}
-                        className="orbit-file-moon-label"
+                        className={`orbit-file-moon-label${named ? '' : ' is-tucked'}`}
                       >
                         {truncateLabel(moon.label, 14)}
                       </text>
@@ -665,10 +688,10 @@ export function ChatOrbitView({
       )}
 
       {/* Compact Live Corner Mini-Map (~188x114px, bottom-left) mirroring HexMap's real territories with hover/active labels */}
-      {!dimmed && miniMap.territories.length > 0 && (
+      {showMiniMap && (
         <div
           data-testid="chat-orbit-minimap"
-          style={{ left: room.left, bottom: room.bottom + 14, width: 188, height: 114 }}
+          style={{ left: room.left, bottom: room.bottom + 14, width: MINI_MAP_W, height: MINI_MAP_H }}
           className="absolute z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/88 shadow-xl backdrop-blur-md"
         >
           <div className="flex h-[26px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/70 px-2.5">
