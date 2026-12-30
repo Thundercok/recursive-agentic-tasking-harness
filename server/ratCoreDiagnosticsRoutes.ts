@@ -1056,6 +1056,8 @@ export function registerRatCoreDiagnosticsRoutes(
   });
 
   // Server-side metadata for Desk chat titles, pinned chats, pinned plates, and hidden plates.
+  let metaWrites: Promise<void> = Promise.resolve();
+
   app.get('/api/rat/chat/meta', async (_req, res) => {
     const script = [
       'import json',
@@ -1108,7 +1110,10 @@ export function registerRatCoreDiagnosticsRoutes(
       'atomic_write_json(p, cur)',
       'print(json.dumps({"ok": True, **cur}))',
     ].join('\n');
-    const result = await runRatCorePython(script, body, 6000);
+    // One write at a time: each is a read-modify-write of desk_meta.json in its own process, and two at once lost one
+    const write = metaWrites.then(() => runRatCorePython(script, body, 6000));
+    metaWrites = write.then(() => undefined, () => undefined);
+    const result = await write;
     if (!result.ok) {
       res.status(503).json({ ok: false, error: result.reason });
       return;

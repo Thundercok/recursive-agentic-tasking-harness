@@ -124,7 +124,8 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           setEnabledToolIds(resolved.enabledToolIds);
           setSyncState('synced');
         } else {
-          if (source === 'merge-browser') {
+          // After a fresh start the browser's copy is filtered too: what is on screen came from it before the filter
+          if (source === 'merge-browser' || (data.freshSince ?? 0) > 0) {
             // State changes trigger the debounced save as well; skip it, the push below covers it.
             skipNextRemoteSaveRef.current = true;
             setWorkspace(extractSnapshotFromBundle(resolved));

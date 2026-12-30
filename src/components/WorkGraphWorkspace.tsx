@@ -1998,6 +1998,8 @@ export function WorkGraphWorkspace({
   // Global keyboard shortcuts: Cmd/Ctrl+K quick jump, Cmd/Ctrl+1/2/3 view switching, Cmd/Ctrl+/ shortcuts, Escape, Cmd/Ctrl+Z undo/redo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Handled already, such as Esc closing the composer's @ or / list: closing the open chat too was one key, two acts
+      if (e.defaultPrevented || e.isComposing) return;
       const target = e.target as HTMLElement | null;
       const inInput =
         target?.tagName === 'TEXTAREA' ||
@@ -2072,7 +2074,7 @@ export function WorkGraphWorkspace({
         return;
       }
 
-      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN') {
+      if (!inInput && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN') { // in text, ⌥N types ñ
         e.preventDefault();
         handleUntangleGraphRef.current();
         return;
@@ -4537,7 +4539,7 @@ export function WorkGraphWorkspace({
         // The server renames the chat it is named; it used to rename the active chat of its own folder instead.
         if (!focusedNode.source && !focusedNode.isCollapsedStack) {
           try {
-            await apiFetch('/api/rat/cli-action', {
+            const res = await apiFetch('/api/rat/cli-action', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -4547,6 +4549,13 @@ export function WorkGraphWorkspace({
                 chatId: focusedNode.id,
               }),
             });
+            const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+            if (!res.ok || data.ok === false) {
+              const why = data.error || `HTTP ${res.status}`;
+              appendCliLog(rawInput, `Renamed here only: RAT kept the old name (${why})`, JSON.stringify(data, null, 2), false);
+              showToast(`Renamed here only: ${why}`);
+              return;
+            }
           } catch {
             // Local rename already committed
           }
