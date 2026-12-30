@@ -38,6 +38,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/turn_flow.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
+| `RAT_JOB` |  | `rat/across.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` |  | `rat/ui/text.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |

@@ -293,3 +293,24 @@ def test_the_run_command_says_what_comes_next(w: World, monkeypatch, capsys):
     assert "'<short name>: <command>'" in capsys.readouterr().err
     assert across.main(["run", "--", "nothing: true", "beta"]) == 0
     assert "There is nothing to merge." in capsys.readouterr().out
+
+
+def test_what_waits_for_a_yes_is_named_with_its_command_until_it_is_merged(w: World, monkeypatch):
+    monkeypatch.setattr(jobs, "OWNER_PID", 1)
+    across.run_in_projects(w.store, w.base, TOP, [FORMAT, "alpha", "beta"])
+    with jobs.for_chat(w.store.cfg.state_dir, w.base, TOP):
+        assert "yes to be merged: alpha, beta. If their message says yes, run `" in across.reminder(w.store, w.base)
+        git(w.repos["alpha"], "merge", "-q", next(k["branch"] for n, k in w.links().items() if n == "alpha"))  # by hand
+        assert "to be merged: beta." in across.reminder(w.store, w.base)
+        w.user_writes()
+        assert across.merge(w.store, w.base, TOP) == ["alpha: nothing to change", "beta: merged into main"]
+        assert "to be merged" not in across.reminder(w.store, w.base)
+    assert all(git(w.repos[n], "worktree", "list").count("\n") == 0 for n in ("alpha", "beta"))
+
+
+def test_a_copy_that_was_merged_by_hand_is_taken_away_with_the_next_request(w: World):
+    across.run_in_projects(w.store, w.base, TOP, [FORMAT, "alpha"])
+    git(w.repos["alpha"], "merge", "-q", w.links()["alpha"]["branch"])
+    w.user_writes()
+    w.open("beta=x: y")
+    assert git(w.repos["alpha"], "worktree", "list").count("\n") == 0 and git(w.repos["alpha"], "branch", "--format=%(refname:short)") == "main"

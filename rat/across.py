@@ -102,13 +102,15 @@ def _jobs(folder: Path, words: Sequence[str]) -> dict[str, str]:
 
 
 def tidy(links: Links) -> None:
-    """Take away the copies of chats that were stopped or failed and left nothing in them."""
+    """Take away the copies that hold nothing the project does not have: of chats that were stopped or failed, and of work
+    that was merged by hand."""
     for link in links.values():
         copy = Path(link.get("in") or "")
-        if not link.get("in") or not link.get("told") or link.get("merged") or link["status"] not in ("cancelled", "failed", "skipped"):
+        if not link.get("in") or not link.get("told") or link.get("merged"):
             continue
         if copy.is_dir() and not _run_git(copy, "status", "--porcelain").stdout.strip() and not _ahead(link):
             cleanup_worktree(TaskWorktree(Path(link["repo"]), copy, link["branch"]))
+            link["merged"] = True
 
 
 def open_in_projects(store: WorkspaceStore, folder: Path, parent_id: str, words: Sequence[str], owner: int) -> tuple[list[str], dict[str, str]]:
@@ -333,7 +335,17 @@ def reminder(store: WorkspaceStore, folder: Path) -> str:
     me = f"{shlex.quote(sys.executable)} -m rat.across"
     return ("[PROJECTS] Do not edit files inside the projects from this chat, however small the change, also when an earlier try failed. "
             f"One command that does the same in each project: `{me} run -- '<short name>: <command>' [<project> ...]`. Other work a project "
-            f"can do by itself: `{me} open -- '<project>=<short name>: <job>'` ('*' for all projects), then end your turn.")
+            f"can do by itself: `{me} open -- '<project>=<short name>: <job>'` ('*' for all projects), then end your turn."
+            + _to_merge(store, folder, me))
+
+
+def _to_merge(store: WorkspaceStore, folder: Path, me: str) -> str:
+    """Names what waits for the user's yes, with the command for it: an agent that merges by hand skips the checks."""
+    links = [k for k in subchat.load_links(store, folder.resolve()).values() if k.get("in") and k.get("told")]
+    last = max(links, key=lambda k: float(k.get("created") or 0), default={}).get("family")
+    names = [Path(k["repo"]).name for k in links if k["family"] == last and k.get("changed") and not k.get("merged") and _ahead(k)]
+    return (f" Waiting for the user's yes to be merged: {', '.join(names)}. If their message says yes, run `{me} merge`, never git merge "
+            "by hand; it checks each project, merges and tidies up." if names else "")
 
 
 def edited_from_above(folder: Path, edits: Sequence[str]) -> list[str]:
