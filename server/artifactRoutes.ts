@@ -15,8 +15,26 @@ import {
 } from '../src/engine/docxIntegrity.ts';
 import { extractCodeOutlineAndDocstring, type FieldNoteCommit, type FieldNoteKind, type FieldNoteOutlineItem } from '../src/engine/fieldNotes.ts';
 import { ROOT_DIR, ratStateDir } from './env.ts';
+import { venvPython } from './ratCoreExecutors.ts';
 
 const execFileAsync = promisify(execFile);
+
+/** The Python the rat bridge runs (RAT_PYTHON_BIN, else the checkout's .venv), so a renderer installed with rat is found. */
+export function previewPython(env: NodeJS.ProcessEnv = process.env, root: string = ROOT_DIR): string {
+  return env.RAT_PYTHON_BIN?.trim() || venvPython(root) || 'python3';
+}
+
+/** Run a preview script with `previewPython()`, and with python3 when that one cannot be started. */
+async function runPreviewPython(args: string[], opts: { timeout: number; maxBuffer: number }) {
+  const bin = previewPython();
+  try {
+    return await execFileAsync(bin, args, opts);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (bin === 'python3' || (code !== 'ENOENT' && code !== 'EACCES')) throw err;
+    return await execFileAsync('python3', args, opts);
+  }
+}
 
 const MAX_PREVIEW_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_BYTES = 512 * 1024;
@@ -336,7 +354,7 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
       texts,
     };
   }
-  const { stdout } = await execFileAsync('python3', ['-I', '-c', DOCX_EXTRACT_PY, resolvedPath], {
+  const { stdout } = await runPreviewPython(['-I', '-c', DOCX_EXTRACT_PY, resolvedPath], {
     timeout: 12_000,
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -447,7 +465,7 @@ export function registerArtifactRoutes(
       }
 
       if (ext === 'pdf') {
-        const { stdout } = await execFileAsync('python3', ['-I', '-c', PDF_PREVIEW_PY, resolvedPath, String(pageNum)], {
+        const { stdout } = await runPreviewPython(['-I', '-c', PDF_PREVIEW_PY, resolvedPath, String(pageNum)], {
           timeout: 12_000,
           maxBuffer: 12 * 1024 * 1024,
         });
