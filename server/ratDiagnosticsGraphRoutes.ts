@@ -1,7 +1,7 @@
 import type { Express, Response } from 'express';
 import { MODEL } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
-import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
+import { deskRoute, type createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { getRatReadCache } from './ratReadCache.ts';
 
 const BOARD_TTL_MS = 2000;
@@ -19,24 +19,7 @@ export function registerRatDiagnosticsGraphRoutes(
   app.get('/api/rat/board', async (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project.slice(0, 1024) : '';
     const archived = req.query.archived !== '0' && req.query.archived !== 'false';
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.board import board, find_project',
-      'from rat.config import load_config',
-      'from rat.store import WorkspaceStore',
-      'inp = json.loads(sys.stdin.read() or "{}")',
-      'wanted = str(inp.get("project") or "")',
-      'inc_arch = bool(inp.get("archived"))',
-      'store = WorkspaceStore(load_config())',
-      'state = store.load_state()',
-      'found = find_project(state, wanted, Path("."), allow_archived_slugs=inc_arch, store=store if inc_arch else None)',
-      'if found is None:',
-      '    print(json.dumps({"available": False, "reason": f"RAT has not worked in a project named {wanted!r}.",',
-      '                      "project": wanted, "sessions": [], "couplings": []}, ensure_ascii=False))',
-      'else:',
-      '    print(json.dumps(board(store, found, state, include_archived=inc_arch), ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('graph.get_rat_board');
     const payload = await cache.getOrLoad(
       `board:${archived ? 1 : 0}:${project}`,
       BOARD_TTL_MS,
@@ -58,17 +41,7 @@ export function registerRatDiagnosticsGraphRoutes(
     const archived = req.query.archived !== '0' && req.query.archived !== 'false';
     // How many repos' boards to send along, so that the first screen needs one request
     const boards = Math.max(0, Math.min(20, Number.parseInt(String(req.query.boards ?? '0'), 10) || 0));
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.config import load_config',
-      'from rat.line import line_with_boards',
-      'from rat.store import WorkspaceStore',
-      'inp = json.loads(sys.stdin.read() or "{}")',
-      'store = WorkspaceStore(load_config())',
-      'state = store.load_state()',
-      'print(json.dumps(line_with_boards(store, state, Path("."), archived=bool(inp.get("archived")), boards=int(inp.get("boards") or 0)), ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('graph.get_rat_line');
     const payload = await cache.getOrLoad(
       `line:${archived ? 1 : 0}:${boards}`,
       LINE_TTL_MS,
@@ -92,17 +65,7 @@ export function registerRatDiagnosticsGraphRoutes(
       return;
     }
     cache.invalidateAll();
-    const script = [
-      'import json, sys',
-      'from rat.board import add_project',
-      'from rat.config import load_config',
-      'from rat.store import WorkspaceStore',
-      'try:',
-      '    out = {"ok": True, "project": add_project(WorkspaceStore(load_config()), json.loads(sys.stdin.read())["path"])}',
-      'except ValueError as exc:',
-      '    out = {"ok": False, "error": str(exc)}',
-      'print(json.dumps(out, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('graph.post_rat_projects');
     const result = await runRatCorePython(script, { path: folder }, 8000);
     cache.invalidateAll();
     if (!result.ok) {
@@ -117,27 +80,12 @@ export function registerRatDiagnosticsGraphRoutes(
   // A read that failed is an error: the page keeps its map and tries again, and does not take it for a folder without files.
   const repoGraph = async (
     res: Response,
-    call: string,
+    route: 'graph.repo_graph' | 'graph.repo_graph_file' | 'graph.repo_graph_explain',
     input: Record<string, string>,
     timeoutMs: number,
     cacheKey?: string
   ) => {
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat import repo_graph as g',
-      'from rat.board import find_project',
-      'from rat.config import load_config',
-      'from rat.store import WorkspaceStore',
-      'inp = json.loads(sys.stdin.read())',
-      'store = WorkspaceStore(load_config())',
-      'root = find_project(store.load_state(), inp["project"], Path("."), allow_archived_slugs=True, store=store)',
-      'if root is None or not root.is_dir():',
-      '    print(json.dumps({"available": False, "reason": "RAT does not know this folder."}))',
-      '    raise SystemExit(0)',
-      `out = ${call}`,
-      'print(json.dumps(out, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute(route);
 
     if (cacheKey) {
       const outcome = await cache.getOrLoad(
@@ -170,7 +118,7 @@ export function registerRatDiagnosticsGraphRoutes(
     }
     await repoGraph(
       res,
-      file ? '{"available": True, "inside": g.inside_file(root, inp["file"])}' : 'g.repo_graph(store, root)',
+      file ? 'graph.repo_graph_file' : 'graph.repo_graph',
       { project, file },
       15000,
       `repo-graph:${project}:${file}`
@@ -186,32 +134,14 @@ export function registerRatDiagnosticsGraphRoutes(
       return;
     }
     cache.invalidateAll();
-    const call = '{"available": bool(g.explain(store, root, inp["language"], g.ask_cheap(__import__("rat.engine", fromlist=["WakeupEngine"]).WakeupEngine(store.cfg, store))))}';
-    await repoGraph(res, call, { project, language }, 120000);
+    await repoGraph(res, 'graph.repo_graph_explain', { project, language }, 120000);
     cache.invalidateAll();
   });
 
   // Zero-token per-repository Project Map (subsystems, git commits, RAT + Claude chats).
   app.get('/api/rat/project-map', async (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.board import find_project',
-      'from rat.config import load_config',
-      'from rat.project_map import build_project_map',
-      'from rat.store import WorkspaceStore',
-      'inp = json.loads(sys.stdin.read() or "{}")',
-      'wanted = str(inp.get("project") or "")',
-      'cfg = load_config()',
-      'store = WorkspaceStore(cfg)',
-      'state = store.load_state()',
-      'found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=store)',
-      'if found is None or not found.is_dir():',
-      '    print(json.dumps({"available": False, "reason": f"Repository not found for {wanted!r}.", "subsystems": []}))',
-      'else:',
-      '    print(json.dumps(build_project_map(found, cfg=cfg, store=store, state=state), ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('graph.get_rat_project_map');
     const result = await runRatCorePython(script, { project }, 10000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, subsystems: [] });
@@ -223,24 +153,7 @@ export function registerRatDiagnosticsGraphRoutes(
   // Zero-token capability-level dependency graph (real AST import edges + diff-tied chats).
   app.get('/api/rat/capability-graph', async (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.board import find_project',
-      'from rat.config import load_config',
-      'from rat.project_map import build_capability_graph',
-      'from rat.store import WorkspaceStore',
-      'inp = json.loads(sys.stdin.read() or "{}")',
-      'wanted = str(inp.get("project") or "")',
-      'cfg = load_config()',
-      'store = WorkspaceStore(cfg)',
-      'state = store.load_state()',
-      'found = find_project(state, wanted, Path("."), allow_archived_slugs=True, store=store)',
-      'if found is None or not found.is_dir():',
-      '    print(json.dumps({"available": False, "reason": f"Repository not found for {wanted!r}.", "nodes": [], "edges": []}))',
-      'else:',
-      '    print(json.dumps(build_capability_graph(found, cfg=cfg, store=store, state=state), ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('graph.get_rat_capability_graph');
     const result = await runRatCorePython(script, { project }, 10000);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, nodes: [], edges: [] });
@@ -334,24 +247,7 @@ export function registerRatDiagnosticsGraphRoutes(
       ].join('\n');
     }
 
-    const saveScript = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.board import find_project',
-      'from rat.config import load_config',
-      'from rat.project_map import save_cached_brief',
-      'from rat.store import WorkspaceStore',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'cfg = load_config()',
-      'store = WorkspaceStore(cfg)',
-      'state = store.load_state()',
-      'found = find_project(state, str(p["project"]), Path("."), allow_archived_slugs=True, store=store)',
-      'if found is None or not found.is_dir():',
-      '    print(json.dumps({"ok": False, "error": "Repository not found"}))',
-      'else:',
-      '    saved = save_cached_brief(cfg.state_dir, found, str(p["subsystemId"]), str(p["brief"]), str(p.get("head") or ""))',
-      '    print(json.dumps({"ok": True, **saved}, ensure_ascii=False))',
-    ].join('\n');
+    const saveScript = deskRoute('graph.post_rat_project_map_brief_save');
 
     const savedRes = await runRatCorePython(
       saveScript,
@@ -494,24 +390,7 @@ export function registerRatDiagnosticsGraphRoutes(
       }));
     }
 
-    const saveScript = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.board import find_project',
-      'from rat.config import load_config',
-      'from rat.project_map import save_cached_groups',
-      'from rat.store import WorkspaceStore',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'cfg = load_config()',
-      'store = WorkspaceStore(cfg)',
-      'state = store.load_state()',
-      'found = find_project(state, str(p["project"]), Path("."), allow_archived_slugs=True, store=store)',
-      'if found is None or not found.is_dir():',
-      '    print(json.dumps({"ok": False, "error": "Repository not found"}))',
-      'else:',
-      '    saved = save_cached_groups(cfg.state_dir, found, list(p["groups"]), str(p.get("head") or ""))',
-      '    print(json.dumps({"ok": True, **saved}, ensure_ascii=False))',
-    ].join('\n');
+    const saveScript = deskRoute('graph.post_rat_project_map_group_save');
 
     const savedRes = await runRatCorePython(saveScript, { project, groups, head }, 6000);
     cache.invalidateAll();

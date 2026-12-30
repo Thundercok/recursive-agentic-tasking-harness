@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def _server_routes() -> set[str]:
     out: set[str] = set()
     for ts in (ROOT / "server").glob("*.ts"):
-        out.update(re.findall(r"deskRoute\('([\w.]+)'\)", ts.read_text(encoding="utf-8")))
+        text = ts.read_text(encoding="utf-8")
+        out.update(re.findall(r"'((?:%s)\.\w+)'" % "|".join(desk.MODULES), text))
     return out
 
 
