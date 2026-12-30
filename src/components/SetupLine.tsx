@@ -12,7 +12,7 @@ interface SetupLineProps {
 }
 
 function Part({ onClick, title, testId, children }: { onClick?: () => void; title: string; testId: string; children: ReactNode }) {
-  const look = 'min-w-0 truncate rounded-[6px] py-0.5';
+  const look = 'min-w-0 truncate rounded-[5px] py-0.5 text-[11px]';
   if (!onClick) return <span data-testid={testId} title={title} className={look}>{children}</span>;
   return (
     <button
@@ -20,7 +20,7 @@ function Part({ onClick, title, testId, children }: { onClick?: () => void; titl
       data-testid={testId}
       title={title}
       onClick={onClick}
-      className={`${look} border border-[var(--border)] px-2 hover:border-[var(--ink-secondary)] cursor-pointer`}
+      className={`${look} border border-[var(--border)]/75 bg-[var(--bg-subtle)]/55 px-1.5 hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] transition-colors cursor-pointer`}
     >
       {children}
     </button>
@@ -32,12 +32,12 @@ export function SetupLine({ setup, onNextMode, onChange, onPickModel }: SetupLin
   if (!setup) return null;
   const text = describeSetup(onPickModel ? { ...setup, model: null } : setup); // the model has its own button then
   return (
-    <div data-testid="setup-line" className="mt-2 flex items-center gap-3 text-[12px] text-[var(--ink-secondary)]">
+    <div data-testid="setup-line" className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--muted)]">
       <Part onClick={onNextMode} testId="setup-mode" title={onNextMode ? 'Next mode' : 'This chat’s mode'}>
-        <span className="font-semibold" style={{ color: text.readOnly ? 'var(--ok)' : 'var(--accent)' }}>
+        <span className="font-medium" style={{ color: text.readOnly ? 'var(--ok)' : 'var(--accent)' }}>
           {text.mode}
         </span>{' '}
-        <span className="text-[var(--muted)]">{text.allows}</span>
+        <span className="hidden sm:inline text-[var(--muted)]">· {text.allows}</span>
       </Part>
       <Part onClick={onChange} testId="setup-agent" title={onChange ? 'Change agent, model or effort' : 'This chat’s agent'}>
         {text.agent}

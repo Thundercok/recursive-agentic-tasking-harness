@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye } from 'lucide-react';
+import { BookOpen, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
@@ -31,6 +31,8 @@ interface HexMapProps {
   onOpenChat?: (chatId: string, pastKey?: string) => void;
   /** Opens a file directly in the slide-over Artifact Viewer. */
   onPreviewFile?: (filePath: string) => void;
+  /** Opens a Field Note wiki entry for a focused territory or file without blocking normal HexMap navigation. */
+  onReadNode?: (node: HexNode) => void;
   /** A click on the staff over a file that several chats change. */
   onResolveConflict?: (filePath: string, chatIds: string[]) => void;
   /** Whether there is a map to show: a folder without files has none. */
@@ -55,6 +57,7 @@ export function HexMap({
   onPick,
   onOpenChat,
   onPreviewFile,
+  onReadNode,
   onResolveConflict,
   onReady,
 }: HexMapProps) {
@@ -328,21 +331,34 @@ export function HexMap({
         </div>
       ) : null}
 
-      {/* Preview button when focused inside a specific file */}
-      {file && onPreviewFile && (
+      {/* Quiet Field Note / Preview pills when focused inside a territory or specific file */}
+      {(file || (deep && path[path.length - 1]?.kind === 'part')) && (onPreviewFile || onReadNode) && (
         <div
           style={{ left: room.left, top: room.top + 118 }}
-          className="absolute z-20"
+          className="absolute z-20 flex items-center gap-1.5"
         >
-          <button
-            type="button"
-            data-testid="hex-preview-focused-file-btn"
-            onClick={() => onPreviewFile(file)}
-            className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
-          >
-            <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Preview {file.slice(file.lastIndexOf('/') + 1)}</span>
-          </button>
+          {onReadNode && path[path.length - 1] && (
+            <button
+              type="button"
+              data-testid="hex-read-focused-node-btn"
+              onClick={() => onReadNode(path[path.length - 1])}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Read {path[path.length - 1].label}</span>
+            </button>
+          )}
+          {file && onPreviewFile && (
+            <button
+              type="button"
+              data-testid="hex-preview-focused-file-btn"
+              onClick={() => onPreviewFile(file)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Preview {file.slice(file.lastIndexOf('/') + 1)}</span>
+            </button>
+          )}
         </div>
       )}
 

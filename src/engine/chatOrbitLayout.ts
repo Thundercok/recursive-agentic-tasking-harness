@@ -18,13 +18,15 @@ export interface ChatOrbitInput {
   pastKey?: string;
 }
 
+export type ChatOrbRing = 'now' | 'today' | 'recent' | 'dormant';
+
 export interface ChatPlanet {
   node: WorkNode;
   pastKey?: string;
   title: string;
   tone: ChatOrbTone;
   statusText: string;
-  ring: 'active' | 'recent' | 'earlier' | 'moon';
+  ring: ChatOrbRing | 'moon';
   parentChatId: string | null;
   fileCount: number;
   artifactCount: number;
@@ -32,6 +34,15 @@ export interface ChatPlanet {
   loop: Array<'ok' | 'bad' | 'now'>;
   /** Logged tokens across turns (0 when unlogged). */
   totalTokens: number;
+  /** Rough estimated cost in USD when tokens are logged. */
+  estimatedCostUsd: number;
+  /** Combined real chat mass (turns, files, rounds, artifacts, tokens) for radius scaling. */
+  massScore: number;
+  /** Unit vector pointing from planet center toward the right-side Core Sun for directional lighting. */
+  sunDirX: number;
+  sunDirY: number;
+  /** Atmospheric depth attenuation: inner orbits are crispest, outer/dormant orbits soften gently. */
+  depthOpacity: number;
   /** Shared files currently edited by 2+ active chats. */
   conflictFiles: string[];
   x: number;
@@ -70,7 +81,7 @@ export interface ChatOrbitLayout {
   width: number;
   height: number;
   core: { cx: number; cy: number; r: number; edgeX: number; titleLines: string[]; statsLine: string };
-  arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier' }>;
+  arcs: Array<{ id: string; radius: number; kind: ChatOrbRing; empty: boolean }>;
   planets: ChatPlanet[];
   links: ChatOrbitLink[];
   conflicts: SharedFileConflict[];
@@ -109,6 +120,19 @@ export function chatArtifactCount(n: WorkNode): number {
 
 function tokensOf(n: WorkNode): number {
   return (n.rawLog ?? []).reduce((sum, e) => sum + (typeof e.tokens === 'number' && e.tokens > 0 ? e.tokens : 0), 0);
+}
+
+/** Combined real chat mass from turns, touched files, artifacts, rounds, and logged tokens. */
+function chatMassScore(n: WorkNode, artifactCount: number, round: number, totalTokens: number): number {
+  const turns = (n.rawLog ?? []).length;
+  const files = (n.files ?? []).length;
+  const raw =
+    turns * 1.1 +
+    files * 2.1 +
+    artifactCount * 1.2 +
+    Math.max(0, round - 1) * 3.4 +
+    Math.min(8, totalTokens / 12_000);
+  return Number(raw.toFixed(2));
 }
 
 function loopInfo(n: WorkNode): { loop: Array<'ok' | 'bad' | 'now'>; round: number } {
@@ -229,9 +253,9 @@ export function computeChatOrbitLayout(
     else if (node.status === 'needs_you' || node.status === 'red') needsYou++;
     else if (node.status === 'done' || node.status === 'proven') done++;
   }
+  const activeCount = running + needsYou;
   const bits: string[] = [];
-  if (running > 0) bits.push(`${running} running`);
-  if (needsYou > 0) bits.push(`${needsYou} needs you`);
+  if (activeCount > 0) bits.push(`${activeCount} active`);
   if (done > 0) bits.push(`${done} done`);
   const statsLine =
     chats.length === 0
@@ -365,42 +389,73 @@ export function computeChatOrbitLayout(
   const sortChats = (list: ChatOrbitInput[]) =>
     [...list].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo || a.node.id.localeCompare(b.node.id));
 
-  const active = sortChats(rootChats.filter((c) => rank(c) <= 1));
+  const nowBucket = sortChats(rootChats.filter((c) => rank(c) <= 1));
   const rest = sortChats(rootChats.filter((c) => rank(c) > 1));
-  const recent = rest.filter((c) => !c.pastKey && c.node.updatedMinutesAgo < 24 * 60).slice(0, 6);
-  const recentIds = new Set(recent.map((c) => c.node.id));
-  const earlier = rest.filter((c) => !recentIds.has(c.node.id)).slice(0, 8);
+  const todayBucket = rest.filter((c) => !c.pastKey && c.node.updatedMinutesAgo < 24 * 60).slice(0, 6);
+  const todayIds = new Set(todayBucket.map((c) => c.node.id));
+  const recentBucket = rest
+    .filter((c) => !todayIds.has(c.node.id) && !c.pastKey && c.node.updatedMinutesAgo < 7 * 24 * 60)
+    .slice(0, 6);
+  const recentIds = new Set(recentBucket.map((c) => c.node.id));
+  const dormantBucket = rest
+    .filter((c) => !todayIds.has(c.node.id) && !recentIds.has(c.node.id))
+    .slice(0, 8);
 
-  const buckets: Array<{ kind: 'active' | 'recent' | 'earlier'; items: ChatOrbitInput[] }> = [];
-  if (active.length > 0) buckets.push({ kind: 'active', items: active });
-  if (recent.length > 0) buckets.push({ kind: 'recent', items: recent });
-  if (earlier.length > 0) buckets.push({ kind: 'earlier', items: earlier });
+  const buckets: Array<{ kind: ChatOrbRing; items: ChatOrbitInput[] }> = [
+    { kind: 'now', items: nowBucket },
+    { kind: 'today', items: todayBucket },
+    { kind: 'recent', items: recentBucket },
+    { kind: 'dormant', items: dormantBucket },
+  ];
 
-  const rightStart = edgeX - Math.max(115, Math.min(168, (edgeX - safeLeft) * 0.2));
-  const leftEnd = safeLeft + 44;
+  const rightStart = edgeX - Math.max(106, Math.min(156, (edgeX - safeLeft) * 0.19));
+  const leftEnd = safeLeft + 34;
   const spanX = Math.max(240, rightStart - leftEnd);
 
   const arcs: ChatOrbitLayout['arcs'] = [];
   const planets: ChatPlanet[] = [];
 
+  const DEPTH_BY_RING: Record<ChatPlanet['ring'], number> = {
+    now: 1.0,
+    today: 0.9,
+    recent: 0.78,
+    dormant: 0.62,
+    moon: 0.92,
+  };
+
   const estimateRadius = (c: ChatOrbitInput, ring: ChatPlanet['ring'], moonDepth = 0): number => {
     const tone = chatOrbTone(c.node);
     const artifactCount = chatArtifactCount(c.node);
+    const { round } = loopInfo(c.node);
+    const totalTokens = tokensOf(c.node);
+    const massScore = chatMassScore(c.node, artifactCount, round, totalTokens);
     const baseR =
       ring === 'moon'
         ? moonDepth >= 2
           ? 8.5
           : 10.5
         : tone === 'live'
-          ? 16.5
+          ? 15.5
           : tone === 'attn' || tone === 'bad'
-            ? 15.5
-            : 13;
+            ? 14.5
+            : ring === 'dormant'
+              ? 11
+              : 12.5;
     const growth =
       ring === 'moon'
-        ? Math.min(5.5, Math.sqrt(artifactCount) * 2.1)
-        : Math.min(11.5, Math.sqrt(artifactCount) * 4.0);
+        ? Math.min(5.5, Math.sqrt(massScore) * 1.45)
+        : Math.min(12.5, Math.sqrt(massScore) * 2.55);
     return Math.min(28, Number((baseR + growth).toFixed(1)));
+  };
+
+  const sunVector = (x: number, y: number): { sunDirX: number; sunDirY: number } => {
+    const dx = coreCx - x;
+    const dy = coreCy - y;
+    const dist = Math.hypot(dx, dy) || 1;
+    return {
+      sunDirX: Number((dx / dist).toFixed(3)),
+      sunDirY: Number((dy / dist).toFixed(3)),
+    };
   };
 
   const buildPlanet = (
@@ -410,7 +465,8 @@ export function computeChatOrbitLayout(
     ring: ChatPlanet['ring'],
     orbitRadius: number,
     moonDepth = 0,
-    labelPlacement: LabelPlacement = 'bottom'
+    labelPlacement: LabelPlacement = 'bottom',
+    parentDepth = 1
   ): ChatPlanet => {
     const tone = chatOrbTone(c.node);
     const { loop, round } = loopInfo(c.node);
@@ -422,6 +478,13 @@ export function computeChatOrbitLayout(
     const ringExtentX = Number((rxBase * ringMult).toFixed(1));
     const ringExtentY = Number(Math.max(r, rxBase * 0.44 * ringMult).toFixed(1));
     const totalTokens = tokensOf(c.node);
+    const estimatedCostUsd = totalTokens > 0 ? Number(((totalTokens / 1_000_000) * 5.0).toFixed(2)) : 0;
+    const massScore = chatMassScore(c.node, artifactCount, round, totalTokens);
+    const { sunDirX, sunDirY } = sunVector(x, y);
+    const depthOpacity =
+      ring === 'moon'
+        ? Number(Math.max(0.58, parentDepth - 0.06).toFixed(2))
+        : DEPTH_BY_RING[ring];
     const title = cleanTitle(c.node.title);
     const labelLines = shortLines(title, ring === 'moon' ? 17 : 21, 2);
     return {
@@ -437,6 +500,11 @@ export function computeChatOrbitLayout(
       round,
       loop,
       totalTokens,
+      estimatedCostUsd,
+      massScore,
+      sunDirX,
+      sunDirY,
+      depthOpacity,
       conflictFiles: conflictFilesByChat.get(c.node.id) ?? [],
       x,
       y,
@@ -478,7 +546,7 @@ export function computeChatOrbitLayout(
       my = Math.max(safeTop + 16, Math.min(safeBottom - 34, my));
 
       const placement = chooseOutwardLabelPlacement(mx, my, parentPlanet.x, parentPlanet.y);
-      const moonPlanet = buildPlanet(kid, mx, my, 'moon', moonR, depth, placement);
+      const moonPlanet = buildPlanet(kid, mx, my, 'moon', moonR, depth, placement, parentPlanet.depthOpacity);
       planets.push(moonPlanet);
       if (depth < 2) {
         placeMoons(moonPlanet, depth + 1, Math.atan2(my - parentPlanet.y, mx - parentPlanet.x));
@@ -486,12 +554,18 @@ export function computeChatOrbitLayout(
     });
   };
 
-  const nArcs = buckets.length;
+  // Fixed celestial orbit radii for the 4-ring solar system (NOW, TODAY, RECENT, DORMANT)
+  const RING_FRAC: Record<ChatOrbRing, number> = {
+    now: 0.04,
+    today: 0.36,
+    recent: 0.68,
+    dormant: 0.96,
+  };
   buckets.forEach((b, bi) => {
-    const frac = nArcs === 1 ? 0.34 : bi / Math.max(1, nArcs - 1);
-    const targetX = rightStart - spanX * (0.04 + frac * 0.78);
-    const radius = Math.max(coreR + 112 + bi * 40, coreCx - targetX);
-    arcs.push({ id: `chat-arc-${b.kind}`, radius, kind: b.kind });
+    const targetX = rightStart - spanX * RING_FRAC[b.kind];
+    const radius = Math.max(coreR + 108 + bi * 38, coreCx - targetX);
+    arcs.push({ id: `chat-arc-${b.kind}`, radius, kind: b.kind, empty: b.items.length === 0 });
+    if (b.items.length === 0) return;
 
     const ys = spreadY(b.items.length, safeTop + 26, safeBottom - 46);
     b.items.forEach((c, i) => {
@@ -573,7 +647,12 @@ export function computeChatOrbitLayout(
     }
     if (!movedAny) break;
   }
-  for (const p of planets) syncMoonLabel(p);
+  for (const p of planets) {
+    syncMoonLabel(p);
+    const sv = sunVector(p.x, p.y);
+    p.sunDirX = sv.sunDirX;
+    p.sunDirY = sv.sunDirY;
+  }
 
   // Links between chats: parent -> sub-chat and shared touched files
   const linkKeys = new Set<string>();

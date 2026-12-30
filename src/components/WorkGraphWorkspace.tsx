@@ -168,12 +168,26 @@ import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
-import { FileText } from 'lucide-react';
+import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
+import { NowPlayingPill } from './NowPlayingPill';
 import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
 import { ArtifactViewer, type ArtifactViewerRequest } from './ArtifactViewer';
+import { FieldNoteDrawer } from './FieldNoteDrawer';
+import { resolveChatHealth } from '../engine/chatHealth';
+import {
+  createWikiHistory,
+  currentWikiTarget,
+  fieldNoteKey,
+  pushWikiTarget,
+  wikiGoBack,
+  wikiGoForward,
+  type FieldNoteTarget,
+  type WikiHistoryState,
+} from '../engine/fieldNotes';
+import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ShortcutsModal } from './ShortcutsModal';
 import { TurnActivityTimeline } from './TurnActivityTimeline';
@@ -463,6 +477,24 @@ export function WorkGraphWorkspace({
   const [zoomRootId, setZoomRootId] = useState<string | null>(null);
   const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('rat-sidebar-collapsed-v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('rat-sidebar-collapsed-v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -1274,6 +1306,26 @@ export function WorkGraphWorkspace({
   const [pickedPartId, setPickedPartId] = useState<string | null>(null);
   const [hexResetTick, setHexResetTick] = useState(0);
   const [sentFrom, setSentFrom] = useState<Record<string, string>>(readSentFrom);
+  const [fieldNoteOpen, setFieldNoteOpen] = useState(false);
+  const [wikiHistory, setWikiHistory] = useState<WikiHistoryState>(() => createWikiHistory());
+  const [fieldNoteCache, setFieldNoteCache] = useState<Record<string, string>>({});
+  const fieldNoteTarget = currentWikiTarget(wikiHistory);
+  const openFieldNote = useCallback((target: FieldNoteTarget) => {
+    setWikiHistory((prev) => pushWikiTarget(prev, target));
+    setFieldNoteOpen(true);
+  }, []);
+  const closeFieldNote = useCallback(() => setFieldNoteOpen(false), []);
+  useEffect(() => {
+    if (!fieldNoteOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFieldNoteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [fieldNoteOpen]);
   const mapOn =
     graphView !== 'cards' &&
     !showPicker &&
@@ -1283,6 +1335,40 @@ export function WorkGraphWorkspace({
   const mapChats = useMemo(
     () => [...repoAntiClutter.foregroundNodes.map((node) => ({ node })), ...pastChats.map((p) => ({ node: p.node, pastKey: p.key }))],
     [pastChats, repoAntiClutter.foregroundNodes]
+  );
+  const fieldNoteRepoId = fieldNoteTarget?.repoId ?? activeRepo.repoId;
+  const fieldNoteGraph = useProjectRepoGraph({
+    project: fieldNoteOpen && fieldNoteRepoId && fieldNoteRepoId !== '_inbox' && fieldNoteRepoId !== 'Github' ? fieldNoteRepoId : '',
+    version: lineData,
+    chats: mapChats,
+    liveAvailable: effectiveLive,
+    explain: false,
+  });
+  const handleExplainFieldNote = useCallback(
+    async (target: FieldNoteTarget, keyFileNames?: string[]) => {
+      try {
+        const res = await apiFetch('/api/rat/field-note/explain', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            project: target.repoId,
+            kind: target.kind,
+            path: target.filePath,
+            partId: target.partId,
+            title: target.label,
+            keyFileNames,
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; explanation?: string };
+        if (data.ok && data.explanation) {
+          const k = fieldNoteKey(target);
+          setFieldNoteCache((prev) => ({ ...prev, [k]: data.explanation! }));
+        }
+      } catch {
+        showToast('Could not generate explanation right now.');
+      }
+    },
+    [showToast]
   );
   /** The part, file or function one is in on the map; a chat there is one of the picked steps instead. */
   const mapPart = mapOn && mapPlace && mapPlace.kind !== 'chat' && mapPlace.kind !== 'root' ? mapPlace : null;
@@ -1990,6 +2076,12 @@ export function WorkGraphWorkspace({
       if (shortcut === 'quick_jump') {
         e.preventDefault();
         setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && !e.isComposing) {
+        e.preventDefault();
+        toggleSidebarCollapsed();
         return;
       }
 
@@ -5335,23 +5427,35 @@ export function WorkGraphWorkspace({
       aria-label="Work Graph repositories"
       className="relative flex h-full w-[220px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink)] select-none"
     >
-      <div className="flex items-baseline justify-between px-3.5 pt-4 pb-2">
+      <div className="flex items-center justify-between gap-2 px-3.5 pt-4 pb-2">
         <span className="font-editorial text-[15.5px] font-medium tracking-[-0.01em] text-[var(--ink)]">
           Work Graph
         </span>
-        {workspace.source === 'sample' && (
-          hasRealLiveProjects ? (
-            <button
-              type="button"
-              onClick={() => setPreviewSample(false)}
-              className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
-            >
-              Sample · Live
-            </button>
-          ) : (
-            <span className="text-[11px] text-[var(--muted)]">Sample</span>
-          )
-        )}
+        <div className="flex items-center gap-1.5">
+          {workspace.source === 'sample' && (
+            hasRealLiveProjects ? (
+              <button
+                type="button"
+                onClick={() => setPreviewSample(false)}
+                className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                Sample · Live
+              </button>
+            ) : (
+              <span className="text-[11px] text-[var(--muted)]">Sample</span>
+            )
+          )}
+          <button
+            type="button"
+            data-testid="sidebar-collapse-btn"
+            onClick={toggleSidebarCollapsed}
+            title="Collapse sidebar (⌘B)"
+            aria-label="Collapse sidebar"
+            className="hidden md:flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Cross-repo quick search (/switch · ⌘K) */}
@@ -5852,8 +5956,8 @@ export function WorkGraphWorkspace({
         isResizingSplit ? 'select-none cursor-col-resize' : ''
       }`}
     >
-      {/* Desktop Single Left Rail (stays visible for spatial calm) */}
-      <div className="hidden h-full md:flex">{renderLeftRail()}</div>
+      {/* Desktop Single Left Rail (collapsible via button or ⌘B so the cosmic canvas fills the screen) */}
+      {!sidebarCollapsed && <div className="hidden h-full md:flex">{renderLeftRail()}</div>}
 
       {/* Mobile Slide-Over Rail (< 768px) */}
       {mobileRailOpen && (
@@ -5969,7 +6073,7 @@ export function WorkGraphWorkspace({
             backgroundPosition: `${transform.x}px ${transform.y}px`,
             touchAction: 'none',
           }}
-          className="relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
+          className="relative h-full w-full flex-1 overflow-clip bg-[var(--bg)] cursor-grab active:cursor-grabbing"
         >
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
@@ -5978,6 +6082,18 @@ export function WorkGraphWorkspace({
               inspectedNode || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
             }`}
           >
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                data-testid="sidebar-expand-btn"
+                onClick={toggleSidebarCollapsed}
+                title="Expand sidebar (⌘B)"
+                aria-label="Expand sidebar"
+                className="mr-0.5 hidden md:flex h-7 w-7 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)]/88 text-[var(--ink-secondary)] shadow-sm backdrop-blur-md transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--ink)] cursor-pointer"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               data-testid="mobile-workgraph-menu"
@@ -6101,6 +6217,25 @@ export function WorkGraphWorkspace({
                     onPreviewFile={(filePath) =>
                       setArtifactViewer({ filePath, project: activeRepo.repoId })
                     }
+                    onReadNode={(hexNode) => {
+                      if (hexNode.kind === 'part') {
+                        openFieldNote({
+                          kind: 'territory',
+                          repoId: activeRepo.repoId,
+                          partId: hexNode.id.replace(/^part:/, ''),
+                          label: hexNode.label,
+                        });
+                      } else if (hexNode.kind === 'file') {
+                        openFieldNote({
+                          kind: 'file',
+                          repoId: activeRepo.repoId,
+                          filePath: hexNode.id.replace(/^file:/, ''),
+                          label: hexNode.label,
+                        });
+                      } else {
+                        openFieldNote({ kind: 'project', repoId: activeRepo.repoId, label: activeRepoName });
+                      }
+                    }}
                     onResolveConflict={(filePath, chatIds) => {
                       // A chat of another app can be looked at here, but not queued or merged
                       if (activeRepo.nodes.some((n) => n.source && chatIds.includes(n.id))) setArtifactViewer({ filePath, project: activeRepo.repoId });
@@ -6165,6 +6300,13 @@ export function WorkGraphWorkspace({
                     }}
                     onStopChat={onStopTurn ? (target) => onStopTurn(target.id) : undefined}
                     onResolveConflict={(filePath) => handleResolveSharedFile(filePath)}
+                    onOpenProjectOverview={() =>
+                      openFieldNote({ kind: 'project', repoId: activeRepo.repoId, label: activeRepoName })
+                    }
+                    onReadChat={(target) =>
+                      openFieldNote({ kind: 'chat', repoId: activeRepo.repoId, chatId: target.id, label: target.title })
+                    }
+                    onFreshChat={(target) => void handleSmartHandoff(target)}
                   />
                 </ErrorBoundary>
               )}
@@ -6200,6 +6342,10 @@ export function WorkGraphWorkspace({
                       diffText,
                     })
                   }
+                  onReadChat={(target) =>
+                    openFieldNote({ kind: 'chat', repoId: '_inbox', chatId: target.id, label: target.title })
+                  }
+                  onFreshChat={(target) => void handleSmartHandoff(target)}
                 />
               </ErrorBoundary>
             </div>
@@ -6234,11 +6380,12 @@ export function WorkGraphWorkspace({
             />
           )}
 
-          {/* Quiet Top-Right Canvas Bar (Files | Chats · CLI · ⋯) */}
+          {/* Quiet Top-Right Canvas Bar (Now Playing · Files | Chats · CLI · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 right-4 z-30 items-center gap-2 ${inspectedNode && chatIsNarrow ? 'hidden' : 'flex'}`}
           >
+            <NowPlayingPill />
             {showMap && activeRepo.repoId !== 'Github' && (
               <div
                 role="tablist"
@@ -7912,21 +8059,22 @@ export function WorkGraphWorkspace({
             </div>
           </div>
 
-              {chatIsNarrow && (
-                <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-6 pb-2">
-                  <summary className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--ink)]">
-                    {loadedLogs[inspectedNode.id]?.health ? `On track ${loadedLogs[inspectedNode.id].health!.onTrackPct}%` : 'About this chat'}
-                  </summary>
-                  {loadedLogs[inspectedNode.id]?.health && (
+              {chatIsNarrow && (() => {
+                const narrowHealth = resolveChatHealth(inspectedNode, loadedLogs[inspectedNode.id]?.health ?? null);
+                return (
+                  <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-6 pb-2">
+                    <summary className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--ink)]">
+                      {`On track ${narrowHealth.onTrackPct}%`}
+                    </summary>
                     <ChatHealthBars
-                      health={loadedLogs[inspectedNode.id].health!}
+                      health={narrowHealth}
                       busy={assistBusy === 'handoff'}
                       onFreshChat={() => void handleSmartHandoff(inspectedNode)}
                     />
-                  )}
-                  {renderCheckpoint(inspectedNode)}
-                </details>
-              )}
+                    {renderCheckpoint(inspectedNode)}
+                  </details>
+                );
+              })()}
             <div className="flex min-h-0 flex-1 flex-col">
               <div
                 ref={chatScrollRef}
@@ -8302,6 +8450,14 @@ export function WorkGraphWorkspace({
                       };
                     handleForkFromTurn(inspectedNode, lastTurn);
                   }}
+                  onReadFieldNote={() =>
+                    openFieldNote({
+                      kind: 'chat',
+                      repoId: activeRepo.repoId,
+                      chatId: inspectedNode.id,
+                      label: inspectedNode.title,
+                    })
+                  }
                   widthPx={DEEP_CHAT_CARD_W}
                   rightInsetPx={deepChatStage.rightInset}
                 />
@@ -8323,17 +8479,11 @@ export function WorkGraphWorkspace({
                     <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
                       Vitals
                     </div>
-                    {loadedLogs[inspectedNode.id]?.health ? (
-                      <ChatHealthBars
-                        health={loadedLogs[inspectedNode.id].health!}
-                        busy={assistBusy === 'handoff'}
-                        onFreshChat={() => void handleSmartHandoff(inspectedNode)}
-                      />
-                    ) : (
-                      <p className="text-[11.5px] text-[var(--muted)]">
-                        No vitals recorded yet.
-                      </p>
-                    )}
+                    <ChatHealthBars
+                      health={resolveChatHealth(inspectedNode, loadedLogs[inspectedNode.id]?.health ?? null)}
+                      busy={assistBusy === 'handoff'}
+                      onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+                    />
                     {renderCheckpoint(inspectedNode)}
                   </section>
 
@@ -8616,6 +8766,84 @@ export function WorkGraphWorkspace({
           />
         </ErrorBoundary>
       ) : null}
+
+      <ErrorBoundary compact scopeLabel="Field Note Reader" onReset={closeFieldNote}>
+        <FieldNoteDrawer
+          open={fieldNoteOpen}
+          target={fieldNoteTarget}
+          repoLabel={
+            fieldNoteTarget
+              ? plateTitles[fieldNoteTarget.repoId] || shownRepoName(fieldNoteTarget.repoId)
+              : activeRepoName
+          }
+          isCurrentRepoActive={!fieldNoteTarget || fieldNoteTarget.repoId === activeRepo.repoId}
+          graph={fieldNoteGraph}
+          nodes={
+            fieldNoteTarget
+              ? workspace.repos.find((r) => r.repoId === fieldNoteTarget.repoId)?.nodes ?? activeRepo.nodes
+              : activeRepo.nodes
+          }
+          liveAvailable={effectiveLive}
+          cachedExplanations={fieldNoteCache}
+          canGoBack={wikiHistory.index > 0}
+          canGoForward={wikiHistory.index >= 0 && wikiHistory.index < wikiHistory.stack.length - 1}
+          onBack={() => setWikiHistory((prev) => wikiGoBack(prev))}
+          onForward={() => setWikiHistory((prev) => wikiGoForward(prev))}
+          onNavigate={openFieldNote}
+          onClose={closeFieldNote}
+          onExplain={handleExplainFieldNote}
+          onStartNewChat={(repoId) => {
+            closeFieldNote();
+            if (repoId !== activeRepo.repoId) handleSelectRepo(repoId);
+            setInspectedNodeId(null);
+            setSelectedIds([]);
+            window.setTimeout(() => promptInputRef.current?.focus(), 40);
+          }}
+          onOpenFilesMap={(repoId, partId) => {
+            closeFieldNote();
+            if (repoId !== activeRepo.repoId) handleSelectRepo(repoId);
+            setInspectedNodeId(null);
+            setSelectedIds([]);
+            setPickedFilePath(null);
+            setPickedPartId(partId ?? null);
+            setGraphView('files');
+            writeLocal(GRAPH_VIEW_KEY, 'files');
+          }}
+          onEnterProject={(repoId) => {
+            closeFieldNote();
+            handleSelectRepo(repoId);
+          }}
+          onOpenChat={(chatId, repoId) => {
+            closeFieldNote();
+            if (repoId !== activeRepo.repoId) handleSelectRepo(repoId);
+            setSelectedIds([chatId]);
+            setInspectedNodeId(chatId);
+          }}
+          onPreviewFile={(filePath) => {
+            setArtifactViewer({ filePath, project: fieldNoteTarget?.repoId ?? activeRepo.repoId });
+          }}
+          onFreshChat={(node) => {
+            closeFieldNote();
+            void handleSmartHandoff(node);
+          }}
+          handoffBusy={assistBusy === 'handoff'}
+          liveHealthForChat={
+            fieldNoteTarget?.kind === 'chat' && fieldNoteTarget.chatId
+              ? loadedLogs[fieldNoteTarget.chatId]?.health ?? null
+              : null
+          }
+          waitingCount={waitingItems.length}
+          firstWaitingTitle={waitingItems[0]?.node.title}
+          onJumpToWaiting={
+            waitingItems[0]
+              ? () => {
+                  closeFieldNote();
+                  handleJumpToWaitingNode(waitingItems[0].repoId, waitingItems[0].node.id);
+                }
+              : undefined
+          }
+        />
+      </ErrorBoundary>
 
       <CliControlDrawer
         open={cliDrawerOpen}

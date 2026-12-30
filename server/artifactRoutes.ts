@@ -13,7 +13,14 @@ import {
   type DocxParagraph,
   type DocxTableData,
 } from '../src/engine/docxIntegrity.ts';
-import { ROOT_DIR, ratStateDir } from './env.ts';
+import {
+  extractCodeOutlineAndDocstring,
+  fieldNoteKey,
+  type FieldNoteCommit,
+  type FieldNoteKind,
+  type FieldNoteOutlineItem,
+} from '../src/engine/fieldNotes.ts';
+import { ROOT_DIR, ratStateDir, webStateFile } from './env.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -594,5 +601,203 @@ export function registerArtifactRoutes(
       return;
     }
     res.json({ ok: true, supported: false, resolvedPath: guard.resolvedPath });
+  });
+
+  const fieldNotesCacheFile = () => webStateFile('.rat_field_notes_cache.json');
+  const readFieldNoteCache = (): Record<string, string> => {
+    try {
+      const raw = fs.readFileSync(fieldNotesCacheFile(), 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string') out[k] = v;
+        }
+        return out;
+      }
+    } catch {
+      // Cache file missing or unreadable
+    }
+    return {};
+  };
+  const writeFieldNoteCache = (cache: Record<string, string>): void => {
+    try {
+      fs.writeFileSync(fieldNotesCacheFile(), JSON.stringify(cache, null, 2), 'utf8');
+    } catch {
+      // Ignore read-only filesystem errors
+    }
+  };
+
+  const readReadmeIntro = (dir: string): string => {
+    for (const name of ['README.md', 'readme.md', 'README.mdx', 'README.txt']) {
+      const candidate = path.join(dir, name);
+      if (!fs.existsSync(candidate)) continue;
+      try {
+        const text = fs.readFileSync(candidate, 'utf8').slice(0, 64 * 1024);
+        const extracted = extractCodeOutlineAndDocstring(text, candidate);
+        if (extracted.docstring) return extracted.docstring;
+      } catch {
+        // Ignore unreadable README
+      }
+    }
+    return '';
+  };
+
+  const readRecentCommits = async (repoDir: string, relPath?: string): Promise<FieldNoteCommit[]> => {
+    try {
+      const args = ['-C', repoDir, 'log', '-n', '3', '--format=%h%x09%cr%x09%s'];
+      if (relPath) args.push('--', relPath);
+      const { stdout } = await execFileAsync('git', args, { timeout: 5_000, maxBuffer: 256 * 1024 });
+      return stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [hash = '', when = '', ...subjectParts] = line.split('\t');
+          return { hash, when, subject: subjectParts.join('\t').trim() };
+        })
+        .filter((c) => c.hash && c.subject);
+    } catch {
+      return [];
+    }
+  };
+
+  app.get('/api/rat/field-note', async (req: Request, res: Response) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim() : '';
+    const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim() : 'project';
+    const kind: FieldNoteKind =
+      rawKind === 'territory' || rawKind === 'file' || rawKind === 'chat' ? rawKind : 'project';
+    const filePath = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+    const partId = typeof req.query.partId === 'string' ? req.query.partId.trim() : '';
+
+    const cache = readFieldNoteCache();
+    const cacheKey = fieldNoteKey({ kind, repoId: project, partId: partId || undefined, filePath: filePath || undefined });
+    const cachedExplanation = cache[cacheKey] ?? null;
+
+    const repoDir = project ? projectFolder(project) : undefined;
+    if (!repoDir || !fs.existsSync(repoDir)) {
+      res.json({ ok: true, readmeIntro: '', docstring: '', outline: [], commits: [], cachedExplanation });
+      return;
+    }
+
+    let readmeIntro = '';
+    let docstring = '';
+    let outline: FieldNoteOutlineItem[] = [];
+    let commits: FieldNoteCommit[] = [];
+
+    if (kind === 'project') {
+      readmeIntro = readReadmeIntro(repoDir);
+      commits = await readRecentCommits(repoDir);
+    } else if (kind === 'territory') {
+      if (partId) {
+        const guard = resolveAllowedArtifactPath(partId, [repoDir]);
+        if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isDirectory()) {
+          readmeIntro = readReadmeIntro(guard.resolvedPath);
+          const rel = path.relative(repoDir, guard.resolvedPath);
+          commits = await readRecentCommits(repoDir, rel || undefined);
+        }
+      }
+    } else if (kind === 'file' && filePath) {
+      const guard = resolveAllowedArtifactPath(filePath, [repoDir]);
+      if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isFile()) {
+        try {
+          const text = fs.readFileSync(guard.resolvedPath).subarray(0, MAX_TEXT_BYTES).toString('utf8');
+          const extracted = extractCodeOutlineAndDocstring(text, filePath);
+          docstring = extracted.docstring;
+          outline = extracted.outline;
+        } catch {
+          // Ignore unreadable file
+        }
+        const rel = path.relative(repoDir, guard.resolvedPath);
+        commits = await readRecentCommits(repoDir, rel || undefined);
+      }
+    }
+
+    res.json({
+      ok: true,
+      readmeIntro,
+      docstring,
+      outline,
+      commits,
+      cachedExplanation,
+    });
+  });
+
+  app.post('/api/rat/field-note/explain', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      kind?: unknown;
+      path?: unknown;
+      partId?: unknown;
+      title?: unknown;
+      keyFileNames?: unknown;
+    };
+    const project = typeof body.project === 'string' ? body.project.trim() : '';
+    const rawKind = typeof body.kind === 'string' ? body.kind.trim() : 'project';
+    const kind: FieldNoteKind =
+      rawKind === 'territory' || rawKind === 'file' || rawKind === 'chat' ? rawKind : 'project';
+    const filePath = typeof body.path === 'string' ? body.path.trim() : '';
+    const partId = typeof body.partId === 'string' ? body.partId.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim() : filePath || partId || project;
+    const keyFileNames = Array.isArray(body.keyFileNames)
+      ? body.keyFileNames.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 6)
+      : [];
+
+    if (!project) {
+      res.status(400).json({ ok: false, error: 'Missing project name.' });
+      return;
+    }
+
+    const cache = readFieldNoteCache();
+    const cacheKey = fieldNoteKey({ kind, repoId: project, partId: partId || undefined, filePath: filePath || undefined });
+    if (cache[cacheKey]) {
+      res.json({ ok: true, explanation: cache[cacheKey], cached: true });
+      return;
+    }
+
+    let explanation = '';
+    const repoDir = projectFolder(project);
+    if (repoDir && fs.existsSync(repoDir)) {
+      if (kind === 'file' && filePath) {
+        const guard = resolveAllowedArtifactPath(filePath, [repoDir]);
+        if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isFile()) {
+          try {
+            const text = fs.readFileSync(guard.resolvedPath).subarray(0, MAX_TEXT_BYTES).toString('utf8');
+            const extracted = extractCodeOutlineAndDocstring(text, filePath);
+            if (extracted.docstring) {
+              explanation = extracted.docstring;
+            } else if (extracted.outline.length > 0) {
+              const names = extracted.outline.slice(0, 4).map((i) => i.name).join(', ');
+              explanation = `${path.basename(filePath)} defines ${names}.`;
+            }
+          } catch {
+            // Fall through to concise generic note
+          }
+        }
+      } else if (kind === 'territory' && partId) {
+        const guard = resolveAllowedArtifactPath(partId, [repoDir]);
+        if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isDirectory()) {
+          explanation = readReadmeIntro(guard.resolvedPath);
+        }
+      } else if (kind === 'project') {
+        explanation = readReadmeIntro(repoDir);
+      }
+    }
+
+    if (!explanation) {
+      if (kind === 'territory') {
+        explanation = keyFileNames.length > 0
+          ? `${title || partId} groups ${keyFileNames.slice(0, 4).join(', ')} inside ${project}.`
+          : `${title || partId} module area inside ${project}.`;
+      } else if (kind === 'file') {
+        explanation = `${path.basename(filePath || title)} — source module in ${project}.`;
+      } else {
+        explanation = `${project} workspace repository.`;
+      }
+    }
+
+    cache[cacheKey] = explanation;
+    writeFieldNoteCache(cache);
+    res.json({ ok: true, explanation, cached: false });
   });
 }

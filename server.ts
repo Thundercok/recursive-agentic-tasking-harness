@@ -17,6 +17,7 @@ import {
 } from './server/ratCoreBridge.ts';
 import { registerAiRoutes } from './server/aiRoutes.ts';
 import { registerArtifactRoutes } from './server/artifactRoutes.ts';
+import { registerNowPlayingRoutes } from './server/nowPlayingRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
@@ -108,6 +109,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   registerLocalStoreRoutes(app);
   registerRatCoreRoutes(app, pythonRunner, ratCoreExecutors);
   registerArtifactRoutes(app);
+  registerNowPlayingRoutes(app);
   registerAiRoutes(app, {
     pythonRunner,
     hasRatCore,

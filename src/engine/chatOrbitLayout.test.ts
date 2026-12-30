@@ -39,10 +39,15 @@ test('computeChatOrbitLayout renders only chats with active ring closest to Core
   const p2 = layout.planets.find((p) => p.node.id === 'c2')!;
   const p3 = layout.planets.find((p) => p.node.id === 'c3')!;
 
-  assert.equal(p1.ring, 'active');
+  assert.equal(p1.ring, 'now');
   assert.equal(p2.ring, 'moon');
-  assert.equal(p3.ring, 'recent');
-  assert.ok(p1.x > p3.x, 'active chat orbits closer to the right Core than recent chat');
+  assert.equal(p3.ring, 'today');
+  assert.equal(layout.arcs.length, 4, 'always emits 4 celestial arcs (now, today, recent, dormant)');
+  assert.ok(p1.x > p3.x, 'active chat orbits closer to the right Core than today chat');
+  assert.ok(p1.sunDirX > 0.7, 'directional sun vector points right toward the Core Sun');
+  assert.equal(p1.depthOpacity, 1.0);
+  assert.ok(p3.depthOpacity < p1.depthOpacity, 'outer ring has softer atmospheric depth opacity');
+  assert.equal(layout.core.statsLine, '3 chats · 2 active · 1 done');
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'c1' && l.toId === 'c2'));
   assert.ok(layout.links.some((l) => l.kind === 'file'));
   assert.ok(layout.conflicts.some((c) => c.filePath === 'docs/a.md'), 'detects active shared-file conflict');
@@ -51,16 +56,19 @@ test('computeChatOrbitLayout renders only chats with active ring closest to Core
 test('computeChatOrbitLayout handles empty chat list gracefully', () => {
   const layout = computeChatOrbitLayout('empty-repo', [], 1000, 700, { left: 16, top: 44, right: 16, bottom: 84 });
   assert.equal(layout.planets.length, 0);
+  assert.equal(layout.arcs.length, 0);
   assert.equal(layout.core.statsLine, 'No chats yet');
 });
 
-test('computeChatOrbitLayout supports multi-level recursive moons, active continuations, and cycle safety', () => {
+test('computeChatOrbitLayout supports multi-level recursive moons, 4-orbit tiers, and cycle safety', () => {
   const chats = [
     { node: makeChat('root-done', 'Token diet & AST slicer', 'proven', 90) },
     { node: makeChat('done-child', 'Split exit policy', 'proven', 34, { parentIds: ['root-done'] }) },
     { node: makeChat('active-branch', 'Extract RetryPolicy clock', 'running', 3, { parentIds: ['root-done'] }) },
     { node: makeChat('sub-1', 'Audit exit codes', 'running', 2, { openedBy: 'active-branch' }) },
     { node: makeChat('sub-2', 'Confirm exit-3 breaking', 'needs_you', 1, { openedBy: 'sub-1' }) },
+    { node: makeChat('recent-chat', 'Refactor telemetry', 'done', 3 * 24 * 60) },
+    { node: makeChat('dormant-chat', 'Legacy CLI migration', 'done', 14 * 24 * 60), pastKey: 'past:legacy' },
     // Defensive cycle test
     { node: makeChat('cyc-a', 'Cycle A', 'running', 5, { openedBy: 'cyc-b' }) },
     { node: makeChat('cyc-b', 'Cycle B', 'running', 6, { openedBy: 'cyc-a' }) },
@@ -72,12 +80,17 @@ test('computeChatOrbitLayout supports multi-level recursive moons, active contin
     bottom: 84,
   });
 
-  assert.equal(layout.planets.length, 7);
+  assert.equal(layout.planets.length, 9);
   const byId = new Map(layout.planets.map((p) => [p.node.id, p]));
   assert.equal(byId.get('done-child')!.ring, 'moon', 'same-tier child orbits settled parent as moon');
-  assert.equal(byId.get('active-branch')!.ring, 'active', 'active branch off settled parent promotes to ACTIVE arc');
+  assert.equal(byId.get('active-branch')!.ring, 'now', 'active branch off settled parent promotes to NOW arc');
+  assert.equal(byId.get('root-done')!.ring, 'today', 'chat updated < 24h sits on TODAY arc');
+  assert.equal(byId.get('recent-chat')!.ring, 'recent', 'chat updated 24h-7d sits on RECENT arc');
+  assert.equal(byId.get('dormant-chat')!.ring, 'dormant', 'archived/older chat sits on DORMANT arc');
   assert.equal(byId.get('sub-1')!.ring, 'moon', 'explicit openedBy sub-chat orbits parent as moon');
   assert.equal(byId.get('sub-2')!.ring, 'moon', 'grandchild sub-chat orbits sub-chat as sub-moon');
+  assert.ok(byId.get('dormant-chat')!.depthOpacity < byId.get('recent-chat')!.depthOpacity);
+  assert.ok(byId.get('recent-chat')!.depthOpacity < byId.get('today' === byId.get('root-done')!.ring ? 'root-done' : 'today')!.depthOpacity);
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'root-done' && l.toId === 'active-branch'));
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'sub-1' && l.toId === 'sub-2'));
   assert.ok(
@@ -86,16 +99,17 @@ test('computeChatOrbitLayout supports multi-level recursive moons, active contin
   );
 });
 
-test('computeChatOrbitLayout scales planet radii cleanly by actual chat artifact count', () => {
+test('computeChatOrbitLayout scales planet radii cleanly by real chat mass (turns, files, rounds, tokens)', () => {
   const chats = [
     { node: makeChat('tiny', 'Quick ping', 'running', 2, { files: [] }) },
     {
       node: makeChat('rich', 'Refactor retry engine', 'running', 3, {
+        loopPath: ['do', 'check', 'fix', 'check'],
         files: [{ path: 'rat/retry.py' }, { path: 'rat/cli.py' }, { path: 'tests/test_retry.py' }],
         diff: 'diff --git a/rat/retry.py b/rat/retry.py\n+ok',
         rawLog: [
-          { id: 'm1', role: 'assistant', content: 'Checked', checkPassed: true, diff: '+line' },
-          { id: 'm2', role: 'assistant', content: 'Verified', checkPassed: true },
+          { id: 'm1', role: 'assistant', content: 'Checked', checkPassed: true, diff: '+line', tokens: 24000 },
+          { id: 'm2', role: 'assistant', content: 'Verified', checkPassed: true, tokens: 32000 },
         ],
       }),
     },
@@ -108,9 +122,10 @@ test('computeChatOrbitLayout scales planet radii cleanly by actual chat artifact
   });
   const tiny = layout.planets.find((p) => p.node.id === 'tiny')!;
   const rich = layout.planets.find((p) => p.node.id === 'rich')!;
-  assert.equal(tiny.artifactCount, 0);
-  assert.ok(rich.artifactCount >= 5);
-  assert.ok(rich.r > tiny.r + 6, `rich chat radius (${rich.r}) must visibly exceed tiny chat radius (${tiny.r})`);
+  assert.equal(tiny.massScore, 0);
+  assert.ok(rich.massScore > tiny.massScore);
+  assert.ok(rich.estimatedCostUsd > 0);
+  assert.ok(rich.r > tiny.r + 8, `rich chat gas giant (${rich.r}) must visibly exceed compact rocky chat (${tiny.r})`);
 });
 
 test('computeChatOrbitLayout enforces zero planet or label collisions on real rat sample across 1440x900 and 1280x800', () => {

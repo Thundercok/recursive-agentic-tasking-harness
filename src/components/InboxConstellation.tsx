@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Sparkles } from 'lucide-react';
+import { BookOpen, Eye, Sparkles } from 'lucide-react';
+import { isCriticalMemoryHealth, resolveChatHealth } from '../engine/chatHealth';
 import { computeSkyLayout, type SkyChatEntry, type SkyConstellation, type StarTone } from '../engine/constellationLayout';
-import { formatShortAge, liesBack } from '../engine/workGraph';
+import { litCells, memoryTone, onTrackTone } from '../engine/usage';
+import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
+import { CellBar } from './CellBar';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface InboxConstellationProps {
@@ -10,6 +13,8 @@ export interface InboxConstellationProps {
   room: { left: number; top: number; right: number; bottom: number };
   onOpenChat: (chatId: string, pastKey?: string) => void;
   onPreviewArtifact?: (filePath: string, chatId: string, diffText?: string) => void;
+  onReadChat?: (node: WorkNode) => void;
+  onFreshChat?: (node: WorkNode) => void;
   /** True while dimmed behind an open split chat — hides floating chrome like the filter pill. */
   dimmed?: boolean;
 }
@@ -73,11 +78,14 @@ export function InboxConstellation({
   room,
   onOpenChat,
   onPreviewArtifact,
+  onReadChat,
+  onFreshChat,
   dimmed = false,
 }: InboxConstellationProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1200, height: 740 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<SkyFilter>('all');
   const hideTimerRef = useRef<number | null>(null);
 
@@ -101,6 +109,15 @@ export function InboxConstellation({
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFocusedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusedId]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -157,16 +174,17 @@ export function InboxConstellation({
     [filter, filtered, fullSky, room, size.height, size.width]
   );
 
-  const hovered = hoveredId ? sky.constellations.find((c) => c.node.id === hoveredId) ?? null : null;
+  const activeId = focusedId ?? hoveredId;
+  const hovered = activeId ? sky.constellations.find((c) => c.node.id === activeId) ?? null : null;
   const connectedIds = useMemo(() => {
-    if (!hoveredId) return new Set<string>();
-    const set = new Set<string>([hoveredId]);
+    if (!activeId) return new Set<string>();
+    const set = new Set<string>([activeId]);
     for (const b of sky.bridges) {
-      if (b.fromId === hoveredId) set.add(b.toId);
-      if (b.toId === hoveredId) set.add(b.fromId);
+      if (b.fromId === activeId) set.add(b.toId);
+      if (b.toId === activeId) set.add(b.fromId);
     }
     return set;
-  }, [hoveredId, sky.bridges]);
+  }, [activeId, sky.bridges]);
 
   // Smart-flip hover card so it never clips off the right edge
   const hoverCardPos = useMemo(() => {
@@ -188,7 +206,7 @@ export function InboxConstellation({
   return (
     <div
       ref={boxRef}
-      className="cosmic-canvas sky-map absolute inset-0 z-10 overflow-hidden select-none"
+      className="cosmic-canvas sky-map absolute inset-0 z-10 overflow-clip select-none"
       data-testid="inbox-constellation"
     >
       <svg
@@ -198,6 +216,9 @@ export function InboxConstellation({
         className="orbit-enter absolute inset-0 h-full w-full"
         role="img"
         aria-label="Inbox constellation sky"
+        onClick={() => {
+          if (focusedId) setFocusedId(null);
+        }}
       >
         <CosmicDefs />
         <CosmicStarfield width={sky.width} height={sky.height} count={180} seed={90210} />
@@ -205,8 +226,8 @@ export function InboxConstellation({
         {/* Sky bridges between related constellations */}
         <g aria-hidden="true">
           {sky.bridges.map((b) => {
-            const lit = hoveredId !== null && (b.fromId === hoveredId || b.toId === hoveredId);
-            if (!lit && hoveredId !== null) return null;
+            const lit = activeId !== null && (b.fromId === activeId || b.toId === activeId);
+            if (!lit && activeId !== null) return null;
             return (
               <line
                 key={b.id}
@@ -222,9 +243,9 @@ export function InboxConstellation({
 
         {/* Constellations */}
         {sky.constellations.map((c) => {
-          const isHovered = hoveredId === c.node.id;
+          const isHovered = activeId === c.node.id;
           const isPicked = pickedChatId === c.node.id;
-          const isDim = hoveredId !== null && !connectedIds.has(c.node.id);
+          const isDim = activeId !== null && !connectedIds.has(c.node.id);
           const color = TONE_COLOR[c.tone];
           const anchor = c.stars[0];
           const haloR = (c.tier === 3 ? 38 : c.tier === 2 ? 26 : 16) * (isHovered || isPicked ? 1.28 : 1);
@@ -235,18 +256,34 @@ export function InboxConstellation({
               role="button"
               tabIndex={0}
               data-testid={`sky-star-${c.node.id}`}
-              aria-label={`Open ${c.title} (${breakdownLabel(c)})`}
+              aria-label={`Inspect ${c.title} (${breakdownLabel(c)}) — double-click to open`}
               className={`sky-constellation${isHovered || isPicked ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}${liesBack(c.pastKey, c.node.status) ? ' is-archived' : ''}`}
               onMouseEnter={() => {
                 cancelHide();
                 setHoveredId(c.node.id);
               }}
               onMouseLeave={() => scheduleHide()}
-              onClick={() => onOpenChat(c.node.id, c.pastKey)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFocusedId((cur) => (cur === c.node.id ? null : c.node.id));
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setFocusedId(null);
+                onOpenChat(c.node.id, c.pastKey);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.key === 'Enter') {
                   e.preventDefault();
-                  onOpenChat(c.node.id, c.pastKey);
+                  if (focusedId === c.node.id) {
+                    setFocusedId(null);
+                    onOpenChat(c.node.id, c.pastKey);
+                  } else {
+                    setFocusedId(c.node.id);
+                  }
+                } else if (e.key === ' ') {
+                  e.preventDefault();
+                  setFocusedId((cur) => (cur === c.node.id ? null : c.node.id));
                 }
               }}
             >
@@ -340,6 +377,16 @@ export function InboxConstellation({
               })}
 
               <circle cx={anchor.x} cy={anchor.y} r={anchor.r} fill={color} />
+              {isCriticalMemoryHealth(resolveChatHealth(c.node)) && (
+                <circle
+                  cx={anchor.x - anchor.r - 3}
+                  cy={anchor.y - anchor.r - 1}
+                  r={3.2}
+                  fill="var(--danger)"
+                  stroke="var(--bg)"
+                  strokeWidth={1.1}
+                />
+              )}
               {(isPicked || isHovered) ? (
                 <circle cx={anchor.x} cy={anchor.y} r={anchor.r + 7} className="sky-select-ring" />
               ) : null}
@@ -435,6 +482,32 @@ export function InboxConstellation({
             </span>
           </div>
           <p className="mt-1 text-[11px] text-[var(--accent)]">{breakdownLabel(hovered)}</p>
+          {(() => {
+            const hHealth = resolveChatHealth(hovered.node);
+            return (
+              <div
+                data-testid="sky-popover-chat-health"
+                className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[var(--border)]/70 pt-2 text-[10px]"
+              >
+                {hHealth.memoryPct !== null && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="shrink-0 text-[var(--muted)]">Mem</span>
+                    <CellBar lit={litCells(hHealth.memoryPct)} tone={memoryTone(hHealth.memoryPct)} />
+                    <span className="shrink-0 font-mono tabular-nums text-[var(--ink-secondary)]">
+                      {hHealth.memoryPct}%
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 text-[var(--muted)]">Track</span>
+                  <CellBar lit={litCells(hHealth.onTrackPct)} tone={onTrackTone(hHealth.onTrackPct)} />
+                  <span className="shrink-0 font-mono tabular-nums text-[var(--ink-secondary)]">
+                    {hHealth.onTrackPct}%
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           {hovered.artifacts.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1 border-t border-[var(--border)] pt-2">
               {hovered.artifacts.slice(0, 6).map((a) => {
@@ -470,11 +543,43 @@ export function InboxConstellation({
               ) : null}
             </div>
           ) : null}
-          <div className="mt-2 flex items-center justify-between border-t border-[var(--border)]/70 pt-2">
-            <span className="text-[10.5px] text-[var(--muted)]">Click hex to preview</span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border)]/70 pt-2">
+            <div className="flex items-center gap-1">
+              {onReadChat && (
+                <button
+                  type="button"
+                  data-testid="sky-popover-read-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReadChat(hovered.node);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <BookOpen size={10} />
+                  <span>Read</span>
+                </button>
+              )}
+              {onFreshChat && !hovered.pastKey && (
+                <button
+                  type="button"
+                  data-testid="sky-popover-fresh-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFocusedId(null);
+                    onFreshChat(hovered.node);
+                  }}
+                  className="rounded-[5px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
+                >
+                  Fresh chat →
+                </button>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => onOpenChat(hovered.node.id, hovered.pastKey)}
+              onClick={() => {
+                setFocusedId(null);
+                onOpenChat(hovered.node.id, hovered.pastKey);
+              }}
               className="rounded-[5px] bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 cursor-pointer"
             >
               Open chat

@@ -54,6 +54,12 @@ function rawRequest(port: number, method: string, path: string, headers: Record<
 }
 
 test('the app refuses rebinding hosts and cross-site posts before any route runs', async (t) => {
+  const prevKService = process.env.K_SERVICE;
+  delete process.env.K_SERVICE;
+  t.after(() => {
+    if (prevKService === undefined) delete process.env.K_SERVICE;
+    else process.env.K_SERVICE = prevKService;
+  });
   const { app } = await createApp({ apiOnly: true });
   const server = await new Promise<http.Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));

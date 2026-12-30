@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  BookOpen,
   Check,
   Copy,
   Download,
@@ -12,19 +13,20 @@ import {
   GitBranch,
   Paperclip,
 } from 'lucide-react';
+import { resolveChatHealth } from '../engine/chatHealth';
 import { chatOrbTone, type ChatOrbTone } from '../engine/chatOrbitLayout';
 import { ownWords } from '../engine/chatLog';
 import { loopOf } from '../engine/hexMap';
-import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
 import { useDocxIntegrity } from '../hooks/useDocxIntegrity';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
-import { CosmicDefs, miniHexPath } from './CosmicDefs';
+import { miniHexPath } from './CosmicDefs';
 import { DocxIntegrityCard } from './DocxIntegrityCard';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
+import { LiveZoomedHeroStage } from './LiveZoomedHeroStage';
 
 export interface AttachedDocument {
   path: string;
@@ -65,35 +67,12 @@ export function extractAttachedDocs(
   return out;
 }
 
-const TONE_SPHERE: Record<ChatOrbTone, string> = {
-  live: 'url(#cos-sphere-live)',
-  attn: 'url(#cos-sphere-warm)',
-  bad: 'url(#cos-sphere-bad)',
-  done: 'url(#cos-sphere-done)',
-  calm: 'url(#cos-sphere-calm)',
-};
-
-const TONE_HALO: Record<ChatOrbTone, string> = {
-  live: 'url(#cos-halo-live)',
-  attn: 'url(#cos-halo-warm)',
-  bad: 'url(#cos-halo-bad)',
-  done: 'url(#cos-halo-done)',
-  calm: 'url(#cos-halo-calm)',
-};
-
 const TONE_DOT: Record<ChatOrbTone, string> = {
   live: 'var(--ink)',
   attn: 'var(--accent)',
   bad: 'var(--danger)',
   done: 'var(--ok)',
   calm: 'var(--muted)',
-};
-
-const RING_STROKE = {
-  ok: '#6FB592',
-  bad: '#E06C65',
-  now: 'var(--ink)',
-  attn: '#D97757',
 };
 
 const NO_FILES: readonly MadeFile[] = [];
@@ -126,6 +105,7 @@ export interface CosmicChatInspectorRailProps {
   onResolveConflict?: (sharedFile: string) => void;
   onOpenFilesMap?: () => void;
   onForkSubchat?: () => void;
+  onReadFieldNote?: () => void;
   widthPx: number;
   rightInsetPx: number;
 }
@@ -154,6 +134,7 @@ export function CosmicChatInspectorRail({
   onResolveConflict,
   onOpenFilesMap,
   onForkSubchat,
+  onReadFieldNote,
   widthPx,
   rightInsetPx,
 }: CosmicChatInspectorRailProps) {
@@ -162,16 +143,8 @@ export function CosmicChatInspectorRail({
 
   const isInbox = repoId === '_inbox';
   const tone = chatOrbTone(node);
-  const { loop, round } = useMemo(() => loopOf(node.loopPath ?? [], node.status), [node.loopPath, node.status]);
-  const wrapRing = useMemo(
-    () =>
-      buildPlanetWrapRing(10.5, loop, {
-        round,
-        needsYou: node.status === 'needs_you',
-        tiltDeg: -18,
-      }),
-    [loop, round, node.status]
-  );
+  const { round } = useMemo(() => loopOf(node.loopPath ?? [], node.status), [node.loopPath, node.status]);
+  const resolvedHealth = useMemo(() => resolveChatHealth(node, health, messages), [health, messages, node]);
 
   const attachedDocs = useMemo(() => extractAttachedDocs(messages, repoId), [messages, repoId]);
 
@@ -271,106 +244,45 @@ export function CosmicChatInspectorRail({
       }}
       className="pointer-events-auto fixed z-40 hidden flex-col gap-2.5 md:flex"
     >
-      {/* Live Zoomed-In Hero Planet floating above the inspector menu (not a tiny thumbnail!) */}
-      <div className="relative flex flex-col items-center justify-center overflow-visible rounded-[12px] border border-[var(--border)]/70 bg-[var(--bg)]/88 px-4 pt-3 pb-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.34)] backdrop-blur-md">
-        <svg width={180} height={106} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
-          <CosmicDefs />
-          <ellipse cx={0} cy={0} rx={78} ry={30} fill="none" stroke="var(--ink)" strokeOpacity={0.07} strokeDasharray="3 5" />
-          <circle r={46} fill={TONE_HALO[tone]} opacity={0.85} className={tone === 'live' ? 'orbit-pulse' : undefined} />
-          {isInbox ? (
-            <>
-              <line x1={-34} y1={0} x2={34} y2={0} stroke={TONE_DOT[tone]} strokeWidth={1.1} strokeOpacity={0.7} />
-              <line x1={0} y1={-34} x2={0} y2={34} stroke={TONE_DOT[tone]} strokeWidth={1.1} strokeOpacity={0.7} />
-              <circle r={15} fill={TONE_SPHERE[tone]} />
-            </>
-          ) : (
-            <g transform="scale(2.1)">
-              {wrapRing.outerHalo ? (
-                <path
-                  d={wrapRing.outerHalo.backPath}
-                  fill="none"
-                  stroke="var(--muted)"
-                  strokeWidth={0.7}
-                  strokeDasharray="2.5 2.5"
-                  strokeOpacity={0.5}
-                />
-              ) : null}
-              <path
-                d={wrapRing.backTrackPath}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth={1.4}
-                strokeOpacity={0.55}
-              />
-              {wrapRing.segments.map((seg) =>
-                seg.backPath ? (
-                  <path
-                    key={`rb-${seg.index}`}
-                    d={seg.backPath}
-                    fill="none"
-                    stroke={RING_STROKE[seg.state]}
-                    strokeWidth={1.7}
-                    strokeLinecap="round"
-                    strokeOpacity={0.68}
-                  />
-                ) : null
-              )}
-              <circle r={10.5} fill={TONE_SPHERE[tone]} />
-              <path
-                d={wrapRing.frontTrackPath}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth={1.4}
-                strokeOpacity={0.45}
-              />
-              {wrapRing.segments.map((seg) =>
-                seg.frontPath ? (
-                  <path
-                    key={`rf-${seg.index}`}
-                    d={seg.frontPath}
-                    fill="none"
-                    stroke={RING_STROKE[seg.state]}
-                    strokeWidth={1.85}
-                    strokeLinecap="round"
-                  />
-                ) : null
-              )}
-              {wrapRing.outerHalo ? (
-                <path
-                  d={wrapRing.outerHalo.frontPath}
-                  fill="none"
-                  stroke="var(--muted)"
-                  strokeWidth={0.75}
-                  strokeDasharray="2.5 2.5"
-                  strokeOpacity={0.65}
-                />
-              ) : null}
-            </g>
-          )}
-        </svg>
-        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-          <span className="min-w-0 truncate">{isInbox ? 'Inbox star' : repoLabel}</span>
-          <span className="shrink-0 whitespace-nowrap" style={{ color: TONE_DOT[tone] }}>
-            {round > 1 ? `r${round} · ` : ''}
-            {formatNodeStatusLabel(node)}
-          </span>
-        </div>
-        <div className="mt-0.5 w-full text-center font-editorial text-[16px] leading-snug text-[var(--ink)]">
-          {node.title}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-          <span>{agentName(node.agent)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{formatShortAge(node.updatedMinutesAgo)}</span>
-          {tokens ? (
-            <span className="whitespace-nowrap">· {usedText} tokens</span>
-          ) : null}
-        </div>
-      </div>
+      {/* Fused Universal Live Zoomed Hero Stage + Identity Header */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.32)] backdrop-blur-md">
+        <LiveZoomedHeroStage
+          variant={isInbox ? 'inbox' : 'chat'}
+          tone={tone}
+          status={node.status}
+          loopPath={node.loopPath}
+          artifactCount={totalArtifacts}
+          stageTag={isInbox ? 'INBOX STAR' : repoLabel.toUpperCase()}
+        />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md">
-        {(onOpenFilesMap || onForkSubchat) ? (
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-2 text-[11px]">
+        <div className="border-b border-[var(--border)]/80 px-4 pt-2.5 pb-2">
+          <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
+            <span className="min-w-0 truncate">{isInbox ? 'Inbox' : repoLabel}</span>
+            <span
+              data-testid="inspector-status-badge"
+              className="shrink-0 whitespace-nowrap font-medium"
+              style={{ color: TONE_DOT[tone] }}
+            >
+              {round > 1 ? `r${round} · ` : ''}
+              {formatNodeStatusLabel(node)}
+            </span>
+          </div>
+          <div className="mt-0.5 line-clamp-2 font-editorial text-[16px] leading-snug text-[var(--ink)]">
+            {node.title}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+            <span>{agentName(node.agent)}</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatShortAge(node.updatedMinutesAgo)}</span>
+            {tokens ? (
+              <span className="whitespace-nowrap">· {usedText} tokens</span>
+            ) : null}
+          </div>
+        </div>
+
+        {(onOpenFilesMap || onForkSubchat || onReadFieldNote) ? (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border)]/80 px-3.5 py-1.5 text-[11px]">
+            <div className="flex items-center gap-2.5">
               {!isInbox && onOpenFilesMap ? (
                 <button
                   type="button"
@@ -379,23 +291,35 @@ export function CosmicChatInspectorRail({
                   className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
                   <FolderGit2 className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>Files map</span>
+                  <span>Files</span>
                   <ArrowUpRight className="h-3 w-3 opacity-70" />
                 </button>
               ) : null}
-              {onForkSubchat && !node.isCollapsedStack ? (
+              {onReadFieldNote ? (
                 <button
                   type="button"
-                  data-testid="inspector-fork-subchat-btn"
-                  onClick={onForkSubchat}
+                  data-testid="inspector-read-note-btn"
+                  onClick={onReadFieldNote}
                   className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
-                  <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>Fork sub-chat</span>
+                  <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Field Note</span>
                 </button>
               ) : null}
             </div>
-          ) : null}
+            {onForkSubchat && !node.isCollapsedStack ? (
+              <button
+                type="button"
+                data-testid="inspector-fork-subchat-btn"
+                onClick={onForkSubchat}
+                className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Fork</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Dedicated 3-Tab Switcher */}
         <div
@@ -684,13 +608,11 @@ export function CosmicChatInspectorRail({
           {/* TAB 2: VITALS */}
           {activeTab === 'vitals' ? (
             <div className="space-y-3">
-              {health ? (
-                <ChatHealthBars
-                  health={health}
-                  busy={handoffBusy}
-                  onFreshChat={onFreshChat}
-                />
-              ) : null}
+              <ChatHealthBars
+                health={resolvedHealth}
+                busy={handoffBusy}
+                onFreshChat={onFreshChat}
+              />
 
               <div className="grid grid-cols-3 gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2.5 font-mono text-[11px] tabular-nums">
                 <div>

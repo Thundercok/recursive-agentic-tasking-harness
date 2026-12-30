@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Columns2,
   FileCode2,
   FolderGit2,
@@ -8,9 +9,12 @@ import {
   MessageSquare,
   MessageSquarePlus,
   Square,
+  X,
 } from 'lucide-react';
+import { isCriticalMemoryHealth, resolveChatHealth } from '../engine/chatHealth';
 import {
   computeChatOrbitLayout,
+  type ChatOrbRing,
   type ChatOrbTone,
   type ChatOrbitInput,
   type ChatPlanet,
@@ -22,8 +26,10 @@ import {
 } from '../engine/chatTerritoryBridge';
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
+import { litCells, memoryTone, onTrackTone } from '../engine/usage';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
 import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
+import { CellBar } from './CellBar';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface ChatOrbitViewProps {
@@ -48,6 +54,12 @@ export interface ChatOrbitViewProps {
   onStopChat?: (node: WorkNode) => void;
   /** Opens shared-file conflict resolver / branch comparison for a colliding file. */
   onResolveConflict?: (filePath: string) => void;
+  /** Opens the Project Overview Field Note drawer when clicking the Core Sun. */
+  onOpenProjectOverview?: () => void;
+  /** Opens a Chat Field Note inside the wiki reader drawer. */
+  onReadChat?: (node: WorkNode) => void;
+  /** Starts a fresh handoff chat directly from a planet popover. */
+  onFreshChat?: (node: WorkNode) => void;
   /** True while dimmed behind an open split chat — hides floating chrome like the filter pill and mini-map. */
   dimmed?: boolean;
 }
@@ -77,11 +89,22 @@ const RING_STEP_STROKE: Record<RingStepState, string> = {
   attn: 'var(--accent)',
 };
 
-const RING_LABEL: Record<'active' | 'recent' | 'earlier', string> = {
-  active: 'ACTIVE',
+const RING_LABEL: Record<ChatOrbRing, string> = {
+  now: 'NOW',
+  today: 'TODAY',
   recent: 'RECENT',
-  earlier: 'EARLIER',
+  dormant: 'DORMANT',
 };
+
+const TONE_PALETTE: Record<ChatOrbTone, { hi: string; mid: string; lo: string }> = {
+  live: { hi: '#FFFFFF', mid: '#DDDCD4', lo: '#4F4E47' },
+  attn: { hi: '#FAD0BE', mid: '#D97757', lo: '#5B2617' },
+  bad: { hi: '#FFC4BF', mid: '#E06C65', lo: '#541E1B' },
+  done: { hi: '#C3EAD5', mid: '#5E9F80', lo: '#1C3629' },
+  calm: { hi: '#A8A8A0', mid: '#5C5B54', lo: '#22221E' },
+};
+
+const planetGradId = (id: string) => `orb-lit-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
 function labelCoords(p: ChatPlanet): {
   x: number;
@@ -118,14 +141,35 @@ export function ChatOrbitView({
   onForkChat,
   onStopChat,
   onResolveConflict,
+  onOpenProjectOverview,
+  onReadChat,
+  onFreshChat,
   dimmed = false,
 }: ChatOrbitViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
   const [size, setSize] = useState({ width: 1200, height: 740 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedPlanetId, setFocusedPlanetId] = useState<string | null>(null);
   const [hoveredMiniPartId, setHoveredMiniPartId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChatFilter>('all');
+
+  useEffect(() => {
+    setFocusedPlanetId(null);
+    setHoveredId(null);
+  }, [project]);
+
+  useEffect(() => {
+    if (!focusedPlanetId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFocusedPlanetId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [focusedPlanetId]);
 
   const graph = useProjectRepoGraph({
     project,
@@ -206,14 +250,26 @@ export function ChatOrbitView({
     if (layout.arcs.length >= 2) return [];
     const span = Math.max(220, core.edgeX - (room.left + 120));
     return [
-      { id: 'guide-1', radius: core.r + span * 0.22, label: 'ACTIVE' },
-      { id: 'guide-2', radius: core.r + span * 0.56, label: 'RECENT' },
+      { id: 'guide-1', radius: core.r + span * 0.18, label: 'NOW' },
+      { id: 'guide-2', radius: core.r + span * 0.44, label: 'TODAY' },
+      { id: 'guide-3', radius: core.r + span * 0.70, label: 'RECENT' },
+      { id: 'guide-4', radius: core.r + span * 0.94, label: 'DORMANT' },
     ];
   }, [core.edgeX, core.r, layout.arcs.length, room.left]);
 
+  const focusedPlanet = focusedPlanetId
+    ? layout.planets.find((p) => p.node.id === focusedPlanetId) ?? null
+    : null;
   const hovered = hoveredId ? layout.planets.find((p) => p.node.id === hoveredId) ?? null : null;
   const pickedPlanet = pickedChatId ? layout.planets.find((p) => p.node.id === pickedChatId) ?? null : null;
-  const activePlanet = hovered ?? pickedPlanet;
+  const inspectorPlanet = focusedPlanet ?? hovered;
+  const activePlanet = focusedPlanet ?? hovered ?? pickedPlanet;
+  const spotlightId = focusedPlanet?.node.id ?? hoveredId;
+
+  const focusedChildMoons = useMemo(() => {
+    if (!inspectorPlanet) return [] as ChatPlanet[];
+    return layout.planets.filter((p) => p.parentChatId === inspectorPlanet.node.id);
+  }, [inspectorPlanet, layout.planets]);
 
   const activeTerritoryIds = useMemo(() => {
     if (!activePlanet) return new Set<string>();
@@ -221,20 +277,31 @@ export function ChatOrbitView({
   }, [activePlanet, graph]);
 
   const activeFileMoons = useMemo(() => {
-    if (!activePlanet || dimmed) return [];
-    return buildChatFileMoons(activePlanet.node, graph, 6);
-  }, [activePlanet, dimmed, graph]);
+    if (!inspectorPlanet || dimmed) return [];
+    return buildChatFileMoons(inspectorPlanet.node, graph, 6);
+  }, [inspectorPlanet, dimmed, graph]);
 
   const connected = useMemo(() => {
     const s = new Set<string>();
-    if (!hoveredId) return s;
-    s.add(hoveredId);
+    if (!spotlightId) return s;
+    s.add(spotlightId);
     for (const l of layout.links) {
-      if (l.fromId === hoveredId) s.add(l.toId);
-      if (l.toId === hoveredId) s.add(l.fromId);
+      if (l.fromId === spotlightId) s.add(l.toId);
+      if (l.toId === spotlightId) s.add(l.fromId);
+    }
+    // Include descendant moons when focusing a parent planet
+    let added = true;
+    while (added) {
+      added = false;
+      for (const p of layout.planets) {
+        if (p.parentChatId && s.has(p.parentChatId) && !s.has(p.node.id)) {
+          s.add(p.node.id);
+          added = true;
+        }
+      }
     }
     return s;
-  }, [hoveredId, layout.links]);
+  }, [spotlightId, layout.links, layout.planets]);
 
   const hoveredMiniTerritory = hoveredMiniPartId
     ? miniMap.territories.find((t) => t.partId === hoveredMiniPartId) ?? null
@@ -246,7 +313,7 @@ export function ChatOrbitView({
   }, [activeTerritoryIds, miniMap.territories]);
 
   return (
-    <div ref={boxRef} className="cosmic-canvas absolute inset-0 z-10 overflow-hidden select-none" data-testid="chat-orbit-view">
+    <div ref={boxRef} className="cosmic-canvas absolute inset-0 z-10 overflow-clip select-none" data-testid="chat-orbit-view">
       <svg
         width={layout.width}
         height={layout.height}
@@ -254,8 +321,34 @@ export function ChatOrbitView({
         className="orbit-enter absolute inset-0 h-full w-full"
         role="img"
         aria-label={`Chats in ${project}`}
+        onClick={() => {
+          if (focusedPlanetId) setFocusedPlanetId(null);
+        }}
       >
         <CosmicDefs />
+        {/* Per-planet directional radial lighting facing the right-side Core Sun */}
+        <defs>
+          {layout.planets.map((p) => {
+            const pal = TONE_PALETTE[p.tone];
+            const fx = Math.max(18, Math.min(84, 50 + p.sunDirX * 30)).toFixed(1);
+            const fy = Math.max(18, Math.min(82, 46 + p.sunDirY * 26)).toFixed(1);
+            return (
+              <radialGradient
+                key={p.node.id}
+                id={planetGradId(p.node.id)}
+                cx={`${fx}%`}
+                cy={`${fy}%`}
+                r="82%"
+                fx={`${fx}%`}
+                fy={`${fy}%`}
+              >
+                <stop offset="0%" stopColor={pal.hi} />
+                <stop offset="46%" stopColor={pal.mid} />
+                <stop offset="100%" stopColor={pal.lo} />
+              </radialGradient>
+            );
+          })}
+        </defs>
         <CosmicStarfield width={layout.width} height={layout.height} count={150} seed={7331} />
 
         {/* Orbital arcs with quiet astronomical labels */}
@@ -273,13 +366,20 @@ export function ChatOrbitView({
             </g>
           ))}
           {layout.arcs.map((arc) => {
-            const labelY = Math.max(room.top + 58, 72);
+            const hasConflicts = !dimmed && layout.conflicts.length > 0;
+            const labelY = Math.max(room.top + (hasConflicts ? 84 : 58), hasConflicts ? 104 : 72);
             const lx = core.cx - Math.sqrt(Math.max(0, arc.radius * arc.radius - (core.cy - labelY) ** 2));
             return (
               <g key={arc.id}>
-                <circle cx={core.cx} cy={core.cy} r={arc.radius} className={`orbit-arc${arc.kind === 'active' ? ' is-core' : ''}`} />
-                {lx > room.left + 32 && lx < core.edgeX - 32 && (
-                  <text x={lx} y={labelY - 8} className="orbit-arc-label">
+                <circle
+                  cx={core.cx}
+                  cy={core.cy}
+                  r={arc.radius}
+                  strokeOpacity={arc.empty ? 0.34 : undefined}
+                  className={`orbit-arc${arc.kind === 'now' ? ' is-core' : arc.empty ? ' is-guide' : ''}`}
+                />
+                {lx > room.left + 26 && lx < core.edgeX - 24 && (
+                  <text x={lx} y={labelY - 8} opacity={arc.empty ? 0.45 : 0.9} className="orbit-arc-label">
                     {RING_LABEL[arc.kind]}
                   </text>
                 )}
@@ -304,8 +404,21 @@ export function ChatOrbitView({
           })}
         </g>
 
-        {/* Right giant Core semicircle — Project identity + live chat summary */}
-        <g className={onOpenFiles ? 'cursor-pointer' : undefined} onClick={onOpenFiles}>
+        {/* Right giant Core semicircle — Project identity + live chat summary (click opens Project Overview) */}
+        <g
+          className={onOpenProjectOverview || onOpenFiles ? 'cursor-pointer' : undefined}
+          role={onOpenProjectOverview || onOpenFiles ? 'button' : undefined}
+          tabIndex={onOpenProjectOverview || onOpenFiles ? 0 : undefined}
+          data-testid="chat-orbit-core"
+          aria-label={onOpenProjectOverview ? `Open ${project} Project Overview` : `Open ${project} Files map`}
+          onClick={onOpenProjectOverview ?? onOpenFiles}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              (onOpenProjectOverview ?? onOpenFiles)?.();
+            }
+          }}
+        >
           <circle cx={core.cx} cy={core.cy} r={core.r * 1.44} fill="url(#cos-halo-warm)" opacity=".42" aria-hidden="true" />
           <circle cx={core.cx} cy={core.cy} r={core.r} fill="url(#cos-sun)" />
           <text x={textX} y={titleY - 26} className="orbit-sun-back">
@@ -319,18 +432,42 @@ export function ChatOrbitView({
           <text x={textX} y={titleY + core.titleLines.length * titleLineH + 10} className="orbit-sun-about">
             {core.statsLine}
           </text>
-          {onOpenFiles && (
+          {(onOpenProjectOverview || onOpenFiles) && (
             <text x={textX} y={titleY + core.titleLines.length * titleLineH + 34} className="orbit-sun-meta">
-              Open Files map →
+              {onOpenProjectOverview ? 'Project overview →' : 'Open Files map →'}
             </text>
           )}
         </g>
 
-        {/* Every planet IS a chat — rendered with editorial Saturn-wrap segmented progress rings */}
+        {/* Subtle satellite sub-orbit ring around the focused/hovered planet when child moons exist */}
+        {spotlightId && (() => {
+          const parent = layout.planets.find((p) => p.node.id === spotlightId);
+          if (!parent) return null;
+          const moons = layout.planets.filter((p) => p.parentChatId === parent.node.id);
+          if (moons.length === 0) return null;
+          const subR = Math.max(...moons.map((m) => Math.hypot(m.x - parent.x, m.y - parent.y)));
+          return (
+            <circle
+              cx={parent.x.toFixed(1)}
+              cy={parent.y.toFixed(1)}
+              r={subR.toFixed(1)}
+              fill="none"
+              stroke="var(--accent)"
+              strokeOpacity={0.36}
+              strokeWidth={1}
+              strokeDasharray="4 4"
+              data-testid="planet-subchat-orbit-ring"
+              aria-hidden="true"
+            />
+          );
+        })()}
+
+        {/* Every planet IS a chat — single-click reveals sub-chats & moons, double-click opens chat */}
         {layout.planets.map((p: ChatPlanet) => {
           const isPicked = pickedChatId === p.node.id;
+          const isFocused = focusedPlanetId === p.node.id;
           const isHovered = hoveredId === p.node.id;
-          const isDim = hoveredId !== null && !connected.has(p.node.id);
+          const isDim = spotlightId !== null && !connected.has(p.node.id);
           const isLive = p.tone === 'live';
           const isAttn = p.tone === 'attn';
           const ringGeo = buildPlanetWrapRing(p.r, p.loop, {
@@ -344,31 +481,54 @@ export function ChatOrbitView({
           const badgeX = ringGeo.rx * 0.92;
           const badgeY = -Math.max(p.r * 0.98, ringGeo.outerExtentY * 0.96);
 
+          const showSecondaryBadges = isHovered || isPicked || isFocused;
+          const planetHealth = resolveChatHealth(p.node);
+          const criticalMem = isCriticalMemoryHealth(planetHealth);
+
           return (
             <g
               key={p.node.id}
               transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              className={`orbit-body${isDim ? ' is-dim' : ''}${liesBack(p.pastKey, p.node.status) ? ' is-archived' : ''}${isHovered || isPicked ? ' is-lit' : ''}`}
+              style={isDim ? undefined : { opacity: showSecondaryBadges ? 1 : p.depthOpacity }}
+              className={`orbit-body${isDim ? ' is-dim' : ''}${liesBack(p.pastKey, p.node.status) ? ' is-archived' : ''}${isHovered || isPicked || isFocused ? ' is-lit' : ''}`}
               role="button"
               tabIndex={0}
               data-testid={`chat-planet-${p.node.id}`}
+              data-orbit-ring={p.ring}
+              data-focused={isFocused ? 'true' : 'false'}
               data-label-placement={p.labelPlacement}
-              aria-label={`Open chat ${p.title} (${p.statusText})`}
+              aria-label={`Inspect ${p.title} (${p.statusText}) — double-click to open chat`}
               onMouseEnter={() => enterPlanet(p.node.id)}
               onMouseLeave={() => leavePlanet(p.node.id)}
               onFocus={() => enterPlanet(p.node.id)}
-              onClick={() => onOpenChat(p.node.id, p.pastKey)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFocusedPlanetId((cur) => (cur === p.node.id ? null : p.node.id));
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setFocusedPlanetId(null);
+                onOpenChat(p.node.id, p.pastKey);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.key === 'Enter') {
                   e.preventDefault();
-                  onOpenChat(p.node.id, p.pastKey);
+                  if (isFocused) {
+                    setFocusedPlanetId(null);
+                    onOpenChat(p.node.id, p.pastKey);
+                  } else {
+                    setFocusedPlanetId(p.node.id);
+                  }
+                } else if (e.key === ' ') {
+                  e.preventDefault();
+                  setFocusedPlanetId((cur) => (cur === p.node.id ? null : p.node.id));
                 }
               }}
             >
               {/* Atmospheric glow */}
               <circle
-                r={p.r * (isHovered || isPicked ? 2.55 : 2.15)}
-                fill={liesBack(p.pastKey, p.node.status) && !isHovered && !isPicked ? 'none' : TONE_HALO[p.tone]}
+                r={p.r * (isHovered || isPicked || isFocused ? 2.55 : 2.15)}
+                fill={liesBack(p.pastKey, p.node.status) && !isHovered && !isPicked && !isFocused ? 'none' : TONE_HALO[p.tone]}
                 className={isLive ? 'orbit-pulse' : undefined}
               />
 
@@ -414,11 +574,11 @@ export function ChatOrbitView({
                 )}
               </g>
 
-              {/* LAYER 2 (MIDDLE): Shaded 3D chat planet sphere — occludes back ring cleanly */}
-              <circle r={p.r} fill={TONE_FILL[p.tone]} />
+              {/* LAYER 2 (MIDDLE): Shaded 3D chat planet sphere lit toward the Core Sun */}
+              <circle r={p.r} fill={`url(#${planetGradId(p.node.id)})`} data-sun-lit="true" />
 
-              {/* Subtle focus/selection silhouette around the sphere when picked or hovered */}
-              {(isPicked || isHovered) && (
+              {/* Subtle focus/selection silhouette around the sphere when picked, hovered, or focused */}
+              {(isPicked || isHovered || isFocused) && (
                 <ellipse
                   rx={(ringGeo.outerHalo ? ringGeo.outerHalo.rx : ringGeo.rx) + 4}
                   ry={(ringGeo.outerHalo ? ringGeo.outerHalo.ry : ringGeo.ry) + 3}
@@ -475,10 +635,11 @@ export function ChatOrbitView({
                 )}
               </g>
 
-              {/* Multi-round whisper badge (`r2` / `r3`) tucked on the outer halo rim */}
-              {ringGeo.outerHalo && p.round > 1 && (
+              {/* Multi-round whisper badge (`r2` / `r3`) — hidden at rest for calm sky, shown on hover/focus */}
+              {showSecondaryBadges && ringGeo.outerHalo && p.round > 1 && (
                 <g
                   transform={`translate(${ringGeo.outerHalo.badgeX.toFixed(1)} ${ringGeo.outerHalo.badgeY.toFixed(1)})`}
+                  data-testid={`planet-round-badge-${p.node.id}`}
                   aria-hidden="true"
                 >
                   <rect x={-10} y={-6.5} width={20} height={13} rx={6.5} className="orbit-round-pill" />
@@ -488,10 +649,11 @@ export function ChatOrbitView({
                 </g>
               )}
 
-              {/* File count mini-hex badge anchored cleanly OUTSIDE the wrap ring */}
-              {p.fileCount > 0 && (
+              {/* File count mini-hex badge — hidden at rest for calm sky, shown on hover/focus */}
+              {showSecondaryBadges && p.fileCount > 0 && (
                 <g
                   transform={`translate(${badgeX.toFixed(1)} ${badgeY.toFixed(1)})`}
+                  data-testid={`planet-file-badge-${p.node.id}`}
                   aria-hidden="true"
                 >
                   <path d={miniHexPath(0, 0, 9.2)} className="orbit-file-hex-badge" />
@@ -499,6 +661,21 @@ export function ChatOrbitView({
                     {p.fileCount > 9 ? '9+' : p.fileCount}
                   </text>
                 </g>
+              )}
+
+              {/* Subtle critical-memory indicator dot when context room <= 25% */}
+              {criticalMem && !p.conflictFiles.length && (
+                <circle
+                  cx={(-p.r * 0.78).toFixed(1)}
+                  cy={(-p.r * 0.78).toFixed(1)}
+                  r={3.8}
+                  fill="var(--danger)"
+                  stroke="var(--bg)"
+                  strokeWidth={1.3}
+                  data-testid={`planet-memory-dot-${p.node.id}`}
+                >
+                  <title>{`Memory low (${planetHealth.memoryPct}%) — consider a fresh handoff`}</title>
+                </circle>
               )}
 
               {/* Shared-file conflict micro-beacon tucked onto planet upper-left rim */}
@@ -555,12 +732,11 @@ export function ChatOrbitView({
           );
         })}
 
-        {/* Clickable mini-hex file moons fanned around the hovered/selected chat planet (HexMap heat palette) */}
-        {activePlanet && activeFileMoons.length > 0 && (() => {
-          const fanR = Math.max(68, activePlanet.ringExtentX + 36);
-          // Fan file moons strictly AWAY from the planet's own label so mini-hexes never cover the title!
-          const lp = activePlanet.labelPlacement;
-          const nearTop = activePlanet.y < room.top + 130;
+        {/* Clickable mini-hex file moons fanned around the focused/hovered chat planet (HexMap heat palette) */}
+        {inspectorPlanet && activeFileMoons.length > 0 && (() => {
+          const fanR = Math.max(68, inspectorPlanet.ringExtentX + 36);
+          const lp = inspectorPlanet.labelPlacement;
+          const nearTop = inspectorPlanet.y < room.top + 130;
           const centerAngle =
             lp === 'left'
               ? nearTop
@@ -581,9 +757,9 @@ export function ChatOrbitView({
           return (
             <g
               data-testid="chat-file-hex-moons"
-              transform={`translate(${activePlanet.x.toFixed(1)} ${activePlanet.y.toFixed(1)})`}
-              onMouseEnter={() => enterPlanet(activePlanet.node.id)}
-              onMouseLeave={() => leavePlanet(activePlanet.node.id)}
+              transform={`translate(${inspectorPlanet.x.toFixed(1)} ${inspectorPlanet.y.toFixed(1)})`}
+              onMouseEnter={() => enterPlanet(inspectorPlanet.node.id)}
+              onMouseLeave={() => leavePlanet(inspectorPlanet.node.id)}
             >
               {activeFileMoons.map((moon, idx) => {
                 const a = startA + idx * stepA;
@@ -620,8 +796,8 @@ export function ChatOrbitView({
                     }}
                   >
                     <line
-                      x1={(activePlanet.ringExtentY + 4) * Math.cos(a)}
-                      y1={(activePlanet.ringExtentY + 4) * Math.sin(a)}
+                      x1={(inspectorPlanet.ringExtentY + 4) * Math.cos(a)}
+                      y1={(inspectorPlanet.ringExtentY + 4) * Math.sin(a)}
                       x2={(fanR - 10) * Math.cos(a)}
                       y2={(fanR - 10) * Math.sin(a)}
                       stroke="var(--accent)"
@@ -813,96 +989,248 @@ export function ChatOrbitView({
         </div>
       )}
 
-      {/* Interactive Harness Popover (pointer-events-auto with 180ms grace delay!) */}
-      {!dimmed && hovered && (() => {
-        const parentPlanet = hovered.parentChatId
-          ? layout.planets.find((p) => p.node.id === hovered.parentChatId) ?? null
+      {/* Interactive Orbital Focus / Hover Card — single-click locks to show sub-chats & moons; double-click opens chat */}
+      {!dimmed && inspectorPlanet && (() => {
+        const target = inspectorPlanet;
+        const isLocked = focusedPlanet !== null && focusedPlanet.node.id === target.node.id;
+        const parentPlanet = target.parentChatId
+          ? layout.planets.find((p) => p.node.id === target.parentChatId) ?? null
           : null;
-        const placeLeft = hovered.x > layout.width - 390;
-        const cardW = 292;
+        const cardW = 304;
+        const clusterMinX = focusedChildMoons.reduce(
+          (acc, m) => Math.min(acc, m.x - m.ringExtentX - (m.labelPlacement === 'left' ? 112 : 18)),
+          target.x - target.ringExtentX - (target.labelPlacement === 'left' ? 88 : 0)
+        );
+        const clusterMaxX = focusedChildMoons.reduce(
+          (acc, m) => Math.max(acc, m.x + m.ringExtentX + (m.labelPlacement === 'right' ? 112 : 18)),
+          target.x + target.ringExtentX + (target.labelPlacement === 'right' ? 88 : 0)
+        );
+        const canFitLeft = clusterMinX - cardW - 22 >= room.left + 8;
+        const canFitRight = clusterMaxX + 22 + cardW <= layout.width - room.right - 8;
+        const preferLeft = target.x > layout.width - 420;
+        const placeLeft = preferLeft ? canFitLeft || !canFitRight : !canFitRight && canFitLeft;
         const cardLeft = placeLeft
-          ? Math.max(room.left + 12, hovered.x - hovered.ringExtentX - cardW - 18)
-          : Math.min(layout.width - cardW - room.right - 12, Math.max(room.left + 12, hovered.x + hovered.ringExtentX + 18));
+          ? Math.max(room.left + 12, clusterMinX - cardW - 22)
+          : Math.min(layout.width - cardW - room.right - 12, Math.max(room.left + 12, clusterMaxX + 22));
+        const estCardH = Math.min(440, Math.max(320, layout.height - room.top - room.bottom - 28));
         const cardTop = Math.min(
-          layout.height - 290 - room.bottom,
-          Math.max(room.top + 12, hovered.y - 68)
+          Math.max(room.top + 12, layout.height - estCardH - room.bottom - 14),
+          Math.max(room.top + 12, target.y - 110)
         );
         const maxChurn = Math.max(
           1,
-          ...(hovered.node.files ?? []).map((f) => (f.added ?? 0) + (f.removed ?? 0))
+          ...(target.node.files ?? []).map((f) => (f.added ?? 0) + (f.removed ?? 0))
         );
-        const isRunning = hovered.node.status === 'running' || hovered.node.status === 'queued';
+        const isRunning = target.node.status === 'running' || target.node.status === 'queued';
 
         return (
           <div
-            data-testid="orbit-interactive-popover"
-            onMouseEnter={() => enterPlanet(hovered.node.id)}
-            onMouseLeave={() => leavePlanet(hovered.node.id)}
+            data-testid={isLocked ? 'orbit-focused-planet-card' : 'orbit-interactive-popover'}
+            onMouseEnter={() => enterPlanet(target.node.id)}
+            onMouseLeave={() => {
+              if (!isLocked) leavePlanet(target.node.id);
+            }}
             onPointerDown={(e) => e.stopPropagation()}
-            style={{ left: cardLeft, top: cardTop, width: cardW }}
-            className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl backdrop-blur-md"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: cardLeft,
+              top: cardTop,
+              width: cardW,
+              maxHeight: `${Math.max(220, layout.height - cardTop - room.bottom - 12)}px`,
+            }}
+            className="orbit-hover-card pointer-events-auto absolute z-30 overflow-y-auto rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl backdrop-blur-md [scrollbar-width:thin]"
           >
-            {/* Header: Title + age */}
+            {/* Header: Title + age + close when single-click locked */}
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                {formatShortAge(hovered.node.updatedMinutesAgo)}
-              </span>
+              <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{target.title}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                  {formatShortAge(target.node.updatedMinutesAgo)}
+                </span>
+                {isLocked && (
+                  <button
+                    type="button"
+                    data-testid="orbit-focus-close-btn"
+                    onClick={() => setFocusedPlanetId(null)}
+                    aria-label="Unfocus planet"
+                    className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Clean unboxed metadata strip: status · round · agent · tokens · est cost */}
+            {/* Clean unboxed metadata strip: status · round · agent · tokens · ~$cost */}
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
               <span
                 className="font-medium"
                 style={
-                  hovered.tone === 'attn'
+                  target.tone === 'attn'
                     ? { color: 'var(--accent)' }
-                    : hovered.tone === 'done'
+                    : target.tone === 'done'
                       ? { color: 'var(--ok)' }
-                      : hovered.tone === 'bad'
+                      : target.tone === 'bad'
                         ? { color: 'var(--danger)' }
                         : { color: 'var(--ink)' }
                 }
               >
-                {hovered.statusText}
+                {target.statusText}
               </span>
               <span aria-hidden="true">·</span>
-              <span>{agentName(hovered.node.agent)}</span>
-              {hovered.totalTokens > 0 && (
+              <span>{agentName(target.node.agent)}</span>
+              {target.totalTokens > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{(hovered.totalTokens / 1000).toFixed(1)}k tok</span>
+                  <span>{(target.totalTokens / 1000).toFixed(1)}k tok</span>
+                </>
+              )}
+              {target.estimatedCostUsd > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>~${target.estimatedCostUsd.toFixed(2)}</span>
                 </>
               )}
             </div>
 
-            {parentPlanet && (
-              <p className="mt-1 truncate font-mono text-[10px] text-[var(--muted)]">
-                ↳ from {truncateLabel(parentPlanet.title, 34)}
-              </p>
-            )}
+            {/* Compact Chat Health CellBars (Memory & On track) */}
+            {(() => {
+              const popHealth = resolveChatHealth(target.node);
+              return (
+                <div
+                  data-testid="popover-chat-health"
+                  className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[var(--border)]/70 pt-2 text-[10px]"
+                >
+                  {popHealth.memoryPct !== null && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 text-[var(--muted)]">Mem</span>
+                      <CellBar lit={litCells(popHealth.memoryPct)} tone={memoryTone(popHealth.memoryPct)} />
+                      <span className="shrink-0 font-mono tabular-nums text-[var(--ink-secondary)]">
+                        {popHealth.memoryPct}%
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="shrink-0 text-[var(--muted)]">Track</span>
+                    <CellBar lit={litCells(popHealth.onTrackPct)} tone={onTrackTone(popHealth.onTrackPct)} />
+                    <span className="shrink-0 font-mono tabular-nums text-[var(--ink-secondary)]">
+                      {popHealth.onTrackPct}%
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
-            {hovered.conflictFiles.length > 0 && (
+            {parentPlanet && (
               <button
                 type="button"
-                onClick={() => onResolveConflict?.(hovered.conflictFiles[0])}
-                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[10px] text-[var(--warning)] hover:bg-[var(--warning)]/16 cursor-pointer"
+                onClick={() => setFocusedPlanetId(parentPlanet.node.id)}
+                className="mt-1 block max-w-full truncate font-mono text-[10px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
               >
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                <span className="truncate">Shared conflict: {hovered.conflictFiles.join(', ')}</span>
+                ↳ from {truncateLabel(parentPlanet.title, 34)}
               </button>
             )}
 
-            {hovered.node.summary && (
+            {target.conflictFiles.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onResolveConflict?.(target.conflictFiles[0])}
+                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[10px] text-[var(--warning)] hover:bg-[var(--warning)]/16 cursor-pointer"
+              >
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span className="truncate">Shared conflict: {target.conflictFiles.join(', ')}</span>
+              </button>
+            )}
+
+            {target.node.summary && (
               <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                {hovered.node.summary}
+                {target.node.summary}
               </p>
             )}
 
+            {/* Sub-chats / Child Moons section */}
+            {(isLocked || focusedChildMoons.length > 0) && (
+              <div
+                data-testid="orbit-focused-subchats"
+                className="mt-2 space-y-1 border-t border-[var(--border)]/80 pt-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                    Sub-chats · Moons ({focusedChildMoons.length})
+                  </span>
+                  {onForkChat && !target.pastKey && (
+                    <button
+                      type="button"
+                      data-testid="orbit-spawn-subchat-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onForkChat(target.node);
+                      }}
+                      className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <GitBranch className="h-2.5 w-2.5" />
+                      <span>+ Sub-chat</span>
+                    </button>
+                  )}
+                </div>
+                {focusedChildMoons.length > 0 ? (
+                  <div className="space-y-0.5">
+                    {focusedChildMoons.map((moon) => (
+                      <div
+                        key={`submoon-${moon.node.id}`}
+                        className="flex items-center justify-between gap-1.5 rounded-[6px] px-1.5 py-1 hover:bg-[var(--bg-subtle)]"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`orbit-subchat-item-${moon.node.id}`}
+                          onClick={() => setFocusedPlanetId(moon.node.id)}
+                          onDoubleClick={() => {
+                            setFocusedPlanetId(null);
+                            onOpenChat(moon.node.id, moon.pastKey);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                          title="Click to focus moon · Double-click to open chat"
+                        >
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                moon.tone === 'attn'
+                                  ? 'var(--accent)'
+                                  : moon.tone === 'done'
+                                    ? 'var(--ok)'
+                                    : moon.tone === 'bad'
+                                      ? 'var(--danger)'
+                                      : 'var(--ink)',
+                            }}
+                          />
+                          <span className="truncate text-[11px] font-medium text-[var(--ink)]">{moon.title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusedPlanetId(null);
+                            onOpenChat(moon.node.id, moon.pastKey);
+                          }}
+                          className="shrink-0 font-mono text-[9.5px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          Open →
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[10.5px] text-[var(--muted)]">
+                    No sub-chats orbiting yet — fork one or double-click planet to open.
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Touched files list with proportional +add/-del micro-bars — click opens Artifact Viewer */}
-            {hovered.node.files.length > 0 && (
+            {target.node.files.length > 0 && (
               <div className="mt-2 space-y-1 border-t border-[var(--border)] pt-2">
-                {hovered.node.files.slice(0, 4).map((f) => {
+                {target.node.files.slice(0, 4).map((f) => {
                   const base = f.path.slice(f.path.lastIndexOf('/') + 1);
                   const added = f.added ?? 0;
                   const removed = f.removed ?? 0;
@@ -916,7 +1244,7 @@ export function ChatOrbitView({
                       data-testid={`popover-file-${f.path}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (onPreviewFile) onPreviewFile(f.path, hovered.node);
+                        if (onPreviewFile) onPreviewFile(f.path, target.node);
                         else onOpenFile?.(f.path);
                       }}
                       className="group flex w-full items-center gap-2 rounded-[6px] px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
@@ -945,9 +1273,9 @@ export function ChatOrbitView({
                     </button>
                   );
                 })}
-                {hovered.node.files.length > 4 && (
+                {target.node.files.length > 4 && (
                   <div className="px-1.5 font-mono text-[10px] text-[var(--muted)]">
-                    +{hovered.node.files.length - 4} more files
+                    +{target.node.files.length - 4} more files
                   </div>
                 )}
               </div>
@@ -960,8 +1288,10 @@ export function ChatOrbitView({
                 data-testid="popover-action-open"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenChat(hovered.node.id, hovered.pastKey);
+                  setFocusedPlanetId(null);
+                  onOpenChat(target.node.id, target.pastKey);
                 }}
+                title="Double-click planet to open directly"
                 className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--btn-primary)] px-2 py-1 text-[10.5px] font-medium text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 cursor-pointer"
               >
                 <MessageSquare className="h-3 w-3" />
@@ -972,7 +1302,8 @@ export function ChatOrbitView({
                 data-testid="popover-action-split"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenChat(hovered.node.id, hovered.pastKey);
+                  setFocusedPlanetId(null);
+                  onOpenChat(target.node.id, target.pastKey);
                 }}
                 className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
               >
@@ -985,7 +1316,7 @@ export function ChatOrbitView({
                   data-testid="popover-action-files"
                   onClick={(e) => {
                     e.stopPropagation();
-                    const firstPart = resolveChatTerritoryIds(hovered.node, graph)[0];
+                    const firstPart = resolveChatTerritoryIds(target.node, graph)[0];
                     if (firstPart && onOpenTerritory) onOpenTerritory(firstPart);
                     else onOpenFiles();
                   }}
@@ -995,13 +1326,13 @@ export function ChatOrbitView({
                   <span>Files</span>
                 </button>
               )}
-              {onForkChat && !hovered.pastKey && (
+              {onForkChat && !target.pastKey && (
                 <button
                   type="button"
                   data-testid="popover-action-fork"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onForkChat(hovered.node);
+                    onForkChat(target.node);
                   }}
                   className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
                 >
@@ -1009,13 +1340,41 @@ export function ChatOrbitView({
                   <span>Fork</span>
                 </button>
               )}
-              {isRunning && onStopChat && !hovered.node.source && (
+              {onReadChat && (
+                <button
+                  type="button"
+                  data-testid="popover-action-read"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReadChat(target.node);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <BookOpen className="h-3 w-3" />
+                  <span>Read</span>
+                </button>
+              )}
+              {onFreshChat && !target.pastKey && (
+                <button
+                  type="button"
+                  data-testid="popover-action-fresh"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFocusedPlanetId(null);
+                    onFreshChat(target.node);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)] cursor-pointer"
+                >
+                  <span>Fresh chat →</span>
+                </button>
+              )}
+              {isRunning && onStopChat && !target.node.source && (
                 <button
                   type="button"
                   data-testid="popover-action-stop"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onStopChat(hovered.node);
+                    onStopChat(target.node);
                   }}
                   className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-2 py-1 text-[10.5px] text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 cursor-pointer"
                 >
