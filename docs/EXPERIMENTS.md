@@ -144,3 +144,27 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 - "Whole log" is the kept log and the live log together. The live log started empty on 29 December: subtract its column from a later count of it.
 - All 17 calls without a price in the middle column were stopped by RAT. The older ones have no token split, so nothing can be estimated for them.
 - Median tokens of a routine call since 23 December: 36,356 (40 calls); on the Claude lane 41,450 (32 calls).
+
+**What changed** (30 December):
+
+| Before | Now |
+|:---|:---|
+| A message sent while a turn ran started a new thread | It goes on in that turn's thread |
+| RAT's own "continue" could read as a new topic and drop the stronger model | RAT's own prompts always belong to the task |
+| A task the cheap model gave back kept a small task's limits | It counts as complex from then on |
+| Routine turn: 120k tokens, 16 calls, 300 s on the ladder; 180k, 16, 300 s without | 300k, 40, 600 s; 400k, 40, 600 s |
+| A stopped Claude run had no cost | Estimated from the priced runs of its model; `/cost` says how much is estimated |
+| Corrections became skills, and an `ESCALATE:` line became an open task | Neither is learned from |
+| Documents were handed over unseen | A prompt that names one asks the agent to look at the pages |
+
+**Tried:**
+
+- One real try on Haiku in a demo repo, $0.009: "now do the same for the other file", sent while the first turn ran, waited for it, ran in the same session and changed the right file.
+- The chat the plan starts from, replayed without a model: its first automatic continue is no longer a new topic, and is complex.
+- The estimate, on the 17 stopped Claude runs of the baseline: $6.19.
+- **Not measured:** whether real work is cut less often and gets better. That is what the re-measure is for.
+
+**Re-measure on 2027-01-08** with `uv run python tools/turn_waste.py`, minus the "live log only" column above.
+
+- Good: `cap_stops` under 5% of `turns`, and no new `unpriced_claude`. A model needs five priced runs in the last 500 rows before a stopped run of it gets an estimate.
+- Go back to smaller caps if the median tokens of a routine call rise by more than 20%: above 43,600 over all lanes, or 49,700 on the Claude lane.
