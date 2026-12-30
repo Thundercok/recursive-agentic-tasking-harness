@@ -13,6 +13,7 @@ import {
   type DocxParagraph,
   type DocxTableData,
 } from '../src/engine/docxIntegrity.ts';
+import { extractCodeOutlineAndDocstring, type FieldNoteCommit, type FieldNoteKind, type FieldNoteOutlineItem } from '../src/engine/fieldNotes.ts';
 import { ROOT_DIR, ratStateDir } from './env.ts';
 
 const execFileAsync = promisify(execFile);
@@ -594,5 +595,95 @@ export function registerArtifactRoutes(
       return;
     }
     res.json({ ok: true, supported: false, resolvedPath: guard.resolvedPath });
+  });
+
+  // What a project, a part of it or a file says about itself, for the reader beside the map. 0 tokens.
+  const readReadmeIntro = (dir: string): string => {
+    for (const name of ['README.md', 'readme.md', 'README.mdx', 'README.txt']) {
+      const candidate = path.join(dir, name);
+      if (!fs.existsSync(candidate)) continue;
+      try {
+        const text = fs.readFileSync(candidate, 'utf8').slice(0, 64 * 1024);
+        const extracted = extractCodeOutlineAndDocstring(text, candidate);
+        if (extracted.docstring) return extracted.docstring;
+      } catch {
+        // Ignore unreadable README
+      }
+    }
+    return '';
+  };
+
+  const readRecentCommits = async (repoDir: string, relPath?: string): Promise<FieldNoteCommit[]> => {
+    try {
+      const args = ['-C', repoDir, 'log', '-n', '3', '--format=%h%x09%cr%x09%s'];
+      if (relPath) args.push('--', relPath);
+      const { stdout } = await execFileAsync('git', args, { timeout: 5_000, maxBuffer: 256 * 1024 });
+      return stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [hash = '', when = '', ...subjectParts] = line.split('\t');
+          return { hash, when, subject: subjectParts.join('\t').trim() };
+        })
+        .filter((c) => c.hash && c.subject);
+    } catch {
+      return [];
+    }
+  };
+
+  app.get('/api/rat/field-note', async (req: Request, res: Response) => {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim() : '';
+    const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim() : 'project';
+    const kind: FieldNoteKind = rawKind === 'territory' || rawKind === 'file' ? rawKind : 'project';
+    const filePath = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+    const partId = typeof req.query.partId === 'string' ? req.query.partId.trim() : '';
+
+    const repoDir = project ? projectFolder(project) : undefined;
+    if (!repoDir || !fs.existsSync(repoDir)) {
+      res.json({ ok: true, readmeIntro: '', docstring: '', outline: [], commits: [] });
+      return;
+    }
+
+    let readmeIntro = '';
+    let docstring = '';
+    let outline: FieldNoteOutlineItem[] = [];
+    let commits: FieldNoteCommit[] = [];
+
+    if (kind === 'project') {
+      readmeIntro = readReadmeIntro(repoDir);
+      commits = await readRecentCommits(repoDir);
+    } else if (kind === 'territory') {
+      if (partId) {
+        const guard = resolveAllowedArtifactPath(partId, [repoDir]);
+        if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isDirectory()) {
+          readmeIntro = readReadmeIntro(guard.resolvedPath);
+          const rel = path.relative(repoDir, guard.resolvedPath);
+          commits = await readRecentCommits(repoDir, rel || undefined);
+        }
+      }
+    } else if (kind === 'file' && filePath) {
+      const guard = resolveAllowedArtifactPath(filePath, [repoDir]);
+      if (guard.ok && fs.existsSync(guard.resolvedPath) && fs.statSync(guard.resolvedPath).isFile()) {
+        try {
+          const text = fs.readFileSync(guard.resolvedPath).subarray(0, MAX_TEXT_BYTES).toString('utf8');
+          const extracted = extractCodeOutlineAndDocstring(text, filePath);
+          docstring = extracted.docstring;
+          outline = extracted.outline;
+        } catch {
+          // Ignore unreadable file
+        }
+        const rel = path.relative(repoDir, guard.resolvedPath);
+        commits = await readRecentCommits(repoDir, rel || undefined);
+      }
+    }
+
+    res.json({
+      ok: true,
+      readmeIntro,
+      docstring,
+      outline,
+      commits,
+    });
   });
 }

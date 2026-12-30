@@ -173,6 +173,8 @@ import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
 import { NowPlayingPill } from './NowPlayingPill';
+import { FieldNoteDrawer } from './FieldNoteDrawer';
+import { createWikiHistory, currentWikiTarget, pushWikiTarget, wikiGoBack, wikiGoForward } from '../engine/fieldNotes';
 import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
 import { ArtifactViewer, type ArtifactViewerRequest } from './ArtifactViewer';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -449,6 +451,9 @@ export function WorkGraphWorkspace({
   const [briefLoadingId, setBriefLoadingId] = useState<string | null>(null);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [artifactViewer, setArtifactViewer] = useState<ArtifactViewerRequest | null>(null);
+  const [reading, setReading] = useState(() => createWikiHistory());
+  const readTarget = currentWikiTarget(reading);
+  const stopReading = useCallback(() => setReading(createWikiHistory()), []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
@@ -6078,6 +6083,10 @@ export function WorkGraphWorkspace({
                     onPreviewFile={(filePath) =>
                       setArtifactViewer({ filePath, project: activeRepo.repoId })
                     }
+                    onReadNode={(n) => {
+                      const path = n.kind === 'file' ? { kind: 'file' as const, filePath: n.id.slice('file:'.length) } : { kind: 'territory' as const, partId: n.id.slice('part:'.length) };
+                      setReading(createWikiHistory({ ...path, repoId: activeRepo.repoId, label: n.label }));
+                    }}
                     onResolveConflict={(filePath, chatIds) => {
                       // A chat of another app can be looked at here, but not queued or merged
                       if (activeRepo.nodes.some((n) => n.source && chatIds.includes(n.id))) setArtifactViewer({ filePath, project: activeRepo.repoId });
@@ -8563,6 +8572,29 @@ export function WorkGraphWorkspace({
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {readTarget && readTarget.repoId === activeRepo.repoId && !inspectedNode && (
+        <ErrorBoundary compact scopeLabel="Reader" onReset={stopReading}>
+          <FieldNoteDrawer
+            target={readTarget}
+            repoLabel={activeRepoName}
+            chats={mapChats}
+            version={lineData}
+            liveAvailable={effectiveLive}
+            onBack={reading.index > 0 ? () => setReading(wikiGoBack) : undefined}
+            onForward={reading.index < reading.stack.length - 1 ? () => setReading(wikiGoForward) : undefined}
+            onNavigate={(t) => setReading((prev) => pushWikiTarget(prev, t))}
+            onClose={stopReading}
+            onOpenChat={(chatId, pastKey) => {
+              stopReading();
+              if (pastKey) return openPastChat(pastKey);
+              setSelectedIds([chatId]);
+              setInspectedNodeId(chatId);
+            }}
+            onPreviewFile={(filePath) => setArtifactViewer({ filePath, project: readTarget.repoId })}
+          />
+        </ErrorBoundary>
+      )}
 
       {artifactViewer ? (
         <ErrorBoundary compact scopeLabel="Artifact Viewer" onReset={() => setArtifactViewer(null)}>
