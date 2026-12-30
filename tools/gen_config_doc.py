@@ -54,8 +54,12 @@ WHAT = {
     "RAT_OLLAMA_COMMANDS": "Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, "
                            "comma-separated (`deno test,just`); `*` lets it run any shell command.",
     "RAT_PREWARM": "`1` loads the local Ollama model and the radar index in the background when the shell starts.",
-    "RAT_SELF_VERIFY_MIN": "Model ladder: a self-verify score (0-100) below this offers the turn to a bigger model. "
-                           "Default `70`.",
+    "RAT_PROJECTS_ROOT": "Web Desk: one more folder whose files preview, download and reveal may open (not the projects "
+                         "folder; that is `RAT_PROJECTS_DIR`).",
+    "RAT_LOOP_LIMIT": "Used when `RAT_CLAUDE_LOOP_LIMIT` is not set.",
+    "RAT_LINKS": "`0` prints file paths as plain text instead of terminal links.",
+    "RAT_DESK_PORT": "Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`.",
+    "RAT_APP_DIR": "Desktop app build (`tools/build_desktop_app.sh`): where the app is written. Default `/Applications/RAT Desk.app`.",
     "RAT_API_TOKEN": "Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the "
                      "desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback.",
     "RAT_ALLOW_NO_TOKEN": "Web Desk: `1` starts the server off loopback with no `RAT_API_TOKEN` (it refuses otherwise).",
@@ -111,12 +115,17 @@ SET_BY_RAT = {
 HEAD = "| Variable | What it does | Read in |\n|:---|:---|:---|\n"
 
 
+# Prefixes the code matches (`startswith("RAT_JOB")`), not variables of their own.
+PREFIXES = {"RAT_JOB"}
+
+
 def _scan() -> dict[str, set[str]]:
     where: dict[str, set[str]] = defaultdict(set)
     for p in sorted(SRC):
         if p.is_file():
             for v in VAR.findall(p.read_text(encoding="utf-8", errors="replace")):
-                where[v].add(p.relative_to(ROOT).as_posix())
+                if v not in PREFIXES:
+                    where[v].add(p.relative_to(ROOT).as_posix())
     return where
 
 

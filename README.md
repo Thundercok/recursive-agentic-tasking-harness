@@ -151,7 +151,7 @@ Many legacy/niche commands (`/bg`, `/race`, `/sub`, `/trim`, `/doctor`, `/recall
 
 ## How Verification, Rules & Token Saving Work
 
-- **Turn Graph (`rat/flow.py`, `rat/turn_flow.py`):** Code—not the model—chooses the next step after every attempt. Possible endings: `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, or `answered`. View the path with `/graph` or summarize history with `uv run python tools/flow_report.py`.
+- **Turn Graph (`rat/flow.py`, `rat/turn_flow.py`):** Code—not the model—chooses the next step after every attempt. Possible endings: `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, or `answered`; with a go-on order also `done` or `needs you`. View the path with `/graph` or summarize history with `uv run python tools/flow_report.py`.
 - **Verifier (`rat/verifier.py`):** Checks claims in the reply against stdout and the git diff. `verified` means nothing was contradicted—not that tests ran. Real test gating happens via the project check (`/check`).
 - **Auto-Check & Proof:** When a repo has a runnable check (`rat/check_finder.py`), build turns run it (unless `/check off` or consistently >120 s) and ignore pre-existing red tests. For fast checks (<30 s), `rat/proof.py` re-runs changed tests on the old code to prove they fail without your fix.
 - **Deterministic Rules (`.rat/rules.json`):** Pattern and import bans checked on every added line of a turn. `/correct <what was wrong>` turns a correction into a rule (verified to match the diff before saving).

@@ -10,7 +10,7 @@ its own in a browser.
 | Idea: one line of steps, every job moves along it | **Approved.** Do not change what a node means. |
 | Look of the prototype | **Not approved: still ugly.** Making it look good is the first job. |
 | `src/` (the page itself) | Not started. `MetroMap` with sample data is still on `main`. |
-| `GET /api/rat/line` (the data) | Not started. Spec below. |
+| `GET /api/rat/line` (the data) | Done since: `rat/line.py`, route in `server/ratCoreDiagnosticsRoutes.ts`. Spec below. |
 | Changing a step's settings from the page | Not started, and RAT has no place to save them yet. |
 
 ## The idea in one minute
@@ -105,7 +105,7 @@ Counts, from each logged path (`path[].node`, then `end`):
 Steps: `do`, `continue`, `stronger`, `fix` and `go_on` are Do; `add_test` is Prove; `ask`, and any finished turn, is You.
 
 Known traps:
-- **A git worktree is stored as its own project**, so its chats and turns are missing from the repo they belong to. `/api/rat/board` has this bug now: it
+- **A git worktree is stored as its own project** (fixed since by `board.repo_member_dirs`), so its chats and turns were missing from the repo they belong to. `/api/rat/board` had this bug: it
   returned nothing for a repo with four open chats. Group by the main repo for both routes.
 - The person archives chats quickly. Show archived chats that were active in the last 24 hours, or the page looks empty.
 - Few turns are logged so far. Say "no turns recorded" instead of drawing zeros.
