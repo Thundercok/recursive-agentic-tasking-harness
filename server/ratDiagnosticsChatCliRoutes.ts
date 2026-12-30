@@ -630,14 +630,15 @@ export function registerRatDiagnosticsChatCliRoutes(
       return;
     }
 
+    // A store read only: WakeupEngine would import every adapter (~0.1 s) on each open of the drawer.
     const script = [
       'import json',
       'from pathlib import Path',
       'from rat.config import load_config',
-      'from rat.engine import WakeupEngine',
+      'from rat.store import WorkspaceStore',
       'cfg = load_config()',
-      'eng = WakeupEngine(cfg)',
-      'state = eng.store.load_state()',
+      'store = WorkspaceStore(cfg)',
+      'state = store.load_state()',
       'workdir = Path(".").resolve()',
       'skills = []',
       'try:',
@@ -655,15 +656,13 @@ export function registerRatDiagnosticsChatCliRoutes(
       '    jobs = []',
       'records = []',
       'try:',
-      '    records = eng.store.read_history(limit=100)',
+      // The store has no read_history: the summary read it, failed quietly and was always 0.
+      '    from rat.runlog import read_entries',
+      '    records = read_entries(cfg.runlog_file, last=100)',
       'except Exception:',
       '    records = []',
-      'total_tokens = 0',
-      'est_usd = 0.0',
-      'for r in records:',
-      '    if isinstance(r, dict):',
-      '        total_tokens += int(r.get("tokens") or r.get("input_tokens") or 0) + int(r.get("output_tokens") or 0)',
-      '        est_usd += float(r.get("cost_usd") or r.get("est_cost_usd") or 0.0)',
+      'total_tokens = sum(int(r.tokens or 0) for r in records)',
+      'est_usd = sum(float(r.cost_usd or 0.0) for r in records)',
       'ladder = list(cfg.order) if getattr(cfg, "order", None) else ["claude", "agy-claude", "agy-gemini", "gemini", "ollama"]',
       'check_cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or ""',
       'budget_usd = getattr(state, "budget_usd", None)',
