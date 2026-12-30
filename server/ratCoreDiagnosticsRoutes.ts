@@ -1578,6 +1578,7 @@ export function registerRatCoreDiagnosticsRoutes(
     }
     const result = await stopChat(project.trim().slice(0, 1024), chatId.trim().slice(0, 128));
     if (!result.ok) res.status(503).json({ ok: false, error: result.reason });
+    else if ((result.data as { ok?: unknown } | undefined)?.ok === false) res.status(404).json(result.data);
     else res.json(result.data);
   });
 

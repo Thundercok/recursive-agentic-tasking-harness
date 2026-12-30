@@ -231,3 +231,38 @@ def test_a_message_to_projects_runs_in_the_folder_that_holds_them(desk):
     out = desk.send(project="Github", chatId="home-Github", title="Projects", prompt="rename app")
     assert (out["chatId"], out["workdir"]) == ("home-Github", str(desk.tmp / "Github"))
     assert [c.title for c in desk.store.list_chats(desk.tmp / "Github")] == ["Projects"]
+
+
+def test_a_turn_that_ran_is_not_reported_as_failed_when_handing_on_its_smaller_chats_breaks(desk, monkeypatch):
+    folder = desk.folder("app")
+    desk.chat(folder, "c1")
+
+    def boom(*a, **k):
+        raise OSError("links file locked")
+
+    monkeypatch.setattr(dt.desk_children, "hand_over", boom)
+    out = desk.send(project="app", chatId="c1")
+    assert out["ok"] is True
+
+
+def test_a_chat_id_with_a_path_in_it_copies_nothing_from_outside_the_old_sessions(desk, monkeypatch, tmp_path):
+    folder = desk.folder("app")
+    stray = tmp_path / "x.jsonl"
+    stray.write_text('{"agent": "claude"}\n')
+    old = tmp_path / "state" / "sessions" / "old" / "dir"
+    old.mkdir(parents=True)
+    monkeypatch.setattr(dt, "extra_session_dirs_for_repo", lambda *a: [old])
+    got = dt.place(desk.store, desk.store.load_state(), "app", "../../../../x")
+    assert got == folder
+    assert not desk.store._chat_file(folder, "../../../../x").exists()
+
+
+def test_stopping_a_chat_of_a_project_rat_does_not_know_says_so(tmp_path, monkeypatch, capsys):
+    import io
+    import json
+
+    monkeypatch.setenv("RAT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"project": "nope", "chatId": "x"})))
+    dt.main_stop()
+    out = json.loads(capsys.readouterr().out.strip())
+    assert out["ok"] is False and "nope" in out["error"]

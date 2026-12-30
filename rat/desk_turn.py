@@ -23,6 +23,7 @@ from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest
 from rat.folder_lock import folder_to_itself
+from rat.log import warn
 from rat.order import offers_order, order_line
 from rat.runtime import deliver_subchat_result
 from rat.session import SessionManager
@@ -52,12 +53,12 @@ def place(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str,
         return here
     main = root if root.is_dir() else found
     for sdir in extra_session_dirs_for_repo(store, root, members):  # from before the repo was moved or renamed
-        old = sdir / f"{chat_id}.jsonl"
+        new = store._chat_file(main, chat_id)  # its name is made safe: a chatId of "../../x" stays in sdir
+        old = sdir / new.name
         if old.is_file():
-            new = store._chat_file(main, chat_id)
             new.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(old, new)
-            ledger = sdir / f"{chat_id}.ledger.json"
+            ledger = sdir / store._ledger_file(main, chat_id).name
             if ledger.is_file():
                 shutil.copy2(ledger, store._ledger_file(main, chat_id))
             return main
@@ -121,15 +122,22 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
             deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, None, str(exc) or type(exc).__name__)
             raise
         out = done.native_result
-        deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, out, None)
-        if desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
-            sessions.set_config(folder, chat_id, replace(chosen, agent=turn.pinned_agent, model=turn.model,
-                                                         effort=turn.effort, mode=turn.mode), as_default=False)
+        try:  # the turn is stored: a failure in what follows must not report it as failed (as in runtime)
+            deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, out, None)
+            if desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
+                sessions.set_config(folder, chat_id, replace(chosen, agent=turn.pinned_agent, model=turn.model,
+                                                             effort=turn.effort, mode=turn.mode), as_default=False)
+        except Exception as exc:
+            warn("desk turn: smaller chats of %s not handed on: %s", chat_id, exc)
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
             sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
         last = store.load_turns(folder, chat_id=chat_id, limit=1)
-        if edits and across.holds_projects(store, folder) and (names := across.edited_from_above(folder, edits)):
-            store.append_turn(folder, SessionTurn.make("rat", f"{across.DIRECT_HEAD} {', '.join(names)}", "", "ok"), chat_id=chat_id)
+        try:
+            if edits and across.holds_projects(store, folder) and (names := across.edited_from_above(folder, edits)):
+                store.append_turn(folder, SessionTurn.make("rat", f"{across.DIRECT_HEAD} {', '.join(names)}", "", "ok"),
+                                  chat_id=chat_id)
+        except Exception as exc:
+            warn("desk turn: projects edited from above not noted for %s: %s", chat_id, exc)
         refused = bool(last) and last[-1].refused
         return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
 
@@ -161,5 +169,9 @@ def main_stop() -> None:
     request = json.loads(sys.stdin.read() or "{}")
     store = WorkspaceStore(load_config())
     chat_id = str(request.get("chatId") or "")
-    folder = place(store, store.load_state(), str(request.get("project") or ""), chat_id).resolve()
+    try:
+        folder = place(store, store.load_state(), str(request.get("project") or ""), chat_id).resolve()
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return
     print(json.dumps({"ok": True, "stopped": desk_children.stop(store, folder, chat_id)}))
