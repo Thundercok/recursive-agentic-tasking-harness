@@ -3465,6 +3465,8 @@ export function WorkGraphWorkspace({
   const inboxSkyOn = activeRepo.repoId === '_inbox' && graphView !== 'cards' && !showPicker && !zoomRootId;
   const showInboxSky = inboxSkyOn && !inspectedNode && !inspectedShelvedItem;
   const cosmicSplitChat = Boolean(inspectedNode) && (mapOn || inboxSkyOn);
+  /** The steps as cards; under the map they would be a second copy of every chat that only a screen reader finds. */
+  const cardsShown = !showMap && !showInboxSky && !cosmicSplitChat;
   const handleMapFocus = (n: HexNode) => {
     setMapPlace(n);
     setSelectedDomainId(null);
@@ -6308,7 +6310,7 @@ export function WorkGraphWorkspace({
                 CLI
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-              {!showMap && !showInboxSky && !cosmicSplitChat && (
+              {cardsShown && (
                 <>
               <button
                 type="button"
@@ -6550,7 +6552,8 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) — hidden in cosmic split chat */}
+          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) */}
+          {cardsShown && (
           <div
             ref={worldLayerRef}
             data-testid="work-graph-world-layer"
@@ -6559,8 +6562,6 @@ export function WorkGraphWorkspace({
               transformOrigin: '0 0',
             }}
             className={`pointer-events-none absolute top-0 left-0 will-change-transform ${
-              cosmicSplitChat ? 'hidden' : ''
-            } ${
               cameraAnimating
                 ? 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                 : ''
@@ -7211,9 +7212,10 @@ export function WorkGraphWorkspace({
               );
             })}
           </div>
+          )}
 
           {/* Screen-Space Node Ghost Popover (z-40, always unobstructed above bottom dock & clamped to canvas) */}
-          {openGhostAnchor && openGhostAnchor.startsWith('node:') && (() => {
+          {cardsShown && openGhostAnchor && openGhostAnchor.startsWith('node:') && (() => {
             const anchorNodeId = openGhostAnchor.slice('node:'.length);
             const anchorPos = positionedById.get(anchorNodeId);
             const ghostItems = repoAntiClutter.ghostByNodeId[anchorNodeId];
@@ -7720,7 +7722,7 @@ export function WorkGraphWorkspace({
           )}
 
           {/* Interactive 2D Overview Minimap (only on card-graph view; never float over OrbitMap or Inbox sky) */}
-          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && !showMap && !showInboxSky && (
+          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && cardsShown && (
             <GraphMinimap
               nodes={layout.nodes}
               areas={unifiedLayout}
