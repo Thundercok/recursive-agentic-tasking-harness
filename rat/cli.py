@@ -678,13 +678,44 @@ def main(argv: list[str] | None = None) -> int:
         return 141
 
 
+class _StatusEngine:
+    """What `rat status` asks of the engine: the config, the probe of each lane and the route, by the same functions
+    WakeupEngine.probe_runtimes and choose_agent call, without importing rat.engine and its adapters."""
+
+    def __init__(self, cfg) -> None:
+        from rat.store import WorkspaceStore
+
+        self.cfg, self.store, self._router = cfg, WorkspaceStore(cfg), None
+
+    @property
+    def router(self):
+        if self._router is None:
+            from rat.learned_router import LearnedRouter
+
+            self._router = LearnedRouter(self.cfg.router_file)
+        return self._router
+
+    def probe_runtimes(self):
+        from rat import probe
+
+        return probe.probe_runtimes(self.cfg, self.store)
+
+    def choose_agent(self, runtimes):
+        from rat import routing
+
+        return routing.choose_agent(self.cfg, self.router, runtimes, "", None, False, True, None)
+
+
 def _engine_for(cmd: str | None, cfg) -> WakeupEngine:
     """The engine a command needs. history, quota, vitals, efficiency and clean read only the config and the store, so
-    they get just those: rat.engine imports every adapter (~0.15 s) before anything is printed."""
+    they get just those, and status a probe and the route: rat.engine imports every adapter (~0.15 s) before anything
+    is printed."""
     if cmd in ("history", "quota", "vitals", "efficiency", "clean"):
         from rat.store import WorkspaceStore
 
         return SimpleNamespace(cfg=cfg, store=WorkspaceStore(cfg))  # type: ignore[return-value]
+    if cmd == "status":
+        return _StatusEngine(cfg)  # type: ignore[return-value]
     from rat.engine import WakeupEngine
 
     return WakeupEngine(cfg)
