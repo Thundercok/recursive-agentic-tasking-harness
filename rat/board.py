@@ -441,6 +441,19 @@ def find_project(
     return next((main_repo_root(p) if main_repo_root(p).is_dir() else p for p in known if p.is_dir()), None)
 
 
+def desk_chat(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str = "") -> tuple[Path | None, str]:
+    """The folder and chat the Web Desk has open: `project` as the Desk names it and `chat_id`, or that folder's active
+    chat when no chat is given. (None, "") without a project RAT knows: the server's own folder (`Path(".")`, the RAT
+    checkout) is not the user's chat, and reading it showed the health and skills of an unrelated chat."""
+    if not project:
+        return None, ""
+    found = find_project(state, project, None, allow_archived_slugs=True, store=store)
+    if found is None or not found.is_dir():
+        return None, ""
+    cid = chat_id if chat_id and ":" not in chat_id and "/" not in chat_id else store.get_active_chat(found, state)
+    return found, cid
+
+
 @read_scope()
 def board(
     store: WorkspaceStore,

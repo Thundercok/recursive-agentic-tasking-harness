@@ -15,6 +15,7 @@ import { MoreHorizontal, PanelLeftOpen, Upload } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { formatRepoDisplayName, UI_LAYER } from '../engine/uiDisplay';
 import { RECENT_MINUTES } from '../engine/chatTree';
+import { openChatFor } from '../engine/openChat';
 import { createWikiHistory, currentWikiTarget, pushWikiTarget, wikiGoBack, wikiGoForward } from '../engine/fieldNotes';
 import type { FirstTask } from '../engine/firstTask';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
@@ -758,6 +759,12 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const selectedNodes = useMemo(
     () => validSelectedIds.map((id) => visibleNodesMap.get(id)).filter((n): n is WorkNode => Boolean(n)),
     [validSelectedIds, visibleNodesMap]
+  );
+
+  // The chat the drawer's status, skills and doctor read; the server's own folder is not the user's chat.
+  const openChat = useMemo(
+    () => openChatFor(inspectedNode ?? (selectedNodes.length === 1 ? selectedNodes[0] : null), activeRepo.repoId),
+    [activeRepo.repoId, inspectedNode, selectedNodes]
   );
 
   const singleSelectedNeedsYou = useMemo(
@@ -2896,6 +2903,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             activeLane={selectedAgent}
             activeModel={selectedModel}
             focusedNodeTitle={inspectedNode?.title ?? (selectedNodes.length === 1 ? selectedNodes[0].title : null)}
+            openProject={openChat.project}
+            openChatId={openChat.chatId}
             loopCounts={loopCounts}
             harnessSummary={harnessSummary}
             logs={cliLogs}

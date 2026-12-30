@@ -6,6 +6,7 @@ import { buildStubCoreStatus, isStubModeEnabled } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
 import { getRatReadCache } from './ratReadCache.ts';
+import { openChatOf } from './openChat.ts';
 
 const STATUS_TTL_MS = 2500;
 const VITALS_TTL_MS = 4000;
@@ -18,15 +19,18 @@ export function registerRatDiagnosticsStatusRoutes(
   const cache = getRatReadCache(executors);
 
   // 1. Probe rat runtimes, quotas, 5-signal chat health & token diet savings
-  app.get('/api/rat-core/status', async (_req, res) => {
+  app.get('/api/rat-core/status', async (req, res) => {
     if (isStubModeEnabled()) {
       res.json(buildStubCoreStatus(createEmptyDietLedger()));
       return;
     }
+    // The chat whose health the drawer shows: the one the user has open, named as /rename names it.
+    const { project, chatId } = openChatOf(req.query as Record<string, unknown>);
 
     const script = [
-      'import json',
+      'import json, sys',
       'from pathlib import Path',
+      'from rat.board import desk_chat',
       'from rat.config import load_config',
       'from rat.worktree import read_diff',
       'from rat.engine import WakeupEngine',
@@ -44,11 +48,14 @@ export function registerRatDiagnosticsStatusRoutes(
       '    route_error = str(exc) or type(exc).__name__',
       'credits = eng.store.read_credits()',
       'state = eng.store.load_state()',
-      'workdir = Path(".").resolve()',
-      'cid = eng.store.get_active_chat(workdir, state)',
-      'turns = eng.store.load_turns(workdir, chat_id=cid)',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      // Not Path("."): that is the server's own folder, and its chat is not the one the user has open.
+      'workdir, cid = desk_chat(eng.store, state, str(p.get("project") or ""), str(p.get("chatId") or ""))',
       'chat_health = None',
       'try:',
+      '    if workdir is None:',
+      '        raise LookupError("no chat open")',
+      '    turns = eng.store.load_turns(workdir, chat_id=cid)',
       '    h = eng.assess_chat_health(turns, lane=(route["agent"] if route else None))',
       '    chat_health = {',
       '        "level": h.level,',
@@ -117,10 +124,10 @@ export function registerRatDiagnosticsStatusRoutes(
     ].join('\n');
 
     const payload = await cache.getOrLoad(
-      'rat-core-status',
+      `rat-core-status:${project}:${chatId}`,
       STATUS_TTL_MS,
       async () => {
-        const result = await runRatCorePython(script, {}, 8000);
+        const result = await runRatCorePython(script, { project, chatId }, 8000);
         const hasGeminiApi = Boolean(getGeminiApiKey());
 
         if (!result.ok) {

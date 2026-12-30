@@ -116,6 +116,9 @@ interface CliControlDrawerProps {
   activeLane: CliLane;
   activeModel: string;
   focusedNodeTitle?: string | null;
+  /** The chat the user has open (project as the Desk names it + chat id): status, skills and doctor read it. */
+  openProject?: string;
+  openChatId?: string;
   loopCounts?: CliLoopCounts;
   harnessSummary?: string;
   logs: readonly CliLogItem[];
@@ -142,6 +145,8 @@ export function CliControlDrawer({
   activeLane,
   activeModel,
   focusedNodeTitle,
+  openProject = '',
+  openChatId = '',
   loopCounts,
   harnessSummary,
   logs,
@@ -180,12 +185,15 @@ export function CliControlDrawer({
     setTab(initialTab);
   }, [initialTab]);
 
+  // Not the server's own folder: the routes read the chat named here, as /rename does.
+  const openQuery = new URLSearchParams({ project: openProject, chatId: openChatId }).toString();
+
   const refreshState = useCallback(async () => {
     setLoading(true);
     try {
       const [statusRes, extraRes, modelsRes] = await Promise.all([
-        apiFetch('/api/rat-core/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetch('/api/rat/cli-state').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetch(`/api/rat-core/status?${openQuery}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetch(`/api/rat/cli-state?${openQuery}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         apiFetch(`/api/rat-core/models?agent=${activeLane === 'auto' ? 'agy-claude' : activeLane}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (statusRes) setStatus(statusRes as CliStatusSnapshot);
@@ -200,7 +208,7 @@ export function CliControlDrawer({
     } finally {
       setLoading(false);
     }
-  }, [activeLane]);
+  }, [activeLane, openQuery]);
 
   useEffect(() => {
     if (!open) return;

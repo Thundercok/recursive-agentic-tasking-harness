@@ -5,6 +5,7 @@ import { getGeminiApiKey } from './gemini.ts';
 import { isStubModeEnabled, streamStubTurn } from './stubMode.ts';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { getRatReadCache } from './ratReadCache.ts';
+import { openChatOf } from './openChat.ts';
 
 /** An agent may work for a long time; RAT's own limits end a turn long before this. */
 const TURN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
@@ -596,7 +597,8 @@ export function registerRatDiagnosticsChatCliRoutes(
   });
 
   // 16. Unified RAT CLI state snapshot (skills, jobs, masked env status, ladder, budget, cost, check cmd)
-  app.get('/api/rat/cli-state', async (_req, res) => {
+  app.get('/api/rat/cli-state', async (req, res) => {
+    const open = openChatOf(req.query as Record<string, unknown>);
     const SAFE_ENV_KEYS = [
       'ANTHROPIC_API_KEY',
       'GEMINI_API_KEY',
@@ -633,19 +635,22 @@ export function registerRatDiagnosticsChatCliRoutes(
 
     // A store read only: WakeupEngine would import every adapter (~0.1 s) on each open of the drawer.
     const script = [
-      'import json',
-      'from pathlib import Path',
+      'import json, sys',
+      'from rat.board import desk_chat',
       'from rat.config import load_config',
       'from rat.store import WorkspaceStore',
+      'p = json.loads(sys.stdin.read() or "{}")',
       'cfg = load_config()',
       'store = WorkspaceStore(cfg)',
       'state = store.load_state()',
-      'workdir = Path(".").resolve()',
+      // The open chat's project, not Path("."): the server's own folder is the RAT checkout.
+      'workdir, _cid = desk_chat(store, state, str(p.get("project") or ""), str(p.get("chatId") or ""))',
       'skills = []',
       'try:',
-      '    from rat.skills import discover_skills',
-      '    for s in discover_skills(workdir):',
-      '        skills.append({"name": getattr(s, "name", str(s)), "description": getattr(s, "description", "")[:140]})',
+      // rat.skills has no discover_skills: the list was always empty. A project's learned skills are in its file.
+      '    from rat.skills import load_skills, skills_path_for',
+      '    for s in (load_skills(skills_path_for(workdir, cfg)) if workdir is not None else []):',
+      '        skills.append({"name": s.title, "description": ", ".join(s.keywords)[:140]})',
       'except Exception:',
       '    skills = []',
       'jobs = []',
@@ -687,7 +692,7 @@ export function registerRatDiagnosticsChatCliRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runRatCorePython(script, {}, 8000);
+    const result = await runRatCorePython(script, open, 8000);
     if (!result.ok) {
       res.json({
         available: false,
@@ -807,6 +812,7 @@ export function registerRatDiagnosticsChatCliRoutes(
     const script = [
       'import json, sys',
       'from pathlib import Path',
+      'from rat.board import desk_chat',
       'from rat.config import load_config',
       'from rat.engine import WakeupEngine',
       'p = json.loads(sys.stdin.read() or "{}")',
@@ -815,7 +821,8 @@ export function registerRatDiagnosticsChatCliRoutes(
       'cfg = load_config()',
       'eng = WakeupEngine(cfg)',
       'state = eng.store.load_state()',
-      'workdir = Path(".").resolve()',
+      // The chat the user has open (project + chatId), not Path("."), the server's own folder.
+      'workdir, open_cid = desk_chat(eng.store, state, str(p.get("project") or ""), str(p.get("chatId") or ""))',
       'if action == "lean":',
       '    nxt = (not bool(getattr(state, "lean_mode", True))) if val is None else bool(val)',
       '    state.lean_mode = nxt',
@@ -878,27 +885,29 @@ export function registerRatDiagnosticsChatCliRoutes(
       '            d7 = f"{r.d7_rem}%" if r.d7_rem is not None else "n/a"',
       '            lines.append(f"{r.name}: 5h={h5} · 7d={d7} · source={r.quota_source or \'probe\'}")',
       '    elif action == "doctor":',
-      '        cid = eng.store.get_active_chat(workdir, state)',
-      '        turns = eng.store.load_turns(workdir, chat_id=cid)',
-      '        try:',
-      '            h = eng.assess_chat_health(turns)',
-      '            lines.append(f"Health: {h.level} ({h.score}/100) · syndrome={h.syndrome}")',
-      '            lines.append(f"Burn/turn: {h.burn_per_turn} tok · Est turns left: {h.est_turns_left}")',
-      '            lines.append(f"Prescription: {h.prescription}")',
-      '        except Exception as exc:',
-      '            lines.append(f"Chat health unavailable: {exc}")',
+      '        if workdir is None:',
+      '            lines.append("No chat open: select a chat to see its health.")',
+      '        else:',
+      '            try:',
+      '                h = eng.assess_chat_health(eng.store.load_turns(workdir, chat_id=open_cid))',
+      '                lines.append(f"Health: {h.level} ({h.score}/100) · syndrome={h.syndrome}")',
+      '                lines.append(f"Chat: {workdir.name} · {open_cid}")',
+      '                lines.append(f"Burn/turn: {h.burn_per_turn} tok · Est turns left: {h.est_turns_left}")',
+      '                lines.append(f"Prescription: {h.prescription}")',
+      '            except Exception as exc:',
+      '                lines.append(f"Chat health unavailable: {exc}")',
       '    elif action == "cost":',
       '        recs = eng.store.read_history(limit=50)',
       '        tok = sum(int(r.get("tokens") or 0) for r in recs if isinstance(r, dict))',
       '        usd = sum(float(r.get("cost_usd") or 0.0) for r in recs if isinstance(r, dict))',
       '        lines.append(f"Recent calls: {len(recs)} · Tokens: {tok:,} · Est cost: ${usd:.4f}")',
       '    elif action == "skills":',
-      '        try:',
-      '            from rat.skills import discover_skills',
-      '            sk = discover_skills(workdir)',
-      '            lines = [f"{getattr(s, \'name\', s)}: {getattr(s, \'description\', \'\')[:90]}" for s in sk] or ["No workspace skills installed."]',
-      '        except Exception:',
-      '            lines = ["Skills module unavailable."]',
+      '        from rat.skills import load_skills, skills_path_for',
+      '        if workdir is None:',
+      '            lines = ["No chat open: select a chat to see its project\'s skills."]',
+      '        else:',
+      '            sk = load_skills(skills_path_for(workdir, cfg))',
+      '            lines = [f"{s.title}: {\', \'.join(s.keywords)[:90]}" for s in sk] or [f"No learned skills in {workdir.name} yet."]',
       '    elif action == "jobs":',
       '        try:',
       '            from rat.jobs import list_jobs',

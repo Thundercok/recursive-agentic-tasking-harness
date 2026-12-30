@@ -1,6 +1,7 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import { chatMessages } from '../engine/chatLog';
+import { openChatFor } from '../engine/openChat';
 import type { GraphChatAction } from '../engine/graphChatActions';
 import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { modeAfterSend } from '../engine/turnSetup';
@@ -738,6 +739,8 @@ export function useWorkspaceSlashAndActions({
           body: JSON.stringify({
             action: mappedAction,
             value: mappedAction === 'budget' ? numericBudget : boolValue,
+            // doctor and skills read this chat; without it the server read its own folder's chat.
+            ...openChatFor(focusedNode, activeRepo.repoId),
           }),
         });
         const data = (await res.json()) as { ok?: boolean; summary?: string; output?: string; error?: string };
