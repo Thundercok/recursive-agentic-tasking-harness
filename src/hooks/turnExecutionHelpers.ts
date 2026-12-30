@@ -9,12 +9,14 @@ import type {
   RatCoreLaneSelection,
   RatCoreRunResponse,
 } from '../engine/ratCoreBridge';
-import type { RatCoreSessionMode } from './useRatCore';
 import {
   DEFAULT_EXTERNAL_TOOLS,
   matchExternalToolSlashCommand,
   type ExternalToolId,
 } from '../tools/registry';
+
+export type RatCoreSessionMode = 'build' | 'plan' | 'architect' | 'ask';
+export const RAT_CORE_MODES: readonly RatCoreSessionMode[] = ['build', 'plan', 'architect', 'ask'];
 
 export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

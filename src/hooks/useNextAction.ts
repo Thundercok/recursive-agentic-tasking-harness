@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import { parseNextAction, type NextAction } from '../engine/nextAction';
 
@@ -8,6 +8,48 @@ export interface DoneResult {
 }
 
 const FAILED: DoneResult = { ok: false, message: 'The server did not answer.' };
+const FOCUS_COOLDOWN_MS = 10_000;
+
+function nextDataSignature(repoId: string, dataVersion: unknown): string {
+  if (dataVersion === null || dataVersion === undefined) return '';
+  if (typeof dataVersion === 'string' || typeof dataVersion === 'number' || typeof dataVersion === 'boolean') {
+    return String(dataVersion);
+  }
+  if (typeof dataVersion === 'object') {
+    const projects = (dataVersion as { projects?: unknown }).projects;
+    if (Array.isArray(projects)) {
+      const match = projects.find((entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const p = entry as { project?: unknown; id?: unknown; name?: unknown };
+        return p.project === repoId || p.id === repoId || p.name === repoId;
+      }) as Record<string, unknown> | undefined;
+      if (!match) return `missing:${projects.length}`;
+      const touched = Array.isArray(match.touched) ? match.touched.join(',') : '';
+      const rawItems = Array.isArray(match.chats)
+        ? match.chats
+        : Array.isArray(match.jobs)
+          ? match.jobs
+          : Array.isArray(match.steps)
+            ? match.steps
+            : [];
+      const itemSig = rawItems
+        .map((it) => {
+          if (!it || typeof it !== 'object') return '';
+          const o = it as { id?: unknown; status?: unknown; files?: unknown; fileCount?: unknown };
+          const fCount = Array.isArray(o.files) ? o.files.length : Number(o.fileCount ?? 0) || 0;
+          return `${String(o.id ?? '')}:${String(o.status ?? '')}:${fCount}`;
+        })
+        .join('|');
+      return `${String(match.project ?? repoId)}|${touched}|${rawItems.length}|${itemSig}`;
+    }
+    try {
+      return JSON.stringify(dataVersion);
+    } catch {
+      return '';
+    }
+  }
+  return String(dataVersion);
+}
 
 /** Reads the last SSE frame of a turn. The turn itself is saved by RAT, so only its outcome matters here. */
 async function turnOutcome(res: Response): Promise<DoneResult> {
@@ -23,7 +65,7 @@ async function turnOutcome(res: Response): Promise<DoneResult> {
 
 /**
  * Keeps the one next thing for the open repo. It is read again when the repo or the graph data changes, after an
- * action, and when the window gets the focus back (a commit made in the terminal); there is no timer.
+ * action, and when the window gets the focus back (with a 10s cooldown); there is no timer.
  */
 export function useNextAction(params: { live: boolean; repoId: string; dataVersion: unknown }) {
   const { live, repoId, dataVersion } = params;
@@ -31,9 +73,13 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
   const shownAt = useRef(0);
+  const lastRefreshAt = useRef(0);
+
+  const versionSig = useMemo(() => nextDataSignature(repoId, dataVersion), [dataVersion, repoId]);
 
   const refresh = useCallback(async () => {
     const mine = ++latest.current;
+    lastRefreshAt.current = Date.now();
     let next: NextAction | null = null;
     if (live) {
       try {
@@ -53,11 +99,13 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
 
   useEffect(() => {
     void refresh();
-  }, [refresh, dataVersion]);
+  }, [refresh, versionSig]);
 
   useEffect(() => {
     const onFocus = () => {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastRefreshAt.current < FOCUS_COOLDOWN_MS) return;
+      void refresh();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);

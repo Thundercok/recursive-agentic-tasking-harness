@@ -276,14 +276,23 @@ function RatApp() {
       const note = (text: string) => setTurnNotes(({ [request.chatId]: _old, ...rest }) => (text ? { ...rest, [request.chatId]: text } : rest));
       note('');
       const patchReply = (patch: Partial<ConversationMessage>) =>
-        setWorkspace((prev) => ({
-          ...prev,
-          conversations: prev.conversations.map((c) =>
-            c.id === convId
-              ? { ...c, messages: c.messages.map((m) => (m.id === replyId ? { ...m, ...patch } : m)) }
-              : c
-          ),
-        }));
+        setWorkspace((prev) => {
+          const convIndex = prev.conversations.findIndex((c) => c.id === convId);
+          if (convIndex === -1) return prev;
+          const conv = prev.conversations[convIndex];
+          const msgIndex = conv.messages.findIndex((m) => m.id === replyId);
+          if (msgIndex === -1) return prev;
+          const existing = conv.messages[msgIndex];
+          const unchanged = (Object.keys(patch) as Array<keyof ConversationMessage>).every(
+            (k) => existing[k] === patch[k]
+          );
+          if (unchanged) return prev;
+          const nextMessages = conv.messages.slice();
+          nextMessages[msgIndex] = { ...existing, ...patch };
+          const nextConversations = prev.conversations.slice();
+          nextConversations[convIndex] = { ...conv, messages: nextMessages };
+          return { ...prev, conversations: nextConversations };
+        });
       setWorkspace((prev) => ({
         ...prev,
         conversations: prev.conversations.map((c) =>

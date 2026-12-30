@@ -86,7 +86,6 @@ export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Navigation', keys: ['⌘', 'B'], label: 'Hide or show the sidebar' },
   { group: 'Workspace', keys: ['⌘', '/'], label: 'Open keyboard shortcuts guide' },
   { group: 'Workspace', keys: ['Esc'], label: 'Close Artifact Viewer, popover, or split pane' },
-  { group: 'Workspace', keys: ['Q'], label: 'Open quick loadout wheel' },
   { group: 'Composer', keys: ['@'], label: 'Mention repo files, attached .docx/.pdf docs, or chats' },
   { group: 'Composer', keys: ['/'], label: 'Run slash commands (/plan, /build, /review, /merge)' },
 ];

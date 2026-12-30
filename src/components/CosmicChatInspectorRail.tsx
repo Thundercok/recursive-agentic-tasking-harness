@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -19,11 +19,9 @@ import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
-import { useDocxIntegrity } from '../hooks/useDocxIntegrity';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs, miniHexPath } from './CosmicDefs';
-import { DocxIntegrityCard } from './DocxIntegrityCard';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 
 export interface AttachedDocument {
@@ -130,7 +128,7 @@ export interface CosmicChatInspectorRailProps {
   rightInsetPx: number;
 }
 
-export function CosmicChatInspectorRail({
+export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
   node,
   repoId,
   repoLabel,
@@ -174,11 +172,6 @@ export function CosmicChatInspectorRail({
   );
 
   const attachedDocs = useMemo(() => extractAttachedDocs(messages, repoId), [messages, repoId]);
-
-  // The Word file the agent made, against the ones the user gave it
-  const madeDoc = made.find((f) => /\.docx$/i.test(f.path))?.path ?? null;
-  const givenDocs = useMemo(() => attachedDocs.filter((d) => /\.docx?$/i.test(d.path)).map((d) => d.path), [attachedDocs]);
-  const docxIntegrityReport = useDocxIntegrity(madeDoc, givenDocs, repoId);
 
   const diffCount = useMemo(() => {
     const logDiffs = messages.filter((m) => m.diff && m.diff.trim()).length;
@@ -269,7 +262,7 @@ export function CosmicChatInspectorRail({
         width: `${widthPx}px`,
         maxHeight: 'calc(100vh - 70px)',
       }}
-      className="pointer-events-auto fixed z-40 hidden flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12.5px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-md md:flex"
+      className="pointer-events-auto fixed z-40 hidden flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 text-[12.5px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] md:flex"
     >
       {/* The chat's planet, over what it holds */}
       <div className="flex shrink-0 flex-col items-center justify-center border-b border-[var(--border)]/80 px-4 pt-2 pb-2.5">
@@ -482,23 +475,6 @@ export function CosmicChatInspectorRail({
                       </div>
                     ))}
                   </div>
-                </div>
-              ) : null}
-
-              {/* The made Word file against the user's own */}
-              {docxIntegrityReport && madeDoc ? (
-                <div className="space-y-1.5">
-                  <DocxIntegrityCard report={docxIntegrityReport} compact />
-                  {onPreviewFile ? (
-                    <button
-                      type="button"
-                      onClick={() => onPreviewFile(madeDoc)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      <Eye size={12} />
-                      Open full document outline &amp; pages
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
 
@@ -825,4 +801,4 @@ export function CosmicChatInspectorRail({
       </div>
     </div>
   );
-}
+});

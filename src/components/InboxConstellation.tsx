@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Sparkles } from 'lucide-react';
 import { computeSkyLayout, type SkyChatEntry, type SkyConstellation, type StarTone } from '../engine/constellationLayout';
 import { formatShortAge, liesBack } from '../engine/workGraph';
@@ -65,7 +65,7 @@ function breakdownLabel(c: SkyConstellation): string {
   return parts.join(' · ') || '1 star · quick note';
 }
 
-export function InboxConstellation({
+export const InboxConstellation = memo(function InboxConstellation({
   chats,
   pickedChatId,
   room,
@@ -377,7 +377,7 @@ export function InboxConstellation({
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
           data-testid="inbox-filter-bar"
-          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/84 p-0.5 text-[11px] backdrop-blur-md"
+          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
         >
           {(
             [
@@ -423,7 +423,7 @@ export function InboxConstellation({
           onMouseEnter={cancelHide}
           onMouseLeave={scheduleHide}
           data-testid="inbox-constellation-popover"
-          className="orbit-hover-card pointer-events-auto absolute z-30 w-[276px] rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 p-3 shadow-2xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-auto absolute z-30 w-[276px] rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl"
         >
           <div className="flex items-start justify-between gap-2">
             <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>
@@ -481,4 +481,4 @@ export function InboxConstellation({
       ) : null}
     </div>
   );
-}
+});

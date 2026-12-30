@@ -442,7 +442,9 @@ export class HexScene {
   }
 
   fit(): void {
-    const { width, height } = this.svg.getBoundingClientRect();
+    const rect = this.svg.getBoundingClientRect();
+    const width = this.svg.clientWidth || rect.width;
+    const height = this.svg.clientHeight || rect.height;
     if (!width || this.boxes.length === 0) return;
     const l = Math.min(...this.boxes.map((b) => b.box.left)) - 44;
     const t = Math.min(...this.boxes.map((b) => b.box.top)) - 10;

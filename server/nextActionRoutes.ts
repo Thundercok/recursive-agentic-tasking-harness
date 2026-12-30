@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
+import { getRatReadCache } from './ratReadCache.ts';
 
 const LOAD = [
   'import json, sys',
@@ -11,14 +12,19 @@ const LOAD = [
   'state = store.load_state()',
 ];
 
+const NEXT_TTL_MS = 2500;
+
 /**
  * The dock's "next thing" button. Which thing it is, and whether it may still be done, is decided in
  * rat/desk_next.py with the terminal's own rules; nothing here chooses.
  */
 export function registerNextActionRoutes(
   app: Express,
-  { runRatCorePython }: Pick<ReturnType<typeof createRatCoreExecutors>, 'runRatCorePython'>
+  executors: Pick<ReturnType<typeof createRatCoreExecutors>, 'runRatCorePython'>
 ): void {
+  const { runRatCorePython } = executors;
+  const cache = getRatReadCache(executors);
+
   app.get('/api/rat/next', async (req, res) => {
     const repo = typeof req.query.project === 'string' ? req.query.project.trim().slice(0, 1024) : '';
     const script = [
@@ -26,8 +32,16 @@ export function registerNextActionRoutes(
       'found = find_next(store, state, str(inp.get("repo") or ""), only_open=True)',
       'print(json.dumps({"available": True, "action": as_json(store, found)}, ensure_ascii=False))',
     ].join('\n');
-    const result = await runRatCorePython(script, { repo }, 15000);
-    res.json(result.ok ? result.data : { available: false, reason: result.reason, action: null });
+    const payload = await cache.getOrLoad(
+      `next:${repo}`,
+      NEXT_TTL_MS,
+      async () => {
+        const result = await runRatCorePython(script, { repo }, 15000);
+        return result.ok ? result.data : { available: false, reason: result.reason, action: null };
+      },
+      (data) => Boolean((data as { available?: boolean } | null)?.available)
+    );
+    res.json(payload);
   });
 
   // Commits or pushes. `key` names what the button showed; the server reads the state again and refuses a stale one.
@@ -39,11 +53,13 @@ export function registerNextActionRoutes(
       res.status(400).json({ ok: false, error: 'project and key are required.' });
       return;
     }
+    cache.invalidateAll();
     const script = [
       ...LOAD,
       'print(json.dumps(do_next(store, state, inp["repo"], inp["key"], confirmed=inp["confirmed"]), ensure_ascii=False))',
     ].join('\n');
     const result = await runRatCorePython(script, { repo, key, confirmed: body.confirmed === true }, 100000);
+    cache.invalidateAll();
     res.json(result.ok ? result.data : { ok: false, error: result.reason });
   });
 }

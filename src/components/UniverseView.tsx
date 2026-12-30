@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { markWithInside, type ChatMark, type TreeItem } from '../engine/chatTree';
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { computeUniverseLayout, NAME_CHARS, pressingFirst, type UniverseBody, type UniversePlanet, type UniverseRoom } from '../engine/universeLayout';
@@ -28,7 +28,7 @@ const button = (go: () => void) => ({
 });
 
 /** Projects: everything there is, as one solar system. Each project is a planet one can enter. */
-export function UniverseView({
+export const UniverseView = memo(function UniverseView({
   root,
   room,
   onEnter,
@@ -197,7 +197,7 @@ export function UniverseView({
             top: Math.max(room.top + 12, Math.min(size.height - room.bottom - CARD.height, open.y - 70)),
             width: CARD.width,
           }}
-          className="orbit-hover-card absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 p-3 text-[12.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 text-[12.5px] shadow-xl"
         >
           <div className="flex items-baseline justify-between gap-2">
             <span className="min-w-0 truncate font-semibold text-[var(--ink)]" title={open.item.label}>
@@ -240,4 +240,4 @@ export function UniverseView({
       )}
     </div>
   );
-}
+});

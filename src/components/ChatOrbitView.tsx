@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   Columns2,
@@ -106,7 +106,7 @@ function labelCoords(p: ChatPlanet): {
   return { x: 0, startY: padY, anchor: 'middle' };
 }
 
-export function ChatOrbitView({
+export const ChatOrbitView = memo(function ChatOrbitView({
   project,
   version,
   chats,
@@ -680,7 +680,7 @@ export function ChatOrbitView({
                 e.stopPropagation();
                 onResolveConflict?.(c.filePath);
               }}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)]/88 px-2.5 py-1 text-[11px] font-medium text-[var(--warning)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)]/96 px-2.5 py-1 text-[11px] font-medium text-[var(--warning)] shadow-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span className="font-mono tabular-nums">
@@ -696,7 +696,7 @@ export function ChatOrbitView({
       {totalCounts.total > 0 && (
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
-          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/82 p-0.5 text-[11px] backdrop-blur-md"
+          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
         >
           {(
             [
@@ -763,7 +763,7 @@ export function ChatOrbitView({
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => onMenu(e, hovered.node, hovered.pastKey)}
             style={{ left: cardLeft, top: cardTop, width: cardW }}
-            className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl backdrop-blur-md"
+            className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl"
           >
             {/* Header: Title + age */}
             <div className="flex items-start justify-between gap-2">
@@ -952,4 +952,4 @@ export function ChatOrbitView({
       })()}
     </div>
   );
-}
+});

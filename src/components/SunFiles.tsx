@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { RepoGraphPayload } from '../engine/hexMap';
 import { litTiles, sunMap, sunNames, type Rect, type Sun } from '../engine/sunMap';
 
@@ -20,7 +20,17 @@ export interface SunFilesProps {
 const path = (corners: ReadonlyArray<[number, number]>) => `M${corners.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`;
 
 /** The project's files on its sun (engine/sunMap.ts). */
-export function SunFiles({ graph, sun, view, use, words, files, bright, onOpenFile, onOpenPart }: SunFilesProps) {
+export const SunFiles = memo(function SunFiles({
+  graph,
+  sun,
+  view,
+  use,
+  words,
+  files,
+  bright,
+  onOpenFile,
+  onOpenPart,
+}: SunFilesProps) {
   const [pointed, setPointed] = useState<number | null>(null);
   const map = useMemo(() => sunMap(graph, sun, view, use, words), [graph, sun, use, view, words]);
   const lit = useMemo(() => litTiles(map, files), [files, map]);
@@ -32,18 +42,16 @@ export function SunFiles({ graph, sun, view, use, words, files, bright, onOpenFi
 
   return (
     <g data-testid="sun-files" className={`sun-files${bright ? ' is-bright' : ''}`}>
-      <defs>
-        <filter id="sun-files-glow" x="-60%" y="-60%" width="220%" height="220%">
-          <feGaussianBlur stdDeviation="9" />
-        </filter>
-      </defs>
       <g aria-hidden="true">
         {map.tiles.map((t, i) => (t.part < 0 ? <path key={i} d={path(t.corners)} className="sun-tile" fillOpacity={(0.085 * t.clear).toFixed(3)} /> : null))}
       </g>
       {bright && lit.size > 0 && (
-        <g aria-hidden="true" filter="url(#sun-files-glow)" className="sun-files-glow">
+        <g aria-hidden="true" className="sun-files-glow">
           {[...lit.keys()].map((i) => (
-            <path key={i} d={path(map.tiles[i].corners)} />
+            <path key={`outer-${i}`} d={path(map.tiles[i].corners)} fill="none" stroke="#FFE3D2" strokeWidth={10} strokeOpacity={0.14} strokeLinejoin="round" />
+          ))}
+          {[...lit.keys()].map((i) => (
+            <path key={`mid-${i}`} d={path(map.tiles[i].corners)} fill="#FFE3D2" fillOpacity={0.22} stroke="#FFE3D2" strokeWidth={4} strokeOpacity={0.32} strokeLinejoin="round" />
           ))}
         </g>
       )}
@@ -90,4 +98,4 @@ export function SunFiles({ graph, sun, view, use, words, files, bright, onOpenFi
       ))}
     </g>
   );
-}
+});

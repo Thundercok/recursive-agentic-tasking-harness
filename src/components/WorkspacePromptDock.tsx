@@ -1,0 +1,872 @@
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { FileText } from 'lucide-react';
+import {
+  CLI_MODES,
+  filterCliCommands,
+  type CliEffort,
+  type CliLane,
+  type CliMode,
+} from '../engine/workGraphCli';
+import type { WorkNode } from '../engine/workGraph';
+import type { WaitingQueueItem } from '../engine/workGraphTriage';
+import { AnswerChoices } from './AnswerChoices';
+import {
+  ComposerMentionPopover,
+  InboxTemplateStrip,
+  extractActiveMentionQuery,
+  type MentionCandidate,
+} from './ComposerMentionPopover';
+import { ModelPicker, type PickedSetup } from './ModelPicker';
+import { SetupLine } from './SetupLine';
+import { SlashCommandMenu } from './SlashCommandMenu';
+
+export interface DockAttachmentItem {
+  path: string;
+  name: string;
+  preview?: string;
+}
+
+export interface DockButtonState {
+  label: string;
+  title: string;
+  disabled: boolean;
+}
+
+export interface ExternalDraftUpdate {
+  token: number;
+  text: string;
+  append?: boolean;
+}
+
+export interface WorkspacePromptDockHandle {
+  focus: () => void;
+  setDraft: (text: string) => void;
+  getDraft: () => string;
+  insertText: (snippet: string) => void;
+}
+
+export interface WorkspacePromptDockProps {
+  /** Key scoping isolated local drafts (e.g. active repo id or inspected chat id). */
+  draftKey: string;
+  /** Optional external draft injection (e.g., slash action or clicking attach file in rail). */
+  externalDraft?: ExternalDraftUpdate | null;
+  /** Restores prompt text when a turn fails to deliver. */
+  undelivered?: { key: string; text: string; token: number } | null;
+  onConsumeUndelivered?: () => void;
+
+  /** Layout positioning */
+  dockRef?: React.RefObject<HTMLDivElement | null>;
+  positionedStyle?: CSSProperties;
+  isReplyingInDeepChat: boolean;
+
+  /** Active context */
+  activeRepoId: string;
+  activeRepoName: string;
+  hereName: string;
+  homeChat: boolean;
+  toHomeChat: boolean;
+  hasVisibleRepoNodes: boolean;
+  inspectedNode: WorkNode | null;
+  answeredNode: WorkNode | null;
+  selectedNodes: readonly WorkNode[];
+  selectedDomainLabel: string | null;
+  mapPartLabel: string | null;
+  singleSelectedNeedsYou: WorkNode | null;
+  showFirstTask: boolean;
+  hasNextAction: boolean;
+  confirmingPush: { command: string; upstream: string } | null;
+  onCancelConfirmingPush?: () => void;
+
+  /** Triage queue for AnswerChoices */
+  triagePosition: number;
+  triageTotal: number;
+  triagePrev: WaitingQueueItem | null;
+  triageNext: WaitingQueueItem | null;
+  onJumpToTriageItem: (item: WaitingQueueItem) => void;
+  onResolveNeedsYou: (node: WorkNode, answer: string) => void;
+
+  /** Context header actions */
+  onOpenAnsweredChat: (node: WorkNode) => void;
+  onReviewAnsweredDiff: (node: WorkNode) => void;
+  onCloseInspectedOrSelection: () => void;
+  onClearDomain: () => void;
+  onOpenMerge: (firstId: string, secondId: string) => void;
+  onGroupSelected: () => void;
+  onClearSelection: () => void;
+  onSplitNode: (node: WorkNode) => void;
+  onOpenNodeChat: (node: WorkNode) => void;
+  onInspectNode: (node: WorkNode) => void;
+  onToggleHomeOrNewChat: () => void;
+
+  /** Attachments */
+  attachments: readonly DockAttachmentItem[];
+  uploadingImage: boolean;
+  onAttachFiles: (files: File[]) => void | Promise<void>;
+  onRemoveAttachment: (index: number) => void;
+
+  /** Optional dry notice line above input */
+  dryNotice?: ReactNode;
+
+  /** Mention candidates */
+  mentionCandidatesPool: readonly MentionCandidate[];
+
+  /** Send / Stop / Pin / Slash */
+  reachable: boolean;
+  stoppable: boolean;
+  onStopTurn: () => void;
+  onSubmitDraft: (draft: string) => void;
+  onRunSlashCommand: (rawCmd: string) => void | Promise<void>;
+  onPinNote: (draft: string) => void;
+  onPressDockButtonWhenEmpty?: () => void;
+  getDockButtonState: (draft: string) => DockButtonState;
+
+  /** Setup / Model picker */
+  selectedAgent: CliLane;
+  selectedModel: string;
+  selectedMode: CliMode;
+  selectedEffort: CliEffort;
+  onChangeMode: (mode: CliMode) => void;
+  onChangeSetup: (next: PickedSetup) => void;
+  onOpenLoadout: () => void;
+  modelPickerOpen: boolean;
+  onToggleModelPicker: () => void;
+  onCloseModelPicker: () => void;
+
+  /** Optional keyboard callback for shortcuts (Escape, ArrowUp history, etc.) */
+  onDraftChanged?: (isEmpty: boolean) => void;
+  onExtraKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>, draft: string, setDraft: (v: string) => void) => boolean;
+}
+
+const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, WorkspacePromptDockProps>(
+  function WorkspacePromptDockInner(
+    {
+      draftKey,
+      externalDraft,
+      undelivered,
+      onConsumeUndelivered,
+      dockRef,
+      positionedStyle,
+      isReplyingInDeepChat,
+      activeRepoId,
+      activeRepoName,
+      hereName,
+      homeChat,
+      toHomeChat,
+      hasVisibleRepoNodes,
+      inspectedNode,
+      answeredNode,
+      selectedNodes,
+      selectedDomainLabel,
+      mapPartLabel,
+      singleSelectedNeedsYou,
+      showFirstTask,
+      hasNextAction,
+      confirmingPush,
+      onCancelConfirmingPush,
+      triagePosition,
+      triageTotal,
+      triagePrev,
+      triageNext,
+      onJumpToTriageItem,
+      onResolveNeedsYou,
+      onOpenAnsweredChat,
+      onReviewAnsweredDiff,
+      onCloseInspectedOrSelection,
+      onClearDomain,
+      onOpenMerge,
+      onGroupSelected,
+      onClearSelection,
+      onSplitNode,
+      onOpenNodeChat,
+      onInspectNode,
+      onToggleHomeOrNewChat,
+      attachments,
+      uploadingImage,
+      onAttachFiles,
+      onRemoveAttachment,
+      dryNotice,
+      mentionCandidatesPool,
+      reachable,
+      stoppable,
+      onStopTurn,
+      onSubmitDraft,
+      onRunSlashCommand,
+      onPinNote,
+      onPressDockButtonWhenEmpty,
+      getDockButtonState,
+      selectedAgent,
+      selectedModel,
+      selectedMode,
+      selectedEffort,
+      onChangeMode,
+      onChangeSetup,
+      onOpenLoadout,
+      modelPickerOpen,
+      onToggleModelPicker,
+      onCloseModelPicker,
+      onDraftChanged,
+      onExtraKeyDown,
+    },
+    ref
+  ) {
+    // Isolated local draft state: typing only re-renders WorkspacePromptDock, never the parent workspace.
+    const draftsByKeyRef = useRef<Map<string, string>>(new Map());
+    const lastDraftKeyRef = useRef<string>(draftKey);
+    const lastExternalTokenRef = useRef<number>(-1);
+    const lastUndeliveredTokenRef = useRef<number>(-1);
+    const [localDraft, setLocalDraftState] = useState<string>(() => draftsByKeyRef.current.get(draftKey) ?? '');
+    const [slashIndex, setSlashIndex] = useState(0);
+    const [mentionIndex, setMentionIndex] = useState(0);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    const setDraft = useCallback(
+      (next: string) => {
+        draftsByKeyRef.current.set(lastDraftKeyRef.current, next);
+        setLocalDraftState(next);
+        onDraftChanged?.(next.trim().length === 0);
+      },
+      [onDraftChanged]
+    );
+
+    // Sync local draft when switching active chat/repo draftKey.
+    useEffect(() => {
+      if (lastDraftKeyRef.current === draftKey) return;
+      lastDraftKeyRef.current = draftKey;
+      const saved = draftsByKeyRef.current.get(draftKey) ?? '';
+      setLocalDraftState(saved);
+      setSlashIndex(0);
+      setMentionIndex(0);
+      onDraftChanged?.(saved.trim().length === 0);
+    }, [draftKey, onDraftChanged]);
+
+    // Apply external draft updates (templates, attach path, slash prefill).
+    useEffect(() => {
+      if (!externalDraft || externalDraft.token === lastExternalTokenRef.current) return;
+      lastExternalTokenRef.current = externalDraft.token;
+      const next = externalDraft.append
+        ? `${draftsByKeyRef.current.get(lastDraftKeyRef.current) ?? ''}${externalDraft.text}`
+        : externalDraft.text;
+      setDraft(next);
+      textareaRef.current?.focus();
+    }, [externalDraft, setDraft]);
+
+    // Restore undelivered text cleanly into the corresponding draft bucket.
+    useEffect(() => {
+      if (!undelivered || undelivered.token === lastUndeliveredTokenRef.current) return;
+      lastUndeliveredTokenRef.current = undelivered.token;
+      draftsByKeyRef.current.set(undelivered.key, undelivered.text);
+      if (lastDraftKeyRef.current === undelivered.key) {
+        setLocalDraftState(undelivered.text);
+        onDraftChanged?.(undelivered.text.trim().length === 0);
+      }
+      onConsumeUndelivered?.();
+    }, [onConsumeUndelivered, onDraftChanged, undelivered]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => textareaRef.current?.focus(),
+        setDraft: (text: string) => setDraft(text),
+        getDraft: () => draftsByKeyRef.current.get(lastDraftKeyRef.current) ?? '',
+        insertText: (snippet: string) => {
+          const cur = draftsByKeyRef.current.get(lastDraftKeyRef.current) ?? '';
+          const sep = cur && !cur.endsWith(' ') && !cur.endsWith('\n') ? ' ' : '';
+          setDraft(`${cur}${sep}${snippet}`);
+          textareaRef.current?.focus();
+        },
+      }),
+      [setDraft]
+    );
+
+    const slashSuggestions = useMemo(
+      () => (localDraft.startsWith('/') ? filterCliCommands(localDraft, 10) : []),
+      [localDraft]
+    );
+
+    const activeMention = useMemo(() => extractActiveMentionQuery(localDraft), [localDraft]);
+
+    const mentionCandidates = useMemo(() => {
+      if (!activeMention) return [];
+      const q = activeMention.query.trim().toLowerCase();
+      if (!q) return mentionCandidatesPool.slice(0, 8);
+      return mentionCandidatesPool
+        .filter(
+          (c) =>
+            c.label.toLowerCase().includes(q) ||
+            c.value.toLowerCase().includes(q) ||
+            (c.subtitle?.toLowerCase().includes(q) ?? false)
+        )
+        .slice(0, 8);
+    }, [activeMention, mentionCandidatesPool]);
+
+    const handleSelectMention = useCallback(
+      (candidate: MentionCandidate) => {
+        if (!activeMention) return;
+        const prefix = localDraft.slice(0, activeMention.startIndex);
+        const inserted = `@${candidate.value} `;
+        setDraft(`${prefix}${inserted}`);
+        setMentionIndex(0);
+        textareaRef.current?.focus();
+      },
+      [activeMention, localDraft, setDraft]
+    );
+
+    const pastedLineCount = useMemo(() => {
+      if (!localDraft.includes('\n')) return 0;
+      return localDraft.replace(/\r\n/g, '\n').split('\n').length;
+    }, [localDraft]);
+
+    const dockButton = useMemo(() => getDockButtonState(localDraft), [getDockButtonState, localDraft]);
+
+    const triggerSubmit = useCallback(() => {
+      const current = localDraft;
+      if (isReplyingInDeepChat) {
+        if (!current.trim() && attachments.length === 0) return;
+        setDraft('');
+        onSubmitDraft(current);
+        return;
+      }
+      if (!current.trim() && attachments.length === 0 && onPressDockButtonWhenEmpty) {
+        onPressDockButtonWhenEmpty();
+        return;
+      }
+      if (!current.trim() && attachments.length === 0) return;
+      setDraft('');
+      onSubmitDraft(current);
+    }, [attachments.length, isReplyingInDeepChat, localDraft, onPressDockButtonWhenEmpty, onSubmitDraft, setDraft]);
+
+    const handleKeyDown = useCallback(
+      (e: KeyboardEvent<HTMLTextAreaElement>) => {
+        if (onExtraKeyDown && onExtraKeyDown(e, localDraft, setDraft)) return;
+
+        if (confirmingPush && e.key === 'Escape') {
+          e.preventDefault();
+          onCancelConfirmingPush?.();
+          return;
+        }
+
+        // @mention navigation
+        if (activeMention && mentionCandidates.length > 0) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setMentionIndex((i) => (i + 1) % mentionCandidates.length);
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+            return;
+          }
+          if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            e.preventDefault();
+            const pick = mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)];
+            if (pick) handleSelectMention(pick);
+            return;
+          }
+        }
+
+        // Slash command navigation
+        if (localDraft.startsWith('/') && slashSuggestions.length > 0) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+            return;
+          }
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const cmd = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
+            if (cmd) setDraft(`/${cmd.name} `);
+            return;
+          }
+        }
+
+        // Alt+Enter pins note without invoking model
+        if (e.key === 'Enter' && e.altKey && !singleSelectedNeedsYou && !isReplyingInDeepChat) {
+          if (localDraft.trim()) {
+            e.preventDefault();
+            const draft = localDraft;
+            setDraft('');
+            onPinNote(draft);
+          }
+          return;
+        }
+
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          if (localDraft.startsWith('/')) {
+            const cmd = localDraft.trim();
+            setDraft('');
+            void onRunSlashCommand(cmd);
+            return;
+          }
+          if (!reachable) return;
+          triggerSubmit();
+        }
+      },
+      [
+        activeMention,
+        confirmingPush,
+        handleSelectMention,
+        isReplyingInDeepChat,
+        localDraft,
+        mentionCandidates,
+        mentionIndex,
+        onCancelConfirmingPush,
+        onExtraKeyDown,
+        onPinNote,
+        onRunSlashCommand,
+        reachable,
+        setDraft,
+        singleSelectedNeedsYou,
+        slashIndex,
+        slashSuggestions,
+        triggerSubmit,
+      ]
+    );
+
+    const textareaAriaLabel = inspectedNode
+      ? `Reply to ${inspectedNode.title}`
+      : singleSelectedNeedsYou
+        ? `Reply to ${singleSelectedNeedsYou.title}`
+        : selectedNodes.length > 1
+          ? 'Prompt to merge selected branches'
+          : selectedNodes.length === 1
+            ? `Branch next step from ${selectedNodes[0].title}`
+            : toHomeChat
+              ? `Message to ${activeRepoName}`
+              : `New chat in ${activeRepoName}`;
+
+    const placeholder = inspectedNode
+      ? 'Reply…'
+      : confirmingPush
+        ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
+        : singleSelectedNeedsYou
+          ? singleSelectedNeedsYou.quickActions?.length
+            ? 'Or type your own answer…'
+            : 'Type your answer…'
+          : hasNextAction || showFirstTask
+            ? 'Describe a task…'
+            : selectedNodes.length > 1
+              ? 'Combine selected branches or type /merge, /group…'
+              : selectedNodes.length === 1
+                ? 'Next step, paste notes, or type / for CLI commands…'
+                : 'Describe a task, paste notes, or type / for RAT CLI…';
+
+    return (
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        style={positionedStyle}
+        className={`pointer-events-none fixed bottom-4 z-40 flex justify-center ${
+          isReplyingInDeepChat && positionedStyle ? 'px-0' : 'inset-x-0 px-3 sm:px-5 md:left-[220px]'
+        }`}
+      >
+        <div
+          ref={dockRef}
+          data-testid="floating-prompt-dock"
+          className="pointer-events-auto w-full max-w-[680px]"
+        >
+          {localDraft.startsWith('/') && slashSuggestions.length > 0 && (
+            <SlashCommandMenu
+              commands={slashSuggestions}
+              activeIndex={Math.min(slashIndex, slashSuggestions.length - 1)}
+              onHover={setSlashIndex}
+              onSelect={(cmd) => {
+                const needsArg = cmd.usage.includes('<') || cmd.usage.includes('[');
+                if (needsArg) {
+                  setDraft(`/${cmd.name} `);
+                  textareaRef.current?.focus();
+                } else {
+                  setDraft('');
+                  void onRunSlashCommand(`/${cmd.name}`);
+                }
+              }}
+            />
+          )}
+
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
+            {/* Context Header Strip inside top of dock */}
+            {answeredNode?.status === 'needs_you' ? (
+              <AnswerChoices
+                node={answeredNode}
+                position={triagePosition}
+                total={triageTotal}
+                prevItem={triagePrev}
+                nextItem={triageNext}
+                onJumpToItem={onJumpToTriageItem}
+                onAnswer={onResolveNeedsYou}
+              >
+                {!inspectedNode && (
+                  <button
+                    type="button"
+                    data-testid="dock-open-chat-btn"
+                    onClick={() => onOpenAnsweredChat(answeredNode)}
+                    className="whitespace-nowrap text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Read the answer
+                  </button>
+                )}
+                {!inspectedNode && answeredNode.files.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="dock-review-diff-btn"
+                    onClick={() => onReviewAnsweredDiff(answeredNode)}
+                    className="whitespace-nowrap text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Review diff
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={inspectedNode ? 'Close chat' : 'Clear selection'}
+                  onClick={onCloseInspectedOrSelection}
+                  className="hover:text-[var(--ink)] cursor-pointer"
+                >
+                  ×
+                </button>
+              </AnswerChoices>
+            ) : inspectedNode ? null : (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12.5px]">
+                {mapPartLabel && selectedNodes.length === 0 ? (
+                  <span className="min-w-0 truncate text-[var(--muted)]">
+                    New task in <span className="font-medium text-[var(--ink)]">{mapPartLabel}</span>
+                  </span>
+                ) : selectedDomainLabel ? (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="text-[var(--muted)]">New step in</span>{' '}
+                      <span className="font-medium text-[var(--ink)]">{selectedDomainLabel}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Clear area"
+                      onClick={onClearDomain}
+                      className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </>
+                ) : selectedNodes.length >= 2 ? (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="font-medium text-[var(--ink)]">
+                        {selectedNodes.length} branches selected:
+                      </span>{' '}
+                      {selectedNodes.map((n) => n.title).join(' + ')}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {selectedNodes.length === 2 && (
+                        <button
+                          type="button"
+                          data-testid="dock-open-merge-btn"
+                          onClick={() => onOpenMerge(selectedNodes[0].id, selectedNodes[1].id)}
+                          className="rounded-[5px] bg-[var(--accent)] px-2 py-0.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
+                        >
+                          Review &amp; Merge 2→1
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="dock-group-btn"
+                        onClick={onGroupSelected}
+                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[12.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+                      >
+                        Group
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Clear selected branches"
+                        onClick={onClearSelection}
+                        className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </>
+                ) : selectedNodes.length === 1 ? (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                      <span className="text-[var(--muted)]">From:</span>{' '}
+                      <span className="font-medium text-[var(--ink)]">{selectedNodes[0].title}</span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        data-testid="dock-split-btn"
+                        onClick={() => onSplitNode(selectedNodes[0])}
+                        className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Split
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="dock-chat-btn"
+                        onClick={() => onOpenNodeChat(selectedNodes[0])}
+                        className="text-[12.5px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Open chat
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="dock-inspect-btn"
+                        onClick={() => onInspectNode(selectedNodes[0])}
+                        className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Inspect
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Clear selected parent"
+                        onClick={onClearSelection}
+                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="min-w-0 truncate text-[var(--muted)]">
+                      {toHomeChat ? 'To' : homeChat ? 'New chat in' : 'New task in'}{' '}
+                      <span className="font-medium text-[var(--ink)]">{hereName}</span>
+                      {hasVisibleRepoNodes && activeRepoId !== 'Github' && (
+                        <span className="ml-2 hidden sm:inline text-[11px]">
+                          · Click a chat to go on from it
+                        </span>
+                      )}
+                    </span>
+                    {homeChat && (
+                      <button
+                        type="button"
+                        data-testid="dock-new-chat-btn"
+                        onClick={onToggleHomeOrNewChat}
+                        className="shrink-0 whitespace-nowrap text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                      >
+                        {toHomeChat ? 'New chat' : `To ${hereName} instead`}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {attachments.length > 0 && (
+              <div data-testid="dock-image-strip" className="flex flex-wrap items-center gap-2 pb-1">
+                {attachments.map((img, idx) => (
+                  <div
+                    key={`${img.path}-${idx}`}
+                    className="group relative flex items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-1 pr-2 text-[11px] text-[var(--ink-secondary)]"
+                  >
+                    {img.preview ? (
+                      <img src={img.preview} alt={img.name} className="h-8 w-8 rounded-[4px] object-cover" />
+                    ) : (
+                      <span className="flex h-8 w-8 items-center justify-center rounded-[4px] bg-[var(--bg)] text-[var(--accent)]">
+                        <FileText className="h-4 w-4" />
+                      </span>
+                    )}
+                    <span className="max-w-[160px] truncate">{img.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${img.name}`}
+                      onClick={() => onRemoveAttachment(idx)}
+                      className="ml-0.5 rounded px-1 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {dryNotice}
+
+            {activeRepoId === '_inbox' && !localDraft.trim() ? (
+              <InboxTemplateStrip
+                onApplyTemplate={(tpl) => {
+                  setDraft(tpl);
+                  textareaRef.current?.focus();
+                }}
+              />
+            ) : null}
+
+            {/* Single Prompt Textarea + @Mention Autocomplete + Attach + Send */}
+            <div className="relative flex items-end gap-2">
+              {activeMention && mentionCandidates.length > 0 ? (
+                <ComposerMentionPopover
+                  query={activeMention.query}
+                  candidates={mentionCandidates}
+                  selectedIndex={Math.min(mentionIndex, mentionCandidates.length - 1)}
+                  onSelect={handleSelectMention}
+                />
+              ) : null}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.doc,.docx,.pdf,.xlsx,.xls,.csv,.tsv,.txt,.md,.json,.rtf,.odt"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length > 0) void onAttachFiles(files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                data-testid="dock-image-btn"
+                disabled={uploadingImage}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach file or image (Cmd+V)"
+                aria-label="Attach file or image"
+                className="mb-0.5 flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[7px] border border-[var(--border)] text-[14px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:text-[var(--muted)] cursor-pointer"
+              >
+                {uploadingImage ? '…' : '+'}
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                aria-label={textareaAriaLabel}
+                data-testid="dock-prompt-input"
+                value={localDraft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onPaste={(e) => {
+                  const files: File[] = [];
+                  for (const item of Array.from(e.clipboardData?.items ?? [])) {
+                    if (item.type.startsWith('image/')) {
+                      const f = item.getAsFile();
+                      if (f) files.push(f);
+                    }
+                  }
+                  if (files.length > 0) {
+                    e.preventDefault();
+                    void onAttachFiles(files);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) {
+                    e.preventDefault();
+                  }
+                }}
+                onDrop={(e) => {
+                  const files = Array.from(e.dataTransfer?.files ?? []);
+                  if (files.length > 0) {
+                    e.preventDefault();
+                    void onAttachFiles(files);
+                  }
+                }}
+                placeholder={placeholder}
+                className={`${
+                  inspectedNode ? 'max-h-28' : 'max-h-44 [field-sizing:content]'
+                } min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none`}
+              />
+
+              {pastedLineCount >= 3 && (
+                <span className="shrink-0 pb-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                  {pastedLineCount}L
+                </span>
+              )}
+
+              {stoppable ? (
+                <button
+                  type="button"
+                  data-testid="dock-stop-btn"
+                  title="Stops the agent. What it already changed in the files stays."
+                  onClick={onStopTurn}
+                  className="shrink-0 rounded-[7px] border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--danger)] hover:text-[var(--danger)] cursor-pointer"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="dock-send-btn"
+                  disabled={
+                    !reachable ||
+                    (isReplyingInDeepChat
+                      ? !localDraft.trim() && attachments.length === 0
+                      : dockButton.disabled)
+                  }
+                  title={isReplyingInDeepChat ? 'Send message (Enter)' : dockButton.title}
+                  onClick={triggerSubmit}
+                  className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] whitespace-nowrap cursor-pointer"
+                >
+                  {isReplyingInDeepChat ? 'Send' : dockButton.label}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="relative min-w-0">
+                <SetupLine
+                  setup={{
+                    agent: selectedAgent,
+                    model: selectedModel,
+                    mode: selectedMode,
+                    effort: selectedEffort,
+                  }}
+                  onNextMode={() =>
+                    onChangeMode(CLI_MODES[(CLI_MODES.indexOf(selectedMode) + 1) % CLI_MODES.length])
+                  }
+                  onChange={onOpenLoadout}
+                  onPickModel={onToggleModelPicker}
+                />
+                {modelPickerOpen && (
+                  <ModelPicker
+                    agent={selectedAgent}
+                    model={selectedModel}
+                    effort={selectedEffort}
+                    onClose={onCloseModelPicker}
+                    onPick={(next, done) => {
+                      onChangeSetup(next);
+                      if (!done) return;
+                      onCloseModelPicker();
+                      textareaRef.current?.focus();
+                    }}
+                  />
+                )}
+              </div>
+
+              {!singleSelectedNeedsYou && !isReplyingInDeepChat && localDraft.trim() && (
+                <button
+                  type="button"
+                  data-testid="dock-pin-btn"
+                  onClick={() => {
+                    const draft = localDraft;
+                    setDraft('');
+                    onPinNote(draft);
+                  }}
+                  title="Save to graph as context without running a model (Alt+Enter)"
+                  className="shrink-0 mt-2 text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                >
+                  Pin note
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
+
+export const WorkspacePromptDock = memo(WorkspacePromptDockInner);

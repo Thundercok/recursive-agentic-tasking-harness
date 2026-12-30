@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 /**
  * Shared cosmic SVG gradients & subtle deterministic starfield used by both
@@ -8,12 +8,12 @@ import { useMemo } from 'react';
 export function CosmicDefs() {
   return (
     <defs>
-      {/* Rich deep terracotta-espresso Core Sun matching the original PoC palette */}
-      <radialGradient id="cos-sun" cx=".62" cy=".5" r=".62">
-        <stop offset="0" stopColor="var(--orb-sun-core, #542316)" />
-        <stop offset=".66" stopColor="var(--orb-sun-mid, #9A4830)" />
-        <stop offset=".93" stopColor="var(--orb-sun-rim, #D97757)" />
-        <stop offset="1" stopColor="var(--orb-sun-edge, #ECA084)" />
+      {/* Rich velvety sienna-terracotta Core Sun matching the cosmic mockup */}
+      <radialGradient id="cos-sun" cx=".68" cy=".5" r=".66">
+        <stop offset="0" stopColor="var(--orb-sun-core, #7A3823)" />
+        <stop offset=".58" stopColor="var(--orb-sun-mid, #B45C3E)" />
+        <stop offset=".90" stopColor="var(--orb-sun-rim, #D97E5E)" />
+        <stop offset="1" stopColor="var(--orb-sun-edge, #EFA587)" />
       </radialGradient>
 
       {/* Soft ambient nebula washes */}
@@ -113,10 +113,24 @@ export function CosmicStarfield({
     }));
   }, [count, seed, twinkle]);
 
+  const uid = useId().replace(/:/g, '');
+  const warmId = `cos-nebula-warm-${uid}`;
+  const coolId = `cos-nebula-cool-${uid}`;
+
   return (
     <g aria-hidden="true">
-      <rect width={width} height={height} fill="url(#cos-nebula-warm)" />
-      <rect width={width} height={height} fill="url(#cos-nebula-cool)" />
+      <defs>
+        <radialGradient id={warmId} cx=".26" cy=".32" r=".56">
+          <stop offset="0" stopColor="var(--accent)" stopOpacity=".09" />
+          <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={coolId} cx=".74" cy=".64" r=".52">
+          <stop offset="0" stopColor="#6E88AA" stopOpacity=".08" />
+          <stop offset="1" stopColor="#6E88AA" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width={width} height={height} fill={`url(#${warmId})`} />
+      <rect width={width} height={height} fill={`url(#${coolId})`} />
       <g className="sky-dust">
         {stars.map((st, idx) => (
           <circle

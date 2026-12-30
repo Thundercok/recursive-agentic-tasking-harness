@@ -404,3 +404,9 @@ button:active:not(:disabled) {
 .sky-label-mid { text-anchor: middle; font-size: 12.5px; font-weight: 500; fill: var(--ink-secondary); }
 .sky-label-minor { text-anchor: middle; font-size: 11px; fill: var(--muted); }
 .sky-label-meta { text-anchor: middle; font-size: 11px; fill: var(--muted); }
+
+/* Pause background SVG/CSS animations when hidden behind a chat sheet or transition layer */
+:is(.invisible, [data-paused="true"]) :is(.orbit-pulse, .orbit-ring-attn-pulse, .orbit-leading-dot, .hex-pin-pulse, .sky-twinkle) {
+  animation-play-state: paused !important;
+}
+

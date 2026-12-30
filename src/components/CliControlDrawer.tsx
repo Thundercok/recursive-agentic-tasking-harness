@@ -94,6 +94,14 @@ export interface CliLogItem {
 
 export type CliDrawerTab = 'session' | 'routing' | 'diagnostics' | 'console';
 
+export interface CliLoopCounts {
+  turns: number;
+  toRules: number;
+  toCheck: number;
+  proven: number;
+  waiting: number;
+}
+
 interface CliControlDrawerProps {
   open: boolean;
   initialTab?: CliDrawerTab;
@@ -102,6 +110,8 @@ interface CliControlDrawerProps {
   activeLane: CliLane;
   activeModel: string;
   focusedNodeTitle?: string | null;
+  loopCounts?: CliLoopCounts;
+  harnessSummary?: string;
   logs: readonly CliLogItem[];
   onClose: () => void;
   onChangeMode: (mode: CliMode) => void;
@@ -126,6 +136,8 @@ export function CliControlDrawer({
   activeLane,
   activeModel,
   focusedNodeTitle,
+  loopCounts,
+  harnessSummary,
   logs,
   onClose,
   onChangeMode,
@@ -281,6 +293,45 @@ export function CliControlDrawer({
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
         {tab === 'session' && (
           <>
+            {/* Merged Harness Loops Summary */}
+            {loopCounts && (
+              <section
+                data-testid="cli-loops-summary"
+                className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5"
+              >
+                <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                  Loops
+                </div>
+                <div className="mt-2 grid grid-cols-5 gap-1 border-y border-[var(--border)] py-2 text-center font-mono text-[11px] tabular-nums">
+                  <div>
+                    <div className="text-[var(--muted)]">Do</div>
+                    <div className="font-medium text-[var(--ink)]">{loopCounts.turns}</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Rules</div>
+                    <div className="font-medium text-[var(--ink)]">{loopCounts.toRules}</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Check</div>
+                    <div className="font-medium text-[var(--ink)]">{loopCounts.toCheck}</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">Prove</div>
+                    <div className="font-medium text-[var(--ink)]">{loopCounts.proven}</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--muted)]">You</div>
+                    <div className="font-medium text-[var(--accent)]">{loopCounts.waiting}</div>
+                  </div>
+                </div>
+                {harnessSummary && (
+                  <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+                    {harnessSummary}
+                  </p>
+                )}
+              </section>
+            )}
+
             {/* Quick CLI Toggles */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5">
               <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">

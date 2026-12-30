@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
@@ -44,7 +44,7 @@ interface HexMapProps {
 /** Kept between visits, so that file symbols open at once. */
 const insides = new Map<string, Record<string, readonly InsideFile[]>>();
 
-export function HexMap({
+export const HexMap = memo(function HexMap({
   project,
   version,
   chats,
@@ -132,6 +132,7 @@ export function HexMap({
     sceneRef.current = scene;
     return () => {
       sceneRef.current = null;
+      wentTo.current = null;
       scene.destroy();
     };
     // One scene for each project; the room is kept up to date below
@@ -259,7 +260,7 @@ export function HexMap({
         <div
           data-testid="hex-shared-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
             {hoverInfo.shared.files.slice(0, 4).map((f) => f.slice(f.lastIndexOf('/') + 1)).join(', ')}
@@ -273,7 +274,7 @@ export function HexMap({
         <div
           data-testid="hex-chat-pin-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center gap-2">
             <span
@@ -292,7 +293,7 @@ export function HexMap({
         <div
           data-testid="hex-link-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/90 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center justify-between gap-3">
             <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
@@ -367,7 +368,7 @@ export function HexMap({
       <div
         data-testid="hex-heatmap-toggle"
         style={{ right: room.right, bottom: room.bottom + 14 }}
-        className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/84 p-0.5 text-[11px] backdrop-blur-md"
+        className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
       >
         {(
           [
@@ -395,7 +396,7 @@ export function HexMap({
       </div>
     </div>
   );
-}
+});
 
 const W = 104;
 const H = 68;

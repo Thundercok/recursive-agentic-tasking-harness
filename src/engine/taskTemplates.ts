@@ -1,4 +1,4 @@
-import type { RatCoreSessionMode } from '../hooks/useRatCore';
+import type { RatCoreSessionMode } from '../hooks/turnExecutionHelpers';
 import type { WorkspaceConversation } from './workspaceStore';
 import { resolveAssistantMessageStatus, resolveCoreRunWinner } from './runsModel';
 
