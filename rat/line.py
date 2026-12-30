@@ -42,7 +42,7 @@ from rat.coupling import WINDOW_HOURS, epoch
 from rat.home_chat import PROJECTS, PROJECTS_TITLE, home_id, is_home
 from rat.lanes import canonical
 from rat.log import warn
-from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key, read_scope
 from rat.subchat import load_links
 from rat.turn_spec import live_turns
 
@@ -347,6 +347,7 @@ def last_touched(repo: Path) -> int:
     return int(max(times, default=0))
 
 
+@read_scope()
 def line(
     store: WorkspaceStore,
     state: WakeupState | None = None,
@@ -477,6 +478,7 @@ def line(
     }
 
 
+@read_scope()
 def line_with_boards(store: WorkspaceStore, state: WakeupState, fallback: Path, *, archived: bool, boards: int) -> dict:
     """`line()` plus the boards of its first repos, for the web app's first screen. Asked one by one, eleven programs
     started one after the other for it; here they share one start and what the store has already read."""

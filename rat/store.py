@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from functools import lru_cache
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
@@ -223,10 +224,41 @@ def _with_lane_names(data: dict) -> dict:
     return out
 
 
+_SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_SCOPE = threading.local()  # .resolved: {path key: resolved str}, .legacy: {session folders checked}; set by read_scope()
+
+
+@contextmanager
+def read_scope():
+    """Within this block (this thread only), a path is resolved once and a project's old `<slug>.jsonl` looked for once.
+
+    One web request (the line, a board) resolves the same ~30 project folders ~2,000 times, each an lstat per path
+    part. Outside the block nothing is kept, so a renamed folder or a re-pointed symlink is seen at once."""
+    if getattr(_SCOPE, "resolved", None) is not None:
+        yield
+        return
+    _SCOPE.resolved, _SCOPE.legacy = {}, set()
+    try:
+        yield
+    finally:
+        _SCOPE.resolved = _SCOPE.legacy = None
+
+
+def resolved_str(path: Path) -> str:
+    """`str(path.resolve())`, remembered inside a read_scope()."""
+    memo = getattr(_SCOPE, "resolved", None)
+    if memo is None:
+        return str(path.resolve())
+    key = str(path) if path.is_absolute() else f"{os.getcwd()}\0{path}"
+    out = memo.get(key)
+    if out is None:
+        out = memo[key] = str(path.resolve())
+    return out
+
+
 def project_slug(project_dir: Path) -> str:
-    digest = hashlib.sha1(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:8]
-    raw = f"{project_dir.name}_{digest}"
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
+    digest = hashlib.sha1(resolved_str(project_dir).encode("utf-8")).hexdigest()[:8]
+    return _SLUG_UNSAFE.sub("_", f"{project_dir.name}_{digest}")
 
 
 MAX_RECENT_PROJECTS = 50
@@ -509,12 +541,17 @@ class WorkspaceStore(QuotaCache):
     def _project_dir(self, project_dir: Path) -> Path:
         slug = project_slug(project_dir)
         d = self.cfg.sessions_dir / slug
+        checked = getattr(_SCOPE, "legacy", None)
+        if checked is not None and d in checked:
+            return d
         legacy = self.cfg.sessions_dir / f"{slug}.jsonl"
         if legacy.is_file():
             d.mkdir(parents=True, exist_ok=True)
             dest = d / "default.jsonl"
             if not dest.exists():
                 legacy.rename(dest)
+        if checked is not None:
+            checked.add(d)
         return d
 
     def last_used(self, project_dir: Path) -> float:

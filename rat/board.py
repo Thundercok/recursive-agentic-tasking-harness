@@ -18,7 +18,7 @@ from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edit
 from rat.home_chat import PROJECTS
 from rat.lanes import canonical
 from rat.order import offers_order
-from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key, read_scope, resolved_str
 from rat.turn_spec import TurnSpec, live_turns
 
 MAX_SESSIONS = 40
@@ -95,7 +95,7 @@ def _git_main_root(resolved_str: str) -> str:
 
 def main_repo_root(project: Path) -> Path:
     """Resolve a git worktree (or subfolder) to its main repo root; fall back to `project.resolve()`."""
-    return Path(_git_main_root(str(project.resolve())))
+    return Path(_git_main_root(resolved_str(project)))
 
 
 def known_projects(state: WakeupState, fallback: Path | None = None,
@@ -109,7 +109,7 @@ def known_projects(state: WakeupState, fallback: Path | None = None,
     seen: set[Path] = set()
     for p in raw:
         try:
-            rp = p.resolve()
+            rp = Path(resolved_str(p))
         except OSError:
             continue
         if rp not in seen:
@@ -385,6 +385,7 @@ def list_chats_in_session_dir(store: WorkspaceStore, sdir: Path) -> list[tuple[C
 INBOX_DIR = Path.home() / "github" / "_inbox"
 
 
+@read_scope()
 def find_project(
     state: WakeupState,
     wanted: str = "",
@@ -440,6 +441,7 @@ def find_project(
     return next((main_repo_root(p) if main_repo_root(p).is_dir() else p for p in known if p.is_dir()), None)
 
 
+@read_scope()
 def board(
     store: WorkspaceStore,
     project: Path,
