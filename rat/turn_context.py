@@ -218,9 +218,9 @@ def prepare_turn_context(
     if glob_instructions:
         proj_instructions = f"{glob_instructions}\n\n{proj_instructions}".strip()
     if not lean and mode == "build":
-        from rat import children, jobs
+        from rat import across, jobs
         # How to hand off a long command and parts of the job; empty outside a chat turn.
-        hint = "\n\n".join(filter(None, (jobs.prompt_hint(), children.prompt_hint(store, workdir, chat_id))))
+        hint = "\n\n".join(filter(None, (jobs.prompt_hint(), across.prompt_hint(store, workdir, chat_id))))
         if hint:
             proj_instructions = f"{proj_instructions.strip()}\n\n{hint}" if proj_instructions.strip() else hint
     dedup_history_saved = 0
@@ -328,8 +328,7 @@ def prepare_turn_context(
         include_reply_style=not resumed_thread,
         default_style=default_style,
     )
-    if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
-        full_prompt = f"{full_prompt}\n\n{model_ladder.escalate_instruction()}"
+    full_prompt = "\n\n".join(filter(None, (full_prompt, _closing_words(store, workdir, mode, role, lean, ladder_plan))))
     return TurnContext(
         agent=agent, is_stateful=is_stateful, conv_id=conv_id, base_ctx=base_ctx, rotated_from=rotated_from,
         ctx_decision=ctx_decision, ledger_state_block=ledger_state_block, state_block=state_block,
@@ -341,6 +340,16 @@ def prepare_turn_context(
             **({"other_chat": estimate_tokens(other_chat)} if other_chat else {}),  # part of "radar": marks the turns told
         },
     )
+
+
+def _closing_words(store: WorkspaceStore, workdir: Path, mode: str, role: str, lean: bool, ladder_plan) -> str:
+    """What stands after the request in every turn, also of a thread that was told its instructions long ago."""
+    from rat import across
+
+    words = [across.reminder(store, workdir)] if mode == "build" and not lean else []
+    if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
+        words.append(model_ladder.escalate_instruction())
+    return "\n\n".join(filter(None, words))
 
 
 _LOST_SESSION_RE = re.compile(r"no conversation found with session id", re.I)

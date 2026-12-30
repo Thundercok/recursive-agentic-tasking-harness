@@ -1,3 +1,4 @@
+import { chatItems } from './chatTree';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -6,7 +7,6 @@ import {
   applyArchiveMutationToState,
   applyCollapsedGroups,
   buildWorkGraphWorkspace,
-  chatFamilies,
   formatNodeEvidence,
   buildWorkNodeHandoffPrompt,
   classifyRepoAntiClutter,
@@ -837,7 +837,8 @@ test('smaller chats hang under the chat that opened them and say what they wait 
   ];
   const lineData = { available: true, projects: [{ project: 'app', counts: {}, jobs }] };
   const nodes = buildWorkGraphWorkspace({ sampleRepos: [], lineData: lineData as never, liveAvailable: true }).repos[0].nodes;
-  assert.deepEqual(chatFamilies(nodes).map((f) => [f.node.id, f.depth]), [['top', 0], ['first', 1], ['second', 1], ['other', 0]]);
+  const tree = chatItems(nodes.map((node) => ({ node }))).map((i) => [i.label, i.inside.map((k) => k.label)]);
+  assert.deepEqual(tree, [['top', ['first', 'second']], ['other', []]]);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   assert.deepEqual(byId.get('first')!.parentIds, ['top']);
   assert.equal(formatNodeEvidence(byId.get('top')!), '1 of 2 smaller chats done');

@@ -55,6 +55,8 @@ export interface RawLogEntry {
 }
 
 export interface WorkNode {
+  /** A project's own chat before anything was said in it: there is nothing it could be done with. */
+  untouched?: boolean;
   id: string;
   repoId: string;
   parentIds: string[];
@@ -94,6 +96,8 @@ export interface WorkNode {
 }
 
 export interface RepoWorkGraph {
+  /** The project's own chat. It is not one of `nodes`: those are the chats inside it. */
+  home?: WorkNode;
   repoId: string;
   counts: LineCounts;
   nodes: WorkNode[];
@@ -902,6 +906,7 @@ const RUNNING_LABELS: Record<Exclude<Step, 'you'>, string> = {
 };
 
 export function formatNodeStatusLabel(node: WorkNode): string {
+  if (node.untouched && node.status === 'done') return 'New';
   switch (node.status) {
     case 'proven':
       return '✓ Proven';
@@ -1882,16 +1887,18 @@ export function buildWorkGraphWorkspace(params: {
         if (key && !boardByTitle.has(key)) boardByTitle.set(key, t);
       }
 
-      const nodes: WorkNode[] = lp.jobs.map((job, idx) => {
+      // The home chat last, so that the others keep their order. It is called like the project, so it is only found by its id
+      const nodes: WorkNode[] = [...lp.jobs, ...(lp.home ? [lp.home] : [])].map((job, idx) => {
+        const isHome = job === lp.home;
         const sMatch =
           sessionById.get(job.id) ??
-          (job.source ? undefined : sessionByTitle.get(job.title.trim().toLowerCase()));
+          (job.source || isHome ? undefined : sessionByTitle.get(job.title.trim().toLowerCase()));
         const boardMatch = boardByTitle.get(job.title.trim().toLowerCase());
         const convMatch = conversations.find(
           (c) =>
             !c.archived &&
             (c.id === job.id ||
-              (job.title.trim() !== '' && c.title.toLowerCase().includes(job.title.toLowerCase())))
+              (!isHome && job.title.trim() !== '' && c.title.toLowerCase().includes(job.title.toLowerCase())))
         );
         const mapped = mapLineJobToWorkNode(
           job,
@@ -1900,7 +1907,9 @@ export function buildWorkGraphWorkspace(params: {
           convMatch
         );
         if (sMatch) {
-          if (sMatch.title && !sMatch.title.toLowerCase().startsWith('[pasted')) {
+          if (isHome) {
+            // keeps the project's name
+          } else if (sMatch.title && !sMatch.title.toLowerCase().startsWith('[pasted')) {
             mapped.title = shownChatName(sMatch.title, mapped.title);
           } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
             mapped.title = deriveCleanNodeTitle(
@@ -1946,6 +1955,7 @@ export function buildWorkGraphWorkspace(params: {
         } else if (mapped.title.toLowerCase().startsWith('[pasted')) {
           mapped.title = deriveCleanNodeTitle(job.question || job.summary || mapped.title);
         }
+        if (isHome && lp.home?.empty) mapped.untouched = true;
         return mapped;
       });
 
@@ -2066,6 +2076,7 @@ export function buildWorkGraphWorkspace(params: {
         repoId: lp.project,
         counts: normalizeCounts(lp.counts),
         nodes,
+        ...(lp.home ? { home: nodes.find((n) => n.id === lp.home!.id) } : {}),
       };
     });
   } else {
@@ -2191,9 +2202,11 @@ export function buildWorkGraphWorkspace(params: {
       };
     });
 
+    const homeId = repo.home?.id;
     return {
       ...repo,
-      nodes: detectIntraRepoSharedFiles(patchedNodes),
+      ...(homeId ? { home: patchedNodes.find((n) => n.id === homeId) ?? repo.home } : {}),
+      nodes: detectIntraRepoSharedFiles(patchedNodes.filter((n) => n.id !== homeId)),
     };
   });
 
@@ -2216,6 +2229,7 @@ export function getWaitingNodesAcrossRepos(
   const merged = mergeArchiveStates(archiveState, overlay);
   const items: WaitingNodeItem[] = [];
   for (const repo of workspace.repos) {
+    if (repo.home?.status === 'needs_you') items.push({ repoId: repo.repoId, node: repo.home });
     for (const node of repo.nodes) {
       if (node.status !== 'needs_you') continue;
       const key = workNodeArchiveKey(repo.repoId, node.id);
@@ -2859,21 +2873,4 @@ export function searchWorkspaceWithDeepArchive(params: {
     activeHits: activeHits.slice(0, 8),
     deepArchiveHits: deepArchiveHits.slice(0, 10),
   };
-}
-
-/** Chats in their given order, each followed by the ones it opened, with how deep they sit. */
-export function chatFamilies(nodes: readonly WorkNode[]): Array<{ node: WorkNode; depth: number }> {
-  const ids = new Set(nodes.map((n) => n.id));
-  const out: Array<{ node: WorkNode; depth: number }> = [];
-  const seen = new Set<string>();
-  const add = (node: WorkNode, depth: number) => {
-    if (seen.has(node.id)) return;
-    seen.add(node.id);
-    out.push({ node, depth });
-    // The nodes come newest first; the parts of one job read in the order they were given
-    for (const child of [...nodes].reverse()) if (child.openedBy === node.id) add(child, depth + 1);
-  };
-  for (const n of nodes) if (!n.openedBy || !ids.has(n.openedBy)) add(n, 0);
-  for (const n of nodes) add(n, 0);
-  return out;
 }

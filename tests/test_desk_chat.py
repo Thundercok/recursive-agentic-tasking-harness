@@ -4,10 +4,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from rat.children import wake_message
 from rat.desk_chat import made_files, only_asks_for_more, own_note, tokens_used
 from rat.model_ladder import CONTINUE_PROMPT, escalation_prompt
 from rat.prompting import CHECK_FIX_HEAD
 from rat.store import SessionTurn
+from rat.subchat import subchat_framing
 
 
 def _turn(prompt: str = "do it", response: str = "ok", **kw) -> SessionTurn:
@@ -19,6 +21,9 @@ def test_messages_that_rat_wrote_itself():
     assert own_note(moved) == ("Moved to a stronger model", "three large files")
     assert own_note(CONTINUE_PROMPT) == ("Reached its token limit and went on", "")
     assert own_note(f"[p] {CHECK_FIX_HEAD} Fix the cause")[0].startswith("The project check failed")
+    links = {"a": {"parent": "p", "by": "agent", "status": "done", "task": "circle: Create circle.py", "card": "x"}}
+    assert own_note(f"[p] {wake_message(links, 'p')}") == ("Its smaller chats have ended: 1 done", "")
+    assert own_note(subchat_framing("circle: Create circle.py")) == ("Job from the chat above: circle", "circle: Create circle.py")
     assert own_note("Continue with the report") is None and own_note("[p] Fix the test") is None
 
 

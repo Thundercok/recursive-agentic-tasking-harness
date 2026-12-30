@@ -1,6 +1,7 @@
 """A turn from the web app runs in its chat's own folder, with the chat's own settings, one at a time per folder."""
 from __future__ import annotations
 
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from rat import desk_turn as dt
+from rat import folder_lock
 from rat.config import WakeupConfig
 from rat.order import parse_order
 from rat.session import SessionConfig, SessionManager
@@ -23,7 +25,8 @@ class Desk:
         self.store = WorkspaceStore(WakeupConfig(state_dir=tmp / "state"))
         self.ran: list = []
         self.events: list[tuple[str, dict]] = []
-        self.result = SimpleNamespace(worktree_path=None, worktree_branch="", result=SimpleNamespace(diff=""))
+        self.result = SimpleNamespace(worktree_path=None, worktree_branch="", response_text="done",
+                                      result=SimpleNamespace(diff="", exit_code=0))
         self.during = lambda: None
 
         class App:
@@ -131,7 +134,7 @@ def test_the_chats_own_settings_are_kept_and_the_docks_win(desk):
 
 
 def test_two_turns_in_one_folder_run_one_after_the_other(desk, monkeypatch):
-    monkeypatch.setattr(dt, "WAIT_S", 0.02)
+    monkeypatch.setattr(folder_lock, "WAIT_S", 0.02)
     desk.folder("app")
     inside = threading.Semaphore(1)
     clash = []
@@ -154,7 +157,7 @@ def test_two_turns_in_one_folder_run_one_after_the_other(desk, monkeypatch):
 
 
 def test_a_terminal_turn_in_the_folder_is_waited_for(desk, monkeypatch):
-    monkeypatch.setattr(dt, "WAIT_S", 0.01)
+    monkeypatch.setattr(folder_lock, "WAIT_S", 0.01)
     app = desk.folder("app")
     looks = []
 
@@ -162,7 +165,7 @@ def test_a_terminal_turn_in_the_folder_is_waited_for(desk, monkeypatch):
         looks.append(1)
         return iter([SimpleNamespace(project_dir=str(app), use_worktree=False)] if len(looks) < 3 else [])
 
-    monkeypatch.setattr(dt, "live_turns", live)
+    monkeypatch.setattr(folder_lock, "live_turns", live)
     desk.send(project="app", chatId="c-1")
     assert len(looks) == 3 and ("queued", {"workdir": str(app)}) in desk.events
 
@@ -171,7 +174,16 @@ def test_a_race_lane_works_in_a_copy_that_waits_for_apply(desk):
     app = desk.folder("app")
     copy = desk.tmp / "copy"
     copy.mkdir()
-    desk.result = SimpleNamespace(worktree_path=copy, worktree_branch="rat/x", result=SimpleNamespace(diff="diff --git a/a b/a\n"))
+    desk.result = SimpleNamespace(worktree_path=copy, worktree_branch="rat/x", response_text="done",
+                                  result=SimpleNamespace(diff="diff --git a/a b/a\n", exit_code=0))
     desk.send(project="app", chatId="c-1", worktree=True)
     assert desk.ran[0].use_worktree
     assert SessionManager(desk.store).get_last_worktree(app, "c-1")[0] == copy
+
+
+def test_a_message_to_projects_runs_in_the_folder_that_holds_them(desk):
+    app = desk.folder("Github/app")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    out = desk.send(project="Github", chatId="home-Github", title="Projects", prompt="rename app")
+    assert (out["chatId"], out["workdir"]) == ("home-Github", str(desk.tmp / "Github"))
+    assert [c.title for c in desk.store.list_chats(desk.tmp / "Github")] == ["Projects"]

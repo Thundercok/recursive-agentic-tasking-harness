@@ -38,6 +38,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/turn_flow.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
+| `RAT_JOB` |  | `rat/across.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` |  | `rat/ui/text.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
@@ -86,6 +87,6 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 | `RAT_HOOK_EVENT` | Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`). | `rat/hooks.py` |
 | `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/children.py`, `rat/cli.py`, `rat/jobs.py` |
 | `RAT_JOB_CHAT` | Jobs: the chat the result is sent back to. | `rat/children.py`, `rat/jobs.py` |
-| `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/children.py`, `rat/jobs.py` |
+| `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/across.py`, `rat/children.py`, `rat/jobs.py` |
 | `RAT_JOB_PROJECT` | Jobs: the project of the chat that started the job. | `rat/children.py`, `rat/jobs.py` |
 | `RAT_VERDICT` | Hooks: the turn's verdict (`verified`, `low` or `rejected`). | `rat/turn_verify.py` |

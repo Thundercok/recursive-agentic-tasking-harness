@@ -24,7 +24,6 @@ import type { ViewportTransform } from '../engine/graphLayout';
 import { giveBackDraft, NEW_TASK, setDraft, type ChatDrafts } from '../engine/chatDrafts';
 import { buildHarnessDiagnosis, type LineData } from '../engine/line';
 import {
-  chatFamilies,
   addWorkNodeInOverlay,
   applyArchiveMutationToOverlay,
   applyCollapsedGroups,
@@ -197,6 +196,9 @@ import { ChatHealthBars } from './ChatHealthBars';
 import { CheckpointItem } from './CheckpointItem';
 import { ModelPicker } from './ModelPicker';
 import { SetupLine } from './SetupLine';
+import { ChatTree } from './ChatTree';
+import { UniverseView } from './UniverseView';
+import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
@@ -263,6 +265,7 @@ const READABLE_SCALE = 0.62;
 
 const GRAPH_VIEW_KEY = 'rat_graph_view';
 const SENT_FROM_KEY = 'rat_sent_from';
+const FLIPPED_ROWS_KEY = 'rat_tree_flipped';
 
 function readLocal(key: string): string | null {
   try {
@@ -277,6 +280,20 @@ function writeLocal(key: string, value: string): void {
     window.localStorage.setItem(key, value);
   } catch {
     // not kept, then
+  }
+}
+
+/** RAT works on it, here or by itself; chats of the other apps cannot be stopped from here. */
+const isAtWork = (n: WorkNode) => !n.source && (n.status === 'running' || (n.status === 'queued' && Boolean(n.queueNote)));
+const isWorkingOrWaiting = (n: WorkNode) => n.status === 'running' || n.status === 'needs_you' || n.status === 'queued';
+const shownRepoName = (repoId: string) => (repoId === '_inbox' ? 'Inbox' : repoId === 'Github' ? 'Projects' : repoId);
+
+function readFlippedRows(): ReadonlySet<string> {
+  try {
+    const kept: unknown = JSON.parse(readLocal(FLIPPED_ROWS_KEY) ?? '[]');
+    return new Set(Array.isArray(kept) ? kept.filter((k): k is string => typeof k === 'string') : []);
+  } catch {
+    return new Set();
   }
 }
 
@@ -427,7 +444,7 @@ export function WorkGraphWorkspace({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [openGhostAnchor, setOpenGhostAnchor] = useState<string | null>(null);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
-  const everyNode = useMemo(() => workspace.repos.flatMap((r) => r.nodes), [workspace.repos]);
+  const everyNode = useMemo(() => workspace.repos.flatMap((r) => (r.home ? [r.home, ...r.nodes] : r.nodes)), [workspace.repos]);
   const { logs: loadedLogs, kept: keptTurns, load: loadChat } = useChatLogs(liveAvailable, everyNode);
   const [loadedArchiveText, setLoadedArchiveText] = useState<
     Record<string, { content: string; messages?: WorkNode['rawLog']; loading?: boolean }>
@@ -455,7 +472,11 @@ export function WorkGraphWorkspace({
   const [pinnedChats, setPinnedChats] = useState<string[]>([]);
   const [pinnedPlates, setPinnedPlates] = useState<string[]>([]);
   const [plateTitles, setPlateTitles] = useState<Record<string, string>>({});
-  const [githubExpanded, setGithubExpanded] = useState(true);
+  /** Rows of the chat tree that the user folded or unfolded, against how they start. */
+  const [flippedRows, setFlippedRows] = useState<ReadonlySet<string>>(readFlippedRows);
+  const [fullRows, setFullRows] = useState<ReadonlySet<string>>(new Set());
+  /** The project where the next message starts another chat instead of going to the project's own. */
+  const [newChatIn, setNewChatIn] = useState<string | null>(null);
   const [showQuietPlates, setShowQuietPlates] = useState(false);
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [hiddenRepos, setHiddenRepos] = useState<string[]>(() => {
@@ -1257,7 +1278,8 @@ export function WorkGraphWorkspace({
     graphView !== 'cards' &&
     !showPicker &&
     !zoomRootId &&
-    !['', '_inbox', 'Github', mapFailedFor].includes(activeRepo.repoId);
+    !['', '_inbox', mapFailedFor].includes(activeRepo.repoId) &&
+    (activeRepo.repoId !== 'Github' || Boolean(activeRepo.home)); // the sample's Projects has no chat of its own
   const mapChats = useMemo(
     () => [...repoAntiClutter.foregroundNodes.map((node) => ({ node })), ...pastChats.map((p) => ({ node: p.node, pastKey: p.key }))],
     [pastChats, repoAntiClutter.foregroundNodes]
@@ -1351,12 +1373,19 @@ export function WorkGraphWorkspace({
     [validSelectedIds, nodeById]
   );
 
-  const activeRepoName = plateTitles[activeRepo.repoId] || (activeRepo.repoId === '_inbox' ? 'Inbox' : activeRepo.repoId);
+  const activeRepoName = plateTitles[activeRepo.repoId] || shownRepoName(activeRepo.repoId);
 
+  const homeChat = activeRepo.home;
   const inspectedNode = useMemo(
-    () => (inspectedNodeId ? nodeById.get(inspectedNodeId) ?? null : null),
-    [inspectedNodeId, nodeById]
+    () =>
+      !inspectedNodeId
+        ? null
+        : inspectedNodeId === homeChat?.id
+          ? { ...homeChat, title: activeRepoName }
+          : nodeById.get(inspectedNodeId) ?? null,
+    [activeRepoName, homeChat, inspectedNodeId, nodeById]
   );
+  const isHomeOpen = Boolean(inspectedNode) && inspectedNode?.id === homeChat?.id;
 
   // 0-token Live Auto-Reload: gently polls lightweight line/usage + open chat every 30s when enabled & visible
   // A chat at work in another app does not tell when it ends, so it is looked at again while one is
@@ -1382,6 +1411,20 @@ export function WorkGraphWorkspace({
     return () => window.clearInterval(id);
   }, [appChatWorks, inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
 
+  // A smaller chat goes on and ends without this page: while one is at work, look again more often than for the other apps
+  const runsElsewhere = useMemo(() => everyNode.some((n) => !n.logIsCopy && isAtWork(n)), [everyNode]);
+  const openForLook = useRef(inspectedNode);
+  openForLook.current = inspectedNode;
+  useEffect(() => {
+    if (!runsElsewhere || !liveAvailable) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || panDragRef.current || nodeDragRef.current) return;
+      onRefresh({ light: true });
+      if (openForLook.current && !openForLook.current.logIsCopy) loadChat(openForLook.current, 0);
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [liveAvailable, loadChat, onRefresh, runsElsewhere]);
+
   // The chat the next message would go to: the open one, or the question picked on the canvas
   const answeredNode =
     inspectedNode ??
@@ -1396,7 +1439,7 @@ export function WorkGraphWorkspace({
     if (pickedNode) loadChat(pickedNode);
   }, [pickedId, loadChat]);
   // With nothing typed, the button of a chat whose agent works stops it
-  const stoppable = pickedNode?.logIsCopy && pickedNode.status === 'running' && !promptDraft.trim() && dockImages.length === 0 && Boolean(onStopTurn);
+  const stoppable = pickedNode && isAtWork(pickedNode) && !promptDraft.trim() && dockImages.length === 0 && Boolean(onStopTurn);
   // A pointer that rests on a chat is about to open it
   const restTimerRef = useRef(0);
   const readOnRest = (node: WorkNode) => ({
@@ -2816,6 +2859,11 @@ export function WorkGraphWorkspace({
     [mapPart, selectedDomain, selectedIds.length]
   );
 
+  /** Where a message goes with nothing picked: the project's own chat, unless another chat was asked for. */
+  const toHomeChat =
+    homeChat && !inspectedNode && selectedNodes.length === 0 && !mapPart && !selectedDomain && newChatIn !== activeRepo.repoId
+      ? homeChat
+      : null;
   const handleSubmitDock = useCallback(() => {
     const text = promptDraft.trim();
     const imgPrefix = dockImages.map((img) => img.path).join('\n');
@@ -2830,12 +2878,14 @@ export function WorkGraphWorkspace({
     }
 
     // Universal single input box: when a Deep chat is open, send straight into that conversation using the currently selected lane/model.
-    if (inspectedNode) {
-      const sender = onSendNodeChat;
-      const convId = sender(inspectedNode, raw, laneSettings);
+    // With nothing picked the message is for the project itself, which then opens.
+    const into = inspectedNode ?? toHomeChat;
+    if (into) {
+      const convId = onSendNodeChat(into, raw, laneSettings);
+      if (!inspectedNode) setInspectedNodeId(into.id);
       commitOverlay(
         (prev) =>
-          patchWorkNodeInOverlay(prev, inspectedNode.id, {
+          patchWorkNodeInOverlay(prev, into.id, {
             status: 'running',
             step: 'do',
             needsYouQuestion: null,
@@ -2937,6 +2987,7 @@ export function WorkGraphWorkspace({
         return next;
       });
     }
+    setNewChatIn(null);
     if (!mapOn) setSelectedIds([newId]); // on the map one stays where one is, and the chat grows there
   }, [
     mapOn,
@@ -2959,16 +3010,17 @@ export function WorkGraphWorkspace({
     selectedAgent,
     selectedNodes,
     singleSelectedNeedsYou,
+    toHomeChat,
   ]);
 
   /** Every step in sight, in all projects: what is in the bin is gone for the agent's proposals too. */
   const [visibleNodes, shelvedIds] = useMemo(() => {
     const { binnedIds, items } = mergeArchiveStates(archiveState, overlay);
     const keyOf = (n: WorkNode) => n.archiveKey ?? workNodeArchiveKey(n.repoId, n.id);
-    const seen = everyNode.filter((n) => !binnedIds.has(keyOf(n)));
+    const seen = workspace.repos.flatMap((r) => r.nodes).filter((n) => !binnedIds.has(keyOf(n)));
     const shelved = seen.filter((n) => items[keyOf(n)]?.visibility === 'shelved');
     return [new Map(seen.map((n) => [n.id, n])), new Set(shelved.map((n) => n.id))] as const;
-  }, [archiveState, everyNode, overlay]);
+  }, [archiveState, overlay, workspace.repos]);
 
   const applyGraphChatActions = useCallback(
     (proposed: readonly GraphChatAction[]) => {
@@ -3028,7 +3080,7 @@ export function WorkGraphWorkspace({
   );
 
   const handleUntangleGraph = useCallback(() => {
-    const waitingLines = waitingItems.slice(0, 12).map(
+    const waitingLines = waitingItems.filter((item) => visibleNodes.has(item.node.id)).slice(0, 12).map(
       (item, i) =>
         `${i + 1}. [id=${item.node.id}] [${item.repoId}] ${item.node.title}${item.node.needsYouQuestion ? ` — "${item.node.needsYouQuestion}"` : ''}`
     );
@@ -3740,6 +3792,141 @@ export function WorkGraphWorkspace({
     setPendingSpawn(null);
     setMobileRailOpen(false);
   }, [fitGraphToViewport]);
+
+  // --- The sidebar's tree of chats ---
+
+  const chatTree = useMemo(() => {
+    const { items } = mergeArchiveStates(archiveState, overlay);
+    const pastKeys = new Set<string>();
+    const nameOf = (repoId: string) => plateTitles[repoId] || shownRepoName(repoId);
+    const chatsOf = (repoId: string): TreeItem[] => {
+      const all = classifiedByRepo.get(repoId);
+      const recent = (all?.allShelvedItems ?? []).flatMap((it): TreeChat[] =>
+        it.node?.source && it.node.updatedMinutesAgo <= RECENT_MINUTES && items[it.key]?.visibility !== 'shelved'
+          ? [{ node: it.node, pastKey: it.key }]
+          : []
+      );
+      recent.forEach((c) => pastKeys.add(c.pastKey!));
+      return chatItems([...(all?.foregroundNodes ?? []).map((node) => ({ node })), ...recent], pinnedChats);
+    };
+    const projects = workspace.repos
+      .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github' && (showHiddenRepos || !hiddenRepos.includes(r.repoId)))
+      .map((r): TreeItem => ({
+        key: `project:${r.repoId}`,
+        kind: 'project',
+        repoId: r.repoId,
+        label: nameOf(r.repoId),
+        node: r.home,
+        inside: chatsOf(r.repoId),
+      }))
+      .sort((a, b) => Number(pinnedPlates.includes(b.repoId)) - Number(pinnedPlates.includes(a.repoId)));
+    const busy = projects.filter(
+      (p) =>
+        p.inside.length > 0 || (p.node && isWorkingOrWaiting(p.node)) || pinnedPlates.includes(p.repoId) || p.repoId === activeRepo.repoId
+    );
+    // Folded away only when there is enough else to see: after a fresh start every project was behind "Quiet"
+    const quiet = busy.length >= 5 ? projects.filter((p) => !busy.includes(p)) : [];
+    const root: TreeItem = {
+      key: 'projects',
+      kind: 'projects',
+      repoId: 'Github',
+      label: nameOf('Github'),
+      node: workspace.repos.find((r) => r.repoId === 'Github')?.home,
+      inside: [...(quiet.length > 0 ? [...busy, ...(showQuietPlates ? quiet : [])] : projects), ...chatsOf('Github')],
+    };
+    return { root, quietCount: quiet.length, pastKeys };
+  }, [
+    activeRepo.repoId, archiveState, classifiedByRepo, hiddenRepos, overlay, pinnedChats, pinnedPlates, plateTitles,
+    showHiddenRepos, showQuietPlates, workspace.repos,
+  ]);
+
+  const openRowKey = inspectedShelvedItem?.node
+    ? `chat:${inspectedShelvedItem.repoId}:${inspectedShelvedItem.node.id}`
+    : !inspectedNode
+      ? null
+      : !isHomeOpen
+        ? `chat:${activeRepo.repoId}:${inspectedNode.id}`
+        : activeRepo.repoId === 'Github'
+          ? 'projects'
+          : `project:${activeRepo.repoId}`;
+
+  const toggleTreeRow = (item: TreeItem) =>
+    setFlippedRows((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(item.key)) next.add(item.key);
+      writeLocal(FLIPPED_ROWS_KEY, JSON.stringify([...next].slice(-400)));
+      return next;
+    });
+
+  const openTreeItem = (item: TreeItem) => {
+    handleSelectRepo(item.repoId);
+    setNewChatIn(null);
+    if (item.pastKey) return openPastChat(item.pastKey);
+    if (!item.node) return;
+    setSelectedIds(item.kind === 'chat' ? [item.node.id] : []);
+    setInspectedNodeId(item.node.id);
+  };
+
+  const startNewChat = (repoId: string) => {
+    handleSelectRepo(repoId);
+    setSelectedIds([]);
+    setNewChatIn(repoId);
+    window.requestAnimationFrame(() => promptInputRef.current?.focus());
+  };
+
+  const openTreeMenu = (e: React.MouseEvent, item: TreeItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const chat = item.kind === 'chat' ? item.node : undefined;
+    const { repoId, label } = item;
+    const isHidden = hiddenRepos.includes(repoId);
+    const open = { id: 'open', label: 'Open chat', onSelect: () => openTreeItem(item) };
+    const newChat = effectiveLive ? [{ id: 'new', label: 'New chat', onSelect: () => startNewChat(repoId) }] : [];
+    const items = item.pastKey
+      ? [open]
+      : chat
+        ? [
+            open,
+            { id: 'pin', label: pinnedChats.includes(chat.id) ? 'Unpin' : 'Pin', onSelect: () => togglePinChat(chat.id) },
+            { id: 'rename', label: 'Rename', onSelect: () => renameNode(chat) },
+            { id: 'bin', label: 'Bin', dividerBefore: true, onSelect: () => handleBinNode(chat) },
+            { id: 'delete', label: 'Move to Trash…', danger: true, onSelect: () => hardDeleteNode(chat) },
+          ]
+        : item.kind === 'projects'
+          ? [open, ...newChat, { id: 'rename', label: 'Rename', onSelect: () => renamePlate(repoId, label) }]
+          : [
+              open,
+              ...newChat,
+              { id: 'pin', label: pinnedPlates.includes(repoId) ? 'Unpin plate' : 'Pin plate', onSelect: () => togglePinPlate(repoId) },
+              { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repoId, label) },
+              {
+                id: 'untangle',
+                label: 'Untangle graph',
+                shortcut: '⌥N',
+                dividerBefore: true,
+                onSelect: () => {
+                  handleSelectRepo(repoId);
+                  setTimeout(() => handleUntangleGraphRef.current(), 0);
+                },
+              },
+              {
+                id: 'toggle-hide',
+                label: isHidden ? 'Restore to list' : 'Hide from list',
+                dividerBefore: true,
+                onSelect: () => {
+                  toggleHideRepo(repoId, !isHidden);
+                  if (!isHidden) showToast(`Hidden "${label}" (click Hidden to restore).`);
+                },
+              },
+              {
+                id: 'delete-plate',
+                label: 'Delete plate…',
+                danger: true,
+                onSelect: () => deletePlate(repoId, label, workspace.repos.find((r) => r.repoId === repoId)?.nodes ?? []),
+              },
+            ];
+    setContextMenu({ x: e.clientX, y: e.clientY, header: label, items });
+  };
 
   // An added project opens as soon as the refreshed list has it
   const [openWhenListed, setOpenWhenListed] = useState<string | null>(null);
@@ -5320,9 +5507,11 @@ export function WorkGraphWorkspace({
                   />
                   <span className="truncate">{node.title}</span>
                 </span>
-                <span className="pl-3 text-[11px] text-[var(--muted)] truncate">
-                  {repoId}
-                </span>
+                {node.id !== workspace.repos.find((r) => r.repoId === repoId)?.home?.id && (
+                  <span className="pl-3 text-[11px] text-[var(--muted)] truncate">
+                    {plateTitles[repoId] || shownRepoName(repoId)}
+                  </span>
+                )}
               </button>
             );
           })
@@ -5376,222 +5565,29 @@ export function WorkGraphWorkspace({
         })()}
 
         {(() => {
-          const allPlates = workspace.repos
-            .filter(
-              (repo) =>
-                repo.repoId !== '_inbox' &&
-                repo.repoId !== 'Github' &&
-                (showHiddenRepos || !hiddenRepos.includes(repo.repoId))
-            )
-            .slice()
-            .sort((a, b) => Number(pinnedPlates.includes(b.repoId)) - Number(pinnedPlates.includes(a.repoId)));
-
-          const activePlates = allPlates.filter((repo) => {
-            const c = foregroundCountByRepo.get(repo.repoId)?.count ?? repo.nodes.length;
-            return c > 0 || pinnedPlates.includes(repo.repoId) || activeRepo.repoId === repo.repoId;
-          });
-          const quietPlates = allPlates.filter((repo) => !activePlates.includes(repo));
-          // Folded away only when there is enough else to see: after a fresh start every project was behind "Quiet"
-          const foldQuiet = activePlates.length >= 5;
-          const isRootCurrent = activeRepo.repoId === 'Github';
-          const rootLabel = plateTitles['Github'] || 'Projects';
-
-          const renderPlateRow = (repo: (typeof allPlates)[number]) => {
-            const isCurrent = activeRepo.repoId === repo.repoId;
-            const isHidden = hiddenRepos.includes(repo.repoId);
-            const isPinned = pinnedPlates.includes(repo.repoId);
-            const displayName = plateTitles[repo.repoId] || repo.repoId;
-            const fgStats = foregroundCountByRepo.get(repo.repoId);
-            const hasNeedsYou = fgStats?.hasNeedsYou ?? false;
-            const fgCount = fgStats?.count ?? repo.nodes.length;
-            return (
-              <div key={repo.repoId}>
-                <div
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      header: displayName,
-                      items: [
-                        { id: 'open', label: 'Open plate', onSelect: () => handleSelectRepo(repo.repoId) },
-                        { id: 'pin', label: isPinned ? 'Unpin plate' : 'Pin plate', onSelect: () => togglePinPlate(repo.repoId) },
-                        { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repo.repoId, displayName) },
-                        {
-                          id: 'untangle',
-                          label: 'Untangle graph',
-                          shortcut: '⌥N',
-                          dividerBefore: true,
-                          onSelect: () => {
-                            handleSelectRepo(repo.repoId);
-                            setTimeout(() => handleUntangleGraphRef.current(), 0);
-                          },
-                        },
-                        {
-                          id: 'toggle-hide',
-                          label: isHidden ? 'Restore to list' : 'Hide from list',
-                          dividerBefore: true,
-                          onSelect: () => {
-                            toggleHideRepo(repo.repoId, !isHidden);
-                            if (!isHidden) showToast(`Hidden "${displayName}" (click Hidden to restore).`);
-                          },
-                        },
-                        {
-                          id: 'delete-plate',
-                          label: 'Delete plate…',
-                          danger: true,
-                          onSelect: () => deletePlate(repo.repoId, displayName, repo.nodes),
-                        },
-                      ],
-                    });
-                  }}
-                  className={`group flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12px] transition-colors ${
-                    isCurrent
-                      ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
-                  } ${isHidden ? 'opacity-45' : ''}`}
-                >
-                  {hasNeedsYou ? (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" title="Needs you" />
-                  ) : isPinned ? (
-                    <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--ink-secondary)]" title="Pinned" />
-                  ) : null}
-                  <button
-                    type="button"
-                    data-testid={`rail-repo-${repo.repoId}`}
-                    onClick={() => handleSelectRepo(repo.repoId)}
-                    className="min-w-0 flex-1 truncate text-left cursor-pointer"
-                  >
-                    {displayName}
-                  </button>
-                  <span className="flex shrink-0 items-center">
-                    {fgCount > 0 && (
-                      <span className="font-mono text-[10px] tabular-nums text-[var(--muted)] group-hover:hidden">
-                        {fgCount}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      data-testid={`rail-repo-hide-${repo.repoId}`}
-                      aria-label={isHidden ? `Restore ${repo.repoId}` : `Remove ${repo.repoId} from list`}
-                      title={isHidden ? 'Restore plate' : 'Hide plate'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleHideRepo(repo.repoId, !isHidden);
-                      }}
-                      className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded text-[11px] text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
-                    >
-                      {isHidden ? '↺' : '×'}
-                    </button>
-                  </span>
-                </div>
-
-                {/* Active plate's chats nested directly underneath (binned/deleted chats excluded) */}
-                {isCurrent && (() => {
-                  const fg = classifiedByRepo.get(repo.repoId)?.foregroundNodes ?? repo.nodes;
-                  const visibleChats = chatFamilies(
-                    fg.slice().sort((a, b) => Number(pinnedChats.includes(b.id)) - Number(pinnedChats.includes(a.id)))
-                  ).slice(0, 12);
-                  if (visibleChats.length === 0) return null;
-                  return (
-                  <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border)]/80 pl-2">
-                    {visibleChats.map(({ node: chat, depth }) => {
-                        const isChatOpen = inspectedNode?.id === chat.id;
-                        return (
-                          <button
-                            key={chat.id}
-                            type="button"
-                            data-testid={`rail-chat-${chat.id}`}
-                            style={{ paddingLeft: 6 + depth * 12 }}
-                            {...readOnRest(chat)}
-                            onClick={() => {
-                              setSelectedIds([chat.id]);
-                              setInspectedNodeId(chat.id);
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setContextMenu({
-                                x: e.clientX,
-                                y: e.clientY,
-                                header: chat.title,
-                                items: [
-                                  { id: 'open', label: 'Open chat', onSelect: () => { setSelectedIds([chat.id]); setInspectedNodeId(chat.id); } },
-                                  { id: 'pin', label: pinnedChats.includes(chat.id) ? 'Unpin' : 'Pin', onSelect: () => togglePinChat(chat.id) },
-                                  { id: 'rename', label: 'Rename', onSelect: () => renameNode(chat) },
-                                  { id: 'bin', label: 'Bin', dividerBefore: true, onSelect: () => handleBinNode(chat) },
-                                  { id: 'delete', label: 'Move to Trash…', danger: true, onSelect: () => hardDeleteNode(chat) },
-                                ],
-                              });
-                            }}
-                            className={`flex w-full items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 text-left text-[11.5px] transition-colors cursor-pointer ${
-                              isChatOpen
-                                ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                                : 'text-[var(--muted)] hover:bg-[var(--bg-hover)]/50 hover:text-[var(--ink)]'
-                            }`}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: statusDotColor(chat.status) }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                  );
-                })()}
-              </div>
-            );
-          };
-
           return (
             <div className="pt-1">
-              <div
-                className={`flex items-center gap-1 rounded-[6px] px-1 py-1 text-[12.5px] transition-colors ${
-                  isRootCurrent
-                    ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-label={githubExpanded ? 'Collapse Github plates' : 'Expand Github plates'}
-                  onClick={() => setGithubExpanded((v) => !v)}
-                  className="flex h-4 w-4 shrink-0 items-center justify-center text-[10px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  {githubExpanded ? '▾' : '▸'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="rail-repo-Github"
-                  onClick={() => handleSelectRepo('Github')}
-                  className="min-w-0 flex-1 truncate text-left cursor-pointer"
-                >
-                  {rootLabel}
-                </button>
-                <span className="pr-1 font-mono text-[10px] tabular-nums text-[var(--muted)]">
-                  {allPlates.length}
-                </span>
-              </div>
-
-              {githubExpanded && (
-                <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border)] pl-2">
-                  {activePlates.map(renderPlateRow)}
-                  {!foldQuiet && quietPlates.map(renderPlateRow)}
-                  {foldQuiet && quietPlates.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setShowQuietPlates((v) => !v)}
-                        className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                      >
-                        <span>{showQuietPlates ? '▾' : '▸'}</span>
-                        <span>More projects ({quietPlates.length})</span>
-                      </button>
-                      {showQuietPlates && quietPlates.map(renderPlateRow)}
-                    </>
+              <ChatTree
+                rows={treeRows(chatTree.root, flippedRows, fullRows)}
+                openKey={openRowKey}
+                faded={(item) => item.kind === 'project' && hiddenRepos.includes(item.repoId)}
+                onOpen={openTreeItem}
+                onToggle={toggleTreeRow}
+                onShowAll={(item) => setFullRows((prev) => new Set(prev).add(item.key))}
+                onNewChat={effectiveLive ? (item) => startNewChat(item.repoId) : undefined}
+                onMenu={openTreeMenu}
+                hoverProps={readOnRest}
+              />
+              <div className="pl-3">
+                  {chatTree.quietCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuietPlates((v) => !v)}
+                      className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <span>{showQuietPlates ? '▾' : '▸'}</span>
+                      <span>More projects ({chatTree.quietCount})</span>
+                    </button>
                   )}
                   {hiddenRepos.some((id) => workspace.repos.some((r) => r.repoId === id)) && (
                     <button
@@ -5615,8 +5611,7 @@ export function WorkGraphWorkspace({
                       <span aria-hidden="true">+</span> Add a project
                     </button>
                   )}
-                </div>
-              )}
+              </div>
 
               {/* All archived / shelved conversations (Antigravity, Claude Code, RAT) — always accessible */}
               {effectiveArchiveEntries.length > 0 && (() => {
@@ -5627,7 +5622,8 @@ export function WorkGraphWorkspace({
                   : activeRepo.repoId === 'Github'
                   ? effectiveArchiveEntries
                   : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
-                if (scoped.length === 0) return null;
+                const older = scoped.filter((item) => !chatTree.pastKeys.has(item.key));
+                if (older.length === 0) return null;
                 return (
                   <div className="mt-2 border-t border-[var(--border)]/60 pt-1.5">
                     <button
@@ -5636,11 +5632,11 @@ export function WorkGraphWorkspace({
                       onClick={() => setShowArchivedChats((v) => !v)}
                       className="flex w-full items-center justify-between rounded-[6px] px-2 py-1 text-left text-[11px] font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
                     >
-                      <span>{showArchivedChats ? '▾' : '▸'} Archived ({scoped.length})</span>
+                      <span>{showArchivedChats ? '▾' : '▸'} Archived ({older.length})</span>
                     </button>
                     {showArchivedChats && (
                       <div className="ml-2 mt-0.5 max-h-48 space-y-0.5 overflow-y-auto border-l border-[var(--border)] pl-2">
-                        {scoped.map((entry) => (
+                        {older.map((entry) => (
                           <button
                             key={entry.key}
                             type="button"
@@ -5876,7 +5872,8 @@ export function WorkGraphWorkspace({
 
       {/* Full-Bleed 2D Interactive Dot-Grid Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden md:order-2">
-        {activeRepo.repoId === 'Github' && (
+        {/* Nothing shows through behind an open chat */}
+        {activeRepo.repoId === 'Github' && !mapOn && !inspectedNode && !inspectedShelvedItem && (
           <GithubMetaMap
             title={plateTitles['Github'] || 'Projects'}
             repos={workspace.repos
@@ -6069,7 +6066,18 @@ export function WorkGraphWorkspace({
                     : 'hidden'
               }
             >
-              {graphView === 'files' ? (
+              {activeRepo.repoId === 'Github' ? (
+                <ErrorBoundary compact scopeLabel="Projects">
+                  <UniverseView
+                    root={chatTree.root}
+                    room={mapRoom}
+                    dimmed={cosmicSplitChat}
+                    onEnter={(item) => handleSelectRepo(item.repoId)}
+                    onOpenChat={openTreeItem}
+                    onMenu={openTreeMenu}
+                  />
+                </ErrorBoundary>
+              ) : graphView === 'files' ? (
                 <ErrorBoundary compact scopeLabel="Files HexMap">
                   <HexMap
                     key={`hex-${activeRepo.repoId}`}
@@ -6231,7 +6239,7 @@ export function WorkGraphWorkspace({
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 right-4 z-30 items-center gap-2 ${inspectedNode && chatIsNarrow ? 'hidden' : 'flex'}`}
           >
-            {showMap && (
+            {showMap && activeRepo.repoId !== 'Github' && (
               <div
                 role="tablist"
                 aria-label="Map mode"
@@ -7463,15 +7471,27 @@ export function WorkGraphWorkspace({
                     </div>
                   </>
                 ) : (
-                  <span className="min-w-0 truncate text-[var(--muted)]">
-                    New task in{' '}
-                    <span className="font-medium text-[var(--ink)]">
-                      {activeRepoName}
+                  <>
+                    <span className="min-w-0 truncate text-[var(--muted)]">
+                      {toHomeChat ? 'To' : homeChat ? 'New chat in' : 'New task in'}{' '}
+                      <span className="font-medium text-[var(--ink)]">
+                        {activeRepoName}
+                      </span>
+                      {visibleRepoNodes.length > 0 && activeRepo.repoId !== 'Github' && (
+                        <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
+                      )}
                     </span>
-                    {visibleRepoNodes.length > 0 && (
-                      <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
+                    {homeChat && (
+                      <button
+                        type="button"
+                        data-testid="dock-new-chat-btn"
+                        onClick={() => setNewChatIn(toHomeChat ? activeRepo.repoId : null)}
+                        className="shrink-0 whitespace-nowrap text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                      >
+                        {toHomeChat ? 'New chat' : `To ${activeRepoName} instead`}
+                      </button>
                     )}
-                  </span>
+                  </>
                 )}
               </div>
               )}
@@ -7561,7 +7581,9 @@ export function WorkGraphWorkspace({
                           ? 'Prompt to merge selected branches'
                           : selectedNodes.length === 1
                             ? `Branch next step from ${selectedNodes[0].title}`
-                            : `New task in ${activeRepoName}`
+                            : toHomeChat
+                              ? `Message to ${activeRepoName}`
+                              : `New chat in ${activeRepoName}`
                   }
                   data-testid="dock-prompt-input"
                   value={promptDraft}
@@ -7839,16 +7861,25 @@ export function WorkGraphWorkspace({
                         items: [
                           { id: 'retry', label: 'Retry step', onSelect: () => void handleRunSlashCommand('/retry') },
                           { id: 'handoff', label: 'Handoff context', onSelect: () => void handleSmartHandoff(inspectedNode) },
-                          { id: 'pin', label: pinnedChats.includes(inspectedNode.id) ? 'Unpin chat' : 'Pin chat', dividerBefore: true, onSelect: () => togglePinChat(inspectedNode.id) },
-                          { id: 'rename', label: 'Rename', onSelect: () => renameNode(inspectedNode) },
+                          // A project's own chat is as lasting as the project: it cannot be put away
+                          ...(isHomeOpen
+                            ? []
+                            : [
+                                { id: 'pin', label: pinnedChats.includes(inspectedNode.id) ? 'Unpin chat' : 'Pin chat', dividerBefore: true, onSelect: () => togglePinChat(inspectedNode.id) },
+                                { id: 'rename', label: 'Rename', onSelect: () => renameNode(inspectedNode) },
+                              ]),
                           { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(inspectedNode) },
                           { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(inspectedNode) },
                           ...(!isSettledStatus(inspectedNode.status)
                             ? [{ id: 'done', label: 'Mark done', dividerBefore: true, onSelect: () => handleMarkNodeDone(inspectedNode) }]
                             : []),
-                          { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(inspectedNode.status), onSelect: () => handleShelveNode(inspectedNode) },
-                          { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(inspectedNode) },
-                          { id: 'delete', label: 'Move to Trash…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(inspectedNode) },
+                          ...(isHomeOpen
+                            ? []
+                            : [
+                                { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(inspectedNode.status), onSelect: () => handleShelveNode(inspectedNode) },
+                                { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(inspectedNode) },
+                                { id: 'delete', label: 'Move to Trash…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(inspectedNode) },
+                              ]),
                         ],
                       });
                     }}
@@ -8251,7 +8282,7 @@ export function WorkGraphWorkspace({
                   onRevealFile={(filePath) => void revealFile(filePath)}
                   onResolveConflict={(sharedFile) => handleResolveSharedFile(sharedFile)}
                   onOpenFilesMap={
-                    activeRepo.repoId !== '_inbox'
+                    activeRepo.repoId !== '_inbox' && activeRepo.repoId !== 'Github'
                       ? () => {
                           setInspectedNodeId(null);
                           setSplitDrafts(null);

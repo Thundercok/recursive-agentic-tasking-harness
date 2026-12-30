@@ -33,4 +33,4 @@ Date: 2026-12-29. The user's concept; they chose that RAT itself opens the small
 
 - `/tree` still has its own steps. Moving it onto these chats is the next step.
 - Children do not run at the same time.
-- Chats started from the web desk do not open children: nothing there runs them.
+- ~~Chats started from the web desk do not open children.~~ Since 2026-12-30 they do: `rat/desk_children.py` runs them.

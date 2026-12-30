@@ -223,7 +223,7 @@ def _rat_chats(home: Home, count: int) -> None:
 
 def test_the_line_holds_every_chat(home):
     _rat_chats(home, 85)  # more than the old limit of 80
-    home.claude_chat("s1", home.repo, home.repo / "ui" / "view.py")
+    os.utime(home.claude_chat("s1", home.repo, home.repo / "ui" / "view.py"), (time.time() - 300,) * 2)
     home.antigravity_chat("a1", home.github / "gone")
     got = {p["project"]: {j["id"]: j for j in p["jobs"]} for p in line(home.store, include_all_archived=True)["projects"]}
     assert {f"c-{n}" for n in range(85)} | {"claude:s1"} <= set(got["app"])

@@ -15,6 +15,7 @@ from pathlib import Path
 from rat.ask import parse_ask
 from rat.config import WakeupConfig
 from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edits
+from rat.home_chat import PROJECTS
 from rat.lanes import canonical
 from rat.order import offers_order
 from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
@@ -128,6 +129,11 @@ def project_bases(cfg: WakeupConfig, known: Iterable[Path], fallback: Path | Non
     return list(dict.fromkeys(bases))
 
 
+def projects_folder(cfg: WakeupConfig, known: Iterable[Path], fallback: Path | None = None) -> Path | None:
+    """The folder the chat called Projects works in; None when the projects do not lie together in one."""
+    return next((b.resolve() for b in project_bases(cfg, known, fallback) if b.is_dir()), None)
+
+
 def own_roots(cfg: WakeupConfig) -> list[Path]:
     """The project folders the user set; none when they are RAT's defaults, or not there."""
     if cfg.project_roots == WakeupConfig().project_roots:
@@ -170,12 +176,20 @@ def group_projects_by_repo(paths: Iterable[Path]) -> dict[Path, list[Path]]:
     return groups
 
 
+JOB_COPIES = ".rat_worktrees"
+
+
+def job_copies(root: Path) -> list[Path]:
+    """Copies of a repository in which chats opened from Projects work now (rat.across): <root>/.rat_worktrees/<request>/<name>."""
+    return [p.resolve() for p in sorted((root / JOB_COPIES).glob(f"*/{root.name}")) if (p / ".git").is_file()]
+
+
 def repo_member_dirs(project: Path, state: WakeupState) -> tuple[Path, list[Path]]:
     """Return `(main_root, member_dirs)` for `project`, merging any known worktrees of the same repo."""
     resolved = project.resolve()
     root = main_repo_root(resolved)
     members: list[Path] = []
-    for candidate in (root, resolved, *known_projects(state)):
+    for candidate in (root, resolved, *job_copies(root), *known_projects(state)):
         if candidate not in members and main_repo_root(candidate) == root:
             members.append(candidate)
     return root, members
@@ -390,6 +404,8 @@ def find_project(
         raw_name = wanted.strip()
         if raw_name == INBOX_DIR.name:
             return INBOX_DIR.resolve()  # also before its first chat, when there is no folder yet
+        if raw_name == PROJECTS:
+            return projects_folder(store.cfg if store is not None else WakeupConfig(), known, fallback)
         canon_name = _RENAMED_REPOS.get(raw_name, raw_name) if allow_archived_slugs else raw_name
         names = {raw_name.lower(), canon_name.lower()}
         # Exact path match first

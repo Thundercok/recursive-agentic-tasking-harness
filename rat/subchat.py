@@ -13,9 +13,11 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from rat.home_chat import is_home
 from rat.jsonio import atomic_write_json, file_lock
 
 SUBCHAT_AGENT = "subchat"   # agent name on the result-card turn added to the parent
+SUBCHAT_HEAD = "[SUBCHAT]"
 CARD_MAX_CHARS = 2000       # ~500 tokens
 
 
@@ -90,7 +92,8 @@ def profile_for(store, project_dir: Path, chat_id: str) -> ChatProfile:
     link = load_links(store, project_dir).get(chat_id)
     if link and link.get("kind") == "brainstorm":
         return brainstorm_profile()
-    return sub_profile() if (link and link.get("parent")) else parent_profile()
+    # A home chat lives as long as its project: it is kept short, or it becomes the one giant chat
+    return sub_profile() if is_home(chat_id) or (link and (link.get("parent") or link.get("above"))) else parent_profile()
 
 
 def create_subchat(store, project_dir: Path, parent_id: str, task: str) -> str:
@@ -153,7 +156,7 @@ def sub_agent(parent_agent: str | None) -> str | None:
 
 def subchat_framing(task: str) -> str:
     return (
-        "[SUBCHAT] You are a subchat: do only the job below, then stop. "
+        f"{SUBCHAT_HEAD} You are a subchat: do only the job below, then stop. "
         "End with a short result: what you found or changed, file paths, and anything left undone. "
         "Keep the result under 300 words. Do not commit and do not ask about it: the chat above does that. "
         "Ask the user only what you cannot go on without.\n\n"

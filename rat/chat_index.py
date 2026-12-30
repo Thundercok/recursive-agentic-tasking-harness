@@ -39,6 +39,7 @@ class Card:
     last: str  # the end of the last answer, one line
     repo: str  # its folder's name
     files: tuple[str, ...]  # named from the repo's top
+    folder: str = ""  # where it was opened
     working: bool = False  # its last turn has not ended
     recent: tuple[str, ...] = ()  # of its files, those written in its last hour, the latest first
 
@@ -82,7 +83,7 @@ def _card(kept: dict) -> Card:
         return tuple(dict.fromkeys(f[len(top) + 1:] for f in paths for name, top in [_home(os.path.dirname(f))] if name == repo))
 
     return Card(kept["source"], kept["id"], kept["title"], kept["updated"], kept["turns"], kept["last"], repo,
-                named(wrote), recent=named(kept.get("recent") or []))
+                named(wrote), folder, recent=named(kept.get("recent") or []))
 
 
 def started_at(state_dir: Path) -> float:

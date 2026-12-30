@@ -39,6 +39,8 @@ export interface LineProject {
   project: string;
   counts: LineCounts;
   jobs: LineJob[];
+  /** The project's own chat, which the jobs are inside of. `empty` until something was said in it. */
+  home?: LineJob & { empty?: boolean };
   /** False for a folder RAT only found: the user has not picked it, nor worked in it. */
   chosen?: boolean;
   path?: string;
@@ -50,6 +52,11 @@ export interface LineData {
   available: boolean;
   reason?: string;
   projects: LineProject[];
+}
+
+/** RAT knows this chat: one of a project's chats, or the project's own. */
+export function hasChat(line: LineData, chatId: string): boolean {
+  return line.projects.some((p) => p.home?.id === chatId || p.jobs.some((j) => j.id === chatId));
 }
 
 export type LineScope =
