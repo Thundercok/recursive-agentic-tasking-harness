@@ -11,14 +11,14 @@ def _verdict(log: str, claim: str, diff: str = ""):
 # ── numbers ──────────────────────────────────────────────────────────────────
 
 def test_thousands_separator_is_one_number_found_with_or_without_commas():
-    assert _verdict("total 19344\n", "The suite has 19,344 lines").status == "verified"
-    assert _verdict("total 19,344\n", "The suite has 19,344 lines").status == "verified"
+    assert _verdict("total 19344\n", "The suite has 19,344 tests").status == "verified"
+    assert _verdict("total 19,344\n", "The suite has 19,344 tests").status == "verified"
 
 
 def test_thousands_separator_missing_from_log_is_reported_whole():
-    r = _verdict("total 18000\n", "The suite has 19,344 lines")
+    r = _verdict("total 18000\n", "The suite has 19,344 tests")
     assert r.status == "low"
-    assert r.unsupported_claims == ["number_not_in_raw_log(19,344): The suite has 19,344 lines"]
+    assert r.unsupported_claims == ["number_not_in_raw_log(19,344): The suite has 19,344 tests"]
 
 
 def test_a_list_of_small_numbers_is_not_a_thousands_number():
@@ -77,5 +77,5 @@ def test_a_plan_in_future_tense_is_not_a_claim():
 
 
 def test_estimates_are_not_checked_as_exact_numbers():
-    assert _verdict("nothing\n", "Deleting 4 saves about 1,100 lines, roughly 30 functions (~12 files).").status == "low"
-    assert _verdict("4 files\n", "Deleting 4 saves about 1,100 lines, roughly 30 functions (~12 files).").status == "verified"
+    assert _verdict("nothing\n", "Deleting 4 tests saves about 1,100 lines, roughly 30 functions (~12 files).").status == "low"
+    assert _verdict("4 files\n", "Deleting 4 tests saves about 1,100 lines, roughly 30 functions (~12 files).").status == "verified"

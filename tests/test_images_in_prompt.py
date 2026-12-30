@@ -105,6 +105,6 @@ def test_a_number_read_from_a_picture_is_not_an_unbacked_claim() -> None:
     from rat.adapters.base import AgentResult
     from rat.verifier import verify_result
 
-    answer = AgentResult(agent_name="claude", exit_code=0, stdout="", stderr="", diff="", reported_claims=["The sign says 4712 files."])
+    answer = AgentResult(agent_name="claude", exit_code=0, stdout="", stderr="", diff="", reported_claims=["The sign says 4712 tests."])
     assert verify_result(answer, prompt="what does it say?").status == "low"
     assert verify_result(answer, prompt="what does it say?\n[IMAGE: /x/images/857a059bbe28.png]").status == "verified"

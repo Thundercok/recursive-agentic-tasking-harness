@@ -120,3 +120,22 @@ def test_a_commit_that_a_tool_named_counts_and_no_other() -> None:
     assert verify_result(_claude(tool, reply="Committed as `a3f7d77`.")).status == "verified"
     assert verify_result(_claude(tool, reply="Committed as `bbbbbb1`.")).status == "low"
     assert verify_result(_claude(tool, reply="Pushed `a3f7d77` to `origin/main`.")).status == "low"
+
+
+@pytest.mark.parametrize("reply", ["- `harness`: 3 dirty files, 7 commits ahead.", "- Next: split `token_diet.py` (916 lines).",
+                                   "3. Commit only the 9 truthful files"])
+def test_a_count_of_what_the_repo_holds_is_no_claim(reply: str) -> None:
+    assert verify_result(_claude(_bash("ls"), reply=reply)).status == "verified"
+
+
+def test_a_count_of_what_was_done_is_still_checked() -> None:
+    for reply in ("Moved 120 commits.", "Edited 14 files.", "Fixed 3 bugs.", "31 tests passed."):
+        assert verify_result(_claude(_bash("ls"), reply=reply)).status == "low", reply
+
+
+def test_a_test_command_that_printed_exit_0_counts() -> None:
+    quiet = 'make test > /tmp/t.log 2>&1; echo "exit=$?"'
+    assert verify_result(_claude(_bash(quiet, "exit=0\n0\n"), reply="Host tests pass.")).status == "verified"
+    assert verify_result(_claude(_bash(quiet, "exit=2\n"), reply="Host tests pass.")).status == "low"
+    assert verify_result(_claude(_bash(quiet, "exit=0\n"), _bash(quiet, "exit=2\n"), reply="Host tests pass.")).status == "low"
+    assert verify_result(_claude(_bash('make; echo "exit=$?"', "exit=0\n"), reply="Host tests pass.")).status == "low"

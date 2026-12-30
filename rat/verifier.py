@@ -132,11 +132,11 @@ _SOFT_NUMBER_RE = re.compile(
     r"|(?:\b(?:about|around|roughly|approximately|approx\.?|nearly|almost)\s+|~\s?)\d[\d,]*(?:\.\d+)?"  # estimates
 )
 
-# What makes a number a claim about this run: what it counts ("12 tests", "19,344 lines") or the deed before it ("moved 120
-# rows"). Any other is mostly advice, a setting or worked out from others: of 22 flagged ones looked at (December 2026) none
+# What makes a number a claim about this run: a count of tests ("12 tests", "6 failures") or the deed before it ("moved 120
+# rows"). "7 commits ahead" and "916 lines" say what the repo holds. Any other is mostly advice, a setting or worked out from others: of 22 flagged ones looked at (December 2026) none
 # was made up.
-_COUNTED_RE = re.compile(r"[*`]*\s+(?:[\w-]+\s+){0,2}?(?:tests?|specs?|pass(?:ed|es|ing)?|fail(?:ed|s|ing|ures?)?|errors?|warnings?"
-                         r"|lines?|files?|bugs?|issues?|commits?|lỗi)\b", re.IGNORECASE)
+_COUNTED_RE = re.compile(r"[*`]*\s+(?:[\w-]+\s+){0,2}?(?:tests?|specs?|pass(?:ed|es|ing)?|fail(?:ed|s|ing|ures?)?"
+                         r"|errors?|warnings?|lỗi)\b", re.IGNORECASE)
 _DEED_BEFORE_RE = re.compile(r"\b(?:edited|updated|wrote|created|changed|fixed|patched|deleted|removed|added|renamed|moved|migrated|inserted"
                              r"|appended|dropped|merged|converted|processed)\s+(?:[\w-]+\s+){0,2}[*`]*$", re.IGNORECASE)
 
@@ -499,6 +499,15 @@ def _what_was_run(stdout: str) -> tuple[list[str], str]:
     return commands, "\n".join(written)
 
 
+_TEST_COMMAND_RE = re.compile(r"\b(?:pytest|unittest|(?:make|npm|pnpm|yarn|bun|cargo|go|node)\b[^;&|\n]*\btest)\b[^\n]*\$\?")
+_EXIT_LINE_RE = re.compile(r"^\W*(?:\w+[ _])?exit(?:[ _]?code)?\s*[=:]\s*(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _tests_exited_0(commands: list[str], log: str) -> bool:
+    """`make test > log; echo "exit=$?"` shows no summary; the last exit code that was printed tells how it went."""
+    return any(_TEST_COMMAND_RE.search(c) for c in commands) and _EXIT_LINE_RE.findall(log)[-1:] == ["0"]
+
+
 def _is_git_claim(claim: str, said: re.Match[str]) -> bool:
     """Tiles are merged and files pushed to a device too: the line has to speak of git, or begin with the deed."""
     word = said.group(0).lower()
@@ -542,6 +551,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     has_raw_test_pass = last_run == "pass"
     has_raw_test_fail = counted_fail or (result.exit_code != 0)
     commands, written = _what_was_run(result.stdout)
+    has_raw_test_pass = has_raw_test_pass or (last_run is None and _tests_exited_0(commands, action_ev))
 
     for claim in _claim_lines(result.reported_claims):
         if _QUESTION_RE.search(claim) or _NOT_A_CLAIM_RE.search(claim):
