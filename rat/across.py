@@ -1,6 +1,7 @@
 """One job over many projects, from the chat called Projects:
 
     python -m rat.across open -- 'agent-p=<job>' '*=<job>'    a smaller chat in each project named, '*' for all of them
+    python -m rat.across run -- '<name>: <command>' [project ...]   one command in each of them, or in all; no chat, no tokens
     python -m rat.across merge                                put what they did into the projects, after the user's yes
 
 Each of these chats lives in its project and works in a copy of it, on a branch of its own; the project's folder is not
@@ -12,10 +13,14 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import signal
+import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from rat import children, jobs, subchat
@@ -27,6 +32,8 @@ from rat.turn_budget import loop_token_budget
 from rat.worktree import TaskWorktree, _exclude_from_git, _run_git, cleanup_worktree, has_commit
 
 RAT_ROOT = Path(__file__).resolve().parent.parent
+COMMAND_S = 90  # the agent waits for it in its turn
+AT_ONCE = 4
 
 
 def holds_projects(store: WorkspaceStore, folder: Path) -> bool:
@@ -162,6 +169,69 @@ def _ahead(link: dict) -> int:
     return int(said.stdout.strip() or 0) if said.returncode == 0 else 0
 
 
+def _changes(copy: Path, command: str) -> str:
+    """Run the command in a copy; why it did not go well, or ""."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RAT_JOB")}
+    with tempfile.TemporaryFile() as said:
+        proc = subprocess.Popen(command, shell=True, cwd=copy, stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT,
+                                env=env, start_new_session=True)
+        try:
+            code = proc.wait(COMMAND_S)
+        except BaseException as exc:  # also when this process is stopped: nothing of the command stays behind
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                return f"it took longer than {COMMAND_S} seconds"
+            raise
+        said.seek(0)
+        tail = " / ".join(said.read().decode("utf-8", "replace").strip().splitlines()[-3:])[-300:]
+    return "" if code == 0 else f"exit code {code}: {tail or 'it said nothing'}"
+
+
+def run_in_projects(store: WorkspaceStore, folder: Path, chat_id: str, words: Sequence[str]) -> tuple[list[str], dict[str, str]]:
+    """({project: what became of it} as lines, {project left out: why}). What the command changed is committed on a branch,
+    as a chat's work is, and merged by the same `merge`; a copy without a change is taken away at once."""
+    name, colon, command = (words[0] if words else "").partition(": ")
+    name, command = name.strip(), command.strip()
+    if not colon or not name or not command:
+        raise Refused("write it as '<short name>: <command>'")
+    wanted, repos = _jobs(folder, [f"{p}={command}" for p in words[1:] or ["*"]]), projects_in(folder)
+    with editing(store, folder) as links:
+        family = family_of(links, chat_id)
+        busy = {link["repo"] for link in links.values() if link.get("family") == family and link.get("repo") and not link.get("merged")}
+    left = {n: "this request has work there already" for n in wanted if str(repos[n]) in busy}
+    left |= {n: why for n in wanted if n not in left and (why := why_not(repos[n]))}
+
+    def one(project: str) -> tuple[str, dict | None]:
+        repo = repos[project]
+        try:
+            copy, branch = _copy(repo, family, name)
+        except RuntimeError as exc:
+            return f"not done: {exc}", None
+        link = {"parent": chat_id, "kind": "sub", "by": "agent", "task": f"{name}: {command}", "family": family, "project": str(folder),
+                "repo": str(repo), "in": str(copy), "branch": branch, "status": "done", "told": True, "noted": True,
+                "created": time.time()}
+        keep = False
+        try:
+            why = _changes(copy, command)
+            count, refused = (0, "") if why else _commit(link)
+            keep = bool(count)
+            if why or refused:
+                return f"failed, nothing kept: {why or 'git did not take the commit: ' + refused}", None
+            link["changed"] = count
+            return (f"{count} file{'s' * (count != 1)} changed, on branch {branch}", link) if count else ("nothing to change", None)
+        finally:
+            if not keep:
+                cleanup_worktree(TaskWorktree(repo, copy, branch))
+
+    todo = [n for n in wanted if n not in left]
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        done = dict(zip(todo, pool.map(one, todo)))
+    with editing(store, folder) as links:
+        links.update({f"x-{uuid.uuid4().hex[:6]}": link for _, link in done.values() if link})
+    return [f"{n}: {what}" for n, (what, _) in done.items()], left
+
+
 def commit_done(link: dict) -> None:
     """Commit what an ended chat did in its copy, and say so on its card. What a failed one left stays there, uncommitted."""
     name, said, copy = Path(link["repo"]).name, str(link.get("card") or ""), link["in"]
@@ -183,12 +253,16 @@ def wake_note(links: Links, parent_id: str) -> str:
     kids = [link for link in links.values() if by_agent(link) and link["parent"] == parent_id and not link.get("told")]
     if not any(k.get("repo") for k in kids):
         return ""
-    answer = "Give the user one short answer that names each project and what became of it, also those left out"
-    if not any(k.get("changed") for k in kids):
-        return f"\n\nNo project has anything to merge. {answer}. Do not work in the projects yourself."
-    run = f"{shlex.quote(sys.executable)} -m rat.across merge"
-    return (f"\n\nThese chats worked in copies: nothing is in the projects yet. Do not work in the projects yourself, and do not merge "
-            f"now. {answer}, and end it with one <ask>: merge or not. Only when the user has said yes, run `{run}` and report what it prints.")
+    return f"\n\n{ANSWER}" + (_ask_to_merge() if any(k.get("changed") for k in kids) else "There is nothing to merge.")
+
+
+ANSWER = ("Do not work in the projects yourself. Give the user one short answer that names each project and what became of it, also those "
+          "left out. ")
+
+
+def _ask_to_merge() -> str:
+    return ("All of it was done in copies: nothing is in the projects yet. Do not merge now: end your answer with one <ask>, merge or not. "
+            f"Only when the user has said yes, run `{shlex.quote(sys.executable)} -m rat.across merge` and report what it prints.")
 
 
 def _merge_one(store: WorkspaceStore, link: dict) -> str:
@@ -236,10 +310,15 @@ def prompt_hint(store: WorkspaceStore, folder: Path, chat_id: str) -> str:
         return ""
     if not holds_projects(store, folder):
         return children.prompt_hint(store, folder, chat_id)
-    run = f"{shlex.quote(sys.executable)} -m rat.across open -- '<project>=<short name>: <job>' '*=<short name>: <job>'"
+    me = f"{shlex.quote(sys.executable)} -m rat.across"
+    run = f"{me} open -- '<project>=<short name>: <job>' '*=<short name>: <job>'"
+    same = f"{me} run -- '<short name>: <command>' [<project> ...]"
     return (
         f"[PROJECTS: this folder holds the user's projects, each a repository of its own: {', '.join(projects_in(folder))}. "
-        "Work that each project can do by itself (reformat, fix, update, clean up) goes down to them: do not do it here, run "
+        f"When one shell command does the same job in each (a formatter, a codemod, sed), run `{same}`: RAT runs it in a copy of "
+        "every project, or of those named, puts what it changed on a branch and tells you at once; it costs no chat, so prefer it. "
+        "The copy holds only files git knows: call tools that need no install there (such as uvx or npx -y). "
+        "Other work that each project can do by itself (fix, update, clean up) goes down to them: do not do it here, run "
         f"`{run}` with one entry per project, or '*' for the same job in every project, then end your turn. Each becomes a chat in "
         "that project, on a branch of its own; it knows only the job text, so say what done means. You get all results in a new "
         "message. Work that lies between the projects (renaming one, with its folder, its remote and the places that name it) and "
@@ -251,9 +330,10 @@ def reminder(store: WorkspaceStore, folder: Path) -> str:
     """Said in every turn of Projects: its thread lives for months, and by then the instructions are far away."""
     if jobs._chat.get() is None or not jobs.OWNER_PID or not holds_projects(store, folder):
         return ""
-    return ("[PROJECTS] Do not edit files inside the projects from this chat, however small the change: work a project can do by itself "
-            f"goes down with `{shlex.quote(sys.executable)} -m rat.across open -- '<project>=<short name>: <job>'` ('*' for all projects), "
-            "also when an earlier try failed. Then end your turn.")
+    me = f"{shlex.quote(sys.executable)} -m rat.across"
+    return ("[PROJECTS] Do not edit files inside the projects from this chat, however small the change, also when an earlier try failed. "
+            f"One command that does the same in each project: `{me} run -- '<short name>: <command>' [<project> ...]`. Other work a project "
+            f"can do by itself: `{me} open -- '<project>=<short name>: <job>'` ('*' for all projects), then end your turn.")
 
 
 def edited_from_above(folder: Path, edits: Sequence[str]) -> list[str]:
@@ -267,9 +347,9 @@ DIRECT_HEAD = "[EDITED DIRECTLY]"
 
 
 def main(args: list[str]) -> int:
-    words = args[2:] if args[:2] == ["open", "--"] else args[1:]
-    if args[:1] not in (["open"], ["merge"]) or (args[0] == "open" and not words):
-        print("usage: python -m rat.across open -- '<project>=<job>' [...] | merge", file=sys.stderr)
+    words = args[2:] if args[1:2] == ["--"] else args[1:]
+    if args[:1] not in (["open"], ["run"], ["merge"]) or (args[0] != "merge" and not words):
+        print("usage: python -m rat.across open -- '<project>=<job>' [...] | run -- '<name>: <command>' [project ...] | merge", file=sys.stderr)
         return 2
     here = children.chat_of_this_turn()
     if here is None:
@@ -282,6 +362,12 @@ def main(args: list[str]) -> int:
             return 0
         if not holds_projects(store, folder):
             raise Refused("this works only in the chat called Projects")
+        if args[0] == "run":
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # the copies are taken away on the way out
+            lines, left = run_in_projects(store, folder, chat_id, words)
+            print("\n".join([*lines, *(f"{name}: left out, {why}" for name, why in left.items())]))
+            print(ANSWER + _ask_to_merge() if any(" on branch " in line for line in lines) else ANSWER + "There is nothing to merge.")
+            return 0
         opened, left = open_in_projects(store, folder, chat_id, words, int(os.environ.get("RAT_JOB_OWNER") or 0))
     except Refused as why:
         print(f"not done: {why}", file=sys.stderr)

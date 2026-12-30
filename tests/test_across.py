@@ -119,7 +119,7 @@ def test_a_project_with_nothing_to_change_is_not_asked_about(w: World):
     w.work = lambda *a: None
     w.open("alpha=format: reformat")
     w.run()
-    assert "[alpha · done: nothing to change]" in w.sent[-1][2] and "No project has anything to merge" in w.sent[-1][2]
+    assert "[alpha · done: nothing to change]" in w.sent[-1][2] and "There is nothing to merge" in w.sent[-1][2]
 
 
 def test_a_failed_chat_is_named_and_not_merged(w: World, monkeypatch):
@@ -234,3 +234,62 @@ def test_every_turn_of_projects_says_the_rule_and_a_direct_edit_is_named(w: Worl
     edits = ["beta/app.py", str(w.base / "alpha" / "app.py"), "NOTES.md", "../elsewhere/x.py"]
     assert across.edited_from_above(w.base, edits) == ["alpha", "beta"]
     assert own_note(f"{across.DIRECT_HEAD} alpha, beta") == ("Edited directly in the project, not on a branch: alpha, beta", "")
+
+
+# ── one command in every project ────────────────────────────────────────────
+
+FORMAT = "format: sed -i.bak 's/=/ = /' app.py && rm app.py.bak"
+
+
+def test_one_command_in_every_project_without_a_chat(w: World):
+    (w.repos["gamma"] / "app.py").write_text("half done")
+    (w.repos["beta"] / "app.py").write_text("no sign\n")
+    git(w.repos["beta"], "commit", "-qam", "nothing to format")
+    lines, left = across.run_in_projects(w.store, w.base, TOP, [FORMAT])
+    assert lines[0].startswith("alpha: 1 file changed, on branch rat/format-") and lines[1] == "beta: nothing to change"
+    assert left == {"gamma": "it has uncommitted work"}
+    assert (w.repos["alpha"] / "app.py").read_text() == "x=1\n" and git(w.repos["beta"], "worktree", "list").count("\n") == 0
+    w.run()
+    assert w.sent == []  # nobody is started or woken: the agent has the results already
+
+    with pytest.raises(Refused, match="ask the user first"):
+        across.merge(w.store, w.base, TOP)
+    w.user_writes()
+    assert across.merge(w.store, w.base, TOP) == ["alpha: merged into main"]
+    assert (w.repos["alpha"] / "app.py").read_text() == "x = 1\n"
+    assert git(w.repos["alpha"], "log", "-1", "--format=%s") == "format"
+
+
+def test_a_command_that_fails_or_hangs_leaves_nothing(w: World, monkeypatch):
+    monkeypatch.setattr(across, "COMMAND_S", 1)
+    lines, _ = across.run_in_projects(w.store, w.base, TOP, ["bad: echo half > new.py; echo 'no such tool' >&2; exit 3", "alpha"])
+    assert lines == ["alpha: failed, nothing kept: exit code 3: no such tool"]
+    lines, _ = across.run_in_projects(w.store, w.base, TOP, ["slow: echo half > new.py; sleep 30", "alpha", "beta"])
+    assert lines == [f"{n}: failed, nothing kept: it took longer than 1 seconds" for n in ("alpha", "beta")]
+    for n in ("alpha", "beta"):
+        assert git(w.repos[n], "worktree", "list").count("\n") == 0 and git(w.repos[n], "branch", "--format=%(refname:short)") == "main"
+    assert w.links() == {}
+
+
+def test_a_project_can_get_a_chat_where_the_command_failed_but_not_two_works_at_once(w: World):
+    across.run_in_projects(w.store, w.base, TOP, [FORMAT, "alpha"])
+    across.run_in_projects(w.store, w.base, TOP, ["bad: exit 1", "beta"])
+    assert across.run_in_projects(w.store, w.base, TOP, [FORMAT, "alpha"]) == ([], {"alpha": "this request has work there already"})
+    assert w.open("beta=format: reformat") == (["beta"], {})
+    w.run()
+    w.user_writes()
+    assert sorted(across.merge(w.store, w.base, TOP)) == ["alpha: merged into main", "beta: merged into main"]
+
+
+def test_the_run_command_says_what_comes_next(w: World, monkeypatch, capsys):
+    monkeypatch.setenv("RAT_JOBS_DIR", str(w.store.cfg.state_dir / "jobs"))
+    monkeypatch.setenv("RAT_JOB_PROJECT", str(w.base))
+    monkeypatch.setenv("RAT_JOB_CHAT", TOP)
+    monkeypatch.setattr(across.signal, "signal", lambda *a: None)
+    assert across.main(["run", "--", FORMAT, "alpha"]) == 0
+    out = capsys.readouterr().out
+    assert "alpha: 1 file changed, on branch" in out and "Do not merge now" in out
+    assert across.main(["run", "--", "sed x"]) == 1
+    assert "'<short name>: <command>'" in capsys.readouterr().err
+    assert across.main(["run", "--", "nothing: true", "beta"]) == 0
+    assert "There is nothing to merge." in capsys.readouterr().out
