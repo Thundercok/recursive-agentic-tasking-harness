@@ -101,6 +101,17 @@ async function runServerGeminiSingleFallback(
   }
 }
 
+const NAME_THE_CHAT = 'Name the chat: project and chatId of a RAT chat.';
+
+/** The chat a /trim or /handoff is for, as the Web Desk names it; undefined when it names none. */
+export function chatTarget(body: unknown): { project: string; chatId: string } | undefined {
+  const { project, chatId } = (body ?? {}) as { project?: unknown; chatId?: unknown };
+  if (typeof project !== 'string' || !project.trim() || typeof chatId !== 'string' || !/^[\w.@-]{1,128}$/.test(chatId)) {
+    return undefined;
+  }
+  return { project: project.trim().slice(0, 1024), chatId };
+}
+
 export function registerRatCoreExecutionRoutes(
   app: Express,
   pythonRunner: PythonRunnerConfig | null,
@@ -298,18 +309,28 @@ export function registerRatCoreExecutionRoutes(
     res.end();
   });
 
-  // 2. Zero-quota structured session handoff
-  app.post('/api/rat-core/handoff', async (_req, res) => {
+  // 2. Zero-quota structured session handoff. Both act on the chat they are named: "the active chat" of the server's own
+  // folder (the RAT checkout) was never the user's chat, and /trim rewrote it in place.
+  app.post('/api/rat-core/handoff', async (req, res) => {
+    const target = chatTarget(req.body);
+    if (!target) {
+      res.status(400).json({ ok: false, available: true, summary: '', tokens_before: 0, tokens_after: 0, used_ollama: false, reason: NAME_THE_CHAT });
+      return;
+    }
     const script = [
       'import json, sys',
-      'from pathlib import Path',
       'from rat.config import load_config',
+      'from rat.desk_turn import place',
       'from rat.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
-      'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
       'state = eng.store.load_state()',
-      'cid = eng.store.get_active_chat(workdir, state)',
+      'cid = str(payload["chatId"])',
+      'try:',
+      '    workdir = place(eng.store, state, str(payload["project"]), cid)',
+      'except ValueError as exc:',
+      '    print(json.dumps({"ok": False, "available": True, "reason": str(exc)}))',
+      '    raise SystemExit(0)',
       'out = eng.run_handoff(workdir, cid, state, use_ollama=True)',
       'saved = max(0, int(out.tokens_before) - int(out.tokens_after))',
       'if saved > 0:',
@@ -325,7 +346,7 @@ export function registerRatCoreExecutionRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runRatCorePython(script, { workdir: ROOT_DIR }, 30000);
+    const result = await runRatCorePython(script, target, 30000);
     if (!result.ok) {
       res.json({
         ok: false,
@@ -342,17 +363,26 @@ export function registerRatCoreExecutionRoutes(
   });
 
   // 2b. Zero-quota in-place /trim
-  app.post('/api/rat-core/trim', async (_req, res) => {
+  app.post('/api/rat-core/trim', async (req, res) => {
+    const target = chatTarget(req.body);
+    if (!target) {
+      res.status(400).json({ ok: false, available: true, tokens_before: 0, tokens_after: 0, saved: 0, reason: NAME_THE_CHAT });
+      return;
+    }
     const script = [
       'import json, sys',
-      'from pathlib import Path',
       'from rat.config import load_config',
+      'from rat.desk_turn import place',
       'from rat.engine import WakeupEngine',
       'payload = json.loads(sys.stdin.read() or "{}")',
-      'workdir = Path(payload.get("workdir") or ".").resolve()',
       'eng = WakeupEngine(load_config())',
       'state = eng.store.load_state()',
-      'cid = eng.store.get_active_chat(workdir, state)',
+      'cid = str(payload["chatId"])',
+      'try:',
+      '    workdir = place(eng.store, state, str(payload["project"]), cid)',
+      'except ValueError as exc:',
+      '    print(json.dumps({"ok": False, "available": True, "reason": str(exc)}))',
+      '    raise SystemExit(0)',
       'before_t, after_t = eng.trim_chat(workdir, cid, state)',
       'print(json.dumps({',
       '    "ok": True,',
@@ -364,7 +394,7 @@ export function registerRatCoreExecutionRoutes(
       '}, ensure_ascii=False))',
     ].join('\n');
 
-    const result = await runRatCorePython(script, { workdir: ROOT_DIR }, 15000);
+    const result = await runRatCorePython(script, target, 15000);
     if (!result.ok) {
       res.json({
         ok: false,

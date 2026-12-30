@@ -4599,59 +4599,48 @@ export function WorkGraphWorkspace({
         return;
       }
 
-      // 8. Handoff / Compact / Trim / Undo -> real /api/rat-core/* endpoints
-      if (command === 'handoff' || command === 'compact') {
+      // 8. Handoff / Compact / Trim / Undo act on the chat that is open: the server is told which one, and says how it went
+      if (command === 'handoff' || command === 'compact' || command === 'trim' || command === 'undo') {
+        if (!focusedNode || focusedNode.source || focusedNode.isCollapsedStack) {
+          showToast(`Open a RAT chat first: /${command} acts on that chat.`);
+          return;
+        }
+        const target = { project: focusedNode.repoId, chatId: focusedNode.id };
+        const url =
+          command === 'trim' ? '/api/rat-core/trim' : command === 'undo' ? '/api/rat/chat/undo' : '/api/rat-core/handoff';
         try {
-          const res = await apiFetch('/api/rat-core/handoff', {
+          const res = await apiFetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
+            body: JSON.stringify(target),
           });
-          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string; tokens_saved?: number };
-          const msg = data.summary || data.error || 'Handoff brief generated.';
-          appendCliLog(`/${command}`, msg, JSON.stringify(data, null, 2), Boolean(res.ok));
-          showToast(msg);
-        } catch {
-          if (focusedNode) {
-            void handleSmartHandoff(focusedNode);
-          } else {
-            showToast('Handoff prepared locally.');
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            summary?: string;
+            reason?: string;
+            error?: string;
+            message?: string;
+            saved?: number;
+            files?: string[];
+            tokens_before?: number;
+            tokens_after?: number;
+          };
+          const ok = res.ok && data.ok === true;
+          let msg: string;
+          if (!ok) msg = data.reason || data.message || data.error || `/${command} failed (HTTP ${res.status}).`;
+          else if (command === 'trim')
+            msg = (data.saved ?? 0) > 0 ? `Trimmed ${data.saved} tokens from this chat.` : 'This chat was already clean.';
+          else if (command === 'undo') msg = `Undid the last turn: ${(data.files ?? []).join(', ') || 'no files'}.`;
+          else msg = data.summary ? `Handoff done (${data.tokens_before ?? 0} → ${data.tokens_after ?? 0} tokens).` : 'Handoff done.';
+          appendCliLog(rawInput, msg, JSON.stringify(data, null, 2), ok);
+          if (command === 'undo') {
+            setCliDrawerTab('console');
+            setCliDrawerOpen(true);
           }
-        }
-        return;
-      }
-      if (command === 'trim') {
-        try {
-          const res = await apiFetch('/api/rat-core/trim', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-          });
-          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string };
-          const msg = data.summary || data.error || 'Trimmed bloated turns.';
-          appendCliLog('/trim', msg, JSON.stringify(data, null, 2), Boolean(res.ok));
           showToast(msg);
         } catch {
-          showToast('Trim failed — RAT backend offline.');
-        }
-        return;
-      }
-      if (command === 'undo') {
-        const applyNow = args[0]?.toLowerCase() === 'apply';
-        try {
-          const res = await apiFetch('/api/rat-core/undo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ apply: applyNow }),
-          });
-          const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string; can_undo?: boolean };
-          const msg = data.summary || data.error || (applyNow ? 'Applied reverse patch.' : 'Undo dry-run checked.');
-          appendCliLog(rawInput, msg, JSON.stringify(data, null, 2), Boolean(res.ok));
-          setCliDrawerTab('console');
-          setCliDrawerOpen(true);
-          showToast(msg);
-        } catch {
-          showToast('Undo check unavailable while RAT backend is offline.');
+          if (command === 'handoff' || command === 'compact') void handleSmartHandoff(focusedNode);
+          else showToast(`/${command} failed: the RAT backend is offline.`);
         }
         return;
       }
