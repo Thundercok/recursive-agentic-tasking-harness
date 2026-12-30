@@ -32,6 +32,8 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
 | `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/build_desktop_app.sh` |
+| `RAT_DESK_WORKER` |  | `server/deskWorker.ts` |
+| `RAT_DESK_WORKERS` |  | `server/deskWorker.ts` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
 | `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to send its look-ups together. | `rat/adapters/claude_code.py` |
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |
@@ -52,7 +54,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
 | `RAT_PROJECTS_ROOT` | Web Desk: one more folder whose files preview, download and reveal may open (not the projects folder; that is `RAT_PROJECTS_DIR`). | `server/artifactRoutes.ts` |
-| `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
+| `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/artifactRoutes.ts`, `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
