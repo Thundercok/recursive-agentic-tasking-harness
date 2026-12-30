@@ -89,7 +89,7 @@ class RatApplication:
                 effort=request.effort, mode=request.mode,
                 on_progress=lambda tokens, exact, step: self._emit(on_event, "progress", phase="running", lane=decision.agent, laneStatus="running", detail=f"{decision.agent}: {tokens} tokens", completedLanes=0, totalLanes=1),
                 on_tool=lambda step, verb, detail, tokens, exact, elapsed: self._emit(on_event, "progress", phase="running", lane=decision.agent, laneStatus="running", detail=f"{decision.agent}: {verb} {detail}".strip(), completedLanes=0, totalLanes=1),
-                on_step=lambda step_id, verb, summary, detail, status, tokens, exact, elapsed: self._emit(on_event, "progress", phase="running", lane=decision.agent, laneStatus="running", detail=f"{decision.agent}: {(summary or detail or verb).strip().splitlines()[0][:64]}", completedLanes=0, totalLanes=1),
+                on_step=lambda step_id, verb, summary, detail, status, tokens, exact, elapsed: self._emit(on_event, "progress", phase="running", lane=decision.agent, laneStatus="running", detail=f"{decision.agent}: {_first_line(summary, detail, verb)}", completedLanes=0, totalLanes=1),
             )
             outcomes = [outcome]
             winner = outcome
@@ -178,6 +178,41 @@ class RatApplication:
         }
 
 
+def _first_line(*texts: str) -> str:
+    """The first line of the first non-empty text, for a progress line. A step that only closes the previous one
+    has no text at all, and `"".splitlines()[0]` ended every local chat run with two tool calls in an IndexError."""
+    for text in texts:
+        lines = (text or "").strip().splitlines()
+        if lines:
+            return lines[0][:64]
+    return ""
+
+
+def chat_output(winner) -> tuple[dict, int]:
+    """The Web Desk chat answer for a finished local run, and the exit code for it.
+
+    A failed run is an error, also when the agent printed its failure as text ("Authentication error · ... isn't
+    signed in" streamed as a normal reply). A run rat stopped is not: a cap stop or a loop-guard stop, or a cancel
+    (exit 130), is a reply marked `stopped`, with whatever the agent had said so far."""
+    res = winner.result
+    reason = getattr(res, "stopped_reason", "") or ""
+    stopped = "cancelled" if res.exit_code == 130 and not reason else reason
+    if res.exit_code != 0 and stopped not in ("turn_cap", "loop_guard", "cancelled"):
+        from rat.verifier import describe_exit  # noqa: PLC0415
+
+        text = (winner.response_text or "").strip()
+        err_lines = [ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()]
+        why = text[:2000] if text else (err_lines[-1][:300] if err_lines else describe_exit(res.exit_code))
+        return {"ok": False, "agent": res.agent_name, "error": why}, 1
+    output = {"ok": True, "agent": res.agent_name, "version": res.agent_version or "cli",
+              "response": winner.response_text or "",  # whole: a silent cut at 12k lost long answers
+              "tokens": int(res.tokens or 0)}
+    if stopped:
+        output["stopped"] = stopped
+        output["stoppedDetail"] = (getattr(res, "stopped_detail", "") or "") if stopped != "cancelled" else ""
+    return output, 0
+
+
 def main() -> int:
     """Process adapter for the existing Express bridge; stdout is a versioned event stream plus final JSON."""
     try:
@@ -202,22 +237,10 @@ def main() -> int:
         response = RatApplication(WakeupEngine(load_config())).execute(request, on_event=emit)
         if payload.get("format") == "chat":
             _outcomes, winner = response.native_result
-            res = winner.result
-            if res.exit_code != 0 and getattr(res, "stopped_reason", "") != "turn_cap":
-                # A failed run is an error in the Web Desk, also when the agent printed its failure as text
-                # ("Authentication error · ... isn't signed in" streamed as a normal reply). A cap stop is a
-                # partial answer and stays a reply.
-                from rat.verifier import describe_exit
-
-                text = (winner.response_text or "").strip()
-                err_lines = [ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()]
-                why = text[:2000] if text else (err_lines[-1][:300] if err_lines else describe_exit(res.exit_code))
-                print(json.dumps({"ok": False, "agent": res.agent_name, "error": why}, ensure_ascii=False), flush=True)
-                return 1
-            output = {"ok": True, "agent": winner.result.agent_name,
-                      "version": winner.result.agent_version or "cli",
-                      "response": winner.response_text or "",  # whole: a silent cut at 12k lost long answers
-                      "tokens": int(winner.result.tokens or 0)}
+            output, code = chat_output(winner)
+            if code:
+                print(json.dumps(output, ensure_ascii=False), flush=True)
+                return code
         else:
             output = response.to_dict()
         print(json.dumps(output, ensure_ascii=False), flush=True)

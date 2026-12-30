@@ -34,6 +34,15 @@ export function buildLocalChatPrompt(messages: Array<{ role: 'user' | 'model'; c
   return `Earlier in this conversation:\n\n${earlier.join('\n\n')}\n\nThe new message, to answer now:\n\n${latest}`;
 }
 
+/** The line that says a local run was stopped, not failed: '' when it ran to its end. A cap stop is a pause. */
+export function localStopNote(stopped?: string, detail?: string): string {
+  const why = (detail || '').trim();
+  if (stopped === 'loop_guard') return `■ Stopped by rat: ${why || 'the agent repeated the same tool call'}.`;
+  if (stopped === 'cancelled') return '■ Stopped: the run was cancelled.';
+  if (stopped === 'turn_cap') return `⏸ Paused at the safety cap${why ? ` (${why})` : ''}. Say continue to go on.`;
+  return '';
+}
+
 export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void {
   // Streaming Multimodal Conversational Chat (SSE via @google/genai + local rat fallback)
   app.post('/api/chat/stream', async (req, res) => {
@@ -240,10 +249,14 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
               response?: string;
               tokens?: number;
               error?: string;
+              stopped?: string;
+              stoppedDetail?: string;
             })
           : null;
+        const stopNote = localStopNote(coreData?.stopped, coreData?.stoppedDetail);
+        const answer = typeof coreData?.response === 'string' ? coreData.response.trim() : '';
 
-        if (coreData?.ok && typeof coreData.response === 'string' && coreData.response.trim()) {
+        if (coreData?.ok && (answer || stopNote)) {
           res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-transform');
           res.setHeader('Connection', 'keep-alive');
@@ -251,7 +264,8 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           res.flushHeaders?.();
 
           const modelLabel = `${coreData.agent || 'rat'} (${coreData.version || 'prepaid'})`;
-          const text = coreData.response.trim();
+          // A run rat stopped (loop guard) or that was cancelled is a stopped reply, not an error.
+          const text = stopNote ? (answer ? `${answer}\n\n${stopNote}` : stopNote) : answer;
           const billed =
             typeof coreData.tokens === 'number' && coreData.tokens > 0
               ? coreData.tokens
@@ -260,7 +274,7 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
             `data: ${JSON.stringify({ type: 'delta', text, delta: text, model: modelLabel })}\n\n`
           );
           res.write(
-            `data: ${JSON.stringify({ type: 'done', done: true, model: modelLabel, tokens: billed })}\n\n`
+            `data: ${JSON.stringify({ type: 'done', done: true, model: modelLabel, tokens: billed, ...(coreData.stopped ? { stopped: coreData.stopped } : {}) })}\n\n`
           );
           res.end();
           return;

@@ -187,3 +187,45 @@ test('the newest chat message reaches the agent whole, and one past the run limi
   assert.equal(huge.status, 413);
   assert.match(((await huge.json()) as { error: string }).error, /250000/);
 });
+
+// A loop-guard stop or a cancel was answered as "Local agent run failed: <the partial answer>".
+test('a local run that rat stopped is a stopped reply with its partial answer, not a failure', async (t) => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApi = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  t.after(() => {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApi !== undefined) process.env.API_KEY = prevApi;
+  });
+  const reply = async (data: Record<string, unknown>) => {
+    const app = express();
+    app.use(express.json());
+    registerChatStreamRoute(app, {
+      pythonRunner: null,
+      hasRatCore: true,
+      runRatCorePython: (async () => ({ ok: true, data })) as never,
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], bypassDiet: true }),
+      });
+      return { status: res.status, text: await res.text() };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  };
+  const looped = await reply({ ok: true, agent: 'claude', response: 'Half an answer.', tokens: 5, stopped: 'loop_guard', stoppedDetail: 'Bash repeated 3 times' });
+  assert.equal(looped.status, 200);
+  assert.match(looped.text, /Half an answer\.\\n\\n■ Stopped by rat: Bash repeated 3 times\./);
+  assert.match(looped.text, /"stopped":"loop_guard"/);
+  const cancelled = await reply({ ok: true, agent: 'claude', response: '', tokens: 0, stopped: 'cancelled' });
+  assert.equal(cancelled.status, 200);
+  assert.match(cancelled.text, /Stopped: the run was cancelled/);
+  assert.doesNotMatch(cancelled.text, /failed/i);
+});
