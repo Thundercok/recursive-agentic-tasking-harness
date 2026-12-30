@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  planProjectRemoval,
+  removeProjectConfirmText,
+  removeProjectToast,
+  transcriptTrashKey,
+} from './projectRemoval';
+
+test('a chat is trashed by its archive key, else by its conversation, never by a worknode key', () => {
+  assert.equal(transcriptTrashKey({ archiveKey: 'claude:abc', conversationId: 'x' }), 'claude:abc');
+  assert.equal(transcriptTrashKey({ conversationId: 'gemini:42' }), 'gemini:42');
+  assert.equal(transcriptTrashKey({ conversationId: 'chat-7' }), 'rat_state:chat-7');
+  assert.equal(transcriptTrashKey({}), null);
+});
+
+test('removing a project hides and unpins it, trashes its chats and opens another project', () => {
+  const nodes = [
+    { id: 'a', title: 'A', repoId: 'p1', conversationId: 'c1' },
+    { id: 'stack', title: '3 steps', repoId: 'p1', isCollapsedStack: true },
+  ];
+  const plan = planProjectRemoval({
+    repoId: 'p1',
+    nodes,
+    hiddenRepos: ['old'],
+    pinnedPlates: ['p1', 'p2'],
+    activeRepoId: 'p1',
+    repoIds: ['_inbox', 'Github', 'p1', 'old', 'p2'],
+  });
+  assert.deepEqual(plan.nodes.map((n) => n.id), ['a']);
+  assert.deepEqual(plan.hiddenRepos, ['old', 'p1']);
+  assert.deepEqual(plan.pinnedPlates, ['p2']);
+  assert.equal(plan.nextActiveRepoId, 'p2');
+});
+
+test('removing a project that is not open leaves the view alone; with nothing left it opens Projects', () => {
+  const base = { nodes: [], hiddenRepos: [], pinnedPlates: [], repoIds: ['p1', 'p2'] };
+  assert.equal(planProjectRemoval({ ...base, repoId: 'p1', activeRepoId: 'p2' }).nextActiveRepoId, null);
+  assert.equal(
+    planProjectRemoval({ ...base, repoId: 'p1', activeRepoId: 'p1', repoIds: ['_inbox', 'p1'] }).nextActiveRepoId,
+    'Github'
+  );
+});
+
+test('the question says the chats go to the Trash and the repo files stay', () => {
+  const text = removeProjectConfirmText('rat', 2);
+  assert.match(text, /Remove "rat" from the Desk\?/);
+  assert.match(text, /2 chats move to the Trash/);
+  assert.match(text, /repo's own files stay untouched/);
+  assert.match(removeProjectConfirmText('x', 1), /Its 1 chat moves to the Trash/);
+  assert.equal(removeProjectToast('rat', 2, 1), 'Removed "rat" from the Desk; 2 chats moved to the Trash; 1 chat binned, transcript not moved.');
+  assert.equal(removeProjectToast('rat', 0, 0), 'Removed "rat" from the Desk.');
+});
+
+test('the project menu offers "Remove project from Desk…"', () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'hooks', 'useWorkspaceTreeNav.ts'), 'utf8');
+  assert.match(src, /label: 'Remove project from Desk…'/);
+  assert.match(src, /removeProjectFromDesk\(item\.repoId, item\.label\)/);
+});

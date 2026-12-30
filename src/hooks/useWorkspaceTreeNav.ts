@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type Dispatch, type MouseEvent as React
 import { apiFetch } from '../engine/apiToken';
 import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { pushWikiTarget, type WikiHistoryState } from '../engine/fieldNotes';
+import { planProjectRemoval, removeProjectConfirmText, removeProjectToast } from '../engine/projectRemoval';
 import {
   isSettledStatus,
   patchWorkNodeInOverlay,
@@ -79,6 +80,8 @@ export interface UseWorkspaceTreeNavOptions {
   handleShelveNode: (node: WorkNode) => void;
   handleBinNode: (node: WorkNode) => void;
   hardDeleteNode: (node: WorkNode) => void;
+  /** Bin a chat and move its transcript to the Trash, with no question and no toast. */
+  moveNodeToTrash: (node: WorkNode) => Promise<{ moved: boolean; reason?: string }>;
   handleRunSlashCommand: (rawCmd: string) => void | Promise<void>;
   handleSmartHandoff: (node: WorkNode) => void | Promise<void>;
   showToast: (text: string) => void;
@@ -119,6 +122,7 @@ export function useWorkspaceTreeNav({
   handleShelveNode,
   handleBinNode,
   hardDeleteNode,
+  moveNodeToTrash,
   handleRunSlashCommand,
   handleSmartHandoff,
   showToast,
@@ -301,6 +305,43 @@ export function useWorkspaceTreeNav({
     [persistDeskMeta, setPlateTitles, showToast]
   );
 
+  // Its chats go to the Trash and the project leaves the list; the repo's own files are not touched
+  const removeProjectFromDesk = useCallback(
+    (repoId: string, displayName: string) => {
+      const repo = workspace.repos.find((r) => r.repoId === repoId);
+      const plan = planProjectRemoval({
+        repoId,
+        nodes: repo?.nodes ?? [],
+        hiddenRepos,
+        pinnedPlates,
+        activeRepoId,
+        repoIds: workspace.repos.map((r) => r.repoId),
+      });
+      if (!window.confirm(removeProjectConfirmText(displayName, plan.nodes.length))) return;
+      writeLocal(HIDDEN_REPOS_KEY, JSON.stringify(plan.hiddenRepos));
+      setHiddenRepos(plan.hiddenRepos);
+      setPinnedPlates(plan.pinnedPlates);
+      persistDeskMeta({ hiddenPlates: plan.hiddenRepos, pinnedPlates: plan.pinnedPlates });
+      if (plan.nextActiveRepoId) handleSelectRepo(plan.nextActiveRepoId);
+      void Promise.all(plan.nodes.map((n) => moveNodeToTrash(n))).then((results) => {
+        const moved = results.filter((r) => r.moved).length;
+        showToast(removeProjectToast(displayName, moved, results.length - moved));
+      });
+    },
+    [
+      activeRepoId,
+      handleSelectRepo,
+      hiddenRepos,
+      moveNodeToTrash,
+      persistDeskMeta,
+      pinnedPlates,
+      setHiddenRepos,
+      setPinnedPlates,
+      showToast,
+      workspace.repos,
+    ]
+  );
+
   const renameNode = useCallback(
     (node: WorkNode) => {
       const nextName = window.prompt('Rename chat:', node.title)?.trim();
@@ -366,6 +407,12 @@ export function useWorkspaceTreeNav({
               label: isHidden ? 'Unhide' : 'Hide',
               dividerBefore: true,
               onSelect: () => toggleHideRepo(item.repoId, !isHidden),
+            },
+            {
+              id: 'remove-project',
+              label: 'Remove project from Desk…',
+              danger: true,
+              onSelect: () => removeProjectFromDesk(item.repoId, item.label),
             },
           ],
         });
@@ -440,6 +487,7 @@ export function useWorkspaceTreeNav({
       liveAvailable,
       pinnedChats,
       pinnedPlates,
+      removeProjectFromDesk,
       renameNode,
       renamePlate,
       setContextMenu,
