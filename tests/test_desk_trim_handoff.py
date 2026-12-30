@@ -1,29 +1,21 @@
 """Web Desk /trim and /handoff act on the chat they are named, not on "the active chat" of the server's own folder.
 
-The routes' scripts are cut out of the TypeScript source and run as the server runs them (python -c, payload on stdin,
-cwd = the checkout), so they test the shipped code."""
+The routes' functions (rat/desk/execution.py) run as the server runs them (their payload, cwd = the checkout), so
+they test the shipped code."""
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 from rat.config import load_config
 from rat.store import SessionTurn, WorkspaceStore
-from tests.test_tree_desk_answer_race import route_script
+from tests.desk_call import desk_json
 
 ROOT = Path(__file__).resolve().parents[1]
-TRIM = ("server/ratCoreExecutionRoutes.ts", "app.post('/api/rat-core/trim'")
+TRIM = "execution.post_rat_core_trim"
 
 
 def _run(state: Path, payload: dict) -> dict:
-    env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
-    out = subprocess.run([sys.executable, "-c", route_script(*TRIM)], input=json.dumps(payload), capture_output=True, text=True,
-                         env=env, cwd=str(ROOT), timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout.strip().splitlines()[-1])
+    return desk_json(TRIM, payload, state=state)
 
 
 def test_trim_trims_the_chat_it_is_named(tmp_path: Path, monkeypatch):

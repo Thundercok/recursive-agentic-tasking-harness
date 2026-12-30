@@ -8,6 +8,7 @@ import {
   buildRatCoreRunScript,
   parseRatCoreRunBody,
   sanitizeArgv,
+  deskRoute,
   type PythonRunnerConfig,
   type createRatCoreExecutors,
 } from './ratCoreExecutors.ts';
@@ -324,34 +325,7 @@ export function registerRatCoreExecutionRoutes(
       return;
     }
     invalidateAround(cache, res, CHAT_VIEW_KEYS);
-    const script = [
-      'import json, sys',
-      'from rat.config import load_config',
-      'from rat.desk_turn import place',
-      'from rat.engine import WakeupEngine',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'eng = WakeupEngine(load_config())',
-      'state = eng.store.load_state()',
-      'cid = str(payload["chatId"])',
-      'try:',
-      '    workdir = place(eng.store, state, str(payload["project"]), cid)',
-      'except ValueError as exc:',
-      '    print(json.dumps({"ok": False, "available": True, "reason": str(exc)}))',
-      '    raise SystemExit(0)',
-      'out = eng.run_handoff(workdir, cid, state, use_ollama=True)',
-      'saved = max(0, int(out.tokens_before) - int(out.tokens_after))',
-      'if saved > 0:',
-      '    eng.store.record_diet_savings(state, "handoff_saved_tokens", saved)',
-      'print(json.dumps({',
-      '    "ok": True,',
-      '    "available": True,',
-      '    "new_chat_id": out.new_chat_id,',
-      '    "summary": out.summary,',
-      '    "tokens_before": out.tokens_before,',
-      '    "tokens_after": out.tokens_after,',
-      '    "used_ollama": out.used_ollama,',
-      '}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('execution.post_rat_core_handoff');
 
     const result = await runRatCorePython(script, target, 30000);
     if (!result.ok) {
@@ -377,30 +351,7 @@ export function registerRatCoreExecutionRoutes(
       return;
     }
     invalidateAround(cache, res, CHAT_VIEW_KEYS);
-    const script = [
-      'import json, sys',
-      'from rat.config import load_config',
-      'from rat.desk_turn import place',
-      'from rat.engine import WakeupEngine',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'eng = WakeupEngine(load_config())',
-      'state = eng.store.load_state()',
-      'cid = str(payload["chatId"])',
-      'try:',
-      '    workdir = place(eng.store, state, str(payload["project"]), cid)',
-      'except ValueError as exc:',
-      '    print(json.dumps({"ok": False, "available": True, "reason": str(exc)}))',
-      '    raise SystemExit(0)',
-      'before_t, after_t = eng.trim_chat(workdir, cid, state)',
-      'print(json.dumps({',
-      '    "ok": True,',
-      '    "available": True,',
-      '    "chat_id": cid,',
-      '    "tokens_before": int(before_t),',
-      '    "tokens_after": int(after_t),',
-      '    "saved": max(0, int(before_t) - int(after_t)),',
-      '}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('execution.post_rat_core_trim');
 
     const result = await runRatCorePython(script, target, 15000);
     if (!result.ok) {
@@ -434,26 +385,7 @@ export function registerRatCoreExecutionRoutes(
       return;
     }
 
-    const script = [
-      'import json, sys',
-      'from pathlib import Path',
-      'from rat.config import load_config',
-      'from rat.worktree import find_recorded_diff, undo_patch',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'workdir = Path(payload.get("workdir") or ".").resolve()',
-      'patch = str(payload.get("patch") or "")',
-      'apply_flag = bool(payload.get("apply", False))',
-      'full = find_recorded_diff(load_config().raw_dir, patch, str(payload.get("taskId") or "") or None)',
-      'if full is None:',
-      '    print(json.dumps({"ok": False, "applied": False, "message": "This diff does not match any recorded RAT run, so it was not applied."}))',
-      '    raise SystemExit(0)',
-      'ok, msg = undo_patch(workdir, full, apply=apply_flag)',
-      'print(json.dumps({',
-      '    "ok": bool(ok),',
-      '    "applied": bool(ok and apply_flag),',
-      '    "message": msg or ("Reverted cleanly." if (ok and apply_flag) else ("Clean reverse-apply verified." if ok else "Patch no longer applies cleanly.")),',
-      '}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('execution.post_rat_core_undo');
 
     const result = await runRatCorePython<{ ok: boolean; applied: boolean; message: string }>(
       script,
