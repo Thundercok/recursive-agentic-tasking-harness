@@ -32,8 +32,8 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
 | `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/build_desktop_app.sh` |
-| `RAT_DESK_WORKER` |  | `server/deskWorker.ts` |
-| `RAT_DESK_WORKERS` |  | `server/deskWorker.ts` |
+| `RAT_DESK_WORKER` | Web Desk: `0` runs every short route in a new Python process instead of the long-lived `python -m rat.desk --serve` workers. | `server/deskWorker.ts` |
+| `RAT_DESK_WORKERS` | Web Desk: how many long-lived route workers run at once. Default `2` (at most 8). | `server/deskWorker.ts` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
 | `RAT_EXPLORE_HINT` | `0` drops the hint that asks Claude to send its look-ups together. | `rat/adapters/claude_code.py` |
 | `RAT_FAIL_STREAK` | Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off. | `rat/turn_budget.py` |

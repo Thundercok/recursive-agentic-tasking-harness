@@ -1,4 +1,5 @@
-"""`python -m rat.desk <module>.<function>`: run one Web Desk route, its JSON payload on stdin."""
+"""`python -m rat.desk <module>.<function>`: run one Web Desk route, its JSON payload on stdin.
+`python -m rat.desk --serve`: run routes one after another in one process (rat/desk/serve.py)."""
 from __future__ import annotations
 
 import json
@@ -8,8 +9,11 @@ from rat.desk import resolve
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--serve"]:
+        from rat.desk.serve import serve
+        return serve()
     if len(argv) != 1:
-        print("usage: python -m rat.desk <module>.<function>  (JSON payload on stdin)", file=sys.stderr)
+        print("usage: python -m rat.desk <module>.<function>  (JSON payload on stdin) | --serve", file=sys.stderr)
         return 2
     try:
         fn = resolve(argv[0])

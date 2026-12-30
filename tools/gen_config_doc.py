@@ -65,6 +65,8 @@ WHAT = {
     "RAT_ALLOW_NO_TOKEN": "Web Desk: `1` starts the server off loopback with no `RAT_API_TOKEN` (it refuses otherwise).",
     "RAT_STUB_MODE": "Web Desk: `1` answers with simulated replies, no agent CLI or API key needed.",
     "RAT_PYTHON_BIN": "Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`.",
+    "RAT_DESK_WORKER": "Web Desk: `0` runs every short route in a new Python process instead of the long-lived `python -m rat.desk --serve` workers.",
+    "RAT_DESK_WORKERS": "Web Desk: how many long-lived route workers run at once. Default `2` (at most 8).",
     "RAT_CLI_ENTRY": "Web Desk: a different rat entry point to run instead of `-m rat`.",
     "RAT_ALLOWED_HOSTS": "Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`.",
     "RAT_FIX_CHECK": "`0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn "

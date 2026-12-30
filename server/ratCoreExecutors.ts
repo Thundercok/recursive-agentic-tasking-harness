@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { killGroup, runGroup, spawnGroup } from './childGroups.ts';
 import { secretRefusal } from './secretGuard.ts';
+import { DESK_WORKER_MAX_TIMEOUT_MS, DeskWorkerPool, deskWorkerEnabled } from './deskWorker.ts';
 import {
   ALLOWED_RAT_COMMANDS,
   ALLOWED_RAT_CORE_AGENTS,
@@ -266,7 +267,31 @@ export function parseRatCoreRunBody(rawBody: unknown):
   return { ok: true, prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet };
 }
 
-export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, hasRatCore: boolean) {
+/** What a rat process printed, as the routes read it: the last stdout line is one JSON object, else stderr says why. */
+export function parseRatOutput<T>(stdout: string, stderr: string): { ok: true; data: T } | { ok: false; reason: string } {
+  const lastLine = stdout.trim().split(/\r?\n/).pop() || '';
+  try {
+    const parsed = JSON.parse(lastLine) as unknown;
+    // Every rat script prints one JSON object; a bare number or a cut line is not one.
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    return { ok: true, data: parsed as T };
+  } catch {
+    return { ok: false, reason: stderr.trim().split(/\r?\n/).pop() || 'rat returned invalid JSON' };
+  }
+}
+
+export function createRatCoreExecutors(
+  pythonRunner: PythonRunnerConfig | null,
+  hasRatCore: boolean,
+  opts: { deskWorkers?: DeskWorkerPool | null } = {}
+) {
+  // Short Desk routes go to long-lived `python -m rat.desk --serve` workers (server/deskWorker.ts); null = never.
+  let pool: DeskWorkerPool | null | undefined = opts.deskWorkers;
+  const workerPool = (pyBin: string): DeskWorkerPool | null => {
+    if (pool === undefined) pool = new DeskWorkerPool({ pyBin, timedOutReason });
+    return pool;
+  };
+
   async function runRatCorePython<T = Record<string, unknown>>(
     script: string | DeskRoute,
     stdinPayload?: unknown,
@@ -277,6 +302,15 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
       return { ok: false, reason: 'rat package not present' };
     }
     const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
+    if (typeof script !== 'string' && timeoutMs <= DESK_WORKER_MAX_TIMEOUT_MS && deskWorkerEnabled()) {
+      const workers = workerPool(pyBin);
+      if (workers) {
+        const outcome = await workers.run(script.route, stdinPayload ?? {}, timeoutMs, signal);
+        if (outcome.kind === 'done') return parseRatOutput<T>(outcome.out, outcome.err);
+        if (outcome.kind === 'failed') return { ok: false, reason: outcome.reason };
+        // 'unavailable': no worker could start; this request spawns its own process as before.
+      }
+    }
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
@@ -332,19 +366,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
         child.on('close', () => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', handleAbort);
-          const trimmed = stdout.trim();
-          const lastLine = trimmed.split(/\r?\n/).pop() || '';
-          try {
-            const parsed = JSON.parse(lastLine) as unknown;
-            // Every rat script prints one JSON object; a bare number or a cut line is not one.
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-            done({ ok: true, data: parsed as T });
-          } catch {
-            done({
-              ok: false,
-              reason: stderr.trim().split(/\r?\n/).pop() || 'rat returned invalid JSON',
-            });
-          }
+          done(parseRatOutput<T>(stdout, stderr));
         });
 
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));
