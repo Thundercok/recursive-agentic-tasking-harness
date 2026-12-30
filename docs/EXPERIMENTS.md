@@ -180,8 +180,8 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 | "tiles are merged", "the canvas is released" read as git and a release | The line has to speak of git, or begin with the deed |
 | Every number was a claim, also "try 5 to 10 seeds" | Only a count of something done: "12 tests", "moved 120 rows" |
 
-- Low: 1,038 → about 440 runs (16%). The 500 runs taken from those without a remark got none, but for two that are now rejected.
-- Rejected for a test claim: 14 fewer, 3 new. The three are deliberate failures at the end of a run, so they are wrong too.
+- Low: 1,038 → about 440 runs (16%). Of 435 verified runs taken at random, 433 stay verified and two are now rejected.
+- Rejected for a test claim: 14 fewer, 3 new. Two of the new ones are wrong: one ended on a test that was meant to fail, one names its failure in the reply. The third is not settled.
 - **Given up:** a made-up measurement ("45 ms") is no longer noticed. Files are the largest rest (398 remarks): files that are only mentioned, or were changed in an earlier turn.
 
 **Claude's output tokens** were logged at the figure a message starts with: 44,786 of 330,919 since 23 December. Now the one at its end is taken, and list prices ($4 per million cache write, $0.10 cache read, $10 output, $3.20 input) give the CLI's own price within 1% on 41 of 41 Sonnet runs.
