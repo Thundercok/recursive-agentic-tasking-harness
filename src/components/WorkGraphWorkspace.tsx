@@ -394,17 +394,18 @@ export function WorkGraphWorkspace({
 
   // The user's own projects; those RAT only found on the disk are offered when they pick one
   const [justPicked, setJustPicked] = useState<string[]>([]);
-  const [picking, setPicking] = useState(false);
   const [previewSample, setPreviewSample] = useState(false);
   const ownLine = useMemo<LineData>(
     () => ({ ...lineData, projects: lineData.projects.filter((p) => p.chosen !== false || justPicked.includes(p.project)) }),
     [justPicked, lineData]
   );
   const hasRealLiveProjects = useMemo(
-    () => liveAvailable && ownLine.projects.some((p) => p.project !== '_inbox'),
+    () => liveAvailable && ownLine.projects.some((p) => p.project !== '_inbox' && p.project !== 'Github'),
     [liveAvailable, ownLine.projects]
   );
-  const effectiveLive = liveAvailable && hasRealLiveProjects && !previewSample;
+  const [picking, setPicking] = useState(liveAvailable && !hasRealLiveProjects); // a new user picks a project first
+  // The sample is shown to those who ask for it, not to a new user with no project yet
+  const effectiveLive = liveAvailable && !previewSample;
   const workspace = useMemo(
     () =>
       buildWorkGraphWorkspace({
@@ -5846,7 +5847,7 @@ export function WorkGraphWorkspace({
       {/* Full-Bleed 2D Interactive Dot-Grid Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden md:order-2">
         {/* Nothing shows through behind an open chat */}
-        {activeRepo.repoId === 'Github' && !mapOn && !inspectedNode && !inspectedShelvedItem && (
+        {activeRepo.repoId === 'Github' && !mapOn && !showPicker && !inspectedNode && !inspectedShelvedItem && (
           <GithubMetaMap
             title={plateTitles['Github'] || 'Projects'}
             repos={workspace.repos
@@ -6198,7 +6199,7 @@ export function WorkGraphWorkspace({
                 setPicking(false);
                 onRefresh();
               }}
-              onCancel={listedRepos.length > 0 ? () => setPicking(false) : undefined}
+              onCancel={hasRealLiveProjects || previewSample ? () => setPicking(false) : undefined}
               onPreviewSample={() => {
                 setPreviewSample(true);
                 setPicking(false);

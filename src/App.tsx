@@ -177,10 +177,6 @@ function RatApp() {
           setBoardPayloads(boards);
           patchGraphSnapshot({ boards });
         }
-      } else if (!isLight) {
-        setLineData(SAMPLE_LINE_DATA);
-        setBoardPayloads([]);
-        setLineIsSample(true);
       }
     } catch {
       answered = false; // out of reach: what was read last stays, and the line at the top says so
