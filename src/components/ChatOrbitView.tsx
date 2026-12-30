@@ -680,7 +680,7 @@ export function ChatOrbitView({
               <span className="font-mono tabular-nums">
                 {c.chatIds.length} chats editing {c.filePath}
               </span>
-              <span className="text-[10px] opacity-80">· Compare</span>
+              <span className="text-[11px] opacity-80">· Compare</span>
             </button>
           ))}
         </div>
@@ -694,9 +694,9 @@ export function ChatOrbitView({
           className="absolute z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/88 shadow-xl backdrop-blur-md"
         >
           <div className="flex h-[26px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/70 px-2.5">
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--muted)]">Files</span>
+            <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">Files</span>
             <span
-              className={`truncate font-mono text-[10px] tabular-nums ${
+              className={`truncate font-mono text-[11px] tabular-nums ${
                 hoveredMiniTerritory || activeTerritoryNames.length > 0 ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
               }`}
             >
@@ -807,7 +807,7 @@ export function ChatOrbitView({
             <p className="font-editorial text-[19px] text-[var(--ink-secondary)]">
               {totalCounts.total === 0 ? `No chats in ${project} yet.` : 'No chats match this filter.'}
             </p>
-            <p className="text-[12px] text-[var(--muted)]">
+            <p className="text-[12.5px] text-[var(--muted)]">
               {totalCounts.total === 0 ? 'Describe a task below to start one.' : 'Switch back to All to view every chat.'}
             </p>
           </div>
@@ -847,13 +847,13 @@ export function ChatOrbitView({
             {/* Header: Title + age */}
             <div className="flex items-start justify-between gap-2">
               <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
                 {formatShortAge(hovered.node.updatedMinutesAgo)}
               </span>
             </div>
 
             {/* Clean unboxed metadata strip: status · round · agent · tokens · est cost */}
-            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums text-[var(--muted)]">
               <span
                 className="font-medium"
                 style={
@@ -879,7 +879,7 @@ export function ChatOrbitView({
             </div>
 
             {parentPlanet && (
-              <p className="mt-1 truncate font-mono text-[10px] text-[var(--muted)]">
+              <p className="mt-1 truncate font-mono text-[11px] text-[var(--muted)]">
                 ↳ from {truncateLabel(parentPlanet.title, 34)}
               </p>
             )}
@@ -888,7 +888,7 @@ export function ChatOrbitView({
               <button
                 type="button"
                 onClick={() => onResolveConflict?.(hovered.conflictFiles[0])}
-                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[10px] text-[var(--warning)] hover:bg-[var(--warning)]/16 cursor-pointer"
+                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/16 cursor-pointer"
               >
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span className="truncate">Shared conflict: {hovered.conflictFiles.join(', ')}</span>
@@ -924,12 +924,12 @@ export function ChatOrbitView({
                       className="group flex w-full items-center gap-2 rounded-[6px] px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
                     >
                       <FileCode2 className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-[var(--ink)] group-hover:text-[var(--accent)]">
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--ink)] group-hover:text-[var(--accent)]">
                         {base}
                       </span>
                       {total > 0 && (
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[9.5px] tabular-nums">
+                          <span className="font-mono text-[11px] tabular-nums">
                             {added > 0 && <span className="text-[var(--ok)]">+{added}</span>}
                             {added > 0 && removed > 0 && ' '}
                             {removed > 0 && <span className="text-[var(--danger)]">-{removed}</span>}
@@ -948,7 +948,7 @@ export function ChatOrbitView({
                   );
                 })}
                 {hovered.node.files.length > 4 && (
-                  <div className="px-1.5 font-mono text-[10px] text-[var(--muted)]">
+                  <div className="px-1.5 font-mono text-[11px] text-[var(--muted)]">
                     +{hovered.node.files.length - 4} more files
                   </div>
                 )}
@@ -964,7 +964,7 @@ export function ChatOrbitView({
                   e.stopPropagation();
                   onOpenChat(hovered.node.id, hovered.pastKey);
                 }}
-                className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--btn-primary)] px-2 py-1 text-[10.5px] font-medium text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--btn-primary)] px-2 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 cursor-pointer"
               >
                 <MessageSquare className="h-3 w-3" />
                 <span>Open chat</span>
@@ -976,7 +976,7 @@ export function ChatOrbitView({
                   e.stopPropagation();
                   onOpenChat(hovered.node.id, hovered.pastKey);
                 }}
-                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <Columns2 className="h-3 w-3" />
                 <span>Split</span>
@@ -991,7 +991,7 @@ export function ChatOrbitView({
                     if (firstPart && onOpenTerritory) onOpenTerritory(firstPart);
                     else onOpenFiles();
                   }}
-                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <FolderGit2 className="h-3 w-3" />
                   <span>Files</span>
@@ -1005,7 +1005,7 @@ export function ChatOrbitView({
                     e.stopPropagation();
                     onForkChat(hovered.node);
                   }}
-                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <GitBranch className="h-3 w-3" />
                   <span>Fork</span>
@@ -1019,7 +1019,7 @@ export function ChatOrbitView({
                     e.stopPropagation();
                     onStopChat(hovered.node);
                   }}
-                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-2 py-1 text-[10.5px] text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-2 py-1 text-[11px] text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 cursor-pointer"
                 >
                   <Square className="h-2.5 w-2.5 fill-current" />
                   <span>Stop</span>

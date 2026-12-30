@@ -177,16 +177,16 @@ export function BranchMergePanel({
                 key={node.id}
                 className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5"
               >
-                <div className="flex items-center justify-between gap-1.5 font-mono text-[10.5px] text-[var(--muted)]">
+                <div className="flex items-center justify-between gap-1.5 font-mono text-[11px] text-[var(--muted)]">
                   <span>{tag}</span>
                   <span style={{ color: statusColor(node.status) }}>
                     {formatNodeStatusLabel(node)}
                   </span>
                 </div>
-                <div className="mt-1 truncate text-[13px] font-medium text-[var(--ink)]" title={node.title}>
+                <div className="mt-1 truncate text-[12.5px] font-medium text-[var(--ink)]" title={node.title}>
                   {node.title}
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[11px] text-[var(--muted)]">
                   <span className="truncate">
                     {node.agent} · {node.files.length} file{node.files.length === 1 ? '' : 's'}
                   </span>
@@ -212,10 +212,10 @@ export function BranchMergePanel({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]/70">
             <div>
-              <h3 className="text-[13px] font-medium text-[var(--ink)]">
+              <h3 className="text-[12.5px] font-medium text-[var(--ink)]">
                 Combined diff summary
               </h3>
-              <p className="text-[11.5px] text-[var(--muted)] tabular-nums">
+              <p className="text-[12.5px] text-[var(--muted)] tabular-nums">
                 {summary.totalFiles} touched file{summary.totalFiles === 1 ? '' : 's'} · +{summary.totalAdded} added · −{summary.totalRemoved} removed
                 {summary.conflictingFiles.length > 0
                   ? ` · ${summary.conflictingFiles.length} shared file${summary.conflictingFiles.length === 1 ? '' : 's'} require reconciliation`
@@ -253,11 +253,11 @@ export function BranchMergePanel({
               {summary.files.map((entry) => (
                 <div
                   key={entry.path}
-                  className="flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-[11.5px]"
+                  className="flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-[12.5px]"
                 >
                   <div className="min-w-0 flex items-center gap-2">
                     <span
-                      className={`shrink-0 text-[10px] font-medium ${
+                      className={`shrink-0 text-[11px] font-medium ${
                         entry.conflict
                           ? 'text-[var(--warning)]'
                           : entry.inA
@@ -286,7 +286,7 @@ export function BranchMergePanel({
               ))}
             </div>
           ) : (
-            <p className="mt-2.5 text-[12px] text-[var(--muted)]">
+            <p className="mt-2.5 text-[12.5px] text-[var(--muted)]">
               Neither branch has recorded file changes yet — merging will combine their context lineage into 1 node.
             </p>
           )}
@@ -305,7 +305,7 @@ export function BranchMergePanel({
               ) : (
                 <div className="space-y-3">
                   <div>
-                    <div className="mb-1 font-mono text-[10.5px] text-[var(--muted)]">
+                    <div className="mb-1 font-mono text-[11px] text-[var(--muted)]">
                       Branch A · {nodeA.title}
                     </div>
                     <ExpandableFileDiffs
@@ -317,7 +317,7 @@ export function BranchMergePanel({
                     />
                   </div>
                   <div>
-                    <div className="mb-1 font-mono text-[10.5px] text-[var(--muted)]">
+                    <div className="mb-1 font-mono text-[11px] text-[var(--muted)]">
                       Branch B · {nodeB.title}
                     </div>
                     <ExpandableFileDiffs
@@ -339,7 +339,7 @@ export function BranchMergePanel({
           <div>
             <label
               htmlFor="branch-merge-title-input"
-              className="block font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]"
+              className="block font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]"
             >
               Merged branch title
             </label>
@@ -351,12 +351,12 @@ export function BranchMergePanel({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Merge branch title"
-              className="mt-1 w-full rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3 py-1.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
+              className="mt-1 w-full rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3 py-1.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
             />
           </div>
 
           <div>
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+            <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
               Resolution strategy
             </div>
             <div className="mt-1.5 space-y-1.5">
@@ -377,10 +377,10 @@ export function BranchMergePanel({
                     <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--ink)]">
                       <span>{opt.label}</span>
                       {active && (
-                        <span className="font-mono text-[10.5px] text-[var(--accent)]">selected</span>
+                        <span className="font-mono text-[11px] text-[var(--accent)]">selected</span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11.5px] text-[var(--muted)]">{opt.detail}</div>
+                    <div className="mt-0.5 text-[12.5px] text-[var(--muted)]">{opt.detail}</div>
                   </button>
                 );
               })}
@@ -390,7 +390,7 @@ export function BranchMergePanel({
           <div>
             <label
               htmlFor="branch-merge-note-input"
-              className="block font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]"
+              className="block font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]"
             >
               Optional merge instruction
             </label>
@@ -410,7 +410,7 @@ export function BranchMergePanel({
 
       {/* Explicit Confirmation Footer */}
       <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--bg-subtle)]/70 px-5 py-3">
-        <span className="text-[11.5px] text-[var(--muted)]">
+        <span className="text-[12.5px] text-[var(--muted)]">
           0 tokens · creates 1 merged node wired to both parents (⌘Z undoable)
         </span>
         <div className="flex items-center gap-2 shrink-0">

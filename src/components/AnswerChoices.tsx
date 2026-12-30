@@ -29,7 +29,7 @@ export function AnswerChoices({ node, position, total, prevItem, nextItem, onJum
         <p className="min-w-0 font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
           {node.needsYouQuestion || 'It waits for your direction.'}
         </p>
-        <div className="flex shrink-0 items-center gap-2.5 text-[11.5px] text-[var(--muted)]">
+        <div className="flex shrink-0 items-center gap-2.5 text-[12.5px] text-[var(--muted)]">
           {total > 1 && (
             <span className="flex items-center tabular-nums">
               {prevItem && (

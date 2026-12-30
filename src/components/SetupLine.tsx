@@ -32,7 +32,7 @@ export function SetupLine({ setup, onNextMode, onChange, onPickModel }: SetupLin
   if (!setup) return null;
   const text = describeSetup(onPickModel ? { ...setup, model: null } : setup); // the model has its own button then
   return (
-    <div data-testid="setup-line" className="mt-2 flex items-center gap-3 text-[12px] text-[var(--ink-secondary)]">
+    <div data-testid="setup-line" className="mt-2 flex items-center gap-3 text-[12.5px] text-[var(--ink-secondary)]">
       <Part onClick={onNextMode} testId="setup-mode" title={onNextMode ? 'Next mode' : 'This chat’s mode'}>
         <span className="font-semibold" style={{ color: text.readOnly ? 'var(--ok)' : 'var(--accent)' }}>
           {text.mode}

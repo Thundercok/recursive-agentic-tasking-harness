@@ -101,7 +101,7 @@ export function CollisionResolverPanel({
             type="button"
             data-testid="collision-queue-b-behind-a"
             onClick={() => onQueueBehind(nodeA, nodeB, primaryFile)}
-            className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/50 transition-colors cursor-pointer"
+            className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/50 transition-colors cursor-pointer"
           >
             Queue &ldquo;{shortLabel(nodeB.title)}&rdquo; behind &ldquo;{shortLabel(nodeA.title)}&rdquo;
           </button>
@@ -109,12 +109,12 @@ export function CollisionResolverPanel({
             type="button"
             data-testid="collision-queue-a-behind-b"
             onClick={() => onQueueBehind(nodeB, nodeA, primaryFile)}
-            className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--bg-hover)]/50 transition-colors cursor-pointer"
+            className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--bg-hover)]/50 transition-colors cursor-pointer"
           >
             Queue &ldquo;{shortLabel(nodeA.title)}&rdquo; behind &ldquo;{shortLabel(nodeB.title)}&rdquo;
           </button>
         </div>
-        <p className="mt-2 text-[11.5px] text-[var(--muted)]">
+        <p className="mt-2 text-[12.5px] text-[var(--muted)]">
           Both actions are instant (0 tokens) and undoable with ⌘Z. Queueing clears the concurrent conflict arc right away.
         </p>
       </div>
@@ -139,7 +139,7 @@ export function CollisionResolverPanel({
                     {formatNodeStatusLabel(node)}
                   </span>
                 </div>
-                <h3 className="mt-0.5 text-[14.5px] font-medium leading-snug text-[var(--ink)]">
+                <h3 className="mt-0.5 text-[14px] font-medium leading-snug text-[var(--ink)]">
                   {node.title}
                 </h3>
               </div>
@@ -147,7 +147,7 @@ export function CollisionResolverPanel({
                 type="button"
                 data-testid={`collision-open-chat-${node.id}`}
                 onClick={() => onOpenNodeChat(node.id)}
-                className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[12.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
               >
                 Open chat →
               </button>
@@ -169,7 +169,7 @@ export function CollisionResolverPanel({
                   highlightPaths={sharedFiles}
                 />
               ) : (
-                <div className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px] text-[var(--muted)]">
+                <div className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] text-[var(--muted)]">
                   No diff captured on this branch yet.
                 </div>
               )}

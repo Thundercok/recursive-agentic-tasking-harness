@@ -21,7 +21,7 @@ export function ChatHealthBars({ health, busy, onFreshChat }: ChatHealthBarsProp
   });
 
   return (
-    <div data-testid="chat-health" className="mt-2 space-y-1.5 text-[12px]">
+    <div data-testid="chat-health" className="mt-2 space-y-1.5 text-[12.5px]">
       <div className="flex flex-wrap gap-x-6 gap-y-1.5">
         {bars.map((b) => (
           <div key={b.name} title={b.hint} className="flex min-w-[190px] max-w-[260px] flex-1 items-center gap-2 whitespace-nowrap">
@@ -39,7 +39,7 @@ export function ChatHealthBars({ health, busy, onFreshChat }: ChatHealthBarsProp
             data-testid="deep-chat-branch-handoff"
             disabled={busy}
             onClick={onFreshChat}
-            className="font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-45"
+            className="font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:text-[var(--muted)]"
           >
             {busy ? 'Summarizing…' : 'Continue in a fresh chat →'}
           </button>

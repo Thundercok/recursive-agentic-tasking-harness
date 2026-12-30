@@ -45,7 +45,7 @@ function renderInlineTokens(tokens: InlineToken[], onOpenFile?: (path: string) =
         return (
           <code
             key={idx}
-            className="rounded-[4px] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--ink)]"
+            className="rounded-[4px] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--ink)]"
           >
             {tok.text}
           </code>
@@ -90,17 +90,17 @@ function CodeBlock({ language, content }: { language: string; content: string })
 
   return (
     <div className="my-3 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]">
-      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[12px]">
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[12.5px]">
         <span className="font-mono text-[var(--muted)]">{language || 'text'}</span>
         <button
           type="button"
           onClick={() => void copy(content)}
-          className="rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+          className="rounded-[4px] px-2 py-0.5 text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
         >
           {copied ? 'Copied' : copyFeedbackLabel(copyState)}
         </button>
       </div>
-      <div className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-[var(--ink)]">
+      <div className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[var(--ink)]">
         <pre className="m-0">
           <code>
             {lines.map((line, lineIdx) => {
@@ -152,7 +152,7 @@ export function MarkdownPreview({
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   if (blocks.length === 0) {
-    return <p className={`text-[13px] text-[var(--muted)] ${className}`}>{emptyPlaceholder}</p>;
+    return <p className={`text-[12.5px] text-[var(--muted)] ${className}`}>{emptyPlaceholder}</p>;
   }
 
   return (
@@ -225,7 +225,7 @@ export function MarkdownPreview({
           case 'table':
             return (
               <div key={idx} className="my-2 overflow-x-auto border border-[var(--border)] rounded-[6px]">
-                <table className="w-full border-collapse text-left text-[13px]">
+                <table className="w-full border-collapse text-left text-[12.5px]">
                   <thead>
                     <tr className="border-b border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)]">
                       {block.headers.map((header, hIdx) => (

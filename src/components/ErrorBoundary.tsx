@@ -55,7 +55,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <div className="text-[14px] font-semibold text-[var(--ink)]">
             {scope} encountered an error
           </div>
-          <pre className="max-h-[120px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 font-mono text-[11.5px] text-[var(--danger)] whitespace-pre-wrap">
+          <pre className="max-h-[120px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 font-mono text-[12.5px] text-[var(--danger)] whitespace-pre-wrap">
             {this.state.message}
           </pre>
           <div className="flex items-center gap-2">

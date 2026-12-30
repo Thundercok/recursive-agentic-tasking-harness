@@ -516,7 +516,7 @@ function RatApp() {
           <div
             role="status"
             data-testid="api-token-banner"
-            className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] text-[var(--ink-secondary)]"
+            className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-4 py-2.5 text-[12.5px] text-[var(--ink-secondary)]"
           >
             <form
               onSubmit={handleSaveApiToken}
@@ -534,13 +534,13 @@ function RatApp() {
                   aria-label="API token"
                   autoComplete="off"
                   data-testid="api-token-input"
-                  className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:w-52 sm:flex-initial sm:text-[13px]"
+                  className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)] sm:w-52 sm:flex-initial sm:text-[12.5px]"
                 />
                 <button
                   type="submit"
                   disabled={tokenDraft.trim().length === 0}
                   data-testid="api-token-submit"
-                  className="h-8 shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                  className="h-8 shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] cursor-pointer disabled:cursor-default"
                 >
                   Connect
                 </button>
@@ -554,7 +554,7 @@ function RatApp() {
           <div
             role="status"
             data-testid="core-offline-banner"
-            className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[13px] text-[var(--ink-secondary)]"
+            className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[12.5px] text-[var(--ink-secondary)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>RAT core is offline. Run uv sync, then reload.</span>
@@ -564,7 +564,7 @@ function RatApp() {
                   onClick={() => setOfflineDetailsOpen((prev) => !prev)}
                   aria-expanded={offlineDetailsOpen}
                   data-testid="core-offline-details-toggle"
-                  className="text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                  className="text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                 >
                   {offlineDetailsOpen ? 'Hide details' : 'Details'}
                 </button>
@@ -573,7 +573,7 @@ function RatApp() {
             {offlineDetailsOpen && offlineReason && (
               <pre
                 data-testid="core-offline-error"
-                className="mt-2 overflow-x-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-[12px] text-[var(--ink-secondary)]"
+                className="mt-2 overflow-x-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-[12.5px] text-[var(--ink-secondary)]"
               >
                 {offlineReason}
               </pre>
@@ -635,7 +635,7 @@ function RatApp() {
         <div
           role="status"
           data-testid="toast-message"
-          className="rat-safe-toast fixed z-50 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[13px] text-[var(--ink)] shadow-md"
+          className="rat-safe-toast fixed z-50 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[12.5px] text-[var(--ink)] shadow-md"
         >
           {toast}
         </div>

@@ -137,7 +137,7 @@ export function WorkGraphQuickSwitcher({
             type="button"
             onClick={onClose}
             aria-label="Close quick switcher"
-            className="rounded-[5px] border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            className="rounded-[5px] border border-[var(--border)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
           >
             Esc
           </button>
@@ -150,7 +150,7 @@ export function WorkGraphQuickSwitcher({
           className="max-h-[360px] overflow-y-auto p-1.5"
         >
           {results.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[13px] text-[var(--muted)]">
+            <div className="px-3 py-8 text-center text-[12.5px] text-[var(--muted)]">
               No matching repos, nodes, files, or subsystems.
             </div>
           ) : (
@@ -171,7 +171,7 @@ export function WorkGraphQuickSwitcher({
                   }`}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="w-[38px] shrink-0 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                    <span className="w-[38px] shrink-0 font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
                       {KIND_LABELS[entry.kind]}
                     </span>
                     {dot && (
@@ -183,20 +183,20 @@ export function WorkGraphQuickSwitcher({
                     )}
                     <div className="min-w-0 flex-1">
                       <div
-                        className={`truncate text-[13px] font-medium text-[var(--ink)] ${
+                        className={`truncate text-[12.5px] font-medium text-[var(--ink)] ${
                           entry.kind === 'file' ? 'font-mono text-[12.5px]' : ''
                         }`}
                       >
                         {entry.title}
                       </div>
-                      <div className="truncate text-[11.5px] text-[var(--muted)]">
+                      <div className="truncate text-[12.5px] text-[var(--muted)]">
                         {entry.subtitle}
                       </div>
                     </div>
                   </div>
                   {entry.badge && (
                     <span
-                      className={`shrink-0 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10.5px] ${
+                      className={`shrink-0 rounded-[5px] border px-1.5 py-0.5 font-mono text-[11px] ${
                         entry.collision
                           ? 'border-[var(--warning)]/60 bg-[var(--bg)] text-[var(--warning)]'
                           : entry.status === 'needs_you'
@@ -214,7 +214,7 @@ export function WorkGraphQuickSwitcher({
         </div>
 
         {/* Footer Hint */}
-        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-subtle)]/55 px-4 py-2 font-mono text-[10.5px] text-[var(--muted)]">
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-subtle)]/55 px-4 py-2 font-mono text-[11px] text-[var(--muted)]">
           <span>↑↓ navigate · ↵ jump &amp; zoom</span>
           <span>0 tokens</span>
         </div>

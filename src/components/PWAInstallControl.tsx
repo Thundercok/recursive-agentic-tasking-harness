@@ -18,7 +18,7 @@ export function PWAInstallControl({
   if (isInstalled) {
     if (variant === 'compact') return null;
     return (
-      <p data-testid="pwa-installed-note" className="text-[13px] text-[var(--muted)]">
+      <p data-testid="pwa-installed-note" className="text-[12.5px] text-[var(--muted)]">
         Installed on this device and running in standalone mode.
       </p>
     );
@@ -30,7 +30,7 @@ export function PWAInstallControl({
         type="button"
         data-testid="pwa-install-btn"
         onClick={() => void install()}
-        className={`${btnH} rounded-[6px] bg-[var(--btn-primary)] px-3.5 text-[13px] font-medium whitespace-nowrap text-white hover:opacity-90 cursor-pointer ${
+        className={`${btnH} rounded-[6px] bg-[var(--btn-primary)] px-3.5 text-[12.5px] font-medium whitespace-nowrap text-white hover:opacity-90 cursor-pointer ${
           variant === 'compact' ? 'w-full text-left' : ''
         }`}
       >
@@ -46,7 +46,7 @@ export function PWAInstallControl({
           type="button"
           data-testid="pwa-ios-guide-btn"
           onClick={() => setShowIOSGuide(true)}
-          className={`${btnH} rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[13px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer ${
+          className={`${btnH} rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[12.5px] font-medium whitespace-nowrap text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer ${
             variant === 'compact' ? 'w-full text-left' : ''
           }`}
         >
@@ -68,7 +68,7 @@ export function PWAInstallControl({
               <h3 className="text-[15px] font-semibold text-[var(--ink)]">
                 Add RAT to your Home Screen
               </h3>
-              <ol className="list-decimal space-y-1.5 pl-4 text-[13px] leading-[1.5] text-[var(--ink-secondary)]">
+              <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] leading-[1.5] text-[var(--ink-secondary)]">
                 <li>
                   Tap the <strong className="font-semibold text-[var(--ink)]">Share</strong> button
                   in Safari&apos;s toolbar.
@@ -86,7 +86,7 @@ export function PWAInstallControl({
                 type="button"
                 data-testid="pwa-ios-guide-close"
                 onClick={() => setShowIOSGuide(false)}
-                className="min-h-[44px] w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="min-h-[44px] w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 Done
               </button>
@@ -100,7 +100,7 @@ export function PWAInstallControl({
   if (variant === 'compact') return null;
 
   return (
-    <p data-testid="pwa-install-hint" className="text-[13px] text-[var(--muted)]">
+    <p data-testid="pwa-install-hint" className="text-[12.5px] text-[var(--muted)]">
       Open RAT in Safari on iPad or Chrome/Edge to install it to your home screen for full-screen
       supervision.
     </p>

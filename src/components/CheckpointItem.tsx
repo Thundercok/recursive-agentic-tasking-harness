@@ -25,7 +25,7 @@ interface CheckpointItemProps {
 export function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, actions, children }: CheckpointItemProps) {
   const changed = files.length > 0 ? `${files.length} file${files.length === 1 ? '' : 's'}` : diff ? 'diff' : '';
   return (
-    <div data-testid="checkpoint-item" className="mt-2 text-[12px]">
+    <div data-testid="checkpoint-item" className="mt-2 text-[12.5px]">
       <button
         type="button"
         aria-expanded={open}
@@ -33,11 +33,11 @@ export function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, a
         onClick={onToggle}
         className="flex w-full items-center gap-1.5 text-left text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
       >
-        <span aria-hidden="true" className={`text-[10px] transition-transform ${open ? 'rotate-90' : ''}`}>
+        <span aria-hidden="true" className={`text-[11px] transition-transform ${open ? 'rotate-90' : ''}`}>
           ▸
         </span>
         <span>Checkpoint</span>
-        <span className="ml-auto font-mono text-[10.5px] tabular-nums">{changed}</span>
+        <span className="ml-auto font-mono text-[11px] tabular-nums">{changed}</span>
       </button>
       {open && (
         <div className="mt-2 space-y-2.5">
@@ -51,7 +51,7 @@ export function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, a
                 data-testid={a.testId}
                 disabled={a.disabled}
                 onClick={a.onRun}
-                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] disabled:opacity-45 cursor-pointer"
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)]/70 px-2 py-1 text-[12.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] disabled:text-[var(--muted)] cursor-pointer"
               >
                 {a.label}
               </button>

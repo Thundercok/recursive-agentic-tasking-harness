@@ -53,7 +53,7 @@ export function ChatTree({
               <button
                 type="button"
                 onClick={() => onShowAll(item)}
-                className="flex w-full items-center gap-1.5 rounded-[6px] py-1 pl-5 pr-2 text-left text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                className="flex w-full items-center gap-1.5 rounded-[6px] py-1 pl-5 pr-2 text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <span className="flex-1">Show {more} more</span>
                 <Mark mark={mark} />
@@ -71,7 +71,7 @@ export function ChatTree({
               isOpenChat
                 ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
                 : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
-            } ${faded(item) ? 'opacity-45' : ''}`}
+            } ${faded(item) ? 'opacity-65' : ''}`}
           >
             {item.inside.length > 0 ? (
               <button
@@ -79,7 +79,7 @@ export function ChatTree({
                 aria-expanded={open}
                 aria-label={`${open ? 'Fold' : 'Unfold'} ${item.label}`}
                 onClick={() => onToggle(item)}
-                className="flex h-6 w-5 shrink-0 items-center justify-center text-[9px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                className="flex h-6 w-5 shrink-0 items-center justify-center text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {open ? '▾' : '▸'}
               </button>
@@ -103,7 +103,7 @@ export function ChatTree({
                 aria-label={`New chat in ${item.label}`}
                 title="New chat"
                 onClick={() => onNewChat(item)}
-                className="ml-1 hidden h-5 w-5 shrink-0 rounded text-[13px] leading-none text-[var(--muted)] hover:text-[var(--ink)] group-focus-within:block group-hover:block cursor-pointer"
+                className="ml-1 hidden h-5 w-5 shrink-0 rounded text-[12.5px] leading-none text-[var(--muted)] hover:text-[var(--ink)] group-focus-within:block group-hover:block cursor-pointer"
               >
                 +
               </button>
