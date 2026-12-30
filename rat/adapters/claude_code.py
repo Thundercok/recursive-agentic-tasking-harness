@@ -359,10 +359,16 @@ def _only_text(content: object) -> bool:
         isinstance(b, dict) and b.get("type") in ("text", "thinking") for b in content)
 
 
+def _only_thinking(content: object) -> bool:
+    return isinstance(content, list) and bool(content) and all(isinstance(b, dict) and b.get("type") == "thinking" for b in content)
+
+
 def _cap_note(budget: Budget, calls, content: object) -> str:
     """`turn_cap_hit`, but the first text past the cap gets through: it may be the answer, with only `result` to come.
     A tool call after it stops the run."""
     note = turn_cap_hit(budget, calls.billable or 0, calls.count, calls.first)
+    if note and not calls.past_cap and _only_thinking(content):
+        return ""  # its own event; the text or tool call of the same message comes next and decides
     if note and not calls.past_cap and _only_text(content):
         calls.past_cap = True
         return ""

@@ -81,3 +81,23 @@ def test_claude_answer_that_crosses_the_cap(tmp_path: Path, monkeypatch, blocks:
     assert res.stopped_reason == stopped
     if not stopped:
         assert (res.exit_code, res.response_text) == (0, "All done.")
+
+
+FAKE_CLAUDE_IDS = FAKE_CLAUDE.replace('for i, blk in enumerate({blocks}):', 'for i, blk in {blocks}:')
+THINK = {"type": "thinking", "thinking": "ok, done", "signature": "x"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fake claude is a POSIX script")
+@pytest.mark.parametrize(("events", "stopped"), [
+    ([("m0", READ), ("m1", THINK), ("m1", SAY)], ""),  # thinking arrives as its own event of the answer's message
+    ([("m0", READ), ("m1", THINK), ("m1", READ)], "turn_cap"),
+])
+def test_claude_thinking_before_the_answer_does_not_use_up_its_way_past_the_cap(tmp_path: Path, monkeypatch, events, stopped) -> None:
+    monkeypatch.setenv("RAT_CLAUDE_HELPERS", "0")
+    exe = tmp_path / "claude"
+    exe.write_text(FAKE_CLAUDE_IDS.format(py=sys.executable, blocks=events))
+    exe.chmod(0o755)
+    res = ClaudeCodeAdapter(binary=str(exe)).run("go", tmp_path, CAP, on_delta=lambda _d: None)
+    assert res.stopped_reason == stopped
+    if not stopped:
+        assert res.response_text == "All done."
