@@ -264,15 +264,15 @@ export function CosmicChatInspectorRail({
       data-testid="chat-right-focus-panel"
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        top: '104px',
+        top: '52px', // under the buttons at the top, level with the first message
         right: `${rightInsetPx}px`,
         width: `${widthPx}px`,
-        maxHeight: 'calc(100vh - 122px)',
+        maxHeight: 'calc(100vh - 70px)',
       }}
-      className="pointer-events-auto fixed z-40 hidden flex-col gap-2.5 md:flex"
+      className="pointer-events-auto fixed z-40 hidden flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-md md:flex"
     >
-      {/* Live Zoomed-In Hero Planet floating above the inspector menu (not a tiny thumbnail!) */}
-      <div className="relative flex flex-col items-center justify-center overflow-visible rounded-[12px] border border-[var(--border)]/70 bg-[var(--bg)]/88 px-4 pt-3 pb-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.34)] backdrop-blur-md">
+      {/* The chat's planet, over what it holds */}
+      <div className="flex shrink-0 flex-col items-center justify-center border-b border-[var(--border)]/80 px-4 pt-2 pb-2.5">
         <svg width={180} height={106} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
           <CosmicDefs />
           <ellipse cx={0} cy={0} rx={78} ry={30} fill="none" stroke="var(--ink)" strokeOpacity={0.07} strokeDasharray="3 5" />
@@ -362,7 +362,7 @@ export function CosmicChatInspectorRail({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md">
+      <div className="flex min-h-0 flex-1 flex-col">
         {(onOpenFilesMap || onForkSubchat) ? (
           <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-2 text-[11px]">
               {!isInbox && onOpenFilesMap ? (
@@ -426,7 +426,7 @@ export function CosmicChatInspectorRail({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="max-h-[calc(100vh-250px)] overflow-y-auto px-4 py-3 [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [scrollbar-width:thin]">
           {/* TAB 1: FILES & DIFFS */}
           {activeTab === 'files' ? (
             <div data-testid="inspector-artifacts-section" className="space-y-3.5">
