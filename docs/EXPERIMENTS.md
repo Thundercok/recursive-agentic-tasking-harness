@@ -194,6 +194,7 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 
 - So low is about 12% of the 2,764 runs. The rejected ones are the same.
 - What it still sees: of 174 lines that the old rule took for claims and whose file really was in the diff, 129 are still read as claims. Most of the other 45 only mention the file; about ten are claims in other words ("Wired …", "Log fix: `x.py`") that are now missed.
+- **Git, right after:** "the pushed commit" describes a thing, and "Committed as `a3f7d77`" counts when a tool's output names that commit. Remarks about git 104 → 78, low 321 → 299.
 - **Left on purpose:** 72 remarks where the reply does say a file was changed and this run did not change it. About 29 of them are about work of an earlier turn, and git's output names the file for about as many. Letting those pass would also let "Fixed `x.py`" pass when nothing was done, which is what this check is for.
 
 **Claude's output tokens** were logged at the figure a message starts with: 44,786 of 330,919 since 23 December. Now the one at its end is taken, and list prices ($4 per million cache write, $0.10 cache read, $10 output, $3.20 input) give the CLI's own price within 1% on 41 of 41 Sonnet runs.

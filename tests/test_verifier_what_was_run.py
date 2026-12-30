@@ -107,3 +107,16 @@ def test_a_made_up_count_is_still_caught(reply: str) -> None:
 
 def test_an_open_question_is_no_claim() -> None:
     assert verify_result(_claude(_bash("ls"), reply="Left open: whether to remove `a.py`.")).status == "verified"
+
+
+@pytest.mark.parametrize("reply", ["Its work is already in the pushed commit `ac0a4ca`.", "- Removed two merged branches.",
+                                   "2. Keep the 5 committed posts"])
+def test_a_deed_word_that_describes_a_thing_is_no_claim(reply: str) -> None:
+    assert verify_result(_claude(_bash("ls"), reply=reply)).status == "verified"
+
+
+def test_a_commit_that_a_tool_named_counts_and_no_other() -> None:
+    tool = _bash("commit-tool next", "made a3f7d77 on main")
+    assert verify_result(_claude(tool, reply="Committed as `a3f7d77`.")).status == "verified"
+    assert verify_result(_claude(tool, reply="Committed as `bbbbbb1`.")).status == "low"
+    assert verify_result(_claude(tool, reply="Pushed `a3f7d77` to `origin/main`.")).status == "low"

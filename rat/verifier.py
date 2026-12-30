@@ -470,6 +470,9 @@ _GIT_WORD_RE = re.compile(r"\b(?:git(?:hub)?|commit(?:s|ted)?|branch(?:es)?|main
                           r"rebased?|worktree|repo(?:s|sitory)?|HEAD|v\d+(?:\.\d+)+|[0-9a-f]{7,40})\b|#\d+", re.IGNORECASE)
 _FIRST_WORD_RE = re.compile(r"^\W*(?:I(?:['’]ve|\s+have)?\s+)?(?:also\s+)?$", re.IGNORECASE)
 _PASSIVE_RE = re.compile(r"\b(?:is|are|its\s+\w+|and)\s+$", re.IGNORECASE)  # "the canvas is released": how it works, not a release
+# "the pushed commit", "two merged branches": the word describes a thing
+_DESCRIBES_RE = re.compile(r"\b(?:the|these|those|an?|two|three|\d+)\s+$", re.IGNORECASE)
+_HASH_RE = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 _STATE_RE = re.compile(r"\b(?:already|is|are|was|were)\b", re.IGNORECASE)
 _WRITES_RE = re.compile(r">|\b(?:sed\s+-\S*i|perl\s+-\S*i|tee|mv|cp|rm|touch|patch|install|write|git\s+(?:apply|checkout|restore|rm|mv))\b|write_text|open\(")
 _EDIT_TOOL_RE = re.compile(r"edit|write|replace|create|delete|patch", re.IGNORECASE)
@@ -499,6 +502,8 @@ def _what_was_run(stdout: str) -> tuple[list[str], str]:
 def _is_git_claim(claim: str, said: re.Match[str]) -> bool:
     """Tiles are merged and files pushed to a device too: the line has to speak of git, or begin with the deed."""
     word = said.group(0).lower()
+    if " " not in word and _DESCRIBES_RE.search(claim[:said.start()]):
+        return False
     if not word.startswith(("pushed", "merged", "tagged")) or _FIRST_WORD_RE.match(claim[:said.start()]):
         return True
     return bool(_GIT_WORD_RE.search(claim[:said.start()] + claim[said.end():]))
@@ -575,7 +580,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 said = [m for m in claim_re.finditer(claim)
                         if not _NEGATION_LEAD_RE.search(claim[max(0, m.start() - 40):m.start()])]
                 if kind == "git_action_no_evidence":
-                    said = [m for m in said if _is_git_claim(claim, m) and not _git_did(m.group(0), claim, commands)]
+                    said = [m for m in said if _is_git_claim(claim, m) and not _git_did(m.group(0), claim, commands)
+                            and not (m.group(0).lower() == "committed" and any(h in action_ev for h in _HASH_RE.findall(claim)))]
                 elif kind == "deploy_claim_no_evidence":
                     said = [m for m in said if not _PASSIVE_RE.search(claim[:m.start()])]
                 if said:
