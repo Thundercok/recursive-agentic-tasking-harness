@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildChatFileMoons,
-  buildCornerMiniMapLayout,
   resolveChatTerritoryIds,
 } from './chatTerritoryBridge';
 import { getSampleRepoGraph } from './sampleRepoGraph';
@@ -47,17 +46,4 @@ test('buildChatFileMoons creates deduplicated clickable file moons with HexMap w
   assert.equal(moons[0].partId, 'rat');
   assert.equal(moons[0].warmth, 1);
   assert.equal(moons[2].partId, 'docs');
-});
-
-test('buildCornerMiniMapLayout mirrors real HexMap root territories inside 180x84 bounds', () => {
-  const graph = getSampleRepoGraph('rat', [], 100_000);
-  const mini = buildCornerMiniMapLayout(graph, 180, 84, 100_000);
-  assert.equal(mini.territories.length, 4);
-  for (const t of mini.territories) {
-    assert.ok(t.polygonPath.startsWith('M') && t.polygonPath.endsWith('Z'), `${t.partId} has valid closed polygon`);
-    assert.ok(t.cx >= 0 && t.cx <= 180 && t.cy >= 0 && t.cy <= 84, `${t.partId} center stays inside mini-map`);
-  }
-  const rat = mini.territories.find((t) => t.partId === 'rat')!;
-  const bench = mini.territories.find((t) => t.partId === 'bench')!;
-  assert.ok(rat.dotR > bench.dotR, '7-file rat territory has larger mini-map weight than 1-file bench');
 });

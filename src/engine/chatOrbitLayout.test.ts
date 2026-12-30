@@ -183,9 +183,8 @@ test('names never run into each other or a neighbour: one without room is tucked
     node: makeChat(`p${i}`, `A chat with a rather long name ${i}`, i < 2 ? 'running' : 'done', 60 * i, { files }),
     ...(i < 2 ? {} : { pastKey: `k${i}` }),
   }));
-  const corner = { width: 188, height: 128 };
   for (const [w, h] of [[640, 700], [700, 900], [1220, 900], [1060, 640]]) {
-    const room = { left: 16, top: 52, right: 16, bottom: 140, corner };
+    const room = { left: 16, top: 52, right: 16, bottom: 140 };
     const { planets } = computeChatOrbitLayout('rat', chats, w, h, room);
     const named = planets.filter((p) => !p.labelTucked);
     for (const p of named) {

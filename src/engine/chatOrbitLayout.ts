@@ -85,8 +85,6 @@ export interface ChatOrbitRoom {
   top: number;
   right: number;
   bottom: number;
-  /** The box in the lower left corner, when there is one: no chat lies under it. */
-  corner?: { width: number; height: number };
 }
 
 const cleanTitle = (t: string): string => t.replace(/^\[[^\]]+\]\s+(?=\S)/, '').trim() || 'Untitled chat';
@@ -568,17 +566,6 @@ export function computeChatOrbitLayout(
     p.labelPlacement = next;
   };
 
-  const corner: Rect | null = room.corner
-    ? { left: 0, right: room.left + room.corner.width, top: H - room.bottom - room.corner.height, bottom: H }
-    : null;
-  const outOfCorner = (p: ChatPlanet) => {
-    if (!corner) return;
-    const label = planetLabelRect(p);
-    const body = planetBodyRect(p);
-    const all = { left: Math.min(label.left, body.left), right: 0, top: 0, bottom: Math.max(label.bottom, body.bottom) };
-    if (all.left < corner.right + 8 && all.bottom > corner.top - 8) p.y -= all.bottom - (corner.top - 8);
-  };
-
   for (let pass = 0; pass < 32; pass++) {
     for (const p of planets) syncMoonLabel(p);
     let movedAny = false;
@@ -626,7 +613,6 @@ export function computeChatOrbitLayout(
         }
       }
     }
-    planets.forEach(outOfCorner);
     if (!movedAny) break;
   }
   for (const p of planets) syncMoonLabel(p);

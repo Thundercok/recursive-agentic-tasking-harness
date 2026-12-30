@@ -1,44 +1,10 @@
 /**
  * Pure bridge helpers connecting ChatOrbitView planets to HexMap territories and files.
  * - Maps a chat's touched file paths onto the project's RepoGraph parts (territories).
- * - Builds compact mini-map polygon geometry mirroring HexMap's real root layout.
  * - Computes clickable mini-hex moon items for the hovered/selected chat planet.
  */
-import {
-  ROOT,
-  around,
-  buildHexTree,
-  landOf,
-  layLevel,
-  type HexBox,
-  type RepoGraphPayload,
-} from './hexMap';
+import type { RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
-
-export interface MiniMapTerritory {
-  /** Part id (e.g. `rat`, `tests`) or `root` for root-level files. */
-  partId: string;
-  /** HexNode id (e.g. `part:rat`). */
-  nodeId: string;
-  label: string;
-  about: string;
-  fileCount: number;
-  /** Warmth 0..1 derived from latest edit timestamp. */
-  warmth: number;
-  /** Closed SVG polygon path in mini-map pixel coordinates. */
-  polygonPath: string;
-  /** Center of the territory in mini-map pixel coordinates. */
-  cx: number;
-  cy: number;
-  /** Mini hex radius proportional to territory footprint. */
-  dotR: number;
-}
-
-export interface MiniMapLayout {
-  width: number;
-  height: number;
-  territories: MiniMapTerritory[];
-}
 
 export interface ChatFileMoon {
   id: string;
@@ -170,84 +136,4 @@ export function buildChatFileMoons(
     if (out.length >= maxMoons) break;
   }
   return out;
-}
-
-/**
- * Mirrors HexMap's real root-level territory layout into a compact corner mini-map (`~180×112`).
- * Each territory keeps its real proportional honeycomb silhouette from `landOf(layLevel(tree, ROOT))`.
- */
-export function buildCornerMiniMapLayout(
-  graph: RepoGraphPayload | null,
-  width = 180,
-  height = 84,
-  nowSec = Date.now() / 1000
-): MiniMapLayout {
-  if (!graph?.available || !graph.parts?.length) {
-    return { width, height, territories: [] };
-  }
-
-  // Build pure file/part tree (no chat clutter in the territory silhouette)
-  const tree = buildHexTree(graph, {}, [], {}, nowSec);
-  const boxes = layLevel(tree, ROOT);
-  const pieces = landOf(boxes);
-  const partPieces = pieces.filter((p) => p.box.node.kind === 'part' || p.box.node.kind === 'file');
-  if (partPieces.length === 0) {
-    return { width, height, territories: [] };
-  }
-
-  const allPts: Array<[number, number]> = [];
-  const hulls = partPieces.map((p) => {
-    const hull = around(p);
-    for (const pt of hull) allPts.push(pt);
-    if (hull.length === 0) {
-      const b: HexBox = p.box;
-      allPts.push([b.box.left, b.box.top], [b.box.left + b.box.width, b.box.top + b.box.height]);
-    }
-    return { piece: p, hull };
-  });
-
-  const minX = Math.min(...allPts.map((pt) => pt[0]));
-  const maxX = Math.max(...allPts.map((pt) => pt[0]));
-  const minY = Math.min(...allPts.map((pt) => pt[1]));
-  const maxY = Math.max(...allPts.map((pt) => pt[1]));
-  const spanX = Math.max(1, maxX - minX);
-  const spanY = Math.max(1, maxY - minY);
-  const padX = 12;
-  const padY = 10;
-  const scale = Math.min((width - padX * 2) / spanX, (height - padY * 2) / spanY);
-  const offsetX = width / 2 - ((minX + maxX) / 2) * scale;
-  const offsetY = height / 2 - ((minY + maxY) / 2) * scale;
-
-  const project = ([x, y]: [number, number]): [number, number] => [x * scale + offsetX, y * scale + offsetY];
-
-  const fileCountByPartId = new Map<string, number>();
-  for (const p of graph.parts) {
-    if (p.id) fileCountByPartId.set(p.id, Math.max(p.fileCount, p.files.length));
-  }
-
-  const territories: MiniMapTerritory[] = hulls.map(({ piece, hull }) => {
-    const node = piece.box.node;
-    const partId = node.id.startsWith('part:') ? node.id.slice('part:'.length) : node.id;
-    const pts = hull.map(project);
-    const polygonPath =
-      pts.length >= 3
-        ? `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`
-        : '';
-    const [cx, cy] = project([piece.box.x, piece.box.y]);
-    const fileCount = fileCountByPartId.get(partId) ?? Math.max(1, node.inside);
-    return {
-      partId,
-      nodeId: node.id,
-      label: node.label,
-      about: node.about,
-      fileCount,
-      warmth: warmthFromTimestamp(node.at, nowSec),
-      polygonPath,
-      cx,
-      cy,
-      dotR: Math.min(7, Math.max(3, 2.4 + Math.sqrt(fileCount) * 0.95)),
-    };
-  });
-
-  return { width, height, territories };
 }

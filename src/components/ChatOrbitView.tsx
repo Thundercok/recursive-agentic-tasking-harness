@@ -18,15 +18,12 @@ import {
   type ChatOrbitInput,
   type ChatPlanet,
 } from '../engine/chatOrbitLayout';
-import {
-  buildChatFileMoons,
-  buildCornerMiniMapLayout,
-  resolveChatTerritoryIds,
-} from '../engine/chatTerritoryBridge';
+import { buildChatFileMoons, resolveChatTerritoryIds } from '../engine/chatTerritoryBridge';
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
 import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
+import { SunFiles } from './SunFiles';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface ChatOrbitViewProps {
@@ -83,9 +80,6 @@ const RING_STEP_STROKE: Record<RingStepState, string> = {
   attn: 'var(--accent)',
 };
 
-const MINI_MAP_W = 188;
-const MINI_MAP_H = 114;
-
 const RING_LABEL: Record<'active' | 'recent' | 'earlier', string> = {
   active: 'ACTIVE',
   recent: 'RECENT',
@@ -134,7 +128,6 @@ export function ChatOrbitView({
   const leaveTimerRef = useRef<number | null>(null);
   const [size, setSize] = useState({ width: 1200, height: 740 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [hoveredMiniPartId, setHoveredMiniPartId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChatFilter>('all');
 
   const graph = useProjectRepoGraph({
@@ -200,17 +193,10 @@ export function ChatOrbitView({
     return { total: chats.length, active, done };
   }, [chats]);
 
-  const miniMap = useMemo(() => buildCornerMiniMapLayout(graph, 188, 86), [graph]);
-  // On a narrow screen it would lie on the chats, and the Files button is right above
-  const showMiniMap = size.width >= 768 && miniMap.territories.length > 0;
-
   const layout = useMemo(
     () =>
-      computeChatOrbitLayout(project, filteredChats, size.width, size.height, {
-        ...room,
-        corner: showMiniMap ? { width: MINI_MAP_W, height: MINI_MAP_H + 14 } : undefined,
-      }),
-    [filteredChats, project, room, showMiniMap, size.height, size.width]
+      computeChatOrbitLayout(project, filteredChats, size.width, size.height, room),
+    [filteredChats, project, room, size.height, size.width]
   );
 
   const { core } = layout;
@@ -218,14 +204,33 @@ export function ChatOrbitView({
   const titleLineH = 29;
   const titleY = core.cy - (core.titleLines.length * titleLineH) / 2 - 14;
 
+  // The files on the sun lie around its words, below the switch and above the filter
+  const { cx: sunX, cy: sunY, r: sunR } = core;
+  const wide = Math.max(...core.titleLines.map((l) => l.length * 11.5), ...core.statsLines.map((l) => l.length * 6.4));
+  const wordsEnd = titleY + core.titleLines.length * titleLineH + 10 + (core.statsLines.length - 1) * 16;
+  const sunPlaces = useMemo(
+    () => ({
+      sun: { cx: sunX, cy: sunY, r: sunR },
+      view: { left: 0, top: 0, right: layout.width, bottom: layout.height },
+      use: { left: 0, top: room.top + 26, right: layout.width - 20, bottom: layout.height - room.bottom - 66 },
+      words: { left: textX - wide - 8, top: titleY - 42, right: layout.width, bottom: wordsEnd + 10 },
+    }),
+    [layout.height, layout.width, room.bottom, room.top, sunR, sunX, sunY, textX, titleY, wide, wordsEnd]
+  );
+
   const hovered = hoveredId ? layout.planets.find((p) => p.node.id === hoveredId) ?? null : null;
   const pickedPlanet = pickedChatId ? layout.planets.find((p) => p.node.id === pickedChatId) ?? null : null;
   const activePlanet = hovered ?? pickedPlanet;
 
-  const activeTerritoryIds = useMemo(() => {
-    if (!activePlanet) return new Set<string>();
-    return new Set(resolveChatTerritoryIds(activePlanet.node, graph));
-  }, [activePlanet, graph]);
+  // What lights up: the files of the chat one points at, else of those at work, else, dimly, of the last one that changed any
+  const sunLight = useMemo(() => {
+    const filesOf = (list: ReadonlyArray<{ node: WorkNode }>) => list.flatMap(({ node }) => node.files.map((f) => f.path));
+    if (activePlanet) return { files: filesOf([activePlanet]), bright: true };
+    const working = filesOf(chats.filter(({ node }) => node.status === 'running'));
+    if (working.length > 0) return { files: working, bright: true };
+    const last = chats.filter(({ node }) => node.files.length > 0).sort((a, b) => a.node.updatedMinutesAgo - b.node.updatedMinutesAgo);
+    return { files: filesOf(last.slice(0, 1)), bright: false };
+  }, [activePlanet, chats]);
 
   const activeFileMoons = useMemo(() => {
     if (!activePlanet) return [];
@@ -242,15 +247,6 @@ export function ChatOrbitView({
     }
     return s;
   }, [hoveredId, layout.links]);
-
-  const hoveredMiniTerritory = hoveredMiniPartId
-    ? miniMap.territories.find((t) => t.partId === hoveredMiniPartId) ?? null
-    : null;
-
-  const activeTerritoryNames = useMemo(() => {
-    if (activeTerritoryIds.size === 0) return [];
-    return miniMap.territories.filter((t) => activeTerritoryIds.has(t.partId)).map((t) => t.label);
-  }, [activeTerritoryIds, miniMap.territories]);
 
   return (
     <div ref={boxRef} className="cosmic-canvas absolute inset-0 z-10 overflow-hidden select-none" data-testid="chat-orbit-view">
@@ -311,6 +307,7 @@ export function ChatOrbitView({
         <g>
           <circle cx={core.cx} cy={core.cy} r={core.r * 1.44} fill="url(#cos-halo-warm)" opacity=".42" aria-hidden="true" />
           <circle cx={core.cx} cy={core.cy} r={core.r} fill="url(#cos-sun)" />
+          <SunFiles {...sunPlaces} graph={graph} files={sunLight.files} bright={sunLight.bright} onOpenFile={onOpenFile} onOpenPart={(id) => (id && onOpenTerritory ? onOpenTerritory(id) : onOpenFiles?.())} />
           <text x={textX} y={titleY - 26} className="orbit-sun-back">
             CHATS
           </text>
@@ -695,92 +692,6 @@ export function ChatOrbitView({
         </div>
       )}
 
-      {/* Compact Live Corner Mini-Map (~188x114px, bottom-left) mirroring HexMap's real territories with hover/active labels */}
-      {showMiniMap && (
-        <div
-          data-testid="chat-orbit-minimap"
-          style={{ left: room.left, bottom: room.bottom + 14, width: MINI_MAP_W, height: MINI_MAP_H }}
-          className="absolute z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/88 shadow-xl backdrop-blur-md"
-        >
-          <div className="flex h-[26px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/70 px-2.5">
-            <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">Files</span>
-            <span
-              className={`truncate font-mono text-[11px] tabular-nums ${
-                hoveredMiniTerritory || activeTerritoryNames.length > 0 ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              {hoveredMiniTerritory
-                ? `${hoveredMiniTerritory.label} · ${hoveredMiniTerritory.fileCount}`
-                : activeTerritoryNames.length > 0
-                  ? activeTerritoryNames.slice(0, 2).join(', ')
-                  : `${miniMap.territories.length} areas`}
-            </span>
-          </div>
-          <svg
-            width={188}
-            height={86}
-            viewBox={`0 0 ${miniMap.width} ${miniMap.height}`}
-            className="block h-[86px] w-[188px]"
-            role="group"
-            aria-label={`Files mini-map for ${project}`}
-          >
-            {miniMap.territories.map((t) => {
-              const isHit = activeTerritoryIds.has(t.partId);
-              const isHover = hoveredMiniPartId === t.partId;
-              const showLabel = isHit || isHover || miniMap.territories.length <= 5;
-              return (
-                <g
-                  key={t.partId}
-                  role="button"
-                  tabIndex={0}
-                  data-testid={`orbit-minimap-part-${t.partId}`}
-                  data-highlighted={isHit ? 'true' : 'false'}
-                  aria-label={`Jump to ${t.label} (${t.fileCount} files) in Files map`}
-                  onMouseEnter={() => setHoveredMiniPartId(t.partId)}
-                  onMouseLeave={() => setHoveredMiniPartId((cur) => (cur === t.partId ? null : cur))}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onOpenTerritory) onOpenTerritory(t.partId);
-                    else onOpenFiles?.();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      if (onOpenTerritory) onOpenTerritory(t.partId);
-                      else onOpenFiles?.();
-                    }
-                  }}
-                >
-                  <path
-                    d={t.polygonPath}
-                    className={`orbit-minimap-poly${isHover ? ' is-hover' : isHit ? ' is-hit' : ''}`}
-                  />
-                  <circle
-                    cx={t.cx}
-                    cy={t.cy - (showLabel ? 4 : 0)}
-                    r={t.dotR}
-                    fill={isHit || isHover ? 'var(--accent)' : 'var(--ink-secondary)'}
-                    fillOpacity={isHit || isHover ? 0.95 : 0.34 + t.warmth * 0.42}
-                    pointerEvents="none"
-                  />
-                  {showLabel && (
-                    <text
-                      x={t.cx}
-                      y={t.cy + t.dotR + 7}
-                      className={`orbit-minimap-label${isHit || isHover ? ' is-lit' : ''}`}
-                    >
-                      {truncateLabel(t.label, 8)}
-                    </text>
-                  )}
-                  <title>{`${t.label} (${t.fileCount} files) · Click to open in Files`}</title>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      )}
-
       {/* Calm bottom-right filter controls */}
       {totalCounts.total > 0 && (
         <div
@@ -828,8 +739,9 @@ export function ChatOrbitView({
         const parentPlanet = hovered.parentChatId
           ? layout.planets.find((p) => p.node.id === hovered.parentChatId) ?? null
           : null;
-        const placeLeft = hovered.x > layout.width - 390;
         const cardW = 292;
+        // Not over the sun, where the files of this chat light up now, if there is room on the other side
+        const placeLeft = hovered.x > layout.width - 390 || (hovered.x + hovered.ringExtentX + 18 + cardW > core.edgeX && hovered.x - hovered.ringExtentX - cardW - 18 >= room.left + 12);
         const cardLeft = placeLeft
           ? Math.max(room.left + 12, hovered.x - hovered.ringExtentX - cardW - 18)
           : Math.min(layout.width - cardW - room.right - 12, Math.max(room.left + 12, hovered.x + hovered.ringExtentX + 18));
