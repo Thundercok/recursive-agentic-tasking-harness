@@ -49,6 +49,12 @@ class WakeupState:
     conversation_ids: dict[str, str] | None = None
     model_efforts: dict[str, str] | None = None
     dismissed_topic_chats: list[str] | None = None
+    budget_usd: float | None = None  # the Web Desk's dollar cap on all turns; None = no cap (rat.budget_guard.usd_cap_reason)
+    budget_usd_since: str | None = None  # ISO time the cap was set: only runs logged from then on count against it
+
+
+def _usd(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
 @dataclass(frozen=True)
@@ -346,6 +352,8 @@ class WorkspaceStore(QuotaCache):
             conversation_ids={str(k): str(v) for k, v in cids.items()} if isinstance(cids, dict) else {},
             model_efforts={str(k): str(v) for k, v in me.items()} if isinstance(me, dict) else {},
             dismissed_topic_chats=[str(x) for x in data.get("dismissed_topic_chats")] if isinstance(data.get("dismissed_topic_chats"), list) else [],
+            budget_usd=_usd(data.get("budget_usd")),
+            budget_usd_since=str(data["budget_usd_since"]) if data.get("budget_usd_since") else None,
         )
 
     def get_chat_config(self, state: WakeupState, chat_id: str) -> dict[str, str | None]:
@@ -402,6 +410,8 @@ class WorkspaceStore(QuotaCache):
             "conversation_ids": state.conversation_ids or {},
             "model_efforts": state.model_efforts or {},
             "dismissed_topic_chats": (state.dismissed_topic_chats or [])[-500:],
+            "budget_usd": _usd(state.budget_usd),
+            "budget_usd_since": state.budget_usd_since or None,
         }
 
     def save_state(self, state: WakeupState) -> None:

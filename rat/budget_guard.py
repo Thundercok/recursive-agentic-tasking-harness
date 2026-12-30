@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -239,3 +240,70 @@ def evaluate_chat_budget(
         quota_note=quota_note,
         no_cheaper_lane=no_cheaper,
     )
+
+
+# ── The Web Desk's dollar cap (WakeupState.budget_usd) ───────────────────────────────────────────────────────────
+# One cap on every turn, set from the Desk's drawer or `/budget <usd>` there. It counts the run log's `cost_usd`
+# (every call: primary, escalation, check fix, /tree leaf; provider-billed, table and estimated costs alike, as the
+# drawer's cost line sums them) logged since the cap was set, not the whole log: a cap set today must not be spent
+# already by last month's runs. Calls of lanes with no price (agy, ollama) count 0.
+
+# (runlog path, since) -> (inode, bytes summed, dollars in them). Each turn reads only the rows added since the last sum.
+_USD: dict[tuple[str, str], tuple[int, int, float]] = {}
+
+
+def _at(ts: str) -> float | None:
+    from datetime import datetime, timezone
+
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def usd_spent_since(runlog: Path, since: str | None) -> float:
+    """Dollars of the run log's rows stamped at or after `since` (all rows when it is None or unreadable)."""
+    floor = _at(since) if since else None
+    key = (str(runlog), str(since or ""))
+    try:
+        with runlog.open("rb") as fh:
+            ino = os.fstat(fh.fileno()).st_ino
+            seen_ino, done, total = _USD.get(key, (ino, 0, 0.0))
+            size = fh.seek(0, 2)
+            if seen_ino != ino or size < done:  # `/cost backfill` rewrote it: sum it all again
+                done, total = 0, 0.0
+            fh.seek(done)
+            chunk = fh.read(size - done)
+    except OSError:
+        return 0.0
+    cut = chunk.rfind(b"\n") + 1  # a row still being written is read next time
+    for ln in chunk[:cut].splitlines():
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            continue
+        cost = row.get("cost_usd") if isinstance(row, dict) else None
+        if not isinstance(cost, (int, float)) or isinstance(cost, bool) or cost <= 0:
+            continue
+        if floor is not None:
+            at = _at(row.get("timestamp") or "")
+            if at is None or at < floor:
+                continue
+        total += float(cost)
+    _USD[key] = (ino, done + cut, total)
+    return total
+
+
+def usd_cap_reason(store, state) -> str:
+    """Why the dollar cap refuses another call, or "" when there is no cap or it is not reached."""
+    cap = getattr(state, "budget_usd", None)
+    if not isinstance(cap, (int, float)) or cap <= 0:
+        return ""
+    since = getattr(state, "budget_usd_since", None)
+    spent = usd_spent_since(store.cfg.runlog_file, since)
+    if spent < cap:
+        return ""
+    when = f" since {since[:16].replace('T', ' ')} UTC" if since else ""
+    return (f"spending cap reached (${spent:.2f} / ${cap:.2f}{when}) — raise it in the Desk's Controls drawer "
+            "or with `/budget <usd>` there, or clear it with `/budget 0`")

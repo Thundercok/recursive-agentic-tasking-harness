@@ -72,6 +72,8 @@ export interface CliExtraState {
   dietPaused?: boolean;
   assistMode?: boolean;
   budgetUsd?: number | null;
+  /** Dollars the run log counts against the cap since it was set; null with no cap. */
+  budgetSpentUsd?: number | null;
   checkCommand?: string;
   ladder?: string[];
   skills?: Array<{ name: string; description: string }>;
@@ -729,6 +731,12 @@ export function CliControlDrawer({
                   Save cap
                 </button>
               </div>
+              {extra?.budgetUsd != null && (
+                <p data-testid="cli-budget-spent" className="text-[11.5px] text-[var(--muted)]">
+                  ${(extra.budgetSpentUsd ?? 0).toFixed(2)} of ${extra.budgetUsd.toFixed(2)} spent since the cap was set; new
+                  turns are refused once it is reached.
+                </p>
+              )}
             </section>
           </>
         )}

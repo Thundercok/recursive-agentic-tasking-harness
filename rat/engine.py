@@ -19,7 +19,7 @@ from typing import Literal
 from rat import chat_name, envfile, handoff, jobs, probe, routing
 from rat.adapters import get_adapter
 from rat.adapters.base import Budget
-from rat.budget_guard import evaluate_chat_budget
+from rat.budget_guard import evaluate_chat_budget, usd_cap_reason
 from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
     assess_topic_shift,
@@ -362,9 +362,13 @@ class WakeupEngine:
         """Why a go-on order may not make another call now: the quota floor or the chat budget; "" when it may."""
         if why := quota_floor_reason(self, lane, model):
             return why
+        if bypass_budget:
+            return ""
+        if usd_cap_reason(self.store, self.store._read_state()):
+            return "the spending cap is reached"
         budget = evaluate_chat_budget(self.store, workdir, chat_id, engine=self, lane=lane, model=model)
         asks = budget.level == "exceeded" and budget.on_exceed == "ask"  # the shell would ask before the next message
-        return "the chat budget is used up" if (budget.blocked or asks) and not bypass_budget else ""
+        return "the chat budget is used up" if budget.blocked or asks else ""
 
     def _execute_chat_turn(
         self,
@@ -473,7 +477,7 @@ class WakeupEngine:
         """Budget check, model-ladder rung, correction learning and the lane choice: (decision, model, ladder_plan)."""
         bv = check_budget(
             self.store, workdir, chat_id, self, prompt, pinned_agent, model,
-            bypass_budget=bypass_budget, lean=lean, role=role,
+            bypass_budget=bypass_budget, lean=lean, role=role, state=state,
         )
         pinned_agent, downgraded = bv.pinned_agent, bv.downgraded
         if downgraded:

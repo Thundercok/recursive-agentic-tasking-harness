@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rat import model_ladder
 from rat.adapters.base import Budget
-from rat.budget_guard import BudgetExceededError, evaluate_chat_budget
+from rat.budget_guard import BudgetExceededError, evaluate_chat_budget, usd_cap_reason
 from rat.context_controller import turn_seconds
 from rat.outcomes import RouteDecision, TurnOutcome
 from rat.resource_policy import classify_task
@@ -22,11 +22,14 @@ class BudgetVerdict:
 
 def check_budget(
     store, workdir: Path, chat_id: str, engine, prompt: str, pinned_agent: str | None, model: str | None,
-    *, bypass_budget: bool, lean: bool, role: str,
+    *, bypass_budget: bool, lean: bool, role: str, state=None,
 ) -> BudgetVerdict:
-    """Refuse a primary turn once the chat budget is spent; in downgrade mode swap the pinned lane for a cheaper one."""
+    """Refuse a primary turn once the chat budget or the Desk's dollar cap (`state.budget_usd`) is spent; in downgrade
+    mode swap the pinned lane for a cheaper one."""
     if bypass_budget or lean or role != "primary":
         return BudgetVerdict(pinned_agent, False)
+    if state is not None and (why := usd_cap_reason(store, state)):
+        raise BudgetExceededError(why)
     b_eval = evaluate_chat_budget(
         store, workdir, chat_id, engine=engine, lane=pinned_agent, model=model,
         task_tier=classify_task(prompt).tier if prompt else "routine",
