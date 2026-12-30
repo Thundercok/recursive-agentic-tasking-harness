@@ -119,7 +119,7 @@ def open_in_projects(store: WorkspaceStore, folder: Path, parent_id: str, words:
     """(the projects a chat was opened in, {project left out: why})."""
     wanted, repos = _jobs(folder, words), projects_in(folder)
     with editing(store, folder) as links:
-        if len(subchat.ancestors(links, parent_id)) + 1 >= MAX_LEVELS:
+        if children.level(store, folder, parent_id, links) >= MAX_LEVELS:
             raise Refused(f"this chat is at the deepest level ({MAX_LEVELS})")
         tidy(links)
         family = family_of(links, parent_id)

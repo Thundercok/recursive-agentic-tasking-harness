@@ -433,3 +433,23 @@ def test_a_run_stopped_half_way_records_the_branches_it_kept_and_starts_no_more(
         across.run_in_projects(w.store, w.base, TOP, [FORMAT])
     assert set(w.links()) == {"alpha"}  # its branch is kept, so merge and tidy can find it
     assert git(w.repos["gamma"], "branch", "--format=%(refname:short)") == "main"  # never started
+
+
+def test_a_chat_in_a_project_copy_counts_its_level_from_the_projects_chat(w: World):
+    """The Projects chat is level 1 and its chat in a copy level 2: the copy's own links know only the copy, and counted
+    that chat as level 1, so a chain under it reached level 4 when the deepest is 3."""
+    w.open("alpha=big: big job")
+    cid, copy = w.links()["alpha"]["id"], Path(w.links()["alpha"]["in"])
+    (third,) = children.open_children(w.store, copy, cid, ["part: do a part"], owner=os.getpid())  # level 3
+    with pytest.raises(Refused, match="deepest level"):
+        children.open_children(w.store, copy, third, ["deeper: one more"], owner=os.getpid())  # would be level 4
+    assert children.level(w.store, copy, third) == children.MAX_LEVELS
+
+
+def test_a_chat_in_a_project_copy_shares_the_family_limit_of_the_request(w: World, monkeypatch):
+    monkeypatch.setattr(children, "MAX_FAMILY", 4)
+    w.open("alpha=a: job", "beta=b: job", "gamma=c: job")  # three chats of this request already
+    cid, copy = w.links()["alpha"]["id"], Path(w.links()["alpha"]["in"])
+    with pytest.raises(Refused, match="at most 4 chats"):
+        children.open_children(w.store, copy, cid, ["x: one", "y: two"], owner=os.getpid())
+    assert children.open_children(w.store, copy, cid, ["x: one"], owner=os.getpid())  # the fourth fits

@@ -82,6 +82,35 @@ def with_copies(store, project: Path) -> list[Path]:
     return [project, *(c for c in copies if c.is_dir())]
 
 
+def level(store, project: Path, chat_id: str, links: Links | None = None) -> int:
+    """How deep this chat is: 1 for the chat the user types in. A chat in a project's copy (rat.across) counts on from
+    the chat that opened it: the copy's own links start with it, and counted it as level 1."""
+    links = subchat.load_links(store, project) if links is None else links
+    depth, seen = 1, {str(project)}
+    while True:
+        depth += len(subchat.ancestors(links, chat_id))
+        chat_id = _top(links, chat_id)
+        above = str(links.get(chat_id, {}).get("above") or "")
+        if not above or above in seen:
+            return depth
+        seen.add(above)
+        links = subchat.load_links(store, Path(above))
+
+
+def family_size(store, project: Path, links: Links, family: str, seen: frozenset[str] = frozenset()) -> int:
+    """Chats opened for one request, also those in the copies of projects and what these opened, as `spent` counts
+    their tokens: a chat in a copy counted only its own folder."""
+    above = next((Path(link["above"]) for link in links.values() if link.get("above") and link.get("family") == family), None)
+    if above is not None and str(above) not in seen:
+        return family_size(store, above, subchat.load_links(store, above), family, seen | {str(project)})
+    total = 0
+    for cid in _family(links, family):
+        total += 1
+        if links[cid].get("in"):
+            total += len(_family(subchat.load_links(store, folder_of(project, links[cid])), family))
+    return total
+
+
 def goes_on(store, links: Links, chat_id: str) -> None:
     """A chat opened from Projects is woken by its own smaller chats: where it is written how it stands, it runs again."""
     if above := links.get(chat_id, {}).get("above"):
@@ -126,13 +155,13 @@ def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], ow
     if not tasks or not all(tasks):
         raise Refused("each job needs a description")
     with editing(store, project) as links:
-        if len(subchat.ancestors(links, parent_id)) + 1 >= MAX_LEVELS:
+        if level(store, project, parent_id, links) >= MAX_LEVELS:
             raise Refused(f"this chat is at the deepest level ({MAX_LEVELS})")
         family = family_of(links, parent_id)
         members = _family(links, family)
         if sum(links[c]["parent"] == parent_id for c in members) + len(tasks) > MAX_CHILDREN:
             raise Refused(f"a chat opens at most {MAX_CHILDREN} smaller ones")
-        if len(members) + len(tasks) > MAX_FAMILY:
+        if family_size(store, project, links, family) + len(tasks) > MAX_FAMILY:
             raise Refused(f"one request opens at most {MAX_FAMILY} chats")
         if spent(store, project, links, family) >= loop_token_budget():
             raise Refused(f"the shared cap of {loop_token_budget():,} tokens is used up")
@@ -274,7 +303,7 @@ def prompt_hint(store, project: Path, chat_id: str) -> str:
     """Tells the agent how to split its job; empty where nothing would run the children, and at the deepest level."""
     if jobs._chat.get() is None or not jobs.OWNER_PID:
         return ""
-    if len(subchat.ancestors(subchat.load_links(store, project), chat_id)) + 1 >= MAX_LEVELS:
+    if level(store, project, chat_id) >= MAX_LEVELS:
         return ""
     run = f"{shlex.quote(sys.executable)} -m rat.children open -- '<short name>: <job>' '<short name>: <job>'"
     return (
