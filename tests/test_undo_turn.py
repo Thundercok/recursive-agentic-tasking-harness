@@ -78,3 +78,13 @@ def test_what_python_leaves_behind_is_not_a_change(app):
     assert diff_between(app.folder, before, snapshot_tree(app.folder)) == ""
     (app.folder / "pkg" / "b.py").write_text("x\n")
     assert "b/pkg/b.py" in diff_between(app.folder, before, snapshot_tree(app.folder))
+
+
+def test_not_while_a_web_turn_holds_the_folder(app):
+    from rat.folder_lock import try_folder
+
+    with try_folder(app.store, app.folder) as free:
+        assert free
+        out = undo_turn.undo_last(app.store, "app", "c-1")
+    assert not out["ok"] and "still working" in out["message"]
+    assert (app.folder / "a.py").read_text() == "two\n"
