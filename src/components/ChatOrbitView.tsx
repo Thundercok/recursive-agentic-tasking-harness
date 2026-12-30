@@ -55,8 +55,6 @@ export interface ChatOrbitViewProps {
   onStopChat?: (node: WorkNode) => void;
   /** Opens shared-file conflict resolver / branch comparison for a colliding file. */
   onResolveConflict?: (filePath: string) => void;
-  /** True while dimmed behind an open split chat — hides floating chrome like the filter pill and mini-map. */
-  dimmed?: boolean;
 }
 
 type ChatFilter = 'all' | 'active' | 'done';
@@ -130,7 +128,6 @@ export function ChatOrbitView({
   onForkChat,
   onStopChat,
   onResolveConflict,
-  dimmed = false,
 }: ChatOrbitViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
@@ -204,7 +201,7 @@ export function ChatOrbitView({
 
   const miniMap = useMemo(() => buildCornerMiniMapLayout(graph, 188, 86), [graph]);
   // On a narrow screen it would lie on the chats, and the Files button is right above
-  const showMiniMap = !dimmed && size.width >= 768 && miniMap.territories.length > 0;
+  const showMiniMap = size.width >= 768 && miniMap.territories.length > 0;
 
   const layout = useMemo(
     () =>
@@ -230,9 +227,9 @@ export function ChatOrbitView({
   }, [activePlanet, graph]);
 
   const activeFileMoons = useMemo(() => {
-    if (!activePlanet || dimmed) return [];
+    if (!activePlanet) return [];
     return buildChatFileMoons(activePlanet.node, graph, 6);
-  }, [activePlanet, dimmed, graph]);
+  }, [activePlanet, graph]);
 
   const connected = useMemo(() => {
     const s = new Set<string>();
@@ -667,7 +664,7 @@ export function ChatOrbitView({
       </svg>
 
       {/* Shared-File Conflict Radar Banner (only when 2+ active chats edit the same file) */}
-      {!dimmed && layout.conflicts.length > 0 && (
+      {layout.conflicts.length > 0 && (
         <div
           style={{ left: room.left, top: room.top + 8 }}
           data-testid="orbit-conflict-radar"
@@ -781,7 +778,7 @@ export function ChatOrbitView({
       )}
 
       {/* Calm bottom-right filter controls */}
-      {!dimmed && totalCounts.total > 0 && (
+      {totalCounts.total > 0 && (
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
           className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/82 p-0.5 text-[11px] backdrop-blur-md"
@@ -823,7 +820,7 @@ export function ChatOrbitView({
       )}
 
       {/* Interactive Harness Popover (pointer-events-auto with 180ms grace delay!) */}
-      {!dimmed && !menuOpen && hovered && (() => {
+      {!menuOpen && hovered && (() => {
         const parentPlanet = hovered.parentChatId
           ? layout.planets.find((p) => p.node.id === hovered.parentChatId) ?? null
           : null;

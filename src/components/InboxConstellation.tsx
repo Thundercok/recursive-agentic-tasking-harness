@@ -10,8 +10,6 @@ export interface InboxConstellationProps {
   room: { left: number; top: number; right: number; bottom: number };
   onOpenChat: (chatId: string, pastKey?: string) => void;
   onPreviewArtifact?: (filePath: string, chatId: string, diffText?: string) => void;
-  /** True while dimmed behind an open split chat — hides floating chrome like the filter pill. */
-  dimmed?: boolean;
 }
 
 type SkyFilter = 'all' | 'constellations' | 'docx' | 'diff' | 'active';
@@ -73,7 +71,6 @@ export function InboxConstellation({
   room,
   onOpenChat,
   onPreviewArtifact,
-  dimmed = false,
 }: InboxConstellationProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1200, height: 740 });
@@ -376,7 +373,7 @@ export function InboxConstellation({
       </header>
 
       {/* Bottom-right artifact & status filter pill */}
-      {!dimmed && filterCounts.total > 0 ? (
+      {filterCounts.total > 0 ? (
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
           data-testid="inbox-filter-bar"

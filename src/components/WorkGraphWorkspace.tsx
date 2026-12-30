@@ -201,6 +201,7 @@ import { UniverseView } from './UniverseView';
 import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
+import { CosmicStarfield } from './CosmicDefs';
 import { GithubMetaMap } from './GithubMetaMap';
 import { chatNames, isUntangleChat, untangleDraft, untangleTitle } from '../engine/untangle';
 import { openGraphActions, parseGraphChatActions, summarizeGraphAction, withoutGraphBlocks, type GraphChatAction } from '../engine/graphChatActions';
@@ -3431,8 +3432,10 @@ export function WorkGraphWorkspace({
   const inboxSkyOn = activeRepo.repoId === '_inbox' && graphView !== 'cards' && !showPicker && !zoomRootId;
   const showInboxSky = inboxSkyOn && !inspectedNode && !inspectedShelvedItem;
   const cosmicSplitChat = Boolean(inspectedNode) && (mapOn || inboxSkyOn);
+  /** Behind an open chat only the stars stay: half a planet or a cut name beside the text reads as a fault. */
+  const starsOnly = (mapOn || inboxSkyOn) && !showMap && !showInboxSky;
   /** The steps as cards; under the map they would be a second copy of every chat that only a screen reader finds. */
-  const cardsShown = !showMap && !showInboxSky && !cosmicSplitChat;
+  const cardsShown = !mapOn && !inboxSkyOn;
   const handleMapFocus = (n: HexNode) => {
     setMapPlace(n);
     setSelectedDomainId(null);
@@ -5945,7 +5948,7 @@ export function WorkGraphWorkspace({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
-              inspectedNode || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
+              inspectedNode || inspectedShelvedItem || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
             }`}
           >
             <button
@@ -6028,20 +6031,13 @@ export function WorkGraphWorkspace({
           {mapOn && (
             <div
               onPointerDown={showMap ? (e) => e.stopPropagation() : undefined}
-              className={
-                showMap
-                  ? 'cursor-default'
-                  : cosmicSplitChat
-                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
-                    : 'hidden'
-              }
+              className={showMap ? 'cursor-default' : 'invisible'} // not display: none, the panel beside the chat draws with its colours
             >
               {activeRepo.repoId === 'Github' ? (
                 <ErrorBoundary compact scopeLabel="Projects">
                   <UniverseView
                     root={chatTree.root}
                     room={mapRoom}
-                    dimmed={cosmicSplitChat}
                     onEnter={(item) => handleSelectRepo(item.repoId)}
                     onOpenChat={openTreeItem}
                     onMenu={openTreeMenu}
@@ -6089,7 +6085,6 @@ export function WorkGraphWorkspace({
                     pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
                     liveAvailable={effectiveLive}
                     room={mapRoom}
-                    dimmed={cosmicSplitChat}
                     onOpenChat={(chatId, pastKey) => {
                       if (pastKey) return openPastChat(pastKey);
                       setSelectedIds([chatId]);
@@ -6148,20 +6143,13 @@ export function WorkGraphWorkspace({
           {inboxSkyOn && (
             <div
               onPointerDown={showInboxSky ? (e) => e.stopPropagation() : undefined}
-              className={
-                showInboxSky
-                  ? 'cursor-default'
-                  : cosmicSplitChat
-                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
-                    : 'hidden'
-              }
+              className={showInboxSky ? 'cursor-default' : 'invisible'}
             >
               <ErrorBoundary compact scopeLabel="Inbox Constellation">
                 <InboxConstellation
                   chats={mapChats}
                   pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
                   room={mapRoom}
-                  dimmed={cosmicSplitChat}
                   onOpenChat={(chatId, pastKey) => {
                     if (pastKey) return openPastChat(pastKey);
                     setSelectedIds([chatId]);
@@ -6176,6 +6164,14 @@ export function WorkGraphWorkspace({
                   }
                 />
               </ErrorBoundary>
+            </div>
+          )}
+
+          {starsOnly && (
+            <div className="cosmic-canvas pointer-events-none absolute inset-0 z-10" data-testid="chat-stars" aria-hidden="true">
+              <svg width={canvasSize.width} height={canvasSize.height}>
+                <CosmicStarfield width={canvasSize.width} height={canvasSize.height} />
+              </svg>
             </div>
           )}
 
