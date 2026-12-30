@@ -22,13 +22,46 @@ const MAX_PREVIEW_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_BYTES = 512 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-const BLOCKED_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.npmrc']);
-const BLOCKED_BASENAMES = new Set(['.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519']);
+// .git holds remote URLs with tokens in its config; .docker/config.json holds registry logins.
+const BLOCKED_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.npmrc', '.git', '.docker', '.kube']);
+const BLOCKED_BASENAMES = new Set([
+  '.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', '.netrc', '.pypirc',
+  '.git-credentials', 'credentials.json',
+]);
+const BLOCKED_EXTENSIONS = new Set(['.pem', '.p12', '.pfx']); // not .key: that is a Keynote deck too
 
 /** Keys and passwords are not shown, not even from a folder that may be read. */
 function isSecretPath(file: string): boolean {
   const name = path.basename(file).toLowerCase();
-  return BLOCKED_BASENAMES.has(name) || name.startsWith('.env.') || file.split(path.sep).some((part) => BLOCKED_SEGMENTS.has(part.toLowerCase()));
+  return (
+    BLOCKED_BASENAMES.has(name) ||
+    name.startsWith('.env.') ||
+    name.startsWith('service-account') ||
+    BLOCKED_EXTENSIONS.has(path.extname(name)) ||
+    file.split(path.sep).some((part) => BLOCKED_SEGMENTS.has(part.toLowerCase()))
+  );
+}
+
+/** What a failed step says to the page: never the command line of a helper program (it holds the whole script). */
+function shortError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const { cmd, code } = err as Error & { cmd?: unknown; code?: unknown };
+  if (cmd !== undefined) return code !== undefined ? `${fallback} (exit ${String(code)})` : fallback;
+  return err.message.split('\n')[0].slice(0, 300) || fallback;
+}
+
+/** The names RAT knows a project by that are not under a projects folder: the ones added by path (state.recent_projects). */
+function knownProjectPaths(env: NodeJS.ProcessEnv): string[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(ratStateDir(env), 'wakeup_state.json'), 'utf8')) as {
+      last_project?: unknown;
+      recent_projects?: unknown;
+    };
+    const listed = [raw.last_project, ...(Array.isArray(raw.recent_projects) ? raw.recent_projects : [])];
+    return listed.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p));
+  } catch {
+    return [];
+  }
 }
 
 export interface PathGuardResult {
@@ -42,14 +75,21 @@ export interface PathGuardError {
   error: string;
 }
 
-/** The folder of a project by its name, where RAT looks for projects; `_inbox` is the one of chats without a project. */
-function projectFolder(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (!/^[\w][\w. -]*$/.test(name) || name.includes('..')) return undefined;
+/**
+ * The folder of a project by its name, where RAT looks for projects (rat.board.find_project): the projects folders, then
+ * the folders added by path. `_inbox` is the one of chats without a project.
+ */
+export function projectFolder(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!/^[\p{L}\p{N}_][\p{L}\p{N}_. +-]*$/u.test(name) || name.includes('..')) return undefined;
   if (name === '_inbox') return path.join(os.homedir(), 'github', '_inbox'); // rat.board.INBOX_DIR
-  const bases = env.RAT_PROJECTS_DIR
-    ? env.RAT_PROJECTS_DIR.split(path.delimiter)
+  const dirs = env.RAT_PROJECTS_DIR || env.WAKEUP_PROJECTS_DIR;
+  const bases = dirs
+    ? dirs.split(path.delimiter).filter((b) => b.trim())
     : [path.join(os.homedir(), 'Documents', 'Github'), path.join(os.homedir(), 'Projects')];
-  return bases.map((b) => path.join(b, name)).find((p) => fs.existsSync(p));
+  const inBase = bases.map((b) => path.join(b, name)).find((p) => fs.existsSync(p));
+  if (inBase) return inBase;
+  const wanted = name.toLowerCase();
+  return knownProjectPaths(env).find((p) => path.basename(p).toLowerCase() === wanted && fs.existsSync(p));
 }
 
 /**
@@ -85,7 +125,8 @@ export function defaultAllowedArtifactRoots(project = ''): string[] {
  */
 export function resolveAllowedArtifactPath(
   rawPath: string,
-  allowedRoots: readonly string[] = defaultAllowedArtifactRoots()
+  allowedRoots: readonly string[] = defaultAllowedArtifactRoots(),
+  relativeOk = true
 ): PathGuardResult | PathGuardError {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
     return { ok: false, status: 400, error: 'Missing file path.' };
@@ -111,7 +152,11 @@ export function resolveAllowedArtifactPath(
     return { ok: false, status: 403, error: 'No allowed workspace roots configured.' };
   }
 
-  // Relative paths resolve strictly inside ROOT_DIR (first allowed root)
+  if (!relativeOk && !path.isAbsolute(trimmed)) {
+    return { ok: false, status: 404, error: 'RAT does not know the folder of this project, so a relative path has no start.' };
+  }
+
+  // Relative paths resolve strictly inside the first allowed root (the project's folder, else this app's)
   const candidate = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
     : path.resolve(normalizedRoots[0], trimmed);
@@ -291,7 +336,7 @@ async function extractDocxFromDisk(resolvedPath: string): Promise<{
       texts,
     };
   }
-  const { stdout } = await execFileAsync('python3', ['-c', DOCX_EXTRACT_PY, resolvedPath], {
+  const { stdout } = await execFileAsync('python3', ['-I', '-c', DOCX_EXTRACT_PY, resolvedPath], {
     timeout: 12_000,
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -335,11 +380,14 @@ export function registerArtifactRoutes(
 ): void {
   const getRoots = (project: unknown) =>
     allowedRootsOverride ?? defaultAllowedArtifactRoots(typeof project === 'string' ? project : '');
+  // A path relative to a project RAT cannot find must not open the file of that name in this app's own folder.
+  const relativeOk = (project: unknown) =>
+    allowedRootsOverride !== undefined || typeof project !== 'string' || !project.trim() || projectFolder(project.trim()) !== undefined;
 
   app.get('/api/rat/preview', async (req: Request, res: Response) => {
     const rawPath = String(req.query.path ?? '');
-    const pageNum = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
-    const guard = resolveAllowedArtifactPath(rawPath, getRoots(req.query.project));
+    const pageNum = Math.min(100_000, Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1));
+    const guard = resolveAllowedArtifactPath(rawPath, getRoots(req.query.project), relativeOk(req.query.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;
@@ -399,7 +447,7 @@ export function registerArtifactRoutes(
       }
 
       if (ext === 'pdf') {
-        const { stdout } = await execFileAsync('python3', ['-c', PDF_PREVIEW_PY, resolvedPath, String(pageNum)], {
+        const { stdout } = await execFileAsync('python3', ['-I', '-c', PDF_PREVIEW_PY, resolvedPath, String(pageNum)], {
           timeout: 12_000,
           maxBuffer: 12 * 1024 * 1024,
         });
@@ -507,7 +555,7 @@ export function registerArtifactRoutes(
     } catch (err) {
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Preview failed.',
+        error: shortError(err, 'Preview failed.'),
       });
     }
   });
@@ -516,9 +564,10 @@ export function registerArtifactRoutes(
   // when none of them is its source.
   app.get('/api/rat/docx-integrity', async (req: Request, res: Response) => {
     const roots = getRoots(req.query.project);
-    const output = resolveAllowedArtifactPath(String(req.query.output ?? ''), roots);
+    const rel = relativeOk(req.query.project);
+    const output = resolveAllowedArtifactPath(String(req.query.output ?? ''), roots, rel);
     const asked = ([] as unknown[]).concat(req.query.input ?? []).slice(0, 6);
-    const inputs = asked.map((p) => resolveAllowedArtifactPath(String(p), roots));
+    const inputs = asked.map((p) => resolveAllowedArtifactPath(String(p), roots, rel));
     const refused = [output, ...inputs].find((g) => !g.ok);
     if (inputs.length === 0 || (refused && !refused.ok)) {
       res
@@ -550,12 +599,12 @@ export function registerArtifactRoutes(
       const isSource = best.totalBodyParagraphs > 0 && best.unchangedParagraphPct >= 40;
       res.json({ ok: true, report: isSource ? best : null });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'The documents could not be compared.' });
+      res.status(500).json({ ok: false, error: shortError(err, 'The documents could not be compared.') });
     }
   });
 
   app.get('/api/rat/download', (req: Request, res: Response) => {
-    const guard = resolveAllowedArtifactPath(String(req.query.path ?? ''), getRoots(req.query.project));
+    const guard = resolveAllowedArtifactPath(String(req.query.path ?? ''), getRoots(req.query.project), relativeOk(req.query.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;
@@ -571,12 +620,12 @@ export function registerArtifactRoutes(
     }
     res.setHeader('Content-Disposition', attachmentHeader(path.basename(guard.resolvedPath)));
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(guard.resolvedPath);
+    res.sendFile(guard.resolvedPath, { dotfiles: 'allow' }); // the state folder is ~/.local/state: the guard decides, not send
   });
 
   app.post('/api/rat/reveal', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as { path?: unknown; project?: unknown };
-    const guard = resolveAllowedArtifactPath(typeof body.path === 'string' ? body.path : '', getRoots(body.project));
+    const guard = resolveAllowedArtifactPath(typeof body.path === 'string' ? body.path : '', getRoots(body.project), relativeOk(body.project));
     if (!guard.ok) {
       res.status(guard.status).json({ ok: false, error: guard.error });
       return;
@@ -590,7 +639,7 @@ export function registerArtifactRoutes(
         await execFileAsync('open', ['-R', guard.resolvedPath], { timeout: 5_000 });
         res.json({ ok: true, supported: true, resolvedPath: guard.resolvedPath });
       } catch (err) {
-        res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Could not reveal file.' });
+        res.status(500).json({ ok: false, error: shortError(err, 'Could not reveal file.') });
       }
       return;
     }
