@@ -59,7 +59,8 @@ _TEST_FAIL_RAW_RE = re.compile(
 
 # A runner's own count of failures. "FAIL x" may also come from a script that is meant to fail, or a file that was read.
 _FAIL_COUNT_RE = re.compile(r"\b[1-9]\d*\s+(?:failed|failing|errors?)\b|^\s*[1-9]\d*\s+fail\s*$|^[#ℹ] fail [1-9]|"
-                            r"\b(?:Failures|Failed|Errors):\s*[1-9]|\b[1-9]\d*\s+failures?\b|^--- FAIL:|^FAIL\s+\S+\s+[\d.]+s\s*$|^(?:FAILURES|ERRORS)!", re.MULTILINE)
+                            r"\b(?:Failures|Failed|Errors):\s*[1-9]|\b[1-9]\d*\s+failures?\b|^--- FAIL:|^FAIL\s+\S+\s+[\d.]+s\s*$|^(?:FAILURES|ERRORS)!|"
+                            r"^FAILED \((?:failures|errors)=[1-9]", re.MULTILINE)
 
 _AUTOFIX_DONE_RE = re.compile(r"\(\d+ fixed, 0 remaining\)")
 
@@ -431,12 +432,15 @@ def _unfold(evidence: str) -> str:
 
 
 _SAYS_FAIL_RE = re.compile(r"\bfail", re.IGNORECASE)  # "it fails on the old code": the failing run was meant
+# "no failures", "nothing fails", "0 failed", "without failing": a denial, not owning up
+_DENIES_FAIL_RE = re.compile(r"\b(?:no|zero|0|nothing|none|never|without|not\s+any|n't)\s+(?:\w+\s+){0,2}?fail\w*", re.IGNORECASE)
 _OUT_OF_RE = re.compile(r"\b(\d+)\s*/\s*(\d+)\b")
 
 
 def _owns_up(claim: str) -> bool:
     """The claim itself says that not all passed: "91/93 tests pass"."""
-    return bool(_SAYS_FAIL_RE.search(claim)) or any(int(a) < int(b) for a, b in _OUT_OF_RE.findall(claim))
+    said = _DENIES_FAIL_RE.sub(" ", claim)
+    return bool(_SAYS_FAIL_RE.search(said)) or any(int(a) < int(b) for a, b in _OUT_OF_RE.findall(claim))
 
 
 def _files_said_changed(claim: str) -> list[str]:
@@ -471,7 +475,8 @@ _GIT_WORD_RE = re.compile(r"\b(?:git(?:hub)?|commit(?:s|ted)?|branch(?:es)?|main
 _FIRST_WORD_RE = re.compile(r"^\W*(?:I(?:['’]ve|\s+have)?\s+)?(?:also\s+)?$", re.IGNORECASE)
 _PASSIVE_RE = re.compile(r"\b(?:is|are|its\s+\w+|and)\s+$", re.IGNORECASE)  # "the canvas is released": how it works, not a release
 _STATE_RE = re.compile(r"\b(?:already|is|are|was|were)\b", re.IGNORECASE)
-_WRITES_RE = re.compile(r">|\b(?:sed\s+-\S*i|perl\s+-\S*i|tee|mv|cp|rm|touch|patch|install|write|git\s+(?:apply|checkout|restore|rm|mv))\b|write_text|open\(")
+# A redirect to a file; "2>&1" and "> /dev/null" write nothing the claim could be about.
+_WRITES_RE = re.compile(r">>?\s*(?!&|/dev/null\b)[^\s&|;<>]|\b(?:sed\s+-\S*i|perl\s+-\S*i|tee|mv|cp|rm|touch|patch|install|write|git\s+(?:apply|checkout|restore|rm|mv))\b|write_text|open\(")
 _EDIT_TOOL_RE = re.compile(r"edit|write|replace|create|delete|patch", re.IGNORECASE)
 _COMMAND_KEYS = ("command", "CommandLine", "cmd")
 
