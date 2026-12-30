@@ -52,8 +52,8 @@ test('/trim and /undo drop the cached status, so the next read sees the write', 
   });
   let statusReads = 0;
   const fake = {
-    runRatCorePython: async (script: string) => {
-      if (script.includes('chat_health')) statusReads += 1;
+    runRatCorePython: async (script: string | { route: string }) => {
+      if (typeof script !== 'string' && script.route === 'status.get_rat_core_status') statusReads += 1;
       return { ok: true, data: { ok: true, available: true, runtimes: [], route: null, saved: 0, applied: false } };
     },
     runRatCorePythonStream: async () => ({ ok: true, data: { ok: true } }),
