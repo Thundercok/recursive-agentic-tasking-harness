@@ -168,7 +168,7 @@ import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { GraphMinimap } from './GraphMinimap';
-import { FileText } from 'lucide-react';
+import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
@@ -270,6 +270,8 @@ const READABLE_SCALE = 0.62;
 const GRAPH_VIEW_KEY = 'rat_graph_view';
 const SENT_FROM_KEY = 'rat_sent_from';
 const FLIPPED_ROWS_KEY = 'rat_tree_flipped';
+
+const SIDEBAR_KEY = 'rat-sidebar-collapsed-v1';
 
 function readLocal(key: string): string | null {
   try {
@@ -469,6 +471,9 @@ export function WorkGraphWorkspace({
   const [zoomRootId, setZoomRootId] = useState<string | null>(null);
   const [splitDrafts, setSplitDrafts] = useState<SubtaskDraft[] | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readLocal(SIDEBAR_KEY) === '1');
+  const toggleSidebar = useCallback(() => setSidebarCollapsed((prev) => !prev), []);
+  useEffect(() => writeLocal(SIDEBAR_KEY, sidebarCollapsed ? '1' : '0'), [sidebarCollapsed]);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -1996,6 +2001,12 @@ export function WorkGraphWorkspace({
       if (shortcut === 'quick_jump') {
         e.preventDefault();
         setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
         return;
       }
 
@@ -5315,8 +5326,8 @@ export function WorkGraphWorkspace({
       aria-label="Work Graph repositories"
       className="relative flex h-full w-[220px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink)] select-none"
     >
-      <div className="flex items-baseline justify-between px-3.5 pt-4 pb-2">
-        <span className="font-editorial text-[15.5px] font-medium tracking-[-0.01em] text-[var(--ink)]">
+      <div className="flex items-center gap-1.5 px-3.5 pt-4 pb-2">
+        <span className="mr-auto font-editorial text-[15.5px] font-medium tracking-[-0.01em] text-[var(--ink)]">
           Work Graph
         </span>
         {workspace.source === 'sample' && (
@@ -5332,6 +5343,16 @@ export function WorkGraphWorkspace({
             <span className="text-[11px] text-[var(--muted)]">Sample</span>
           )
         )}
+        <button
+          type="button"
+          data-testid="sidebar-collapse-btn"
+          onClick={toggleSidebar}
+          title="Hide the sidebar (⌘B)"
+          aria-label="Hide the sidebar"
+          className="hidden h-6 w-6 items-center justify-center rounded-[5px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] md:flex cursor-pointer"
+        >
+          <PanelLeftClose className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Cross-repo quick search (/switch · ⌘K) */}
@@ -5804,8 +5825,8 @@ export function WorkGraphWorkspace({
         isResizingSplit ? 'select-none cursor-col-resize' : ''
       }`}
     >
-      {/* Desktop Single Left Rail (stays visible for spatial calm) */}
-      <div className="hidden h-full md:flex">{renderLeftRail()}</div>
+      {/* Desktop Single Left Rail: stays until one hides it (⌘B), to give the map or a chat the whole window */}
+      {!sidebarCollapsed && <div className="hidden h-full md:flex">{renderLeftRail()}</div>}
 
       {/* Mobile Slide-Over Rail (< 768px) */}
       {mobileRailOpen && (
@@ -5919,10 +5940,24 @@ export function WorkGraphWorkspace({
           }}
           className="relative h-full w-full flex-1 overflow-hidden bg-[var(--bg)] cursor-grab active:cursor-grabbing"
         >
+          {sidebarCollapsed && (
+            <button
+              type="button"
+              data-testid="sidebar-expand-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={toggleSidebar}
+              title="Show the sidebar (⌘B)"
+              aria-label="Show the sidebar"
+              className="absolute top-3.5 left-4 z-40 hidden h-7 w-7 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] md:flex cursor-pointer"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           {/* Quiet Top-Left Canvas Breadcrumb (Project / Recursive Task / Sub-task) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
+            className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${sidebarCollapsed ? 'md:ml-9' : ''} ${
               inspectedNode || inspectedShelvedItem || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
             }`}
           >
