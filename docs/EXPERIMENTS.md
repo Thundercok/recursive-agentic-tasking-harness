@@ -124,3 +124,23 @@ From `tools/scoreboard.py` on `main` before the overhaul; use numbers cover the 
 | RAT's own time before the agent, p90 | not logged | under 300 ms |
 
 Runs per day hides a drop: 366 on 22 December, then 9 and 8.
+
+## Smart and cheap (2026-12-30)
+
+Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `tools/turn_waste.py`; one row of the run log is one agent call.
+
+**Baseline**, before any change:
+
+| Number | Whole log (3 to 30 December) | Since 23 December | Live log only |
+|:---|---:|---:|---:|
+| `turns` (calls) | 3,338 | 91 | 14 |
+| `cap_stops` | 19 | 19 | 3 |
+| `cap_again` (cut again right after) | 8 | 8 | 2 |
+| `unpriced_claude` | 253 | 17 | 1 |
+| `priced_usd` | 189.80 | 4.93 | 0.40 |
+| `estimated_usd` | 0 | 0 | 0 |
+
+- The caps are from 23 December, so the middle column is the one to compare with: 21% of the calls were cut.
+- "Whole log" is the kept log and the live log together. The live log started empty on 29 December: subtract its column from a later count of it.
+- All 17 calls without a price in the middle column were stopped by RAT. The older ones have no token split, so nothing can be estimated for them.
+- Median tokens of a routine call since 23 December: 36,356 (40 calls); on the Claude lane 41,450 (32 calls).
