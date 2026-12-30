@@ -42,6 +42,7 @@ from rat.prompting import (
     DEFAULT_REPLY_STYLE,
     build_contextual_prompt,
     frame_prompt,
+    look_first_hint,
     missed_turns_prompt,
 )
 from rat.skills import format_skills_block, match_skills, skills_path_for
@@ -328,7 +329,7 @@ def prepare_turn_context(
         include_reply_style=not resumed_thread,
         default_style=default_style,
     )
-    full_prompt = "\n\n".join(filter(None, (full_prompt, _closing_words(store, workdir, mode, role, lean, ladder_plan))))
+    full_prompt = "\n\n".join(filter(None, (full_prompt, _closing_words(store, workdir, prompt, mode, role, lean, ladder_plan))))
     return TurnContext(
         agent=agent, is_stateful=is_stateful, conv_id=conv_id, base_ctx=base_ctx, rotated_from=rotated_from,
         ctx_decision=ctx_decision, ledger_state_block=ledger_state_block, state_block=state_block,
@@ -342,11 +343,11 @@ def prepare_turn_context(
     )
 
 
-def _closing_words(store: WorkspaceStore, workdir: Path, mode: str, role: str, lean: bool, ladder_plan) -> str:
+def _closing_words(store: WorkspaceStore, workdir: Path, prompt: str, mode: str, role: str, lean: bool, ladder_plan) -> str:
     """What stands after the request in every turn, also of a thread that was told its instructions long ago."""
     from rat import across
 
-    words = [across.reminder(store, workdir)] if mode == "build" and not lean else []
+    words = [across.reminder(store, workdir), look_first_hint(prompt)] if mode == "build" and not lean else []
     if ladder_plan is not None and role == "primary" and ladder_plan.rung < ladder_plan.ceiling:
         words.append(model_ladder.escalate_instruction())
     return "\n\n".join(filter(None, words))
