@@ -222,6 +222,7 @@ export function useWorkspaceSlashAndActions({
       const trimmed = answer.trim();
       if (!trimmed || !reachable) return;
       const convId = onAnswerWorkStep(node, trimmed, laneSettings);
+      setSelectedMode((m) => modeAfterSend(m)); // the answer to a plan goes out read-only once, not for every send after it
       commitOverlay(
         (prev) =>
           patchWorkNodeInOverlay(prev, node.id, {
@@ -241,7 +242,7 @@ export function useWorkspaceSlashAndActions({
         setInspectedNodeId(next.node.id);
       }
     },
-    [commitOverlay, inspectedNodeId, laneSettings, onAnswerWorkStep, reachable, setActiveRepoId, setInspectedNodeId, waitingItems]
+    [commitOverlay, inspectedNodeId, laneSettings, onAnswerWorkStep, reachable, setActiveRepoId, setInspectedNodeId, setSelectedMode, waitingItems]
   );
 
   const handleSpawnSplitTasks = useCallback(
@@ -547,6 +548,7 @@ export function useWorkspaceSlashAndActions({
         }
         const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
         const convId = sendToNode(focusedNode, retryMsg, laneSettings);
+        setSelectedMode((m) => modeAfterSend(m));
         commitOverlay(
           (prev) =>
             patchWorkNodeInOverlay(prev, focusedNode.id, {
@@ -567,6 +569,7 @@ export function useWorkspaceSlashAndActions({
           return;
         }
         sendToNode(focusedNode, `[STEER] ${rawArg}`, laneSettings);
+        setSelectedMode((m) => modeAfterSend(m));
         showToast(`Steered "${focusedNode.title}".`);
         return;
       }
