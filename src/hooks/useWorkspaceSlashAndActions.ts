@@ -1,4 +1,4 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import { chatMessages } from '../engine/chatLog';
 import { openChatFor } from '../engine/openChat';
@@ -107,9 +107,8 @@ export interface UseWorkspaceSlashAndActionsOptions {
   keptTurns: Record<string, readonly RawLogEntry[]>;
   assistBusy: 'split' | 'handoff' | null;
   setAssistBusy: Dispatch<SetStateAction<'split' | 'handoff' | null>>;
-  undoPastRef: MutableRefObject<WorkGraphOverlay[]>;
-  setOverlay: Dispatch<SetStateAction<WorkGraphOverlay>>;
-  onChangeOverlay: (overlay: WorkGraphOverlay) => void;
+  /** Undo the latest undoable change with this toast; false when there is none. */
+  undoLastChange: (toastText?: string) => boolean;
   commitOverlay: (
     updater: (prev: WorkGraphOverlay) => WorkGraphOverlay,
     toastMessage?: string,
@@ -171,9 +170,7 @@ export function useWorkspaceSlashAndActions({
   keptTurns,
   assistBusy,
   setAssistBusy,
-  undoPastRef,
-  setOverlay,
-  onChangeOverlay,
+  undoLastChange,
   commitOverlay,
   setActiveRepoId,
   setInspectedNodeId,
@@ -532,14 +529,7 @@ export function useWorkspaceSlashAndActions({
         return;
       }
       if (command === 'rewind') {
-        const prevOverlay = undoPastRef.current.pop();
-        if (prevOverlay) {
-          setOverlay(prevOverlay);
-          onChangeOverlay(prevOverlay);
-          showToast('Rewound last edit.');
-        } else {
-          showToast('Nothing to rewind.');
-        }
+        if (!undoLastChange('Rewound last edit.')) showToast('Nothing to rewind.');
         return;
       }
       if (command === 'retry') {
@@ -768,7 +758,6 @@ export function useWorkspaceSlashAndActions({
       handleSmartHandoff,
       inspectedNode,
       laneSettings,
-      onChangeOverlay,
       selectedAgent,
       selectedNodes,
       sendToNode,
@@ -778,7 +767,6 @@ export function useWorkspaceSlashAndActions({
       setCliDrawerTab,
       setInspectedNodeId,
       setModelPickerOpen,
-      setOverlay,
       setPendingMergePair,
       setSelectedAgent,
       setSelectedEffort,
@@ -786,7 +774,7 @@ export function useWorkspaceSlashAndActions({
       setSelectedMode,
       setSelectedModel,
       showToast,
-      undoPastRef,
+      undoLastChange,
       workspace.repos,
     ]
   );

@@ -21,6 +21,8 @@ import type { FirstTask } from '../engine/firstTask';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ROOT as MAP_ROOT, type HexNode } from '../engine/hexMap';
 import { resolveGlobalShortcut } from '../engine/keyboardShortcuts';
+import { resolveGraphKey } from '../engine/graphKeys';
+import { emptyUndoHistory, lastUndoTarget, recordUndo, redoStep, undoStep, type UndoHistory } from '../engine/undoHistory';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
 import { applyTheme, readTheme } from '../engine/look';
 import { describeDockButton } from '../engine/nextAction';
@@ -342,10 +344,15 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [overlay, setOverlay] = useState<WorkGraphOverlay>(
     () => savedOverlay ?? createEmptyWorkGraphOverlay()
   );
+  // The overlay as of the last change, read by commitOverlay and undo outside any state updater
+  const overlayRef = useRef(overlay);
   useEffect(() => {
-    if (savedOverlay) setOverlay(savedOverlay);
+    if (savedOverlay) {
+      overlayRef.current = savedOverlay;
+      setOverlay(savedOverlay);
+    }
   }, [savedOverlay]);
-  const undoPastRef = useRef<WorkGraphOverlay[]>([]);
+  const undoHistoryRef = useRef<UndoHistory<WorkGraphOverlay>>(emptyUndoHistory());
 
   // --- UI & Navigation State ---
   const [previewSample, setPreviewSample] = useState(false);
@@ -472,22 +479,49 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     []
   );
 
-  const commitOverlay = useCallback(
-    (updater: (prev: WorkGraphOverlay) => WorkGraphOverlay, toastText?: string, recordUndo = false) => {
-      setOverlay((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        if (recordUndo) {
-          undoPastRef.current.push(prev);
-          if (undoPastRef.current.length > 30) undoPastRef.current.shift();
-        }
-        onChangeOverlay(next);
-        if (toastText) showToast(toastText, recordUndo ? { undoOverlay: prev } : undefined);
-        return next;
-      });
+  const applyOverlay = useCallback(
+    (next: WorkGraphOverlay) => {
+      overlayRef.current = next;
+      setOverlay(next);
+      onChangeOverlay(next);
     },
-    [onChangeOverlay, showToast]
+    [onChangeOverlay]
   );
+
+  // No setOverlay(updater): StrictMode runs an updater twice, which pushed every undo entry, save and toast twice
+  const commitOverlay = useCallback(
+    (updater: (prev: WorkGraphOverlay) => WorkGraphOverlay, toastText?: string, undoable = false) => {
+      const prev = overlayRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      if (undoable) undoHistoryRef.current = recordUndo(undoHistoryRef.current, prev);
+      applyOverlay(next);
+      if (toastText) showToast(toastText, undoable ? { undoOverlay: prev } : undefined);
+    },
+    [applyOverlay, showToast]
+  );
+
+  /** Cmd/Ctrl+Z, /rewind and the toast's Undo. False when there was nothing to undo. */
+  const undoLastChange = useCallback(
+    (toastText = 'Undid last change.') => {
+      const step = undoStep(undoHistoryRef.current, overlayRef.current);
+      if (!step) return false;
+      undoHistoryRef.current = step.history;
+      applyOverlay(step.value);
+      showToast(toastText);
+      return true;
+    },
+    [applyOverlay, showToast]
+  );
+
+  const redoLastChange = useCallback(() => {
+    const step = redoStep(undoHistoryRef.current, overlayRef.current);
+    if (!step) return false;
+    undoHistoryRef.current = step.history;
+    applyOverlay(step.value);
+    showToast('Redid change.');
+    return true;
+  }, [applyOverlay, showToast]);
 
   const appendCliLog = useCallback((command: string, summary: string, output: string, ok = true) => {
     const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1170,9 +1204,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     keptTurns,
     assistBusy,
     setAssistBusy,
-    undoPastRef,
-    setOverlay,
-    onChangeOverlay,
+    undoLastChange,
     commitOverlay,
     setActiveRepoId,
     setInspectedNodeId,
@@ -1684,6 +1716,26 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         }
       }
 
+      const graphKey = resolveGraphKey(e, {
+        inTextInput,
+        selected: selectedNodes,
+        answering: answeredNode,
+        homeId: activeRepo.home?.id ?? null,
+      });
+      if (graphKey) {
+        e.preventDefault();
+        if (graphKey.kind === 'undo') undoLastChange();
+        else if (graphKey.kind === 'redo') redoLastChange();
+        else if (graphKey.kind === 'untangle') handleUntangleGraph();
+        else if (graphKey.kind === 'answer') {
+          if (answeredNode?.id === graphKey.nodeId) handleResolveNeedsYou(answeredNode, graphKey.prompt);
+        } else if (graphKey.kind === 'trash') {
+          const node = selectedNodes.find((n) => n.id === graphKey.nodeId);
+          if (node) hardDeleteNode(node);
+        }
+        return;
+      }
+
       const action = resolveGlobalShortcut(
         {
           key: e.key,
@@ -1735,6 +1787,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeCollision,
+    activeRepo.home?.id,
+    answeredNode,
+    handleResolveNeedsYou,
+    handleUntangleGraph,
+    hardDeleteNode,
+    redoLastChange,
+    selectedNodes,
+    undoLastChange,
     artifactViewer,
     cliDrawerOpen,
     contextMenu,
@@ -2599,8 +2659,12 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                   data-testid="workgraph-toast-undo"
                   onClick={() => {
                     const target = toast.undoOverlay!;
-                    setOverlay(target);
-                    onChangeOverlay(target);
+                    // The toast's change is still the latest: undo it on the stack, so Shift+Cmd+Z can redo it
+                    if (lastUndoTarget(undoHistoryRef.current) === target) {
+                      undoLastChange();
+                      return;
+                    }
+                    applyOverlay(target);
                     setToast({ text: 'Undid last change.' });
                   }}
                   className="font-medium text-[var(--accent)] hover:underline cursor-pointer"

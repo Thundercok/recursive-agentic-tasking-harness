@@ -88,6 +88,11 @@ export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Navigation', keys: ['Alt', '['], label: 'Jump to previous chat needing your answer' },
   { group: 'Workspace', keys: ['⌘', '/'], label: 'Open keyboard shortcuts guide' },
   { group: 'Workspace', keys: ['Esc'], label: 'Close Artifact Viewer, popover, or split pane' },
+  { group: 'Workspace', keys: ['⌘', 'Z'], label: 'Undo the last change to the graph' },
+  { group: 'Workspace', keys: ['⌘', 'Shift', 'Z'], label: 'Redo the change you undid' },
+  { group: 'Workspace', keys: ['0–9'], label: 'Answer the selected chat that needs you with that choice' },
+  { group: 'Workspace', keys: ['Delete'], label: 'Move the selected chat to the Trash (asks first)' },
+  { group: 'Workspace', keys: ['Alt', 'N'], label: 'Untangle the graph' },
   { group: 'Composer', keys: ['@'], label: 'Mention repo files, attached .docx/.pdf docs, or chats' },
   { group: 'Composer', keys: ['/'], label: 'Run slash commands (/plan, /build, /review, /merge)' },
 ];
