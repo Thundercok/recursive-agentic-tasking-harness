@@ -68,6 +68,7 @@ from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells impo
     FailStreaks,
     claude_default_effort,  # noqa: F401  (re-exported: rat.engine.claude_default_effort)
     claude_default_model,
+    stopped_by_rat,
 )
 
 
@@ -575,7 +576,7 @@ class WakeupEngine:
         router = self.router
         if router.mode() == "order":
             return
-        if outcome.result.stopped_reason == "turn_cap":  # RAT's own budget stopped it: says nothing about the lane
+        if stopped_by_rat(outcome.result.stopped_reason):  # RAT stopped it (cap, loop guard): says nothing about the lane
             return
         if outcome.rules_error or outcome.check_note and outcome.result.exit_code == 0:  # files changed and nothing checked them
             return

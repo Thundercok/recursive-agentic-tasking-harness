@@ -45,12 +45,20 @@ def loop_token_budget() -> int:
     return env_int("RAT_LOOP_TOKEN_BUDGET", LOOP_TOKEN_BUDGET)
 
 
+RAT_STOPS = frozenset({"turn_cap", "loop_guard"})  # rat cut the run off: its budget, or a tool call repeated
+
+
+def stopped_by_rat(stopped_reason: str | None) -> bool:
+    """rat itself stopped the run (a cap or the loop guard), so its kill signal says nothing about the agent."""
+    return (stopped_reason or "") in RAT_STOPS
+
+
 def turn_failed(exit_code: int, verdict_status: str, stopped_reason: str = "") -> bool:
-    """A failed turn: non-zero exit or a rejected verdict. A cap stop is not one: the run was cut off (exit 1), not
-    wrong, and the next round resumes the same thread. "low" is not one either: it only means the answer cites a number
+    """A failed turn: non-zero exit or a rejected verdict. A cap or loop-guard stop is not one: rat cut the run off
+    (its kill gives a non-zero exit), the agent did not fail, and the thread is kept. "low" is not one either: it only means the answer cites a number
     or path the verifier could not find in the log (135 of tempotec's 497 runs, all exit 0), and counting it cleared
     healthy threads."""
-    if stopped_reason == "turn_cap":
+    if stopped_by_rat(stopped_reason):
         return False
     return exit_code != 0 or verdict_status == "rejected"
 

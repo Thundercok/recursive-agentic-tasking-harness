@@ -48,6 +48,7 @@ class FlowResult:
 def _attempt(node: str) -> tuple[Edge, ...]:
     return (
         Edge(node, "stalled", "stopped", "the last round repeated the same answer"),
+        Edge(node, "looped", "stopped", "rat stopped a repeated tool call"),
         Edge(node, "capped", "continue", "the run hit its cap"),
         Edge(node, "capped", "stopped", "the run hit its cap"),
         Edge(node, "asked", "stronger", "the model asked for a stronger one"),
@@ -71,6 +72,7 @@ EDGES: tuple[Edge, ...] = (
     Edge("check", "green", "prove", "the check passed"),
     Edge("check", "green", "passed", "the check passed"),
     Edge("check", "unchecked", "not checked", "no check ran"),
+    Edge("fix", "looped", "stopped", "rat stopped a repeated tool call"),
     Edge("fix", "capped", "stopped", "the fix hit its cap"),
     Edge("fix", "failed", "failed", "the fix run failed"),
     Edge("fix", "changed", "rules", "judge the whole change again"),
@@ -80,6 +82,7 @@ EDGES: tuple[Edge, ...] = (
     Edge("prove", "old_passes", "passed", _NO_TEST),
     Edge("prove", "unknown", "passed", "cannot tell what the old code does"),
     Edge("add_test", "idle", "passed", _NO_TEST),
+    Edge("add_test", "looped", "not checked", "rat stopped a repeated tool call"),
     Edge("add_test", "capped", "not checked", "the run that adds a test hit its cap"),
     Edge("add_test", "failed", "not checked", "the run that adds a test failed"),
     Edge("add_test", "changed", "rules", "judge the whole change again"),

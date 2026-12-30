@@ -24,7 +24,7 @@ from rat.outcomes import TurnOutcome, denied_dicts
 from rat.proof import changed_since, prove_change
 from rat.prompting import add_test_prompt, check_fix_prompt, rule_fix_prompt
 from rat.store import limit_hit, project_slug
-from rat.turn_budget import FIX_DIFF_CAP, claude_default_model, loop_token_budget, turn_failed
+from rat.turn_budget import FIX_DIFF_CAP, claude_default_model, loop_token_budget, stopped_by_rat, turn_failed
 from rat.worktree import ref_damage, ref_state
 
 PROVE_MAX_CHECK_SECONDS = 30.0  # the proof runs the check twice more, so a slower one is not proven
@@ -45,14 +45,18 @@ def _capped(out) -> bool:
     return out.result.stopped_reason == "turn_cap"
 
 
+def _looped(out) -> bool:
+    return out.result.stopped_reason == "loop_guard"
+
+
 def _changed(out) -> bool:
     return bool(out.changed or out.result.diff.strip() or out.check is not None
                 or out.worktree_path is not None)
 
 
 def _run_failed(out) -> bool:
-    """The run itself failed. A red check or a broken rule is not that: `fix` handles those."""
-    if _capped(out):
+    """The run itself failed. A red check or a broken rule is not that: `fix` handles those. Nor is a stop by rat."""
+    if stopped_by_rat(out.result.stopped_reason):
         return False
     if out.result.exit_code != 0:
         return True
@@ -310,6 +314,8 @@ class _Turn:
             facts.add("capped")
             if node == "continue" and out.response_text.strip() == (self.last_text or "").strip():
                 facts.add("stalled")
+        if _looped(out):
+            facts.add("looped")  # rat stopped a repeated tool call: not a failure, and a continue would repeat it
         if (offer := self._offer()) is not None and offer.reason.startswith("model asked"):
             facts.add("asked")
         if _run_failed(out):

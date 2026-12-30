@@ -48,7 +48,7 @@ from rat.prompting import (
 from rat.skills import format_skills_block, match_skills, skills_path_for
 from rat.store import SessionTurn, WakeupState, WorkspaceStore
 from rat.token_diet import build_repo_radar
-from rat.turn_budget import FailStreaks, turn_failed
+from rat.turn_budget import FailStreaks, stopped_by_rat, turn_failed
 from rat.warm_pool import WarmProcessPool
 
 RESET_ACTIONS = ("cold_reset", "surgical_reset")
@@ -392,10 +392,10 @@ def settle_conversation(
     reset, reason = False, ""  # a cap stop keeps the thread: the auto-continue round resumes it
     if not cancelled and stateful:
         failed = turn_failed(outcome.result.exit_code, outcome.verdict.status, outcome.result.stopped_reason)
-        # A cap stop is neither a failure nor a success: leave the streak as it was.
+        # A cap or loop-guard stop is neither a failure nor a success: leave the streak as it was.
         # One user turn is at most one failure: its retries (escalation, check_fix, check_escalation) share the
         # primary turn's failure, so a failed retry adds nothing; a retry that succeeds still clears the streak.
-        if outcome.result.stopped_reason != "turn_cap" and not (role != "primary" and failed):
+        if not stopped_by_rat(outcome.result.stopped_reason) and not (role != "primary" and failed):
             if fail_streaks.note(f"{chat_key}:{agent}", failed):
                 reset, reason = True, "fail_streak"  # retries on a long failing thread re-read it every time; start clean instead
     if not reset and not cancelled and stateful and outcome.result.exit_code != 0 and _session_lost(outcome.result):
@@ -406,7 +406,7 @@ def settle_conversation(
         store.clear_conversation_id(workdir, agent, state, chat_id=chat_id)
     eff_conv_id = None if reset else (outcome.result.conversation_id or conv_id)
     # A failed run may never have reached the thread, so its blocks are sent again next time.
-    delivered = outcome.result.exit_code == 0 or outcome.result.stopped_reason == "turn_cap"
+    delivered = outcome.result.exit_code == 0 or stopped_by_rat(outcome.result.stopped_reason)
     if not cancelled and not lean and eff_conv_id and stateful and delivered:
         key = f"{chat_key}:{agent}:{eff_conv_id}"
         sd = store.cfg.state_dir

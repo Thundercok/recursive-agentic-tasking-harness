@@ -1461,6 +1461,8 @@ def deliver_subchat_result(
         ok, why = False, verdict.summary
     if outcome is not None and getattr(outcome.result, "stopped_reason", "") == "turn_cap":
         ok, head = False, "stopped at its cap"
+    if outcome is not None and getattr(outcome.result, "stopped_reason", "") == "loop_guard":
+        ok, head = False, "stopped by rat: a tool call repeated"
     if cancelled:
         card = subchat.result_card(chat_id, title, "cancelled before it finished", False, head="cancelled")
     else:
