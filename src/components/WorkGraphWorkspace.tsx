@@ -82,6 +82,7 @@ import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
 import { useWorkspaceSlashAndActions } from '../hooks/useWorkspaceSlashAndActions';
 import { useWorkspaceTreeNav, type DeskMetaPatch } from '../hooks/useWorkspaceTreeNav';
+import { NowPlayingPill } from './NowPlayingPill';
 import type { ArtifactViewerRequest } from './ArtifactViewer';
 import { CheckpointSplitSlot } from './CheckpointSplitSlot';
 import type { CliDrawerTab, CliLogItem, CliLoopCounts } from './CliControlDrawer';
@@ -2508,12 +2509,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             </Suspense>
           )}
 
-          {/* Top-Right Canvas Bar (hidden when a chat is open so controls never float orphaned over chat) */}
+          {/* Top-Right Canvas Bar: what plays · map mode (hidden when a chat is open so controls never float orphaned over chat) */}
           {!inspectedNode && !inspectedShelvedItem && !showPicker && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               className={`pointer-events-auto absolute top-3.5 right-4 ${UI_LAYER.chrome} flex items-center gap-2`}
             >
+              <NowPlayingPill />
               {showMap && (
                 <div
                   role="tablist"
