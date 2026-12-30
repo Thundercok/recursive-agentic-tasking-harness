@@ -1,4 +1,4 @@
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_EFFORTS, ALLOWED_RAT_MODES, MODEL, SAFE_TASK_ID_RE } from './env.ts';
 import { secretRefusal } from './secretGuard.ts';
 import { getGeminiApiKey } from './gemini.ts';
@@ -531,7 +531,8 @@ export function registerRatCoreDiagnosticsRoutes(
   });
 
   // The project map: its parts and files; one file's inside; and, once per project, a plain line on what each part is for.
-  const repoGraph = async (call: string, input: Record<string, string>, timeoutMs: number) => {
+  // A read that failed is an error: the page keeps its map and tries again, and does not take it for a folder without files.
+  const repoGraph = async (res: Response, call: string, input: Record<string, string>, timeoutMs: number) => {
     const script = [
       'import json, sys',
       'from pathlib import Path',
@@ -549,7 +550,8 @@ export function registerRatCoreDiagnosticsRoutes(
       'print(json.dumps(out, ensure_ascii=False))',
     ].join('\n');
     const result = await runRatCorePython<Record<string, unknown>>(script, input, timeoutMs);
-    return result.ok ? result.data : { available: false, reason: result.reason };
+    if (result.ok) res.json(result.data);
+    else res.status(502).json({ available: false, reason: result.reason });
   };
   const short = (v: unknown, max: number): string => (typeof v === 'string' && v.length <= max ? v : '');
 
@@ -560,13 +562,7 @@ export function registerRatCoreDiagnosticsRoutes(
       res.status(400).json({ available: false, reason: 'project is required.' });
       return;
     }
-    res.json(
-      await repoGraph(
-        file ? '{"available": True, "inside": g.inside_file(root, inp["file"])}' : 'g.repo_graph(store, root)',
-        { project, file },
-        15000
-      )
-    );
+    await repoGraph(res, file ? '{"available": True, "inside": g.inside_file(root, inp["file"])}' : 'g.repo_graph(store, root)', { project, file }, 15000);
   });
 
   app.post('/api/rat/repo-graph/explain', async (req, res) => {
@@ -578,7 +574,7 @@ export function registerRatCoreDiagnosticsRoutes(
       return;
     }
     const call = '{"available": bool(g.explain(store, root, inp["language"], g.ask_cheap(__import__("rat.engine", fromlist=["WakeupEngine"]).WakeupEngine(store.cfg, store))))}';
-    res.json(await repoGraph(call, { project, language }, 120000));
+    await repoGraph(res, call, { project, language }, 120000);
   });
 
   // Turns left per usage limit, with the refill time (rat/turns_left.py). 0 tokens.

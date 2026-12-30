@@ -153,7 +153,7 @@ export const AreaLayer = memo(function AreaLayer({
               {...button}
               className="pointer-events-auto flex h-[36px] w-full items-center justify-between gap-3 rounded-t-[11px] px-4 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer"
             >
-              <span className="truncate text-[13px] font-medium text-[var(--ink)]">{domain.label}</span>
+              <span className="truncate text-[12.5px] font-medium text-[var(--ink)]">{domain.label}</span>
               <span className={`shrink-0 font-mono text-[11px] tabular-nums ${work.tone}`}>{work.text}</span>
             </button>
           </div>
@@ -168,7 +168,7 @@ export const AreaLayer = memo(function AreaLayer({
             width: layout.loosePast.width,
             height: layout.loosePast.height,
           }}
-          className="area-box pointer-events-none absolute top-0 left-0 flex items-start rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)] px-4 pt-2.5 text-[13px] font-medium text-[var(--ink)]"
+          className="area-box pointer-events-none absolute top-0 left-0 flex items-start rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)] px-4 pt-2.5 text-[12.5px] font-medium text-[var(--ink)]"
         >
           No files on record
         </div>
@@ -186,7 +186,7 @@ export const AreaLayer = memo(function AreaLayer({
             onOpenPast(key);
           }}
           style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width, height: PAST_ROW_H }}
-          className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-2 rounded-[5px] px-1.5 text-left text-[11.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
+          className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-2 rounded-[5px] px-1.5 text-left text-[12.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
             openPastKey === key ? 'bg-[var(--bg-hover)] text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
           }`}
         >
@@ -194,7 +194,7 @@ export const AreaLayer = memo(function AreaLayer({
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${node.status === 'red' ? 'bg-[var(--danger)]' : 'bg-[var(--muted)]'}`}
           />
           <span className="min-w-0 flex-1 truncate">{node.title}</span>
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
             {node.source ? `${APP_NAMES[node.source]} · ` : ''}
             {formatShortAge(node.updatedMinutesAgo)}
           </span>

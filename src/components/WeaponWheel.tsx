@@ -235,7 +235,7 @@ export function WeaponWheel({
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink)]">
             {ring === 'model' ? 'agent' : ring}
           </span>
-          <span className="font-mono text-[9px] text-[var(--muted)]">Tab · next</span>
+          <span className="font-mono text-[11px] text-[var(--muted)]">Tab · next</span>
         </button>
 
         {/* Cross D-Pad cards */}
@@ -259,18 +259,18 @@ export function WeaponWheel({
               } ${item.empty && !isHovered ? '!border-dashed !text-[var(--muted)]' : ''}`}
             >
               <div className="flex items-baseline justify-between gap-1">
-                <span className="truncate text-[12px] font-semibold leading-tight">
+                <span className="truncate text-[12.5px] font-semibold leading-tight">
                   {item.label}
                 </span>
                 <span
-                  className="shrink-0 font-mono text-[9.5px] leading-none"
+                  className="shrink-0 font-mono text-[11px] leading-none"
                   style={{ opacity: isHovered ? 0.6 : 0.45 }}
                 >
                   {item.key}
                 </span>
               </div>
               <span
-                className="truncate font-mono text-[10px] tabular-nums leading-tight"
+                className="truncate font-mono text-[11px] tabular-nums leading-tight"
                 style={{
                   color: isHovered
                     ? 'inherit'

@@ -264,15 +264,15 @@ export function CosmicChatInspectorRail({
       data-testid="chat-right-focus-panel"
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        top: '104px',
+        top: '52px', // under the buttons at the top, level with the first message
         right: `${rightInsetPx}px`,
         width: `${widthPx}px`,
-        maxHeight: 'calc(100vh - 122px)',
+        maxHeight: 'calc(100vh - 70px)',
       }}
-      className="pointer-events-auto fixed z-40 hidden flex-col gap-2.5 md:flex"
+      className="pointer-events-auto fixed z-40 hidden flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12.5px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] backdrop-blur-md md:flex"
     >
-      {/* Live Zoomed-In Hero Planet floating above the inspector menu (not a tiny thumbnail!) */}
-      <div className="relative flex flex-col items-center justify-center overflow-visible rounded-[12px] border border-[var(--border)]/70 bg-[var(--bg)]/88 px-4 pt-3 pb-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.34)] backdrop-blur-md">
+      {/* The chat's planet, over what it holds */}
+      <div className="flex shrink-0 flex-col items-center justify-center border-b border-[var(--border)]/80 px-4 pt-2 pb-2.5">
         <svg width={180} height={106} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
           <CosmicDefs />
           <ellipse cx={0} cy={0} rx={78} ry={30} fill="none" stroke="var(--ink)" strokeOpacity={0.07} strokeDasharray="3 5" />
@@ -348,17 +348,11 @@ export function CosmicChatInspectorRail({
             </g>
           )}
         </svg>
-        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-          <span className="min-w-0 truncate">{isInbox ? 'Inbox star' : repoLabel}</span>
-          <span className="shrink-0 whitespace-nowrap" style={{ color: TONE_DOT[tone] }}>
-            {round > 1 ? `r${round} · ` : ''}
-            {formatNodeStatusLabel(node)}
-          </span>
+        <div className="mt-1 font-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: TONE_DOT[tone] }}>
+          {round > 1 ? `r${round} · ` : ''}
+          {formatNodeStatusLabel(node)}
         </div>
-        <div className="mt-0.5 w-full text-center font-editorial text-[16px] leading-snug text-[var(--ink)]">
-          {node.title}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-[var(--muted)]">
           <span>{agentName(node.agent)}</span>
           <span aria-hidden="true">·</span>
           <span>{formatShortAge(node.updatedMinutesAgo)}</span>
@@ -368,7 +362,7 @@ export function CosmicChatInspectorRail({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/95 text-[12px] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md">
+      <div className="flex min-h-0 flex-1 flex-col">
         {(onOpenFilesMap || onForkSubchat) ? (
           <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-2 text-[11px]">
               {!isInbox && onOpenFilesMap ? (
@@ -406,7 +400,7 @@ export function CosmicChatInspectorRail({
           {(
             [
               { id: 'files', label: `Files${totalArtifacts > 0 ? ` (${totalArtifacts})` : ''}` },
-              { id: 'vitals', label: 'Vitals' },
+              { id: 'vitals', label: 'Health' },
               {
                 id: 'related',
                 label: `Related${parents.length + childrenNodes.length > 0 ? ` (${parents.length + childrenNodes.length})` : ''}`,
@@ -432,7 +426,7 @@ export function CosmicChatInspectorRail({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="max-h-[calc(100vh-250px)] overflow-y-auto px-4 py-3 [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [scrollbar-width:thin]">
           {/* TAB 1: FILES & DIFFS */}
           {activeTab === 'files' ? (
             <div data-testid="inspector-artifacts-section" className="space-y-3.5">
@@ -449,7 +443,7 @@ export function CosmicChatInspectorRail({
                     <button
                       type="button"
                       onClick={() => onResolveConflict(node.sharedFile!)}
-                      className="shrink-0 rounded-[5px] bg-[var(--warning)]/20 px-2 py-0.5 text-[10.5px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/30 cursor-pointer"
+                      className="shrink-0 rounded-[5px] bg-[var(--warning)]/20 px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/30 cursor-pointer"
                     >
                       Compare
                     </button>
@@ -460,12 +454,12 @@ export function CosmicChatInspectorRail({
               {/* What the agent made comes first: it is what one opens the chat for */}
               {made.length > 0 ? (
                 <div className="space-y-1.5" data-testid="made-files">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.11em] text-[var(--muted)]">Made in this chat</span>
+                  <span className="font-mono text-[11px] uppercase tracking-[0.11em] text-[var(--muted)]">Made in this chat</span>
                   <div className="space-y-1">
                     {made.map((file) => (
                       <div
                         key={file.path}
-                        className="flex items-center gap-1.5 rounded-[7px] border border-[var(--ok)]/45 bg-[var(--bg-subtle)]/40 px-2 py-1.5 text-[11.5px]"
+                        className="flex items-center gap-1.5 rounded-[7px] border border-[var(--ok)]/45 bg-[var(--bg-subtle)]/40 px-2 py-1.5 text-[12.5px]"
                       >
                         <button
                           type="button"
@@ -512,10 +506,10 @@ export function CosmicChatInspectorRail({
               {attachedDocs.length > 0 ? (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.11em] text-[var(--muted)]">
-                      Uploaded Inputs
+                    <span className="font-mono text-[11px] uppercase tracking-[0.11em] text-[var(--muted)]">
+                      Your files
                     </span>
-                    <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
                       {attachedDocs.length}
                     </span>
                   </div>
@@ -524,7 +518,7 @@ export function CosmicChatInspectorRail({
                       <div
                         key={doc.path}
                         data-testid={`artifact-doc-${doc.name}`}
-                        className="group flex items-center gap-1.5 rounded-[7px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/40 px-2 py-1.5 text-[11.5px] hover:border-[var(--accent)]/50 transition-colors"
+                        className="group flex items-center gap-1.5 rounded-[7px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/40 px-2 py-1.5 text-[12.5px] hover:border-[var(--accent)]/50 transition-colors"
                       >
                         <button
                           type="button"
@@ -536,7 +530,7 @@ export function CosmicChatInspectorRail({
                           <span className="min-w-0 flex-1 truncate text-[var(--ink)] group-hover:text-[var(--accent)]">
                             {doc.name}
                           </span>
-                          <span className="shrink-0 rounded bg-[var(--bg)] px-1 py-0.5 font-mono text-[9.5px] text-[var(--muted)] border border-[var(--border)]/70">
+                          <span className="shrink-0 rounded bg-[var(--bg)] px-1 py-0.5 font-mono text-[11px] text-[var(--muted)] border border-[var(--border)]/70">
                             {doc.ext}
                           </span>
                         </button>
@@ -658,13 +652,13 @@ export function CosmicChatInspectorRail({
                   </div>
                 </div>
               ) : attachedDocs.length + made.length === 0 ? (
-                <p className="text-[11.5px] text-[var(--muted)]">
-                  No files or attachments recorded yet.
+                <p className="text-[12.5px] text-[var(--muted)]">
+                  No files yet.
                 </p>
               ) : null}
 
               {(diffCount > 0 || checkStats.passed > 0 || checkStats.failed > 0) ? (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-t border-[var(--border)]/60 pt-2 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-t border-[var(--border)]/60 pt-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
                   {diffCount > 0 ? (
                     <span>
                       {diffCount} diff{diffCount === 1 ? '' : 's'}
@@ -694,17 +688,17 @@ export function CosmicChatInspectorRail({
 
               <div className="grid grid-cols-3 gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-2.5 font-mono text-[11px] tabular-nums">
                 <div>
-                  <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Turns</div>
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--muted)]">Turns</div>
                   <div className="text-[var(--ink)] font-medium">{turns}</div>
                 </div>
                 <div>
-                  <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Tokens</div>
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--muted)]">Tokens</div>
                   <div className="text-[var(--ink)] font-medium">
                     {usedText}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[9.5px] uppercase tracking-wider text-[var(--muted)]">Round / Step</div>
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--muted)]">Round / Step</div>
                   <div className="capitalize text-[var(--ink)] font-medium">
                     r{round} · {node.step}
                   </div>
@@ -713,10 +707,10 @@ export function CosmicChatInspectorRail({
 
               {node.summary ? (
                 <div className="rounded-[8px] border border-[var(--border)]/70 bg-[var(--bg)] p-2.5">
-                  <div className="mb-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--muted)]">
+                  <div className="mb-1 font-mono text-[11px] uppercase tracking-wider text-[var(--muted)]">
                     Summary
                   </div>
-                  <p className="text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                  <p className="text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
                     {node.summary}
                   </p>
                 </div>
@@ -726,7 +720,7 @@ export function CosmicChatInspectorRail({
                 type="button"
                 data-testid="inspector-export-md-btn"
                 onClick={handleExportMarkdown}
-                className="flex w-full items-center justify-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center justify-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <FileDown size={13} />
                 Export Markdown report
@@ -751,7 +745,7 @@ export function CosmicChatInspectorRail({
               ) : null}
 
               {parents.length === 0 && childrenNodes.length === 0 && siblings.length === 0 ? (
-                <p className="text-[11.5px] text-[var(--muted)]">No related chats in this project.</p>
+                <p className="text-[12.5px] text-[var(--muted)]">No related chats in this project.</p>
               ) : (
                 <div className="space-y-1">
                   {parents.map((p) => (
@@ -760,15 +754,15 @@ export function CosmicChatInspectorRail({
                       type="button"
                       {...(getHoverProps?.(p) ?? {})}
                       onClick={() => onJumpToNode(p)}
-                      className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                      className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                     >
-                      <span className="font-mono text-[10.5px] text-[var(--muted)]">←</span>
+                      <span className="font-mono text-[11px] text-[var(--muted)]">←</span>
                       <span
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: TONE_DOT[chatOrbTone(p)] }}
                       />
                       <span className="min-w-0 flex-1 truncate">{p.title}</span>
-                      <span className="shrink-0 font-mono text-[9.5px] text-[var(--muted)]">parent</span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">parent</span>
                     </button>
                   ))}
                   {childrenNodes.map((c) => (
@@ -777,15 +771,15 @@ export function CosmicChatInspectorRail({
                       type="button"
                       {...(getHoverProps?.(c) ?? {})}
                       onClick={() => onJumpToNode(c)}
-                      className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                      className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                     >
-                      <span className="font-mono text-[10.5px] text-[var(--accent)]">↳</span>
+                      <span className="font-mono text-[11px] text-[var(--accent)]">↳</span>
                       <span
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: TONE_DOT[chatOrbTone(c)] }}
                       />
                       <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                      <span className="shrink-0 font-mono text-[9.5px] text-[var(--muted)]">
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
                         {formatNodeStatusLabel(c)}
                       </span>
                     </button>
@@ -799,7 +793,7 @@ export function CosmicChatInspectorRail({
                       }
                     >
                       {parents.length + childrenNodes.length > 0 ? (
-                        <div className="mb-1 px-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                        <div className="mb-1 px-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
                           Same project
                         </div>
                       ) : null}
@@ -809,14 +803,14 @@ export function CosmicChatInspectorRail({
                           type="button"
                           {...(getHoverProps?.(s) ?? {})}
                           onClick={() => onJumpToNode(s)}
-                          className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                          className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                         >
                           <span
                             className="h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{ backgroundColor: TONE_DOT[chatOrbTone(s)] }}
                           />
                           <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
                             {formatShortAge(s.updatedMinutesAgo)}
                           </span>
                         </button>

@@ -164,7 +164,7 @@ export function GithubMetaMap({
         <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--border)] pb-3">
           <div>
             <h1 className="font-editorial text-[24px] font-normal text-[var(--ink)]">{title}</h1>
-            <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+            <p className="mt-0.5 text-[12.5px] text-[var(--muted)]">
               {active.length} active · {quiet.length} quiet · {edges.length} connections · hover a plate to trace links
             </p>
           </div>
@@ -248,14 +248,14 @@ export function GithubMetaMap({
                     } ${dimmed ? 'opacity-30' : 'opacity-100'}`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                      <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
                         {repo.displayName}
                       </span>
                       {repo.needsYou && (
                         <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Needs you" />
                       )}
                     </div>
-                    <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[var(--muted)]">
                       <span>{repo.activeCount} step{repo.activeCount === 1 ? '' : 's'}</span>
                       <span>
                         {links > 0 ? `${links} link${links === 1 ? '' : 's'}` : repo.agents.slice(0, 1).join('')}
@@ -286,13 +286,13 @@ export function GithubMetaMap({
                     onMouseLeave={() => setHoveredId((cur) => (cur === repo.repoId ? null : cur))}
                     onClick={() => onOpenRepo(repo.repoId)}
                     onContextMenu={(e) => onContextMenuRepo(e, repo)}
-                    className={`flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/85 px-3 py-1.5 text-[12px] text-[var(--ink-secondary)] transition-all hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer ${
+                    className={`flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/85 px-3 py-1.5 text-[12.5px] text-[var(--ink-secondary)] transition-all hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer ${
                       dimmed ? 'opacity-30' : 'opacity-100'
                     }`}
                   >
                     <span>{repo.displayName}</span>
                     {links > 0 && (
-                      <span className="font-mono text-[10px] text-[var(--muted)]">{links}↗</span>
+                      <span className="font-mono text-[11px] text-[var(--muted)]">{links}↗</span>
                     )}
                   </button>
                 );

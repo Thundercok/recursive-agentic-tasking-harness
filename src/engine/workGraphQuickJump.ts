@@ -235,7 +235,7 @@ export function buildQuickJumpEntries(params: {
       id: `repo:${repo.repoId}`,
       kind: 'repo',
       title: repo.repoId,
-      subtitle: `${activeNodes.length} nodes`,
+      subtitle: `${activeNodes.length} chat${activeNodes.length === 1 ? '' : 's'}`,
       repoId: repo.repoId,
       badge: waitingCount > 0 ? `${waitingCount} needs you` : repo.repoId === activeRepoId ? 'current' : undefined,
       searchBlob: `${repo.repoId} repo repository`.toLowerCase(),

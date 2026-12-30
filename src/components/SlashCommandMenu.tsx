@@ -27,7 +27,7 @@ export function SlashCommandMenu({
       data-testid={testId}
       className="mb-1.5 max-h-[260px] overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_10px_28px_rgba(20,20,19,0.10)]"
     >
-      <div className="flex items-center justify-between border-b border-[var(--border)]/70 px-3 py-1.5 font-mono text-[10.5px] text-[var(--muted)]">
+      <div className="flex items-center justify-between border-b border-[var(--border)]/70 px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
         <span>RAT CLI commands</span>
         <span>↑↓ navigate · Tab fill · Enter run</span>
       </div>
@@ -53,7 +53,7 @@ export function SlashCommandMenu({
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
-                  <span className="font-mono text-[12px] font-medium text-[var(--ink)]">
+                  <span className="font-mono text-[12.5px] font-medium text-[var(--ink)]">
                     /{cmd.name}
                   </span>
                   {cmd.usage !== `/${cmd.name}` && (
@@ -62,9 +62,9 @@ export function SlashCommandMenu({
                     </span>
                   )}
                 </div>
-                <div className="truncate text-[11.5px] text-[var(--muted)]">{cmd.summary}</div>
+                <div className="truncate text-[12.5px] text-[var(--muted)]">{cmd.summary}</div>
               </div>
-              <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+              <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
                 {CLI_CATEGORY_LABELS[cmd.category]}
               </span>
             </button>

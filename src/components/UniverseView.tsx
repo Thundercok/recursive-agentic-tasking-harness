@@ -26,15 +26,12 @@ const button = (go: () => void) => ({
 export function UniverseView({
   root,
   room,
-  dimmed = false,
   onEnter,
   onOpenChat,
   onMenu,
 }: {
   root: TreeItem;
   room: UniverseRoom;
-  /** Behind an open chat. */
-  dimmed?: boolean;
   onEnter: (project: TreeItem) => void;
   onOpenChat: (chat: TreeItem) => void;
   onMenu: (e: MouseEvent, item: TreeItem) => void;
@@ -70,7 +67,7 @@ export function UniverseView({
 
   const planet = (p: UniversePlanet) => {
     const lit = pointed === p.item.key;
-    const named = !dimmed && (lit || p.named);
+    const named = lit || p.named;
     const about = [p.mark || lit ? SAYS[p.mark] : '', p.moons.length > 0 ? `${p.moons.length} inside` : ''].filter(Boolean).join(' · ');
     const away = p.side === 'left' ? -(p.r + 9) : p.r + 9;
     const anchor = p.side === 'left' ? 'end' : 'start';

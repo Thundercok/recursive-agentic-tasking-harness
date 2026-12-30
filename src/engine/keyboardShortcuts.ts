@@ -83,6 +83,7 @@ export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Navigation', keys: ['⌘', '1'], label: 'Switch to Chats orbital view' },
   { group: 'Navigation', keys: ['⌘', '2'], label: 'Switch to Files HexMap view' },
   { group: 'Navigation', keys: ['⌘', '3'], label: 'Switch to Inbox constellation sky' },
+  { group: 'Navigation', keys: ['⌘', 'B'], label: 'Hide or show the sidebar' },
   { group: 'Workspace', keys: ['⌘', '/'], label: 'Open keyboard shortcuts guide' },
   { group: 'Workspace', keys: ['Esc'], label: 'Close Artifact Viewer, popover, or split pane' },
   { group: 'Workspace', keys: ['Q'], label: 'Open quick loadout wheel' },

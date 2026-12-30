@@ -175,7 +175,7 @@ function renderInlineText(text: string) {
       return (
         <code
           key={i}
-          className="rounded-[4px] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[11.5px] text-[var(--ink)] border border-[var(--border)]"
+          className="rounded-[4px] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[12.5px] text-[var(--ink)] border border-[var(--border)]"
         >
           {part.slice(1, -1)}
         </code>
@@ -418,11 +418,11 @@ export function ArtifactViewer({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
               {kindIcon()}
-              <h2 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+              <h2 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
                 {displayName}
               </h2>
               {payload?.ext ? (
-                <span className="shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ink-secondary)]">
+                <span className="shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-secondary)]">
                   {payload.ext}
                 </span>
               ) : null}
@@ -435,7 +435,7 @@ export function ArtifactViewer({
             <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--muted)]">
               <span className="truncate font-mono">{request.filePath}</span>
               {payload?.isSampleFallback ? (
-                <span className="shrink-0 rounded-[4px] bg-[var(--accent)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                <span className="shrink-0 rounded-[4px] bg-[var(--accent)]/12 px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                   Sample preview
                 </span>
               ) : null}
@@ -458,7 +458,7 @@ export function ArtifactViewer({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <Download size={12.5} />
               Download
@@ -466,7 +466,7 @@ export function ArtifactViewer({
             <button
               type="button"
               onClick={() => void handleReveal()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <FolderOpen size={12.5} />
               Reveal in Finder
@@ -474,7 +474,7 @@ export function ArtifactViewer({
             <button
               type="button"
               onClick={() => void handleCopyPath()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               {copiedPath ? <Check size={12.5} className="text-[var(--ok)]" /> : <Copy size={12.5} />}
               {copiedPath ? 'Copied path' : 'Copy path'}
@@ -486,7 +486,7 @@ export function ArtifactViewer({
                   onAttachToReply(request.filePath);
                   onClose();
                 }}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
               >
                 <Paperclip size={12.5} />
                 Attach to reply
@@ -602,7 +602,7 @@ export function ArtifactViewer({
           ) : error ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <AlertCircle size={22} className="text-[var(--danger)]" />
-              <div className="text-[13.5px] font-medium text-[var(--ink)]">{error}</div>
+              <div className="text-[14px] font-medium text-[var(--ink)]">{error}</div>
               <button
                 type="button"
                 onClick={() => void loadPreview(request)}
@@ -622,7 +622,7 @@ export function ArtifactViewer({
                   aria-label="Document outline"
                   className="hidden sm:flex w-[210px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-subtle)]/40 overflow-y-auto px-3 py-3.5"
                 >
-                  <div className="mb-2 px-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">
+                  <div className="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">
                     Outline
                   </div>
                   <div className="space-y-0.5">
@@ -631,7 +631,7 @@ export function ArtifactViewer({
                         key={item.id}
                         type="button"
                         onClick={() => jumpToElement(item.id)}
-                        className={`block w-full truncate rounded-[5px] py-1 pr-2 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
+                        className={`block w-full truncate rounded-[5px] py-1 pr-2 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
                           item.level === 1
                             ? 'pl-1.5 font-medium text-[var(--ink)]'
                             : item.level === 2
@@ -653,7 +653,7 @@ export function ArtifactViewer({
                 {payload.kind === 'docx' && payload.docx ? (
                   <div className="space-y-4">
                     {/* Docx Summary Strip */}
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 px-3.5 py-2 text-[11.5px] text-[var(--ink-secondary)]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 px-3.5 py-2 text-[12.5px] text-[var(--ink-secondary)]">
                       <span className="font-mono tabular-nums">
                         <strong className="font-semibold text-[var(--ink)]">
                           {payload.docx.wordCount.toLocaleString()}
@@ -693,7 +693,7 @@ export function ArtifactViewer({
                         <button
                           type="button"
                           onClick={() => setShowAbbr((v) => !v)}
-                          className="flex w-full items-center justify-between px-3.5 py-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center justify-between px-3.5 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <span className="inline-flex items-center gap-1.5">
                             {showAbbr ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -705,7 +705,7 @@ export function ArtifactViewer({
                         </button>
                         {showAbbr ? (
                           <div className="border-t border-[var(--border)] px-3.5 py-2">
-                            <table className="w-full text-left text-[12px]">
+                            <table className="w-full text-left text-[12.5px]">
                               <tbody>
                                 {payload.docx.abbreviations.map((ab) => (
                                   <tr key={ab.term} className="border-b border-[var(--border)]/50 last:border-b-0">
@@ -754,7 +754,7 @@ export function ArtifactViewer({
                               <h5
                                 key={p.index}
                                 data-jump-id={headingJumpId}
-                                className="pt-1 text-[13px] font-semibold text-[var(--ink-secondary)]"
+                                className="pt-1 text-[12.5px] font-semibold text-[var(--ink-secondary)]"
                               >
                                 {p.text}
                               </h5>
@@ -764,7 +764,7 @@ export function ArtifactViewer({
                             <p
                               key={p.index}
                               data-jump-id={bodyJumpId}
-                              className="text-[13px] leading-[1.68] text-[var(--ink-secondary)]"
+                              className="text-[12.5px] leading-[1.68] text-[var(--ink-secondary)]"
                             >
                               {p.text}
                             </p>
@@ -773,7 +773,7 @@ export function ArtifactViewer({
 
                         {payload.docx.tables.map((tbl, tIdx) => (
                           <div key={tIdx} className="mt-4 overflow-x-auto rounded-[7px] border border-[var(--border)]">
-                            <table className="w-full border-collapse text-left text-[12px]">
+                            <table className="w-full border-collapse text-left text-[12.5px]">
                               {tbl.headers.length > 0 ? (
                                 <thead className="bg-[var(--bg-subtle)] text-[var(--ink)]">
                                   <tr>
@@ -823,7 +823,7 @@ export function ArtifactViewer({
                                   className="w-full rounded-[6px] border border-[var(--border)] bg-white"
                                 />
                               ) : (
-                                <div className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-5 text-[13px] leading-relaxed text-[var(--ink-secondary)] min-h-[160px]">
+                                <div className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)] min-h-[160px]">
                                   {pg.textExcerpt}
                                 </div>
                               )}
@@ -848,19 +848,19 @@ export function ArtifactViewer({
                           type="button"
                           disabled={pdfPage <= 1}
                           onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] disabled:opacity-40 cursor-pointer"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] disabled:text-[var(--muted)] cursor-pointer"
                           aria-label="Previous page"
                         >
                           <ChevronLeft size={14} />
                         </button>
-                        <span className="px-2 font-mono text-[11.5px] tabular-nums">
+                        <span className="px-2 font-mono text-[12.5px] tabular-nums">
                           Page {pdfPage} / {payload.pdf.pageCount}
                         </span>
                         <button
                           type="button"
                           disabled={pdfPage >= payload.pdf.pageCount}
                           onClick={() => setPdfPage((p) => Math.min(payload.pdf!.pageCount, p + 1))}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] disabled:opacity-40 cursor-pointer"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] disabled:text-[var(--muted)] cursor-pointer"
                           aria-label="Next page"
                         >
                           <ChevronRight size={14} />
@@ -876,7 +876,7 @@ export function ArtifactViewer({
                             onChange={(e) => setPdfQuery(e.target.value)}
                             placeholder="Find in PDF…"
                             aria-label="Find in PDF"
-                            className="h-7 w-[150px] rounded-[5px] border border-[var(--border)] bg-[var(--bg)] pl-6 pr-2 text-[11.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
+                            className="h-7 w-[150px] rounded-[5px] border border-[var(--border)] bg-[var(--bg)] pl-6 pr-2 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
                           />
                         </div>
                         <button
@@ -919,7 +919,7 @@ export function ArtifactViewer({
                                   key={pgNum}
                                   type="button"
                                   onClick={() => setPdfPage(pgNum)}
-                                  className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] cursor-pointer ${
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] cursor-pointer ${
                                     pgNum === pdfPage
                                       ? 'bg-[var(--accent)] text-white'
                                       : 'bg-[var(--bg-subtle)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
@@ -977,7 +977,7 @@ export function ArtifactViewer({
                             <h4
                               key={b.key}
                               data-jump-id={b.headingId}
-                              className="pt-2 text-[14.5px] font-semibold text-[var(--ink)]"
+                              className="pt-2 text-[14px] font-semibold text-[var(--ink)]"
                             >
                               {b.content}
                             </h4>
@@ -988,7 +988,7 @@ export function ArtifactViewer({
                             <h5
                               key={b.key}
                               data-jump-id={b.headingId}
-                              className="pt-1.5 text-[13px] font-semibold text-[var(--ink-secondary)]"
+                              className="pt-1.5 text-[12.5px] font-semibold text-[var(--ink-secondary)]"
                             >
                               {b.content}
                             </h5>
@@ -996,7 +996,7 @@ export function ArtifactViewer({
                         }
                         if (b.kind === 'ul' && b.items) {
                           return (
-                            <ul key={b.key} className="list-disc space-y-1 pl-5 text-[13px] leading-[1.65] text-[var(--ink-secondary)]">
+                            <ul key={b.key} className="list-disc space-y-1 pl-5 text-[12.5px] leading-[1.65] text-[var(--ink-secondary)]">
                               {b.items.map((item, idx) => (
                                 <li key={idx}>{renderInlineText(item)}</li>
                               ))}
@@ -1007,21 +1007,21 @@ export function ArtifactViewer({
                           return (
                             <pre
                               key={b.key}
-                              className="overflow-x-auto rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 font-mono text-[12px] text-[var(--ink)]"
+                              className="overflow-x-auto rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 font-mono text-[12.5px] text-[var(--ink)]"
                             >
                               {b.content}
                             </pre>
                           );
                         }
                         return (
-                          <p key={b.key} className="text-[13px] leading-[1.68] text-[var(--ink-secondary)]">
+                          <p key={b.key} className="text-[12.5px] leading-[1.68] text-[var(--ink-secondary)]">
                             {renderInlineText(b.content)}
                           </p>
                         );
                       })}
                     </article>
                   ) : (
-                    <pre className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-4 font-mono text-[12px] leading-relaxed text-[var(--ink)]">
+                    <pre className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-4 font-mono text-[12.5px] leading-relaxed text-[var(--ink)]">
                       {payload.text}
                     </pre>
                   )
@@ -1039,7 +1039,7 @@ export function ArtifactViewer({
                           onChange={(e) => setCsvQuery(e.target.value)}
                           placeholder="Filter rows…"
                           aria-label="Filter rows"
-                          className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
+                          className="h-8 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
                         />
                       </div>
                       <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
@@ -1048,7 +1048,7 @@ export function ArtifactViewer({
                     </div>
 
                     <div className="overflow-x-auto rounded-[8px] border border-[var(--border)]">
-                      <table className="w-full border-collapse text-left text-[12px]">
+                      <table className="w-full border-collapse text-left text-[12.5px]">
                         <thead className="bg-[var(--bg-subtle)] text-[var(--ink)]">
                           <tr>
                             {payload.table.headers.map((h, colIdx) => {
@@ -1086,7 +1086,7 @@ export function ArtifactViewer({
                               {row.map((cell, cIdx) => (
                                 <td
                                   key={cIdx}
-                                  className="px-3 py-1.5 font-mono text-[11.5px] text-[var(--ink-secondary)] tabular-nums first:text-[var(--ink)]"
+                                  className="px-3 py-1.5 font-mono text-[12.5px] text-[var(--ink-secondary)] tabular-nums first:text-[var(--ink)]"
                                 >
                                   {cell}
                                 </td>
@@ -1155,14 +1155,14 @@ export function ArtifactViewer({
                                 {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                                 {hunk.header}
                               </span>
-                              <span className="inline-flex items-center gap-1 text-[10.5px]">
+                              <span className="inline-flex items-center gap-1 text-[11px]">
                                 {diffMode === 'split' ? <Columns2 size={11} /> : <Layers size={11} />}
                                 {hunk.lines.length} lines
                               </span>
                             </button>
                             {!collapsed ? (
                               diffMode === 'unified' ? (
-                                <div className="overflow-x-auto font-mono text-[11.5px] leading-[1.6]">
+                                <div className="overflow-x-auto font-mono text-[12.5px] leading-[1.6]">
                                   {hunk.lines.map((ln, idx) => (
                                     <div
                                       key={idx}
@@ -1174,10 +1174,10 @@ export function ArtifactViewer({
                                             : 'text-[var(--ink-secondary)]'
                                       }`}
                                     >
-                                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[10.5px] text-[var(--muted)] tabular-nums">
+                                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[11px] text-[var(--muted)] tabular-nums">
                                         {ln.oldLine ?? ''}
                                       </span>
-                                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[10.5px] text-[var(--muted)] tabular-nums">
+                                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[11px] text-[var(--muted)] tabular-nums">
                                         {ln.newLine ?? ''}
                                       </span>
                                       <span className="w-4 shrink-0 select-none">
@@ -1202,7 +1202,7 @@ export function ArtifactViewer({
                                               : 'text-[var(--ink-secondary)]'
                                         }`}
                                       >
-                                        <span className="w-8 shrink-0 select-none pr-2 text-right text-[10px] text-[var(--muted)] tabular-nums">
+                                        <span className="w-8 shrink-0 select-none pr-2 text-right text-[11px] text-[var(--muted)] tabular-nums">
                                           {ln.oldLine ?? ''}
                                         </span>
                                         <span className="whitespace-pre">
@@ -1223,7 +1223,7 @@ export function ArtifactViewer({
                                               : 'text-[var(--ink-secondary)]'
                                         }`}
                                       >
-                                        <span className="w-8 shrink-0 select-none pr-2 text-right text-[10px] text-[var(--muted)] tabular-nums">
+                                        <span className="w-8 shrink-0 select-none pr-2 text-right text-[11px] text-[var(--muted)] tabular-nums">
                                           {ln.newLine ?? ''}
                                         </span>
                                         <span className="whitespace-pre">
@@ -1240,10 +1240,10 @@ export function ArtifactViewer({
                       })}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/40 font-mono text-[12px] leading-[1.62]">
+                    <div className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/40 font-mono text-[12.5px] leading-[1.62]">
                       {(payload.text ?? '').replace(/\r\n/g, '\n').split('\n').map((line, i) => (
                         <div key={i} className="flex px-3 hover:bg-[var(--bg-hover)]/40">
-                          <span className="w-10 shrink-0 select-none pr-3 text-right text-[10.5px] text-[var(--muted)] tabular-nums">
+                          <span className="w-10 shrink-0 select-none pr-3 text-right text-[11px] text-[var(--muted)] tabular-nums">
                             {i + 1}
                           </span>
                           <span className="whitespace-pre text-[var(--ink)]">{line}</span>

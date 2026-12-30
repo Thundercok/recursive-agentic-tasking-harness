@@ -39,7 +39,7 @@
   --border: #E2E2DC;
   --ink: #141413;
   --ink-secondary: #3A3A37;
-  --muted: #6E6E68;
+  --muted: #696963;
   --accent: #C96442;
   --btn-primary: #141413;
   --btn-primary-ink: #F8F8F6;
@@ -278,7 +278,7 @@ button:active:not(:disabled) {
 .orbit-file-moon { cursor: pointer; outline: none; transition: opacity .15s ease; }
 .orbit-file-moon .orbit-file-moon-hex { transition: stroke .14s ease, stroke-width .14s ease; }
 .orbit-file-moon:hover .orbit-file-moon-hex, .orbit-file-moon:focus-visible .orbit-file-moon-hex { stroke: var(--ink); stroke-width: 1.5; }
-.orbit-file-moon-label { font-size: 10px; font-weight: 500; fill: var(--ink-secondary); paint-order: stroke; stroke: #141413; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.orbit-file-moon-label { font-size: 11px; font-weight: 500; fill: var(--ink-secondary); paint-order: stroke; stroke: #141413; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 :root[data-theme="light"] .orbit-file-moon-label { stroke: #ECEBE6; }
 .orbit-file-moon:hover .orbit-file-moon-label { fill: var(--ink); }
 
@@ -312,8 +312,7 @@ button:active:not(:disabled) {
 .cosmic-canvas text { font-family: inherit; paint-order: stroke; stroke: #141413; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 :root[data-theme="light"] .cosmic-canvas text { stroke: #ECEBE6; }
 .orbit-arc { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 1; transition: stroke-opacity .18s ease, stroke .18s ease; }
-.orbit-arc.is-guide { stroke-opacity: .075; stroke-dasharray: 2 6; }
-.orbit-arc-label { text-anchor: middle; font-size: 9.5px; font-weight: 600; letter-spacing: .16em; fill: var(--muted); fill-opacity: .55; stroke: none !important; }
+.orbit-arc-label { text-anchor: middle; font-size: 11px; font-weight: 600; letter-spacing: .16em; fill: var(--muted); stroke: none !important; }
 .orbit-file-hex-badge { fill: var(--bg-subtle); stroke: var(--ink-secondary); stroke-width: 1; stroke-opacity: .6; }
 .orbit-arc.is-core { stroke: var(--ink); stroke-opacity: .16; }
 .orbit-arc.is-chats { stroke: var(--accent); stroke-opacity: .24; stroke-dasharray: 4 5; }
@@ -322,24 +321,22 @@ button:active:not(:disabled) {
 .orbit-sub-ring { fill: none; stroke: var(--ink); stroke-opacity: .18; stroke-width: 1; }
 
 .orbit-sun-title { text-anchor: end; font-family: var(--font-serif) !important; font-size: 26px; fill: #FFF7F2; stroke: none !important; }
-.orbit-sun-about { text-anchor: end; font-size: 12px; fill: #F9DDD2; fill-opacity: .94; stroke: none !important; }
-.orbit-sun-back { text-anchor: end; font-size: 10px; font-weight: 600; letter-spacing: .16em; fill: #F9DDD2; fill-opacity: .84; stroke: none !important; }
-.orbit-sun-meta { text-anchor: end; font-size: 11px; font-weight: 500; fill: #FFF7F2; fill-opacity: .90; stroke: none !important; }
+.orbit-sun-about { text-anchor: end; font-size: 12.5px; fill: #FFF7F2; stroke: none !important; }
+.orbit-sun-back { text-anchor: end; font-size: 11px; font-weight: 600; letter-spacing: .16em; fill: #FFF7F2; stroke: none !important; }
 .orbit-project-title { font-family: var(--font-serif); font-size: 21px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); line-height: 1.2; }
-:root[data-theme="light"] .orbit-sun-title { fill: #2E140B; }
-:root[data-theme="light"] .orbit-sun-about,
-:root[data-theme="light"] .orbit-sun-back,
-:root[data-theme="light"] .orbit-sun-meta { fill: #4E2416; }
 
 .orbit-body { cursor: pointer; outline: none; transition: opacity .18s ease; }
 .orbit-body.is-dim { opacity: .42; }
 /* Archived chats lie back in the sky, the map and the list until one points at them or opens them */
-.is-archived { opacity: .34; transition: opacity .2s ease; }
+.is-archived { opacity: .65; transition: opacity .2s ease; }
 .is-archived:hover, .is-archived:focus-visible, .is-archived.lit, .is-archived.is-lit { opacity: 1; }
-.orbit-label-main { text-anchor: middle; font-size: 13px; font-weight: 600; fill: var(--ink); }
-.orbit-label-moon { text-anchor: middle; font-size: 11.5px; font-weight: 600; fill: var(--ink); }
+/* A name without room beside its neighbours, until one points at it */
+.orbit-body.is-tucked:not(.is-lit):not(:hover) text:is(.orbit-label-main, .orbit-label-moon, .orbit-label-about, .orbit-label-age),
+.orbit-file-moon:not(:hover):not(:focus-visible) .orbit-file-moon-label.is-tucked { opacity: 0; }
+.orbit-label-main { text-anchor: middle; font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.orbit-label-moon { text-anchor: middle; font-size: 11px; font-weight: 600; fill: var(--ink); }
 .orbit-label-about { text-anchor: middle; font-size: 11px; fill: var(--ink-secondary); }
-.orbit-label-age { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.orbit-label-age { text-anchor: middle; font-size: 11px; fill: var(--muted); }
 .orbit-loop-track { fill: none; stroke: var(--ink); stroke-opacity: .12; stroke-width: 2.6; }
 .orbit-ring-select { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.2; stroke-dasharray: 3 3; }
 
@@ -401,7 +398,7 @@ button:active:not(:disabled) {
 .sky-bridge { stroke: var(--ink); stroke-opacity: .06; stroke-width: 1; stroke-dasharray: 3 5; pointer-events: none; }
 .sky-bridge.is-lit { stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.2; }
 .sky-select-ring { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.2; stroke-dasharray: 3 3; }
-.sky-label-major { text-anchor: middle; font-size: 13px; font-weight: 600; fill: var(--ink); }
-.sky-label-mid { text-anchor: middle; font-size: 12px; font-weight: 500; fill: var(--ink-secondary); }
+.sky-label-major { text-anchor: middle; font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.sky-label-mid { text-anchor: middle; font-size: 12.5px; font-weight: 500; fill: var(--ink-secondary); }
 .sky-label-minor { text-anchor: middle; font-size: 11px; fill: var(--muted); }
-.sky-label-meta { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.sky-label-meta { text-anchor: middle; font-size: 11px; fill: var(--muted); }
