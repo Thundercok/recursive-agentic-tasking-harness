@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rat.health import ChatHealth
 from rat.lanes import canonical
-from rat.order import parse_order, was_offered
+from rat.order import is_rats_own, parse_order, was_offered
 from rat.pricing import cache_multipliers
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
@@ -236,6 +236,8 @@ def assess_topic_shift(
         return TopicShiftSignal(False, 1.0, 0, "offered option")
     if parse_order(p_text):
         return TopicShiftSignal(False, 1.0, 0, "go-on order")
+    if is_rats_own(p_text):
+        return TopicShiftSignal(False, 1.0, 0, "RAT's own prompt")
     p_terms = _topic_terms(p_text)
     if len(p_terms) < min_prompt_terms:
         return TopicShiftSignal(False, 1.0, 0, "short follow-up")

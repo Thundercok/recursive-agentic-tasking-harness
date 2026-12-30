@@ -155,10 +155,12 @@ def plan_turn(
     model: str | None = None,
     *,
     bypass_tiers: set[str] | frozenset[str] = frozenset(),
+    climbed: bool = False,
 ) -> LadderPlan | None:
     """The rung for one turn, or None when the ladder is off or the pin is outside it. Never asks.
 
     big: the tier's rung. small: rung 0, except complex tasks and learned bypass tiers, which start on their rung.
+    A task that `climbed` stays on the rung it reached: it is a big task, but it climbs only once.
     A rung kept from an earlier climb in this chat is the floor. Everything stops at the ceiling.
     A pinned model is the rung and the ceiling: the user chose it, so neither the profile nor the ceiling moves it."""
     if not settings.enabled:
@@ -173,6 +175,8 @@ def plan_turn(
     target = min(TIER_RUNG[tier], ceiling)
     if pin is not None:
         rung, reason = ceiling, "pinned model"
+    elif climbed and settings.kept_rung is not None:
+        rung, reason = min(int(settings.kept_rung), ceiling), "kept after climbing in this chat"
     elif settings.profile == "small" and tier != "complex" and tier not in bypass_tiers:
         rung, reason = 0, "small profile: start on the cheap rung"
     elif settings.profile == "small" and tier != "complex":

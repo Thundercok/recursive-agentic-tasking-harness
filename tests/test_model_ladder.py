@@ -364,7 +364,7 @@ def test_escalate_climbs_one_rung_in_the_same_turn_and_keeps_it(tmp_path: Path, 
     assert ml.escalate_instruction() in calls[0]["prompt"]
     assert calls[1]["prompt"].startswith("add a --dry-run flag to cli.py") and "[Escalated from neon-low" in calls[1]["prompt"]
     assert ml.escalate_instruction() not in calls[1]["prompt"]
-    assert calls[1]["budget"].turn_token_cap == 120_000
+    assert calls[1]["budget"].turn_token_cap == 300_000  # the model called it too hard: a big task from here on
     assert out.response_text == "Done." and out.ladder_offer is None
     assert switches and "neon-low → neon-medium: model asked: needs a schema change" in switches[-1][3]
     assert ml.load_ladder(eng.store, work, "c").kept_rung == 1
@@ -423,6 +423,23 @@ def test_a_new_topic_drops_the_kept_rung(tmp_path: Path, monkeypatch) -> None:
     other = eng._ladder_plan("write release notes for the macOS installer translations", work, "c", "k", None, None,
                              "primary", False, False, recent)
     assert other.model == "gemini-4-neon-low" and ml.load_ladder(eng.store, work, "c").kept_rung is None
+
+
+def test_rats_own_continue_keeps_the_rung_a_climb_reached(tmp_path: Path, monkeypatch) -> None:
+    from rat.store import SessionTurn
+
+    eng = _engine(tmp_path, monkeypatch, [], [])
+    work = _work(tmp_path)
+    asked = "format the Word report like the sample"
+    recent = [SessionTurn("t", "claude", asked, "ESCALATE: many documents", "verified"),
+              SessionTurn("t", "claude", ml.escalation_prompt(asked, "haiku", "model asked: many documents"), "Margins changed.", "rejected")]
+    for ceiling in (1, 2):  # with opus allowed too, the task's one climb stays the one it made
+        ml.save_ladder(eng.store, work, "c", replace(SMALL, kept_rung=1, ceiling=ceiling))
+        plan = eng._ladder_plan(ml.CONTINUE_PROMPT, work, "c", "k", "claude", None, "primary", False, False, recent)
+        assert (plan.rung, plan.model, plan.tier) == (1, "sonnet", "complex")
+        assert ml.load_ladder(eng.store, work, "c").kept_rung == 1
+        climb = eng._ladder_plan(recent[1].prompt, work, "c", "k", "claude", None, "escalation", False, False, recent[:1])
+        assert (climb.rung, climb.tier) == (1, "complex")
 
 
 def test_failed_check_twice_on_the_ladder_does_not_switch_lanes(tmp_path: Path, monkeypatch) -> None:

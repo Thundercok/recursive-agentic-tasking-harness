@@ -31,7 +31,7 @@ from rat.learned_router import LearnedRouter
 from rat.routing_log import append_turn
 from rat.lanes import canonical
 from rat import model_ladder
-from rat.order import size_of
+from rat.order import has_climbed, size_of
 from rat.outcomes import HandoffOutcome, RouteDecision, RuntimeStatus, TurnOutcome, score_candidate
 from rat.log import warn
 from rat.prompt_cache import (
@@ -330,12 +330,14 @@ class WakeupEngine:
                 bypass_tiers = rung0_bypass_tiers(read_entries(self.cfg.runlog_file, last=500))
             except OSError:
                 bypass_tiers = set()
+        before = list(recent_turns or ())
         plan = model_ladder.plan_turn(
             settings,
-            size_of(prompt, list(recent_turns or ())),
+            size_of(prompt, before),
             pinned_agent,
             model,
             bypass_tiers=bypass_tiers,
+            climbed=has_climbed(prompt, before),
         )
         if plan is not None and not any(r.name == plan.lane and r.available for r in self.probe_runtimes()):
             # Every rung is an agy model: without agy the ladder pinned a lane that is not there and every turn

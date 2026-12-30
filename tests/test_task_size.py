@@ -30,6 +30,24 @@ def test_a_new_request_has_its_own_size() -> None:
     assert size_of("", [_turn(BIG)]) == "routine"
 
 
+def test_a_task_the_model_called_too_hard_is_big_from_then_on() -> None:
+    small = "format the report like the sample"
+    climbed = ml.escalation_prompt(small, "haiku", "model asked: many documents")
+    assert classify_task(small).tier != "complex"
+    turns = [_turn(small), _turn(climbed)]
+    assert size_of(climbed, [_turn(small)]) == "complex"
+    for follow_up in (ml.CONTINUE_PROMPT, "làm tiếp"):
+        assert size_of(follow_up, turns) == "complex"
+    assert size_of(ml.CONTINUE_PROMPT, [*turns, _turn(ml.CONTINUE_PROMPT)]) == "complex"
+
+
+def test_a_request_after_a_climbed_one_has_its_own_size() -> None:
+    small = "fix the typo in README"
+    before = [_turn("format the report"), _turn(ml.escalation_prompt("format the report", "haiku", "stuck"))]
+    assert size_of(small, before) == classify_task(small).tier != "complex"
+    assert size_of(ml.CONTINUE_PROMPT, [*before, _turn(small)]) == classify_task(small).tier
+
+
 def test_the_call_cap_goes_by_size_unless_the_user_set_one(tmp_path) -> None:
     on = ml.LadderSettings(enabled=True)
     assert [ml.plan_turn(on, t, "claude").max_model_calls for t in ml.TIERS] == [15, 16, 32]
