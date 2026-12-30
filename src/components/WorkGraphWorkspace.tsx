@@ -3552,7 +3552,7 @@ export function WorkGraphWorkspace({
   const isReplyingInDeepChat = Boolean(inspectedNode);
   /** The project's name is already on the page. */
   const hereName = ['_inbox', 'Github'].includes(activeRepo.repoId) ? activeRepoName : 'this project';
-  const sunNamesIt = showMap && graphView === 'chats' && activeRepo.repoId !== 'Github';
+  const sunNamesIt = showMap && (graphView === 'chats' || activeRepo.repoId === 'Github');
   const chatIsNarrow = canvasSize.width < 768; // the chat then fills the canvas
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
@@ -6077,6 +6077,12 @@ export function WorkGraphWorkspace({
                     root={chatTree.root}
                     room={mapRoom}
                     onEnter={(item) => handleSelectRepo(item.repoId)}
+                    onOpenFiles={(item) => {
+                      handleSelectRepo(item.repoId);
+                      setGraphView('files');
+                      writeLocal(GRAPH_VIEW_KEY, 'files');
+                    }}
+                    menuOpen={contextMenu !== null}
                     onOpenChat={openTreeItem}
                     onMenu={openTreeMenu}
                   />
