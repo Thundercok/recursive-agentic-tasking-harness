@@ -132,3 +132,29 @@ def test_two_parts_of_the_same_name_can_be_told_apart(tmp_path):
     commit(root, "Another a", 1_700_002_000)
     labels = {p["id"]: p["label"] for p in repo_graph.repo_graph(_store(tmp_path), root)["parts"]}
     assert labels["a"] == "A" and labels["core/a"] == "core/a" and labels["core/b"] == "B"
+
+
+def test_a_file_is_parsed_again_only_when_it_changed(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    from rat import repo_graph as g
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
+
+    root = tmp_path / "proj"
+    (root / "pkg").mkdir(parents=True)
+    (root / "pkg" / "__init__.py").write_text("")
+    (root / "pkg" / "a.py").write_text("from pkg import b\n")
+    (root / "pkg" / "b.py").write_text("import os\n")
+    sp.run(["git", "init", "-q"], cwd=root, check=True)
+    sp.run(["git", "add", "."], cwd=root, check=True)
+    store = WorkspaceStore(WakeupConfig(state_dir=tmp_path / "state"))
+    parsed: list[str] = []
+    real = g._py_imports
+    monkeypatch.setattr(g, "_py_imports", lambda text: parsed.append(text) or real(text))
+    first = g.repo_graph(store, root)["links"]
+    assert ["pkg/a.py", "pkg/b.py"] in first and len(parsed) == 2  # the empty __init__.py has nothing to parse
+    parsed.clear()
+    assert g.repo_graph(store, root)["links"] == first and parsed == []
+    (root / "pkg" / "b.py").write_text("from pkg import a\n")
+    assert ["pkg/b.py", "pkg/a.py"] in g.repo_graph(store, root)["links"] and len(parsed) == 1

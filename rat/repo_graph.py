@@ -118,10 +118,28 @@ def _resolve_js(src: str, spec: str, file_set: set[str]) -> str | None:
     return None
 
 
-def _links(root: Path, files: list[str]) -> list[list[str]]:
-    """Static import edges [from_file, to_file] between tracked source files in this repo."""
+def _py_imports(text: str) -> list[list] | None:
+    """The import statements of a Python file, as [module, level, [names]] ([name, 0, []] for `import name`); None when
+    it does not parse. Kept as written, not resolved: which files they reach depends on the files there are now."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    out: list[list] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.extend([alias.name, 0, []] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            out.append([node.module, node.level, [a.name for a in node.names if a.name != "*"]])
+    return out
+
+
+def _links(root: Path, files: list[str], seen: dict | None = None) -> list[list[str]]:
+    """Static import edges [from_file, to_file] between tracked source files in this repo. `seen` keeps each Python
+    file's imports by [mtime_ns, size], so a file is parsed again only when it changed (it held 1.4 s of 1.5 s)."""
     file_set = set(files)
     edges: set[tuple[str, str]] = set()
+    seen = {} if seen is None else seen
     # Scan non-test, non-doc code first so large test/doc folders never starve real module edges
     ordered = sorted(files, key=lambda p: (1 if p.split("/")[0] in {"tests", "docs", "evals"} else 0, p))
     for f in ordered:
@@ -129,32 +147,27 @@ def _links(root: Path, files: list[str]) -> list[list[str]]:
             break
         suffix = Path(f).suffix
         if suffix == ".py":
-            text = _text(root / f)
-            if not text:
-                continue
             try:
-                tree = ast.parse(text)
-            except (SyntaxError, ValueError):
+                st = (root / f).stat()
+            except OSError:
                 continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        for target in _resolve_py(f, alias.name, 0, file_set):
-                            if target != f:
-                                edges.add((f, target))
-                elif isinstance(node, ast.ImportFrom):
-                    targets = _resolve_py(f, node.module, node.level, file_set)
-                    for target in targets:
+            stamp = [st.st_mtime_ns, st.st_size]
+            kept = seen.get(f)
+            if isinstance(kept, dict) and kept.get("stamp") == stamp:
+                found = kept.get("imports")
+            else:
+                text = _text(root / f)
+                found = _py_imports(text) if text else None
+                seen[f] = {"stamp": stamp, "imports": found}
+            for module, level, names in found or ():
+                for target in _resolve_py(f, module, level, file_set):
+                    if target != f:
+                        edges.add((f, target))
+                for name in names:  # `from pkg import submod`
+                    sub = f"{module}.{name}" if module else name
+                    for target in _resolve_py(f, sub, level, file_set):
                         if target != f:
                             edges.add((f, target))
-                    # Also handle `from pkg import submod`
-                    for alias in node.names:
-                        if alias.name == "*":
-                            continue
-                        sub = f"{node.module}.{alias.name}" if node.module else alias.name
-                        for target in _resolve_py(f, sub, node.level, file_set):
-                            if target != f:
-                                edges.add((f, target))
         elif suffix in _JS_SUFFIXES:
             text = _text(root / f)
             if not text:
@@ -207,8 +220,25 @@ def repo_graph(store: WorkspaceStore, root: Path) -> dict:
             "files": [[f, changed.get(f, 0), *_glance(root / f)] for f in sorted(fs, key=lambda f: (-changed.get(f, 0), f))[:MAX_FILES]],
             "last": last.get(p) or {"subject": "", "at": 0},
         } for p, fs in parts.items()],
-        "links": _links(root, all_files),
+        "links": _kept_links(store, root, all_files),
     }
+
+
+def _kept_links(store: WorkspaceStore, root: Path, files: list[str]) -> list[list[str]]:
+    path = _kept(store, root).with_suffix(".imports.json")
+    seen = read_json_dict(path)
+    before = len(seen), json.dumps(seen, sort_keys=True)
+    links = _links(root, files, seen)
+    live = set(files)
+    for gone in [f for f in seen if f not in live]:
+        del seen[gone]
+    if (len(seen), json.dumps(seen, sort_keys=True)) != before:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(path, seen)
+        except OSError:
+            pass  # parsed again next time
+    return links
 
 
 _INSIDE = {".py": re.compile(r"(?m)^(?:async\s+def|def|class)\s+(?!__)\w+"), ".md": re.compile(r"(?m)^##\s+\S"),
