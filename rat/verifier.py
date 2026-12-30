@@ -3,7 +3,7 @@
 Never trusts an agent's self-report. Checks:
   (a) Claimed tests were actually executed and passed in raw stdout/stderr (no failures/errors).
       "Raw" means what the agent did not write: its reply is taken out of stream-JSON stdout first.
-  (b) Claimed file paths actually appear in the git diff.
+  (b) Files that the reply says were changed actually appear in the git diff.
   (c) Numbers cited in reported_claims appear verbatim in the raw logs or in the prompt the agent was sent.
   (d) Optional project check: a command rat runs itself after a build turn (`/check`), so the verdict
       rests on evidence RAT produced, not only on what the agent printed.
@@ -95,12 +95,28 @@ _FILE_REF_RE = re.compile(
 # Product names that look like file names ("Next.js"): a claim about them is not about a file.
 _NOT_FILES = frozenset({"node.js", "next.js", "nuxt.js", "vue.js", "react.js", "express.js", "three.js", "d3.js",
                         "chart.js", "ember.js", "backbone.js", "angular.js"})
-_FILE_EDIT_CLAIM_RE = re.compile(
-    r"\b(edit(?:ed|ing)?|modif(?:ied|y)|updat(?:ed|e)|wrot?e|creat(?:ed|e)|chang(?:ed|e)|"
-    r"fix(?:ed)?|patch(?:ed)?|delet(?:ed|e)|remov(?:ed|e)|sav(?:ed|e)|added|implemented\s+in|"
-    r"renamed|rewr(?:ote|itten)|refactored|moved|overwr(?:ote|itten)|inserted|appended)\b",
-    re.IGNORECASE,
-)
+# When a line says that this run changed a file. An edit word and a file name in one line are not enough: "fix `x.py` next",
+# "the queue code at `ui.c` is reused" and "it wrote `x.py`" claim nothing. In these patterns each file name is a mark, "‹0›".
+_DEED = (r"(?:edited|modified|updated|wrote|written|created|changed|fixed|patched|deleted|removed|saved|(?:re-?)?added|implemented|renamed"
+         r"|rewrote|rewritten|refactored|moved|overwrote|overwritten|inserted|appended)\b")
+_SENTENCE_END_RE = re.compile(r"(?<=[.;!?])[*_)\"]*\s+(?=\W*[A-Z‹])")
+_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
+_OWN_DEED_RE = re.compile(
+    rf"^\W*(?:\d+[.)]\W*)?(?:[^:.|]{{1,60}}:\W+)?(?:(?:also|then|now|just|first)\s+)?({_DEED})"  # "- **Fix:** Added ..."
+    rf"|\bI(?:['’]ve|\s+have)?\s+(?:\w+\s+)?({_DEED})"  # "In `x.py` I also removed ..."
+    rf"|(?:\bI\b|^\W*(?:[^:.|]{{1,60}}:\W+)?[A-Z][a-z]+ed\b).*?\band\s+({_DEED})", re.IGNORECASE)
+_FILES = r"‹\d+›(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*[&+]\s*)‹\d+›){0,30}"
+_FILE_WAS_RE = re.compile(rf"({_FILES})\W{{0,3}}\s*(?:(?:was|were|has\s+been|have\s+been|(?:is|are)\s+now)\s+(?:also\s+)?{_DEED}"
+                          rf"|(?:now\s+)?{_DEED}(?=\s*(?:[:.,;)]|$|(?:to|with|in|for)\b)))", re.IGNORECASE)
+_DEED_IN_FILE_RE = re.compile(rf"{_DEED}\s+(?:to|in|into|from)\s+({_FILES})"
+                              rf"|\b(?:fix|change|edit)\s+is\s+in\s+({_FILES})"
+                              rf"|^\W*(?:[^:.|]{{0,40}}\b)?(?:fix(?:ed)?|changed?)\b[^:.|]{{0,20}}:\W+({_FILES})\s+now\b", re.IGNORECASE)
+# From here on a sentence tells the reason or the purpose: "because `b.py` reads it", "to check `wifi.txt` first".
+_REASON_RE = re.compile(r"\b(?:because|so|which|that|but|since|if|whose|until|to\s+[a-z]+(?=\s))\b")
+# What stands right before the file that a deed is about: the deed itself ("Added", "Added a small helper"), "in", "and", "(".
+_OBJECT_LEAD_RE = re.compile(
+    rf"(?:^|[(,:&+]|\b{_DEED}\s+(?:(?!(?:by|as|for|with|via|than|using|against|like|per|matching)\b)[\w-]+\s+){{1,3}}"
+    rf"|\b(?:{_DEED}|in|into|to|at|inside|under|from|of|the|a|an|new|old|both|plus|adding|and|including|only|files?))\W*$", re.IGNORECASE)
 # a full stop that ends a sentence ("moved 120.") still ends the number; "1.2.3" and "x.py" do not
 # "19,344" is one number (thousands separators), found in a log as "19,344" or "19344"; "#111110" is a color, not a number
 _NUMBER_RE = re.compile(
@@ -423,6 +439,33 @@ def _owns_up(claim: str) -> bool:
     return bool(_SAYS_FAIL_RE.search(claim)) or any(int(a) < int(b) for a, b in _OUT_OF_RE.findall(claim))
 
 
+def _files_said_changed(claim: str) -> list[str]:
+    """The files that a line says this run changed, each once."""
+    names: list[str] = []
+
+    def mark(m: re.Match[str]) -> str:
+        if m.group(1).lower() in _NOT_FILES:
+            return "it"
+        names.append(m.group(1))
+        return f"‹{len(names) - 1}›"
+
+    def link(m: re.Match[str]) -> str:  # "[x.py](file:///repo/x.py#L9)" names one file, not two
+        return m.group(1) if _FILE_REF_RE.search(m.group(1)) else f"{m.group(1)} ({m.group(2)})"
+
+    text = _FILE_REF_RE.sub(mark, _LINK_RE.sub(link, re.sub("[‹›]", "", claim)))
+    text = re.sub(r"[`*_\"]*(‹\d+›)(?:[:#]L?\d+(?:-L?\d+)?)?[`*\"]*", r"\1", text)
+    found: set[int] = set()
+    for sentence in _SENTENCE_END_RE.split(text):
+        for m in (*_FILE_WAS_RE.finditer(sentence), *_DEED_IN_FILE_RE.finditer(sentence)):
+            found.update(int(n) for n in re.findall(r"‹(\d+)›", next(filter(None, m.groups()))))
+        if not (own := _OWN_DEED_RE.search(sentence)):
+            continue
+        end = reason.start() if (reason := _REASON_RE.search(sentence, own.end())) else len(sentence)
+        found.update(int(m.group(1)) for m in re.finditer(r"‹(\d+)›", sentence[:end])
+                     if _OBJECT_LEAD_RE.search(sentence, max(0, m.start() - 80), m.start()))
+    return list(dict.fromkeys(names[n] for n in sorted(found)))
+
+
 _GIT_WORD_RE = re.compile(r"\b(?:git(?:hub)?|commit(?:s|ted)?|branch(?:es)?|main|master|origin|remote|upstream|prs?|pull\s+requests?|tags?|"
                           r"rebased?|worktree|repo(?:s|sitory)?|HEAD|v\d+(?:\.\d+)+|[0-9a-f]{7,40})\b|#\d+", re.IGNORECASE)
 _FIRST_WORD_RE = re.compile(r"^\W*(?:I(?:['’]ve|\s+have)?\s+)?(?:also\s+)?$", re.IGNORECASE)
@@ -507,10 +550,8 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 unsupported.append(f"test_claim_no_evidence: {claim}")
 
         # (b) Claimed modified file paths must exist in git diff (ignore read-only explanations)
-        if _FILE_EDIT_CLAIM_RE.search(claim) and not _NEGATED_EDIT_RE.search(claim) and not _ADVICE_RE.search(claim):
-            for fref in _FILE_REF_RE.findall(claim):
-                if fref.lower() in _NOT_FILES:
-                    continue
+        if not _NEGATED_EDIT_RE.search(claim) and not _ADVICE_RE.search(claim):
+            for fref in _files_said_changed(claim):
                 # A name with a space ("my notes.md") reaches here as its last word ("notes.md").
                 if not _in_files(fref, diff_files) and not re.search(rf"(?<![\w.-]){re.escape(fref.rsplit('/', 1)[-1])}(?![\w-])", written):
                     files_checked = False

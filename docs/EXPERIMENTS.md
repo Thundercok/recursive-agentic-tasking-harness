@@ -182,7 +182,19 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 
 - Low: 1,038 → about 440 runs (16%). Of 435 verified runs taken at random, 433 stay verified and two are now rejected.
 - Rejected for a test claim: 14 fewer, 3 new. Two of the new ones are wrong: one ended on a test that was meant to fail, one names its failure in the reply. The third is not settled.
-- **Given up:** a made-up measurement ("45 ms") is no longer noticed. Files are the largest rest (398 remarks): files that are only mentioned, or were changed in an earlier turn.
+- **Given up:** a made-up measurement ("45 ms") is no longer noticed. Files were the largest rest (398 remarks); see "Files" below.
+
+**Files.** Any line with an edit word and a file name was read as "I changed this file": advice, plans, "the queue code at `ui.c`". Only 73 of the 398 were about a file changed in an earlier turn. Now the line has to say that this run did it ("Added … in `x.py`", "I removed", "`x.py` was updated"), and only the files that the deed is about count.
+
+| Same 1,562 runs | Before | Now |
+|:---|---:|---:|
+| Remarks about files | 398 | 72 |
+| Low | 440 | 321 |
+| New remarks | | 0 |
+
+- So low is about 12% of the 2,764 runs. The rejected ones are the same.
+- What it still sees: of 174 lines that the old rule took for claims and whose file really was in the diff, 129 are still read as claims. Most of the other 45 only mention the file; about ten are claims in other words ("Wired …", "Log fix: `x.py`") that are now missed.
+- **Left on purpose:** 72 remarks where the reply does say a file was changed and this run did not change it. About 29 of them are about work of an earlier turn, and git's output names the file for about as many. Letting those pass would also let "Fixed `x.py`" pass when nothing was done, which is what this check is for.
 
 **Claude's output tokens** were logged at the figure a message starts with: 44,786 of 330,919 since 23 December. Now the one at its end is taken, and list prices ($4 per million cache write, $0.10 cache read, $10 output, $3.20 input) give the CLI's own price within 1% on 41 of 41 Sonnet runs.
 
