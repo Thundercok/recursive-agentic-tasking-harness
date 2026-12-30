@@ -45,6 +45,8 @@ export interface ChatPlanet {
   labelLines: string[];
   /** Radially outward label anchor for moons; arc planets stay cleanly below. */
   labelPlacement: LabelPlacement;
+  /** No room for the name beside its neighbours: it is shown when one points at the chat. */
+  labelTucked: boolean;
 }
 
 export interface ChatOrbitLink {
@@ -69,8 +71,9 @@ export interface SharedFileConflict {
 export interface ChatOrbitLayout {
   width: number;
   height: number;
-  core: { cx: number; cy: number; r: number; edgeX: number; titleLines: string[]; statsLine: string };
-  arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier' }>;
+  core: { cx: number; cy: number; r: number; edgeX: number; titleLines: string[]; statsLines: string[] };
+  /** `named` on the first ring of each kind only: a kind with many chats has several rings. */
+  arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier'; named: boolean }>;
   planets: ChatPlanet[];
   links: ChatOrbitLink[];
   conflicts: SharedFileConflict[];
@@ -82,6 +85,8 @@ export interface ChatOrbitRoom {
   top: number;
   right: number;
   bottom: number;
+  /** The box in the lower left corner, when there is one: no chat lies under it. */
+  corner?: { width: number; height: number };
 }
 
 const cleanTitle = (t: string): string => t.replace(/^\[[^\]]+\]\s+(?=\S)/, '').trim() || 'Untitled chat';
@@ -157,6 +162,17 @@ function spreadY(count: number, minY: number, maxY: number): number[] {
   return Array.from({ length: count }, (_, i) => start + i * step);
 }
 
+/** How many rings each kind of chat gets: three chats to a ring as long as there is width for one more, at least one ring each. */
+export function ringsPerKind(counts: readonly number[], width: number): number[] {
+  const rings = counts.map((n) => Math.max(1, Math.ceil(n / 3)));
+  const fit = Math.max(counts.length, Math.floor(width / 172) + 1);
+  for (let total = rings.reduce((a, b) => a + b, 0); total > fit; total--) {
+    const thinnest = rings.reduce((best, n, i) => (n > 1 && counts[i] / n < counts[best] / rings[best] ? i : best), rings.indexOf(Math.max(...rings)));
+    rings[thinnest]--;
+  }
+  return rings;
+}
+
 /** Approximates the planet's text label bounding box in canvas space for collision-avoidance checks. */
 export function planetLabelRect(p: ChatPlanet): { left: number; top: number; right: number; bottom: number } {
   const maxChars = Math.max(8, ...p.labelLines.map((l) => l.length));
@@ -177,11 +193,31 @@ export function planetLabelRect(p: ChatPlanet): { left: number; top: number; rig
   return { left: p.x - w / 2, right: p.x + w / 2, top: p.y + padY, bottom: p.y + padY + h };
 }
 
-function rectsOverlap(
-  a: { left: number; top: number; right: number; bottom: number },
-  b: { left: number; top: number; right: number; bottom: number },
-  pad = 8
-): boolean {
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The planet with its ring and the file count on the rim. */
+export function planetBodyRect(p: ChatPlanet): Rect {
+  const up = Math.max(p.r, p.ringExtentY) + (p.fileCount > 0 ? 9 : 0);
+  return { left: p.x - p.ringExtentX, right: p.x + p.ringExtentX + (p.fileCount > 0 ? 3 : 0), top: p.y - up, bottom: p.y + Math.max(p.r, p.ringExtentY) };
+}
+
+/** The parts joined by " · " on as few lines as fit. */
+export function wrapStats(parts: readonly string[], maxChars: number): string[] {
+  const lines: string[] = [];
+  for (const part of parts) {
+    const last = lines.at(-1);
+    if (last !== undefined && last.length + part.length + 3 <= maxChars) lines[lines.length - 1] = `${last} · ${part}`;
+    else lines.push(part);
+  }
+  return lines;
+}
+
+export function rectsOverlap(a: Rect, b: Rect, pad = 8): boolean {
   return !(
     a.right + pad < b.left ||
     b.right + pad < a.left ||
@@ -233,18 +269,18 @@ export function computeChatOrbitLayout(
   if (running > 0) bits.push(`${running} running`);
   if (needsYou > 0) bits.push(`${needsYou} needs you`);
   if (done > 0) bits.push(`${done} done`);
-  const statsLine =
-    chats.length === 0
-      ? 'No chats yet'
-      : `${chats.length} chat${chats.length === 1 ? '' : 's'}${bits.length ? ` · ${bits.join(' · ')}` : ''}`;
-
+  // The text ends 26 px from the right edge and may not run out over the round edge of the sun
+  const sunText = W - room.right - 26 - edgeX - 22;
   const core = {
     cx: coreCx,
     cy: coreCy,
     r: coreR,
     edgeX,
-    titleLines: shortLines(project.replace(/-/g, ' '), 13, 3),
-    statsLine,
+    titleLines: shortLines(project.replace(/-/g, ' '), Math.min(13, Math.floor(sunText / 11.5)), 4),
+    statsLines:
+      chats.length === 0
+        ? ['No chats yet']
+        : wrapStats([`${chats.length} chat${chats.length === 1 ? '' : 's'}`, ...bits], Math.floor(sunText / 6.1)),
   };
 
   if (chats.length === 0) {
@@ -446,6 +482,7 @@ export function computeChatOrbitLayout(
       orbitRadius,
       labelLines,
       labelPlacement,
+      labelTucked: false,
     };
   };
 
@@ -486,12 +523,16 @@ export function computeChatOrbitLayout(
     });
   };
 
-  const nArcs = buckets.length;
-  buckets.forEach((b, bi) => {
-    const frac = nArcs === 1 ? 0.34 : bi / Math.max(1, nArcs - 1);
-    const targetX = rightStart - spanX * (0.04 + frac * 0.78);
+  const perKind = ringsPerKind(buckets.map((b) => b.items.length), spanX);
+  const lanes = buckets.flatMap((b, bi) => {
+    const size = Math.ceil(b.items.length / perKind[bi]);
+    return Array.from({ length: perKind[bi] }, (_, i) => ({ kind: b.kind, named: i === 0, items: b.items.slice(i * size, (i + 1) * size) }));
+  });
+  lanes.forEach((b, bi) => {
+    const frac = lanes.length === 1 ? 0.34 : bi / (lanes.length - 1);
+    const targetX = rightStart - spanX * (0.04 + frac * (lanes.length > 2 ? 0.96 : 0.78));
     const radius = Math.max(coreR + 112 + bi * 40, coreCx - targetX);
-    arcs.push({ id: `chat-arc-${b.kind}`, radius, kind: b.kind });
+    arcs.push({ id: `chat-arc-${b.kind}-${bi}`, radius, kind: b.kind, named: b.named });
 
     const ys = spreadY(b.items.length, safeTop + 26, safeBottom - 46);
     b.items.forEach((c, i) => {
@@ -527,6 +568,17 @@ export function computeChatOrbitLayout(
     p.labelPlacement = next;
   };
 
+  const corner: Rect | null = room.corner
+    ? { left: 0, right: room.left + room.corner.width, top: H - room.bottom - room.corner.height, bottom: H }
+    : null;
+  const outOfCorner = (p: ChatPlanet) => {
+    if (!corner) return;
+    const label = planetLabelRect(p);
+    const body = planetBodyRect(p);
+    const all = { left: Math.min(label.left, body.left), right: 0, top: 0, bottom: Math.max(label.bottom, body.bottom) };
+    if (all.left < corner.right + 8 && all.bottom > corner.top - 8) p.y -= all.bottom - (corner.top - 8);
+  };
+
   for (let pass = 0; pass < 32; pass++) {
     for (const p of planets) syncMoonLabel(p);
     let movedAny = false;
@@ -544,7 +596,10 @@ export function computeChatOrbitLayout(
 
         const rectA = planetLabelRect(a);
         const rectB = planetLabelRect(b);
-        const labelsHit = rectsOverlap(rectA, rectB, 12);
+        const labelsHit =
+          rectsOverlap(rectA, rectB, 12) ||
+          rectsOverlap(rectA, planetBodyRect(b), 2) ||
+          rectsOverlap(rectB, planetBodyRect(a), 2);
 
         if (dist < minCenterDist || labelsHit) {
           movedAny = true;
@@ -571,9 +626,20 @@ export function computeChatOrbitLayout(
         }
       }
     }
+    planets.forEach(outOfCorner);
     if (!movedAny) break;
   }
   for (const p of planets) syncMoonLabel(p);
+
+  // Chats at work keep their names first, then the newest; a name that still runs into something waits for the pointer
+  const named: Rect[] = [];
+  for (const p of [...planets].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo)) {
+    const label = planetLabelRect(p);
+    p.labelTucked =
+      named.some((other) => rectsOverlap(label, other, 0)) ||
+      planets.some((other) => other !== p && rectsOverlap(label, planetBodyRect(other), 0));
+    if (!p.labelTucked) named.push(label);
+  }
 
   // Links between chats: parent -> sub-chat and shared touched files
   const linkKeys = new Set<string>();

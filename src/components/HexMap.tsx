@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye } from 'lucide-react';
+import { BookOpen, Eye } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
 import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
@@ -31,6 +31,8 @@ interface HexMapProps {
   onOpenChat?: (chatId: string, pastKey?: string) => void;
   /** Opens a file directly in the slide-over Artifact Viewer. */
   onPreviewFile?: (filePath: string) => void;
+  /** Opens what a part or a file says about itself. */
+  onReadNode?: (node: HexNode) => void;
   /** A click on the staff over a file that several chats change. */
   onResolveConflict?: (filePath: string, chatIds: string[]) => void;
   /** Whether there is a map to show: a folder without files has none. */
@@ -55,6 +57,7 @@ export function HexMap({
   onPick,
   onOpenChat,
   onPreviewFile,
+  onReadNode,
   onResolveConflict,
   onReady,
 }: HexMapProps) {
@@ -205,6 +208,7 @@ export function HexMap({
     };
   }, [file, files, liveAvailable, project]);
 
+  const here = path[path.length - 1];
   const totalLinks = useMemo(() => linksWithin(tree, graph?.links ?? [], focus), [focus, graph?.links, tree]);
 
   return (
@@ -222,7 +226,7 @@ export function HexMap({
           role="status"
           data-testid="hex-map-state"
           style={tree.size === 0 ? { bottom: room.bottom } : { left: room.left, bottom: room.bottom + 8 }}
-          className={`absolute z-20 flex items-center gap-2 text-[13px] text-[var(--ink-secondary)] ${
+          className={`absolute z-20 flex items-center gap-2 text-[12.5px] text-[var(--ink-secondary)] ${
             tree.size === 0 ? 'inset-x-0 top-0 justify-center' : ''
           }`}
         >
@@ -252,7 +256,7 @@ export function HexMap({
         <div
           data-testid="hex-shared-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
         >
           <div className="font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
             {hoverInfo.shared.files.slice(0, 4).map((f) => f.slice(f.lastIndexOf('/') + 1)).join(', ')}
@@ -266,7 +270,7 @@ export function HexMap({
         <div
           data-testid="hex-chat-pin-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/92 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
         >
           <div className="flex items-center gap-2">
             <span
@@ -275,7 +279,7 @@ export function HexMap({
             />
             <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
           </div>
-          <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+          <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
             <span style={{ color: hoverInfo.chatColor }}>{hoverInfo.chatStatus || 'chat'}</span>
             <span aria-hidden="true">·</span>
             <span>Click to open the chat</span>
@@ -285,11 +289,11 @@ export function HexMap({
         <div
           data-testid="hex-link-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/90 px-3 py-2 text-[11.5px] shadow-xl backdrop-blur-md"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/90 px-3 py-2 text-[12.5px] shadow-xl backdrop-blur-md"
         >
           <div className="flex items-center justify-between gap-3">
             <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
               {hoverInfo.node.kind === 'part' && hoverInfo.node.inside > 0 ? `${hoverInfo.node.inside} items` : ''}
               {hoverInfo.node.kind === 'part' && hoverInfo.node.inside > 0 && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0) ? ' · ' : ''}
               {hoverInfo.outgoing.length > 0 ? `${hoverInfo.outgoing.length} out` : ''}
@@ -304,14 +308,14 @@ export function HexMap({
           )}
           {hoverInfo.outgoing.length > 0 && (
             <div className="mt-1 truncate text-[11px] text-[var(--ink-secondary)]">
-              <span className="font-mono text-[10px] text-[var(--accent)]">Imports → </span>
+              <span className="font-mono text-[11px] text-[var(--accent)]">Imports → </span>
               {hoverInfo.outgoing.slice(0, 4).map((o) => o.label).join(', ')}
               {hoverInfo.outgoing.length > 4 ? ` +${hoverInfo.outgoing.length - 4}` : ''}
             </div>
           )}
           {hoverInfo.incoming.length > 0 && (
             <div className="mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
-              <span className="font-mono text-[10px] text-[var(--ok)]">Used by ← </span>
+              <span className="font-mono text-[11px] text-[var(--ok)]">Used by ← </span>
               {hoverInfo.incoming.slice(0, 4).map((i) => i.label).join(', ')}
               {hoverInfo.incoming.length > 4 ? ` +${hoverInfo.incoming.length - 4}` : ''}
             </div>
@@ -328,21 +332,31 @@ export function HexMap({
         </div>
       ) : null}
 
-      {/* Preview button when focused inside a specific file */}
-      {file && onPreviewFile && (
-        <div
-          style={{ left: room.left, top: room.top + 118 }}
-          className="absolute z-20"
-        >
-          <button
-            type="button"
-            data-testid="hex-preview-focused-file-btn"
-            onClick={() => onPreviewFile(file)}
-            className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
-          >
-            <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Preview {file.slice(file.lastIndexOf('/') + 1)}</span>
-          </button>
+      {/* What the open part or file says about itself; a file can be looked at whole */}
+      {here && here.kind !== 'chat' && (onReadNode || onPreviewFile) && (
+        <div style={{ left: room.left, top: room.top + 118 }} className="absolute z-20 flex items-center gap-1.5">
+          {onReadNode && (here.kind === 'part' || here.kind === 'file') && (
+            <button
+              type="button"
+              data-testid="hex-read-focused-node-btn"
+              onClick={() => onReadNode(here)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Read about it</span>
+            </button>
+          )}
+          {file && onPreviewFile && (
+            <button
+              type="button"
+              data-testid="hex-preview-focused-file-btn"
+              onClick={() => onPreviewFile(file)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Open file</span>
+            </button>
+          )}
         </div>
       )}
 

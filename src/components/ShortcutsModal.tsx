@@ -40,7 +40,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Keyboard size={16} className="text-[var(--accent)]" />
-            <h2 className="text-[14.5px] font-semibold text-[var(--ink)]">Keyboard Shortcuts</h2>
+            <h2 className="text-[14px] font-semibold text-[var(--ink)]">Keyboard Shortcuts</h2>
           </div>
           <button
             type="button"
@@ -55,21 +55,21 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4 space-y-4">
           {groups.map((grp) => (
             <div key={grp} className="space-y-1.5">
-              <div className="font-mono text-[10px] uppercase tracking-[0.11em] text-[var(--muted)]">
+              <div className="font-mono text-[11px] uppercase tracking-[0.11em] text-[var(--muted)]">
                 {grp}
               </div>
               <div className="divide-y divide-[var(--border)]/60 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/40">
                 {WORKSPACE_SHORTCUT_LIST.filter((r) => r.group === grp).map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-[12px]"
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-[12.5px]"
                   >
                     <span className="text-[var(--ink-secondary)]">{row.label}</span>
                     <span className="flex shrink-0 items-center gap-1">
                       {row.keys.map((k, idx) => (
                         <kbd
                           key={idx}
-                          className="inline-flex min-w-[22px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ink)]"
+                          className="inline-flex min-w-[22px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)]"
                         >
                           {k}
                         </kbd>

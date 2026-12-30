@@ -227,6 +227,9 @@ export function pathTo(tree: HexTree, id: string): HexNode[] {
 
 export const isWorking = (n: HexNode): boolean => n.kind === 'chat' && n.status === 'running';
 
+/** A chat whose changes are not finished: two of them on one file are in each other's way. */
+export const isOpen = (n: HexNode): boolean => n.kind === 'chat' && n.status !== undefined && ['running', 'queued', 'needs_you', 'red'].includes(n.status);
+
 /** Ids of everything with an agent at work in it. */
 export function atWork(tree: HexTree): Map<string, number> {
   const out = new Map<string, number>();
@@ -338,8 +341,27 @@ export function cutMiddle(name: string, most: number): string {
   return `${name.slice(0, most - 1 - tail)}…${name.slice(-tail).replace(/^[._-]+/, '')}`;
 }
 
+/** What the hexagons of a thing stand for: the latest in it, and always the files that an open chat changes, however deep they are folded. */
+function tilesOf(tree: HexTree, id: string): HexNode[] {
+  const latest = inside(tree, id).filter((n) => n.kind !== 'more').slice(0, SHOWN);
+  const busy = new Set<HexNode>();
+  for (const chat of tree.values()) {
+    if (!isOpen(chat)) continue;
+    for (const target of chat.touchedTargets ?? []) {
+      if (!target.startsWith('file:')) continue;
+      const path = pathTo(tree, target);
+      const next = path[path.findIndex((n) => n.id === id) + 1];
+      if (path.some((n) => n.id === id) && next) busy.add(next.kind === 'more' ? path[path.length - 1] : next);
+    }
+  }
+  const hidden = [...busy].filter((n) => !latest.includes(n)).sort((a, b) => a.id.localeCompare(b.id));
+  let over = latest.length + hidden.length - SHOWN;
+  const stay = [...latest].reverse().filter((n) => busy.has(n) || over-- <= 0).reverse(); // the oldest make room
+  return [...stay, ...hidden].slice(0, SHOWN);
+}
+
 function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, own?: HexNode[]): HexBox {
-  const cells = (own ?? inside(tree, node.id).filter((n) => n.kind !== 'more')).slice(0, SHOWN);
+  const cells = (own ?? tilesOf(tree, node.id)).slice(0, SHOWN);
   const realCount = own ? cells.length : Math.max(cells.length, node.inside);
   const c = comb(Math.max(1, Math.min(SHOWN, realCount)));
   const label = node.kind === 'chat' ? cut(node.label, 24) : node.kind === 'file' || node.kind === 'code' ? cutMiddle(node.label, crowded ? 19 : 24) : node.label;

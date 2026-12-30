@@ -21,7 +21,7 @@ export function FirstTaskCard({ project, onPick, earlierChats, onShowEarlier }: 
         <h2 className="font-editorial text-[24px] leading-tight tracking-[-0.01em] text-[var(--ink)]">
           What should be done in {project}?
         </h2>
-        <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
+        <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
           Write it below in your own words, or start with one of these.
         </p>
         <div className="mt-5 space-y-2">
@@ -34,7 +34,7 @@ export function FirstTaskCard({ project, onPick, earlierChats, onShowEarlier }: 
               className="flex w-full items-baseline justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-left hover:border-[var(--ink-secondary)] cursor-pointer"
             >
               <span className="text-[14px] font-medium text-[var(--ink)]">{task.label}</span>
-              <span className="shrink-0 text-[12px] text-[var(--muted)]">{task.note}</span>
+              <span className="shrink-0 text-[12.5px] text-[var(--muted)]">{task.note}</span>
             </button>
           ))}
         </div>

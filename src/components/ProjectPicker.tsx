@@ -75,7 +75,7 @@ export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: Pr
                 className="flex w-full items-baseline justify-between gap-3 rounded-[8px] border border-[var(--border)] px-3.5 py-2.5 text-left hover:border-[var(--ink-secondary)] cursor-pointer disabled:cursor-default"
               >
                 <span className="min-w-0 truncate text-[14px] font-medium text-[var(--ink)]">{p.project}</span>
-                <span className="shrink-0 text-[12px] text-[var(--muted)]">
+                <span className="shrink-0 text-[12.5px] text-[var(--muted)]">
                   {busy === p.path ? 'Opening…' : p.touched ? `${formatShortAge((now - p.touched) / 60)} ago` : ''}
                 </span>
               </button>
@@ -94,7 +94,7 @@ export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: Pr
           }}
           className="mt-6"
         >
-          <label htmlFor="project-folder" className="text-[13px] text-[var(--ink-secondary)]">
+          <label htmlFor="project-folder" className="text-[12.5px] text-[var(--ink-secondary)]">
             {found.length > 0 ? 'Or any other folder' : 'The folder of your project'}
           </label>
           <div className="mt-1.5 flex gap-2">
@@ -108,17 +108,17 @@ export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: Pr
                 setFolder(e.target.value);
                 setProblem('');
               }}
-              className="min-w-0 flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[13.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--ink-secondary)]"
+              className="min-w-0 flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--ink-secondary)]"
             />
             <button
               type="submit"
               disabled={!folder.trim() || busy !== ''}
-              className="shrink-0 rounded-[8px] bg-[var(--btn-primary)] px-3.5 text-[13px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 cursor-pointer"
+              className="shrink-0 rounded-[8px] bg-[var(--btn-primary)] px-3.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] cursor-pointer"
             >
               Open
             </button>
           </div>
-          <p role={problem ? 'alert' : undefined} className={`mt-1.5 text-[12px] ${problem ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}`}>
+          <p role={problem ? 'alert' : undefined} className={`mt-1.5 text-[12.5px] ${problem ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}`}>
             {problem || (onApplePlatform() ? 'In Finder, ⌥⌘C copies the path of a folder.' : 'The whole path of the folder.')}
           </p>
         </form>

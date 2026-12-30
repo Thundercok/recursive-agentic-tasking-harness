@@ -105,7 +105,7 @@ export function describeDockButton(input: DockButtonInput): DockButton {
       const ahead = action.kind === 'push' ? action.ahead : 0;
       return { label: `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'}`, title: `${action.folder}: shows the command first, a second click runs it` };
     },
-    answer: () => ({ label: `Answer: ${action.title}`, title: action.title }),
+    answer: () => ({ label: 'Answer', title: action.title }),
   }[action.kind]();
   return {
     label: `${elsewhere ? '→ ' : ''}${say.label}`,

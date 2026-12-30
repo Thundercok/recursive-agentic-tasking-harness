@@ -40,20 +40,20 @@ export function PastChatView({ title, about, messages, text, empty, agent, files
           <h2 className="truncate text-[14px] font-medium">{title}</h2>
           <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">{about}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-3 text-[12px] text-[var(--muted)]">
+        <div className="flex shrink-0 items-center gap-3 text-[12.5px] text-[var(--muted)]">
           {actions}
           <button type="button" aria-label="Close past chat" data-testid="past-chat-close" onClick={onClose} className="px-1 text-[15px] leading-none hover:text-[var(--ink)] cursor-pointer">
             ×
           </button>
         </div>
       </div>
-      <div ref={box} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 pb-5 text-[13.5px] leading-relaxed [scrollbar-width:thin]">
+      <div ref={box} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 pb-5 text-[14px] leading-relaxed [scrollbar-width:thin]">
         {files.length > 0 && (
-          <details className="text-[12px] text-[var(--muted)]">
+          <details className="text-[12.5px] text-[var(--muted)]">
             <summary className="cursor-pointer hover:text-[var(--ink)]">
               {files.length} file{files.length === 1 ? '' : 's'}
             </summary>
-            <ul className="mt-1.5 space-y-0.5 font-mono text-[11.5px]">
+            <ul className="mt-1.5 space-y-0.5 font-mono text-[12.5px]">
               {files.map((f) => (
                 <li key={f} className="truncate">{f}</li>
               ))}
@@ -67,7 +67,7 @@ export function PastChatView({ title, about, messages, text, empty, agent, files
             </div>
           ) : (
             <div key={m.id} className="mr-auto max-w-[88%] rounded-[16px] rounded-tl-[4px] border border-[var(--accent)]/30 px-3.5 py-2">
-              <div className="mb-0.5 font-mono text-[10px] font-semibold tracking-[0.12em] text-[var(--accent)] uppercase">{agentName(m.agent || agent)}</div>
+              <div className="mb-0.5 font-mono text-[11px] font-semibold tracking-[0.12em] text-[var(--accent)] uppercase">{agentName(m.agent || agent)}</div>
               <MarkdownPreview content={m.content} />
             </div>
           )

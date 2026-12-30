@@ -31,7 +31,7 @@ describe('the dock button with an empty box', () => {
     assert.equal(button({ action: fix, ...onStep }).label, 'Fix the red check');
     assert.equal(button({ action: commit, ...onStep }).label, 'Commit 2 files');
     assert.equal(button({ action: push }).label, 'Push 3 commits');
-    assert.equal(button({ action: answer, targetNodeId: 'c-1' }).label, '→ Answer: login');
+    assert.equal(button({ action: answer, targetNodeId: 'c-1' }).label, '→ Answer');
   });
 
   it('does a fix or a commit only when its step is on screen', () => {

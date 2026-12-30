@@ -10,8 +10,6 @@ export interface InboxConstellationProps {
   room: { left: number; top: number; right: number; bottom: number };
   onOpenChat: (chatId: string, pastKey?: string) => void;
   onPreviewArtifact?: (filePath: string, chatId: string, diffText?: string) => void;
-  /** True while dimmed behind an open split chat — hides floating chrome like the filter pill. */
-  dimmed?: boolean;
 }
 
 type SkyFilter = 'all' | 'constellations' | 'docx' | 'diff' | 'active';
@@ -73,7 +71,6 @@ export function InboxConstellation({
   room,
   onOpenChat,
   onPreviewArtifact,
-  dimmed = false,
 }: InboxConstellationProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1200, height: 740 });
@@ -197,7 +194,7 @@ export function InboxConstellation({
         viewBox={`0 0 ${sky.width} ${sky.height}`}
         className="orbit-enter absolute inset-0 h-full w-full"
         role="img"
-        aria-label="Inbox constellation sky"
+        aria-label="Chats in the Inbox"
       >
         <CosmicDefs />
         <CosmicStarfield width={sky.width} height={sky.height} count={180} seed={90210} />
@@ -368,15 +365,15 @@ export function InboxConstellation({
         className="pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center px-6 text-center"
       >
         <h1 className="sky-title">Inbox</h1>
-        <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+        <p className="mt-0.5 text-[12.5px] text-[var(--muted)]">
           {filterCounts.total === 0
-            ? 'Clear sky — start a note or task below to light a star'
-            : `${filterCounts.total} chat${filterCounts.total === 1 ? '' : 's'} · ${filterCounts.constellations} constellation${filterCounts.constellations === 1 ? '' : 's'}${filterCounts.docx > 0 ? ` · ${filterCounts.docx} with .docx` : ''}${filterCounts.active > 0 ? ` · ${filterCounts.active} active` : ''}`}
+            ? 'No chats yet. Start a note or a task below.'
+            : `${filterCounts.total} chat${filterCounts.total === 1 ? '' : 's'}${filterCounts.docx > 0 ? ` · ${filterCounts.docx} with .docx` : ''}${filterCounts.active > 0 ? ` · ${filterCounts.active} active` : ''}`}
         </p>
       </header>
 
       {/* Bottom-right artifact & status filter pill */}
-      {!dimmed && filterCounts.total > 0 ? (
+      {filterCounts.total > 0 ? (
         <div
           style={{ right: room.right, bottom: room.bottom + 14 }}
           data-testid="inbox-filter-bar"
@@ -385,7 +382,7 @@ export function InboxConstellation({
           {(
             [
               ['all', `All ${filterCounts.total}`],
-              ['constellations', `Constellations ${filterCounts.constellations}`],
+              ...(filterCounts.constellations > 0 ? ([['constellations', `With files ${filterCounts.constellations}`]] as const) : []),
               ...(filterCounts.docx > 0 ? ([['docx', `Has .docx ${filterCounts.docx}`]] as const) : []),
               ...(filterCounts.diff > 0 ? ([['diff', `Has diff ${filterCounts.diff}`]] as const) : []),
               ...(filterCounts.active > 0 ? ([['active', `Active ${filterCounts.active}`]] as const) : []),
@@ -413,7 +410,7 @@ export function InboxConstellation({
           <div className="flex flex-col items-center gap-2 text-center opacity-75">
             <Sparkles className="h-5 w-5 text-[var(--accent)]" />
             <p className="font-editorial text-[19px] text-[var(--ink-secondary)]">
-              {filter === 'all' ? 'Every note starts as a single star.' : 'No stars match this filter.'}
+              {filter === 'all' ? 'Nothing here yet.' : 'No chats match this filter.'}
             </p>
           </div>
         </div>
@@ -430,7 +427,7 @@ export function InboxConstellation({
         >
           <div className="flex items-start justify-between gap-2">
             <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>
-            <span className="shrink-0 font-mono text-[10.5px] text-[var(--muted)]">
+            <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
               {formatShortAge(hovered.node.updatedMinutesAgo)}
             </span>
           </div>
@@ -448,7 +445,7 @@ export function InboxConstellation({
                         e.stopPropagation();
                         onPreviewArtifact(resolveArtifactPath(hovered, a.label), hovered.node.id, hovered.node.diff);
                       }}
-                      className="inline-flex max-w-[126px] items-center gap-1 truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:bg-[var(--accent)]/15 hover:text-[var(--accent)] cursor-pointer transition-colors"
+                      className="inline-flex max-w-[126px] items-center gap-1 truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--accent)]/15 hover:text-[var(--accent)] cursor-pointer transition-colors"
                       title={`Preview ${a.label}`}
                     >
                       <Eye size={10} className="shrink-0 opacity-75" />
@@ -459,19 +456,19 @@ export function InboxConstellation({
                 return (
                   <span
                     key={a.id}
-                    className="max-w-[116px] truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]"
+                    className="max-w-[116px] truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ink-secondary)]"
                   >
                     {a.label}
                   </span>
                 );
               })}
               {hovered.artifacts.length > 6 ? (
-                <span className="px-1 py-0.5 text-[10px] text-[var(--muted)]">+{hovered.artifacts.length - 6}</span>
+                <span className="px-1 py-0.5 text-[11px] text-[var(--muted)]">+{hovered.artifacts.length - 6}</span>
               ) : null}
             </div>
           ) : null}
           <div className="mt-2 flex items-center justify-between border-t border-[var(--border)]/70 pt-2">
-            <span className="text-[10.5px] text-[var(--muted)]">Click hex to preview</span>
+            <span className="text-[11px] text-[var(--muted)]">Click hex to preview</span>
             <button
               type="button"
               onClick={() => onOpenChat(hovered.node.id, hovered.pastKey)}
