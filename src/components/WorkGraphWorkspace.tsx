@@ -201,7 +201,9 @@ import { UniverseView } from './UniverseView';
 import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
+import { CosmicStarfield } from './CosmicDefs';
 import { GithubMetaMap } from './GithubMetaMap';
+import { chatNames, isUntangleChat, untangleDraft, untangleTitle } from '../engine/untangle';
 import { openGraphActions, parseGraphChatActions, summarizeGraphAction, withoutGraphBlocks, type GraphChatAction } from '../engine/graphChatActions';
 import { outOfTurns, type UsagePool } from '../engine/usage';
 import { agentName, modeAfterSend } from '../engine/turnSetup';
@@ -227,6 +229,8 @@ export interface WorkGraphWorkspaceProps {
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
+  /** False while RAT's server does not answer: nothing can be sent then. */
+  reachable: boolean;
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
   onDispatchWorkStep: (params: DispatchWorkStep) => string;
@@ -368,6 +372,7 @@ export function WorkGraphWorkspace({
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
+  reachable,
   loading,
   onRefresh,
   onDispatchWorkStep: dispatchStep,
@@ -390,17 +395,18 @@ export function WorkGraphWorkspace({
 
   // The user's own projects; those RAT only found on the disk are offered when they pick one
   const [justPicked, setJustPicked] = useState<string[]>([]);
-  const [picking, setPicking] = useState(false);
   const [previewSample, setPreviewSample] = useState(false);
   const ownLine = useMemo<LineData>(
     () => ({ ...lineData, projects: lineData.projects.filter((p) => p.chosen !== false || justPicked.includes(p.project)) }),
     [justPicked, lineData]
   );
   const hasRealLiveProjects = useMemo(
-    () => liveAvailable && ownLine.projects.some((p) => p.project !== '_inbox'),
+    () => liveAvailable && ownLine.projects.some((p) => p.project !== '_inbox' && p.project !== 'Github'),
     [liveAvailable, ownLine.projects]
   );
-  const effectiveLive = liveAvailable && hasRealLiveProjects && !previewSample;
+  const [picking, setPicking] = useState(liveAvailable && !hasRealLiveProjects); // a new user picks a project first
+  // The sample is shown to those who ask for it, not to a new user with no project yet
+  const effectiveLive = liveAvailable && !previewSample;
   const workspace = useMemo(
     () =>
       buildWorkGraphWorkspace({
@@ -574,14 +580,14 @@ export function WorkGraphWorkspace({
 
   const renamePlate = useCallback(
     (repoId: string, currentName: string) => {
-      const nextName = window.prompt('Rename plate:', currentName)?.trim();
+      const nextName = window.prompt('Rename project:', currentName)?.trim();
       if (!nextName) return;
       setPlateTitles((prev) => {
         const next = { ...prev, [repoId]: nextName };
         persistDeskMeta({ titles: next });
         return next;
       });
-      showToast(`Renamed plate to "${nextName}".`);
+      showToast(`Renamed to "${nextName}".`);
     },
     [persistDeskMeta]
   );
@@ -624,7 +630,7 @@ export function WorkGraphWorkspace({
         const fallback = workspace.repos.find((r) => r.repoId !== repoId && !hiddenRepos.includes(r.repoId));
         if (fallback) setActiveRepoId(fallback.repoId);
       }
-      showToast(`Deleted plate "${displayName}".`);
+      showToast(`Deleted "${displayName}".`);
     },
     [hiddenRepos, persistDeskMeta, workspace.repos]
   );
@@ -688,11 +694,11 @@ export function WorkGraphWorkspace({
         .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')
         .map((r) => r.repoId);
       const target = window
-        .prompt(`Move "${node.title}" to which plate?\n\nAvailable: ${candidates.slice(0, 12).join(', ')}`, candidates[0] || '')
+        .prompt(`Move "${node.title}" to which project?\n\nAvailable: ${candidates.slice(0, 12).join(', ')}`, candidates[0] || '')
         ?.trim();
       if (!target) return;
       if (!workspace.repos.some((r) => r.repoId === target)) {
-        showToast(`Plate "${target}" not found.`);
+        showToast(`No project called "${target}".`);
         return;
       }
       const movedNode: WorkNode = { ...node, repoId: target, parentIds: [] };
@@ -2468,9 +2474,9 @@ export function WorkGraphWorkspace({
             wireDrag.hoverTargetId
           );
           if (result.ok) {
-            commitOverlay(() => result.overlay, 'Connected nodes.', true);
+            commitOverlay(() => result.overlay, 'Connected.', true);
           } else {
-            showToast(result.reason ?? 'Cannot connect those nodes.');
+            showToast(result.reason ?? 'These two cannot be connected.');
           }
         } else {
           // Dropped on empty canvas -> select source as parent, mark spawn point, focus dock
@@ -2702,7 +2708,7 @@ export function WorkGraphWorkspace({
     }
     commitOverlay(
       (prev) => collapseGroupsInOverlay(prev, collapsibleGroups),
-      `Collapsed ${collapsibleGroups.reduce((s, g) => s + g.length, 0)} settled steps.`,
+      `Collapsed ${collapsibleGroups.reduce((s, g) => s + g.length, 0)} finished chats.`,
       true
     );
   }, [activeRepoHasCollapsed, collapsedView.stackToMembers, collapsibleGroups, commitOverlay, showToast]);
@@ -2766,7 +2772,7 @@ export function WorkGraphWorkspace({
   const handleResolveNeedsYou = useCallback(
     (node: WorkNode, answer: string) => {
       const trimmed = answer.trim();
-      if (!trimmed) return;
+      if (!trimmed || !reachable) return;
       const convId = onAnswerWorkStep(node, trimmed, laneSettings);
       const nextWaiting = pickNextAfterResolve(waitingItems, node.id);
       const wasInspecting = inspectedNodeId === node.id;
@@ -2799,6 +2805,7 @@ export function WorkGraphWorkspace({
       inspectedNodeId,
       laneSettings,
       onAnswerWorkStep,
+      reachable,
       waitingItems,
     ]
   );
@@ -2868,7 +2875,7 @@ export function WorkGraphWorkspace({
     const text = promptDraft.trim();
     const imgPrefix = dockImages.map((img) => img.path).join('\n');
     const raw = [imgPrefix, text].filter(Boolean).join('\n\n');
-    if (!raw) return;
+    if (!raw || !reachable) return;
 
     // Intercept RAT CLI slash commands (/build, /plan, /effort, /agent, /race, /group, /autogroup, /merge, /quota, /diet, /lean, /doctor, /handoff, /trim, /undo, etc.)
     if (text.startsWith('/') && dockImages.length === 0) {
@@ -3007,6 +3014,7 @@ export function WorkGraphWorkspace({
     pendingSpawn,
     positionedById,
     promptDraft,
+    reachable,
     selectedAgent,
     selectedNodes,
     singleSelectedNeedsYou,
@@ -3026,7 +3034,7 @@ export function WorkGraphWorkspace({
     (proposed: readonly GraphChatAction[]) => {
       const actions = openGraphActions(proposed, visibleNodes, shelvedIds);
       if (actions.length === 0) {
-        showToast('Nothing left to change: these steps are done or gone.');
+        showToast('Nothing left to change: these chats are done or gone.');
         return;
       }
       const before = overlayRef.current;
@@ -3079,78 +3087,42 @@ export function WorkGraphWorkspace({
     [activeRepo.nodes, activeRepo.repoId, commitOverlay, mutateArchive, shelvedIds, showToast, visibleNodes]
   );
 
+  /** Puts the question in the message box; nothing runs until the user sends it. */
   const handleUntangleGraph = useCallback(() => {
-    const waitingLines = waitingItems.filter((item) => visibleNodes.has(item.node.id)).slice(0, 12).map(
-      (item, i) =>
-        `${i + 1}. [id=${item.node.id}] [${item.repoId}] ${item.node.title}${item.node.needsYouQuestion ? ` — "${item.node.needsYouQuestion}"` : ''}`
-    );
-    const activeLines = activeRepo.nodes
-      .filter((n) => n.status !== 'done' && visibleNodes.has(n.id))
-      .slice(0, 16)
-      .map((n, i) => {
-        const files = (n.files ?? []).slice(0, 2).join(', ');
-        return `${i + 1}. [id=${n.id}] (${n.status}) ${n.title}${files ? ` · files: ${files}` : ''}`;
-      });
-    const prompt = [
-      `Help me untangle "${activeRepo.repoId}" and organize the graph cleanly (prefer grouping by folder or clear responsibility like Model / View / Controller when requested).`,
-      waitingLines.length > 0
-        ? `\nWaiting on me:\n${waitingLines.join('\n')}`
-        : '\nWaiting on me: none.',
-      activeLines.length > 0
-        ? `\nOpen nodes in ${activeRepo.repoId}:\n${activeLines.join('\n')}`
-        : '',
-      '\nExplain briefly what to clear first. When proposing canvas updates, include a fenced ```rat-graph JSON array using only valid node IDs above:',
-      '```rat-graph',
-      '[{"action":"group","title":"Folder or Layer","nodeIds":["id1","id2"]},{"action":"done","nodeId":"id3"}]',
-      '```',
-      'Supported actions: group (title, nodeIds), rename (nodeId, title), done (nodeId), reopen (nodeId), shelve (nodeId), bin (nodeId).',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const title = `Next & untangle · ${activeRepo.repoId}`;
-    const newId = newChatId();
-    const convId = onDispatchWorkStep({
-      repoId: activeRepo.repoId,
-      chatId: newId,
-      title,
-      prompt,
-      beside: [],
-      ...laneSettings,
+    const { repoId } = activeRepo;
+    const kept = drafts[NEW_TASK]?.trim();
+    // Onto the project itself, so the message starts a chat of its own there
+    setInspectedNodeId(null);
+    setInspectedShelvedKey(null);
+    setSelectedIds([]);
+    setSelectedDomainId(null);
+    setMapPlace(null);
+    setPickedFilePath(null);
+    setPickedPartId(null);
+    setHexResetTick((n) => n + 1);
+    setMobileRailOpen(false);
+    setNewChatIn(repoId);
+    if (kept && !kept.startsWith(untangleTitle(repoId))) {
+      showToast('Send or clear what is in the message box first.');
+    } else {
+      const inSight = (n: WorkNode) => visibleNodes.has(n.id) && !isUntangleChat(n);
+      setPromptDraft(
+        untangleDraft({
+          repoId,
+          waiting: waitingItems.map((w) => w.node).filter(inSight).slice(0, 12),
+          open: activeRepo.nodes.filter((n) => n.status !== 'done' && inSight(n)).slice(0, 16),
+          names: chatNames(visibleNodes),
+        }),
+        NEW_TASK
+      );
+    }
+    window.requestAnimationFrame(() => {
+      const box = promptInputRef.current;
+      box?.focus();
+      box?.setSelectionRange(0, 0); // read from its first line
+      if (box) box.scrollTop = 0;
     });
-    const newNode: WorkNode = {
-      id: newId,
-      repoId: activeRepo.repoId,
-      parentIds: [],
-      title,
-      summary: 'Untangling stuck nodes and proposing graph cleanup.',
-      status: 'running',
-      step: 'do',
-      agent: selectedAgent,
-      files: [],
-      rawInput: prompt,
-      rawLog: [{ id: `lg-${newId}`, role: 'user', content: prompt }],
-      conversationId: convId,
-      updatedMinutesAgo: 0,
-      createdOrder: activeRepo.nodes.length + 1,
-    };
-    commitOverlay(
-      (prev) => addWorkNodeInOverlay(prev, newNode),
-      'Started untangle chat.',
-      true
-    );
-    setSelectedIds([newId]);
-    setInspectedNodeId(newId);
-  }, [
-    activeRepo.nodes,
-    activeRepo.repoId,
-    commitOverlay,
-    laneSettings,
-    onDispatchWorkStep,
-    overlay.positions,
-    positionedById,
-    selectedAgent,
-    waitingItems, visibleNodes]);
+  }, [activeRepo, drafts, setPromptDraft, showToast, visibleNodes, waitingItems]);
   const handleUntangleGraphRef = useRef(handleUntangleGraph);
   handleUntangleGraphRef.current = handleUntangleGraph;
 
@@ -3460,6 +3432,10 @@ export function WorkGraphWorkspace({
   const inboxSkyOn = activeRepo.repoId === '_inbox' && graphView !== 'cards' && !showPicker && !zoomRootId;
   const showInboxSky = inboxSkyOn && !inspectedNode && !inspectedShelvedItem;
   const cosmicSplitChat = Boolean(inspectedNode) && (mapOn || inboxSkyOn);
+  /** Behind an open chat only the stars stay: half a planet or a cut name beside the text reads as a fault. */
+  const starsOnly = (mapOn || inboxSkyOn) && !showMap && !showInboxSky;
+  /** The steps as cards; under the map they would be a second copy of every chat that only a screen reader finds. */
+  const cardsShown = !mapOn && !inboxSkyOn;
   const handleMapFocus = (n: HexNode) => {
     setMapPlace(n);
     setSelectedDomainId(null);
@@ -3542,6 +3518,9 @@ export function WorkGraphWorkspace({
     };
   }, [openChatId]);
   const isReplyingInDeepChat = Boolean(inspectedNode);
+  /** The project's name is already on the page. */
+  const hereName = ['_inbox', 'Github'].includes(activeRepo.repoId) ? activeRepoName : 'this project';
+  const sunNamesIt = showMap && graphView === 'chats' && activeRepo.repoId !== 'Github';
   const chatIsNarrow = canvasSize.width < 768; // the chat then fills the canvas
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
@@ -3567,6 +3546,7 @@ export function WorkGraphWorkspace({
   }, [activeRepo.repoId, next.action?.key, promptDraft]);
 
   const handleDockButton = () => {
+    if (!reachable) return;
     if (isReplyingInDeepChat || dockButton.click === 'send') {
       handleSubmitDock();
       return;
@@ -3897,11 +3877,11 @@ export function WorkGraphWorkspace({
           : [
               open,
               ...newChat,
-              { id: 'pin', label: pinnedPlates.includes(repoId) ? 'Unpin plate' : 'Pin plate', onSelect: () => togglePinPlate(repoId) },
-              { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repoId, label) },
+              { id: 'pin', label: pinnedPlates.includes(repoId) ? 'Unpin' : 'Pin', onSelect: () => togglePinPlate(repoId) },
+              { id: 'rename', label: 'Rename', onSelect: () => renamePlate(repoId, label) },
               {
                 id: 'untangle',
-                label: 'Untangle graph',
+                label: 'Untangle',
                 shortcut: '⌥N',
                 dividerBefore: true,
                 onSelect: () => {
@@ -3920,7 +3900,7 @@ export function WorkGraphWorkspace({
               },
               {
                 id: 'delete-plate',
-                label: 'Delete plate…',
+                label: 'Delete project…',
                 danger: true,
                 onSelect: () => deletePlate(repoId, label, workspace.repos.find((r) => r.repoId === repoId)?.nodes ?? []),
               },
@@ -3969,7 +3949,7 @@ export function WorkGraphWorkspace({
             }
             return next;
           },
-          `Simplified ${data.updates.length} nodes (${data.engine || 'local'}).`,
+          `Simplified ${data.updates.length} titles.`,
           true
         );
       }
@@ -4141,7 +4121,7 @@ export function WorkGraphWorkspace({
     (customTitle?: string) => {
       const eligibleIds = validSelectedIds.filter((id) => !groupIdFromProxyNodeId(id));
       if (eligibleIds.length < 2) {
-        showToast('Shift+Click 2 or more nodes to group them.');
+        showToast('Shift+Click two or more chats to group them.');
         return;
       }
       const res = createGroupInOverlay(overlay, activeRepo.repoId, eligibleIds, {
@@ -4157,7 +4137,7 @@ export function WorkGraphWorkspace({
   const handleAutoGroupRepo = useCallback(() => {
     const res = autoGroupRepoNodesInOverlay(overlay, activeRepo.repoId, visibleRepoNodes);
     if (res.createdGroups.length === 0) {
-      showToast('No ungrouped node clusters found to auto-group.');
+      showToast('Nothing here to group.');
       return;
     }
     commitOverlay(
@@ -4344,7 +4324,7 @@ export function WorkGraphWorkspace({
           setSelectedAgent(target as CliLane);
           setSelectedModel('');
           appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
-          showToast(`Execution lane: ${target}.`);
+          showToast(`Agent: ${target}.`);
         } else {
           setCliDrawerTab('routing');
           setCliDrawerOpen(true);
@@ -4380,7 +4360,7 @@ export function WorkGraphWorkspace({
         } else {
           setCliDrawerTab('routing');
           setCliDrawerOpen(true);
-          showToast('Pick 2 lanes & prompt in Routing & Race.');
+          showToast('Pick two agents and a task under Routing & Race.');
         }
         return;
       }
@@ -4443,7 +4423,7 @@ export function WorkGraphWorkspace({
       // 7. Node-scoped actions: /retry, /steer, /queue, /diff, /rename, /shelve, /unarchive, /pin
       if (command === 'retry') {
         if (!focusedNode) {
-          showToast('Select a node to retry.');
+          showToast('Pick a chat to retry.');
           return;
         }
         const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
@@ -4466,7 +4446,7 @@ export function WorkGraphWorkspace({
       }
       if (command === 'steer') {
         if (!focusedNode || !rawArg) {
-          showToast('Select a node and provide steering text: /steer <instruction>');
+          showToast('Pick a chat, then: /steer <instruction>');
           return;
         }
         const sender = onSendNodeChat;
@@ -4477,7 +4457,7 @@ export function WorkGraphWorkspace({
       }
       if (command === 'queue') {
         if (!focusedNode || !rawArg) {
-          showToast('Select a node and provide follow-up text: /queue <prompt>');
+          showToast('Pick a chat, then: /queue <prompt>');
           return;
         }
         const newId = `queued-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -4506,7 +4486,7 @@ export function WorkGraphWorkspace({
           setCheckpointFor(focusedNode.id);
           showToast(`Opened diffs for "${focusedNode.title}".`);
         } else {
-          showToast('Select a node to inspect its diff.');
+          showToast('Pick a chat to see its changes.');
         }
         return;
       }
@@ -4539,7 +4519,7 @@ export function WorkGraphWorkspace({
           handleShelveNode(focusedNode);
           appendCliLog('/shelve', `Shelved "${focusedNode.title}"`, '');
         } else {
-          showToast('Select a node to shelve.');
+          showToast('Pick a chat to shelve.');
         }
         return;
       }
@@ -4557,7 +4537,7 @@ export function WorkGraphWorkspace({
           );
           appendCliLog('/pin', `Pinned "${focusedNode.title}"`, '');
         } else {
-          showToast('Select a node to pin.');
+          showToast('Pick a chat to pin.');
         }
         return;
       }
@@ -5157,7 +5137,7 @@ export function WorkGraphWorkspace({
           className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11.5px] font-medium text-[var(--ink)]">
+            <span className="text-[12.5px] font-medium text-[var(--ink)]">
               Split into parallel tasks (0 tok preview)
             </span>
             <button
@@ -5185,7 +5165,7 @@ export function WorkGraphWorkspace({
                       );
                     }}
                     placeholder="Subtask title"
-                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12.5px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                   <input
                     type="text"
@@ -5200,7 +5180,7 @@ export function WorkGraphWorkspace({
                       );
                     }}
                     placeholder="Prompt sent to worker"
-                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
                 <button
@@ -5227,7 +5207,7 @@ export function WorkGraphWorkspace({
                   { title: 'New subtask', prompt: '' },
                 ])
               }
-              className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+              className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
             >
               + Add task
             </button>
@@ -5235,7 +5215,7 @@ export function WorkGraphWorkspace({
               type="button"
               data-testid="spawn-split-btn"
               onClick={() => handleSpawnSplitTasks(node, splitDrafts)}
-              className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+              className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
             >
               Spawn {splitDrafts.length} tasks
             </button>
@@ -5252,17 +5232,17 @@ export function WorkGraphWorkspace({
       data-testid={`ghost-popover-${anchorKey}`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto z-40 w-[308px] rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-2 text-left text-[12px] text-[var(--ink)] shadow-[0_8px_24px_rgba(20,20,19,0.12)]"
+      className="pointer-events-auto z-40 w-[308px] rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-2 text-left text-[12.5px] text-[var(--ink)] shadow-[0_8px_24px_rgba(20,20,19,0.12)]"
     >
       <div className="mb-1.5 flex items-center justify-between px-1.5 pb-1 border-b border-[var(--border)]/70">
-        <span className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+        <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
           Shelved ({items.length}) · off-canvas
         </span>
         <button
           type="button"
           aria-label="Close shelved popover"
           onClick={() => setOpenGhostAnchor(null)}
-          className="px-1 text-[13px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+          className="px-1 text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
         >
           ×
         </button>
@@ -5283,7 +5263,7 @@ export function WorkGraphWorkspace({
               }}
               className="block w-full text-left cursor-pointer"
             >
-              <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+              <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[var(--muted)]">
                 <span className="capitalize">
                   {item.workStatus} · {item.source}
                 </span>
@@ -5359,12 +5339,12 @@ export function WorkGraphWorkspace({
         <div className="relative flex items-center">
           <input
             type="search"
-            aria-label="Search nodes across repositories"
+            aria-label="Search chats in every project"
             data-testid="rail-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search… (/switch)"
-            className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-9 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+            className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-9 py-1 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
           />
           <button
             type="button"
@@ -5372,7 +5352,7 @@ export function WorkGraphWorkspace({
             title="Quick jump (⌘K)"
             aria-label="Open quick jump modal"
             onClick={() => setQuickSwitcherOpen(true)}
-            className="absolute right-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[9.5px] leading-none text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+            className="absolute right-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[11px] leading-none text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
           >
             ⌘K
           </button>
@@ -5399,10 +5379,10 @@ export function WorkGraphWorkspace({
                     }}
                     className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
-                    <span className="truncate text-[11.5px] font-medium text-[var(--ink)]">
+                    <span className="truncate text-[12.5px] font-medium text-[var(--ink)]">
                       {node.title}
                     </span>
-                    <span className="truncate font-mono text-[10px] text-[var(--muted)]">
+                    <span className="truncate font-mono text-[11px] text-[var(--muted)]">
                       {repoId}
                     </span>
                   </button>
@@ -5416,7 +5396,7 @@ export function WorkGraphWorkspace({
                         : ''
                     }
                   >
-                    <div className="px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                    <div className="px-2 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
                       Deep archive
                     </div>
                     {searchResults.deepArchiveHits.map((item) => (
@@ -5437,10 +5417,10 @@ export function WorkGraphWorkspace({
                           }}
                           className="min-w-0 flex-1 text-left cursor-pointer"
                         >
-                          <div className="truncate text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                          <div className="truncate text-[12.5px] font-medium text-[var(--ink-secondary)]">
                             {item.title}
                           </div>
-                          <div className="truncate font-mono text-[10px] text-[var(--muted)]">
+                          <div className="truncate font-mono text-[11px] text-[var(--muted)]">
                             {item.repoId} · {item.workStatus}
                           </div>
                         </button>
@@ -5450,7 +5430,7 @@ export function WorkGraphWorkspace({
                             setSearchQuery('');
                             handleRestoreShelvedItem(item);
                           }}
-                          className="shrink-0 rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                          className="shrink-0 rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                         >
                           Restore
                         </button>
@@ -5464,60 +5444,32 @@ export function WorkGraphWorkspace({
         )}
       </div>
 
-      {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes + 1-click Triage flow) */}
-      {!noWorkYet && (
-        <>
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
-        <span>Waiting on you</span>
-        {waitingItems.length > 0 && (
-        <button
-          type="button"
-          data-testid="rail-triage-btn"
-          title="Ask the model to untangle and update the graph (Alt+N)"
-          onClick={handleUntangleGraph}
-          className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-        >
-          {`Untangle (${waitingItems.length})`}
-        </button>
-        )}
-      </div>
-      <div className="px-2 pb-2 space-y-0.5">
-        {waitingItems.length === 0 ? (
-          <div className="px-2 py-1 text-[12px] text-[var(--muted)]">All clear</div>
-        ) : (
-          waitingItems.slice(0, 4).map(({ repoId, node }) => {
-            const isActive =
-              activeRepo.repoId === repoId && validSelectedIds.includes(node.id);
-            return (
-              <button
-                key={`${repoId}:${node.id}`}
-                type="button"
-                data-testid={`waiting-jump-${repoId}-${node.id}`}
-                onClick={() => handleOpenTriageItem({ repoId, node })}
-                className={`flex w-full flex-col rounded-[6px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)]'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 text-[12px] font-medium leading-snug text-[var(--ink)]">
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{node.title}</span>
-                </span>
-                {node.id !== workspace.repos.find((r) => r.repoId === repoId)?.home?.id && (
-                  <span className="pl-3 text-[11px] text-[var(--muted)] truncate">
-                    {plateTitles[repoId] || shownRepoName(repoId)}
-                  </span>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
-        </>
+      {/* How many chats wait; which ones is marked in the tree below, so no name is listed twice */}
+      {waitingItems.length > 0 && (
+        <div className="flex items-center justify-between gap-2 px-2 pb-1 text-[11px] font-medium">
+          <button
+            type="button"
+            data-testid="rail-waiting-next"
+            title={waitingItems.map((w) => w.node.title).join('\n')}
+            onClick={() => {
+              const at = waitingItems.findIndex((w) => w.node.id === inspectedNodeId);
+              handleOpenTriageItem(waitingItems[(at + 1) % waitingItems.length]);
+            }}
+            className="flex min-w-0 items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12.5px] text-[var(--ink)] hover:bg-[var(--bg-hover)]/60 cursor-pointer"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            {waitingItems.length} waiting on you
+          </button>
+          <button
+            type="button"
+            data-testid="rail-triage-btn"
+            title="Write a message that asks what to clear first (Alt+N)"
+            onClick={handleUntangleGraph}
+            className="whitespace-nowrap px-1.5 text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            Untangle
+          </button>
+        </div>
       )}
 
       {/* Recursive Tree: Inbox (no-project notes) + Github ▸ active plates ▸ quiet folded */}
@@ -5555,10 +5507,10 @@ export function WorkGraphWorkspace({
             >
               <span className="truncate">
                 {displayName}
-                <span className="ml-1.5 text-[10px] font-normal text-[var(--muted)]">notes</span>
+                <span className="ml-1.5 text-[11px] font-normal text-[var(--muted)]">notes</span>
               </span>
               {fgCount > 0 && (
-                <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">{fgCount}</span>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">{fgCount}</span>
               )}
             </button>
           );
@@ -5645,10 +5597,10 @@ export function WorkGraphWorkspace({
                               setInspectedNodeId(null);
                               setInspectedShelvedKey(entry.key);
                             }}
-                            className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[11.5px] text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
+                            className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[12.5px] text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
                           >
                             <span className="min-w-0 flex-1 truncate">{entry.title || entry.key}</span>
-                            <span className="shrink-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                            <span className="shrink-0 font-mono text-[11px] uppercase text-[var(--muted)]">
                               {entry.key.includes('antigravity:') ? 'agy' : entry.key.includes('claude:') ? 'cl' : 'rat'}
                             </span>
                           </button>
@@ -5664,7 +5616,7 @@ export function WorkGraphWorkspace({
       </nav>
 
       {/* Bottom of Rail: Turns left + Harness Stats Popover + Settings */}
-      <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12px]">
+      <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12.5px]">
         <UsageCard pools={usage} activePool={selectedAgent} onRefresh={onRefreshUsage} />
 
         {/* Subtle Binned (N) recovery list (hidden from canvas & search, reversible anytime) */}
@@ -5688,10 +5640,10 @@ export function WorkGraphWorkspace({
                 role="dialog"
                 aria-label="Binned items recovery"
                 data-testid="rail-binned-popover"
-                className="absolute bottom-9 left-0 z-40 w-[276px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.12)]"
+                className="absolute bottom-9 left-0 z-40 w-[276px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12.5px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.12)]"
               >
                 <div className="mb-1.5 flex items-center justify-between border-b border-[var(--border)]/70 pb-1">
-                  <span className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                  <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
                     Binned ({binnedItems.length})
                   </span>
                   <button
@@ -5710,10 +5662,10 @@ export function WorkGraphWorkspace({
                       className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg-subtle)]/50 px-2 py-1.5"
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-[12px] font-medium text-[var(--ink-secondary)]">
+                        <div className="truncate text-[12.5px] font-medium text-[var(--ink-secondary)]">
                           {item.title}
                         </div>
-                        <div className="truncate font-mono text-[10px] text-[var(--muted)]">
+                        <div className="truncate font-mono text-[11px] text-[var(--muted)]">
                           {item.repoId} · {item.source}
                         </div>
                       </div>
@@ -5746,7 +5698,7 @@ export function WorkGraphWorkspace({
         >
           <span>Harness stats</span>
           <span className="font-mono text-[11px] tabular-nums">
-            {workspace.totalCounts.turns}t
+            {workspace.totalCounts.turns} turns
           </span>
         </button>
         )}
@@ -5755,7 +5707,7 @@ export function WorkGraphWorkspace({
           <div
             role="dialog"
             aria-label="Terminal diagnostics (status, history, loops)"
-            className="absolute bottom-[106px] left-2.5 z-40 w-[340px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[12px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
+            className="absolute bottom-[106px] left-2.5 z-40 w-[340px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[12.5px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
@@ -5820,12 +5772,12 @@ export function WorkGraphWorkspace({
                     </div>
                   </div>
                 </div>
-                <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
                   {harnessSummary}
                 </p>
               </>
             ) : (
-              <pre className="mt-2 max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2 font-mono text-[10.5px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
+              <pre className="mt-2 max-h-56 overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2 font-mono text-[11px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
                 {execCache[harnessTab]?.loading
                   ? `Running rat ${harnessTab}…`
                   : execCache[harnessTab]?.text || `No ${harnessTab} data yet.`}
@@ -5873,7 +5825,7 @@ export function WorkGraphWorkspace({
       {/* Full-Bleed 2D Interactive Dot-Grid Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden md:order-2">
         {/* Nothing shows through behind an open chat */}
-        {activeRepo.repoId === 'Github' && !mapOn && !inspectedNode && !inspectedShelvedItem && (
+        {activeRepo.repoId === 'Github' && !mapOn && !showPicker && !inspectedNode && !inspectedShelvedItem && (
           <GithubMetaMap
             title={plateTitles['Github'] || 'Projects'}
             repos={workspace.repos
@@ -5899,11 +5851,11 @@ export function WorkGraphWorkspace({
                 y: e.clientY,
                 header: repo.displayName,
                 items: [
-                  { id: 'open', label: 'Open plate', onSelect: () => handleSelectRepo(repo.repoId) },
+                  { id: 'open', label: 'Open', onSelect: () => handleSelectRepo(repo.repoId) },
                   { id: 'pin', label: pinnedPlates.includes(repo.repoId) ? 'Unpin' : 'Pin', onSelect: () => togglePinPlate(repo.repoId) },
-                  { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repo.repoId, repo.displayName) },
+                  { id: 'rename', label: 'Rename', onSelect: () => renamePlate(repo.repoId, repo.displayName) },
                   { id: 'hide', label: 'Hide from list', dividerBefore: true, onSelect: () => toggleHideRepo(repo.repoId, true) },
-                  { id: 'delete', label: 'Delete plate…', danger: true, onSelect: () => deletePlate(repo.repoId, repo.displayName, repo.nodes) },
+                  { id: 'delete', label: 'Delete project…', danger: true, onSelect: () => deletePlate(repo.repoId, repo.displayName, repo.nodes) },
                 ],
               });
             }}
@@ -5924,7 +5876,7 @@ export function WorkGraphWorkspace({
               items: [
                 {
                   id: 'wheel',
-                  label: 'Radial menu',
+                  label: 'Quick menu',
                   shortcut: 'Q',
                   onSelect: () => {
                     setWheelAnchor({ x: cx, y: cy });
@@ -5933,26 +5885,22 @@ export function WorkGraphWorkspace({
                 },
                 {
                   id: 'untangle',
-                  label: 'Untangle graph',
+                  label: 'Untangle',
                   shortcut: '⌥N',
                   onSelect: () => handleUntangleGraph(),
                 },
-                {
-                  id: 'autogroup',
-                  label: 'Group by folder',
-                  onSelect: () => void runSlashRef.current('/autogroup'),
-                },
+                ...(cardsShown
+                  ? [{ id: 'autogroup', label: 'Group by folder', onSelect: () => void runSlashRef.current('/autogroup') }]
+                  : []),
                 {
                   id: 'sync',
                   label: 'Sync quota',
                   dividerBefore: true,
                   onSelect: () => onRefreshUsage?.(),
                 },
-                {
-                  id: 'fit',
-                  label: 'Fit graph',
-                  onSelect: () => fitGraphToViewport(layout.bounds, true),
-                },
+                ...(cardsShown
+                  ? [{ id: 'fit', label: 'Fit graph', onSelect: () => fitGraphToViewport(layout.bounds, true) }]
+                  : []),
               ],
             });
           }}
@@ -5975,7 +5923,7 @@ export function WorkGraphWorkspace({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 left-4 z-20 flex max-w-[calc(100%-196px)] flex-wrap items-center gap-1.5 ${
-              inspectedNode || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
+              inspectedNode || inspectedShelvedItem || showInboxSky ? 'invisible' : '' /* open chat & Inbox sky render their own titles */
             }`}
           >
             <button
@@ -5991,7 +5939,7 @@ export function WorkGraphWorkspace({
               type="button"
               onClick={() => setZoomRootId(null)}
               title={activeRepoName}
-              className={`hidden min-w-0 max-w-full truncate rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              className={`hidden min-w-0 max-w-full truncate rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-editorial ${sunNamesIt ? '' : 'md:inline'} text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -6005,7 +5953,7 @@ export function WorkGraphWorkspace({
                 <button
                   type="button"
                   onClick={() => setZoomRootId(crumb.id)}
-                  className={`max-w-[160px] truncate text-[13.5px] cursor-pointer ${
+                  className={`max-w-[160px] truncate text-[14px] cursor-pointer ${
                     idx === zoomBreadcrumb.length - 1
                       ? 'font-medium text-[var(--ink)]'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -6015,12 +5963,12 @@ export function WorkGraphWorkspace({
                 </button>
               </span>
             ))}
-            <span className={`ml-1 hidden rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline`}>
-              {visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
+            <span className={`ml-1 hidden rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-mono text-[12.5px] tabular-nums text-[var(--muted)] sm:inline`}>
+              {!sunNamesIt && visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} chat${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
-                  · {frontierHiddenCount} settled hidden{' '}
+                  · {frontierHiddenCount} finished hidden{' '}
                   <button
                     type="button"
                     data-testid="breadcrumb-show-all-btn"
@@ -6058,27 +6006,20 @@ export function WorkGraphWorkspace({
           {mapOn && (
             <div
               onPointerDown={showMap ? (e) => e.stopPropagation() : undefined}
-              className={
-                showMap
-                  ? 'cursor-default'
-                  : cosmicSplitChat
-                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
-                    : 'hidden'
-              }
+              className={showMap ? 'cursor-default' : 'invisible'} // not display: none, the panel beside the chat draws with its colours
             >
               {activeRepo.repoId === 'Github' ? (
                 <ErrorBoundary compact scopeLabel="Projects">
                   <UniverseView
                     root={chatTree.root}
                     room={mapRoom}
-                    dimmed={cosmicSplitChat}
                     onEnter={(item) => handleSelectRepo(item.repoId)}
                     onOpenChat={openTreeItem}
                     onMenu={openTreeMenu}
                   />
                 </ErrorBoundary>
               ) : graphView === 'files' ? (
-                <ErrorBoundary compact scopeLabel="Files HexMap">
+                <ErrorBoundary compact scopeLabel="Files">
                   <HexMap
                     key={`hex-${activeRepo.repoId}`}
                     project={activeRepo.repoId}
@@ -6110,7 +6051,7 @@ export function WorkGraphWorkspace({
                   />
                 </ErrorBoundary>
               ) : (
-                <ErrorBoundary compact scopeLabel="Chats Orbit">
+                <ErrorBoundary compact scopeLabel="Chats">
                   <ChatOrbitView
                     key={`chatorbit-${activeRepo.repoId}`}
                     project={activeRepo.repoId}
@@ -6119,12 +6060,15 @@ export function WorkGraphWorkspace({
                     pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
                     liveAvailable={effectiveLive}
                     room={mapRoom}
-                    dimmed={cosmicSplitChat}
                     onOpenChat={(chatId, pastKey) => {
                       if (pastKey) return openPastChat(pastKey);
                       setSelectedIds([chatId]);
                       setInspectedNodeId(chatId);
                     }}
+                    onMenu={(e, node, pastKey) =>
+                      openTreeMenu(e, { key: `chat:${node.repoId}:${node.id}`, kind: 'chat', repoId: node.repoId, label: node.title, node, pastKey, inside: [] })
+                    }
+                    menuOpen={contextMenu !== null}
                     onOpenFiles={() => {
                       setSelectedIds([]);
                       setPickedFilePath(null);
@@ -6174,20 +6118,13 @@ export function WorkGraphWorkspace({
           {inboxSkyOn && (
             <div
               onPointerDown={showInboxSky ? (e) => e.stopPropagation() : undefined}
-              className={
-                showInboxSky
-                  ? 'cursor-default'
-                  : cosmicSplitChat
-                    ? 'pointer-events-none opacity-35 transition-opacity duration-200'
-                    : 'hidden'
-              }
+              className={showInboxSky ? 'cursor-default' : 'invisible'}
             >
-              <ErrorBoundary compact scopeLabel="Inbox Constellation">
+              <ErrorBoundary compact scopeLabel="Inbox">
                 <InboxConstellation
                   chats={mapChats}
                   pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
                   room={mapRoom}
-                  dimmed={cosmicSplitChat}
                   onOpenChat={(chatId, pastKey) => {
                     if (pastKey) return openPastChat(pastKey);
                     setSelectedIds([chatId]);
@@ -6202,6 +6139,14 @@ export function WorkGraphWorkspace({
                   }
                 />
               </ErrorBoundary>
+            </div>
+          )}
+
+          {starsOnly && (
+            <div className="cosmic-canvas pointer-events-none absolute inset-0 z-10" data-testid="chat-stars" aria-hidden="true">
+              <svg width={canvasSize.width} height={canvasSize.height}>
+                <CosmicStarfield width={canvasSize.width} height={canvasSize.height} />
+              </svg>
             </div>
           )}
 
@@ -6225,7 +6170,7 @@ export function WorkGraphWorkspace({
                 setPicking(false);
                 onRefresh();
               }}
-              onCancel={listedRepos.length > 0 ? () => setPicking(false) : undefined}
+              onCancel={hasRealLiveProjects || previewSample ? () => setPicking(false) : undefined}
               onPreviewSample={() => {
                 setPreviewSample(true);
                 setPicking(false);
@@ -6244,7 +6189,7 @@ export function WorkGraphWorkspace({
                 role="tablist"
                 aria-label="Map mode"
                 data-testid="map-mode-switcher"
-                className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
+                className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
               >
                 <button
                   type="button"
@@ -6286,7 +6231,7 @@ export function WorkGraphWorkspace({
                 </button>
               </div>
             )}
-            <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12px] text-[var(--ink-secondary)]">
+            <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_1px_2px_rgba(20,20,19,0.05)] text-[12.5px] text-[var(--ink-secondary)]">
               <button
                 type="button"
                 data-testid="canvas-cli-btn"
@@ -6295,14 +6240,14 @@ export function WorkGraphWorkspace({
                   setCliDrawerOpen((v) => !v);
                 }}
                 title="Open RAT CLI Command & Control Center"
-                className={`px-2.5 py-1 rounded-l-[7px] font-mono text-[11.5px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 rounded-l-[7px] font-mono text-[12.5px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
                   cliDrawerOpen ? 'bg-[var(--bg-subtle)] font-medium text-[var(--ink)]' : ''
                 }`}
               >
                 CLI
               </button>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-              {!showMap && !showInboxSky && !cosmicSplitChat && (
+              {cardsShown && (
                 <>
               <button
                 type="button"
@@ -6323,7 +6268,7 @@ export function WorkGraphWorkspace({
                   setCanvasMenuOpen(false);
                   handleResetZoom();
                 }}
-                className="px-2.5 py-1 font-mono text-[11.5px] tabular-nums hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                className="px-2.5 py-1 font-mono text-[12.5px] tabular-nums hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
               >
                 {Math.round(transform.scale * 100)}%
               </button>
@@ -6337,19 +6282,13 @@ export function WorkGraphWorkspace({
                 aria-haspopup="menu"
                 aria-expanded={canvasMenuOpen}
                 onClick={() => setCanvasMenuOpen((v) => !v)}
-                className={`relative px-2.5 py-1 rounded-r-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 rounded-r-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
                   canvasMenuOpen ? 'bg-[var(--bg-subtle)] text-[var(--ink)]' : ''
                 }`}
               >
                 <span aria-hidden="true" className="tracking-wider font-medium">
                   ⋯
                 </span>
-                {(canvasViewMode === 'frontier' || activeRepoHasCollapsed || !liveWatch) && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
-                  />
-                )}
               </button>
             </div>
 
@@ -6372,7 +6311,7 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  {graphView === 'cards' ? 'Show the cosmic map' : 'Show steps as cards'}
+                  {graphView === 'cards' ? 'Show the map' : 'Show steps as cards'}
                 </button>
                 <button
                   type="button"
@@ -6406,10 +6345,25 @@ export function WorkGraphWorkspace({
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <span>Refresh from terminal</span>
-                  <span className="font-mono text-[12px] text-[var(--muted)]">
+                  <span className="font-mono text-[12.5px] text-[var(--muted)]">
                     {loading ? '…' : '↻'}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-simplify-btn"
+                  disabled={assistBusy === 'simplify'}
+                  onClick={() => {
+                    setCanvasMenuOpen(false);
+                    void handleAiSimplifyRepo();
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] disabled:text-[var(--muted)] cursor-pointer"
+                >
+                  <span>{assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify titles'}</span>
+                </button>
+                {cardsShown && (
+                <>
                 <div className="my-1 h-px bg-[var(--border)]" />
                 <button
                   type="button"
@@ -6422,7 +6376,7 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  <span>Frontier only</span>
+                  <span>Hide finished chats</span>
                   <span
                     className={`font-mono text-[11px] ${
                       canvasViewMode === 'frontier' ? 'text-[var(--accent)] font-medium' : 'text-[var(--muted)]'
@@ -6446,19 +6400,6 @@ export function WorkGraphWorkspace({
                 <button
                   type="button"
                   role="menuitem"
-                  data-testid="canvas-simplify-btn"
-                  disabled={assistBusy === 'simplify'}
-                  onClick={() => {
-                    setCanvasMenuOpen(false);
-                    void handleAiSimplifyRepo();
-                  }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
-                >
-                  <span>{assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify titles'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
                   data-testid="canvas-autogroup-btn"
                   onClick={() => {
                     handleAutoGroupRepo();
@@ -6466,9 +6407,9 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  <span>Auto-group nodes</span>
-                  <span className="font-mono text-[10.5px] text-[var(--muted)]">
-                    {activeRepoGroups.length > 0 ? `${activeRepoGroups.length}` : '0t'}
+                  <span>Group by folder</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">
+                    {activeRepoGroups.length > 0 ? activeRepoGroups.length : ''}
                   </span>
                 </button>
                 <button
@@ -6500,6 +6441,8 @@ export function WorkGraphWorkspace({
                     {minimapVisible ? 'On' : layout.nodes.length > 15 ? 'Auto' : 'Off'}
                   </span>
                 </button>
+                </>
+                )}
               </div>
             )}
           </div>
@@ -6509,9 +6452,9 @@ export function WorkGraphWorkspace({
             <div
               data-testid="canvas-selection-bar"
               onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto absolute top-3.5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
+              className="pointer-events-auto absolute top-3.5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px] shadow-[0_6px_20px_rgba(20,20,19,0.10)]"
             >
-              <span className="font-mono text-[11.5px] tabular-nums text-[var(--ink)]">
+              <span className="font-mono text-[12.5px] tabular-nums text-[var(--ink)]">
                 {validSelectedIds.length} selected
               </span>
               <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
@@ -6520,7 +6463,7 @@ export function WorkGraphWorkspace({
                   type="button"
                   data-testid="canvas-merge-2-into-1-btn"
                   onClick={() => handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id)}
-                  className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
+                  className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
                 >
                   Merge 2→1
                 </button>
@@ -6529,7 +6472,7 @@ export function WorkGraphWorkspace({
                 type="button"
                 data-testid="canvas-group-selected-btn"
                 onClick={() => handleGroupSelectedNodes()}
-                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
               >
                 Group {validSelectedIds.length}
               </button>
@@ -6544,7 +6487,8 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) — hidden in cosmic split chat */}
+          {/* Transformed 2D World Layer (GPU translate3d + rAF debounced) */}
+          {cardsShown && (
           <div
             ref={worldLayerRef}
             data-testid="work-graph-world-layer"
@@ -6553,8 +6497,6 @@ export function WorkGraphWorkspace({
               transformOrigin: '0 0',
             }}
             className={`pointer-events-none absolute top-0 left-0 will-change-transform ${
-              cosmicSplitChat ? 'hidden' : ''
-            } ${
               cameraAnimating
                 ? 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                 : ''
@@ -6587,7 +6529,7 @@ export function WorkGraphWorkspace({
                 >
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
-                    className="pointer-events-auto flex items-center justify-between gap-2 px-3 pt-2 pb-1 text-[11.5px]"
+                    className="pointer-events-auto flex items-center justify-between gap-2 px-3 pt-2 pb-1 text-[12.5px]"
                   >
                     <div className="min-w-0 flex-1 flex items-center gap-1.5">
                       {isEditing ? (
@@ -6615,7 +6557,7 @@ export function WorkGraphWorkspace({
                               setEditingGroupId(null);
                             }
                           }}
-                          className="w-36 max-w-full rounded-[5px] border border-[var(--ink-secondary)] bg-[var(--bg)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--ink)] outline-none"
+                          className="w-36 max-w-full rounded-[5px] border border-[var(--ink-secondary)] bg-[var(--bg)] px-1.5 py-0.5 text-[12.5px] font-medium text-[var(--ink)] outline-none"
                         />
                       ) : (
                         <button
@@ -6632,15 +6574,15 @@ export function WorkGraphWorkspace({
                         </button>
                       )}
                       <span
-                        className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]"
-                        title={`${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                        className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]"
+                        title={`${frame.memberCount} chats${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
                       >
                         {isNarrowFrame
                           ? `${frame.memberCount}${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount}!` : ''}`
-                          : `${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                          : `${frame.memberCount} chats${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--muted)]">
+                    <div className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-[var(--muted)]">
                       <button
                         type="button"
                         data-testid={`group-collapse-${group.id}`}
@@ -7054,7 +6996,7 @@ export function WorkGraphWorkspace({
                           ? [
                               {
                                 id: 'move-plate',
-                                label: 'Move to plate…',
+                                label: 'Move to project…',
                                 onSelect: () => moveNodeToPlate(node),
                               },
                             ]
@@ -7153,7 +7095,7 @@ export function WorkGraphWorkspace({
                   </div>
 
                   {/* Middle (13.5px medium, line-clamp-2): clean short title */}
-                  <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.28] text-[var(--ink)]">
+                  <div className="line-clamp-2 text-[14px] font-medium leading-[1.28] text-[var(--ink)]">
                     {node.title}
                   </div>
 
@@ -7193,7 +7135,7 @@ export function WorkGraphWorkspace({
                     data-testid={`ghost-badge-${p.node.id}`}
                     aria-expanded={isOpen}
                     onClick={() => setOpenGhostAnchor((cur) => (cur === anchorKey ? null : anchorKey))}
-                    className={`whitespace-nowrap rounded-[6px] border border-dashed px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors cursor-pointer ${
+                    className={`whitespace-nowrap rounded-[6px] border border-dashed px-2 py-0.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
                       isOpen
                         ? 'border-[var(--ink-secondary)] bg-[var(--bg)] text-[var(--ink)]'
                         : 'border-[var(--border)] bg-[var(--bg-subtle)]/90 text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -7205,9 +7147,10 @@ export function WorkGraphWorkspace({
               );
             })}
           </div>
+          )}
 
           {/* Screen-Space Node Ghost Popover (z-40, always unobstructed above bottom dock & clamped to canvas) */}
-          {openGhostAnchor && openGhostAnchor.startsWith('node:') && (() => {
+          {cardsShown && openGhostAnchor && openGhostAnchor.startsWith('node:') && (() => {
             const anchorNodeId = openGhostAnchor.slice('node:'.length);
             const anchorPos = positionedById.get(anchorNodeId);
             const ghostItems = repoAntiClutter.ghostByNodeId[anchorNodeId];
@@ -7336,31 +7279,9 @@ export function WorkGraphWorkspace({
                   ×
                 </button>
               </AnswerChoices>
-              ) : (
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
-                {inspectedNode ? (
-                  <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="text-[var(--muted)]">Replying to</span>{' '}
-                      <span className="font-medium text-[var(--ink)]">
-                        {inspectedNode.title}
-                      </span>
-                    </span>
-                    <div className="flex shrink-0 items-center gap-2.5">
-                      <button
-                        type="button"
-                        aria-label="Close chat"
-                        onClick={() => {
-                          setInspectedNodeId(null);
-                          setSplitDrafts(null);
-                        }}
-                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </>
-                ) : mapPart && selectedIds.length === 0 ? (
+              ) : inspectedNode ? null : (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12.5px]">
+                {mapPart && selectedIds.length === 0 ? (
                   <span className="min-w-0 truncate text-[var(--muted)]">
                     New task in <span className="font-medium text-[var(--ink)]">{mapPart.label}</span>
                   </span>
@@ -7393,7 +7314,7 @@ export function WorkGraphWorkspace({
                           type="button"
                           data-testid="dock-open-merge-btn"
                           onClick={() => handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id)}
-                          className="rounded-[5px] bg-[var(--accent)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
+                          className="rounded-[5px] bg-[var(--accent)] px-2 py-0.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 cursor-pointer whitespace-nowrap"
                         >
                           Review &amp; Merge 2→1
                         </button>
@@ -7402,7 +7323,7 @@ export function WorkGraphWorkspace({
                         type="button"
                         data-testid="dock-group-btn"
                         onClick={() => handleGroupSelectedNodes()}
-                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[12.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
                       >
                         Group
                       </button>
@@ -7432,7 +7353,7 @@ export function WorkGraphWorkspace({
                         type="button"
                         data-testid="dock-split-btn"
                         onClick={() => handleOpenSplitForNode(selectedNodes[0])}
-                        className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
+                        className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
                       >
                         Split
                       </button>
@@ -7442,7 +7363,7 @@ export function WorkGraphWorkspace({
                         onClick={() => {
                           setInspectedNodeId(selectedNodes[0].id);
                         }}
-                        className="text-[11.5px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
+                        className="text-[12.5px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap cursor-pointer"
                       >
                         Open chat
                       </button>
@@ -7453,7 +7374,7 @@ export function WorkGraphWorkspace({
                           setInspectedNodeId(selectedNodes[0].id);
                           setCheckpointFor(selectedNodes[0].id);
                         }}
-                        className="text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
+                        className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer"
                       >
                         Inspect
                       </button>
@@ -7475,10 +7396,10 @@ export function WorkGraphWorkspace({
                     <span className="min-w-0 truncate text-[var(--muted)]">
                       {toHomeChat ? 'To' : homeChat ? 'New chat in' : 'New task in'}{' '}
                       <span className="font-medium text-[var(--ink)]">
-                        {activeRepoName}
+                        {hereName}
                       </span>
                       {visibleRepoNodes.length > 0 && activeRepo.repoId !== 'Github' && (
-                        <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
+                        <span className="ml-2 hidden sm:inline text-[11px]">· Click a chat to go on from it</span>
                       )}
                     </span>
                     {homeChat && (
@@ -7486,9 +7407,9 @@ export function WorkGraphWorkspace({
                         type="button"
                         data-testid="dock-new-chat-btn"
                         onClick={() => setNewChatIn(toHomeChat ? activeRepo.repoId : null)}
-                        className="shrink-0 whitespace-nowrap text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                        className="shrink-0 whitespace-nowrap text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
                       >
-                        {toHomeChat ? 'New chat' : `To ${activeRepoName} instead`}
+                        {toHomeChat ? 'New chat' : `To ${hereName} instead`}
                       </button>
                     )}
                   </>
@@ -7564,7 +7485,7 @@ export function WorkGraphWorkspace({
                   onClick={() => dockImageInputRef.current?.click()}
                   title="Attach file or image (Cmd+V)"
                   aria-label="Attach file or image"
-                  className="mb-0.5 flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[7px] border border-[var(--border)] text-[14px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer"
+                  className="mb-0.5 flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[7px] border border-[var(--border)] text-[14px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:text-[var(--muted)] cursor-pointer"
                 >
                   {uploadingImage ? '…' : '+'}
                 </button>
@@ -7616,7 +7537,7 @@ export function WorkGraphWorkspace({
                   }}
                   placeholder={
                     inspectedNode
-                      ? `Reply to "${inspectedNode.title}"…`
+                      ? 'Reply…'
                       : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
                       : singleSelectedNeedsYou
@@ -7631,7 +7552,7 @@ export function WorkGraphWorkspace({
                           ? 'Next step, paste notes, or type / for CLI commands…'
                           : 'Describe a task, paste notes, or type / for RAT CLI…'
                   }
-                  className="max-h-28 min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+                  className={`${inspectedNode ? 'max-h-28' : 'max-h-44 [field-sizing:content]'} min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none`}
                 />
 
                 {pastedLineCount >= 3 && (
@@ -7655,13 +7576,12 @@ export function WorkGraphWorkspace({
                   type="button"
                   data-testid="dock-send-btn"
                   disabled={
-                    isReplyingInDeepChat
-                      ? !promptDraft.trim() && dockImages.length === 0
-                      : dockButton.disabled
+                    !reachable ||
+                    (isReplyingInDeepChat ? !promptDraft.trim() && dockImages.length === 0 : dockButton.disabled)
                   }
                   title={isReplyingInDeepChat ? 'Send message (Enter)' : dockButton.title}
                   onClick={handleDockButton}
-                  className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 disabled:opacity-35 whitespace-nowrap cursor-pointer"
+                  className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] whitespace-nowrap cursor-pointer"
                 >
                   {isReplyingInDeepChat ? 'Send' : dockButton.label}
                 </button>
@@ -7703,7 +7623,7 @@ export function WorkGraphWorkspace({
                     data-testid="dock-pin-btn"
                     onClick={handlePinNote}
                     title="Save to graph as context without running a model (Alt+Enter)"
-                    className="shrink-0 mt-2 text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                    className="shrink-0 mt-2 text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
                   >
                     Pin note
                   </button>
@@ -7715,7 +7635,7 @@ export function WorkGraphWorkspace({
           )}
 
           {/* Interactive 2D Overview Minimap (only on card-graph view; never float over OrbitMap or Inbox sky) */}
-          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && !showMap && !showInboxSky && (
+          {(minimapVisible || layout.nodes.length > 15) && !inspectedNode && cardsShown && (
             <GraphMinimap
               nodes={layout.nodes}
               areas={unifiedLayout}
@@ -7738,7 +7658,7 @@ export function WorkGraphWorkspace({
               data-testid="workgraph-toast"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto absolute top-14 right-4 z-50 flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-[0_4px_14px_rgba(20,20,19,0.08)]"
+              className="pointer-events-auto absolute top-14 right-4 z-50 flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px] text-[var(--ink)] shadow-[0_4px_14px_rgba(20,20,19,0.08)]"
             >
               <span>{toast.text}</span>
               {toast.onUndo ? (
@@ -7816,7 +7736,7 @@ export function WorkGraphWorkspace({
         <aside
           key={inspectedNode.id}
           ref={inspectorAsideRef}
-          aria-label="Node deep chat"
+          aria-label="Chat"
           data-testid="node-inspector-sheet"
           className="rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start"
         >
@@ -7842,6 +7762,7 @@ export function WorkGraphWorkspace({
             <div className="flex w-full items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <h2
+                title={inspectedNode.title}
                 className="mt-1 truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
               >
                 {inspectedNode.title}
@@ -7859,7 +7780,7 @@ export function WorkGraphWorkspace({
                         y: r.bottom + 4,
                         header: inspectedNode.title,
                         items: [
-                          { id: 'retry', label: 'Retry step', onSelect: () => void handleRunSlashCommand('/retry') },
+                          { id: 'retry', label: 'Retry', onSelect: () => void handleRunSlashCommand('/retry') },
                           { id: 'handoff', label: 'Handoff context', onSelect: () => void handleSmartHandoff(inspectedNode) },
                           // A project's own chat is as lasting as the project: it cannot be put away
                           ...(isHomeOpen
@@ -7883,7 +7804,7 @@ export function WorkGraphWorkspace({
                         ],
                       });
                     }}
-                    className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12.5px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                   >
                     ⋯
                   </button>
@@ -7893,7 +7814,7 @@ export function WorkGraphWorkspace({
                 aria-label={chatExpanded ? 'Shrink chat height' : 'Expand chat height'}
                 title={chatExpanded ? 'Shrink (44vh)' : 'Expand for long logs (78vh)'}
                 onClick={() => setChatExpanded((v) => !v)}
-                className="shrink-0 rounded-[5px] px-2 py-0.5 text-[13px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                className="shrink-0 rounded-[5px] px-2 py-0.5 text-[12.5px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {chatExpanded ? '⤡' : '⤢'}
               </button>
@@ -7914,7 +7835,7 @@ export function WorkGraphWorkspace({
 
               {chatIsNarrow && (
                 <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-6 pb-2">
-                  <summary className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--ink)]">
+                  <summary className="cursor-pointer text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)]">
                     {loadedLogs[inspectedNode.id]?.health ? `On track ${loadedLogs[inspectedNode.id].health!.onTrackPct}%` : 'About this chat'}
                   </summary>
                   {loadedLogs[inspectedNode.id]?.health && (
@@ -7931,7 +7852,7 @@ export function WorkGraphWorkspace({
               <div
                 ref={chatScrollRef}
                 data-testid="deep-chat-scroll"
-                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[13.5px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[14px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 style={{
                   // The message box floats over the end of the chat: fade out behind it, so no text shows below it
                   maskImage: `linear-gradient(to bottom, black calc(100% - ${dockHeight - 20}px), transparent calc(100% - ${dockHeight - 55}px))`,
@@ -7959,7 +7880,7 @@ export function WorkGraphWorkspace({
                         messages.map((entry) => {
                           if (entry.by === 'rat') {
                             return (
-                              <details key={entry.id} data-testid="rat-note" className="py-1 text-center text-[12px] text-[var(--muted)]">
+                              <details key={entry.id} data-testid="rat-note" className="py-1 text-center text-[12.5px] text-[var(--muted)]">
                                 <summary className={`list-none ${entry.detail ? 'cursor-pointer hover:text-[var(--ink)]' : 'pointer-events-none'}`}>
                                   {entry.content}
                                 </summary>
@@ -8024,7 +7945,7 @@ export function WorkGraphWorkspace({
                                       >
                                         <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                                         <span className="max-w-[200px] truncate">{af.name}</span>
-                                        <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[9px] text-[var(--muted)]">
+                                        <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[11px] text-[var(--muted)]">
                                           {af.ext}
                                         </span>
                                       </button>
@@ -8032,14 +7953,14 @@ export function WorkGraphWorkspace({
                                   </div>
                                 )}
                                 <div className="min-w-0 rounded-[16px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[var(--ink)] shadow-sm">
-                                  <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                                  <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">
                                     {!inspectedNode.isCollapsedStack && (
                                       <button
                                         type="button"
                                         data-testid={`fork-turn-btn-${entry.id}`}
                                         onClick={() => handleForkFromTurn(inspectedNode, entry)}
                                         title="Fork a new child branch from this turn"
-                                        className="font-sans text-[10px] normal-case tracking-normal opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
+                                        className="font-sans text-[11px] normal-case tracking-normal opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
                                       >
                                         ⑂ Fork
                                       </button>
@@ -8047,7 +7968,7 @@ export function WorkGraphWorkspace({
                                     <span>You</span>
                                   </div>
                                   {!words ? (
-                                    <span className="text-[12px] text-[var(--muted)]">Attached {attachedFiles.length} file{attachedFiles.length === 1 ? '' : 's'}</span>
+                                    <span className="text-[12.5px] text-[var(--muted)]">Attached {attachedFiles.length} file{attachedFiles.length === 1 ? '' : 's'}</span>
                                   ) : isLongPaste ? (
                                     <details>
                                       <summary className="cursor-pointer text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
@@ -8056,7 +7977,7 @@ export function WorkGraphWorkspace({
                                         </span>
                                         {deriveCleanNodeTitle(words, 'Long note')}
                                       </summary>
-                                      <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[11.5px] text-[var(--ink-secondary)]">
+                                      <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-[12.5px] text-[var(--ink-secondary)]">
                                         {words}
                                       </pre>
                                     </details>
@@ -8080,7 +8001,7 @@ export function WorkGraphWorkspace({
                           return (
                             <div key={entry.id} className="group/turn mr-auto flex max-w-[88%] items-start gap-2 py-0.5 text-[var(--ink)]">
                               <span
-                                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 font-mono text-[10px] font-bold text-[var(--accent)]"
+                                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 font-mono text-[11px] font-bold text-[var(--accent)]"
                                 aria-hidden="true"
                               >
                                 {speakerGlyph}
@@ -8089,7 +8010,7 @@ export function WorkGraphWorkspace({
                               {/* Quiet inline speaker line (click to expand diff) + hover Fork */}
                               <div className="flex items-center justify-between gap-2">
                                 <details className="group min-w-0 flex-1">
-                                  <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
+                                  <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
                                     <span className="font-semibold text-[var(--accent)]">{agentName(entry.agent || inspectedNode.agent)}</span>
                                     {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k</span> : null}
                                     {entry.checkPassed === true && (
@@ -8117,7 +8038,7 @@ export function WorkGraphWorkspace({
                                     data-testid={`fork-turn-btn-${entry.id}`}
                                     onClick={() => handleForkFromTurn(inspectedNode, entry)}
                                     title="Fork a new child branch from this turn"
-                                    className="shrink-0 text-[10.5px] text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
+                                    className="shrink-0 text-[11px] text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
                                   >
                                     ⑂ Fork
                                   </button>
@@ -8154,7 +8075,7 @@ export function WorkGraphWorkspace({
                                 return (
                                   <div
                                     data-testid="graph-actions-card"
-                                    className="rounded-[9px] border border-[var(--accent)]/40 bg-[var(--bg-subtle)] p-3 text-[12px]"
+                                    className="rounded-[9px] border border-[var(--accent)]/40 bg-[var(--bg-subtle)] p-3 text-[12.5px]"
                                   >
                                     <div className="mb-2 flex items-center justify-between gap-2">
                                       <span className="font-medium text-[var(--ink)]">
@@ -8164,7 +8085,7 @@ export function WorkGraphWorkspace({
                                         type="button"
                                         data-testid="apply-graph-actions-btn"
                                         onClick={() => applyGraphChatActions(proposed)}
-                                        className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                                        className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
                                       >
                                         Apply to graph
                                       </button>}
@@ -8173,7 +8094,7 @@ export function WorkGraphWorkspace({
                                       {open.map((act, i) => (
                                         <li key={i}>· {summarizeGraphAction(act, visibleNodes)}</li>
                                       ))}
-                                      {open.length === 0 && <li>Nothing left to change: these steps are done or gone.</li>}
+                                      {open.length === 0 && <li>Nothing left to change: these chats are done or gone.</li>}
                                     </ul>
                                   </div>
                                 );
@@ -8184,16 +8105,16 @@ export function WorkGraphWorkspace({
                         })
                       ) : inspectedNode.rawInput ? (
                         <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3">
-                          <div className="mb-1 font-mono text-[10.5px] uppercase tracking-wide text-[var(--muted)]">
+                          <div className="mb-1 font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
                             Initial input
                           </div>
-                          <pre className="whitespace-pre-wrap font-mono text-[12px] text-[var(--ink-secondary)]">
+                          <pre className="whitespace-pre-wrap font-mono text-[12.5px] text-[var(--ink-secondary)]">
                             {inspectedNode.rawInput}
                           </pre>
                         </div>
                       ) : (
                         <p className="text-[12.5px] text-[var(--muted)]">
-                          No messages recorded yet. Type below to start chatting on this node.
+                          No messages yet.
                         </p>
                       )}
 
@@ -8318,9 +8239,9 @@ export function WorkGraphWorkspace({
                 }}
                 className="pointer-events-auto fixed z-40 hidden flex-col md:flex"
               >
-                <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12px] shadow-[0_6px_22px_rgba(20,20,19,0.08)]">
+                <div className="flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12.5px] shadow-[0_6px_22px_rgba(20,20,19,0.08)]">
                   <section className="pb-3">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                    <div className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
                       Vitals
                     </div>
                     {loadedLogs[inspectedNode.id]?.health ? (
@@ -8330,7 +8251,7 @@ export function WorkGraphWorkspace({
                         onFreshChat={() => void handleSmartHandoff(inspectedNode)}
                       />
                     ) : (
-                      <p className="text-[11.5px] text-[var(--muted)]">
+                      <p className="text-[12.5px] text-[var(--muted)]">
                         No vitals recorded yet.
                       </p>
                     )}
@@ -8338,7 +8259,7 @@ export function WorkGraphWorkspace({
                   </section>
 
                   <section className="pt-3">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                    <div className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
                       Related chats
                     </div>
                     {(() => {
@@ -8358,7 +8279,7 @@ export function WorkGraphWorkspace({
                         adjacentNodes.children.length === 0 &&
                         siblings.length === 0
                       ) {
-                        return <p className="text-[11.5px] text-[var(--muted)]">No related chats.</p>;
+                        return <p className="text-[12.5px] text-[var(--muted)]">No related chats.</p>;
                       }
                       return (
                         <div className="space-y-1">
@@ -8368,9 +8289,9 @@ export function WorkGraphWorkspace({
                               type="button"
                               {...readOnRest(p)}
                               onClick={() => handleJumpToAdjacentNode(p)}
-                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                             >
-                              <span className="font-mono text-[10.5px] text-[var(--muted)]">←</span>
+                              <span className="font-mono text-[11px] text-[var(--muted)]">←</span>
                               <span
                                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: statusDotColor(p.status) }}
@@ -8384,20 +8305,20 @@ export function WorkGraphWorkspace({
                               type="button"
                               {...readOnRest(c)}
                               onClick={() => handleJumpToAdjacentNode(c)}
-                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                              className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                             >
                               <span
                                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: statusDotColor(c.status) }}
                               />
                               <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                              <span className="font-mono text-[10.5px] text-[var(--muted)]">→</span>
+                              <span className="font-mono text-[11px] text-[var(--muted)]">→</span>
                             </button>
                           ))}
                           {siblings.length > 0 && (
                             <div className={adjacentNodes.parents.length + adjacentNodes.children.length > 0 ? 'mt-2 border-t border-[var(--border)]/60 pt-2 space-y-0.5' : 'space-y-0.5'}>
                               {adjacentNodes.parents.length + adjacentNodes.children.length > 0 && (
-                                <div className="mb-1 px-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                                <div className="mb-1 px-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
                                   Same plate
                                 </div>
                               )}
@@ -8407,14 +8328,14 @@ export function WorkGraphWorkspace({
                                   type="button"
                                   {...readOnRest(s)}
                                   onClick={() => handleJumpToAdjacentNode(s)}
-                                  className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                                  className="flex w-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                                 >
                                   <span
                                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                                     style={{ backgroundColor: statusDotColor(s.status) }}
                                   />
                                   <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                                  <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+                                  <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
                                     {formatShortAge(s.updatedMinutesAgo)}
                                   </span>
                                 </button>
@@ -8638,7 +8559,7 @@ export function WorkGraphWorkspace({
         onChangeLane={(lane) => {
           setSelectedAgent(lane);
           setSelectedModel(''); // the old agent's model means nothing to the new one
-          showToast(`Execution lane set to ${lane}.`);
+          showToast(`Agent set to ${lane}.`);
         }}
         onChangeModel={(model) => {
           setSelectedModel(model);

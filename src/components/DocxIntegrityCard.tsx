@@ -35,12 +35,12 @@ export function DocxIntegrityCard({
             size={14}
             className={allClean ? 'text-[var(--ok)] shrink-0' : 'text-[var(--warning)] shrink-0'}
           />
-          <span className="text-[12px] font-semibold text-[var(--ink)] truncate">
+          <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">
             Text kept
           </span>
         </div>
         <span
-          className={`inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums shrink-0 ${
+          className={`inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums shrink-0 ${
             allClean
               ? 'bg-[var(--ok)]/15 text-[var(--ok)]'
               : 'bg-[var(--warning)]/15 text-[var(--warning)]'
@@ -63,28 +63,28 @@ export function DocxIntegrityCard({
       <p className="px-3 pt-2 text-[11px] text-[var(--muted)] [overflow-wrap:anywhere]">Compared with {report.inputName}</p>
 
       {/* Metrics strip */}
-      <div className={`grid ${compact ? 'grid-cols-2' : 'grid-cols-3'} gap-x-3 gap-y-2 px-3 py-2.5 text-[11.5px]`}>
+      <div className={`grid ${compact ? 'grid-cols-2' : 'grid-cols-3'} gap-x-3 gap-y-2 px-3 py-2.5 text-[12.5px]`}>
         <div>
-          <div className="text-[10px] uppercase tracking-[0.06em] text-[var(--muted)]">Words</div>
-          <div className="font-mono text-[12px] font-medium text-[var(--ink)] tabular-nums">
+          <div className="text-[11px] uppercase tracking-[0.06em] text-[var(--muted)]">Words</div>
+          <div className="font-mono text-[12.5px] font-medium text-[var(--ink)] tabular-nums">
             {report.inputWordCount.toLocaleString()} → {report.outputWordCount.toLocaleString()}
-            <span className="ml-1 text-[10.5px] text-[var(--muted)]">
+            <span className="ml-1 text-[11px] text-[var(--muted)]">
               ({deltaSign}{report.wordDelta}, {report.wordDeltaPct}%)
             </span>
           </div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-[0.06em] text-[var(--muted)]">Unchanged</div>
-          <div className="font-mono text-[12px] font-medium text-[var(--ink)] tabular-nums">
+          <div className="text-[11px] uppercase tracking-[0.06em] text-[var(--muted)]">Unchanged</div>
+          <div className="font-mono text-[12.5px] font-medium text-[var(--ink)] tabular-nums">
             {report.unchangedParagraphPct}%
-            <span className="ml-1 text-[10.5px] text-[var(--muted)]">
+            <span className="ml-1 text-[11px] text-[var(--muted)]">
               ({report.unchangedCount}/{report.totalBodyParagraphs} ¶)
             </span>
           </div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-[0.06em] text-[var(--muted)]">New headings</div>
-          <div className="font-mono text-[12px] font-medium text-[var(--ink)] tabular-nums">
+          <div className="text-[11px] uppercase tracking-[0.06em] text-[var(--muted)]">New headings</div>
+          <div className="font-mono text-[12.5px] font-medium text-[var(--ink)] tabular-nums">
             +{report.newHeadingsCount}
           </div>
         </div>
@@ -109,7 +109,7 @@ export function DocxIntegrityCard({
           <span>Abbreviations table</span>
         </span>
         {report.citationsCount > 0 ? (
-          <span className="font-mono text-[10.5px] text-[var(--muted)] tabular-nums">
+          <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
             {report.citationsCount} citation{report.citationsCount === 1 ? '' : 's'}
           </span>
         ) : null}
@@ -135,17 +135,17 @@ export function DocxIntegrityCard({
               {report.alteredBodyParagraphs.map((item) => (
                 <div
                   key={item.index}
-                  className="rounded-[6px] border border-[var(--warning)]/30 bg-[var(--bg)] p-2 text-[11.5px]"
+                  className="rounded-[6px] border border-[var(--warning)]/30 bg-[var(--bg)] p-2 text-[12.5px]"
                 >
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums">
+                    <span className="font-mono text-[11px] font-medium text-[var(--warning)] tabular-nums">
                       Paragraph #{item.index} · {Math.round(item.similarity * 100)}% match
                     </span>
                     {onJumpParagraph ? (
                       <button
                         type="button"
                         onClick={() => onJumpParagraph(item.index)}
-                        className="text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                        className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                       >
                         Jump
                       </button>

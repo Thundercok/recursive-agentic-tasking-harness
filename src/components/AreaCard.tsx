@@ -39,10 +39,10 @@ function statusIndicatorColor(status: string): string {
   }
 }
 
-const HEADING = 'mb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--muted)]';
+const HEADING = 'mb-1 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]';
 const ROW =
   '-mx-1.5 flex w-[calc(100%+12px)] items-center gap-2 rounded-[6px] px-1.5 py-1 text-left hover:bg-[var(--bg-hover)] cursor-pointer';
-const LINK = 'text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50 cursor-pointer';
+const LINK = 'text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50 cursor-pointer';
 
 /** A section that shows its first lines, and the rest when asked. */
 function Lines({ title, children }: { title: string; children: ReactNode[] }) {
@@ -144,14 +144,14 @@ export function AreaCard({
       data-testid="area-card"
       onPointerDown={(e) => e.stopPropagation()}
       style={{ maxHeight: `calc(100vh - ${bottomInset + 84}px)` }}
-      className={`fixed inset-x-3 top-16 z-30 flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12px] text-[var(--ink)] shadow-[0_6px_22px_rgba(20,20,19,0.08)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-[300px] ${
+      className={`fixed inset-x-3 top-16 z-30 flex flex-col divide-y divide-[var(--border)]/70 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-3 text-[12.5px] text-[var(--ink)] shadow-[0_6px_22px_rgba(20,20,19,0.08)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-[300px] ${
         side === 'left' ? 'sm:right-auto sm:left-4 md:left-[236px]' : 'sm:right-4 sm:left-auto'
       }`}
     >
       <div className="flex items-baseline justify-between gap-3 pb-2.5">
-        <h2 className="min-w-0 truncate text-[13.5px] font-medium">{domain.label}</h2>
+        <h2 className="min-w-0 truncate text-[14px] font-medium">{domain.label}</h2>
         <div className="flex shrink-0 items-baseline gap-2.5 text-[var(--muted)]">
-          <span className="font-mono text-[10.5px] tabular-nums">
+          <span className="font-mono text-[11px] tabular-nums">
             {domain.fileCount} file{domain.fileCount === 1 ? '' : 's'}
           </span>
           <button
@@ -181,7 +181,7 @@ export function AreaCard({
               style={{ backgroundColor: statusIndicatorColor(c.status) }}
             />
             <span className="min-w-0 flex-1 truncate">{c.title}</span>
-            <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">{c.note}</span>
+            <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">{c.note}</span>
           </button>
         ))}
       </Lines>
@@ -198,7 +198,7 @@ export function AreaCard({
                 onClick={() => onSelectDomain(node.id)}
                 className="rounded-[6px] px-1.5 py-0.5 text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
               >
-                {node.label} <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">{weight}</span>
+                {node.label} <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">{weight}</span>
               </button>
             ))}
           </div>
@@ -209,7 +209,7 @@ export function AreaCard({
         {domain.commits.map((c, i) => (
           <div key={`${c.hash}-${i}`} className="flex items-baseline gap-2 py-0.5" title={`${c.hash} ${c.subject}`}>
             <span className="min-w-0 flex-1 truncate text-[var(--ink-secondary)]">{c.subject}</span>
-            {c.when && <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">{c.when}</span>}
+            {c.when && <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">{c.when}</span>}
           </div>
         ))}
       </Lines>

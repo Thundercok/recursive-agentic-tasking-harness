@@ -113,7 +113,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
               onClose();
               item.onSelect();
             }}
-            className={`flex w-full items-center justify-between gap-4 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default ${
+            className={`flex w-full items-center justify-between gap-4 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer disabled:text-[var(--muted)] disabled:cursor-default ${
               focusIdx === idx
                 ? item.danger
                   ? 'bg-[var(--danger)]/10 text-[var(--danger)]'
@@ -125,7 +125,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
           >
             <span className="truncate">{item.label}</span>
             {item.shortcut && (
-              <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+              <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
                 {item.shortcut}
               </span>
             )}

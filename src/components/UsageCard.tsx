@@ -109,7 +109,7 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
               title="Sync live Claude & Antigravity usage"
               disabled={syncing}
               onClick={handleRefresh}
-              className="rounded px-1 text-[12px] leading-none hover:text-[var(--ink)] cursor-pointer disabled:opacity-45"
+              className="rounded px-1 text-[12.5px] leading-none hover:text-[var(--ink)] cursor-pointer disabled:text-[var(--muted)]"
             >
               {syncing ? '…' : '↻'}
             </button>
@@ -118,7 +118,7 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
       </div>
 
       {!current && (
-        <p className="text-[12px] text-[var(--muted)]">{pools === null ? 'Reading…' : 'No data'}</p>
+        <p className="text-[12.5px] text-[var(--muted)]">{pools === null ? 'Reading…' : 'No data'}</p>
       )}
 
       {current && (() => {
@@ -133,7 +133,7 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
         return (
           <div data-testid={`usage-${name.toLowerCase().replace(/\s+/g, '-')}`}>
             <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
-              <span className="text-[13px] font-medium text-[var(--ink)]">{name}</span>
+              <span className="text-[12.5px] font-medium text-[var(--ink)]">{name}</span>
               <span
                 className="text-[18px] font-semibold tabular-nums leading-none"
                 style={{ color: tone === 'ok' ? 'var(--ink)' : TONE_COLOR[tone] }}

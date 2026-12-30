@@ -67,7 +67,7 @@ export function ComposerMentionPopover({
       data-testid="composer-mention-popover"
       className="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-[220px] overflow-y-auto rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-1 shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
     >
-      <div className="flex items-center justify-between px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
+      <div className="flex items-center justify-between px-2 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
         <span>Mention @{query || '…'}</span>
         <span>↑↓ · Enter</span>
       </div>
@@ -83,7 +83,7 @@ export function ComposerMentionPopover({
               e.preventDefault();
               onSelect(item);
             }}
-            className={`flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12px] cursor-pointer ${
+            className={`flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12.5px] cursor-pointer ${
               active
                 ? 'bg-[var(--accent)]/15 text-[var(--ink)]'
                 : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
@@ -96,9 +96,9 @@ export function ComposerMentionPopover({
             ) : (
               <FileCode2 size={13} className="shrink-0 text-[var(--muted)]" />
             )}
-            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{item.label}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{item.label}</span>
             {item.subtitle ? (
-              <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">{item.subtitle}</span>
+              <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">{item.subtitle}</span>
             ) : null}
           </button>
         );
@@ -117,7 +117,7 @@ export function InboxTemplateStrip({ onApplyTemplate }: InboxTemplateStripProps)
       data-testid="inbox-template-strip"
       className="mb-1.5 flex flex-wrap items-center gap-1.5"
     >
-      <span className="inline-flex items-center gap-1 text-[10.5px] font-mono uppercase tracking-[0.08em] text-[var(--muted)]">
+      <span className="inline-flex items-center gap-1 text-[11px] font-mono uppercase tracking-[0.08em] text-[var(--muted)]">
         <Sparkles size={11} className="text-[var(--accent)]" />
         Templates
       </span>

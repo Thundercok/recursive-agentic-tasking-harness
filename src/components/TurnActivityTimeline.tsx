@@ -110,7 +110,7 @@ export function TurnActivityTimeline({
   return (
     <div
       data-testid="turn-activity-timeline"
-      className="my-2 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/55 text-[11.5px]"
+      className="my-2 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/55 text-[12.5px]"
     >
       <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
         <button
@@ -130,7 +130,7 @@ export function TurnActivityTimeline({
             {isRunning ? 'Live activity' : `Activity (${steps.length} step${steps.length === 1 ? '' : 's'})`}
           </span>
           {summaryBits.length > 0 ? (
-            <span className="truncate font-mono text-[10.5px] text-[var(--muted)]">
+            <span className="truncate font-mono text-[11px] text-[var(--muted)]">
               · {summaryBits.join(' · ')}
             </span>
           ) : null}
@@ -138,7 +138,7 @@ export function TurnActivityTimeline({
 
         <div className="flex shrink-0 items-center gap-2">
           {elapsedSec !== undefined ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--muted)]">
               <Clock size={11} />
               {elapsedSec}s
             </span>
@@ -147,7 +147,7 @@ export function TurnActivityTimeline({
             <button
               type="button"
               onClick={onStop}
-              className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--danger)]/45 bg-[var(--danger)]/12 px-2 py-0.5 text-[10.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--danger)]/45 bg-[var(--danger)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 cursor-pointer"
             >
               <Square size={10} />
               Stop
@@ -173,7 +173,7 @@ export function TurnActivityTimeline({
                     )}
                     <span className="text-[var(--ink)] font-medium truncate">{step.label}</span>
                     {step.detail ? (
-                      <span className="truncate font-mono text-[10.5px] text-[var(--muted)]">
+                      <span className="truncate font-mono text-[11px] text-[var(--muted)]">
                         {step.detail}
                       </span>
                     ) : null}
@@ -183,7 +183,7 @@ export function TurnActivityTimeline({
                       <button
                         type="button"
                         onClick={() => onPreviewFile(files[0], entry?.diff)}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10 cursor-pointer"
                       >
                         <FileCode2 size={11} />
                         Inspect diff
@@ -193,7 +193,7 @@ export function TurnActivityTimeline({
                       <button
                         type="button"
                         onClick={() => setOpenOutputId(outputOpen ? null : step.id)}
-                        className="font-mono text-[10.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                        className="font-mono text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         {outputOpen ? 'Hide output' : 'Output'}
                       </button>
@@ -201,7 +201,7 @@ export function TurnActivityTimeline({
                   </div>
                 </div>
                 {outputOpen && step.stdout ? (
-                  <pre className="max-h-[160px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2 font-mono text-[10.5px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
+                  <pre className="max-h-[160px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2 font-mono text-[11px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
                     {step.stdout}
                   </pre>
                 ) : null}

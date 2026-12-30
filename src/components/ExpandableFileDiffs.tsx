@@ -209,10 +209,10 @@ export function ExpandableFileDiffs({
                   isHighlighted ? 'bg-[var(--warning)]/8' : ''
                 }`}
               >
-                <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-[var(--ink)]">
+                <span className="flex min-w-0 items-center gap-1.5 font-mono text-[12.5px] text-[var(--ink)]">
                   <span
                     aria-hidden="true"
-                    className={`inline-block w-3 text-center text-[10px] text-[var(--muted)] transition-transform ${
+                    className={`inline-block w-3 text-center text-[11px] text-[var(--muted)] transition-transform ${
                       isOpen ? 'rotate-90' : ''
                     }`}
                   >
@@ -220,7 +220,7 @@ export function ExpandableFileDiffs({
                   </span>
                   <span className="truncate">{item.path}</span>
                   {isHighlighted && (
-                    <span className="shrink-0 rounded-[4px] border border-[var(--warning)]/55 px-1 py-0 text-[9.5px] text-[var(--warning)]">
+                    <span className="shrink-0 rounded-[4px] border border-[var(--warning)]/55 px-1 py-0 text-[11px] text-[var(--warning)]">
                       shared
                     </span>
                   )}
@@ -244,7 +244,7 @@ export function ExpandableFileDiffs({
                   className="border-t border-[var(--border)]/80 bg-[var(--bg-subtle)]"
                 >
                   {hasPatch && visibleLines.length > 0 ? (
-                    <div className="max-h-[260px] overflow-auto py-1.5 font-mono text-[11.5px] leading-[1.48]">
+                    <div className="max-h-[260px] overflow-auto py-1.5 font-mono text-[12.5px] leading-[1.48]">
                       {visibleLines.map((line, idx) => (
                         <div
                           key={idx}
@@ -257,7 +257,7 @@ export function ExpandableFileDiffs({
                       ))}
                     </div>
                   ) : (
-                    <div className="px-3 py-2 text-[11.5px] text-[var(--muted)]">
+                    <div className="px-3 py-2 text-[12.5px] text-[var(--muted)]">
                       File stat recorded without an inline patch hunk yet.
                     </div>
                   )}

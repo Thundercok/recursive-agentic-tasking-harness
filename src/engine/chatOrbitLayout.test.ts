@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeChatOrbitLayout, planetLabelRect } from './chatOrbitLayout';
+import { computeChatOrbitLayout, planetBodyRect, planetLabelRect, rectsOverlap, ringsPerKind, wrapStats } from './chatOrbitLayout';
 import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import type { WorkNode } from './workGraph';
 
@@ -51,7 +51,7 @@ test('computeChatOrbitLayout renders only chats with active ring closest to Core
 test('computeChatOrbitLayout handles empty chat list gracefully', () => {
   const layout = computeChatOrbitLayout('empty-repo', [], 1000, 700, { left: 16, top: 44, right: 16, bottom: 84 });
   assert.equal(layout.planets.length, 0);
-  assert.equal(layout.core.statsLine, 'No chats yet');
+  assert.deepEqual(layout.core.statsLines, ['No chats yet']);
 });
 
 test('computeChatOrbitLayout supports multi-level recursive moons, active continuations, and cycle safety', () => {
@@ -159,4 +159,48 @@ test('computeChatOrbitLayout enforces zero planet or label collisions on real ra
     );
     assert.equal(labelsOverlap, false, 'Split exit-124 and Token diet labels must never overlap');
   }
+});
+
+test('chats of one kind spread over several rings where there is width, and the kind is named once', () => {
+  assert.deepEqual(ringsPerKind([4], 900), [2]);
+  assert.deepEqual(ringsPerKind([4], 150), [1]);
+  assert.deepEqual(ringsPerKind([2, 6, 8], 300), [1, 1, 1]);
+  assert.deepEqual(ringsPerKind([2, 6, 8], 560), [1, 1, 2]);
+
+  const chats = Array.from({ length: 7 }, (_, i) => ({ node: makeChat(`p${i}`, `Chat ${i}`, 'done', 60 * i), pastKey: `k${i}` }));
+  const layout = computeChatOrbitLayout('rat', chats, 1220, 900, { left: 16, top: 52, right: 16, bottom: 140 });
+  assert.equal(layout.arcs.length, 3);
+  assert.deepEqual(layout.arcs.map((a) => a.named), [true, false, false]);
+  assert.equal(layout.planets.length, 7);
+  const newest = layout.planets.find((p) => p.node.id === 'p0')!;
+  const oldest = layout.planets.find((p) => p.node.id === 'p6')!;
+  assert.ok(newest.x > oldest.x, 'the newest is on the ring nearest to the project');
+});
+
+test('names never run into each other or a neighbour: one without room is tucked away, those at work keep theirs', () => {
+  const files = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.ts` }));
+  const chats = Array.from({ length: 10 }, (_, i) => ({
+    node: makeChat(`p${i}`, `A chat with a rather long name ${i}`, i < 2 ? 'running' : 'done', 60 * i, { files }),
+    ...(i < 2 ? {} : { pastKey: `k${i}` }),
+  }));
+  const corner = { width: 188, height: 128 };
+  for (const [w, h] of [[640, 700], [700, 900], [1220, 900], [1060, 640]]) {
+    const room = { left: 16, top: 52, right: 16, bottom: 140, corner };
+    const { planets } = computeChatOrbitLayout('rat', chats, w, h, room);
+    const named = planets.filter((p) => !p.labelTucked);
+    for (const p of named) {
+      for (const q of planets) {
+        if (p === q) continue;
+        assert.equal(rectsOverlap(planetLabelRect(p), planetBodyRect(q), 0), false, `${w}: ${p.node.id} on ${q.node.id}`);
+        if (!q.labelTucked) assert.equal(rectsOverlap(planetLabelRect(p), planetLabelRect(q), 0), false);
+      }
+    }
+    if (w >= 700) assert.ok(named.some((p) => p.node.id === 'p0'));
+    if (w > 1200) assert.equal(named.length, planets.length, 'with width there is room for every name');
+  }
+});
+
+test('the count on the sun breaks where it would run over the edge', () => {
+  assert.deepEqual(wrapStats(['29 chats', '2 running', '27 done'], 40), ['29 chats · 2 running · 27 done']);
+  assert.deepEqual(wrapStats(['29 chats', '2 running', '27 done'], 21), ['29 chats · 2 running', '27 done']);
 });

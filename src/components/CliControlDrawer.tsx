@@ -226,7 +226,7 @@ export function CliControlDrawer({
                 onClose();
                 onUntangle();
               }}
-              className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+              className="rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
             >
               Untangle graph
             </button>
@@ -235,7 +235,7 @@ export function CliControlDrawer({
             type="button"
             onClick={() => void refreshState()}
             disabled={loading}
-            className="rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
+            className="rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer disabled:text-[var(--muted)]"
           >
             {loading ? '…' : '↻'}
           </button>
@@ -266,7 +266,7 @@ export function CliControlDrawer({
             type="button"
             data-testid={`cli-tab-${item.id}`}
             onClick={() => setTab(item.id)}
-            className={`rounded-[6px] px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+            className={`rounded-[6px] px-2.5 py-1 text-[12.5px] transition-colors cursor-pointer ${
               tab === item.id
                 ? 'bg-[var(--bg)] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(20,20,19,0.06)]'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -283,7 +283,7 @@ export function CliControlDrawer({
           <>
             {/* Quick CLI Toggles */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+              <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                 Live CLI toggles
               </div>
               <div className="mt-2.5 grid grid-cols-3 gap-2">
@@ -325,7 +325,7 @@ export function CliControlDrawer({
                     <div className="flex items-center justify-between">
                       <span className="text-[12.5px] font-medium text-[var(--ink)]">{toggle.label}</span>
                       <span
-                        className={`font-mono text-[10.5px] ${
+                        className={`font-mono text-[11px] ${
                           toggle.on ? 'text-[var(--ok)]' : 'text-[var(--muted)]'
                         }`}
                       >
@@ -341,7 +341,7 @@ export function CliControlDrawer({
             {/* 5-Signal Chat Health & Context Actions */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <span className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Chat Health (/health · /doctor)
                 </span>
                 <button
@@ -353,7 +353,7 @@ export function CliControlDrawer({
                 </button>
               </div>
               {health ? (
-                <div className="space-y-1.5 text-[12px]">
+                <div className="space-y-1.5 text-[12.5px]">
                   <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
                     <span className="font-medium text-[var(--ink)]">
                       {health.score}/100 ({health.level})
@@ -371,10 +371,10 @@ export function CliControlDrawer({
                       </>
                     )}
                   </div>
-                  <p className="text-[12px] text-[var(--ink-secondary)]">{health.prescription || health.reason}</p>
+                  <p className="text-[12.5px] text-[var(--ink-secondary)]">{health.prescription || health.reason}</p>
                 </div>
               ) : (
-                <p className="text-[12px] text-[var(--muted)]">
+                <p className="text-[12.5px] text-[var(--muted)]">
                   Active chat looks clean or no local session history loaded yet.
                 </p>
               )}
@@ -384,7 +384,7 @@ export function CliControlDrawer({
                   type="button"
                   data-testid="cli-action-handoff"
                   onClick={() => void invokeCommand('/handoff')}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
                 >
                   /handoff compress
                 </button>
@@ -392,7 +392,7 @@ export function CliControlDrawer({
                   type="button"
                   data-testid="cli-action-trim"
                   onClick={() => void invokeCommand('/trim')}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   /trim bloat
                 </button>
@@ -400,7 +400,7 @@ export function CliControlDrawer({
                   type="button"
                   data-testid="cli-action-undo-check"
                   onClick={() => void invokeCommand('/undo')}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   /undo dry-run
                 </button>
@@ -408,7 +408,7 @@ export function CliControlDrawer({
                   type="button"
                   data-testid="cli-action-check"
                   onClick={() => void invokeCommand('/check')}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   /check command
                 </button>
@@ -423,14 +423,14 @@ export function CliControlDrawer({
             {/* Token Diet Savings Breakdown */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <span className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Token Diet savings
                 </span>
                 <span className="font-mono text-[12.5px] font-medium tabular-nums text-[var(--ok)]">
                   {fmtNum(diet?.total_saved_tokens)} tokens saved
                 </span>
               </div>
-              <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[11.5px] tabular-nums">
+              <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[12.5px] tabular-nums">
                 {[
                   ['Cache reads', diet?.cache_read_tokens],
                   ['Lean mode', diet?.lean_saved_tokens],
@@ -456,7 +456,7 @@ export function CliControlDrawer({
             {/* Mode, Effort, Lane, Model Controls */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-3">
               <div>
-                <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Mode (/build · /plan · /architect · /ask)
                 </div>
                 <div className="mt-1.5 grid grid-cols-4 gap-1.5">
@@ -466,7 +466,7 @@ export function CliControlDrawer({
                       type="button"
                       data-testid={`cli-mode-${m}`}
                       onClick={() => onChangeMode(m)}
-                      className={`rounded-[6px] border py-1.5 font-mono text-[11.5px] capitalize cursor-pointer transition-colors ${
+                      className={`rounded-[6px] border py-1.5 font-mono text-[12.5px] capitalize cursor-pointer transition-colors ${
                         activeMode === m
                           ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)]'
                           : 'border-[var(--border)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -479,7 +479,7 @@ export function CliControlDrawer({
               </div>
 
               <div>
-                <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Effort (/effort)
                 </div>
                 <div className="mt-1.5 grid grid-cols-5 gap-1.5">
@@ -502,7 +502,7 @@ export function CliControlDrawer({
               </div>
 
               <div>
-                <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Execution lane (/agent)
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -527,7 +527,7 @@ export function CliControlDrawer({
               <div>
                 <label
                   htmlFor="cli-model-select"
-                  className="block font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]"
+                  className="block font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]"
                 >
                   Model pin (/model)
                 </label>
@@ -537,9 +537,9 @@ export function CliControlDrawer({
                     aria-label="Pin execution model"
                     value={activeModel}
                     onChange={(e) => onChangeModel(e.target.value)}
-                    className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink)] outline-none"
+                    className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--ink)] outline-none"
                   >
-                    <option value="">auto (lane default)</option>
+                    <option value="">the agent’s default</option>
                     {models.filter((m) => m.slug !== 'default').map((m) => (
                       <option key={m.slug} value={m.slug}>
                         {m.slug}{m.lane ? ` (${m.lane})` : ''}
@@ -553,19 +553,19 @@ export function CliControlDrawer({
             {/* 2-Lane Race Launcher (/race) */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5">
               <div>
-                <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Race 2 Lanes Side-by-Side (/race)
                 </div>
-                <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">
+                <p className="mt-0.5 text-[12.5px] text-[var(--muted)]">
                   Spawns two parallel branches on the Work Graph so you can compare diffs and merge the winner.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <select
-                  aria-label="Race lane A"
+                  aria-label="First agent"
                   value={raceLaneA}
                   onChange={(e) => setRaceLaneA(e.target.value as CliLane)}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ink)]"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--ink)]"
                 >
                   {CLI_LANES.filter((l) => l !== 'auto').map((l) => (
                     <option key={l} value={l}>
@@ -574,10 +574,10 @@ export function CliControlDrawer({
                   ))}
                 </select>
                 <select
-                  aria-label="Race lane B"
+                  aria-label="Second agent"
                   value={raceLaneB}
                   onChange={(e) => setRaceLaneB(e.target.value as CliLane)}
-                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ink)]"
+                  className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--ink)]"
                 >
                   {CLI_LANES.filter((l) => l !== 'auto').map((l) => (
                     <option key={l} value={l}>
@@ -593,7 +593,7 @@ export function CliControlDrawer({
                   data-testid="cli-race-prompt-input"
                   value={racePrompt}
                   onChange={(e) => setRacePrompt(e.target.value)}
-                  placeholder="Describe the task to race across both lanes…"
+                  placeholder="Describe the task to give to both agents…"
                   className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
                 />
                 <button
@@ -605,7 +605,7 @@ export function CliControlDrawer({
                     onLaunchRace(raceLaneA, raceLaneB, racePrompt.trim());
                     setRacePrompt('');
                   }}
-                  className="rounded-[7px] bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 disabled:opacity-45 cursor-pointer"
+                  className="rounded-[7px] bg-[var(--accent)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-92 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] cursor-pointer"
                 >
                   Race →
                 </button>
@@ -614,10 +614,10 @@ export function CliControlDrawer({
 
             {/* Fallback Ladder & Budget Cap */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+              <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                 Fallback Ladder (/ladder) &amp; Budget (/budget)
               </div>
-              <div className="font-mono text-[11.5px] text-[var(--ink-secondary)]">
+              <div className="font-mono text-[12.5px] text-[var(--ink-secondary)]">
                 {(extra?.ladder ?? ['claude', 'agy-claude', 'agy-gemini', 'gemini', 'ollama']).join(' → ')}
               </div>
               <div className="flex items-center gap-2">
@@ -630,12 +630,12 @@ export function CliControlDrawer({
                   value={budgetDraft}
                   onChange={(e) => setBudgetDraft(e.target.value)}
                   placeholder="Unlimited (USD)"
-                  className="w-36 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1 font-mono text-[12px] text-[var(--ink)] outline-none"
+                  className="w-36 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1 font-mono text-[12.5px] text-[var(--ink)] outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => void invokeCommand(`/budget ${budgetDraft.trim() || '0'}`)}
-                  className="rounded-[7px] border border-[var(--border)] px-2.5 py-1 text-[12px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
+                  className="rounded-[7px] border border-[var(--border)] px-2.5 py-1 text-[12.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
                 >
                   Save cap
                 </button>
@@ -649,7 +649,7 @@ export function CliControlDrawer({
             {/* Runtimes & Quotas */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5">
               <div className="flex items-center justify-between pb-2">
-                <span className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                <span className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                   Runtimes &amp; Quotas (/quota)
                 </span>
                 {status?.route?.agent && (
@@ -658,7 +658,7 @@ export function CliControlDrawer({
                   </span>
                 )}
               </div>
-              <div className="divide-y divide-[var(--border)]/60 font-mono text-[11.5px]">
+              <div className="divide-y divide-[var(--border)]/60 font-mono text-[12.5px]">
                 {(status?.runtimes ?? []).length > 0 ? (
                   (status?.runtimes ?? []).map((rt) => (
                     <div key={rt.name} className="flex items-center justify-between gap-2 py-1.5">
@@ -670,7 +670,7 @@ export function CliControlDrawer({
                         />
                         <span className="font-medium text-[var(--ink)]">{rt.name}</span>
                         {rt.note && (
-                          <span className="truncate text-[10.5px] text-[var(--muted)]">{rt.note}</span>
+                          <span className="truncate text-[11px] text-[var(--muted)]">{rt.note}</span>
                         )}
                       </div>
                       <span className="shrink-0 tabular-nums text-[var(--ink-secondary)]">
@@ -679,7 +679,7 @@ export function CliControlDrawer({
                     </div>
                   ))
                 ) : (
-                  <p className="py-1.5 text-[12px] font-sans text-[var(--muted)]">
+                  <p className="py-1.5 text-[12.5px] font-sans text-[var(--muted)]">
                     No runtime quota probes returned yet. Click Refresh or run /quota.
                   </p>
                 )}
@@ -688,10 +688,10 @@ export function CliControlDrawer({
 
             {/* Cost Summary & Jobs */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+              <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                 Cost (/cost) &amp; Background Jobs (/ps)
               </div>
-              <div className="font-mono text-[12px] tabular-nums text-[var(--ink)]">
+              <div className="font-mono text-[12.5px] tabular-nums text-[var(--ink)]">
                 {fmtNum(extra?.costSummary?.totalCalls)} calls · {fmtNum(extra?.costSummary?.totalTokens)} tokens · $
                 {(extra?.costSummary?.estimatedUsd ?? 0).toFixed(4)} est
               </div>
@@ -705,13 +705,13 @@ export function CliControlDrawer({
                   ))}
                 </div>
               ) : (
-                <p className="text-[11.5px] text-[var(--muted)]">No background daemon jobs queued.</p>
+                <p className="text-[12.5px] text-[var(--muted)]">No background daemon jobs queued.</p>
               )}
             </section>
 
             {/* Installed Skills & Masked Env Keys */}
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+              <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                 Provider Environment (/env — values masked)
               </div>
               <div className="grid grid-cols-1 gap-1 font-mono text-[11px]">
@@ -726,10 +726,10 @@ export function CliControlDrawer({
               </div>
               {(extra?.skills ?? []).length > 0 && (
                 <div className="pt-2">
-                  <div className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--muted)]">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
                     Installed Skills (/skills)
                   </div>
-                  <div className="mt-1 space-y-1 text-[11.5px]">
+                  <div className="mt-1 space-y-1 text-[12.5px]">
                     {(extra?.skills ?? []).map((sk) => (
                       <div key={sk.name} className="text-[var(--ink-secondary)]">
                         <span className="font-mono font-medium text-[var(--ink)]">{sk.name}</span>
@@ -781,12 +781,12 @@ export function CliControlDrawer({
                 value={consoleInput}
                 onChange={(e) => setConsoleInput(e.target.value)}
                 placeholder="Type any CLI command, e.g. /quota, /effort high, /autogroup…"
-                className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3 py-1.5 font-mono text-[12px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
+                className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3 py-1.5 font-mono text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
               />
               <button
                 type="submit"
                 data-testid="cli-console-run"
-                className="rounded-[7px] bg-[var(--ink)] px-3 py-1.5 font-mono text-[12px] text-[var(--bg)] hover:opacity-90 cursor-pointer"
+                className="rounded-[7px] bg-[var(--ink)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--bg)] hover:opacity-90 cursor-pointer"
               >
                 Run
               </button>
@@ -795,7 +795,7 @@ export function CliControlDrawer({
             {/* Command Output Log */}
             <div className="flex-1 space-y-2.5 overflow-y-auto">
               {logs.length === 0 ? (
-                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3.5 text-[12px] text-[var(--muted)]">
+                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3.5 text-[12.5px] text-[var(--muted)]">
                   Click any command above or type a <span className="font-mono">/command</span> in the Work Graph dock to see structured output here.
                 </div>
               ) : (
@@ -811,7 +811,7 @@ export function CliControlDrawer({
                         {entry.at}
                       </span>
                     </div>
-                    <div className="mt-1 text-[12px] text-[var(--ink-secondary)]">{entry.summary}</div>
+                    <div className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">{entry.summary}</div>
                     {entry.output && entry.output !== entry.summary && (
                       <pre className="mt-2 max-h-[180px] overflow-auto rounded-[6px] border border-[var(--border)]/70 bg-[var(--bg)] p-2 font-mono text-[11px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
                         {entry.output}
