@@ -36,7 +36,7 @@ def effort(tmp_path: Path, monkeypatch, capsys):
 
 def test_auto_shows_a_bar_for_each_task_size(effort):
     rows, _ = effort("/effort auto", level="high")
-    assert rows == ["Effort · auto · haiku", "routine █░░░░ low", "complex ██░░░ medium"]
+    assert rows == ["Effort · auto · haiku", "light █░░░░ low", "routine / complex ██░░░ medium"]
 
 
 @pytest.mark.parametrize("level, bar", [("low", "█░░░░"), ("high", "███░░"), ("xhigh", "████░"), ("max", "█████")])

@@ -273,7 +273,7 @@ class _Turn:
     def _continue(self) -> None:
         if (tell := self.kwargs.get("on_continue")) is not None:
             tell(self.visits["continue"], self.limits["continue"])
-        self._attempt(model_ladder.CONTINUE_PROMPT)
+        self._attempt(model_ladder.CONTINUE_PROMPT, role="continue")
 
     def _stronger(self) -> None:
         if self._on_ladder():

@@ -140,7 +140,8 @@ def test_haiku_with_a_red_check_is_fixed_not_restarted(tmp_path):
     assert r.roles == ["primary", "check_fix"]
 
 
-def test_a_crashed_haiku_run_still_goes_to_sonnet_once(tmp_path):
+def test_a_crashed_haiku_run_still_goes_to_sonnet_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     crash = _out(exit_code=1, status="rejected", agent="claude")
     r = Run(tmp_path, [crash, crash])
     flow = r.go()
@@ -188,8 +189,9 @@ def test_later_attempts_get_the_first_attempts_start_tree(tmp_path):
     assert [kw.get("turn_start") for _, kw in r.calls] == [None, "aaa", "aaa"]
 
 
-def test_a_change_from_an_earlier_attempt_is_not_forgotten(tmp_path):
+def test_a_change_from_an_earlier_attempt_is_not_forgotten(tmp_path, monkeypatch):
     """The run that made the change crashed; the stronger one finds nothing left to do."""
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     r = Run(tmp_path, [_out(diff="+x", exit_code=1, status="rejected", agent="claude"),
                        _out(agent="claude", changed=True, check_note="none", status="low")])
     flow = r.go()

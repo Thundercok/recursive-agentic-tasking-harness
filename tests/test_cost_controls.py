@@ -122,7 +122,7 @@ def test_one_user_turn_counts_as_at_most_one_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("RAT_FIX_CHECK", "1")
     monkeypatch.setenv("RAT_ESCALATE_CHECK", "0")
     monkeypatch.delenv("RAT_FAIL_STREAK", raising=False)
-    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "state"))
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")
     monkeypatch.setenv("RAT_AUTO_CONTINUE", "0")

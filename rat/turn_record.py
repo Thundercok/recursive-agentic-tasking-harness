@@ -43,6 +43,7 @@ def record_turn(
     cancelled: bool,
     extract_state: bool,
     request: str = "",
+    fresh_thread: bool = False,
 ) -> int:
     """Append the turn, refresh the rolling summary and update the ledger. Returns the number of diff events added.
 
@@ -67,6 +68,7 @@ def record_turn(
                     breakdown=breakdown,
                     raw_path=str(outcome.raw_path),
                     model=outcome.model or "",
+                    fresh_thread=fresh_thread,
                 ),
                 chat_id=chat_id,
             )
@@ -95,6 +97,7 @@ def record_turn(
             raw_path=str(outcome.raw_path),
             model=outcome.model or "",
             capped=outcome.result.stopped_reason == "turn_cap",
+            fresh_thread=fresh_thread,
         ),
         chat_id=chat_id,
     )

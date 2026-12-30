@@ -17,10 +17,9 @@ ASK_STYLE = (  # the format of the "you decide" box (rat.ask)
 )
 # Prepended to every agent prompt. Override with RAT_REPLY_STYLE (or the older WAKEUP_REPLY_STYLE); "" disables it.
 DEFAULT_REPLY_STYLE = (
-    "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
-    "No preamble, no recap of every step. Skip narration between tool calls. "
-    "Offer details instead of including them, unless asked. "
-    "Keep each bullet under 12 words, with no bold title. "
+    "Lead with the direct answer or outcome. Keep replies concise and bite-sized — no walls of text, "
+    "no filler preamble, and skip narration between tool calls. Include concrete evidence, file paths, "
+    "and key trade-offs when reasoning or debugging instead of withholding details. "
     + ASK_STYLE
 )
 
@@ -38,6 +37,8 @@ _MODE_PREFIX = {
 
 
 HISTORY_PROMPT_CHARS = 1200
+NEWEST_HISTORY_ANSWER_CHARS = 2000
+OLDER_HISTORY_ANSWER_CHARS = 800
 # What a lane that comes back is told about the turns it missed.
 MISSED_CHARS = 4000  # one-line turns and full turns together
 MISSED_FULL_CHARS = 2800  # the newest turns, given in full
@@ -70,7 +71,7 @@ def _clip_prompt(text: str) -> str:
 def build_contextual_prompt(
     user_prompt: str,
     recent_turns: list[SessionTurn],
-    max_chars: int = 2400,
+    max_chars: int = 6000,
     state_block: str = "",
     *,
     mode: str = "build",
@@ -89,9 +90,8 @@ def build_contextual_prompt(
         blocks: list[str] = []
         used = 0
         for agent, t_prompt, t_resp in reversed(tuples):
-            resp_snip = t_resp.strip()
-            if len(resp_snip) > 500:
-                resp_snip = resp_snip[:500] + "..."
+            cap = OLDER_HISTORY_ANSWER_CHARS if blocks else NEWEST_HISTORY_ANSWER_CHARS
+            resp_snip = _ends(t_resp, cap)
             chunk = f"User: {_clip_prompt(t_prompt)}\nAssistant ({agent}): {resp_snip}"
             if used + len(chunk) > max_chars and blocks:
                 break

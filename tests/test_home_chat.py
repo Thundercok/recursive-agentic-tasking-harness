@@ -98,9 +98,9 @@ def test_a_chat_of_another_app_opened_above_the_repos_is_in_projects(home):
     assert got["app"]["jobs"] == [] and "Other chats" not in got
 
 
-def test_a_home_chat_keeps_the_short_memory_of_a_smaller_chat(home):
+def test_a_home_chat_uses_brainstorm_profile_not_tiny_subchat_cap(home):
     got = subchat.profile_for(home.store, home.repo, "home-app")
-    assert (got.rotate_tokens, got.recent_window) == (subchat.sub_profile().rotate_tokens, subchat.sub_profile().recent_window)
+    assert (got.rotate_tokens, got.recent_window) == (subchat.brainstorm_profile().rotate_tokens, subchat.brainstorm_profile().recent_window)
     assert subchat.profile_for(home.store, home.repo, "c-1").kind == "parent"
 
 

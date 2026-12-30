@@ -36,7 +36,7 @@ def _resolve(tmp_path, agent, model, tier):
                                              lambda: "gemini-4-hydrogen-low", task_tier=tier)[1]
 
 
-@pytest.mark.parametrize("tier, effort", [("light", "low"), ("routine", "low"), ("complex", "medium"), ("", "medium")])
+@pytest.mark.parametrize("tier, effort", [("light", "low"), ("routine", "medium"), ("complex", "medium"), ("", "medium")])
 def test_auto_effort_follows_the_tier_on_claude(tmp_path, monkeypatch, tier, effort):
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_EFFORT", raising=False)
     assert _resolve(tmp_path, "claude", "haiku", tier) == effort
@@ -121,6 +121,6 @@ def test_the_run_log_records_the_effort_the_turn_ran_at(tmp_path, monkeypatch):
     cfg = WakeupConfig(state_dir=tmp_path / "state")
     eng = engine_mod.WakeupEngine(cfg)
     out = eng.execute_once("claude", "hi", workdir=tmp_path, model="haiku", effort="auto",
-                           call_meta={"task_tier": "routine"})
+                           call_meta={"task_tier": "light"})
     assert out.effort == "low"
     assert [e.effort for e in read_entries(cfg.runlog_file)] == ["low"]

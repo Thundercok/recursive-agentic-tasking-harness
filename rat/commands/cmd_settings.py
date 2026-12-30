@@ -434,13 +434,15 @@ def _effort_view(ctx: CommandContext) -> str:
         bar = _bar((EFFORT_LEVELS.index(eff) + 1) / len(EFFORT_LEVELS), C_ACCENT)
         return f"{bar}  {eff}" + (f" · this model's closest to {asked}" if eff != asked else "")
 
-    routine, complex_ = level("routine"), level("complex")
+    light, routine, complex_ = level("light"), level("routine"), level("complex")
     if not routine:
         rows = [("", f"{cfg.model or cfg.agent} has no effort levels")]
-    elif routine == complex_:
+    elif light == routine == complex_:
         rows = [("every task", routine)]
+    elif routine == complex_:
+        rows = [("light", light), ("routine / complex", routine)]
     else:
-        rows = [("routine", routine), ("complex", complex_)]
+        rows = [("light", light), ("routine", routine), ("complex", complex_)]
     if model_ladder.plan_turn(model_ladder.load_ladder(store, ctx.cwd, ctx.chat_id), "routine", cfg.agent, cfg.model):
         rows.append(("ladder", "goes by the task too" if auto else "ignores your pick, goes by the task"))
     return screen("Effort", rows, note=f"{cfg.effort} · {cfg.model}" if cfg.model else cfg.effort,

@@ -14,6 +14,11 @@ from rat.ui import _cycle_mode
     ("```py\nx=1\n```", "build"),
     ("", "build"),
     ("hmm", "build"),
+    ("sửa lỗi trong rat/store.py", "build"),
+    ("lên kế hoạch tách module này từng bước", "plan"),
+    ("đánh đổi kiến trúc giữa queue và thread", "architect"),
+    ("tại sao router lại chọn agy ở đây", "ask"),
+    ("họ đang muốn làm cái này, bạn nghĩ sao", "ask"),
 ])
 def test_auto_resolves(prompt, want):
     assert resolve_mode(prompt, "auto") == want

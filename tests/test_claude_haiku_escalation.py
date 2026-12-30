@@ -33,7 +33,7 @@ def _engine(monkeypatch, tmp_path: Path):
 
 
 def test_failed_unpinned_haiku_escalates_once_to_sonnet(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     eng, calls = _engine(monkeypatch, tmp_path)
     switched = []
     out = eng.execute_chat_turn("fix bug", tmp_path, "c1", object(), on_switch=lambda *a: switched.append(a))
@@ -46,7 +46,7 @@ def test_failed_unpinned_haiku_escalates_once_to_sonnet(monkeypatch, tmp_path: P
 
 
 def test_positional_pinned_agent_does_not_collide(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     eng, calls = _engine(monkeypatch, tmp_path)
     out = eng.execute_chat_turn("fix bug", tmp_path, "c1", object(), "claude")
     assert len(calls) == 2
@@ -63,7 +63,7 @@ def test_pinned_model_does_not_escalate(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_cap_stop_does_not_escalate_model(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "haiku")
     eng = object.__new__(WakeupEngine)
     eng.cfg = SimpleNamespace(state_dir=tmp_path)
     calls = []

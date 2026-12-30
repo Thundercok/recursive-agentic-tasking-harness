@@ -289,6 +289,7 @@ def test_classification_tiers() -> None:
     assert classify_task("read rat/routing.py").tier == "light"
     assert classify_task(ROUTINE).tier == "routine"
     assert classify_task(COMPLEX).tier == "complex"
+    assert classify_task("tối ưu kiến trúc khi chạy đồng thời nhiều model on-device").tier == "complex"
     assert classify_task("").tier == "light"
 
 

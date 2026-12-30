@@ -20,12 +20,12 @@ def test_context_size_handles_junk():
 def test_rotate_limit_env(monkeypatch):
     monkeypatch.delenv("RAT_ROTATE_TOKENS", raising=False)
     monkeypatch.delenv("RAT_SUB_ROTATE_TOKENS", raising=False)
-    assert parent_profile().rotate_tokens == 120_000
-    assert sub_profile().rotate_tokens == 30_000
+    assert parent_profile().rotate_tokens == 160_000
+    assert sub_profile().rotate_tokens == 80_000
     monkeypatch.setenv("RAT_ROTATE_TOKENS", "0")
     assert parent_profile().rotate_tokens == 0
     monkeypatch.setenv("RAT_ROTATE_TOKENS", "junk")
-    assert parent_profile().rotate_tokens == 120_000
+    assert parent_profile().rotate_tokens == 160_000
     monkeypatch.setenv("RAT_SUB_ROTATE_TOKENS", "5000")
     assert sub_profile().rotate_tokens == 5000
 

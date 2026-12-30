@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from rat.lanes import canonical
 from rat.store import SessionTurn
 from rat.vitals import estimate_tokens, is_correction
 from rat.style import C_DANGER, C_MUTED, C_OK, C_RULE, C_WARN, RESET
@@ -211,11 +212,35 @@ RESET_AGENTS = ("trim", "handoff")  # turns that start a fresh agent chat
 
 
 def _since_reset(turns: list[SessionTurn]) -> list[SessionTurn]:
-    """Turns after the last /trim or /handoff."""
+    """Turns in the current upstream thread (after /trim, /handoff, or a fresh thread reset)."""
     for i in range(len(turns) - 1, -1, -1):
         if turns[i].agent in RESET_AGENTS:
             return turns[i + 1:]
+        if turns[i].fresh_thread:
+            return turns[i:]
     return turns
+
+
+def thread_cache_known(turns: list[SessionTurn], lane: str) -> bool:
+    """Whether the current upstream thread has meaningful cache-hit evidence.
+
+    A fresh single-call turn (Turn 1 or right after a reset) writes the KV cache and reads 0 cached tokens.
+    Treating that `0` as a cold-cache miss causes the very next turn to `cold_reset` in an infinite loop.
+    """
+    want = canonical(lane) if lane else ""
+    thread_turns = [
+        t for t in _since_reset(turns)
+        if not want or canonical(t.agent or "") == want
+    ]
+    sized = [t for t in thread_turns if t.context_tokens]
+    if not sized:
+        return False
+    last = sized[-1]
+    if last.cache_read_tokens is None:
+        return False
+    if last.cache_read_tokens > 0:
+        return True
+    return len(thread_turns) >= 2 and not last.fresh_thread
 
 
 def _advanced_vitals(turns: list[SessionTurn]) -> dict:

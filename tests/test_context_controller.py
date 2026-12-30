@@ -67,17 +67,17 @@ def test_warm_healthy_ask_keeps_thread(monkeypatch) -> None:
     assert not dec.is_cold
 
 
-def test_cold_cache_after_idle_resets_cheaply(monkeypatch) -> None:
+def test_cold_cache_after_idle_resets_cheaply_once_above_90k(monkeypatch) -> None:
     monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
     dec = decide_context(
         ContextInputs(
             lane="agy-gemini",
             mode="build",
             task_tier="routine",
-            context_tokens=45_000,
+            context_tokens=95_000,
             seed_tokens=4_000,
             idle_seconds=480.0,  # 8 minutes > 5 min TTL
-            health=_health(last_tokens=45_000, syndrome="healthy", cache_hit_pct=90),
+            health=_health(last_tokens=95_000, syndrome="healthy", cache_hit_pct=90),
             topic_shift=False,
             active_files=("engine.py",),
             hard_cap=180_000,
@@ -86,8 +86,28 @@ def test_cold_cache_after_idle_resets_cheaply(monkeypatch) -> None:
     )
     assert dec.action == "cold_reset"
     assert dec.is_cold
-    assert dec.net_saving >= 40_000
+    assert dec.net_saving >= 80_000
     assert "cache cold" in dec.reason
+
+
+def test_sub_90k_thread_kept_even_when_cache_cold(monkeypatch) -> None:
+    monkeypatch.delenv("RAT_CONTEXT_POLICY", raising=False)
+    dec = decide_context(
+        ContextInputs(
+            lane="agy-gemini",
+            mode="ask",
+            task_tier="routine",
+            context_tokens=50_000,
+            seed_tokens=4_000,
+            idle_seconds=1200.0,  # 20 minutes idle, but thread is under 90k
+            health=_health(last_tokens=50_000, syndrome="healthy", cache_hit_pct=0),
+            topic_shift=False,
+            active_files=(),
+            hard_cap=120_000,
+            cache_known=True,
+        )
+    )
+    assert dec.action == "keep"
 
 
 def test_warm_sludge_build_triggers_surgical_reset(monkeypatch) -> None:
@@ -195,7 +215,10 @@ def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: P
             exit_code=0,
             diff="",
             agent_name=agent,
-            context_tokens=50_000,
+            tokens=95_000,
+            uncached_tokens=95_000,
+            cache_read_tokens=0,
+            context_tokens=95_000,
             conversation_id=new_id,
         )
         return TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", f"ans {len(calls)}")
@@ -211,23 +234,24 @@ def test_engine_cold_resets_agy_with_working_set_and_preserves_dedup(tmp_path: P
             prompt="edit app.py handle_turn",
             response="updated handle_turn",
             verdict="verified",
-            context_tokens=50_000,
+            context_tokens=95_000,
         ),
         chat_id="c1",
     )
     eng.store.set_conversation_id(tmp_path, "agy-claude", "agy-old", st, chat_id="c1")
     eng.store.append_ledger_events(tmp_path, [StateEvent(turn=1, type="file_touched", key="app.py", value="app.py", source="diff")], chat_id="c1")
 
-    # Cold cache (>60s idle at 50k) -> resets agy-claude upstream conv and injects working-set digest
+    # Cold cache (>60s idle at 95k) -> resets agy-claude upstream conv and injects working-set digest
     out1 = eng.execute_chat_turn("extend handle_turn in app.py", tmp_path, "c1", st, pinned_agent="agy-claude", extract_state=False)
     assert out1.context_action == "cold_reset"
-    assert out1.rotated_from_tokens == 50_000
+    assert out1.rotated_from_tokens == 95_000
     assert calls[0][0] is None  # fresh agy conversation
     assert "[WORKING SET DIGEST]" in calls[0][1]
     assert "handle_turn" in calls[0][1]
     assert (st.diet_stats or {}).get("handoff_saved_tokens", 0) > 0
 
-    # Immediate next turn (warm, unchanged ledger) -> stays on new conv_id and skips unchanged ledger
+    # Immediate next turn: even though out1 reported cache_read_tokens=0 & uncached_tokens=95_000 on its fresh thread,
+    # it must NOT mistake that seed turn for a cold cache miss and loop cold_reset again.
     out2 = eng.execute_chat_turn("now add docstring to handle_turn", tmp_path, "c1", st, pinned_agent="agy-claude", extract_state=False)
     assert out2.context_action == "keep"
     assert calls[1][0] == "agy-conv-1"
@@ -276,7 +300,7 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
 
     monkeypatch.delenv("RAT_TURN_TOKEN_CAP", raising=False)
     monkeypatch.delenv("RAT_MAX_MODEL_CALLS", raising=False)
-    assert default_turn_caps("ask", "routine") == (120_000, 8)
+    assert default_turn_caps("ask", "routine") == (120_000, 20)
     assert default_turn_caps("build", "light") == (100_000, 15)
     assert default_turn_caps("build", "routine") == (400_000, 40)
     assert default_turn_caps("build", "complex") == (400_000, 40)

@@ -8,7 +8,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 |:---|:---|:---|
 | `RAT_ALLOWED_HOSTS` | Web Desk: extra host names it answers to (comma-separated), besides loopback and `HOST`. | `server/requestGuard.ts`, `tools/start_mobile.sh` |
 | `RAT_ALLOW_NO_TOKEN` | Web Desk: `1` starts the server off loopback with no `RAT_API_TOKEN` (it refuses otherwise). | `server/apiToken.ts` |
-| `RAT_ALLOW_ROUTINE_OPUS` | `1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
+| `RAT_ALLOW_ROUTINE_OPUS` | `1` lets unpinned `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts`, `tools/start_mobile.sh` |
 | `RAT_APP_DIR` | Desktop app build (`tools/build_desktop_app.sh`): where the app is written. Default `/Applications/RAT Desk.app`. | `tools/build_desktop_app.sh` |
@@ -17,12 +17,12 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_BANDIT_COST` | Learned router: how much a lane's token cost counts against its success rate. Default `0.3`. | `rat/learned_router.py` |
 | `RAT_BANDIT_DECAY` | Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`. | `rat/learned_router.py` |
 | `RAT_BIN_DIR` | Where `tools/install_rat.sh` puts the `rat` launcher. Default `~/.local/bin`. | `tools/install_rat.sh` |
-| `RAT_BRAINSTORM_ROTATE_TOKENS` | The same for a brainstorm chat. Default `40000`. | `rat/subchat.py` |
+| `RAT_BRAINSTORM_ROTATE_TOKENS` | The same for a home or brainstorm chat. Default `120000`. | `rat/subchat.py` |
 | `RAT_CACHE_TTL_SECONDS` | How long an idle agent conversation counts as cached. Default `3600` for Claude, `300` for other lanes. | `rat/context_controller.py`, `rat/shell.py` |
 | `RAT_CHAT_CAP` | Token cap of one chat before rat asks to trim or hand off. Default `180000` (`180k` works). Claude chats stay at most `180000` and Ollama chats at `32000` whatever it says. | `rat/config.py` |
 | `RAT_CHEAP_LIGHT` | `0` stops sending light questions to `agy-cheap` when there is no local model. | `rat/routing.py` |
-| `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
-| `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
+| `RAT_CLAUDE_DEFAULT_EFFORT` | Effort for Claude turns nobody set. Default `low` on `light`, `medium` otherwise; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
+| `RAT_CLAUDE_DEFAULT_MODEL` | Model for unpinned Claude turns. Default `sonnet`; `cli` leaves it to the CLI. | `rat/turn_budget.py` |
 | `RAT_CLAUDE_HELPERS` | `1` adds the Haiku `scout` and `runner` subagents on non-Haiku Claude turns. Default off. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_LOOP_LIMIT` | Claude turn stops after this many identical tool calls in a row (a stuck loop). Default `4`; `0` never stops it. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
@@ -40,13 +40,13 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_FIX_CHECK` | `0`: when the project check (`/check`) fails after a turn, do not give the agent one more turn to fix it. | `rat/turn_flow.py` |
 | `RAT_GITHUB` | `0` stops adding GitHub context (via `gh`) to prompts. | `rat/github_ctx.py` |
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
-| `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
+| `RAT_LADDER` | `big` (default) or `small` selects the model ladder profile; `0`/`off` turns it off. | `rat/model_ladder.py` |
 | `RAT_LINKS` | `0` prints file paths as plain text instead of terminal links. | `rat/ui/text.py` |
 | `RAT_LIVE_STEPS` | `1` prints every tool call in the scrollback as it happens. | `rat/ui/dock.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_LOOP_LIMIT` | Used when `RAT_CLAUDE_LOOP_LIMIT` is not set. | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
-| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex task; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
+| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex build task, 20 for ask/plan/architect; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
 | `RAT_NO_ASSIST` | `1` stops the shell from offering to answer a prompt locally. | `rat/shell.py`, `rat/turn_context.py` |
 | `RAT_NO_DIET` | `1` turns the token diet (slicing, radar, log compression) off. | `rat/token_diet_surgical.py` |
@@ -62,13 +62,13 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/artifactRoutes.ts`, `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
 | `RAT_REPLY_STYLE` | Text put before every agent prompt (answer-first, short replies by default); set it empty to send none. | `rat/prompting.py`, `rat/turn_context.py` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
-| `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
+| `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `160000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
 | `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `server/env.ts`, `tools/install_rat.sh` … |
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
-| `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `30000`. | `rat/subchat.py` |
-| `RAT_TURN_TOKEN_CAP` | Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 20k/300k/300k on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
+| `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `80000`. | `rat/subchat.py` |
+| `RAT_TURN_TOKEN_CAP` | Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 80k/300k/300k on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 
 ## Set by rat
 

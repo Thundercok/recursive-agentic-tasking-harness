@@ -213,7 +213,7 @@ def test_dry_run_prints_calls_and_cost_and_calls_no_model(tmp_path, monkeypatch,
     monkeypatch.setattr(WakeupEngine, "execute_once", lambda *a, **k: pytest.fail("a model was called"))
     append_entry(tmp_path / "state" / "runlog.jsonl", RunLogEntry(
         task_id="x", agent="claude", version="t", budget={}, tokens=10, seconds=1.0, verdict="verified",
-        raw_log_paths=[], model="haiku", cost_usd=0.01))
+        raw_log_paths=[], model="sonnet", cost_usd=0.01))
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
     assert cli.main(["eval", "--dry-run", "--tasks", "easy"]) == 0
     out = capsys.readouterr().out

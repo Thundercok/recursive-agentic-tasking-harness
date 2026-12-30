@@ -21,12 +21,14 @@ def resolve_model_effort(
 ) -> tuple[str | None, str | None]:
     if model and not runs_on(agent, model):  # the turn was moved here from another lane, and its model came along
         model = None
+    pinned_model = bool(model)
     eff_model = model or (cfg.local_model if agent == "ollama" else (cheap_agy_model() if agent == "agy-cheap" else None))
     tier = (task_tier or "").strip().lower()
     if not eff_model and agent in _CLAUDE:
         eff_model = claude_default_model()  # unpinned Claude turns defaulted to Opus: 60% of spend
     if (
-        agent in _CLAUDE
+        not pinned_model
+        and agent in _CLAUDE
         and eff_model
         and eff_model.lower().startswith("opus")
         and tier in ("light", "routine")

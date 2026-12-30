@@ -31,22 +31,31 @@ def test_unpinned_claude_gets_defaults(tmp_path, monkeypatch):
     assert turn_adapter.resolve_model_effort(_cfg(tmp_path), "claude_code", None, None, lambda: "c") == ("sonnet-x", "low")
 
 
-def test_routine_opus_downgrades_to_sonnet_and_uses_low_effort(tmp_path, monkeypatch):
+def test_pinned_opus_is_respected_while_unpinned_default_opus_downgrades_on_routine(tmp_path, monkeypatch):
     monkeypatch.delenv("RAT_ALLOW_ROUTINE_OPUS", raising=False)
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_EFFORT", raising=False)
+    # Explicit user pin to opus must NEVER be silently downgraded behind the user's back
     assert turn_adapter.resolve_model_effort(
         _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="routine",
-    ) == ("sonnet", "low")
+    ) == ("opus", "medium")
     assert turn_adapter.resolve_model_effort(
         _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="light",
+    ) == ("opus", "low")
+    # Unpinned turn when RAT_CLAUDE_DEFAULT_MODEL=opus still guards light/routine unless RAT_ALLOW_ROUTINE_OPUS=1
+    monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", "opus")
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", None, None, lambda: "c", task_tier="routine",
+    ) == ("sonnet", "medium")
+    assert turn_adapter.resolve_model_effort(
+        _cfg(tmp_path), "claude_code", None, None, lambda: "c", task_tier="light",
     ) == ("sonnet", "low")
     assert turn_adapter.resolve_model_effort(
-        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="complex",
+        _cfg(tmp_path), "claude_code", None, None, lambda: "c", task_tier="complex",
     ) == ("opus", "medium")
     monkeypatch.setenv("RAT_ALLOW_ROUTINE_OPUS", "1")
     assert turn_adapter.resolve_model_effort(
-        _cfg(tmp_path), "claude_code", "opus", None, lambda: "c", task_tier="routine",
-    ) == ("opus", "low")
+        _cfg(tmp_path), "claude_code", None, None, lambda: "c", task_tier="routine",
+    ) == ("opus", "medium")
 
 
 class _Adp:

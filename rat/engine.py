@@ -310,10 +310,11 @@ class WakeupEngine:
         or an order's next step stays on the last turn's rung; a budget downgrade or any other role leaves the ladder out. A primary turn on a
         new topic drops the kept rung; an order (`ordered`) is never a new topic."""
         turns = self._ladder_turns()
-        if role in ("check_fix", "go_on"):
+        if role in ("check_fix", "go_on", "continue"):
             prev = turns.get(chat_key)
-            return prev[0] if prev is not None else None
-        if role not in ("primary", "escalation") or lean:
+            if prev is not None or role != "continue":
+                return prev[0] if prev is not None else None
+        if role not in ("primary", "escalation", "continue") or lean:
             return None
         if downgraded:
             turns.pop(chat_key, None)
@@ -552,7 +553,7 @@ class WakeupEngine:
 
         ledger_added = record_turn(
             self.store, self.cfg.local_model, workdir, chat_id, saved_as or prompt, outcome, tc.breakdown,
-            cancelled=cancelled, extract_state=extract_state, request=prompt,
+            cancelled=cancelled, extract_state=extract_state, request=prompt, fresh_thread=(tc.conv_id is None),
         )
         if cancelled:
             return outcome

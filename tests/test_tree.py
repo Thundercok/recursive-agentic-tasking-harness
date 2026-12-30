@@ -1284,7 +1284,7 @@ def test_each_repair_has_its_own_entry_in_the_roster(tmp_path):
     assert len(goals) == 2 and all(any(i in g for g in goals) for i in ("fix1", "fix2"))
 
 
-@pytest.mark.parametrize("setting, planned_on", [(None, "claude-haiku-5-5"), ("sonnet", None), ("cli", None)])
+@pytest.mark.parametrize("setting, planned_on", [("haiku", "claude-haiku-5-5"), (None, None), ("sonnet", None), ("cli", None)])
 def test_a_planner_on_haiku_is_named_in_full_so_that_plan_mode_does_not_swap_it(tmp_path, monkeypatch, setting, planned_on):
     monkeypatch.delenv("RAT_CLAUDE_DEFAULT_MODEL", raising=False)
     if setting:

@@ -129,6 +129,8 @@ class SessionTurn:
     turn_diff: str | None = None
     # A turn cap cut the run off before its answer. The verdict is "rejected" then, but nothing was found wrong.
     capped: bool = False
+    # True when this turn started a brand-new upstream agent thread (Turn 1 or after a context/session reset).
+    fresh_thread: bool = False
 
     @property
     def failed(self) -> bool:
@@ -163,6 +165,7 @@ class SessionTurn:
         model: str = "",
         turn_diff: str | None = None,
         capped: bool = False,
+        fresh_thread: bool = False,
     ) -> "SessionTurn":
         return cls(
             timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -182,6 +185,7 @@ class SessionTurn:
             model=model or "",
             turn_diff=turn_diff,
             capped=capped,
+            fresh_thread=fresh_thread,
         )
 
 
@@ -1286,6 +1290,7 @@ def _parse_turns(lines: list[str]) -> list[SessionTurn]:
                     model=str(d.get("model") or ""),
                     turn_diff=d["turn_diff"] if isinstance(d.get("turn_diff"), str) else None,
                     capped=d.get("capped") is True,
+                    fresh_thread=d.get("fresh_thread") is True,
                 )
             )
         except Exception:

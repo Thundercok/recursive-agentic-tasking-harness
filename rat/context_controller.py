@@ -137,7 +137,9 @@ MIN_CONTEXT_TOKENS = 20_000
 TOPIC_GATE_MIN_CTX = 50_000
 IDLE_GATE_MIN_CTX = 40_000
 SHORT_FOLLOWUP_IDLE_GRACE_SECONDS = 900.0  # 15m grace so brief pauses don't interrupt short follow-ups
-COLD_RESET_MIN_CTX = 25_000
+AUTO_RESET_MIN_CTX = 90_000
+COLD_RESET_MIN_CTX = AUTO_RESET_MIN_CTX
+SURGICAL_RESET_MIN_CTX = AUTO_RESET_MIN_CTX
 COLD_RESET_MIN_SAVING = 15_000
 SURGICAL_RESET_MIN_SAVING = 25_000
 SURGICAL_RESET_MIN_RATIO = 0.40
@@ -151,10 +153,16 @@ _CONTINUATION_HEAD_RE = re.compile(
     r"^\s*(?:now|also|next|then|and|but|instead|wait|actually|ok|okay|yes|yeah|no|nope|sure|"
     r"great|good|nice|thanks|thx|cool|looks|still|same|try|revert|undo|redo|rerun|re-run|"
     r"run|check|fix|add|remove|keep|make|do|go|continue|proceed|why|how|explain|what about|"
-    r"can you also|one more|btw|oh)\b",
+    r"can you also|one more|btw|oh|"
+    r"ý\s+là|ýl\s+à|chưa|nhưng|mà|vậy|thế\s+thì|tiếp|làm\s+tiếp|thêm\s+nữa|còn|ngoài\s+ra|"
+    r"đúng\s+rồi|sai\s+rồi|khoan|ơ|ủa|à)\b",
     re.IGNORECASE,
 )
-_ANAPHORA_RE = re.compile(r"\b(?:it|its|that|this|those|these|above|previous|earlier|same)\b", re.IGNORECASE)
+_ANAPHORA_RE = re.compile(
+    r"\b(?:it|its|that|this|those|these|above|previous|earlier|same|"
+    r"cái\s+này|cái\s+đó|chỗ\s+này|chỗ\s+đó|ở\s+trên|vừa\s+rồi|như\s+trên|nó)\b",
+    re.IGNORECASE,
+)
 _STOP_WORDS = frozenset({
     "the", "and", "for", "with", "from", "that", "this", "those", "these", "what", "when", "where",
     "which", "while", "who", "whom", "whose", "why", "how", "can", "could", "should", "would",
@@ -172,6 +180,9 @@ _STOP_WORDS = frozenset({
     "part", "way", "thing", "stuff", "shit", "issue", "problem", "error", "bug", "test", "tests",
     "dont", "don", "didn", "cant", "won", "isn", "aren", "wasn", "weren", "wouldn", "shouldn",
     "couldn", "your", "you", "our", "out", "off", "one", "two", "new", "old", "way", "bit",
+    "của", "cho", "với", "các", "những", "trong", "ngoài", "được", "không", "chưa", "rồi", "này",
+    "đó", "vậy", "như", "thì", "mà", "còn", "đang", "sẽ", "đã", "tôi", "mình", "bạn", "anh",
+    "em", "họ", "cái", "việc", "phần", "bên", "lại", "nữa", "luôn", "giúp", "xem", "thử",
 })
 
 
@@ -356,7 +367,7 @@ def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None
     m = (mode or "build").strip().lower()
     t = (task_tier or "routine").strip().lower()
     if m in ("ask", "plan", "architect"):
-        tok_default, calls_default = 120_000, 8
+        tok_default, calls_default = 120_000, 20
     else:
         tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, _DEFAULT_TURN_TOKEN_CAPS["routine"])
         calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, _DEFAULT_TURN_MODEL_CALLS["routine"])
@@ -457,6 +468,7 @@ def decide_context(inp: ContextInputs) -> ContextDecision:
 
     if (
         not is_cold
+        and ctx >= SURGICAL_RESET_MIN_CTX
         and inp.health.syndrome in SURGICAL_SYNDROMES
         and net_saving >= SURGICAL_RESET_MIN_SAVING
         and saving_ratio >= SURGICAL_RESET_MIN_RATIO

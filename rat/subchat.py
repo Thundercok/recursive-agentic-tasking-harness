@@ -37,15 +37,15 @@ def _env_int(name: str, default: int) -> int:
 
 
 def parent_profile() -> ChatProfile:
-    return ChatProfile("parent", _env_int("RAT_ROTATE_TOKENS", 120_000), 8, 4000)
+    return ChatProfile("parent", _env_int("RAT_ROTATE_TOKENS", 160_000), 8, 8000)
 
 
 def sub_profile() -> ChatProfile:
-    return ChatProfile("sub", _env_int("RAT_SUB_ROTATE_TOKENS", 30_000), 2, 1200)
+    return ChatProfile("sub", _env_int("RAT_SUB_ROTATE_TOKENS", 80_000), 4, 3200)
 
 
 def brainstorm_profile() -> ChatProfile:
-    return ChatProfile("brainstorm", _env_int("RAT_BRAINSTORM_ROTATE_TOKENS", 40_000), 4, 1600)
+    return ChatProfile("brainstorm", _env_int("RAT_BRAINSTORM_ROTATE_TOKENS", 120_000), 6, 6000)
 
 
 def _links_file(store, project_dir: Path) -> Path:
@@ -90,10 +90,9 @@ def parent_of(store, project_dir: Path, chat_id: str) -> str | None:
 
 def profile_for(store, project_dir: Path, chat_id: str) -> ChatProfile:
     link = load_links(store, project_dir).get(chat_id)
-    if link and link.get("kind") == "brainstorm":
+    if is_home(chat_id) or (link and link.get("kind") == "brainstorm"):
         return brainstorm_profile()
-    # A home chat lives as long as its project: it is kept short, or it becomes the one giant chat
-    return sub_profile() if is_home(chat_id) or (link and (link.get("parent") or link.get("above"))) else parent_profile()
+    return sub_profile() if (link and (link.get("parent") or link.get("above"))) else parent_profile()
 
 
 def create_subchat(store, project_dir: Path, parent_id: str, task: str) -> str:

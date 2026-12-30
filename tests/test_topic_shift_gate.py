@@ -199,6 +199,9 @@ def test_assess_topic_shift_multi_signal() -> None:
     assert assess_topic_shift("inspect retry behavior for invoice_queue module", history).shifted is False
     # Continuation cue with partial overlap
     assert assess_topic_shift("also check dispatch retry timeout handling", history).shifted is False
+    # Vietnamese follow-ups with continuation / anaphora cues stay in the same thread
+    assert assess_topic_shift("ý là nó xử lý retry chỗ đó sai á", history).shifted is False
+    assert assess_topic_shift("chưa, kiểm tra lại logic dispatch ở trên", history).shifted is False
     # Truly unrelated topic with 0 shared terms/files
     res = assess_topic_shift("write kubernetes helm chart for prometheus alerting", history)
     assert res.shifted is True

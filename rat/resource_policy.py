@@ -34,7 +34,9 @@ QUOTA_STALE_AFTER_S: dict[str, int] = {"claude": 12 * 3600, "agy": 7 * 86400}
 
 _COMPLEX_RE = re.compile(
     r"\b(refactor\w*|architect\w*|migrat\w*|debug\w*|investigat\w*|root[- ]cause|race condition|concurren\w*|"
-    r"design|plan|optimi[sz]\w*|security|across (?:the )?(?:repo|codebase|project|files))\b",
+    r"design|plan|optimi[sz]\w*|security|across (?:the )?(?:repo|codebase|project|files)|"
+    r"kiến\s+trúc|tái\s+cấu\s+trúc|thiết\s+kế|tối\s+ưu|điều\s+tra|nguyên\s+nhân\s+gốc|xung\s+đột|"
+    r"đồng\s+thời|bảo\s+mật|toàn\s+bộ\s+(?:repo|dự\s+án|codebase)|đập\s+đi\s+xây\s+lại)\b",
     re.IGNORECASE,
 )
 _LONG_TASK_CHARS = 600

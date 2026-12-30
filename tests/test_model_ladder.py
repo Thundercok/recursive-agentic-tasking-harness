@@ -59,7 +59,7 @@ def test_claude_model_calls_count_deduplicates_by_id() -> None:
 
 def test_big_profile_runs_each_tier_on_its_rung_up_to_the_ceiling() -> None:
     light, routine, complex_ = (ml.plan_turn(ON, t) for t in ("light", "routine", "complex"))
-    assert (light.lane, light.model, light.cap_tokens) == ("agy-gemini", "gemini-4-neon-low", 20_000)
+    assert (light.lane, light.model, light.cap_tokens) == ("agy-gemini", "gemini-4-neon-low", 80_000)
     assert (routine.model, routine.cap_tokens) == ("gemini-4-neon-medium", 300_000)
     # the default ceiling is rung 1: complex runs there, with the complex cap, and nothing asks
     assert complex_.model == "gemini-4-neon-medium" and complex_.ceiling == 1 and complex_.cap_tokens == 300_000
@@ -144,7 +144,7 @@ class _Store:
 
 def test_settings_round_trip_and_the_kept_rung(tmp_path: Path, monkeypatch) -> None:
     st = _Store(tmp_path)
-    assert ml.load_ladder(st, tmp_path, "c") == ml.LadderSettings(enabled=True, profile="small")
+    assert ml.load_ladder(st, tmp_path, "c") == ml.LadderSettings(enabled=True, profile="big")
     ml.save_ladder(st, tmp_path, "c", replace(SMALL, caps={**ml.DEFAULT_CAPS, "routine": 50_000}))
     ml.keep_rung(st, tmp_path, "c", 1)
     got = ml.load_ladder(st, tmp_path, "c")
@@ -153,7 +153,7 @@ def test_settings_round_trip_and_the_kept_rung(tmp_path: Path, monkeypatch) -> N
     ml.forget_rung(st, tmp_path, "c")
     assert ml.load_ladder(st, tmp_path, "c").kept_rung is None
     (tmp_path / "bad.ladder.json").write_text("{nope")
-    assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings(enabled=True, profile="small")
+    assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings(enabled=True, profile="big")
     monkeypatch.setenv("RAT_LADDER", "0")
     assert ml.load_ladder(st, tmp_path, "bad") == ml.LadderSettings()
 
@@ -163,7 +163,7 @@ def test_an_old_asking_file_turns_its_ask_line_into_the_ceiling(tmp_path: Path) 
            "always_tiers": ["complex"], "grant_rung": 2, "caps": {"light": 20000}, "max_model_calls": 15}
     (tmp_path / "c.ladder.json").write_text(json.dumps(old))
     got = ml.load_ladder(_Store(tmp_path), tmp_path, "c")
-    assert got.ceiling == 1 and got.kept_rung is None and got.profile == "small"
+    assert got.ceiling == 1 and got.kept_rung is None and got.profile == "small" and got.caps["light"] == 80_000
     old["ask"] = False  # it already climbed without asking: its ceiling stands
     (tmp_path / "c.ladder.json").write_text(json.dumps(old))
     assert ml.load_ladder(_Store(tmp_path), tmp_path, "c").ceiling == 2
@@ -440,6 +440,28 @@ def test_rats_own_continue_keeps_the_rung_a_climb_reached(tmp_path: Path, monkey
         assert ml.load_ladder(eng.store, work, "c").kept_rung == 1
         climb = eng._ladder_plan(recent[1].prompt, work, "c", "k", "claude", None, "escalation", False, False, recent[:1])
         assert (climb.rung, climb.tier) == (1, "complex")
+
+
+def test_climb_then_cap_stop_auto_continues_on_climbed_rung(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    eng = _engine(
+        tmp_path,
+        monkeypatch,
+        [
+            {"text": "ESCALATE: multi-document docx rebuild"},
+            {"stopped": "turn_cap", "exit": 1, "text": "halfway"},
+            {"text": "Finished docx."},
+        ],
+        calls,
+    )
+    monkeypatch.setenv("RAT_AUTO_CONTINUE", "1")
+    work = _work(tmp_path)
+    st = eng.store.load_state()
+    ml.save_ladder(eng.store, work, "c", SMALL)
+    out = eng.execute_chat_turn("format the docx files", work, "c", st)
+    assert [c["model"] for c in calls] == ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-medium"]
+    assert [c["call_meta"]["role"] for c in calls] == ["primary", "escalation", "continue"]
+    assert out.response_text == "Finished docx."
 
 
 def test_failed_check_twice_on_the_ladder_does_not_switch_lanes(tmp_path: Path, monkeypatch) -> None:

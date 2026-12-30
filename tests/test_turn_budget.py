@@ -31,8 +31,10 @@ def test_env_int_falls_back_on_bad_values(monkeypatch) -> None:
 
 
 def test_default_model_and_effort(monkeypatch) -> None:
-    assert tb.claude_default_model() == "haiku"
+    assert tb.claude_default_model() == "sonnet"
     assert tb.claude_default_effort() == "medium"
+    assert tb.claude_default_effort("light") == "low"
+    assert tb.claude_default_effort("routine") == "medium"
     for cli in ("", "cli", "default"):
         monkeypatch.setenv("RAT_CLAUDE_DEFAULT_MODEL", cli)
         monkeypatch.setenv("RAT_CLAUDE_DEFAULT_EFFORT", cli)

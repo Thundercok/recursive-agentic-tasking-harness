@@ -57,12 +57,13 @@ LANE_LADDERS: dict[str, tuple[Rung, ...]] = {
     ),
 }
 TIER_RUNG: dict[str, int] = {"light": 0, "routine": 1, "complex": 2}
-DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 300_000, "complex": 300_000}
+DEFAULT_CAPS: dict[str, int] = {"light": 80_000, "routine": 300_000, "complex": 300_000}
 # The caps stop runaways, not work. A size guessed from words says little about the calls a task takes: before there were
 # caps, 5% of Claude's turns took more than 16 and 1% more than 32, "routine" as often as "complex".
 DEFAULT_MODEL_CALLS: dict[str, int] = {"light": 15, "routine": 40, "complex": 40}
 # What chats saved with older defaults hold without the user having chosen it
 OLD_MAX_MODEL_CALLS = 15
+OLD_LIGHT_CAP = 20_000
 OLD_ROUTINE_CAP = 120_000
 DEFAULT_CEILING = 1  # sonnet / neon-medium / sonnet-medium: opus-class rungs only when the chat raises the ceiling
 TOP = max(len(r) for r in LANE_LADDERS.values()) - 1
@@ -289,13 +290,13 @@ def _file(store, project_dir: Path, chat_id: str) -> Path:
 
 
 def _env_default() -> LadderSettings:
-    prof = os.environ.get("RAT_LADDER", "small").strip().lower()
+    prof = os.environ.get("RAT_LADDER", "big").strip().lower()
     if prof in ("0", "off", "false", "no", ""):
         return LadderSettings()
     if prof in ("big", "small"):
         return LadderSettings(enabled=True, profile=prof)  # type: ignore[arg-type]
     if prof in ("1", "on", "true", "yes"):
-        return LadderSettings(enabled=True, profile="small")
+        return LadderSettings(enabled=True, profile="big")
     return LadderSettings()
 
 
@@ -316,7 +317,7 @@ def load_ladder(store, project_dir: Path, chat_id: str = "default") -> LadderSet
     if isinstance(raw_caps, dict):
         for t in TIERS:
             v = raw_caps.get(t)
-            if isinstance(v, int) and v > 0 and (t, v) != ("routine", OLD_ROUTINE_CAP):
+            if isinstance(v, int) and v > 0 and (t, v) not in (("light", OLD_LIGHT_CAP), ("routine", OLD_ROUTINE_CAP)):
                 caps[t] = v
     prof = d.get("profile")
     calls = d.get("max_model_calls")

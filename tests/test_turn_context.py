@@ -174,7 +174,7 @@ def test_claude_turn_skips_the_reply_style_its_claude_md_already_has(store, proj
     monkeypatch.setattr(tcx, "load_global_instructions", lambda: "[GLOBAL INSTRUCTIONS]\nCommit at milestones.")
     claude_md.write_text("# Me\n\n## \U0001f9e0 How to Write Replies (short)\n- Answer first.\n", encoding="utf-8")
     text = _prepare(store, proj)[0].full_prompt
-    assert DEFAULT_REPLY_STYLE not in text and "Lead with the answer" not in text
+    assert DEFAULT_REPLY_STYLE not in text and "Lead with the direct answer" not in text
     assert text.startswith("[REPLY STYLE: When you need the user to decide") and "</ask>" in text  # the 1/2 box needs it
     assert "Commit at milestones." in text  # not in CLAUDE.md, so not a duplicate
     assert DEFAULT_REPLY_STYLE in _prepare(store, proj, agent="agy-gemini")[0].full_prompt

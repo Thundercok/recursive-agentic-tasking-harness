@@ -40,14 +40,14 @@ WHAT = {
     "RAT_RESOURCE_POLICY": "`0` stops passing over lanes whose quota reading is stale.",
     "RAT_STICKY_ROUTING": "`0` lets an unpinned turn leave the lane that holds the chat's conversation.",
     "RAT_CHEAP_LIGHT": "`0` stops sending light questions to `agy-cheap` when there is no local model.",
-    "RAT_CLAUDE_DEFAULT_MODEL": "Model for unpinned Claude turns. Default `haiku`; `cli` leaves it to the CLI.",
-    "RAT_ALLOW_ROUTINE_OPUS": "`1` lets `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`.",
-    "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `low` on `light`/`routine`, `medium` otherwise; `cli` leaves it to the CLI.",
+    "RAT_CLAUDE_DEFAULT_MODEL": "Model for unpinned Claude turns. Default `sonnet`; `cli` leaves it to the CLI.",
+    "RAT_ALLOW_ROUTINE_OPUS": "`1` lets unpinned `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`.",
+    "RAT_CLAUDE_DEFAULT_EFFORT": "Effort for Claude turns nobody set. Default `low` on `light`, `medium` otherwise; `cli` leaves it to the CLI.",
     "RAT_FAIL_STREAK": "Failed turns in a row before a lane's conversation is restarted. Default `3`; `0` is off.",
     "RAT_EXPLORE_HINT": "`0` drops the hint that asks Claude to send its look-ups together.",
     "RAT_GITHUB": "`0` stops adding GitHub context (via `gh`) to prompts.",
     "RAT_IMG_PREVIEW": "Inline image preview in the terminal; `0` turns it off.",
-    "RAT_LADDER": "`big` or `small` turns on the model ladder without `/ladder`.",
+    "RAT_LADDER": "`big` (default) or `small` selects the model ladder profile; `0`/`off` turns it off.",
     "RAT_MAX_RUN_COST_USD": "Cost of one run above which a backfilled cost is treated as wrong; `0` disables.",
     "RAT_CLAUDE_LOOP_LIMIT": "Claude turn stops after this many identical tool calls in a row (a stuck loop). "
                              "Default `4`; `0` never stops it.",
@@ -78,17 +78,17 @@ WHAT = {
     "RAT_CLAUDE_MCP": "`1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`.",
     "RAT_CLAUDE_USER": "`1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept).",
     "RAT_CLAUDE_STREAM_INPUT": "`0` stops sending a message you type during a Claude turn into that running turn.",
-    "RAT_TURN_TOKEN_CAP": "Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 20k/300k/300k on the ladder; `0` disables). "
+    "RAT_TURN_TOKEN_CAP": "Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 80k/300k/300k on the ladder; `0` disables). "
                           "Enforced on agy turns.",
-    "RAT_MAX_MODEL_CALLS": "Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex task; `0` disables). "
+    "RAT_MAX_MODEL_CALLS": "Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex build task, 20 for ask/plan/architect; `0` disables). "
                            "Enforced on agy turns.",
     "RAT_CONTEXT_POLICY": "`0` stops rat from starting a fresh agent conversation when resuming the old one would "
                           "cost more (idle cache, bloated thread).",
     "RAT_CACHE_TTL_SECONDS": "How long an idle agent conversation counts as cached. Default `3600` for Claude, "
                              "`300` for other lanes.",
-    "RAT_ROTATE_TOKENS": "Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never.",
-    "RAT_SUB_ROTATE_TOKENS": "The same for a sub-chat. Default `30000`.",
-    "RAT_BRAINSTORM_ROTATE_TOKENS": "The same for a brainstorm chat. Default `40000`.",
+    "RAT_ROTATE_TOKENS": "Context size at which a resumed Claude conversation of a chat starts fresh. Default `160000`; `0` never.",
+    "RAT_SUB_ROTATE_TOKENS": "The same for a sub-chat. Default `80000`.",
+    "RAT_BRAINSTORM_ROTATE_TOKENS": "The same for a home or brainstorm chat. Default `120000`.",
     "RAT_BANDIT_COST": "Learned router: how much a lane's token cost counts against its success rate. Default `0.3`.",
     "RAT_BANDIT_DECAY": "Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`.",
     "RAT_NO_SKILLS": "`1` disables injecting matched learned verified skills into turn prompts.",

@@ -23,7 +23,7 @@ from rat.context_controller import (
     decide_context,
     idle_seconds_for_lane,
 )
-from rat.health import ChatHealth
+from rat.health import ChatHealth, thread_cache_known
 from rat.lanes import canonical
 from rat.ledger import render_state_block
 from rat.log import warn
@@ -200,7 +200,7 @@ def prepare_turn_context(
                 topic_shift=shifted,
                 active_files=active_files,
                 hard_cap=profile.rotate_tokens,
-                cache_known=any(t.cache_read_tokens is not None for t in recent_turns[-2:]),
+                cache_known=thread_cache_known(all_turns, agent),
                 has_working_set=bool(active_files),
                 model=model,
             )
