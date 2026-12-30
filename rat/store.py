@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+from functools import lru_cache
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
@@ -219,6 +220,24 @@ def project_slug(project_dir: Path) -> str:
 
 MAX_RECENT_PROJECTS = 50
 
+
+
+@lru_cache(maxsize=64)
+def _last_flow_rows(path: str, mtime_ns: int, size: int) -> dict[str, dict]:
+    """Each chat's last row of a flows.log, read once per version of the file: the web app's line asked it once per chat."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    out: dict[str, dict] = {}
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("chat"), str):
+            out[row["chat"]] = row
+    return out
 
 class WorkspaceStore(QuotaCache):
     """Cohesive store for wakeup workspace state, multi-chat threads, and quota caches."""
@@ -1015,18 +1034,13 @@ class WorkspaceStore(QuotaCache):
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")  # one short write: lines of two processes do not mix
 
     def last_flow(self, project_dir: Path, chat_id: str) -> dict | None:
+        fp = self.flow_file(project_dir)
         try:
-            lines = self.flow_file(project_dir).read_text(encoding="utf-8", errors="replace").splitlines()
+            st = fp.stat()
         except OSError:
             return None
-        for line in reversed(lines):
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict) and row.get("chat") == chat_id:
-                return row
-        return None
+        row = _last_flow_rows(str(fp), st.st_mtime_ns, st.st_size).get(chat_id)
+        return dict(row) if row is not None else None
 
     def _summary_file(self, project_dir: Path, chat_id: str) -> Path:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", chat_id) or "default"

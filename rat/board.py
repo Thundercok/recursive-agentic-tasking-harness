@@ -575,5 +575,5 @@ def board(
         "windowHours": WINDOW_HOURS,
         "sessions": sessions,
         "couplings": [{"fromId": x.by, "toId": x.to, "kind": x.kind, "sharedFiles": list(x.files)}
-                      for x in couplings(main_root, edits)],
+                      for x in couplings(main_root, edits, imports)],
     }

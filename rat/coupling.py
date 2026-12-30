@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -275,13 +275,15 @@ def note_for_turn(store: WorkspaceStore, project: Path, chat_id: str, prompt: st
     return line, [Told(f"edit:{h[0].chat_id}:{int(h[0].at)}", h[1]) for h in hits]
 
 
-def couplings(project: Path, edits: Sequence[Edit]) -> list[Coupling]:
+def couplings(project: Path, edits: Sequence[Edit], imports: Callable[[str], frozenset[str]] | None = None) -> list[Coupling]:
     """Which chats in `edits` (the newest first) touched the same code. A pair that changed the same file is reported
-    once, from the chat that changed it last; its imports then add nothing."""
+    once, from the chat that changed it last; its imports then add nothing. `imports` is a caller's cached
+    `imports_of(project, …)`, so one request reads a file's imports once."""
+    imports = imports or (lambda rel: imports_of(project, rel))
     chats: dict[str, list[str]] = {}
     for e in edits:
         chats[e.chat_id] = list(dict.fromkeys([*chats.get(e.chat_id, []), *e.files]))
-    needs = {cid: {i for f in files for i in imports_of(project, f)} for cid, files in chats.items()}
+    needs = {cid: {i for f in files for i in imports(f)} for cid, files in chats.items()}
     ids = list(chats)
     out: list[Coupling] = []
     for n, a in enumerate(ids):
